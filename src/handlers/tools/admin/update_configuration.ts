@@ -30,6 +30,63 @@ function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
     }
 }
 
+const UPDATE_CONFIG_CAMEL_KEY_MAP: readonly (readonly [string, string])[] = [
+    ['toolFilter', 'tool_filter'],
+    ['briefingEntries', 'briefing_entries'],
+    ['briefingCommits', 'briefing_commits'],
+    ['briefingImportanceThreshold', 'briefing_importance_threshold'],
+    ['briefingInsights', 'briefing_insights'],
+    ['briefingSummaries', 'briefing_summaries'],
+    ['briefingIncludeTeam', 'briefing_include_team'],
+    ['briefingIssues', 'briefing_issues'],
+    ['briefingPrs', 'briefing_prs'],
+    ['briefingPrStatus', 'briefing_pr_status'],
+    ['briefingMilestones', 'briefing_milestones'],
+    ['briefingWorkflows', 'briefing_workflows'],
+    ['briefingWorkflowStatus', 'briefing_workflow_status'],
+    ['briefingCopilot', 'briefing_copilot'],
+    ['briefingGraph', 'briefing_graph'],
+]
+
+function normalizeUpdateConfigAliases(obj: Record<string, unknown>): void {
+    for (const [camelKey, snakeKey] of UPDATE_CONFIG_CAMEL_KEY_MAP) {
+        if (!Object.hasOwn(obj, camelKey)) continue
+        if (obj[snakeKey] === undefined && obj[camelKey] !== undefined) {
+            obj[snakeKey] = obj[camelKey]
+        }
+        Reflect.deleteProperty(obj, camelKey)
+    }
+
+    for (const [camelScope, snakeScope] of [
+        ['workspaceId', 'workspace_id'],
+        ['projectNumber', 'project_number'],
+    ] as const) {
+        if (!Object.hasOwn(obj, camelScope)) continue
+        const camelVal = obj[camelScope]
+        const snakeVal = obj[snakeScope]
+        if (snakeVal === undefined) {
+            if (camelVal !== undefined) obj[snakeScope] = camelVal
+            Reflect.deleteProperty(obj, camelScope)
+        } else if (camelVal === undefined || Object.is(snakeVal, camelVal)) {
+            Reflect.deleteProperty(obj, camelScope)
+        }
+    }
+
+    const hasLegacySnake = Object.hasOwn(obj, 'briefing_pr_count')
+    const hasLegacyCamel = Object.hasOwn(obj, 'briefingPrCount')
+    if (hasLegacySnake || hasLegacyCamel) {
+        const legacyVal =
+            obj['briefing_pr_count'] !== undefined
+                ? obj['briefing_pr_count']
+                : obj['briefingPrCount']
+        if (obj['briefing_prs'] === undefined && legacyVal !== undefined) {
+            obj['briefing_prs'] = legacyVal
+        }
+        if (hasLegacySnake) Reflect.deleteProperty(obj, 'briefing_pr_count')
+        if (hasLegacyCamel) Reflect.deleteProperty(obj, 'briefingPrCount')
+    }
+}
+
 function preprocessUpdateConfig(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (isRecord(val)) {
@@ -43,6 +100,8 @@ function preprocessUpdateConfig(val: unknown): unknown {
             }
             obj = merged
         }
+
+        normalizeUpdateConfigAliases(obj)
 
         if ('filter' in obj) {
             if (obj['tool_filter'] === undefined) {

@@ -176,7 +176,7 @@ describe('runCheckEntryStaleness stale -> valid revert', () => {
         expect(anchoredIds).toHaveLength(25)
     })
 
-    it('heals repo path, owner/repo slug, repoName, repository, and 2-arg positional options for staleness tools', () => {
+    it('heals repo path, owner/repo slug, repoName, repository, and 2-arg positional options for staleness tools', async () => {
         const registry = {
             'memory-journal-mcp': { path: tempDir, project_number: 5 },
         }
@@ -234,7 +234,19 @@ describe('runCheckEntryStaleness stale -> valid revert', () => {
             const conflict = applyArgInterceptions('check_entry_staleness', [
                 { entry_id: 10, workspace_id: 'other-ws', repo: 'memory-journal-mcp' },
             ])
-            expect('error' in conflict).toBe(true)
+            expect('args' in conflict).toBe(true)
+            if ('args' in conflict) {
+                expect(conflict.args[0]).toEqual({
+                    entry_id: 10,
+                    workspace_id: 'other-ws',
+                    repo: 'memory-journal-mcp',
+                })
+                const strictRejected = await runCheckEntryStaleness(conflict.args[0], {
+                    db,
+                    progress: null,
+                })
+                expect(strictRejected['success']).toBe(false)
+            }
         } finally {
             setActiveProjectRegistry(prevRegistry)
         }

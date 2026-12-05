@@ -8,6 +8,7 @@ import {
     computeBreakdownScore,
     loadImportanceStats,
 } from './importance-stats-helpers.js'
+import { normalizeSqliteUtcTimestamp } from '../../../handlers/tools/git-staleness-noise.js'
 
 export const IMPORTANCE_WEIGHTS = {
     significance: 0.3,
@@ -174,7 +175,7 @@ function computeImportanceBreakdownAndScore(params: {
     const relationshipsRaw = Math.min(params.relCount / MAX_RELATIONSHIP_SCORE_AT, 1.0)
     const causalRaw = Math.min(params.causalCount / MAX_CAUSAL_SCORE_AT, 1.0)
 
-    const entryMs = new Date(params.timestamp).getTime()
+    const entryMs = Date.parse(normalizeSqliteUtcTimestamp(params.timestamp))
     const daysSince = Number.isFinite(entryMs)
         ? Math.max(0, (params.nowMs - entryMs) / 86_400_000)
         : RECENCY_WINDOW_DAYS

@@ -74,11 +74,12 @@ export async function resolveGitHubRepo(
 ): Promise<GitHubRepoResolved | ResourceResult> {
     const lastModified = new Date().toISOString()
 
-    let activeGithub = github
-    let expectedOwner: string | undefined
-    let registryKey: string | undefined
     const trimmedTarget = targetRepo?.trim()
     const normalizedTarget = trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    let activeGithub =
+        normalizedTarget === undefined && runtime?.networkTransport === true ? undefined : github
+    let expectedOwner: string | undefined
+    let registryKey: string | undefined
     if (normalizedTarget !== undefined) {
         const target = resolveTargetRepoGithub(config, normalizedTarget, runtime, lastModified)
         if ('data' in target) return target
@@ -192,7 +193,8 @@ export async function resolveScopedGitHubRepo(
     }
     const configuredDefault =
         context.briefingConfig?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-    if (hasRegistry || configuredDefault || (ws !== 'default' && ws !== '*')) {
+    const isNetworkTransport = context.runtime?.networkTransport === true
+    if (hasRegistry || configuredDefault || isNetworkTransport || (ws !== 'default' && ws !== '*')) {
         return {
             data: {
                 error: 'GitHub integration not available',

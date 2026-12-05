@@ -12,7 +12,7 @@ import type {
 } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
-import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
+import { classifyUseTestDbKey, isUseTestDbKey } from '../../utils/use-test-db-key.js'
 export { getToolIcon, throwToolNotFoundError } from './arg-interceptions-icons.js'
 import { invalidateSerializedPayload, wrapWithMetrics } from '../../observability/index.js'
 import { requestContextStorage, getRequestContext } from '../../utils/request-context.js'
@@ -215,8 +215,20 @@ function extractSafeUseTestDb(
     let seenBool: boolean | undefined
     let hasMatchedKey = false
     for (const key in params) {
-        if (!Object.hasOwn(params, key) || !isUseTestDbKey(key)) continue
+        if (!Object.hasOwn(params, key)) continue
+        const kind = classifyUseTestDbKey(key)
+        if (kind === 'none') continue
         const val = params[key]
+        if (kind === 'overpadded') {
+            if (val === undefined) continue
+            return {
+                errorResponse: formatHandlerError(
+                    new ValidationError(
+                        `Invalid over-padded control flag key '${key.slice(0, 32)}…'.`
+                    )
+                ),
+            }
+        }
         hasMatchedKey = true
         if (val === undefined) continue
         if (typeof val !== 'boolean') {

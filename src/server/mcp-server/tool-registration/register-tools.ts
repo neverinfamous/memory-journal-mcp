@@ -148,20 +148,22 @@ function extractProgressToken(extra: unknown): string | number | undefined {
 function formatRegisteredToolResponse(
     tool: ToolRegistration,
     result: unknown,
-    hasOutputSchema: boolean
+    hasOutputSchema: boolean,
+    toolArgs?: unknown,
+    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
 ): CallToolResult {
     const isSuccess = isRecord(result) && result['success'] === true
 
-    if (isSuccess) {
-        // [INTENT] Any tool that declares `readOnlyHint: false` (merge, link,
-        // import, Code Mode, ...) notifies subscribers, not just a fixed list.
+    if (isSuccess && tool.name !== 'mj_execute_code') {
+        // [INTENT] Any direct tool that declares `readOnlyHint: false` notifies subscribers;
+        // `mj_execute_code` notifies per mutating inner call inside `secure-dispatcher.ts`.
         const isMutation =
             MUTATING_TOOLS.has(tool.name) ||
             readOnlyHintOf(tool) === false ||
             (tool.name.startsWith('team_') && readOnlyHintOf(tool) !== true)
 
         if (isMutation) {
-            notifyMutationSubscribers(tool.name)
+            notifyMutationSubscribers(tool.name, toolArgs, result, subscriptionManager)
         }
     }
 
@@ -255,7 +257,13 @@ async function executeRegisteredTool(
             teamDb ?? undefined,
             teamVectorManager ?? undefined
         )
-        return formatRegisteredToolResponse(tool, result, hasOutputSchema)
+        return formatRegisteredToolResponse(
+            tool,
+            result,
+            hasOutputSchema,
+            toolArgs,
+            customToolHandlerConfig.subscriptionManager
+        )
     } catch (error) {
         const errorResult = injectTokenEstimate(formatToolFailure(error, tool.name, args))
         return {

@@ -350,7 +350,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             name: 'team_get_entry_by_id',
             title: 'Get Team Entry by ID',
             description:
-                'Get a specific team entry by ID with full details including relationships and importance score. Requires TEAM_DB_PATH.',
+                'Get a specific team entry by ID with full details including relationships, importance score, and persisted anchors. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamGetEntryByIdSchemaMcp,
             outputSchema: TeamEntryDetailOutputSchema,

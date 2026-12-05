@@ -195,7 +195,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | Tool                   | Description                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | `team_create_entry`    | Create an entry in the team database for sharing with collaborators.                            |
-| `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships and importance score. |
+| `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships, importance score, and persisted `anchors`. |
 | `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (`timestamp`, `importance`, or `blended`) and cursor pagination.        |
 | `team_list_tags`       | List all tags used in the team database with usage counts.                                      |
 

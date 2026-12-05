@@ -5,6 +5,8 @@ import type { ToolHandlerConfig } from '../../../types/index.js'
 import { ResourceNotFoundError, ValidationError } from '../../../types/errors.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
+import { logger } from '../../../utils/logger.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { formatHandlerError, formatZodError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
@@ -47,13 +49,36 @@ export const MUTATING_TOOLS = new Set([
 ])
 
 /** Notify resource subscribers after a successful state-mutating tool call. */
-export function notifyMutationSubscribers(toolName: string): void {
-    void globalSubscriptionManager.notifyResourceUpdated('memory://briefing')
-    void globalSubscriptionManager.notifyResourceUpdated('memory://recent')
+export function notifyMutationSubscribers(
+    toolName: string,
+    toolArgs?: unknown,
+    result?: unknown,
+    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
+): void {
+    const argsRecord = isRecord(toolArgs) ? toolArgs : {}
+    const resultRecord = isRecord(result) ? result : {}
+    if (argsRecord['dry_run'] === true || resultRecord['simulated'] === true) return
 
-    if (toolName.startsWith('team_')) {
-        void globalSubscriptionManager.notifyResourceUpdated('memory://team/recent')
-        void globalSubscriptionManager.notifyResourceUpdated('memory://team/statistics')
+    const subMgr = subscriptionManager ?? globalSubscriptionManager
+    const logSubErr = (err: unknown): void => {
+        logger.debug('Subscription notification failed', { error: err })
+    }
+    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
+    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
+
+    const touchesTeamStore =
+        toolName.startsWith('team_') ||
+        argsRecord['share_with_team'] === true ||
+        argsRecord['target'] === 'team' ||
+        argsRecord['target'] === 'both' ||
+        resultRecord['sharedWithTeam'] === true ||
+        (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
+            resultRecord['sharedWithTeamCount'] > 0) ||
+        (Array.isArray(argsRecord['entries']) &&
+            argsRecord['entries'].some((e) => isRecord(e) && e['share_with_team'] === true))
+    if (touchesTeamStore) {
+        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
+        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
     }
 }
 

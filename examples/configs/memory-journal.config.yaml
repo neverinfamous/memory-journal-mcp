@@ -11,7 +11,7 @@ dbPath: /path/to/data/memory_journal.db
 teamDbPath: /path/to/data/memory_journal_team.db
 additionalTeamDbs:
   partner-team: /path/to/data/partner_team.db
-teamDefaultRole: denied # Built-in default: denied (set to viewer or editor to grant unmapped collaborators access)
+teamDefaultRole: denied # Built-in default: denied (set to viewer or member to grant unmapped collaborators access)
 teamAdmin: your_username
 
 # Multi-Tenant Workspace & Project Registry Routing

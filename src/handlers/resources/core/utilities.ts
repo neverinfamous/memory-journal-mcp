@@ -18,6 +18,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import { assertSafeFilePathAsync } from '../../../utils/security-utils.js'
 import { logger } from '../../../utils/logger.js'
+import { normalizeSqliteUtcTimestamp } from '../../tools/git-staleness-noise.js'
 import {
     assertOperatorPathNotSymlinkEscapeAsync,
     READ_NOFOLLOW_FLAGS,
@@ -76,7 +77,7 @@ export const significantResource: InternalResourceDef = {
                 CAUSAL_REL_TYPES.has(r.relationshipType)
             ).length
 
-            const rawTimestampMs = new Date(entry.timestamp).getTime()
+            const rawTimestampMs = Date.parse(normalizeSqliteUtcTimestamp(entry.timestamp))
             const hasValidTimestamp = Number.isFinite(rawTimestampMs)
             const timestampMs = hasValidTimestamp ? rawTimestampMs : 0
             const daysSince = hasValidTimestamp ? Math.floor((now - timestampMs) / MS_PER_DAY) : RECENCY_WINDOW_DAYS

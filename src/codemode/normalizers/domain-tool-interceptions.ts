@@ -46,8 +46,14 @@ function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boole
 function applyConfigInterceptions(
     rawObj: Record<string, unknown>
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    const obj = isRecord(rawObj['config']) ? { ...rawObj, ...rawObj['config'] } : rawObj
-    if (obj !== rawObj) delete obj['config']
+    let obj = rawObj
+    if (isRecord(rawObj['config'])) {
+        const merged: Record<string, unknown> = { ...rawObj['config'] }
+        for (const [k, v] of Object.entries(rawObj)) {
+            if (k !== 'config' && v !== undefined) merged[k] = v
+        }
+        obj = merged
+    }
 
     if (
         obj['update_notes'] !== undefined ||

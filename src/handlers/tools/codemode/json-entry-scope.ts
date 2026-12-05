@@ -179,9 +179,33 @@ const CONTROL_FLAG_SPECS = [
     ['usetestdb', 'useTestDb', "Conflicting values provided for 'use_test_db' and 'useTestDb'."],
 ] as const
 
+function matchControlFlagNorm(key: string): 'readonly' | 'dryrun' | 'usetestdb' | undefined {
+    const firstCode = key.charCodeAt(0)
+    const firstLower = firstCode | 32
+    if (firstCode !== 0x5f && firstLower !== 0x72 && firstLower !== 0x64 && firstLower !== 0x75) {
+        return undefined
+    }
+    for (const [target] of CONTROL_FLAG_SPECS) {
+        let ni = 0
+        let matched = true
+        for (let i = 0; i < key.length; i++) {
+            let code = key.charCodeAt(i)
+            if (code === 0x5f) continue
+            if (code >= 0x41 && code <= 0x5a) code += 32
+            if (ni >= target.length || code !== target.charCodeAt(ni)) {
+                matched = false
+                break
+            }
+            ni++
+        }
+        if (matched && ni === target.length) return target
+    }
+    return undefined
+}
+
 /**
  * Validates normalized `readonly`, `dryrun`, and `usetestdb` keys across recovery records,
- * rejecting non-boolean values and conflicting booleans fail-closed.
+ * rejecting over-padded (`> 64`-char), non-boolean, and conflicting booleans fail-closed.
  */
 export function resolveNestedControlFlags(
     ...records: (Record<string, unknown> | undefined)[]
@@ -197,8 +221,8 @@ export function resolveNestedControlFlags(
         visited.add(rec)
         for (const [k, v] of Object.entries(rec)) {
             if (v === undefined || k.length < 6) continue
-            const norm = k.length <= 256 ? k.replace(/_/g, '').toLowerCase() : ''
-            const spec = norm !== '' ? CONTROL_FLAG_SPECS.find(([n]) => n === norm) : undefined
+            const norm = matchControlFlagNorm(k)
+            const spec = norm !== undefined ? CONTROL_FLAG_SPECS.find(([n]) => n === norm) : undefined
             if (spec === undefined) continue
             if (k.length > 64) {
                 throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)

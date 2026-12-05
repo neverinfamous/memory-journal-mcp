@@ -224,7 +224,12 @@ function hasNormalizedBooleanAliasTrue(
 ): boolean {
     const hasTrue = (rec: Record<string, unknown>): boolean => {
         for (const k in rec) {
-            if (Object.hasOwn(rec, k) && classifyControlFlagKey(k) === normalizedName && rec[k] === true) {
+            if (!Object.hasOwn(rec, k)) continue
+            const kind = classifyControlFlagKey(k)
+            if (kind === 'overpadded' && rec[k] !== undefined) {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
+            if (kind === normalizedName && rec[k] === true) {
                 return true
             }
         }
@@ -257,9 +262,13 @@ function validateNormalizedBooleanFlagConflicts(
         for (const k in rec) {
             if (!Object.hasOwn(rec, k)) continue
             if (skipRec !== undefined && Object.hasOwn(skipRec, k)) continue
-            if (classifyControlFlagKey(k) !== normalizedName) continue
+            const kind = classifyControlFlagKey(k)
             const v = rec[k]
             if (v === undefined) continue
+            if (kind === 'overpadded') {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
+            if (kind !== normalizedName) continue
             if (typeof v !== 'boolean') {
                 throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
             }

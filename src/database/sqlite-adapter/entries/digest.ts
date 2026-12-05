@@ -12,6 +12,7 @@ import { effectiveWorkspace } from '../../workspace-scope.js'
 import { logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { extractPreview } from '../../../handlers/resources/core/briefing/preview-helpers.js'
+import { normalizeSqliteUtcTimestamp } from '../../../handlers/tools/git-staleness-noise.js'
 
 // ============================================================================
 // Types
@@ -366,8 +367,14 @@ export function saveAnalyticsSnapshot(
     data: object,
     workspaceId?: string
 ): number {
-    const stmt = db.prepare(`INSERT INTO analytics_snapshots (snapshot_type, data) VALUES (?, ?)`)
-    const result = stmt.run(workspaceSnapshotType(type, workspaceId), JSON.stringify(data))
+    const stmt = db.prepare(
+        `INSERT INTO analytics_snapshots (snapshot_type, data, created_at) VALUES (?, ?, ?)`
+    )
+    const result = stmt.run(
+        workspaceSnapshotType(type, workspaceId),
+        JSON.stringify(data),
+        new Date().toISOString()
+    )
     return Number(result.lastInsertRowid)
 }
 
@@ -409,17 +416,24 @@ export function getLatestAnalyticsSnapshot(
          LIMIT 5`
         )
         .all(workspaceSnapshotType(type, workspaceId))
+    const candidates: { id: number; createdAt: string; data: Record<string, unknown> }[] = []
     for (const row of rows) {
         const data = parseSnapshotData(row.data, row.id)
         if (data !== null) {
-            return {
+            candidates.push({
                 id: row.id,
-                createdAt: row.created_at,
+                createdAt: normalizeSqliteUtcTimestamp(row.created_at),
                 data,
-            }
+            })
         }
     }
-    return null
+    candidates.sort((a, b) => {
+        const aMs = Date.parse(a.createdAt)
+        const bMs = Date.parse(b.createdAt)
+        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
+        return b.id - a.id
+    })
+    return candidates[0] ?? null
 }
 
 /**
@@ -445,9 +459,15 @@ export function getAnalyticsSnapshots(
         if (data === null) continue
         snapshots.push({
             id: r.id,
-            createdAt: r.created_at,
+            createdAt: normalizeSqliteUtcTimestamp(r.created_at),
             data,
         })
     }
+    snapshots.sort((a, b) => {
+        const aMs = Date.parse(a.createdAt)
+        const bMs = Date.parse(b.createdAt)
+        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
+        return b.id - a.id
+    })
     return snapshots
 }

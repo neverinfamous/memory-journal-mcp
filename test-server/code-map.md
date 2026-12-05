@@ -89,6 +89,7 @@ src/
 │   ├── config-manager-baselines.ts       # CLI/env/file provenance baseline tracking
 │   ├── config-manager-helpers.ts         # Briefing key map, bounds, and reload diff helpers
 │   ├── config-manager-persist.ts         # Atomic config.json persistence & provenance sync
+│   ├── config-manager-provenance.ts      # Transactional file/CLI/env provenance snapshot & rollback helpers
 │   ├── config-manager-reload.ts          # Transactional config-file scope & registry hot-reload helpers
 │   ├── config-resolver.ts                # CLI/env/config-file resolution with type coercion
 │   ├── error-helpers.ts                  # formatHandlerError() — structured {success:false} builder
@@ -169,7 +170,8 @@ src/
 │   │   ├── generic-field-aliases.ts      # Common field alias rewrites
 │   │   ├── generic-interceptions.ts      # Generic fallback arg normalization
 │   │   ├── github-and-backup-interceptions.ts # GitHub & backup arg normalization
-│   │   └── shared-utils.ts               # Normalizer helper utilities
+│   │   ├── shared-utils.ts               # Normalizer helper utilities
+│   │   └── staleness-repo-interceptions.ts # Staleness repo/repository alias & registry path normalization
 │   ├── worker/                           # Worker isolate internals
 │   │   ├── mj-shim-domains.ts            # Domain namespace shims inside isolate
 │   │   ├── mj-shim-proxy.ts              # Root mj.* proxy trap builder
@@ -669,9 +671,11 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `github-section.ts`          | GitHub context (repo, CI, issues, PRs, milestones, Copilot reviews)                                  |
 | `github-section-settle.ts`   | Bounded async settlement helpers for GitHub briefing calls                                           |
 | `github-repo-and-kanban.ts`  | Repository info & Kanban board section builders                                                      |
-| `user-message.ts`            | User message Markdown table assembler                                                                |
-| `user-message-sections.ts`   | Sub-section formatters for user briefing messages                                                    |
-| `system-section.ts`          | System context (version, tool/resource/prompt counts, git history, LRU caches)                       |
+| `user-message.ts`                 | User message Markdown table assembler                                                                |
+| `user-message-sections.ts`        | Sub-section formatters for user briefing messages                                                    |
+| `user-message-config-insights.ts` | Actionable Config & Insights briefing row builders                                                   |
+| `vector-notice.ts`                | Stale v1 vector index upgrade notice & 60s probe cache                                               |
+| `system-section.ts`               | System context (version, tool/resource/prompt counts, git history, LRU caches)                       |
 | `system-section-helpers.ts`  | Git history log parsing & unreleased commit helpers                                                  |
 
 ---

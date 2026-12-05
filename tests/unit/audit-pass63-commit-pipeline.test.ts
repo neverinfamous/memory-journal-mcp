@@ -50,7 +50,7 @@ describe('Pass 63 Commit Pipeline Prompts (AP1–AP2)', () => {
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
             expect(cqText).toContain('Prompt revision: 2026-12-05-audit-pass145')
-            expect(cqText).toContain('CLI alias/category fallback tables')
+            expect(cqText).toContain('CLI wrapper/flag/alias/category lookup tables')
             expect(cqText).toContain('`constructor`')
             expect(cqText).toContain('explore')
             expect(cqText).toContain('generalPurpose')

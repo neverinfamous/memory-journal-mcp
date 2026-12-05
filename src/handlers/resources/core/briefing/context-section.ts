@@ -212,18 +212,21 @@ function selectLatestBriefingEntries(
     deprioritizeSummaries: boolean
 ): JournalEntry[] {
     // [INVARIANT] Strip displayed `summaryIds` and older `session-summary` rows BEFORE importance
-    // filtering so summaries never crowd out `Latest:` or mask the empty-candidates fallback.
+    // filtering so summaries never crowd out `Latest:` or mask the empty-candidates fallback, while
+    // still applying `filterImportant` to overflow `session-summary` entries unless all candidates
+    // fall below the threshold.
     const remaining = rawRecentEntries.filter((e) => !summaryIds.has(e.id))
     const nonSummary = deprioritizeSummaries
         ? remaining.filter((e) => !hasEntryTag(e, 'session-summary'))
         : remaining
-    const extraSummaries = deprioritizeSummaries
+    const rawExtraSummaries = deprioritizeSummaries
         ? remaining.filter((e) => hasEntryTag(e, 'session-summary'))
         : []
-    let candidates = filterImportant(nonSummary)
-    if (candidates.length === 0 && nonSummary.length > 0) {
-        candidates = nonSummary
-    }
+    const importantNonSummary = filterImportant(nonSummary)
+    const importantExtra = rawExtraSummaries.length > 0 ? filterImportant(rawExtraSummaries) : []
+    const allSubThreshold = importantNonSummary.length === 0 && importantExtra.length === 0
+    const candidates = allSubThreshold ? nonSummary : importantNonSummary
+    const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
     if (!preferNonCommit) {
         return [...candidates, ...extraSummaries].slice(0, entryCount)
     }

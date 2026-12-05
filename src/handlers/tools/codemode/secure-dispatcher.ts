@@ -4,7 +4,7 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
-import { isUseTestDbKey } from '../../../utils/use-test-db-key.js'
+import { classifyUseTestDbKey, isUseTestDbKey } from '../../../utils/use-test-db-key.js'
 import { markFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
 import { injectProjectNames } from '../index.js'
 import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
@@ -44,6 +44,7 @@ function notifySubscriptionsIfMutated(
     sessionContext: ToolContext
 ): void {
     if (!isRecord(result) || result['success'] !== true) return
+    if (argsRecord['dry_run'] === true || result['simulated'] === true) return
     const isMutation =
         tool.annotations?.readOnlyHint === false ||
         MUTATING_TOOL_NAMES.has(tool.name) ||
@@ -62,6 +63,8 @@ function notifySubscriptionsIfMutated(
         argsRecord['share_with_team'] === true ||
         argsRecord['target'] === 'team' ||
         argsRecord['target'] === 'both' ||
+        result['sharedWithTeam'] === true ||
+        (typeof result['sharedWithTeamCount'] === 'number' && result['sharedWithTeamCount'] > 0) ||
         (Array.isArray(argsRecord['entries']) &&
             argsRecord['entries'].some((e) => isRecord(e) && e['share_with_team'] === true))
     if (touchesTeamStore) {
@@ -92,8 +95,20 @@ function extractTestDbOverride(toolParams: unknown):
     let seenBool: boolean | undefined
     let hasMatchedKey = false
     for (const key in toolParams) {
-        if (!Object.hasOwn(toolParams, key) || !isUseTestDbKey(key)) continue
+        if (!Object.hasOwn(toolParams, key)) continue
+        const kind = classifyUseTestDbKey(key)
+        if (kind === 'none') continue
         const val = toolParams[key]
+        if (kind === 'overpadded') {
+            if (val === undefined) continue
+            return {
+                errorResult: formatHandlerError(
+                    new ValidationError(
+                        `Invalid over-padded control flag key '${key.slice(0, 32)}…'.`
+                    )
+                ),
+            }
+        }
         hasMatchedKey = true
         if (val === undefined) continue
         if (typeof val !== 'boolean') {

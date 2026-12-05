@@ -383,9 +383,11 @@ export function extractFuzzyEntryControlFlags(
     for (const [prop, re, conflictMsg] of FUZZY_CONTROL_FLAG_SPECS) {
         re.lastIndex = 0
         for (const m of topLevelScanCode.matchAll(re)) {
+            const rawKey = m[1] ?? ''
+            if (rawKey.length > 64) throw new ValidationError(`Invalid over-padded control flag key '${rawKey.slice(0, 32)}…'.`)
             const rawTok = (m[2] ?? '').trim().toLowerCase()
             if (rawTok !== 'true' && rawTok !== 'false') {
-                throw new ValidationError(`Invalid value for '${m[1] ?? prop}': must be a boolean.`)
+                throw new ValidationError(`Invalid value for '${rawKey !== '' ? rawKey : prop}': must be a boolean.`)
             }
             const parsedBool = rawTok === 'true'
             if (out[prop] !== undefined && out[prop] !== parsedBool) {
@@ -412,9 +414,11 @@ function populateRecoveredScoresAndStatuses(
     const shareTeamMatch = /\b(?:share_with_team|shareWithTeam)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
     let useTestDbSeen: boolean | undefined
     for (const m of stripNonKeyStringLiterals(topLevelScanCode).matchAll(/(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b_*)['"]?\s*:\s*([^,\s});]+)/gi)) {
+        const rawKey = m[1] ?? ''
+        if (rawKey.length > 64) throw new ValidationError(`Invalid over-padded control flag key '${rawKey.slice(0, 32)}…'.`)
         const rawTok = (m[2] ?? '').trim().toLowerCase()
         if (rawTok !== 'true' && rawTok !== 'false') {
-            throw new ValidationError(`Invalid value for '${m[1] ?? 'use_test_db'}': must be a boolean.`)
+            throw new ValidationError(`Invalid value for '${rawKey !== '' ? rawKey : 'use_test_db'}': must be a boolean.`)
         }
         const parsedBool = rawTok === 'true'
         if (useTestDbSeen !== undefined && useTestDbSeen !== parsedBool) {
