@@ -259,8 +259,8 @@ function joinPreviewLines(lines: readonly string[]): string {
     return out
 }
 
-/** Drop an unclosed trailing inline backtick span so GFM table cells never bleed across ` ¦ `. */
-function balanceTrailingBackticks(text: string): string {
+/** Find the last unclosed CommonMark backtick run in `text` (`runLen === 0` when balanced). */
+function findOpenBacktickRun(text: string): { runLen: number; index: number } {
     let openRunLen = 0
     let openIndex = -1
     let i = 0
@@ -280,8 +280,14 @@ function balanceTrailingBackticks(text: string): string {
             openIndex = -1
         }
     }
-    if (openRunLen === 0) return text
-    const trimmed = openIndex > 0 ? text.slice(0, openIndex).trimEnd() : ''
+    return { runLen: openRunLen, index: openIndex }
+}
+
+/** Drop an unclosed trailing inline backtick span so GFM table cells never bleed across ` ¦ `. */
+function balanceTrailingBackticks(text: string): string {
+    const { runLen, index } = findOpenBacktickRun(text)
+    if (runLen === 0) return text
+    const trimmed = index > 0 ? text.slice(0, index).trimEnd() : ''
     return trimmed.length > 0 ? trimmed : text.replace(/`/g, '')
 }
 
@@ -296,7 +302,30 @@ export function clipPreview(text: string, length: number): string {
     const truncated = text.slice(0, cut)
     const lastSpace = truncated.lastIndexOf(' ')
     const boundary = lastSpace > length * 0.6 ? lastSpace : cut
-    const balanced = balanceTrailingBackticks(text.slice(0, safeSliceEnd(text, boundary)).trimEnd())
+    const slice = text.slice(0, safeSliceEnd(text, boundary)).trimEnd()
+    const open = findOpenBacktickRun(slice)
+    // [INVARIANT] If clipping landed inside an author-balanced code span and dropping it would
+    // collapse the preview below 60% of the budget, close the span within `length` so `…` still
+    // fits `length + 1` for `sliceUntrustedInline`. Stray unclosed author backticks still drop.
+    if (open.runLen > 0) {
+        const closingRun = '`'.repeat(open.runLen)
+        const droppedLen = open.index > 0 ? slice.slice(0, open.index).trimEnd().length : 0
+        if (
+            droppedLen < Math.floor(length * 0.6) &&
+            text.includes(closingRun, slice.length)
+        ) {
+            const maxContentLen = Math.max(open.index + open.runLen, length - open.runLen)
+            const capped =
+                slice.length > maxContentLen
+                    ? slice.slice(0, safeSliceEnd(slice, maxContentLen))
+                    : slice
+            const inner = capped.slice(open.index + open.runLen).replace(/`+$/, '')
+            if (inner.length > 0) {
+                return `${capped.slice(0, open.index + open.runLen)}${inner}${closingRun}…`
+            }
+        }
+    }
+    const balanced = balanceTrailingBackticks(slice)
     return `${balanced}…`
 }
 

@@ -14,6 +14,7 @@
 
 import {
     isoDaysAgo,
+    type ActiveThreadRow,
     type OpenBlockerEdge,
     type StaleAnchorSummary,
 } from '../../../../database/sqlite-adapter/graph-pivots.js'
@@ -108,6 +109,32 @@ export function previewLabelText(content: string): string {
 /** First meaningful line of an entry, clipped to a short fenced label. */
 export function previewLabel(content: string): string {
     return sliceUntrustedInline(previewLabelText(content), THREAD_PREVIEW_LENGTH + 1)
+}
+
+/**
+ * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs not already shown in
+ * `Latest:`/`Summary:` and collapsing hubs with identical normalized previews to the highest-scored one.
+ */
+function selectActiveThreads(
+    rawThreads: readonly ActiveThreadRow[],
+    shownIds: ReadonlySet<number>
+): ActiveThreadRow[] {
+    const ordered = [
+        ...rawThreads.filter((t) => !shownIds.has(t.entryId)),
+        ...rawThreads.filter((t) => shownIds.has(t.entryId)),
+    ]
+    const seenPreviews = new Set<string>()
+    const selected: ActiveThreadRow[] = []
+    for (const thread of ordered) {
+        const key = previewLabelText(thread.content).toLowerCase().replace(/\s+/g, ' ').trim()
+        if (key.length > 0) {
+            if (seenPreviews.has(key)) continue
+            seenPreviews.add(key)
+        }
+        selected.push(thread)
+        if (selected.length >= ACTIVE_THREAD_LIMIT) break
+    }
+    return selected
 }
 
 function logPivotSubqueryError(operation: string, error: unknown): void {
@@ -257,15 +284,8 @@ export function buildGraphPivots(
     let activeThreads: BriefingActiveThread[] = []
     let threadsOk = false
     try {
-        const rawThreads = db.getActiveThreads(since, ACTIVE_THREAD_LIMIT + shownIds.size, ws)
-        const distinct = rawThreads.filter((t) => !shownIds.has(t.entryId))
-        const selected =
-            distinct.length >= ACTIVE_THREAD_LIMIT
-                ? distinct.slice(0, ACTIVE_THREAD_LIMIT)
-                : [...distinct, ...rawThreads.filter((t) => shownIds.has(t.entryId))].slice(
-                      0,
-                      ACTIVE_THREAD_LIMIT
-                  )
+        const rawThreads = db.getActiveThreads(since, ACTIVE_THREAD_LIMIT * 2 + shownIds.size, ws)
+        const selected = selectActiveThreads(rawThreads, shownIds)
         activeThreads = selected.map((t) => ({
             id: t.entryId,
             type: t.entryType,
