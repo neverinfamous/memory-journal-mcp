@@ -4,7 +4,6 @@ import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/
 import type { VectorRebuildProgress } from '../../../vector/vector-search-manager/types.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { withResourceTokenMeta } from '../shared.js'
-// globalMetrics removed
 
 /**
  * Get total tool count for health status

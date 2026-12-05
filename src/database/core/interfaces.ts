@@ -99,7 +99,7 @@ export interface IDatabaseConnection {
 
     /**
      * Execute a PRAGMA command.
-     * Wraps the driver-specific pragma call so callers don't need getRawDb().
+     * Wraps the driver-specific pragma call so callers don't need getNativeDb().
      */
     pragma(command: string): void
 

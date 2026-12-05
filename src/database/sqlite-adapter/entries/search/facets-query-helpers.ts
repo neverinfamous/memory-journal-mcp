@@ -166,7 +166,7 @@ function appendFacetTagFilters(
             conditions.push(membership.sql)
             params.push(...membership.params)
         }
-        // [INVARIANT] M1 read-side fallback: untagged legacy session-commits rows are also excluded.
+        // [INVARIANT] Read-side fallback: untagged legacy session-commits rows are also excluded.
         if (excludesCommitNarrative(expandedExcluded)) {
             conditions.push(legacyCommitExclusionSql('e'))
         }

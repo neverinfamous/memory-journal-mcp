@@ -290,7 +290,7 @@ export function performUpdateEntry(
         assertUpdateAllowed(id, existing, callerWorkspace, isRegisteredCaller, input)
 
         const scopedInput = resolveUpdateScope(id, existing, input, registry)
-        // [INVARIANT] M1 write guard: only canonical ENTRY_TYPES reach storage.
+        // [INVARIANT] Write guard: only canonical ENTRY_TYPES reach storage.
         const writeInput: UpdateEntryInput =
             scopedInput.entryType !== undefined
                 ? { ...scopedInput, entryType: guardEntryTypeWrite(scopedInput.entryType).entryType }

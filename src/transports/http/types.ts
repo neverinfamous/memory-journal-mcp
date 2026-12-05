@@ -83,8 +83,8 @@ export interface HttpTransportConfig {
 
     /**
      * Trust proxy headers for client IP extraction (default: false).
-     * When enabled, uses the leftmost IP from X-Forwarded-For for rate limiting.
-     * Only enable when running behind a trusted reverse proxy.
+     * When enabled, sets Express `'trust proxy'` to `'loopback'`, trusting only loopback
+     * reverse proxies and deriving `req.ip` from the rightmost untrusted hop for rate limiting.
      */
     trustProxy?: boolean | undefined
 

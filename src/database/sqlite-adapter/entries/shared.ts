@@ -151,7 +151,7 @@ export function rowsToEntries(tagsMgr: TagsManager, rows: unknown[]): JournalEnt
 }
 
 /**
- * Helper: Safely convert a row from execQuery/get to an object.
+ * Helper: Safely convert a row from stmt.get() to an object.
  */
 export function rowToObject(row: unknown): Record<string, unknown> | undefined {
     return isRecord(row) ? row : undefined

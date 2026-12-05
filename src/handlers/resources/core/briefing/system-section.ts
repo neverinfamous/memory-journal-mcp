@@ -6,8 +6,8 @@
  * local time, unreleased change summary, test health indicators,
  * active filter state, and operational configuration context.
  *
- * Heavy operations (file reads) are cached at module load to avoid
- * repeated I/O on every briefing read.
+ * File/git metadata is stored in lazy per-repo 60s-TTL LRU caches
+ * (`CACHE_TTL_MS = 60_000`, `CACHE_MAX_ENTRIES = 32`) to bound repeated I/O.
  */
 
 import * as fsPromises from 'node:fs/promises'
@@ -93,7 +93,7 @@ export interface SystemContext {
 }
 
 // ============================================================================
-// Cached Startup Data
+// Lazy Per-Repo TTL Caches
 // ============================================================================
 
 /**

@@ -10,7 +10,7 @@ const DUMMY_CREATE_SCOPE_SET = new Set<string>(DUMMY_ENTRY_CREATION_TOOL_NAMES)
 export { parsePositiveProjectNumber }
 
 /**
- * Resolve omitted `workspace_id` for direct MCP `create_entry` / `batch_create_entries` calls
+ * Resolve omitted `workspace_id` for direct MCP `create_entry` (and alias) calls
  * using live server configuration before `inputSchema` (`CreateEntrySchemaMcp`) runs.
  */
 function resolveSingleCreateScope(
@@ -139,6 +139,10 @@ export function isCreateWorkspaceScopeTool(toolName: string | undefined): boolea
     )
 }
 
+/**
+ * Resolve omitted `workspace_id` for direct MCP `create_entry` / `batch_create_entries` calls
+ * using live server configuration before `inputSchema` runs.
+ */
 export function resolveMcpCreateWorkspaceScope(
     toolName: string | undefined,
     toolArgs: Record<string, unknown>,

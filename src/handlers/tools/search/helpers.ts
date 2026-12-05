@@ -2,12 +2,8 @@
  * Search Group — Shared Helpers
  *
  * Extracted from search.ts to support the search/ module split.
- * Contains merge/dedup logic and shared constants.
+ * Contains merge/dedup logic and shared helpers.
  */
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 import { MAX_QUERY_LIMIT } from '../schemas.js'
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
