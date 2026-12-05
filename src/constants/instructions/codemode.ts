@@ -17,7 +17,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - **Template Literals & Backticks:** When passing multi-line strings or markdown with embedded backticks (e.g. inline code blocks like \`\` \`.npmrc\` \`\`), avoid raw unescaped backticks inside a template literal. Either escape them (\`\\\`\`\`) or pass the string safely via the \`context\` parameter and access it as \`context.myContent\`.
 - **Quotes & Escaping:** When passing strings with single quotes, double quotes, or backticks in Code Mode, avoid double-escaping backslashes (e.g. \`\\\\'\` or \`\\\\"\`), which prematurely terminates string literals in JavaScript. Pass complex content safely via \`context.content\`.
 - **Payload Objects & Raw JSON:** When calling Code Mode, structured dictionary objects (via \`payload\`, \`entry\`, or as a raw JSON string in \`code\`) containing task summaries, notes, changes, status, or action directives (e.g., \`{ action: "create", task: "...", changes: [...], notes: "..." }\`) are automatically translated and synthesized into type-safe \`mj.core.createEntry(...)\` or \`mj.admin.updateEntry(...)\` calls.
-- **Result Size Cap & Auto-Compaction:** By default, Code Mode enforces a 100KB result serialization boundary to protect LLM context windows. For large datasets or multi-entry queries, pass \`max_result_size: <bytes>\` (e.g. \`200 * 1024\` or \`500 * 1024\`, up to 50MB) in \`mj_execute_code\` parameters or context. When structured results exceed the limit, the sandbox automatically compacts oversized markdown content and long arrays so execution succeeds seamlessly.
+- **Result Size Cap & Auto-Compaction:** By default, Code Mode enforces a 100KB result serialization boundary to protect LLM context windows. For broad searches, pass \`compact: true\` (or \`max_content_chars\`) on \`mj.search.searchEntries\` / \`mj.team.teamSearch\` / \`mj.search.crossTeamSearch\` first; for full multi-entry payloads, pass \`max_result_size: <bytes>\` (e.g. \`200 * 1024\` or \`500 * 1024\`, up to 50MB) in \`mj_execute_code\` parameters or context. When structured results exceed the limit, the sandbox automatically compacts oversized markdown content and long arrays so execution succeeds seamlessly.
 
 ## API Namespace Map
 
@@ -33,7 +33,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - \`searchEntries(params)\`
 - \`searchByDateRange(params)\`
 - \`semanticSearch(params)\`
-- \`getVectorIndexStats({})\` *(database-wide; takes no parameters)*
+- \`getVectorIndexStats({})\` *(database-wide; takes no parameters; reports \`formatVersionStale\`, \`rebuildInProgress\`, \`rebuildProgress\`)*
 - \`listDeletedEntries(params)\`
 - \`crossTeamSearch(params)\`
 
@@ -61,7 +61,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - \`updateEntry(params)\`
 - \`deleteEntry(params)\`
 - \`restoreEntry(params)\`
-- \`rebuildVectorIndex(params)\`
+- \`rebuildVectorIndex(params)\` *(pass \`{ workspace_id: '*', background: true }\` on large corpora to avoid 30s Code Mode timeout)*
 - \`addToVectorIndex(params)\`
 - \`mergeTags(params)\`
 - \`batchCreateEntries(params)\`
