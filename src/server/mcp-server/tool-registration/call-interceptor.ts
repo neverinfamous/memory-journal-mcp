@@ -238,6 +238,8 @@ async function executeInterceptedToolCall(
             options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false
         const liveBriefing = resolveAndSyncLiveBriefing(context, options, customToolHandlerConfig, syncedState)
 
+        // [INVARIANT] `checkCallElementLimit` (DoS cap) runs before `enforcePreHealToolBlocks` so
+        // oversized payloads on blocked tools fail immediately with VALIDATION_ERROR (without logDenial).
         const limitErr = checkCallElementLimit(params?.arguments, options.maxToolInputElements)
         if (limitErr !== undefined) return limitErr
 

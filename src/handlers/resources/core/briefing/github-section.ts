@@ -136,7 +136,8 @@ function buildCopilotReviewsPromise(params: {
 }): Promise<Awaited<ReturnType<typeof fetchCopilotReviews>> | undefined> {
     const { repoGithub, owner, repo, config, issuesAndPrsPromise, loadCopilotSummary } = params
     if (!config.copilotReviews) return Promise.resolve(undefined)
-    const prefetchedPrs = config.prStatusBreakdown
+    const includePrs = config.prCount > 0 || config.prStatusBreakdown
+    const prefetchedPrs = includePrs
         ? issuesAndPrsPromise.then(
               (res) => res.allPrs ?? (res.degraded === true ? [] : undefined),
               () => []

@@ -24,17 +24,26 @@ export interface StaleAnchorSummary {
 const MAX_DIRTY_PATH_LOOKUP = 20
 
 /**
+ * [INVARIANT] Shared `commit-narrative` exclusion predicate used by the stale-anchor summary,
+ * dirty-path pivot, and active-threads hub/peer filtering so automated commit narratives never
+ * drown out high-signal notes/decisions.
+ */
+export function notCommitNarrativeSql(alias: string): string {
+    return `NOT EXISTS (
+                    SELECT 1 FROM entry_tags et
+                    CROSS JOIN tags t ON t.id = et.tag_id
+                    WHERE et.entry_id = ${alias}.id AND LOWER(t.name) = 'commit-narrative'
+                )`
+}
+
+/**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.
  * Commit-narrative entries are auto-anchored to hot files and flip to `stale` after any later commit,
  * so they are excluded as noise.
  */
 const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
-const NOT_COMMIT_NARRATIVE_SQL = `NOT EXISTS (
-                    SELECT 1 FROM entry_tags et
-                    CROSS JOIN tags t ON t.id = et.tag_id
-                    WHERE et.entry_id = m.id AND LOWER(t.name) = 'commit-narrative'
-                )`
+const NOT_COMMIT_NARRATIVE_SQL = notCommitNarrativeSql('m')
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)

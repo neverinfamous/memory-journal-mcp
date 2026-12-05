@@ -249,13 +249,20 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
                 const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
                 unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
                 e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
-            } catch {
-                // Ignore error if README.md is missing
+            } catch (error: unknown) {
+                logger.debug('Failed to read README badges during test-health check', {
+                    module: 'BRIEFING',
+                    error: error instanceof Error ? error.message : String(error),
+                })
             }
             return setCached(cachedTestHealth, cacheKey, { unitTests, e2eTests, coverage })
         }
         return setCached(cachedTestHealth, cacheKey, parseTestHealth(await readReadmeBadgeChunkAsync(root)))
-    } catch {
+    } catch (error: unknown) {
+        logger.debug('Failed to load briefing test health summary', {
+            module: 'BRIEFING',
+            error: error instanceof Error ? error.message : String(error),
+        })
         return setCached(cachedTestHealth, cacheKey, null)
     }
 }

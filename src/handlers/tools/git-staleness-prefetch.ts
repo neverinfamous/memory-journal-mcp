@@ -176,6 +176,7 @@ export interface PrefetchedCommitFiles {
     date: string
     files?: { file: string; oldFile?: string | undefined }[] | undefined
     isFilesTruncated?: boolean | undefined
+    nonSemantic?: boolean | undefined
 }
 
 export function normalizeRepoRelPath(p: string): string {
@@ -194,7 +195,12 @@ export function buildPrefetchedCommitCounter(
             paths.add(normalizeRepoRelPath(f.file))
             if (f.oldFile !== undefined) paths.add(normalizeRepoRelPath(f.oldFile))
         }
-        return { epochMs: Date.parse(c.date), paths, truncated: c.isFilesTruncated === true }
+        return {
+            epochMs: Date.parse(c.date),
+            paths,
+            truncated: c.isFilesTruncated === true,
+            nonSemantic: c.nonSemantic === true,
+        }
     })
     const windowTruncated = prefetched.length >= fetchCap
     const oldestMs = indexed.reduce(
@@ -208,7 +214,7 @@ export function buildPrefetchedCommitCounter(
         let hits = 0
         let sawTruncated = false
         for (const c of indexed) {
-            if (Number.isNaN(c.epochMs) || c.epochMs < sinceMs) continue
+            if (c.nonSemantic || Number.isNaN(c.epochMs) || c.epochMs < sinceMs) continue
             if (c.paths.has(target)) hits++
             else if (c.truncated) sawTruncated = true
         }

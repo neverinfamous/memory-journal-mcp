@@ -20,6 +20,7 @@ import {
 } from './shared.js'
 import { markUntrustedContentInline } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { logger } from '../../utils/logger.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { buildGraphNeighborhoodMarkdown } from './graph-neighborhood.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
@@ -106,15 +107,19 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                         )
                     }
                 } catch (error) {
-                    if (error instanceof ProtocolError) throw error;
+                    if (error instanceof ProtocolError) throw error
+                    const rawErr = error instanceof Error ? error.message : String(error)
+                    const sanitizedErr = sanitizeErrorMessageForResponse(rawErr)
                     if (targetRepo) {
-                        const rawErr = error instanceof Error ? error.message : String(error)
                         throw new ProtocolError(
                             ProtocolErrorCode.InternalError,
-                            `GitHub integration failed: ${sanitizeErrorMessageForResponse(rawErr)}`
+                            `GitHub integration failed: ${sanitizedErr}`
                         )
                     }
-                    // Fallback to DB if GitHub fails for default case
+                    logger.warning('Recent actions GitHub fetch failed; falling back to DB', {
+                        module: 'RESOURCES',
+                        error: sanitizedErr,
+                    })
                 }
 
                 const entries = context.db.getWorkflowActionEntries(10, resourceWorkspace(context))

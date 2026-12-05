@@ -5129,4 +5129,80 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             mjCtxEntries: 'undefined',
         })
     })
+
+    it('excludes commit-narrative hubs/peers and older long-tail inbound hubs in queryActiveThreads', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-active-threads-noise-'))
+        const localDb = new DatabaseAdapter(':memory:')
+        await localDb.initialize()
+        try {
+            const { queryActiveThreads } = await import('../../src/database/sqlite-adapter/graph-pivots.js')
+            const nativeDb = (
+                localDb as unknown as {
+                    connection: { getNativeDb: () => Parameters<typeof queryActiveThreads>[0] }
+                }
+            ).connection.getNativeDb()
+
+            const cnHub = localDb.createEntry({
+                content: 'Noisy commit-narrative hub',
+                entryType: 'technical_note',
+                tags: ['commit-narrative'],
+                workspaceId: 'ws-noise',
+                projectNumber: 5,
+            })
+            for (let i = 0; i < 6; i++) {
+                const peer = localDb.createEntry({
+                    content: `Commit narrative peer ${String(i)}`,
+                    entryType: 'technical_note',
+                    tags: ['commit-narrative'],
+                    workspaceId: 'ws-noise',
+                    projectNumber: 5,
+                })
+                localDb.linkEntries(peer.id, cnHub.id, 'references', undefined, 'ws-noise')
+            }
+
+            const oldHub = localDb.createEntry({
+                content: 'Older long-tail inbound hub',
+                entryType: 'technical_note',
+                workspaceId: 'ws-noise',
+                projectNumber: 5,
+            })
+            const oldDate = new Date(Date.now() - 8 * 86_400_000).toISOString()
+            for (let i = 0; i < 6; i++) {
+                const peer = localDb.createEntry({
+                    content: `Old inbound peer ${String(i)}`,
+                    entryType: 'technical_note',
+                    workspaceId: 'ws-noise',
+                    projectNumber: 5,
+                })
+                localDb.linkEntries(peer.id, oldHub.id, 'references', undefined, 'ws-noise')
+            }
+            nativeDb
+                .prepare(`UPDATE relationships SET created_at = ? WHERE to_entry_id = ?`)
+                .run(oldDate, oldHub.id)
+
+            const freshHub = localDb.createEntry({
+                content: 'Fresh high-signal architecture hub',
+                entryType: 'project_decision',
+                workspaceId: 'ws-noise',
+                projectNumber: 5,
+            })
+            for (let i = 0; i < 3; i++) {
+                const peer = localDb.createEntry({
+                    content: `Fresh peer ${String(i)}`,
+                    entryType: 'technical_note',
+                    workspaceId: 'ws-noise',
+                    projectNumber: 5,
+                })
+                localDb.linkEntries(peer.id, freshHub.id, 'implements', undefined, 'ws-noise')
+            }
+
+            const sinceIso = new Date(Date.now() - 14 * 86_400_000).toISOString()
+            const threads = queryActiveThreads(nativeDb, sinceIso, 5, 'ws-noise')
+            expect(threads.map((t) => t.entryId)).not.toContain(cnHub.id)
+            expect(threads[0]?.entryId).toBe(freshHub.id)
+        } finally {
+            localDb.close()
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
 })

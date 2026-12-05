@@ -128,13 +128,13 @@ function createImportanceFilter(
         if (missingIds.length > 0) {
             if (typeof context.db.getImportanceScoresByIds === 'function') {
                 const scoreMap = context.db.getImportanceScoresByIds(missingIds, targetWs)
-                for (const [id, imp] of scoreMap) {
-                    importanceScoreCache.set(id, imp.score)
+                for (const id of missingIds) {
+                    importanceScoreCache.set(id, scoreMap.get(id)?.score ?? 0)
                 }
             } else if (typeof context.db.getEntriesByIdsWithImportance === 'function') {
                 const hydratedMap = context.db.getEntriesByIdsWithImportance(missingIds, targetWs)
-                for (const [id, hydrated] of hydratedMap) {
-                    importanceScoreCache.set(id, hydrated.importance.score)
+                for (const id of missingIds) {
+                    importanceScoreCache.set(id, hydratedMap.get(id)?.importance.score ?? 0)
                 }
             }
         }

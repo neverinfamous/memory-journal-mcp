@@ -186,7 +186,7 @@ describe('Pass 135 Performance Audit Remediations', () => {
             project_number: 1,
             project_owner: 'neverinfamous',
             is_archived: false,
-            author: 'chris',
+            author: 'alice',
             auto_context: JSON.stringify({ commits: ['abcdef1'] }),
             anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', status: 'valid' }],
             relationships: [{ to_entry_id: 2, relationship_type: 'implements' }],

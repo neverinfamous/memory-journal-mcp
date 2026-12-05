@@ -6,6 +6,7 @@ import { sendProgress } from '../../utils/progress-utils.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { resolveGitWorkingDirAsync, runCheckEntryStaleness } from './git-staleness.js'
+import { isNonSemanticCommitSubject } from './git-staleness-noise.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { StrictProjectNumberSchema } from './schemas.js'
 import {
@@ -249,7 +250,7 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
         name: 'check_entry_staleness',
         title: 'Check Entry Staleness',
         description:
-            "Check if a journal entry's anchors have been modified or deleted in git since the entry was created.",
+            "Check if a journal entry's anchors have been modified or deleted in git since the entry was created (ignores docs/style/chore(docs|badges) commits and reverts stale anchors to valid when no semantic commits remain).",
         group: 'git',
         inputSchema: CheckEntryStalenessInputSchemaMcp,
         outputSchema: CheckEntryStalenessOutputSchema,
@@ -265,7 +266,7 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
                 context,
                 (anchorPath, since, cwd, maxCount) =>
                     fetchCommits({ path: anchorPath, since, maxCount, summary: true }, cwd).then(
-                        (c) => c.length
+                        (c) => c.filter((x) => !isNonSemanticCommitSubject(x.subject)).length
                     ),
                 (since, cwd, maxCount) => prefetchCommitFilesSince(since, cwd, maxCount)
             ),

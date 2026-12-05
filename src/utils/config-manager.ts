@@ -18,11 +18,16 @@ import {
     type UpdateConfigOptions,
 } from './config-manager-helpers.js'
 import {
-    applyMutatedProvenance,
     resolveReloadedCodemode,
     resolveReloadedToolFilter,
     type ConfigProvenanceState,
 } from './config-manager-reload.js'
+import {
+    recordPersistableMutations,
+    restoreProvenance,
+    snapshotProvenance,
+    type ProvenanceSnapshot,
+} from './config-manager-provenance.js'
 import {
     parseRawConfigFileWithContent,
     parseRawConfigObjectFromFile,
@@ -202,15 +207,19 @@ export class ConfigManager extends EventEmitter {
             nextConfig = { ...nextConfig, briefingConfig: nextBc }
         }
         const prevProvenance =
-            persist && this.configFilePath ? this.snapshotProvenance() : undefined
+            persist && this.configFilePath ? snapshotProvenance(this.provenanceView()) : undefined
         if (persist) {
-            this.recordPersistableMutations(prevConfig, newConfig, nextConfig, options)
+            const provenance = this.provenanceView()
+            recordPersistableMutations(provenance, prevConfig, newConfig, nextConfig, options)
+            this.applyProvenanceFlags(provenance)
         }
         this.config = nextConfig
 
         const persistError = persist && this.configFilePath ? this.persistToFile() : undefined
         if (persistError !== undefined && prevProvenance !== undefined) {
-            this.restoreProvenance(prevProvenance)
+            const provenance = this.provenanceView()
+            restoreProvenance(provenance, prevProvenance)
+            this.applyProvenanceFlags(provenance)
         } else if (persist && this.configFilePath && persistError === undefined) {
             for (const key of this.briefingKeysFromFile) {
                 const persistedVal = nextConfig.briefingConfig[key]
@@ -224,47 +233,17 @@ export class ConfigManager extends EventEmitter {
         return persistError
     }
 
-    private snapshotProvenance(): {
-        toolFilterFromFile: boolean
-        codemodeFromFile: boolean
-        defaultWorkspaceIdFromFile: boolean
-        defaultProjectNumberFromFile: boolean
-        briefingKeysFromFile: Set<BriefingConfigurableKey>
-    } {
+    private provenanceView(): ConfigProvenanceState {
         return {
-            toolFilterFromFile: this.toolFilterFromFile,
-            codemodeFromFile: this.codemodeFromFile,
-            defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
-            defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
-            briefingKeysFromFile: new Set(this.briefingKeysFromFile),
-        }
-    }
-
-    private restoreProvenance(snapshot: ReturnType<ConfigManager['snapshotProvenance']>): void {
-        this.toolFilterFromFile = snapshot.toolFilterFromFile
-        this.codemodeFromFile = snapshot.codemodeFromFile
-        this.defaultWorkspaceIdFromFile = snapshot.defaultWorkspaceIdFromFile
-        this.defaultProjectNumberFromFile = snapshot.defaultProjectNumberFromFile
-        this.briefingKeysFromFile.clear()
-        for (const key of snapshot.briefingKeysFromFile) {
-            this.briefingKeysFromFile.add(key)
-        }
-    }
-
-    private recordPersistableMutations(
-        prevConfig: DynamicConfig,
-        newConfig: Partial<DynamicConfig>,
-        nextConfig: DynamicConfig,
-        options?: UpdateConfigOptions
-    ): void {
-        const provenance: ConfigProvenanceState = {
             toolFilterFromFile: this.toolFilterFromFile,
             codemodeFromFile: this.codemodeFromFile,
             defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
             defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
             briefingKeysFromFile: this.briefingKeysFromFile,
         }
-        applyMutatedProvenance(provenance, prevConfig, newConfig, nextConfig, options)
+    }
+
+    private applyProvenanceFlags(provenance: ProvenanceSnapshot | ConfigProvenanceState): void {
         this.toolFilterFromFile = provenance.toolFilterFromFile
         this.codemodeFromFile = provenance.codemodeFromFile
         this.defaultWorkspaceIdFromFile = provenance.defaultWorkspaceIdFromFile

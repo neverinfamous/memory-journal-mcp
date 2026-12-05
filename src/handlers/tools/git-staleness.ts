@@ -154,6 +154,7 @@ export async function evaluateAnchorStaleness(
                 newStatus = 'stale'
             } else if (
                 anchor.status === 'pending' ||
+                anchor.status === 'stale' ||
                 anchor.status === 'invalidated' ||
                 anchor.status === 'unresolvable'
             ) {

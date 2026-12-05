@@ -194,10 +194,13 @@ export async function fetchIssuesAndPrs(
         return { openIssues: 0, openPRs: 0 }
     }
     try {
-        const prState = config.prStatusBreakdown ? ('all' as const) : ('open' as const)
+        const fetchAllPrs = config.prStatusBreakdown || config.copilotReviews
+        const prState = fetchAllPrs ? ('all' as const) : ('open' as const)
         const prLimit = config.prStatusBreakdown
             ? Math.max(20, config.prCount)
-            : config.prCount
+            : config.copilotReviews
+              ? Math.max(10, config.prCount)
+              : config.prCount
 
         // [INTENT] allSettled: an issues failure must not blank the PRs row (and vice versa).
         const [issuesSettled, prsSettled] = await Promise.allSettled([
@@ -222,12 +225,16 @@ export async function fetchIssuesAndPrs(
                       title: sliceUntrustedInline(i.title, MAX_BRIEFING_TITLE_LEN, '…'),
                   }))
                 : undefined
-        const openPRs = config.prStatusBreakdown
+        const openPrsForList =
+            !config.prStatusBreakdown && config.copilotReviews
+                ? prs.filter((p) => p.state === 'OPEN')
+                : prs
+        const openPRs = fetchAllPrs
             ? prs.filter((p) => p.state === 'OPEN').length
             : prs.length
         const openPrList =
-            config.prCount > 0 && prs.length > 0
-                ? prs.slice(0, config.prCount).map((p) => ({
+            config.prCount > 0 && openPrsForList.length > 0
+                ? openPrsForList.slice(0, config.prCount).map((p) => ({
                       number: p.number,
                       title: sliceUntrustedInline(p.title, MAX_BRIEFING_TITLE_LEN, '…'),
                       state: p.state,

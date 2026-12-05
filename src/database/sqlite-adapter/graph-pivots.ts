@@ -11,6 +11,7 @@
 
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
+import { notCommitNarrativeSql } from './graph-pivots-signals.js'
 export {
     queryAnchoredEntriesForPaths,
     queryOpenBlockers,
@@ -117,11 +118,11 @@ function utcDateFloor(iso: string): string {
 }
 
 /**
- * Recency-weighted hubs of active work: scores entries by deduplicated `(hub, peer)` links
- * created on/after `sinceIso` (scanning covering `idx_relationships_created_at`) with a 3-day
- * hyperbolic half-life. Inbound links carry full weight; outbound links only count when the
- * peer itself is recent and are soft-capped so one-shot consolidation/NREM rollups never drown
- * out active multi-entry threads.
+ * Recency-weighted hubs of active work: scores non-`commit-narrative` entries by deduplicated
+ * `(hub, peer)` links created on/after `sinceIso` (scanning covering `idx_relationships_created_at`)
+ * with quadratic 3-day decay `1 / (1 + (d/3)^2)`. Inbound links are capped at `3.0` and outbound
+ * links only count when the peer itself is recent (capped at `1.5`), preventing older hubs and
+ * automated consolidation/commit-narrative chains from drowning out active threads.
  */
 export function queryActiveThreads(
     db: Database,
@@ -135,8 +136,8 @@ export function queryActiveThreads(
     const toWs = scoped ? ' AND mt.workspace_id = ?' : ''
     const sinceFloor = utcDateFloor(sinceIso)
     const params: unknown[] = scoped
-        ? [sinceFloor, sinceIso, ws, ws, nowIso, nowIso, sinceFloor, sinceIso, limit]
-        : [sinceFloor, sinceIso, nowIso, nowIso, sinceFloor, sinceIso, limit]
+        ? [sinceFloor, sinceIso, nowIso, ws, ws, sinceFloor, sinceIso, limit]
+        : [sinceFloor, sinceIso, nowIso, sinceFloor, sinceIso, limit]
     const rows = db
         .prepare<
             unknown[],
@@ -149,20 +150,23 @@ export function queryActiveThreads(
                    AND r.from_entry_id != r.to_entry_id
              ),
              scoped_edges AS MATERIALIZED (
-                 SELECT re.from_entry_id, re.to_entry_id, re.created_at, mt.timestamp AS to_ts
+                 SELECT re.from_entry_id, re.to_entry_id, re.created_at, mt.timestamp AS to_ts,
+                        MAX(0.0, julianday(?) - julianday(re.created_at)) / 3.0 AS age_scaled
                  FROM recent_edges re
                  CROSS JOIN memory_journal mf ON mf.id = re.from_entry_id AND mf.deleted_at IS NULL${fromWs}
+                   AND ${notCommitNarrativeSql('mf')}
                  CROSS JOIN memory_journal mt ON mt.id = re.to_entry_id AND mt.deleted_at IS NULL${toWs}
+                   AND ${notCommitNarrativeSql('mt')}
              ),
              hub_peers AS (
                  SELECT to_entry_id AS hub, from_entry_id AS peer,
-                        MAX(1.0 / (1.0 + MAX(0.0, julianday(?) - julianday(created_at)) / 3.0)) AS weight,
+                        MAX(1.0 / (1.0 + age_scaled * age_scaled)) AS weight,
                         1 AS is_inbound
                  FROM scoped_edges
                  GROUP BY to_entry_id, from_entry_id
                  UNION ALL
                  SELECT from_entry_id AS hub, to_entry_id AS peer,
-                        MAX(0.5 / (1.0 + MAX(0.0, julianday(?) - julianday(created_at)) / 3.0)) AS weight,
+                        MAX(0.5 / (1.0 + age_scaled * age_scaled)) AS weight,
                         0 AS is_inbound
                  FROM scoped_edges
                  WHERE to_ts >= ? AND julianday(to_ts) >= julianday(?)
@@ -176,7 +180,7 @@ export function queryActiveThreads(
              top_ids AS MATERIALIZED (
                  SELECT dp.hub AS entry_id,
                         COUNT(*) AS recent_links,
-                        SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END)
+                        MIN(3.0, SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END))
                           + MIN(1.5, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)) AS activity_score
                  FROM dedup_peers dp
                  GROUP BY dp.hub

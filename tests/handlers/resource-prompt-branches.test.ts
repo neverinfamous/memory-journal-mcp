@@ -18,6 +18,7 @@ import { getWorkflowPromptDefinitions } from '../../src/handlers/prompts/workflo
 import { getAnalyticsPromptDefinitions } from '../../src/handlers/prompts/analytics.js'
 import { getTeamResourceDefinitions } from '../../src/handlers/resources/team.js'
 import { getGraphResourceDefinitions } from '../../src/handlers/resources/graph.js'
+import { logger } from '../../src/utils/logger.js'
 
 // ============================================================================
 // Helpers
@@ -275,6 +276,7 @@ describe('Graph resources — branch coverage', () => {
         })
 
         it('should fallback to database when github throws', async () => {
+            vi.mocked(logger.warning).mockClear()
             const resource = resources.find((r) => r.uri === 'memory://actions/recent')!
             const context = createMockContext({
                 github: {
@@ -289,6 +291,10 @@ describe('Graph resources — branch coverage', () => {
                 context as never
             )) as Record<string, unknown>
             expect((result as any).data.source).toBe('database')
+            expect(logger.warning).toHaveBeenCalledWith(
+                'Recent actions GitHub fetch failed; falling back to DB',
+                expect.objectContaining({ module: 'RESOURCES', error: expect.any(String) })
+            )
         })
 
         it('should fallback when repo info has no owner', async () => {

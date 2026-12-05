@@ -16,6 +16,7 @@ import { ValidationError } from '../../../types/errors.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
 import { coerceFiniteNumberString, coerceIntString, relaxedNumber } from '../schemas.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
+import { MAX_BRIEFING_COUNT } from '../../../handlers/resources/briefing-config.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 
 function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
@@ -102,8 +103,8 @@ export const updateConfigurationSchema = z.preprocess(
                 .describe(
                     'A comma-separated list of tool groups to enable, or a preset ("full", "starter", "essential", "readonly", "codemode")'
                 ),
-            briefing_entries: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_commits: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
+            briefing_entries: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_commits: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
             briefing_importance_threshold: z
                 .preprocess(coerceFiniteNumberString, z.number().min(0).max(1))
                 .optional(),
@@ -111,13 +112,13 @@ export const updateConfigurationSchema = z.preprocess(
                 .boolean()
                 .optional()
                 .describe('Show the Insights row (GitHub repo stats/traffic + analytics digest); false skips those calls'),
-            briefing_summaries: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
+            briefing_summaries: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
             briefing_include_team: z.boolean().optional(),
-            briefing_issues: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_prs: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
+            briefing_issues: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_prs: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
             briefing_pr_status: z.boolean().optional(),
-            briefing_milestones: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_workflows: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
+            briefing_milestones: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_workflows: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
             briefing_workflow_status: z.boolean().optional(),
             briefing_copilot: z.boolean().optional(),
             briefing_graph: z

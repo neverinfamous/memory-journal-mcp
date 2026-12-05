@@ -707,6 +707,45 @@ describe('buildGitHubSection', () => {
         expect(getWorkflowRuns).toHaveBeenCalledTimes(1)
     })
 
+    it('prefetches all PRs once when copilotReviews and prCount > 0 are enabled without prStatusBreakdown', async () => {
+        const getPullRequests = vi.fn().mockResolvedValue([
+            {
+                number: 10,
+                title: 'Open PR',
+                url: 'https://github.com/org/repo/pull/10',
+                state: 'OPEN',
+            },
+            {
+                number: 9,
+                title: 'Merged PR',
+                url: 'https://github.com/org/repo/pull/9',
+                state: 'MERGED',
+            },
+        ])
+        const getCopilotReviewSummary = vi.fn().mockResolvedValue({
+            state: 'approved',
+            comments: [],
+        })
+        const github = createMockGitHub({
+            getPullRequests,
+            getCopilotReviewSummary,
+        })
+        const result = await buildGitHubSection(
+            github as never,
+            defaultConfig({
+                prCount: 2,
+                prStatusBreakdown: false,
+                copilotReviews: true,
+            }) as never
+        )
+
+        expect(getPullRequests).toHaveBeenCalledTimes(1)
+        expect(getPullRequests).toHaveBeenCalledWith('neverinfamous', 'memory-journal-mcp', 'all', 10)
+        expect(result!.openPRs).toBe(1)
+        expect(result!.openPrList?.map((p) => p.number)).toEqual([10])
+        expect(result!.copilotReviews?.reviewed).toBe(2)
+    })
+
     // ========================================================================
     // Top-level error
     // ========================================================================

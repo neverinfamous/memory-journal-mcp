@@ -103,7 +103,7 @@ describe('Team Part 3 Suite 11 Schema & Handler Boundaries', () => {
             isPersonal: false,
             workspaceId: 'test-ws',
             projectNumber: 999,
-            author: 'chris',
+            author: 'alice',
         })
 
         const tools = getTeamTools({ db: personalDb, teamDb, config })

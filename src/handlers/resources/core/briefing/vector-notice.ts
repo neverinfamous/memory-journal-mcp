@@ -10,12 +10,34 @@ export interface StaleVectorUpgradeNotice {
     teamToolHint?: string | undefined
 }
 
+const VECTOR_NOTICE_TTL_MS = 60_000
+let staleCountCache = new WeakMap<object, { at: number; count: number }>()
+
+export function __resetVectorNoticeCacheForTests(): void {
+    staleCountCache = new WeakMap()
+}
+
 function readStaleCount(vm: ResourceContext['vectorManager'], label: string): number {
     if (vm === undefined || vm === null) return 0
+    const now = Date.now()
     try {
+        if (typeof vm.isFormatVersionStale === 'function' && !vm.isFormatVersionStale()) {
+            staleCountCache.delete(vm)
+            return 0
+        }
+        const cached = staleCountCache.get(vm)
+        if (cached !== undefined && now - cached.at < VECTOR_NOTICE_TTL_MS) {
+            return cached.count
+        }
         const stats = vm.getStats()
-        if (!stats.formatVersionStale || stats.rebuildInProgress) return 0
-        return stats.itemCount !== null && stats.itemCount > 0 ? stats.itemCount : 0
+        const count =
+            !stats.formatVersionStale || stats.rebuildInProgress
+                ? 0
+                : stats.itemCount !== null && stats.itemCount > 0
+                  ? stats.itemCount
+                  : 0
+        staleCountCache.set(vm, { at: now, count })
+        return count
     } catch (error: unknown) {
         logger.debug('Skipping stale vector briefing notice after stats read error', {
             module: 'BRIEFING',

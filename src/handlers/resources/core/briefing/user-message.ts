@@ -10,17 +10,16 @@
 
 import {
     assembleBriefingTable,
-    buildConfigLines,
     buildFlagsAlert,
     buildGitHistoryLines,
     buildGithubParts,
     buildGraphLines,
-    buildInsightsLines,
     buildJournalParts,
     buildTrackingParts,
     formatCiDisplay,
     type BriefingUserMessageOptions,
 } from './user-message-sections.js'
+import { buildConfigLines, buildInsightsLines } from './user-message-config-insights.js'
 
 export type { BriefingUserMessageOptions }
 

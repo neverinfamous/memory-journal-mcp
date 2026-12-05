@@ -1,6 +1,7 @@
 import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import type { ToolFilterConfig } from '../filtering/tool-filter.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
+import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
 import { logger } from './logger.js'
 import { isForbiddenProjectKey } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
@@ -103,7 +104,6 @@ export interface UpdateConfigOptions {
     mutatedFields?: MutatedConfigFields
 }
 
-const MAX_BRIEFING_CONFIG_COUNT = 100
 const INT_STR_RE = /^(?:0|[1-9]\d*)$/
 const UNIT_FLOAT_STR_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
 
@@ -137,7 +137,7 @@ export function parseBriefingConfigValue(
         return undefined
     }
     if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_CONFIG_COUNT
+        return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_COUNT
             ? Object.is(value, -0)
                 ? 0
                 : value
@@ -147,7 +147,7 @@ export function parseBriefingConfigValue(
         const raw = value.trim()
         if (raw === '' || !INT_STR_RE.test(raw)) return undefined
         const parsed = Number(raw)
-        return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_BRIEFING_CONFIG_COUNT
+        return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_BRIEFING_COUNT
             ? parsed
             : undefined
     }
@@ -166,7 +166,7 @@ export function isValidBriefingConfigValue(
         typeof value === 'number' &&
         Number.isSafeInteger(value) &&
         value >= 0 &&
-        value <= MAX_BRIEFING_CONFIG_COUNT
+        value <= MAX_BRIEFING_COUNT
     )
 }
 

@@ -325,6 +325,49 @@ describe('buildTeamContext', () => {
         )
     })
 
+    it('caches missing batch importance ids as 0 without falling back to per-entry calculateImportance', () => {
+        const calculateImportance = vi.fn().mockReturnValue({ score: 0.9 })
+        const getImportanceScoresByIds = vi.fn().mockReturnValue(
+            new Map([[43, { score: 0.9, breakdown: { significance: 0, relationships: 0, causal: 0, recency: 0 } }]])
+        )
+        const db = createMockDb({
+            calculateImportance,
+            getImportanceScoresByIds,
+            searchEntries: vi.fn().mockImplementation((_q: string, opts: { tags?: string[]; entryType?: string }) => {
+                if (opts?.tags?.includes('session-summary') || opts?.entryType === 'retrospective') {
+                    return { entries: [] }
+                }
+                return {
+                    entries: [
+                        {
+                            id: 42,
+                            timestamp: '2025-01-15T10:00:00Z',
+                            entryType: 'technical_note',
+                            content: 'Entry omitted from batch importance map',
+                            tags: ['test'],
+                        },
+                        {
+                            id: 43,
+                            timestamp: '2025-01-15T11:00:00Z',
+                            entryType: 'technical_note',
+                            content: 'Entry present in batch importance map',
+                            tags: ['test'],
+                        },
+                    ],
+                }
+            }),
+        })
+        const result = buildJournalContext(
+            { db } as never,
+            createMockConfig({ briefingImportanceThreshold: 0.5, entryCount: 3, summaryCount: 1 }) as never,
+            undefined,
+            'ws'
+        )
+        expect(getImportanceScoresByIds).toHaveBeenCalledWith([42, 43], 'ws')
+        expect(calculateImportance).not.toHaveBeenCalled()
+        expect(result.latestEntries.map((e) => e.id)).toEqual([43])
+    })
+
     it('prefers non-commit-narrative entries in Latest when commitCount > 0 and keeps them when commitCount === 0', () => {
         const mixedEntries = {
             entries: [

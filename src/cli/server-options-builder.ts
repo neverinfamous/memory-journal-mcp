@@ -26,11 +26,8 @@ import {
     resolveTeamDefaultRoleOption,
     type CatchConfig,
 } from './server-options-groups.js'
-import {
-    resolveConfiguredDefaultScope,
-    resolveServerHostOption,
-    resolveToolFilterOption,
-} from './server-options-scope.js'
+import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
+import { resolveConfiguredDefaultScope, resolveServerHostOption, resolveToolFilterOption } from './server-options-scope.js'
 
 export { assertAdditionalTeamDbIsNotSymlink }
 
@@ -64,8 +61,6 @@ function resolveCopilotEnvKey(): string {
     const aligned = process.env['BRIEFING_COPILOT']
     return aligned !== undefined && aligned.trim() !== '' ? 'BRIEFING_COPILOT' : 'BRIEFING_COPILOT_REVIEWS'
 }
-
-const MAX_BRIEFING_COUNT = 100
 
 function resolveBriefingPrCount(resolver: ConfigResolver): number {
     // [INVARIANT] Primary `briefingPrs` beats legacy `briefingPrCount` on CLI and config file.

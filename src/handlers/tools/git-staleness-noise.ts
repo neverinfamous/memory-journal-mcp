@@ -1,0 +1,45 @@
+/**
+ * Non-semantic conventional commit subject classifier for anchor staleness checks.
+ *
+ * [INTENT] Doc-only, comment-hygiene, formatting, and badge-chore commits churn
+ * file modification timestamps without changing runtime behavior, so ignoring them
+ * prevents noisy false-positive `stale` anchor ratcheting in `check_entry_staleness`.
+ */
+
+const NON_SEMANTIC_TYPES: ReadonlySet<string> = new Set(['docs', 'style'])
+const NON_SEMANTIC_CHORE_SCOPES: ReadonlySet<string> = new Set(['docs', 'badges'])
+
+/**
+ * Single-pass conventional-commit subject parser returning `true` for
+ * `docs(...)?: ...`, `style(...)?: ...`, and `chore(docs|badges): ...` (with optional `!`).
+ */
+export function isNonSemanticCommitSubject(subject: string): boolean {
+    const s = subject.trimStart().toLowerCase()
+    const len = s.length
+    let i = 0
+    while (i < len) {
+        const code = s.charCodeAt(i)
+        if (code < 97 || code > 122) break
+        i++
+    }
+    if (i === 0 || i >= len) return false
+    const type = s.slice(0, i)
+
+    let scope: string | undefined
+    if (s[i] === '(') {
+        const closeIdx = s.indexOf(')', i + 1)
+        if (closeIdx === -1) return false
+        const inner = s.slice(i + 1, closeIdx).trim()
+        if (inner === '' || inner.includes('\n') || inner.includes(':')) return false
+        scope = inner
+        i = closeIdx + 1
+    }
+
+    if (i < len && s[i] === '!') {
+        i++
+    }
+    if (i >= len || s[i] !== ':') return false
+
+    if (NON_SEMANTIC_TYPES.has(type)) return true
+    return type === 'chore' && scope !== undefined && NON_SEMANTIC_CHORE_SCOPES.has(scope)
+}

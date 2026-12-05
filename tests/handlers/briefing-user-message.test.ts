@@ -881,4 +881,34 @@ describe('formatUserMessage', () => {
         expect(result).toContain('50% of entries are orphaned')
         expect(result).not.toContain('optimize-journal')
     })
+
+    it('rejects workflow URLs containing Unicode line/paragraph separators (\\u2028/\\u2029)', () => {
+        const result = formatUserMessage({
+            ...baseOpts(),
+            github: {
+                repo: 'neverinfamous/memory-journal-mcp',
+                branch: 'main',
+                ci: 'passing',
+                openIssues: 0,
+                openPRs: 0,
+                milestones: [],
+                workflowSummary: {
+                    passing: 1,
+                    failing: 0,
+                    pending: 0,
+                    cancelled: 0,
+                    runs: [
+                        {
+                            name: 'CI',
+                            conclusion: 'success',
+                            url: 'https://github.com/org/repo/actions/runs/1\u2028evil',
+                        },
+                    ],
+                },
+            },
+        })
+
+        expect(result).not.toContain('[CI](')
+        expect(result).toContain('✅ CI')
+    })
 })

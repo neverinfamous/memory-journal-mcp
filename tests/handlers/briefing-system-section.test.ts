@@ -18,6 +18,7 @@ import {
 } from '../../src/handlers/resources/core/briefing/system-section.js'
 import * as systemSectionHelpers from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
+import { logger } from '../../src/utils/logger.js'
 
 
 
@@ -251,6 +252,44 @@ describe('buildBriefingSystemSummary', () => {
             const detected = await systemSectionHelpers.readCodeMapPathAsync(tmpRoot)
             expect(detected).toBeNull()
         } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('logs debug and returns testHealth: null when coverage-summary.json is corrupt', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `mj-cov-corrupt-${crypto.randomUUID()}-`))
+        const debugSpy = vi.spyOn(logger, 'debug').mockImplementation(() => undefined)
+        try {
+            const covDir = path.join(tmpRoot, '.test-output', 'coverage')
+            fs.mkdirSync(covDir, { recursive: true })
+            fs.writeFileSync(path.join(covDir, 'coverage-summary.json'), '{not-valid-json', 'utf8')
+            const result = await buildBriefingSystemSummary(
+                {
+                    commitCount: 0,
+                    entryCount: 3,
+                    includeTeam: false,
+                    issueCount: 0,
+                    prCount: 0,
+                    prStatusBreakdown: false,
+                    workflowCount: 0,
+                    workflowStatusBreakdown: false,
+                    copilotReviews: false,
+                },
+                null,
+                tmpRoot,
+                0,
+                'ws'
+            )
+            expect(result.testHealth).toBeNull()
+            expect(debugSpy).toHaveBeenCalledWith(
+                'Failed to load briefing test health summary',
+                expect.objectContaining({
+                    module: 'BRIEFING',
+                    error: expect.any(String),
+                })
+            )
+        } finally {
+            debugSpy.mockRestore()
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })

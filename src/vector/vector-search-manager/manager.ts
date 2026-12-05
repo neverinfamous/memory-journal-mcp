@@ -24,7 +24,7 @@ import {
     DISPOSED_MANAGER_ERROR, disposePipelineHandle, drainVectorPendingState,
     filterLiveVectorsForUpsert, flushPendingVectorRemovals,
     generateValidatedBatchEmbeddingsSettled, generateValidatedSingleEmbedding,
-    isEntryLiveForVectorUpsert, loadDefaultEmbeddingSession,
+    isEmbeddingFormatVersionStale, isEntryLiveForVectorUpsert, loadDefaultEmbeddingSession,
     runAddBatchVectorEntries, runAddSingleVectorEntry, trackVectorRead, withModelLoadLock,
 } from './lifecycle-helpers.js'
 
@@ -359,6 +359,12 @@ export class VectorSearchManager {
                 },
             })
         )
+    }
+
+    /** Fast format-version staleness check using `hasVectors()` first, skipping `COUNT(*)`. */
+    public isFormatVersionStale(): boolean {
+        if (this.disposed || this.isRebuildInProgress()) return false
+        return isEmbeddingFormatVersionStale(this.dbAdapter)
     }
 
     /** Helper to get vector search statistics */
