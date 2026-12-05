@@ -1,0 +1,273 @@
+/**
+ * Memory Journal MCP Server - `adversarial-plan-review` prompt definition.
+ * [INTENT] Extracted from `adversarial.ts` so portable shift-left design gates distilled
+ * from the code-quality, performance, and security audits stay modular under 500 lines.
+ */
+
+import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { ICON_PROMPT } from '../../constants/icons.js'
+import type { InternalPromptDef, PromptMessage } from './index.js'
+import type { BriefingConfig } from '../resources/shared.js'
+import { AUDIT_PROMPT_REVISION, buildSharedAuditPreamble } from './adversarial-audit-factory.js'
+import {
+    planReviewArgsSchema,
+    PLAN_REVIEW_ARGUMENTS,
+    buildCopilotStep,
+    sanitizeCopilotTarget,
+    sanitizePromptTarget,
+    buildPlanReviewPriorContextSection,
+    buildSubagentProtocolGuidance,
+    validateAdversarialPromptScope,
+} from './adversarial-helpers.js'
+
+export const PLAN_REVIEW_PROMPT_REVISION = AUDIT_PROMPT_REVISION
+
+/** Review depth profiles controlling which dimensions receive full scrutiny. */
+export type ReviewDepth = 'light' | 'standard' | 'deep'
+
+/**
+ * Review dimension definitions with weights.
+ * Weights reflect relative importance in the scoring rubric.
+ */
+export const REVIEW_DIMENSIONS = [
+    {
+        dimension: 'Correctness',
+        weight: 3,
+        focus: 'Logic errors, edge cases, race conditions, error handling gaps, incorrect assumptions about existing APIs',
+    },
+    {
+        dimension: 'Security',
+        weight: 3,
+        focus: 'Injection vectors, auth/authz gaps, data boundary validation, secret handling, input sanitization',
+    },
+    {
+        dimension: 'Performance',
+        weight: 2,
+        focus: 'Algorithmic complexity, unnecessary allocations, N+1 queries, missing caching opportunities, hot-path impact',
+    },
+    {
+        dimension: 'Maintainability',
+        weight: 2,
+        focus: 'Coupling, cohesion, single-responsibility violations, naming clarity, testability, documentation debt',
+    },
+    {
+        dimension: 'Completeness',
+        weight: 1,
+        focus: 'Missing tests, missing docs, migration gaps, rollback strategy, monitoring/observability',
+    },
+] as const
+
+/**
+ * Build the dimensions table for the given depth profile.
+ */
+export function buildDimensionsTable(depth: ReviewDepth): string {
+    const dimensionsToInclude =
+        depth === 'light'
+            ? REVIEW_DIMENSIONS.filter(
+                  (d) => d.dimension === 'Correctness' || d.dimension === 'Security'
+              )
+            : REVIEW_DIMENSIONS
+
+    const header = '| Dimension | Weight | Focus Areas |\n| --- | --- | --- |'
+    const rows = dimensionsToInclude
+        .map((d) => `| **${d.dimension}** | ${String(d.weight)} | ${d.focus} |`)
+        .join('\n')
+
+    const maxScore = dimensionsToInclude.reduce((sum, d) => sum + d.weight * 5, 0)
+    const totalWeight = dimensionsToInclude.reduce((sum, d) => sum + d.weight, 0)
+
+    let table = `${header}\n${rows}\n\nMax weighted score: ${String(maxScore)} (${String(totalWeight)} total weight × 5 max)`
+
+    if (depth === 'deep') {
+        table +=
+            '\n\n**Deep review extensions:** Also evaluate API surface backward compatibility, long-term migration path (will this need to be redone in 6 months?), and cross-project impact.'
+    }
+
+    return table
+}
+
+function buildShiftLeftDesignGates(depth: ReviewDepth): string {
+    const coreGates = `#### Shift-Left Design Gates
+- **Correctness & Code Quality**:
+  - *Structural parsing over fragile regexes*: Reject multi-token/nested regexes or \`argv.join(' ')\` for CLI flags, shell syntax/quoting, SQL/JS/Markdown/YAML, URLs, or filesystem paths; require single-pass lexers/IRs, \`util.parseArgs\` / declarative option-arity \`argv[]\` scanners, AST APIs, \`new URL()\`, or \`path.*\`.
+  - *Schema-to-handler & multi-surface parity*: Trace every accepted schema field, alias, CLI flag, and URI query param to its consumer across all sibling surfaces (single vs. batch, personal vs. team, direct tool vs. sandbox/CLI/resources/importers); prevent silent parameter drops, \`.default()\` masking aliases, loose numeric/boolean parsing, and blank-path fallbacks.
+  - *Fail-closed contracts, atomicity & lifecycle*: Ban silent \`catch\` blocks and false \`success: true\` (pre-authz or dropped side effects); specify explicit transaction/lock boundaries (\`.immediate()\` transactions, backup-before-destructive-ops, rollback on partial failure), teardown owners (\`try/finally\`, \`unref()\`, \`Promise.allSettled\` for parallel subprocesses), and exact \`Map\`/\`switch\` dispatch over fuzzy \`startsWith\`/\`includes\`.
+- **Security**:
+  - *Ingress defense ordering*: Enforce *rate limit -> byte/element/depth caps -> authN/authZ/filter/readonly -> strict validation -> normalization/healing -> execution* (never run healers, splitters, or allocations before caps/authz).
+  - *Tenant scope & isolation*: Specify explicit scope resolution and ingress + storage pair-validation; distinguish explicit sentinels (\`default\`, \`*\`) from omitted scope; ban heuristic/prose inference on write paths; enforce per-request isolation (no module-global mutation across \`await\`).
+  - *I/O, egress & docs boundaries*: Require \`path.relative\`/\`path.sep\` and symlink-safe containment (\`lstat\`/\`O_NOFOLLOW\` + \`realpath\`, Win32 UNC/ADS/reserved-device/case handling), subprocess env allowlisting, SSRF-safe outbound fetches (DNS-pinned, no redirects, private-CIDR block, body caps), truncate-before-fencing + secret redaction across all error/log/CLI outputs, \`Object.create(null)\`/\`Object.hasOwn\` for untrusted dynamic keys, and \`SECURITY.md\` sync when controls change.`
+
+    if (depth === 'light') {
+        return coreGates
+    }
+
+    const standardAndDeepGates = `${coreGates}
+- **Performance**:
+  - *Query plans & indexes*: Name target indexes, SARGable predicates, partial-index alignment, \`AS MATERIALIZED\` on multi-referenced CTEs, post-\`LIMIT\` deferral of wide/auxiliary columns, bounded/bucketed \`IN (...)\` binds, deterministic tie-breakers, narrow projections (no \`SELECT *\` / full-row \`INSERT OR REPLACE\`), and \`EXPLAIN QUERY PLAN\` (pre/post-\`ANALYZE\`) verification.
+  - *N+1 & async I/O*: Ban DB/vector/subprocess calls inside loops; batch/prefetch upfront, defer heavy enrichment post-\`LIMIT\`, use bounded concurrency for independent I/O, and ban sync \`fs.*Sync\`/\`execSync\` on async handlers (and double \`existsSync\`+\`statSync\`).
+  - *Hot paths, caches & bundles*: Hoist schemas/regexes/collators, preserve \`WeakMap\`/\`WeakSet\` object identity across normalizers/clones, avoid hot-path \`delete\` and duplicate \`JSON.stringify\`, and check transitive imports so lightweight CLI/worker entrypoints do not pull heavy modules.
+- **Maintainability & Completeness**:
+  - *File-size & complexity budget*: Check line counts of touched files up front; if any file is \`>= 470\` lines (or edits risk crossing \`500\` lines), include a cohesive helper extraction in the plan (keep functions \`<= 80\` lines and nesting \`<= 4\`).
+  - *Verification & rollback*: Specify targeted unit/regression tests, query-plan or \`--no-file-parallelism\` benchmark verification for hot paths, docs/codegen sync, and rollback steps.`
+
+    if (depth === 'deep') {
+        return `${standardAndDeepGates}
+- **Deep Verification**: For multi-module or high-risk changes, optionally run read-only subagent codebase exploration to verify assumptions before finalizing. In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\`; on any other host use that host's read-only subagent tool.
+${buildSubagentProtocolGuidance('general')}`
+    }
+
+    return standardAndDeepGates
+}
+
+function buildPlanReviewPromptText(
+    topic: string,
+    depth: ReviewDepth,
+    dimensionsTable: string,
+    copilotInstruction: string,
+    priorContextSection: string
+): string {
+    const shiftLeftGates = buildShiftLeftDesignGates(depth)
+
+    return `# Adversarial Plan Review: "${topic}"
+
+${buildSharedAuditPreamble(topic, 'topic or module', { label: 'Topic', placeholder: '{topic}', actionVerb: 'Review' })}
+
+**Depth**: ${depth}
+
+## Protocol
+
+Execute a multi-pass adversarial planning workflow for this topic. You will alternate between two roles:
+
+1. **Agent A (Planner)** — Ground the plan in the live codebase, draft a structured plan, then refine it based on critique
+2. **Agent B (Reviewer)** — Critically review the plan against shift-left quality, security, and performance gates, scoring each dimension and flagging blocking weaknesses
+
+### Phase 1: Codebase Grounding & Draft Plan (Agent A)
+
+Read the target files, verify all cited APIs, schemas, and indexes, and check line counts for any touched files \`>= 470\` lines (watch-list ceiling \`500\`) before drafting.
+
+Produce a plan with these sections:
+- **Scope**: What is included and explicitly excluded
+- **Context**: Background, motivation, dependencies on existing systems
+- **Proposed Changes**: Grouped by component, with file-level detail (including helper extractions for \`>= 470\`-line files)
+- **Trust/Data Boundaries & Invariants**: Ingress defense ordering, scope/tenant isolation, fail-closed validation, path/SSRF/egress rules, and parser/query invariants
+- **Task Ordering**: Numbered sequence with dependencies and parallelization
+- **Risk Assessment**: Table with Risk, Likelihood, Impact, Mitigation
+- **Verification Strategy**: Unit/regression tests, \`EXPLAIN QUERY PLAN\` / benchmark checks, and docs/codegen sync
+- **Open Questions**: Anything requiring user input
+
+### Phase 2: Adversarial Review (Agent B)
+
+Switch to a skeptical reviewer mindset. Score each dimension 1–5:
+
+${dimensionsTable}
+
+${shiftLeftGates}
+
+#### Severity & Blocking Criteria
+- **Critical**: Design permits cross-tenant/workspace bypass, authz bypass, silent data corruption/loss, or arbitrary code/command execution.
+- **High**: Design permits false \`success: true\`, missing ingress cap/auth ordering, multi-token regex over non-regular grammar, unhandled failure/race, >500-line file growth, or unindexed/N+1 hot-path regression.
+- **Moderate**: Partial validation/parity gap, suboptimal allocation, or maintainability coupling with existing backstops intact.
+- **Low**: Minor naming, doc, or style debt.
+- **Blocking threshold**: Any unresolved **Critical** or **High** finding, or any scored dimension \`< 4\`, is a blocking issue.
+
+Produce a findings table:
+
+| # | Dimension | Severity | Finding | Remediation |
+| --- | --- | --- | --- | --- |
+
+List any **blocking issues** that must be addressed before proceeding.
+
+### Phase 3: Refinement & Re-Score (Agent A -> Agent B)
+
+Address every finding with a disposition:
+
+| Disposition | Meaning |
+| --- | --- |
+| **Accept** | Incorporate the suggestion |
+| **Reject** | Explain why it doesn't apply |
+| **Modify** | Accept the spirit, implement differently |
+
+After refinement, Agent B must re-score each dimension and confirm zero unresolved blocking issues remain.
+
+### Phase 4: External Validation (Copilot — Opt-In)
+
+${copilotInstruction}
+
+### Phase 5: Present to User & HITL Approval
+
+Present the refined plan as markdown in the chat with the initial vs. final score, all disposition decisions, Copilot feedback (if enabled), and an optional concise **Prompt Self-Improvement (\`AP1\`–\`APn\` or \`None needed\`)** note.
+
+**HITL Approval Gate**: Do not edit project files, write plan files inside the repository, or commit until the user explicitly approves the plan.
+
+${priorContextSection}`
+}
+
+function handlePlanReviewPrompt(
+    args: Record<string, string> | undefined,
+    db: IDatabaseAdapter,
+    briefingConfig?: BriefingConfig,
+    runtime?: object | null
+): { messages: PromptMessage[] } {
+    const parsed = planReviewArgsSchema.parse(args ?? {})
+    const scope = validateAdversarialPromptScope(
+        parsed.workspace_id,
+        parsed.project_number,
+        briefingConfig,
+        parsed.topic
+    )
+    const topic = sanitizePromptTarget(parsed.topic ?? '{topic}')
+    const depth: ReviewDepth = parsed.depth ?? 'standard'
+    const useCopilot = parsed.copilot === 'true'
+
+    const priorContextSection = buildPlanReviewPriorContextSection(
+        db,
+        topic,
+        parsed.topic,
+        briefingConfig,
+        scope.effectiveWorkspaceId,
+        runtime,
+        scope.projectNumber
+    )
+
+    const dimensionsTable = buildDimensionsTable(depth)
+    const copilotInstruction = buildCopilotStep(
+        useCopilot,
+        `gh copilot -- -p "Review the plan for ${sanitizeCopilotTarget(topic)} at <scratch_dir>/plan.md for correctness and edge cases. Explore the codebase to verify assumptions. When viewing or reading files, always provide the 'path' parameter correctly. Never write plan files inside the repository. What did we miss?" --allow-all`
+    )
+
+    return {
+        messages: [
+            {
+                role: 'user' as const,
+                content: {
+                    type: 'text' as const,
+                    text: buildPlanReviewPromptText(
+                        topic,
+                        depth,
+                        dimensionsTable,
+                        copilotInstruction,
+                        priorContextSection
+                    ),
+                },
+            },
+        ],
+    }
+}
+
+export function getPlanReviewPromptDefinition(): InternalPromptDef {
+    return {
+        name: 'adversarial-plan-review',
+        description:
+            'Bootstrap an adversarial planning workflow with structured review dimensions, scoring rubric, and prior plan context from the journal. Optional parameters: topic, depth, copilot, workspace_id, project_number.',
+        icons: [ICON_PROMPT],
+        arguments: PLAN_REVIEW_ARGUMENTS,
+        handler: (
+            args: Record<string, string> | undefined,
+            db: IDatabaseAdapter,
+            _teamDb?: IDatabaseAdapter,
+            _github?: unknown,
+            briefingConfig?: BriefingConfig,
+            runtime?: object | null
+        ) => handlePlanReviewPrompt(args, db, briefingConfig, runtime),
+    }
+}
