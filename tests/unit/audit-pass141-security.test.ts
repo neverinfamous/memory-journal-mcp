@@ -187,7 +187,20 @@ describe('Security Audit Pass 141 Regressions', () => {
     it('L4: scanSkillsDir caps directory entries at MAX_SKILLS_DIR_ENTRIES', async () => {
         const root = makeTempDir('mj-p141-skillscap')
         const userSkillsDir = path.join(root, 'user-skills')
-        fs.mkdirSync(userSkillsDir, { recursive: true })
+        const includedSkillDir = path.join(userSkillsDir, 'skill-0')
+        const truncatedSkillDir = path.join(userSkillsDir, 'skill-10000')
+        fs.mkdirSync(includedSkillDir, { recursive: true })
+        fs.mkdirSync(truncatedSkillDir, { recursive: true })
+        fs.writeFileSync(
+            path.join(includedSkillDir, 'SKILL.md'),
+            '---\nname: skill-0\n---\nIncluded skill',
+            'utf8'
+        )
+        fs.writeFileSync(
+            path.join(truncatedSkillDir, 'SKILL.md'),
+            '---\nname: skill-10000\n---\nTruncated skill',
+            'utf8'
+        )
 
         const warnSpy = vi.spyOn(logger, 'warning').mockImplementation(() => undefined)
         const origReaddir = fs.promises.readdir.bind(fs.promises)
@@ -196,12 +209,15 @@ describe('Security Audit Pass 141 Regressions', () => {
             opts?: unknown
         ) => {
             if (String(target) === userSkillsDir) {
-                return Array.from({ length: 10_005 }, (_, i) => ({
-                    name: `skill-${String(i)}`,
-                    isDirectory: () => true,
-                    isFile: () => false,
-                    isSymbolicLink: () => false,
-                }))
+                return Array.from({ length: 10_005 }, (_, i) => {
+                    const isDir = i === 0 || i >= 10_000
+                    return {
+                        name: `skill-${String(i)}`,
+                        isDirectory: () => isDir,
+                        isFile: () => !isDir,
+                        isSymbolicLink: () => false,
+                    }
+                })
             }
             return opts === undefined
                 ? origReaddir(target)
@@ -216,11 +232,14 @@ describe('Security Audit Pass 141 Regressions', () => {
             },
         } satisfies ResourceContext
 
-        await skillsResource.handler('memory://skills', ctx)
+        const result = await skillsResource.handler('memory://skills', ctx)
         expect(warnSpy).toHaveBeenCalledWith(
             'Skills directory exceeds entry cap; truncating scan',
             expect.objectContaining({ count: 10_005, limit: 10_000 })
         )
+        const serialized = JSON.stringify(result)
+        expect(serialized).toContain('skill-0')
+        expect(serialized).not.toContain('skill-10000')
     })
 
     it('AP1-AP3: bumps AUDIT_PROMPT_REVISION to Pass 141 and embeds Pass 141 gates', async () => {
