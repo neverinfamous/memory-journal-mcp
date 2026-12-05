@@ -161,21 +161,21 @@ memory-journal-mcp/
 │   └── vendor-import-scanner.ts             # Lightweight comment/string-aware ESM module specifier scanner for sync-vendor
 ├── skills/ (68 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
 ├── src/                                     # Memory Journal MCP Server TypeScript source
-│   ├── audit/ (10 files)                    # AuditInterceptor and JSONL audit log writers
+│   ├── audit/ (12 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (35 files)                      # CLI option parsing, config loading, and admin subcommands
-│   ├── codemode/ (82 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── codemode/ (84 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (98 files)                 # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (103 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
-│   ├── github/ (18 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (245 files)                # MCP tools, resources, prompts, schemas, and healers
-│   ├── markdown/ (14 files)                 # Markdown journal export/import formatters
+│   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
+│   ├── handlers/ (258 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
-│   ├── server/ (28 files)                   # MCP server factory, briefing, and capability wiring
+│   ├── server/ (29 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
-│   ├── utils/ (39 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── utils/ (41 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (174 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
@@ -199,15 +199,15 @@ memory-journal-mcp/
 │   ├── database/ (27 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
-│   ├── github/ (9 files)                    # GitHub API integration and mocking tests
-│   ├── handlers/ (80 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── github/ (10 files)                   # GitHub API integration and mocking tests
+│   ├── handlers/ (81 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (187 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (203 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
@@ -227,6 +227,7 @@ memory-journal-mcp/
 ├── playwright.config.ts                     # Playwright E2E configuration
 ├── README.md                                # Human-readable project documentation
 ├── SECURITY.md                              # Security policy and vulnerability disclosure
+├── tsconfig.bench.json                      # TypeScript configuration for Vitest benchmark suites
 ├── tsconfig.build.json                      # Production TypeScript compilation config
 ├── tsconfig.json                            # Strict TypeScript configuration
 ├── tsconfig.scripts.json                    # TypeScript configuration for scripts/
