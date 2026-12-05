@@ -113,7 +113,8 @@ export function previewLabel(content: string): string {
 
 /**
  * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs not already shown in
- * `Latest:`/`Summary:` and collapsing hubs with identical normalized previews to the highest-scored one.
+ * `Latest:`/`Summary:` and collapsing hubs whose normalized previews match after digit runs are
+ * masked (e.g. `Pass 137 …` / `Pass 138 …`, `Round N`, `[CMS-0N]` series) to the first-ordered one.
  */
 function selectActiveThreads(
     rawThreads: readonly ActiveThreadRow[],
@@ -126,7 +127,11 @@ function selectActiveThreads(
     const seenPreviews = new Set<string>()
     const selected: ActiveThreadRow[] = []
     for (const thread of ordered) {
-        const key = previewLabelText(thread.content).toLowerCase().replace(/\s+/g, ' ').trim()
+        const key = previewLabelText(thread.content)
+            .toLowerCase()
+            .replace(/\d+/g, '#')
+            .replace(/\s+/g, ' ')
+            .trim()
         if (key.length > 0) {
             if (seenPreviews.has(key)) continue
             seenPreviews.add(key)

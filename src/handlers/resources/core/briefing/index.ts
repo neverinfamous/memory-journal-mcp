@@ -20,7 +20,6 @@ import {
 } from '../../shared.js'
 import { sanitizeDisplayIdentifier } from '../../fencing-helpers.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
-import { logger } from '../../../../utils/logger.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
 import { buildGitHubSection } from './github-section.js'
 import {
@@ -30,6 +29,7 @@ import {
     type JournalContext,
 } from './context-section.js'
 import { formatUserMessage } from './user-message.js'
+import { relativeAge } from './user-message-sections.js'
 import { buildInsightsSection } from './insights-section.js'
 import { buildBriefingSystemSummary, type SystemContext } from './system-section.js'
 import {
@@ -41,6 +41,13 @@ import {
 import { resolveBriefingScope } from './scope-resolver.js'
 import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
 import { resolveHintCodemodeAccess } from '../instructions.js'
+import {
+    createFanOutGate,
+    settleBriefingGitHubSection,
+    settleBriefingSystemSection,
+} from './fan-out.js'
+
+export { yieldForAsyncFanOut } from './fan-out.js'
 
 function parsePinSessionOption(uri: string): boolean {
     const hashIdx = uri.indexOf('#')
@@ -79,31 +86,6 @@ export const dynamicBriefingResource: InternalResourceDef = {
         const repoName = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
         return buildBriefingData(context, repoName, { pinSession })
     },
-}
-
-function buildFallbackSystemContext(
-    config: typeof DEFAULT_BRIEFING_CONFIG,
-    workspaceId: string,
-    filterConfig?: ResourceContext['filterConfig']
-): SystemContext {
-    return {
-        version: '',
-        toolCount: 0,
-        resourceCount: 0,
-        promptCount: 0,
-        localTime: '',
-        gitHistory: null,
-        testHealth: null,
-        filterSummary: null,
-        isReadonly: filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false,
-        ioRootCount: config.allowedIoRoots?.length ?? 0,
-        hasCodeMap: false,
-        codeMapPath: null,
-        hasLocalRepo: false,
-        lastReleaseDaysAgo: null,
-        localCheck: null,
-        workspaceId,
-    }
 }
 
 function buildBriefingToolHints(
@@ -261,9 +243,12 @@ function renderBriefingUserMessage(params: {
             ? team.teamLatestEntries.map((e) => `#${e.id} (${e.type}): ${e.preview}`)
             : undefined
     const summaryPreviews = journal.sessionSummaries
-        ? journal.sessionSummaries.map(
-              (s) => `#${s.id} (${s.type})${degreeSuffix(graphPivots, s.id)}: ${s.preview}`
-          )
+        ? journal.sessionSummaries.map((s) => {
+              const age = s.timestamp ? relativeAge(s.timestamp) : null
+              const staleDays = age?.endsWith('d ago') ? Number.parseInt(age, 10) : 0
+              const ageSuffix = Number.isFinite(staleDays) && staleDays >= 2 && age ? ` · ${age}` : ''
+              return `#${s.id} (${s.type})${degreeSuffix(graphPivots, s.id)}${ageSuffix}: ${s.preview}`
+          })
         : null
     const githubConfigured = resolveGithubApiConfigured(activeGithub, context.github)
     const ciSuppressed = github !== null ? github.ciSuppressed === true : true
@@ -322,44 +307,11 @@ function buildUnresolvedRepoBriefing(context: ResourceContext, unresolvedRepo: s
             ? `Use \`${listHint}\` (or the project registry) to find a registered repository name`
             : 'Check the project registry to find a registered repository name'
     return {
-        data: `# Briefing · ${safeRepo}\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. ${discoveryGuidance}, or read \`memory://briefing/default\`.`,
+        data: `# Briefing · \`${safeRepo}\`\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. ${discoveryGuidance}, or read \`memory://briefing/default\`.`,
         annotations: {
             lastModified: new Date().toISOString(),
         },
     }
-}
-
-function settleBriefingGitHubSection(
-    githubSettled: PromiseSettledResult<Awaited<ReturnType<typeof buildGitHubSection>>>
-): Awaited<ReturnType<typeof buildGitHubSection>> {
-    if (githubSettled.status === 'fulfilled') return githubSettled.value
-    logger.warning('Briefing GitHub section failed (degraded)', {
-        module: 'BRIEFING',
-        operation: 'github-section',
-        error:
-            githubSettled.reason instanceof Error
-                ? githubSettled.reason.message
-                : String(githubSettled.reason),
-    })
-    return null
-}
-
-function settleBriefingSystemSection(
-    systemSettled: PromiseSettledResult<SystemContext>,
-    config: typeof DEFAULT_BRIEFING_CONFIG,
-    journalWorkspaceId: string,
-    filterConfig?: ResourceContext['filterConfig']
-): SystemContext {
-    if (systemSettled.status === 'fulfilled') return systemSettled.value
-    logger.warning('Briefing system section failed (degraded)', {
-        module: 'BRIEFING',
-        operation: 'system-section',
-        error:
-            systemSettled.reason instanceof Error
-                ? systemSettled.reason.message
-                : String(systemSettled.reason),
-    })
-    return buildFallbackSystemContext(config, journalWorkspaceId, filterConfig)
 }
 
 function resolveSystemRepoPath(
@@ -385,13 +337,6 @@ function resolveSystemRepoPath(
     return activeRepoPath ?? (suppressSystemCwd ? null : undefined)
 }
 
-export /** Yield one macrotask so `buildGitHubSection` resolves its repo and starts REST/git fan-out before sync SQLite queries. */
-function yieldForAsyncFanOut(): Promise<void> {
-    return new Promise<void>((resolve) => {
-        setImmediate(resolve)
-    })
-}
-
 async function buildBriefingData(
     context: ResourceContext,
     targetRepo?: string,
@@ -415,13 +360,16 @@ async function buildBriefingData(
         targetRepo
     )
 
-    // [INTENT] Start network/git work first so the synchronous SQLite journal queries overlap it.
+    // [INTENT] Start network/git work first so the synchronous SQLite journal queries overlap it;
+    // the bounded gate lets cold-cache repo resolution spawn its subprocesses before SQLite blocks.
+    const gate = createFanOutGate()
     const settledPromise = Promise.allSettled([
         buildGitHubSection(
             activeGithub,
             config,
             activeRepoPath !== undefined ? activeWorkspaceId : undefined,
-            ...(activeGithub !== undefined && context.runtime !== undefined ? [context.runtime] : [])
+            activeGithub !== undefined ? context.runtime : undefined,
+            gate.githubStarted
         ),
         buildBriefingSystemSummary(
             config,
@@ -429,10 +377,10 @@ async function buildBriefingData(
             systemRepoPath,
             context.resourceCount,
             journalWorkspaceId,
-            { lite: true }
+            { lite: true, onFanOutStarted: gate.systemStarted }
         ),
     ])
-    await yieldForAsyncFanOut()
+    await gate.wait()
     const journal = safeBuildJournalContext(context, config, activeProjectNumber, activeWorkspaceId)
     const team = config.includeTeam
         ? buildTeamContext(

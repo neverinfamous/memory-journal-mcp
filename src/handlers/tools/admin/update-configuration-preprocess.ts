@@ -157,7 +157,16 @@ export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Reco
 
     const hasLegacySnake = Object.hasOwn(obj, 'briefing_pr_count')
     const hasLegacyCamel = Object.hasOwn(obj, 'briefingPrCount')
-    if (hasLegacySnake || hasLegacyCamel) {
+    // [INVARIANT] Conflicting legacy spellings in one layer fail closed (both keys stay so `.strict()`
+    // rejects); a legacy value alongside explicit `briefing_prs` still yields to `briefing_prs`,
+    // matching CLI/startup precedence.
+    const legacyConflict =
+        hasLegacySnake &&
+        hasLegacyCamel &&
+        obj['briefing_pr_count'] !== undefined &&
+        obj['briefingPrCount'] !== undefined &&
+        !sameNormalizedConfigAliasValue('briefing_prs', obj['briefing_pr_count'], obj['briefingPrCount'])
+    if ((hasLegacySnake || hasLegacyCamel) && !legacyConflict) {
         const legacyVal =
             obj['briefing_pr_count'] !== undefined
                 ? obj['briefing_pr_count']

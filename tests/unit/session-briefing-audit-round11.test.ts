@@ -246,8 +246,8 @@ describe('Session Briefing Audit — Round 11', () => {
         const mockDb = {
             getRelationshipDegrees: vi.fn().mockReturnValue(new Map([[1, 2], [2, 0]])),
             getActiveThreads: vi.fn().mockReturnValue([
-                { entryId: 10, entryType: 'project_decision', content: 'Thread 10', recentLinks: 4 },
-                { entryId: 11, entryType: 'project_decision', content: 'Thread 11', recentLinks: 3 },
+                { entryId: 10, entryType: 'project_decision', content: 'Auth token rotation decision', recentLinks: 4 },
+                { entryId: 11, entryType: 'project_decision', content: 'SQLite WAL checkpoint policy', recentLinks: 3 },
             ]),
             getRecentLinkageStats: vi.fn().mockReturnValue({ recentEntries: 10, unlinkedEntries: 1 }),
             getStaleAnchorSummary,

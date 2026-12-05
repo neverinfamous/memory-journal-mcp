@@ -43,6 +43,10 @@ export interface BriefingGitHub {
     ci: 'passing' | 'failing' | 'pending' | 'cancelled' | 'unknown'
     openIssues: number
     openPRs: number
+    /** `openIssues` is a lower bound (page hit `issueCount`); render as `N+ open`. */
+    openIssuesCapped?: boolean | undefined
+    /** `openPRs` is a lower bound (page hit its fetch limit); render as `N+ open`. */
+    openPRsCapped?: boolean | undefined
     milestones: { title: string; progress: string; dueOn: string | null }[]
     insights?:
         | {
@@ -200,7 +204,8 @@ async function collectGitHubBriefingData(
     repoGithub: GitHubIntegration,
     owner: string,
     repo: string,
-    config: BriefingConfig
+    config: BriefingConfig,
+    onFanOutStarted?: () => void
 ): Promise<
     (ReturnType<typeof unpackGitHubFetches> extends infer R ? R : never) & {
         activePr: BriefingGitHub['activePr']
@@ -214,6 +219,7 @@ async function collectGitHubBriefingData(
     )
     // [INVARIANT] Skip GitHub REST calls completely when GITHUB_TOKEN is unset (zero wasted failing calls).
     if (!apiAvailable) {
+        onFanOutStarted?.()
         return buildNoTokenGitHubData(localGitStatusPromise)
     }
 
@@ -236,21 +242,11 @@ async function collectGitHubBriefingData(
           })
         : Promise.resolve(undefined)
 
-    const [
-        ciStatusResult,
-        issuesAndPrsResult,
-        milestonesResult,
-        insightsResult,
-        copilotReviewsResult,
-        localGitStatusResult,
-        activePrResult,
-    ] = await Promise.allSettled([
+    const fanOut = [
         ciStatusPromise,
         issuesAndPrsPromise,
         fetchMilestones(repoGithub, owner, repo, config.milestoneCount ?? 3),
-        config.insights !== false
-            ? fetchInsights(repoGithub, owner, repo)
-            : Promise.resolve({}),
+        config.insights !== false ? fetchInsights(repoGithub, owner, repo) : Promise.resolve({}),
         buildCopilotReviewsPromise({
             repoGithub,
             owner,
@@ -261,7 +257,11 @@ async function collectGitHubBriefingData(
         }),
         localGitStatusPromise,
         activePrPromise,
-    ])
+    ] as const
+    // [SIDE-EFFECT] Signal the briefing fan-out gate once every REST/git request is in flight.
+    onFanOutStarted?.()
+    const [ciStatusResult, issuesAndPrsResult, milestonesResult, insightsResult, copilotReviewsResult, localGitStatusResult, activePrResult] =
+        await Promise.allSettled(fanOut)
     const unpacked = unpackGitHubFetches({
         ciStatusResult,
         issuesAndPrsResult,
@@ -303,8 +303,12 @@ export async function buildGitHubSection(
     config: BriefingConfig,
     targetRepo?: string,
     runtime?: ServerRuntime,
+    onFanOutStarted?: () => void,
 ): Promise<BriefingGitHub | null> {
-    if (!github) return null
+    if (!github) {
+        onFanOutStarted?.()
+        return null
+    }
 
     try {
         const resolved = await resolveBriefingRepo(github, config, targetRepo, runtime)
@@ -314,7 +318,8 @@ export async function buildGitHubSection(
             repoGithub,
             owner,
             repo,
-            config
+            config,
+            onFanOutStarted
         )
         const issues = hideResolvedIssues(unpacked.issuesAndPrs, unpacked.localGitStatus.resolvedIssues)
         return assembleBriefingGitHub({
@@ -335,6 +340,9 @@ export async function buildGitHubSection(
             error,
         })
         return null
+    } finally {
+        // [INVARIANT] Release the fan-out gate on every exit path (idempotent).
+        onFanOutStarted?.()
     }
 }
 

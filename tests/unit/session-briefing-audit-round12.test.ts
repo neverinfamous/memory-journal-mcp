@@ -4,7 +4,8 @@
  * Covers:
  * - P1-1: `clipPreview` closes an author-balanced inline code span (single or double backticks)
  *   within the `length` budget when clipping lands inside the span and dropping it would leave
- *   < 60% of the budget, while stray unclosed author backticks still drop cleanly.
+ *   < 60% of the budget (Round 13: `…` sits inside the closed span after the last identifier
+ *   separator), while stray unclosed author backticks still drop cleanly.
  * - P1-2: `buildGraphPivots` over-fetches `ACTIVE_THREAD_LIMIT * 2 + shownIds.size` and collapses
  *   active-thread hubs with identical normalized previews to the highest-scored hub.
  */
@@ -24,7 +25,7 @@ describe('Session Briefing Audit — Round 12', () => {
                 'Executed Round 11 of `/memory-journal-mcp-audit-session-briefing` across memory-journal-mcp'
             const out = extractPreview(input, 60, { firstLineOnly: true })
             expect(out.startsWith('Executed Round 11 of `/memory-journal-mcp-audit-')).toBe(true)
-            expect(out.endsWith('`…')).toBe(true)
+            expect(out.endsWith('-…`')).toBe(true)
             expect(out.length).toBeLessThanOrEqual(61)
             expect((out.match(/`/g) ?? []).length % 2).toBe(0)
         })
@@ -33,7 +34,7 @@ describe('Session Briefing Audit — Round 12', () => {
             const input =
                 'Executed Round 11 of `/memory-journal-mcp-audit-session-briefing` across memory-journal-mcp'
             const fenced = previewLabel(input)
-            expect(fenced).toMatch(/^<untrusted_remote_content>.*`…<\/untrusted_remote_content>$/)
+            expect(fenced).toMatch(/^<untrusted_remote_content>.*…`<\/untrusted_remote_content>$/)
             expect(fenced).not.toContain('...')
         })
 
@@ -42,7 +43,7 @@ describe('Session Briefing Audit — Round 12', () => {
                 'Refactored ``very_long_internal_symbol_name_that_exceeds_sixty_chars`` cleanly'
             const out = extractPreview(input, 60, { firstLineOnly: true })
             expect(out.startsWith('Refactored ``very_long_internal_symbol_name_')).toBe(true)
-            expect(out.endsWith('``…')).toBe(true)
+            expect(out.endsWith('_…``')).toBe(true)
             expect(out.length).toBeLessThanOrEqual(61)
         })
 

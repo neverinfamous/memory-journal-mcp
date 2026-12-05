@@ -491,6 +491,7 @@ src/
     │       ├── utilities-skills.ts       # memory://skills resource (O_NOFOLLOW, symlink-escape & path redaction)
     │       └── briefing/
     │           ├── index.ts              # memory://briefing resource (assembles sections)
+    │           ├── fan-out.ts            # Bounded cold-cache fan-out gate & async section settlement
     │           ├── scope-resolver.ts     # Workspace, project & repo scope resolution for briefing
     │           ├── context-section.ts    # Journal context section (entry count, recent entries, summaries)
     │           ├── team-and-graph-context.ts # Team context & narrow graph summary builders
@@ -667,6 +668,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | File                         | Section                                                                                              |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `index.ts`                   | Assembles all sections, coordinates concurrent fetches and graceful degradation                      |
+| `fan-out.ts`                 | Bounded cold-cache async fan-out gate (`createFanOutGate`) and section settlement/degradation        |
 | `scope-resolver.ts`          | Workspace/project/repo scope resolution, `?pin_session=false`, fail-closed unresolved handling       |
 | `context-section.ts`         | Journal context (entry count, recent entries, summaries, importance filtering)                       |
 | `team-and-graph-context.ts`  | Team context & narrow graph summary builders (`getGraphSummaryStats`, mirror dedup)                  |

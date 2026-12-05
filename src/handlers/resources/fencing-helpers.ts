@@ -75,7 +75,8 @@ export function escapeLinkLabel(text: string): string {
 
 /**
  * Constrain echoed URI/workspace identifiers before rendering in markdown/YAML headers.
- * Strips `*` (preventing `**bold**` breakout) and caps length at `maxLen` (default 128).
+ * Maps any character outside `[A-Za-z0-9._\-/@]` to `_` (preventing `**bold**`/markdown breakout)
+ * and caps length at `maxLen` (default 128). Wrap in backticks when rendering inside headings.
  */
 export function sanitizeDisplayIdentifier(value: string, maxLen = 128): string {
     return value.replace(/[^A-Za-z0-9._\-/@]/g, '_').slice(0, maxLen)

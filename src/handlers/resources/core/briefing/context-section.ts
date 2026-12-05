@@ -280,7 +280,7 @@ function fetchRawRecentBriefingEntries(
             ? Math.max(100, config.entryCount * 10, mirrorFloor)
             : Math.max(config.entryCount + (config.summaryCount ?? 1), mirrorFloor, 10)
     // [INTENT] Commit-narrative rows saturate the recency window in busy repos (e.g., 83/100 in
-    // adamic) and would starve older `project_decision` entries before tiering; when commits are
+    // a busy sibling repo) and would starve older `project_decision` entries before tiering; when commits are
     // enabled, fetch non-commit rows first and backfill via `fetchCommitNarrativeBackfill` only if
     // post-filter selection still has fewer than `entryCount` entries.
     return extractEntries(

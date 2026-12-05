@@ -76,15 +76,17 @@ async function findPackageJsonRootAsync(startDir: string): Promise<string | unde
     return undefined
 }
 
-/** Async non-blocking variant of `resolveProjectRoot`. */
+/**
+ * Async non-blocking variant of `resolveProjectRoot` for briefing reads.
+ *
+ * [BOUNDARY] Unlike the sync variant, never falls back to the server's own install directory:
+ * an unregistered cwd without a `package.json` ancestor must not render memory-journal-mcp's own
+ * Git History / Code map. Falls back to the resolved cwd itself (non-Node repos still get `git log`).
+ */
 export async function resolveProjectRootAsync(startPath?: string): Promise<string> {
     const cwdTarget =
         startPath !== undefined && startPath !== '' ? startPath : process.cwd()
-    return (
-        (await findPackageJsonRootAsync(cwdTarget)) ??
-        (await findPackageJsonRootAsync(path.dirname(fileURLToPath(import.meta.url)))) ??
-        process.cwd()
-    )
+    return (await findPackageJsonRootAsync(cwdTarget)) ?? path.resolve(cwdTarget)
 }
 
 function parseCommitImpactTrailer(raw: string | undefined): number | undefined {

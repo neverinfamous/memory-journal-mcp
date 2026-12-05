@@ -244,15 +244,33 @@ async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
     }
 }
 
+/** Read an optional UTF-8 file: absence (`ENOENT`/`ENOTDIR`) is silent, other I/O errors are logged. */
+async function readOptionalFileAsync(filePath: string, label: string): Promise<string | null> {
+    try {
+        return await fsPromises.readFile(filePath, 'utf-8')
+    } catch (error: unknown) {
+        const code = isRecord(error) ? error['code'] : undefined
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+            logger.debug('Failed to read optional briefing file', {
+                module: 'BRIEFING',
+                operation: label,
+                error: error instanceof Error ? error.message : String(error),
+            })
+        }
+        return null
+    }
+}
+
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
     if (targetPath === null) return null
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
         try {
-            const raw = await fsPromises
-                .readFile(path.join(root, '.test-output', 'coverage', 'coverage-summary.json'), 'utf-8')
-                .catch(() => null)
+            const raw = await readOptionalFileAsync(
+                path.join(root, '.test-output', 'coverage', 'coverage-summary.json'),
+                'coverage-summary'
+            )
             if (raw !== null) {
                 const summary: unknown = JSON.parse(raw)
                 const total = isRecord(summary) ? summary['total'] : undefined
@@ -297,14 +315,8 @@ async function loadCachedLastReleaseDaysAgoAsync(
         inflightLastReleaseDaysAgo,
         cacheKey,
         async () => {
-            try {
-                const content = await fsPromises
-                    .readFile(path.join(root, 'CHANGELOG.md'), 'utf-8')
-                    .catch(() => null)
-                return content !== null ? parseLastReleaseAge(content) : null
-            } catch {
-                return null
-            }
+            const content = await readOptionalFileAsync(path.join(root, 'CHANGELOG.md'), 'changelog')
+            return content !== null ? parseLastReleaseAge(content) : null
         }
     )
 }
@@ -314,8 +326,28 @@ async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<s
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedCodeMapPath, inflightCodeMapPath, cacheKey, () =>
-        readCodeMapPathAsync(root).catch(() => null)
+        readCodeMapPathAsync(root).catch((error: unknown) => {
+            logger.debug('Failed to probe briefing code-map path', {
+                module: 'BRIEFING',
+                error: error instanceof Error ? error.message : String(error),
+            })
+            return null
+        })
     )
+}
+
+async function resolveTargetRootForSummary(
+    targetRepoPath: string | null | undefined,
+    onFanOutStarted?: () => void
+): Promise<string | null> {
+    if (targetRepoPath === null) return null
+    if (targetRepoPath !== undefined && targetRepoPath !== '') return targetRepoPath
+    try {
+        return await resolveProjectRootAsync()
+    } catch (error: unknown) {
+        onFanOutStarted?.()
+        throw error
+    }
 }
 
 /**
@@ -327,23 +359,21 @@ export async function buildBriefingSystemSummary(
     targetRepoPath?: string | null,
     resourceCount?: number,
     activeWorkspaceId?: string,
-    options?: { lite?: boolean }
+    options?: { lite?: boolean; onFanOutStarted?: () => void }
 ): Promise<SystemContext> {
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
     const ioRootCount = config?.allowedIoRoots?.length ?? 0
-    const hasLocalRepo = targetRepoPath !== null
-    const root =
-        targetRepoPath === null
-            ? null
-            : targetRepoPath !== undefined && targetRepoPath !== ''
-              ? targetRepoPath
-              : await resolveProjectRootAsync()
+    const root = await resolveTargetRootForSummary(targetRepoPath, options?.onFanOutStarted)
+    const hasLocalRepo = root !== null
     if (options?.lite === true) {
         // [INTENT] Skip localTime/toolCount/filterSummary in lite briefing mode: never rendered.
-        const [gitHistory, codeMapPath] = await Promise.all([
+        const litePromise = Promise.all([
             loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
             loadCachedCodeMapPathAsync(root),
         ])
+        // [SIDE-EFFECT] Signal the briefing fan-out gate once `git log`/fs probes are in flight.
+        options.onFanOutStarted?.()
+        const [gitHistory, codeMapPath] = await litePromise
         return {
             version: VERSION,
             toolCount: 0,
@@ -372,13 +402,15 @@ export async function buildBriefingSystemSummary(
             filterSummary = `${filterConfig.raw} (${String(enabled)}/${String(totalTools)})`
         }
     }
-    const [codeMapPath, localCheck, gitHistory, testHealth, lastReleaseDaysAgo] = await Promise.all([
+    const fullPromise = Promise.all([
         loadCachedCodeMapPathAsync(root),
         readLocalCheckAsync(root),
         loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
         loadCachedTestHealthAsync(root),
         loadCachedLastReleaseDaysAgoAsync(root),
     ])
+    options?.onFanOutStarted?.()
+    const [codeMapPath, localCheck, gitHistory, testHealth, lastReleaseDaysAgo] = await fullPromise
     return {
         version: VERSION,
         toolCount: totalTools,

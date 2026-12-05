@@ -291,6 +291,15 @@ function balanceTrailingBackticks(text: string): string {
     return trimmed.length > 0 ? trimmed : text.replace(/`/g, '')
 }
 
+/** Index of the last identifier separator (`/`, `-`, `.`, `_`) in `text`, or `-1`. */
+function lastIdentifierSeparator(text: string): number {
+    for (let i = text.length - 1; i >= 0; i--) {
+        const ch = text[i]
+        if (ch === '/' || ch === '-' || ch === '.' || ch === '_') return i
+    }
+    return -1
+}
+
 /** Clip to `length`, preferring a sentence boundary, then a word boundary. */
 export function clipPreview(text: string, length: number): string {
     if (text.length <= length) return balanceTrailingBackticks(text)
@@ -321,7 +330,12 @@ export function clipPreview(text: string, length: number): string {
                     : slice
             const inner = capped.slice(open.index + open.runLen).replace(/`+$/, '')
             if (inner.length > 0) {
-                return `${capped.slice(0, open.index + open.runLen)}${inner}${closingRun}…`
+                // [INVARIANT] Place `…` inside the closed span so a clipped token never reads as a
+                // complete identifier; back up to the last `/`, `-`, `.` or `_` separator when that
+                // keeps >= 50% of the clipped span text. Total length stays `<= length + 1`.
+                const sepIdx = lastIdentifierSeparator(inner)
+                const trimmedInner = sepIdx >= Math.ceil(inner.length * 0.5) ? inner.slice(0, sepIdx + 1) : inner
+                return `${capped.slice(0, open.index + open.runLen)}${trimmedInner}…${closingRun}`
             }
         }
     }

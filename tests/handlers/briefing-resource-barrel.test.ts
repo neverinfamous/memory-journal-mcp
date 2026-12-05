@@ -90,7 +90,13 @@ describe('Briefing Resources', () => {
 
         expect((result as any).data).toBeDefined()
         expect(getGitHubIntegration).not.toHaveBeenCalled()
-        expect(buildGitHubSection).toHaveBeenCalledWith(undefined, expect.anything(), undefined)
+        expect(buildGitHubSection).toHaveBeenCalledWith(
+            undefined,
+            expect.anything(),
+            undefined,
+            undefined,
+            expect.any(Function)
+        )
     })
 
     it('skips team context when includeTeam is false and skips insights when insights is false', async () => {

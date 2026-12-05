@@ -213,15 +213,15 @@ export function addPruningOptions(command: Command): Command {
 type BriefingOptionSpec = readonly [string, string] | readonly [string, string, string]
 
 const BRIEFING_OPTION_SPECS: readonly BriefingOptionSpec[] = [
-    ['--briefing-importance-threshold <threshold>', 'Minimum importance score (0.0 to 1.0) for an entry to be included in the briefing (env: BRIEFING_IMPORTANCE_THRESHOLD)'],
-    ['--briefing-entries <count>', 'Number of journal entries in briefing (env: BRIEFING_ENTRY_COUNT)', '3'],
-    ['--briefing-commits <count>', 'Number of commits to include in briefing (env: BRIEFING_COMMIT_COUNT)', '3'],
-    ['--briefing-summaries <count>', 'Number of session summaries to show in briefing (env: BRIEFING_SUMMARY_COUNT)', '1'],
+    ['--briefing-importance-threshold <threshold>', 'Minimum importance score (0.0 to 1.0; default 0.3; 0 = disable filtering) for an entry to be included in the briefing (env: BRIEFING_IMPORTANCE_THRESHOLD)'],
+    ['--briefing-entries <count>', 'Number of journal entries in briefing; 0 = hide (env: BRIEFING_ENTRY_COUNT)', '3'],
+    ['--briefing-commits <count>', 'Number of commits to include in briefing; 0 = hide (env: BRIEFING_COMMIT_COUNT)', '3'],
+    ['--briefing-summaries <count>', 'Number of session summaries to show in briefing; 0 = hide (env: BRIEFING_SUMMARY_COUNT)', '1'],
     ['--briefing-include-team', 'Include team DB entries in briefing (env: BRIEFING_INCLUDE_TEAM)'],
     ['--no-briefing-include-team', 'Force-exclude team DB entries from briefing, overriding env/config (env: BRIEFING_INCLUDE_TEAM=false)'],
     ['--briefing-issues <count>', 'Number of issues to list in briefing; 0 = hide (env: BRIEFING_ISSUE_COUNT)', '0'],
     ['--briefing-prs <count>', 'Number of PRs to list in briefing; 0 = hide (env: BRIEFING_PR_COUNT)', '0'],
-    ['--briefing-pr-count <count>', 'Legacy alias for --briefing-prs (env: BRIEFING_PR_COUNT)'],
+    ['--briefing-pr-count <count>', 'Legacy alias for --briefing-prs (--briefing-prs wins when both are set; env: BRIEFING_PR_COUNT)'],
     ['--briefing-pr-status', 'Show PR status breakdown in briefing (env: BRIEFING_PR_STATUS)'],
     ['--no-briefing-pr-status', 'Force-hide PR status breakdown in briefing, overriding env/config (env: BRIEFING_PR_STATUS=false)'],
     ['--briefing-milestones <count>', 'Number of milestones to list in briefing; 0 = hide (env: BRIEFING_MILESTONE_COUNT)', '3'],

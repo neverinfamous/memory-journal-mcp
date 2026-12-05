@@ -220,7 +220,7 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
             30
         )
         expect((out.match(/`/g) ?? []).length % 2).toBe(0)
-        expect(out.endsWith('…')).toBe(true)
+        expect(out.endsWith('…`')).toBe(true)
 
         expect(extractPreview('Short `unclosed', 80)).toBe('Short')
         expect(extractPreview('Use ``a ` b`` cleanly', 80)).toBe('Use ``a ` b`` cleanly')

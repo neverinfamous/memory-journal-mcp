@@ -71,7 +71,7 @@ export interface BriefingUserMessageOptions {
 const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"\p{Cc}\p{Zl}\p{Zp}]+$/u
 
 /** Compute a short relative-age string (e.g. '3d ago', '5h ago') from an ISO timestamp */
-const relativeAge = (isoTimestamp: string): string | null => {
+export const relativeAge = (isoTimestamp: string): string | null => {
     try {
         const diffMs = Date.now() - new Date(isoTimestamp).getTime()
         if (!Number.isFinite(diffMs) || diffMs < 0) return null
@@ -202,12 +202,13 @@ export function buildTrackingParts(github: BriefingGitHub | null): string[] {
 }
 
 function appendIssueTracking(github: BriefingGitHub, trackingParts: string[]): void {
+    const count = `${String(github.openIssues)}${github.openIssuesCapped === true ? '+' : ''}`
     if (github.openIssueList && github.openIssueList.length > 0) {
         const titles = fenceUntrustedList(github.openIssueList.map((i) => `#${String(i.number)} ${i.title}`))
-        trackingParts.push(`Issues: ${String(github.openIssues)} open: ${escapeCell(titles)}`)
+        trackingParts.push(`Issues: ${count} open: ${escapeCell(titles)}`)
         return
     }
-    trackingParts.push(`Issues: ${String(github.openIssues)} open`)
+    trackingParts.push(`Issues: ${count} open`)
 }
 
 function formatActivePrLine(apr: NonNullable<BriefingGitHub['activePr']>): string {
@@ -235,12 +236,14 @@ function appendPullRequestTracking(github: BriefingGitHub, trackingParts: string
         trackingParts.push(formatActivePrLine(github.activePr))
     }
 
+    // [INVARIANT] Counts derived from a capped page are lower bounds: suffix `+`.
+    const capSuffix = github.openPRsCapped === true ? '+' : ''
     if (github.prStatusSummary) {
         const s = github.prStatusSummary
         const parts: string[] = []
-        if (s.open > 0) parts.push(`${String(s.open)} open`)
-        if (s.merged > 0) parts.push(`${String(s.merged)} merged`)
-        if (s.closed > 0) parts.push(`${String(s.closed)} closed`)
+        if (s.open > 0) parts.push(`${String(s.open)}${capSuffix} open`)
+        if (s.merged > 0) parts.push(`${String(s.merged)}${capSuffix} merged`)
+        if (s.closed > 0) parts.push(`${String(s.closed)}${capSuffix} closed`)
         const summaryText = parts.join(', ') || '0'
         if (github.openPrList && github.openPrList.length > 0) {
             const titles = fenceUntrustedList(github.openPrList.map((p) => `#${String(p.number)} ${p.title}`))
@@ -252,10 +255,10 @@ function appendPullRequestTracking(github: BriefingGitHub, trackingParts: string
     }
     if (github.openPrList && github.openPrList.length > 0) {
         const titles = fenceUntrustedList(github.openPrList.map((p) => `#${String(p.number)} ${p.title}`))
-        trackingParts.push(`PRs: ${String(github.openPRs)} open: ${escapeCell(titles)}`)
+        trackingParts.push(`PRs: ${String(github.openPRs)}${capSuffix} open: ${escapeCell(titles)}`)
         return
     }
-    trackingParts.push(`PRs: ${String(github.openPRs)} open`)
+    trackingParts.push(`PRs: ${String(github.openPRs)}${capSuffix} open`)
 }
 
 function appendMilestoneTracking(github: BriefingGitHub, trackingParts: string[]): void {
