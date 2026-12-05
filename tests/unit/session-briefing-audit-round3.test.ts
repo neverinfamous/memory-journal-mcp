@@ -358,22 +358,32 @@ describe('Session Briefing Audit Round 3 Regressions', () => {
 
         // GitHub issue tools thread session_id and normalize co-passed repo_name / repository.
         const mockGithub = {
+            isApiAvailable: () => true,
+            getCachedRepoInfo: () => ({ owner: 'acme', repo: 'ws-a', branch: 'main' }),
             getRepoInfo: async () => ({ owner: 'acme', repo: 'ws-a', branch: 'main' }),
-            createIssue: async () => ({ number: 11, url: 'https://github.com/acme/ws-a/issues/11', htmlUrl: 'https://github.com/acme/ws-a/issues/11' }),
-            getIssue: async () => ({ number: 11, title: 'Bug', state: 'OPEN', url: 'https://github.com/acme/ws-a/issues/11' }),
+            createIssue: async () => ({
+                number: 11,
+                title: 'Test issue',
+                url: 'https://github.com/acme/ws-a/issues/11',
+            }),
+            getIssue: async () => ({
+                number: 11,
+                title: 'Bug',
+                state: 'OPEN',
+                url: 'https://github.com/acme/ws-a/issues/11',
+            }),
             closeIssue: async () => ({ url: 'https://github.com/acme/ws-a/issues/11' }),
         }
         const ghCtx = {
             db,
             github: mockGithub as never,
-            config: { projectRegistry: { 'ws-a': { path: '', project_number: 5 } } },
+            config: { projectRegistry: { 'ws-a': { path: '' } } },
         }
         const createdIssue = (await getCreateGitHubIssueTool(ghCtx).handler({
             title: 'Test issue',
             owner: 'acme',
             repo: 'ws-a',
             workspace_id: 'ws-a',
-            project_number: 5,
             session_id: 'sess-gh-1',
         })) as Record<string, unknown>
         expect(createdIssue['success']).toBe(true)
@@ -382,7 +392,6 @@ describe('Session Briefing Audit Round 3 Regressions', () => {
             owner: 'acme',
             repo: 'ws-a',
             workspace_id: 'ws-a',
-            project_number: 5,
             session_id: 'sess-gh-1',
         })) as Record<string, unknown>
         expect(closedIssue['success']).toBe(true)
@@ -420,15 +429,18 @@ describe('Session Briefing Audit Round 3 Regressions', () => {
         // ConfigManager persist failure rolls back provenance while preserving in-memory override across reload.
         const cfgFile = path.join(tempDir, 'mj-cfg.json')
         fs.writeFileSync(cfgFile, JSON.stringify({ briefingCommits: 5 }), 'utf8')
-        const blockedPath = path.join(tempDir, 'dir-as-file')
-        fs.mkdirSync(blockedPath)
         const badMgr = new ConfigManager(
             { rawToolFilter: undefined, briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, entryCount: 10 } },
-            blockedPath
+            cfgFile
         )
         try {
+            fs.rmSync(cfgFile)
             const persistErr = badMgr.updateConfig({ briefingConfig: { entryCount: 4 } }, true)
             expect(persistErr).toBeDefined()
+            expect(badMgr.getConfig().briefingConfig?.entryCount).toBe(4)
+            fs.writeFileSync(cfgFile, JSON.stringify({ briefingCommits: 3 }), 'utf8')
+            badMgr.reloadFromFile()
+            expect(badMgr.getConfig().briefingConfig?.commitCount).toBe(3)
             expect(badMgr.getConfig().briefingConfig?.entryCount).toBe(4)
         } finally {
             badMgr.close()
