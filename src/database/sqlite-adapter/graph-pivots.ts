@@ -11,7 +11,7 @@
 
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
-import { notCommitNarrativeSql } from './graph-pivots-signals.js'
+import { notCommitNarrativeSql, notSessionSummarySql } from './graph-pivots-signals.js'
 export {
     queryAnchoredEntriesForPaths,
     queryOpenBlockers,
@@ -118,11 +118,12 @@ function utcDateFloor(iso: string): string {
 }
 
 /**
- * Recency-weighted hubs of active work: scores non-`commit-narrative` entries by deduplicated
- * `(hub, peer)` links created on/after `sinceIso` (scanning covering `idx_relationships_created_at`)
- * with quadratic 3-day decay `1 / (1 + (d/3)^2)`. Inbound links are capped at `3.0` and outbound
- * links only count when the peer itself is recent (capped at `1.5`), preventing older hubs and
- * automated consolidation/commit-narrative chains from drowning out active threads.
+ * Recency-weighted hubs of active work: scores non-`commit-narrative`, non-`session-summary` hubs
+ * by deduplicated `(hub, peer)` links created on/after `sinceIso` (scanning covering
+ * `idx_relationships_created_at`) with quadratic 3-day decay `1 / (1 + (d/3)^2)`. Inbound links
+ * are capped at `3.0` and outbound links only count when the peer itself is recent (capped at
+ * `1.5`), preventing older hubs, session recaps (already shown in `Summary:`), and automated
+ * consolidation/commit-narrative chains from drowning out active threads.
  */
 /** [INTENT] Activity-score tuning: quadratic decay scale (days), inbound/outbound weight caps, hub-type weights, and damped commit-narrative inbound weight. */
 const ACTIVE_THREAD_DECAY_DAYS = '3.0'
@@ -182,6 +183,7 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
                             END AS activity_score
                  FROM dedup_peers dp
                  CROSS JOIN memory_journal mh ON mh.id = dp.hub
+                 WHERE ${notSessionSummarySql('mh')}
                  GROUP BY dp.hub
                  HAVING SUM(CASE WHEN dp.peer_weight >= ${ACTIVE_THREAD_MIN_PEER_WEIGHT} THEN 1 ELSE 0 END) >= 2
                  ORDER BY activity_score DESC, recent_links DESC, dp.hub DESC

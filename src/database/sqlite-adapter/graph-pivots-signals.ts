@@ -47,6 +47,15 @@ export function notCommitNarrativeSql(alias: string): string {
 }
 
 /**
+ * [INVARIANT] Shared `session-summary` exclusion predicate used by the stale-anchor summary and
+ * active-threads hub filter so older session recaps (already represented by the `Summary:` row)
+ * never crowd out decision/implementation hubs while still counting as peers.
+ */
+export function notSessionSummarySql(alias: string): string {
+    return notTaggedSql(alias, 'session-summary')
+}
+
+/**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.
  * Commit-narrative entries are auto-anchored to hot files and flip to `stale` after any later commit,
@@ -54,7 +63,7 @@ export function notCommitNarrativeSql(alias: string): string {
  */
 const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
 const NOT_COMMIT_NARRATIVE_SQL = notCommitNarrativeSql('m')
-const NOT_SESSION_SUMMARY_SQL = notTaggedSql('m', 'session-summary')
+const NOT_SESSION_SUMMARY_SQL = notSessionSummarySql('m')
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
