@@ -2,7 +2,8 @@
  * Worker Script & Metadata Cache — caches compiled `vm.Script` instances and
  * retains unchanged method/schema metadata across warm worker reuse.
  *
- * [BOUNDARY] Imports `node:vm` ONLY so `dist/worker-script.js` stays free of external deps.
+ * [BOUNDARY] Imports only Node built-ins (`node:vm`, `node:crypto`, `node:worker_threads`, and transitively
+ * `node:v8` via `security.ts`) and worker-safe helpers so `dist/worker-script.js` stays free of external deps.
  */
 
 import * as vm from 'node:vm'

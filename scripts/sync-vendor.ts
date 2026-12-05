@@ -33,7 +33,7 @@ import { hasHostScriptReferences, neutralizeVendoredDoc } from './vendor-doc-neu
 const BUILTIN_MODULES = new Set(builtinModules);
 
 /**
- * Extract relative and third-party package specifiers using TypeScript's lightweight preprocessor scan.
+ * Extract relative and third-party package specifiers using the lightweight ESM specifier scanner (`collectModuleSpecifiers`).
  */
 function classifyVendorSpecifiers(
   source: string,

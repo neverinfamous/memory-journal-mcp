@@ -92,9 +92,9 @@ export interface SystemContext {
     workspaceId?: string | undefined
 }
 
-// ============================================================================
-// Lazy Per-Repo TTL Caches
-// ============================================================================
+const UNIT_TESTS_BADGE_RE = /(?<!E2E[_ ]|E2E%20|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i
+const E2E_TESTS_BADGE_RE = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i
+const COVERAGE_BADGE_RE = /Coverage-([0-9.]+)%25/i
 
 /**
  * Parse README.md badge lines for test counts and coverage.
@@ -104,10 +104,6 @@ export interface SystemContext {
  * - `E2E_Tests-(\d+)_passed` or `E2E%20Tests-(\d+)_passed`
  * - `Coverage-([0-9.]+)%25`
  */
-const UNIT_TESTS_BADGE_RE = /(?<!E2E[_ ]|E2E%20|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i
-const E2E_TESTS_BADGE_RE = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i
-const COVERAGE_BADGE_RE = /Coverage-([0-9.]+)%25/i
-
 export function parseTestHealth(content: string): TestHealth | null {
     const unitMatch = UNIT_TESTS_BADGE_RE.exec(content)
     const e2eMatch = E2E_TESTS_BADGE_RE.exec(content)
@@ -121,6 +117,10 @@ export function parseTestHealth(content: string): TestHealth | null {
         coverage: coverageMatch?.[1] ? parseFloat(coverageMatch[1]) : 0,
     }
 }
+
+// ============================================================================
+// Lazy Per-Repo TTL Caches
+// ============================================================================
 
 interface TtlCacheEntry<T> {
     value: T
