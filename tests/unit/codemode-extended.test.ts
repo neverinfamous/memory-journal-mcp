@@ -209,6 +209,17 @@ describe('Code Mode Extended Coverage', () => {
             expect(singleEntry['id']).toBe(77)
             expect(singleEntry['entryId']).toBe(77)
 
+            const singleEntryWithSuggestions = wrapResult({
+                success: true,
+                id: 78,
+                entry: { id: 78, content: 'x' },
+                suggested_links: [{ targetId: 1, reason: 'semantic' }],
+            }) as Record<string, unknown> & { forEach: (fn: (item: unknown) => void) => void }
+            expect(() => singleEntryWithSuggestions.forEach(() => {})).toThrow(
+                'CodeMode Non-Array Proxy Error'
+            )
+            expect(Array.isArray(singleEntryWithSuggestions['suggested_links'])).toBe(true)
+
             const singleProj = wrapResult({
                 success: true,
                 project: { name: 'alpha', project_number: 5, path: '/alpha' },
