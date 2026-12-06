@@ -192,7 +192,16 @@ export function formatStalenessResponse(
         .map((row) => `${row.path}: ${row.error ?? ''}`)
     const skipped = skippedWorkspaces.length > 0 ? { skippedWorkspaces } : {}
     if (failureMessages.length > 0) {
-        return { success: false, results, error: failureMessages.join('; '), ...skipped }
+        return {
+            success: false,
+            results,
+            error: failureMessages.join('; '),
+            code: 'GIT_ERROR',
+            category: 'internal',
+            suggestion: 'Verify the registered repository path and git history, then retry.',
+            recoverable: true,
+            ...skipped,
+        }
     }
     if (
         results.length === 0 &&
@@ -203,6 +212,10 @@ export function formatStalenessResponse(
             success: false,
             results,
             error: 'No anchor check ran because no workspace had a registered repository path.',
+            code: 'CONFIGURATION_ERROR',
+            category: 'configuration',
+            suggestion: 'Register a local repository path for the workspace via register_project before running check_entry_staleness.',
+            recoverable: true,
             skippedWorkspaces,
         }
     }

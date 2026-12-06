@@ -256,8 +256,12 @@ async function executeAddToVectorIndex(
                 success: false,
                 entryId: entry_id,
                 error: sanitizeErrorMessageForResponse(
-                err instanceof Error ? err.message : 'Failed to generate or store embedding'
-            ),
+                    err instanceof Error ? err.message : 'Failed to generate or store embedding'
+                ),
+                code: 'VECTOR_INDEX_ERROR',
+                category: 'internal',
+                suggestion: 'Check vector index configuration and retry adding the entry.',
+                recoverable: true,
             }
         }
     } catch (err) {

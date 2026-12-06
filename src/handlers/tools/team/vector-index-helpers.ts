@@ -187,6 +187,7 @@ export async function executeTeamAddToVectorIndex(
                 error: `Team entry ${String(entry_id)} not found or lacks permission for project ${String(projectNumber)}`,
                 code: 'RESOURCE_NOT_FOUND',
                 category: 'resource',
+                suggestion: 'Verify the team entry ID, workspace_id, and project_number, then try again.',
                 recoverable: true,
             }
         }
@@ -201,6 +202,10 @@ export async function executeTeamAddToVectorIndex(
                 error: sanitizeErrorMessageForResponse(
                     err instanceof Error ? err.message : 'Failed to generate or store embedding'
                 ),
+                code: 'VECTOR_INDEX_ERROR',
+                category: 'internal',
+                suggestion: 'Check team vector index configuration and retry adding the entry.',
+                recoverable: true,
             }
         }
     } catch (err) {
