@@ -4,7 +4,7 @@ const DANGEROUS_CORE_CONFIG_NAMES: ReadonlySet<string> = new Set([
   'alternaterefscommand', 'askpass', 'editor', 'pager',
 ]);
 
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- intentionally strips C0/C1/bidi control characters from diagnostic labels
 const GIT_DIAG_CTRL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g;
 const CLONE_SHORT_OTHER_VAL_RE = /^[obju]$/;
 

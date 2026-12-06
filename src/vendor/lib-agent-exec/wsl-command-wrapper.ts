@@ -222,37 +222,59 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
   const wslCmd = convertToWslPath(cmd);
   const baseCmd = path.basename(wslCmd).toLowerCase();
   const baseNoExe = baseCmd.endsWith('.exe') ? baseCmd.slice(0, -4) : baseCmd;
-  const patternExprIdx = findPatternExprIndex(wslCmd, args);
-  const exempt = collectWslPathExemptIndices(wslCmd, args, patternExprIdx);
-  const searchLiteralExempt = alreadyStrippedQuotes || !args.some((a) => a.startsWith("'") || a.startsWith('"'))
+  let hasConvertible = false;
+  let hasOuterQuotes = false;
+  for (const a of args) {
+    if (!hasConvertible && (a.includes(':') || a.includes('\\'))) hasConvertible = true;
+    if (!alreadyStrippedQuotes && !hasOuterQuotes && (a.startsWith("'") || a.startsWith('"'))) hasOuterQuotes = true;
+    if (hasConvertible && (alreadyStrippedQuotes || hasOuterQuotes)) break;
+  }
+  const isSearchCmd = SEARCH_BASENAMES.has(baseCmd);
+  const patternExprIdx = hasConvertible || isSearchCmd || hasOuterQuotes ? findPatternExprIndex(wslCmd, args) : -1;
+  const exempt = hasConvertible ? collectWslPathExemptIndices(wslCmd, args, patternExprIdx) : null;
+  const searchLiteralExempt = !hasOuterQuotes
     ? null
     : collectSearchLiteralQuoteExemptIndices(wslCmd, args, patternExprIdx);
   const argJsonValues = baseNoExe === 'jq' || baseNoExe === 'yq' ? collectArgJsonValueIndices(wslCmd, args) : null;
   const inlineScriptIdx = findWslShellInlineScriptIndex(baseNoExe, args);
 
-  const wslArgs = args.map((a, idx) => {
-    if ((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues?.has(idx) === true || searchLiteralExempt?.has(idx) === true) return a;
-    let cleaned = a;
-    if (
-      !alreadyStrippedQuotes && (
-        (cleaned.startsWith('"') && hasBalancedWrappingQuotes(cleaned, '"')) ||
-        (cleaned.startsWith("'") && hasBalancedWrappingQuotes(cleaned, "'"))
-      )
-    ) {
-      cleaned = cleaned.slice(1, -1);
+  let outArgs: string[] | null = null;
+  for (let idx = 0; idx < args.length; idx++) {
+    const a = args[idx];
+    if (a === undefined) continue;
+    let next = a;
+    if (!((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues?.has(idx) === true || searchLiteralExempt?.has(idx) === true)) {
+      if (
+        !alreadyStrippedQuotes && (
+          (next.startsWith('"') && hasBalancedWrappingQuotes(next, '"')) ||
+          (next.startsWith("'") && hasBalancedWrappingQuotes(next, "'"))
+        )
+      ) {
+        next = next.slice(1, -1);
+      }
+      if (exempt?.has(idx) !== true && (next.includes(':') || next.includes('\\'))) {
+        next = convertToWslPath(next);
+      }
     }
-    if (exempt.has(idx)) return cleaned;
-    return cleaned.includes(':') || cleaned.includes('\\') ? convertToWslPath(cleaned) : cleaned;
-  });
+    if (next !== a) {
+      outArgs ??= [...args];
+      outArgs[idx] = next;
+    }
+  }
 
   let finalCmd = wslCmd;
   if (baseCmd === 'diff' || baseCmd === 'diff.exe') {
-    if (!wslArgs.includes('--strip-trailing-cr')) wslArgs.unshift('--strip-trailing-cr');
-  } else if (SEARCH_BASENAMES.has(baseCmd)) {
-    finalCmd = escapeWslRegexLineEndings(wslCmd, wslArgs, patternExprIdx);
+    const activeArgs = outArgs ?? args;
+    if (!activeArgs.includes('--strip-trailing-cr')) {
+      outArgs ??= [...args];
+      outArgs.unshift('--strip-trailing-cr');
+    }
+  } else if (isSearchCmd) {
+    outArgs ??= [...args];
+    finalCmd = escapeWslRegexLineEndings(wslCmd, outArgs, patternExprIdx);
   }
 
-  return { cmd: finalCmd, args: wslArgs };
+  return { cmd: finalCmd, args: outArgs ?? [...args] };
 }
 
 const SHELL_OPERATORS = ['&&', '||', '|', '|&', '>', '>>', '<', '<<', '<<<', ';', '2>', '1>', '2>&1', '&'];

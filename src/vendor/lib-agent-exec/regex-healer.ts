@@ -121,28 +121,37 @@ export interface RegexSanitizeOptions {
 }
 
 function toJsRegexValidationCopy(pattern: string, pcre2 = false): string {
-  if (!pcre2 && !pattern.includes('(?')) return pattern;
+  const hasGroup = pattern.includes('(?');
+  if (!pcre2 && !hasGroup) return pattern;
   // Normalize Rust/PCRE2 inline flag modifiers ((?i), (?-i), (?i:...), (?P<name>...), (?P=name)) before JS RegExp check.
-  let normalized = pattern.includes('(?')
+  let normalized = hasGroup
     ? pattern
         .replace(/\(\?P<([a-zA-Z_][a-zA-Z0-9_]*)>/g, '(?<$1>')
         .replace(/\(\?P=([a-zA-Z_][a-zA-Z0-9_]*)\)/g, '\\k<$1>')
-        .replace(/\(\?[imsxUu-]+:/g, '(?:')
-        .replace(/\(\?[imsxUu-]+\)/g, '')
+        .replace(pcre2 ? /\(\?[imsxUuJn-]+:/g : /\(\?[imsxUu-]+:/g, '(?:')
+        .replace(pcre2 ? /\(\?[imsxUuJn-]+\)/g : /\(\?[imsxUu-]+\)/g, '')
     : pattern;
   if (pcre2) {
-    normalized = normalized
-      .replace(/(?<!\\)((?:\\\\)*)\\Q[\s\S]*?(?:\\E|$)/g, '$1q')
-      .replace(/\(\?[imsxUuJn-]+:/g, '(?:')
-      .replace(/\(\?[imsxUuJn-]+\)/g, '')
-      .replace(/\(\?\|/g, '(?:')
-      .replace(/\(\?#[^)]*\)/g, '')
-      .replace(/\(\*(?:FAIL|F|ACCEPT|UTF|UCP|CRLF|CR|LF|ANYCRLF|ANY|BSR_ANYCRLF|BSR_UNICODE|NO_AUTO_POSSESS|NO_START_OPT|(?:COMMIT|PRUNE|SKIP|THEN|MARK)(?::[^)]+)?|(?:LIMIT_MATCH|LIMIT_DEPTH|LIMIT_RECURSION)=\d+)\)/g, '')
-      .replace(/\(\?\([^)]+\)/g, '(?:')
-      .replace(/\(\?(?:R|[+-]?\d+|&[a-zA-Z_][a-zA-Z0-9_]*)\)/g, 'x')
-      .replace(/\(\?>/g, '(?:')
-      .replace(/([*+?]|\{\d+(?:,\d*)?\})\+/g, '$1')
-      .replace(/(?<!\\)((?:\\\\)*)\\(?:K|h|H|Z|G|R|X|C|e|V|N|o|c[\x20-\x7e]|g\{[^}]+\}|g-?\d+)/g, '$1x');
+    if (normalized.includes('\\Q')) {
+      normalized = normalized.replace(/(?<!\\)((?:\\\\)*)\\Q[\s\S]*?(?:\\E|$)/g, '$1q');
+    }
+    if (hasGroup) {
+      normalized = normalized
+        .replace(/\(\?\|/g, '(?:')
+        .replace(/\(\?#[^)]*\)/g, '')
+        .replace(/\(\?\([^)]+\)/g, '(?:')
+        .replace(/\(\?(?:R|[+-]?\d+|&[a-zA-Z_][a-zA-Z0-9_]*)\)/g, 'x')
+        .replace(/\(\?>/g, '(?:');
+    }
+    if (normalized.includes('(*')) {
+      normalized = normalized.replace(/\(\*(?:FAIL|F|ACCEPT|UTF|UCP|CRLF|CR|LF|ANYCRLF|ANY|BSR_ANYCRLF|BSR_UNICODE|NO_AUTO_POSSESS|NO_START_OPT|(?:COMMIT|PRUNE|SKIP|THEN|MARK)(?::[^)]+)?|(?:LIMIT_MATCH|LIMIT_DEPTH|LIMIT_RECURSION)=\d+)\)/g, '');
+    }
+    if (normalized.includes('+')) {
+      normalized = normalized.replace(/([*+?]|\{\d+(?:,\d*)?\})\+/g, '$1');
+    }
+    if (normalized.includes('\\')) {
+      normalized = normalized.replace(/(?<!\\)((?:\\\\)*)\\(?:K|h|H|Z|G|R|X|C|e|V|N|o|c[\x20-\x7e]|g\{[^}]+\}|g-?\d+)/g, '$1x');
+    }
   }
   return normalized;
 }

@@ -7,7 +7,7 @@ import {
   hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec, hasPreDashSuCommand, inspectDbShortCluster,
   isBodyBatchReplInteractive, isContainerShellNonInteractive, isDbPasswordPromptShortCluster, isWrapperOrPmCommand, unwrapShellWrapperChain,
 } from './repl-tui-constants.js';
-import { inspectJsShortCluster, isContainerPwshNonInteractive, isNodeShortEvalCluster, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
+import { inspectJsShortCluster, isContainerPwshNonInteractive, isPerlDebuggerFlag, isPerlExecShortCluster, isPerlValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 
 const CONTAINER_TUI_COMMANDS: ReadonlySet<string> = new Set(TUI_COMMANDS.map(c => c.toLowerCase().replace(/\.exe$/, '')));
 const CONTAINER_META_HELP_FLAGS: ReadonlySet<string> = new Set(['--help', '-h', '--version', '-V']);
@@ -115,6 +115,8 @@ function hasDbOkFlagBeforeDash(
   return false;
 }
 
+const MONGO_OK_FLAGS = ['--version', '--help'] as const;
+
 function isContainerDbNonInteractive(baseCmd: string, containerCmdArgs: readonly string[], hasStdin: boolean): boolean {
   if (baseCmd === 'sqlite3') {
     if (hasStdin || hasDbOkFlagBeforeDash(containerCmdArgs, SQLITE_OK_FLAGS, SQLITE_VALUE_FLAGS, SQLITE_TWO_ARG_FLAGS, true)) return true;
@@ -126,7 +128,7 @@ function isContainerDbNonInteractive(baseCmd: string, containerCmdArgs: readonly
   }
   if (baseCmd === 'mongosh' || baseCmd === 'mongo') {
     if (hasMongoInteractivePasswordPrompt(containerCmdArgs)) return false;
-    if (hasMongoNonInteractiveExec(containerCmdArgs, ['--version', '--help'])) return true;
+    if (hasMongoNonInteractiveExec(containerCmdArgs, MONGO_OK_FLAGS)) return true;
     const dd = containerCmdArgs.indexOf('--');
     const preDd = dd === -1 ? containerCmdArgs : containerCmdArgs.slice(0, dd);
     if (preDd.includes('--shell')) return false;
@@ -252,21 +254,23 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
     const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
     const eqVal = eqIdx === -1 ? '' : a.slice(eqIdx + 1).toLowerCase();
     const watchEnabled = eqIdx === -1 || (eqVal !== 'false' && eqVal !== '0' && eqVal !== 'no' && eqVal !== 'off');
+    const isBunOrDeno = baseCmd === 'bun' || baseCmd === 'deno';
+    const shortCluster = inspectJsShortCluster(a, isBunOrDeno);
     if (
       (watchEnabled && (normFlag === '--watch' || normFlag === '--watch-path' || normFlag === '--watch-hmr' || normFlag === '--watchall' || normFlag === '--hot'))
       || normFlag === '--debug-port'
       || normFlag === '--inspect' || normFlag === '--inspect-brk'
       || normFlag === '--inspect-wait' || normFlag === '--inspect-port'
       || normFlag === '-i' || normFlag === '--interactive'
-      || inspectJsShortCluster(a, baseCmd === 'bun' || baseCmd === 'deno')?.hasInteractive === true
+      || shortCluster?.hasInteractive === true
     ) {
       return false;
     }
-    if (!sawEvalFlag && (rawFlag === '-e' || rawFlag === '-p' || normFlag === '--eval' || normFlag === '--print' || isNodeShortEvalCluster(a, baseCmd === 'bun' || baseCmd === 'deno'))) {
+    if (!sawEvalFlag && (rawFlag === '-e' || rawFlag === '-p' || normFlag === '--eval' || normFlag === '--print' || shortCluster?.hasEval === true)) {
       sawEvalFlag = true;
     }
     if (!hasOkFlag && matchesContainerFlagOrPrefix(a, JS_RUNTIME_OK_FLAGS)) hasOkFlag = true;
-    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || ((baseCmd === 'bun' || baseCmd === 'deno') && a === '-c') || jsShortClusterConsumesNext(a, baseCmd))) { i++; continue; }
+    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || (isBunOrDeno && a === '-c') || jsShortClusterConsumesNext(a, baseCmd))) { i++; continue; }
     if (a.startsWith('-')) continue;
     if (firstPos === undefined) {
       firstPos = a;

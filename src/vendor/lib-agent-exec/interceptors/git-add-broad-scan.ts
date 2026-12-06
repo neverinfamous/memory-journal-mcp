@@ -98,26 +98,32 @@ function shouldUseGitRootCache(): boolean {
   return process.env['BENCHMARK'] === 'true' || (process.env['NODE_ENV'] !== 'test' && process.env['BUN_ENV'] !== 'test');
 }
 
+function dotGitCacheKey(dotGitPath: string): string {
+  return process.platform === 'win32' ? dotGitPath.toLowerCase() : dotGitPath;
+}
+
 export function getCachedDotGitKind(dotGitPath: string): 'dir' | 'file' | 'none' | undefined {
   if (!shouldUseGitRootCache()) return undefined;
-  const entry = DOT_GIT_KIND_CACHE.get(dotGitPath);
+  const key = dotGitCacheKey(dotGitPath);
+  const entry = DOT_GIT_KIND_CACHE.get(key);
   if (entry === undefined) return undefined;
   if (performance.now() <= entry.expiresAt) return entry.kind;
-  DOT_GIT_KIND_CACHE.delete(dotGitPath);
+  DOT_GIT_KIND_CACHE.delete(key);
   return undefined;
 }
 
 export function setCachedDotGitKind(dotGitPath: string, kind: 'dir' | 'file' | 'none'): void {
   if (!shouldUseGitRootCache()) return;
-  if (DOT_GIT_KIND_CACHE.size >= GIT_REPO_ROOT_CACHE_LIMIT && !DOT_GIT_KIND_CACHE.has(dotGitPath)) {
+  const key = dotGitCacheKey(dotGitPath);
+  if (DOT_GIT_KIND_CACHE.size >= GIT_REPO_ROOT_CACHE_LIMIT && !DOT_GIT_KIND_CACHE.has(key)) {
     const oldest = DOT_GIT_KIND_CACHE.keys().next().value;
     if (oldest !== undefined) DOT_GIT_KIND_CACHE.delete(oldest);
   }
-  DOT_GIT_KIND_CACHE.set(dotGitPath, { kind, expiresAt: performance.now() + GIT_REPO_ROOT_TTL_MS });
+  DOT_GIT_KIND_CACHE.set(key, { kind, expiresAt: performance.now() + GIT_REPO_ROOT_TTL_MS });
 }
 
 export function deleteCachedDotGitKind(dotGitPath: string): void {
-  DOT_GIT_KIND_CACHE.delete(dotGitPath);
+  DOT_GIT_KIND_CACHE.delete(dotGitCacheKey(dotGitPath));
 }
 
 export function findGitRepoRoot(startDir: string): string {
@@ -392,8 +398,16 @@ function scanCollapsedIgnoredDirs(
 
 export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): void {
   const { gitCwd, repoRoot, targets, hasFullRepoScan, hasForce, isUpdateOnly, gitOverrideFlags, hasGitOverride, payloadEnv, allowIgnoredAgents = false } = opts;
-  if (!hasGitOverride && fs.lstatSync(path.join(repoRoot, '.git'), { throwIfNoEntry: false }) === undefined) {
-    return;
+  if (!hasGitOverride) {
+    const dotGitPath = path.join(repoRoot, '.git');
+    const cachedKind = getCachedDotGitKind(dotGitPath);
+    if (cachedKind === 'none') return;
+    if (cachedKind === undefined) {
+      const st = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+      const kind: 'dir' | 'file' | 'none' = st === undefined ? 'none' : (st.isDirectory() ? 'dir' : 'file');
+      setCachedDotGitKind(dotGitPath, kind);
+      if (kind === 'none') return;
+    }
   }
   const statusArgs = [
     ...gitOverrideFlags,

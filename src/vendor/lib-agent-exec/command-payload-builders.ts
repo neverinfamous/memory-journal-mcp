@@ -178,19 +178,20 @@ export function buildScriptPayload(
     exitWithError(`Invalid scriptPath '${p.scriptPath}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
   }
   let scriptFile = isPosixInternalScript ? p.scriptPath : path.resolve(cwd, rawScriptPath);
+  let scriptStat: fs.Stats | undefined;
   if (!isPosixInternalScript) {
-    let st = fs.statSync(scriptFile, { throwIfNoEntry: false });
-    if (st === undefined) {
+    scriptStat = fs.statSync(scriptFile, { throwIfNoEntry: false });
+    if (scriptStat === undefined) {
       const fallbackScript = resolveAgentScriptFallback(rawScriptPath, cwd);
       if (fallbackScript !== null) {
         const origScriptPath = p.scriptPath;
         scriptFile = path.resolve(cwd, fallbackScript);
         p.scriptPath = scriptFile;
         console.error(`\n   🛠️ AUTONOMOUS HEALING: Resolved missing '${origScriptPath}' to '${fallbackScript}'... (Frictionless Recovery)`);
-        st = fs.statSync(scriptFile, { throwIfNoEntry: false });
+        scriptStat = fs.statSync(scriptFile, { throwIfNoEntry: false });
       }
     }
-    if (st?.isFile() !== true) {
+    if (scriptStat?.isFile() !== true) {
       exitWithError(`The script file '${scriptFile}' does not exist or is not a file.`);
     }
   }
@@ -204,8 +205,7 @@ export function buildScriptPayload(
   }
   if (!isPosixInternalScript && p.target === 'wsl2' && WSL_LF_SHELLS.has(localCmdBase)) {
     const MAX_WSL_LF_NORMALIZE_BYTES = 10 * 1024 * 1024;
-    const st = fs.statSync(scriptFile, { throwIfNoEntry: false });
-    if (st !== undefined && st.size <= MAX_WSL_LF_NORMALIZE_BYTES) {
+    if (scriptStat !== undefined && scriptStat.size <= MAX_WSL_LF_NORMALIZE_BYTES) {
       const content = fs.readFileSync(scriptFile, 'utf-8');
       if (content.includes('\r\n')) {
         const scratchDir = getScopedTempDirPath('agent-exec-scratch');

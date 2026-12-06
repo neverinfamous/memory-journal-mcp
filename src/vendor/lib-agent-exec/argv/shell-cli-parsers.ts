@@ -171,14 +171,14 @@ export function isKnownPwshBoolPrefix(head: string): boolean {
   return '-nologo'.startsWith(head) || '-noprofile'.startsWith(head) || '-noninteractive'.startsWith(head);
 }
 
-/**
- * [INTENT]: Linearly classify a `pwsh` / `powershell` invocation's pre-command flags (`-NoExit`,
- * `-File`, `-Command`/`-EncodedCommand`, `-Help`/`-Version`, or implicit command positional).
- */
 interface PwshShellParseDetailed extends PwshShellParseInfo {
   readonly inlineStartIdx: number;
 }
 
+/**
+ * [INTENT]: Linearly classify a `pwsh` / `powershell` invocation's pre-command flags (`-NoExit`,
+ * `-File`, `-Command`/`-EncodedCommand`, `-Help`/`-Version`, or implicit command positional).
+ */
 function parsePwshShellInvocationDetailed(args: readonly string[]): PwshShellParseDetailed {
   let hasNoExit = false;
   let sawHelp = false;

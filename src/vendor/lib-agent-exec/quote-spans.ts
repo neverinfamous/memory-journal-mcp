@@ -66,18 +66,28 @@ interface NonCodeCursor {
 
 type TemplateFrame = { kind: 'template' } | { kind: 'expr'; depth: number };
 
-function stepTemplateBody(source: string, i: number, stack: TemplateFrame[]): number {
-  const ch = source[i];
-  if (ch === '\\') return i + 2;
-  if (ch === '$' && source[i + 1] === '{') {
+function stepTemplateBody(source: string, i: number, stack: TemplateFrame[], cursor: NonCodeCursor): number {
+  let cur = i;
+  while (cur < source.length) {
+    const tickIdx = source.indexOf('`', cur);
+    if (cursor.nextExprIdx === -2 || (cursor.nextExprIdx !== -1 && cursor.nextExprIdx < cur)) {
+      cursor.nextExprIdx = source.indexOf('${', cur);
+    }
+    const exprIdx = cursor.nextExprIdx;
+    if (tickIdx === -1 && exprIdx === -1) return source.length;
+    const nextIdx = tickIdx !== -1 && (exprIdx === -1 || tickIdx < exprIdx) ? tickIdx : exprIdx;
+    if (hasOddBackslashesBefore(source, nextIdx, cur)) {
+      cur = nextIdx + 1;
+      continue;
+    }
+    if (nextIdx === tickIdx) {
+      stack.pop();
+      return tickIdx + 1;
+    }
     stack.push({ kind: 'expr', depth: 1 });
-    return i + 2;
+    return exprIdx + 2;
   }
-  if (ch === '`') {
-    stack.pop();
-    return i + 1;
-  }
-  return i + 1;
+  return source.length;
 }
 
 function stepTemplateExpr(
@@ -91,9 +101,8 @@ function stepTemplateExpr(
   const { includeSlashComments = true, includeRegexLiterals = true } = options;
   const ch = source[i];
   if (includeSlashComments && ch === '/' && source[i + 1] === '/') {
-    let end = i + 2;
-    while (end < source.length && source[end] !== '\n') end += 1;
-    return end;
+    const end = source.indexOf('\n', i + 2);
+    return end === -1 ? source.length : end;
   }
   if (includeSlashComments && ch === '/' && source[i + 1] === '*') {
     const endBlock = source.indexOf('*/', i + 2);
@@ -149,7 +158,7 @@ function closeTemplateLiteral(source: string, index: number, options: NonCodeSpa
     const top = stack[stack.length - 1];
     if (top === undefined) break;
     i = top.kind === 'template'
-      ? stepTemplateBody(source, i, stack)
+      ? stepTemplateBody(source, i, stack, cursor)
       : stepTemplateExpr(source, i, top, stack, options, cursor);
   }
   return i;

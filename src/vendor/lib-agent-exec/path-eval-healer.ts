@@ -374,9 +374,10 @@ export function healEvalCodePathHallucinations(code: string, cwd: string, target
     }
     return cachedSpans;
   };
-  updated = healEvalFileTools(updated, cwd, target, getSpans, resolveEvalDialect(updated, interpBase, target), deferredLogs, probeCache);
-  updated = healEvalSearchTools(updated, cwd, target, getSpans, resolveEvalDialect(updated, interpBase, target), deferredLogs, probeCache);
+  const dialect = resolveEvalDialect(updated, interpBase, target);
+  updated = healEvalFileTools(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
+  updated = healEvalSearchTools(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
   updated = healEvalPowerShell(updated, cwd, target, getSpans, deferredLogs, options?.interpreter, probeCache);
-  updated = healEvalRunners(updated, cwd, target, getSpans, resolveEvalDialect(updated, interpBase, target), deferredLogs, probeCache);
+  updated = healEvalRunners(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
   return healEvalPathFlag(updated, cwd, target, getSpans, deferredLogs, options?.interpreter, probeCache);
 }

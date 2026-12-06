@@ -23,6 +23,8 @@ export class IOController {
   private _stderrTail = '';
   private _stdoutAnsiTail = '';
   private _stderrAnsiTail = '';
+  private _tuiCheckedStdoutTail = '';
+  private _tuiCheckedStderrTail = '';
   private _lastParsedEnvelope: Record<string, unknown> | null = null;
   private consumedEnvelopeIsLatest = false;
   private pendingStdout = '';
@@ -201,14 +203,18 @@ export class IOController {
 
   private evaluatePromptStall(): void {
     if (this.payload.bypassInterceptors) return;
+    const checkStdoutTui = this._stdoutTail !== this._tuiCheckedStdoutTail;
+    const checkStderrTui = this._stderrTail !== this._tuiCheckedStderrTail;
     if (
-      ((this._stdoutTail.includes('\u001b[?') || this._stdoutTail.includes('\u009b?')) && hasAnsiTuiSequence(this._stdoutTail)) ||
-      ((this._stderrTail.includes('\u001b[?') || this._stderrTail.includes('\u009b?')) && hasAnsiTuiSequence(this._stderrTail))
+      (checkStdoutTui && (this._stdoutTail.includes('\u001b[?') || this._stdoutTail.includes('\u009b?')) && hasAnsiTuiSequence(this._stdoutTail)) ||
+      (checkStderrTui && (this._stderrTail.includes('\u001b[?') || this._stderrTail.includes('\u009b?')) && hasAnsiTuiSequence(this._stderrTail))
     ) {
       this.aborted = true;
       this.onStall('Execution stalled: Process attempted to enter an interactive alternate screen buffer or TUI.');
       return;
     }
+    this._tuiCheckedStdoutTail = this._stdoutTail;
+    this._tuiCheckedStderrTail = this._stderrTail;
     if (this.payload.stdin && !this.isStdinClosed && !this.isStdinBroken) return;
     if (this.promptDebounceStage === 'debounce' && this.promptStallTimer !== null) {
       this.promptStallTimer.refresh(); return;
@@ -373,8 +379,13 @@ export class IOController {
     }
     let decoded = rawDecoded;
     if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(rawDecoded);
-    if (isErr) this._stderrTail = appendOutputTail(this._stderrTail, decoded);
-    else this.updateEnvelopeTail(decoded);
+    if (isErr) {
+      this._stderrTail = appendOutputTail(this._stderrTail, decoded);
+      this._tuiCheckedStderrTail = this._stderrTail;
+    } else {
+      this.updateEnvelopeTail(decoded);
+      this._tuiCheckedStdoutTail = this._stdoutTail;
+    }
     this.evaluatePromptStall();
     if (this.aborted) return;
     this.resetStallTimer();

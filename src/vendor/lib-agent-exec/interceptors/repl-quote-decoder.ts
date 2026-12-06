@@ -2,6 +2,7 @@
 import { buildNonCodeSpans } from '../quote-spans.js';
 import { normalizePosixParamExpansions } from '../shell-ir/shell-parser.js';
 import { scanPosixHeredocSpans, stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
+export type HeredocSpan = ReturnType<typeof scanPosixHeredocSpans>[number];
 import {
   type CaseFrame,
   decodeAnsiCString,
@@ -261,9 +262,9 @@ function mergeHeredocSpans(base: readonly QuoteSpan[], heredocs: readonly { star
   return out;
 }
 
-export function collectUnquotedHeredocSubsts(body: string): string[] {
+export function collectUnquotedHeredocSubsts(body: string, precomputedHeredocs?: readonly HeredocSpan[]): string[] {
   if (!body.includes('<<')) return [];
-  const heredocs = scanPosixHeredocSpans(body);
+  const heredocs = precomputedHeredocs ?? scanPosixHeredocSpans(body);
   if (heredocs.length === 0) return [];
   const out: string[] = [];
   for (const hd of heredocs) {
@@ -281,6 +282,7 @@ export function resolveShellBodySpans(
   body: string,
   isPwsh: boolean,
   precomputedSpans?: readonly CodeSpan[],
+  outHeredocs?: { value: readonly HeredocSpan[] | undefined },
 ): readonly CodeSpan[] {
   const spanOpts = isPwsh ? PWSH_SCAN_SPAN_OPTS : POSIX_SCAN_SPAN_OPTS;
   if (precomputedSpans !== undefined) {
@@ -288,6 +290,7 @@ export function resolveShellBodySpans(
   }
   if (!isPwsh && body.includes('<<')) {
     const heredocs = scanPosixHeredocSpans(body);
+    if (outHeredocs !== undefined) outHeredocs.value = heredocs;
     if (heredocs.length > 0) {
       let masked = '';
       let last = 0;

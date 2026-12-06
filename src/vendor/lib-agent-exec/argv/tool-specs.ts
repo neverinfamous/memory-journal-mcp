@@ -423,8 +423,8 @@ export interface EnvSplitFlagMatch {
 }
 
 /**
- * [INTENT]: Parse GNU `env` `-S`/`--split-string` (including unambiguous abbreviations `--sp`..`--split-string`
- * and `--sp=...`, plus combined short `-iS`, `-0S`, `-vS`), returning whether a separate next token is needed.
+ * [INTENT]: Parse GNU `env` `-S`/`--split-string` (including `--s`..`--split-string` and `--s=...`,
+ * plus combined short `-iS`, `-0S`, `-vS`) into `{ kind, attached, hasEq }` (`readEnvSplitFlagValue` resolves `consumesNext`).
  */
 export function parseEnvSplitFlagArg(tok: string): EnvSplitFlagMatch | null {
   if (!tok.startsWith('-')) return null;

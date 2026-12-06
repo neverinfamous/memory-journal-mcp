@@ -179,6 +179,8 @@ export function translateNativeOrMcpTarget(
 
 export type SearchToolName = 'rg' | 'ripgrep' | 'fd' | 'fdfind';
 
+const WIN_BIN_EXT_RE = /\.(?:exe|cmd|bat)$/;
+
 /** [INTENT]: Strip optional `@scope/` and `@version` specifiers from npm/dlx/shell tool names to match canonical search binaries. */
 export function normalizeSearchPackageSpec(spec: string): SearchToolName | null {
   let name = spec.trim();
@@ -187,11 +189,15 @@ export function normalizeSearchPackageSpec(spec: string): SearchToolName | null 
     if (slashIdx === -1) return null;
     name = name.slice(slashIdx + 1);
   } else {
-    name = name.replace(/^.*[/\\]/, '');
+    const lastSep = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+    if (lastSep !== -1) name = name.slice(lastSep + 1);
   }
   const verIdx = name.indexOf('@');
   if (verIdx !== -1) name = name.slice(0, verIdx);
-  const low = name.toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+  let low = name.toLowerCase();
+  if (low.endsWith('.exe') || low.endsWith('.cmd') || low.endsWith('.bat')) {
+    low = low.replace(WIN_BIN_EXT_RE, '');
+  }
   if (low === 'rg' || low === 'ripgrep' || low === 'fd' || low === 'fdfind') return low;
   return null;
 }
@@ -207,10 +213,10 @@ function hasRangeMatch(args: readonly string[], start: number, end: number, pred
 export function guardCorePmDelegateCallAndShellArgs(
   rawCmd: string, cmdBasename: string, args: readonly string[],
   subCmd: string | undefined, firstRewrittenSub: string | undefined,
-  origIsBun: boolean, isPnpm: boolean,
+  origIsBun: boolean, isPnpm: boolean, preSubCmdIdx?: number,
 ): number {
   if (subCmd !== 'dlx' && subCmd !== 'x' && subCmd !== 'exec' && !(subCmd === 'run' && cmdBasename.startsWith('bun'))) return -1;
-  const subCmdIdx = findFirstPkgSubcmdIndex(args, origIsBun, rawCmd);
+  const subCmdIdx = preSubCmdIdx !== undefined && preSubCmdIdx !== -1 ? preSubCmdIdx : findFirstPkgSubcmdIndex(args, origIsBun, rawCmd);
   if (subCmdIdx === -1) return -1;
   const isPnpmCmd = rawCmd.startsWith('pnpm') || isPnpm;
   const allowPreNpmCall = rawCmd.startsWith('npm') && (subCmd === 'exec' || subCmd === 'x' || firstRewrittenSub === 'exec' || firstRewrittenSub === 'x');

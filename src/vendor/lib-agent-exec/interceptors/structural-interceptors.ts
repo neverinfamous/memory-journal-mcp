@@ -164,13 +164,14 @@ function rewriteEmbeddedShellTargetToWsl(
   innerCmdStr: string,
   inlineFlag: string,
   cmdBasename: string,
+  preStripped?: string,
 ): void {
   const payload = ctx.payload;
   if (payload.target === 'wsl2') return;
   const lowerOrig = originalCmd.toLowerCase();
   const isPwshOrigin = STRUCTURAL_PWSH_SET.has(lowerOrig);
   const dialect = isPwshOrigin ? 'pwsh' : (lowerOrig === 'cmd' || lowerOrig === 'cmd.exe' ? 'cmd' : 'posix');
-  const stripped = getUnquoted(innerCmdStr, dialect).toLowerCase();
+  const stripped = (preStripped ?? getUnquoted(innerCmdStr, dialect)).toLowerCase();
   const clauses = parseClauseHeads(stripped);
 
   const networkHeads = isPwshOrigin ? NETWORK_HEADS_BASE : NETWORK_HEADS_WIN;
@@ -339,6 +340,7 @@ const GPG_NON_STDIN_FLAGS = new Set([
 
 function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: StructuralDerived, hasInlineCmd: boolean, inlineFlag: string, innerCmdStr: string): boolean {
   const { cmd, cmdBasename, originalCmd, args, isCommand } = derived;
+  let preStrippedPwsh: string | undefined;
   if (isCommand && STRUCTURAL_PWSH_SET.has(originalCmd)) {
     if (hasInlineCmd && isPwshEncodedCommandFlag(normalizePwshFlagToken(inlineFlag.toLowerCase()))) exitBlockedStructural(`Inline '-EncodedCommand' shell wrappers are blocked by agent-exec to prevent bypasses.`);
     if (!hasInlineCmd && args.length > 0 && !hasPwshNonImplicitFlag(args)) {
@@ -350,12 +352,12 @@ function guardShellAndInteractiveTools(ctx: ExecutionContext, derived: Structura
       );
     }
     if (hasInlineCmd) {
-      const stripped = getUnquoted(innerCmdStr, 'pwsh');
-      if (stripped.includes('&&') || stripped.includes('||') || stripped.includes('|') || stripped.includes('>')) exitBlockedStructural(`In PowerShell, avoid using '&&', '||', '|', and '>'. You MUST use semicolons (;) for simple commands, or use a WSL2 JSON payload for POSIX pipelines.`);
+      preStrippedPwsh = getUnquoted(innerCmdStr, 'pwsh');
+      if (preStrippedPwsh.includes('&&') || preStrippedPwsh.includes('||') || preStrippedPwsh.includes('|') || preStrippedPwsh.includes('>')) exitBlockedStructural(`In PowerShell, avoid using '&&', '||', '|', and '>'. You MUST use semicolons (;) for simple commands, or use a WSL2 JSON payload for POSIX pipelines.`);
     }
   }
   if (isCommand && hasInlineCmd && STRUCTURAL_SHELL_SET.has(originalCmd)) {
-    rewriteEmbeddedShellTargetToWsl(ctx, originalCmd, args, innerCmdStr, inlineFlag, cmdBasename);
+    rewriteEmbeddedShellTargetToWsl(ctx, originalCmd, args, innerCmdStr, inlineFlag, cmdBasename, preStrippedPwsh);
     return true;
   }
   if (STRUCTURAL_PROMPT_AUTH_SET.has(cmd)) {

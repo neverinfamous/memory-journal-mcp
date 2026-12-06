@@ -46,6 +46,91 @@ const REPL_FAST_NAMES = REPL_COMMANDS
   .map((c) => c.replace(/\./g, '\\.'));
 export const REPL_FAST_REGEX = new RegExp(`(?:--inspect|--debug[_-]port|\\b(?:${REPL_FAST_NAMES.join('|')}|m?pdb|inspect)\\b|(?:(?<![-/])|(?<=\\S/))\\b[qr]\\b)`, 'i');
 
+export const BODY_FAST_BIT_TUI = 1;
+export const BODY_FAST_BIT_REPL = 2;
+export const BODY_FAST_BIT_DB_SSH = 4;
+export const BODY_FAST_BIT_PM_WATCH = 8;
+export const BODY_FAST_BIT_WATCH_SHELL = 16;
+export const BODY_FAST_BIT_SSH = 32;
+
+const FAST_BODY_TOKEN_BITS: ReadonlyMap<string, number> = (() => {
+  const map = new Map<string, number>();
+  const add = (tok: string, bit: number): void => { map.set(tok, (map.get(tok) ?? 0) | bit); };
+  for (const c of BASE_TUI_COMMANDS) add(c.toLowerCase(), BODY_FAST_BIT_TUI);
+  for (const c of REPL_FAST_NAMES) add(c.toLowerCase(), BODY_FAST_BIT_REPL);
+  for (const c of ['pdb', 'mpdb', 'inspect']) add(c, BODY_FAST_BIT_REPL);
+  for (const c of ['sudo', 'doas', 'su', 'mysql', 'psql', 'sqlite', 'sqlite3', 'mongo', 'mongosh', 'ssh', 'sftp', 'ftp', 'telnet']) add(c, BODY_FAST_BIT_DB_SSH);
+  for (const c of ['nodemon', 'watch']) add(c, BODY_FAST_BIT_PM_WATCH);
+  for (const c of ['watch', 'tail', 'journalctl', 'docker', 'podman', 'kubectl', 'hot', 'nodemon', 'tsx', 'vitest', 'pm2', 'repl', 'bun', 'deno', 'pause', 'pwsh', 'powershell', 'bash', 'sh', 'zsh', 'ash', 'dash', 'cmd', 'wsl']) add(c, BODY_FAST_BIT_WATCH_SHELL);
+  add('ssh', BODY_FAST_BIT_SSH);
+  return map;
+})();
+
+function isWordCode(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 95;
+}
+
+export function scanBodyFastFlags(text: string): number {
+  let bits = 0;
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    if (!isWordCode(text.charCodeAt(i))) { i++; continue; }
+    const start = i;
+    while (i < len && isWordCode(text.charCodeAt(i))) i++;
+    const word = text.slice(start, i).toLowerCase();
+    const hit = FAST_BODY_TOKEN_BITS.get(word);
+    if (hit !== undefined) bits |= hit;
+    if (word.length === 1 && (word === 'q' || word === 'r')) {
+      const prev = start > 0 ? text.charCodeAt(start - 1) : 0;
+      if ((prev !== 45 && prev !== 47) || (prev === 47 && start > 1 && text.charCodeAt(start - 2) > 32)) bits |= BODY_FAST_BIT_REPL;
+    }
+    if (word.includes('ssh')) bits |= BODY_FAST_BIT_SSH;
+    if (word.includes('journalctl')) bits |= BODY_FAST_BIT_WATCH_SHELL;
+    if (word.includes('watch')) bits |= BODY_FAST_BIT_WATCH_SHELL;
+    if (start > 0 && text.charCodeAt(start - 1) === 45) {
+      if (word.startsWith('noe') && 'noexit'.startsWith(word)) bits |= BODY_FAST_BIT_WATCH_SHELL;
+      if (word === 'inspect' || word === 'debug_port' || (word === 'port' && start >= 6 && text.slice(start - 6, start).toLowerCase() === 'debug-')) bits |= BODY_FAST_BIT_REPL;
+    }
+    if (word === 'credential' || word === 'gridview' || word === 'promptforchoice' || (word === 'command' && start >= 5 && text.slice(start - 5, start).toLowerCase() === 'show-') || (word === 'host' && start >= 5 && text.slice(start - 5, start).toLowerCase() === 'read-')) bits |= BODY_FAST_BIT_WATCH_SHELL;
+    if (word === 'dev' && start >= 8 && text.slice(start - 8, start).toLowerCase() === 'ts-node-') bits |= BODY_FAST_BIT_WATCH_SHELL | BODY_FAST_BIT_PM_WATCH;
+    if (word === 'cli' && start >= 6 && text.slice(start - 6, start).toLowerCase() === 'redis-') bits |= BODY_FAST_BIT_DB_SSH;
+  }
+  return bits;
+}
+
+export interface BodyFastFlagSummary {
+  readonly bodyBits: number;
+  readonly dbBits: number;
+  readonly checkTui: boolean;
+  readonly checkRepl: boolean;
+  readonly watchBits: number;
+}
+
+export function summarizeBodyFastFlags(
+  body: string,
+  sanitized: string,
+  dbSanitized: string,
+  getUnwrappedDb: () => string,
+  isPwsh: boolean,
+  hasBslash: boolean,
+  hasBackslashWinExe: boolean,
+  hasAttachedSwitch: boolean,
+): BodyFastFlagSummary {
+  const bodyBits = scanBodyFastFlags(body);
+  const dbBits = dbSanitized === body ? bodyBits : scanBodyFastFlags(dbSanitized);
+  const unwrappedDbBits = (dbBits & (BODY_FAST_BIT_TUI | BODY_FAST_BIT_REPL | BODY_FAST_BIT_WATCH_SHELL)) !== 0 || (!hasBslash && dbSanitized === sanitized)
+    ? dbBits
+    : (getUnwrappedDb() === dbSanitized ? dbBits : scanBodyFastFlags(getUnwrappedDb()));
+  const checkTui = ((bodyBits | dbBits | unwrappedDbBits) & BODY_FAST_BIT_TUI) !== 0
+    || (!isPwsh && hasBslash && (body !== sanitized || getUnwrappedDb() !== dbSanitized))
+    || hasAttachedSwitch
+    || hasBackslashWinExe;
+  const checkRepl = ((dbBits | unwrappedDbBits) & BODY_FAST_BIT_REPL) !== 0 || hasBackslashWinExe;
+  const watchBits = (dbSanitized !== sanitized || hasBslash) ? unwrappedDbBits : bodyBits;
+  return { bodyBits, dbBits, checkTui, checkRepl, watchBits };
+}
+
 export const SH_SHORT_I_RE = /^-[a-hj-zA-Z]*i[a-zA-Z]*$/;
 
 export const INTERACTIVE_FLAG_REGEX: ShellBodyMatcher = createInteractiveMatcher(REPL_BASE_SET);

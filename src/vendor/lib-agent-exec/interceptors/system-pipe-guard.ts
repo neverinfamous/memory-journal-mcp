@@ -119,6 +119,9 @@ function resolvePnpmShellModeStartIdx(args: readonly string[], cmdLower: string)
 export function blockUnsafePipes(derived: SystemCommandDerived): void {
   if (derived.payload.type !== 'command' || derived.payload.target === 'wsl2') return;
   const cmdLower = derived.cmd;
+  const isShell = SHELL_CMD_SET.has(cmdLower);
+  const opRe = isShell ? SHELL_OP_OR_SUB_RE : SHELL_OP_ANY_RE;
+  if (!derived.args.some((arg) => opRe.test(arg))) return;
   const isPkgMgr = PKG_MANAGER_SET.has(cmdLower);
   const pkgSubcommand = isPkgMgr ? resolvePkgDelegatedTool(derived.args, cmdLower) : undefined;
   const isInvokingPatternTool = pkgSubcommand !== undefined && PATTERN_TOOL_SET.has(pkgSubcommand);
@@ -126,7 +129,6 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
     && !isInvokingPatternTool
     && !isGitPatternOperand(derived);
   if (!shouldCheckPipes) return;
-  const isShell = SHELL_CMD_SET.has(cmdLower);
   let posixBodyIdx = -1;
   if (POSIX_SHELL_CMDS.has(cmdLower)) {
     const { flagIdx, bodyIdx, attachedBody } = findPosixShellCAndBody(derived.args);

@@ -217,7 +217,7 @@ export function rewriteJsPackageManager(
   preResolvedHostDir?: string,
   preNonFlagArgs?: readonly string[],
   preFirstPosIdx?: number,
-): { cmdBasename: string; isYarn: boolean; isPnpm: boolean; hostEffectiveDir: string; nonFlagArgs: readonly string[]; firstPosIdx: number } {
+): { cmdBasename: string; isYarn: boolean; isPnpm: boolean; hostEffectiveDir: string; nonFlagArgs: readonly string[]; firstPosIdx: number; argsMutated: boolean } {
   const hostEffectiveDir = preResolvedHostDir ?? toHostFsPath(resolvePackageProjectDir(args, projectDir, cmdBasename));
   const isNpm = cmdBasename.startsWith('npm');
   const isYarn = cmdBasename.startsWith('yarn');
@@ -230,6 +230,7 @@ export function rewriteJsPackageManager(
       hostEffectiveDir,
       nonFlagArgs: preNonFlagArgs ?? [],
       firstPosIdx: preFirstPosIdx ?? -1,
+      argsMutated: false,
     };
   }
   const isBunProject = isBunLockProject(hostEffectiveDir);
@@ -241,8 +242,10 @@ export function rewriteJsPackageManager(
   const { nonFlagArgs, firstPosIdx } = scanned;
   const subCmd = nonFlagArgs[0];
 
+  let argsMutated = false;
   if (!isBunProject && (isNpm || isYarn)) {
     if (applyNpmOrYarnToPnpm(args, nonFlagArgs, firstPosIdx, isNpm, isYarn)) {
+      argsMutated = true;
       nextCmd = platformPmBinary('pnpm', ctx.payload.target);
       ctx.cmdBasename = nextCmd;
       if ('command' in ctx.payload) {
@@ -258,6 +261,7 @@ export function rewriteJsPackageManager(
     && shouldRewritePmToBun(subCmd, isYarn, args.length, hostEffectiveDir)
   ) {
     translateToBunArgs(args, subCmd, firstPosIdx, isNpm, isYarn);
+    argsMutated = true;
     if (subCmd === 'exec' || subCmd === 'x' || subCmd === 'dlx') {
       pmExecRewrittenToBunPayloads.add(ctx.payload);
     }
@@ -270,7 +274,7 @@ export function rewriteJsPackageManager(
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Bun project detected. Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to bun... (Frictionless Recovery)`);
   }
 
-  return { cmdBasename: nextCmd, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs, firstPosIdx };
+  return { cmdBasename: nextCmd, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs, firstPosIdx, argsMutated };
 }
 
 const PKG_SHORT_VALUE_CHARS = new Set(['C', 'F', 'c', 'w']);

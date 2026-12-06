@@ -105,7 +105,7 @@ function scanJqShortCluster(a: string, nextArg: string | undefined, files: strin
   return { hasFromFile: false, skipNext: false };
 }
 
-/** [INTENT]: Collect jq `-f`/`--from-file` and `-L`/`--library-path` arguments before `--` in a single pass. */
+/** [INTENT]: Collect jq `-f`/`--from-file`, `--slurpfile`/`--rawfile`/`--argfile`, and `-L`/`--library-path` arguments before `--` in a single pass. */
 export function scanJqExternalFlags(args: readonly string[]): { hasFromFile: boolean; files: string[]; libraryPaths: string[] } {
   const files: string[] = [];
   const libraryPaths: string[] = [];

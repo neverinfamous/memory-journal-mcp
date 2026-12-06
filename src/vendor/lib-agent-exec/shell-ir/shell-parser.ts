@@ -372,10 +372,6 @@ export function collectProgramSegmentsRecursive(
   return out;
 }
 
-/**
- * [INTENT]: Split a shell snippet at the first top-level unquoted pipeline, chain, or newline operator,
- * accurately respecting `$'...'` ANSI-C quotes, `"$(...)"` nested double quotes, `<(...)`, and `&>` / `<&` redirections.
- */
 function skipSingleQuoteIR(code: string, start: number, isPwsh: boolean): number {
   let k = start + 1;
   while (k < code.length) {
@@ -406,6 +402,10 @@ function isPwshCallAmpersandAt(code: string, ampIdx: number): boolean {
   return c === '|' || c === ';' || c === '\n' || c === '(' || c === '{' || c === '&';
 }
 
+/**
+ * [INTENT]: Split a shell snippet at the first top-level unquoted pipeline, chain, or newline operator,
+ * accurately respecting `$'...'` ANSI-C quotes, `"$(...)"` nested double quotes, `<(...)`, and `&>` / `<&` redirections.
+ */
 export function splitFirstShellSegmentIR(
   code: string,
   dialect: ShellDialect = 'posix',

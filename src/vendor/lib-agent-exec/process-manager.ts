@@ -126,6 +126,7 @@ function killWindowsDescendantsFallback(rootPid: number): void {
 
 export const WSL_UUID_ARG = /^AGENT_EXEC_WSL_UUID=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WSL_PREFIX_VAL_FLAGS: ReadonlySet<string> = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
+// [INVARIANT]: Exact literal is coupled to wrapFinalWslCommand in wsl-command-wrapper.ts; drift breaks findWslEnvUuidArg and WSL2 process-group reaping.
 const WSL_TILDE_SH_SCRIPT = 'cd -- "$1" && shift && exec "$@"';
 const WSL_MGMT_FLAGS: ReadonlySet<string> = new Set([
   '-l', '--list', '--status', '--shutdown', '-t', '--terminate', '--unregister',

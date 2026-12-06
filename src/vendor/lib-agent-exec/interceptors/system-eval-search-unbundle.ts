@@ -1,11 +1,11 @@
 // @ts-nocheck
 import { FLAGS_WITH_ARG_BY_TOOL, RG_VALUE_FLAGS, inspectCombinedShortFlag } from '../command-utils.js';
 import { ENV_ASSIGN_RE, SYSTEM_WRAPPER_VALUE_FLAGS, normalizeToolBasename } from '../argv/tool-specs.js';
-import { type ShellWordToken, parseShellProgram } from '../shell-ir/shell-parser.js';
+import type { ShellWordToken } from '../shell-ir/shell-parser.js';
 import type { ExecPayload } from '../schema.js';
 import { SHELL_BODY_CONTROL_PREFIXES, isWrapperConsumingShortCluster } from './repl-shell-quote-utils.js';
 import { isKnownSearchLongFlagForTool } from './search-flag-unpack.js';
-import { isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
+import { getCachedPayloadShellIr, isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
 
 type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 
@@ -92,10 +92,10 @@ function findSegmentCommandHeadIndex(wordTokens: readonly ShellWordToken[]): num
  */
 export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
   const code = payload.code;
-  if (!SEARCH_TOOL_FAST_RE.test(code) || (!code.includes('"') && !code.includes("'"))) return;
+  if (!SEARCH_TOOL_FAST_RE.test(code) || (!code.includes('"-') && !code.includes("'-"))) return;
   if (!isCachedShellCommandScript(payload, code) && (isCachedJsOrTsCode(payload, code) || isCachedPythonCode(payload, code))) return;
 
-  const ir = parseShellProgram(code, 'posix', { lineContinuationsStripped: true, normalizeVariables: false });
+  const ir = getCachedPayloadShellIr(payload, code, false, true, false);
   const splices: Array<{ start: number; end: number; replacement: string }> = [];
 
   for (const seg of ir.segments) {

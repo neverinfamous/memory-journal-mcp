@@ -347,6 +347,8 @@ function stripWinCmdExt(cmd: string): string {
   return cmd.endsWith('.exe') || cmd.endsWith('.cmd') || cmd.endsWith('.bat') ? cmd.slice(0, -4) : cmd;
 }
 
+const JS_DEBUGGER_FAST_RE = /inspect|debug[_-]port/i;
+
 function checkDirectOrWrappedJsDebugger(
   cmdBasename: string,
   args: readonly string[],
@@ -358,10 +360,14 @@ function checkDirectOrWrappedJsDebugger(
 ): void {
   let debuggedCmd: string | null = null;
   if (isDirectCommand && (!isDirectTarget || isPmBase)) {
-    debuggedCmd = findWrappedJsDebuggerTarget(cmdBasename, args);
+    if (args.some((a) => JS_DEBUGGER_FAST_RE.test(a))) {
+      debuggedCmd = findWrappedJsDebuggerTarget(cmdBasename, args);
+    }
   } else if (DEBUGGABLE_JS_CLI_SET.has(targetCmd)) {
-    const mode = targetCmd.startsWith('deno') ? 'deno' : (targetCmd.startsWith('bun') ? 'bun' : 'none');
-    if (hasNodeDebuggerArg(targetArgs, targetCmd.startsWith('node'), mode)) debuggedCmd = targetCmd;
+    if (targetArgs.some((a) => JS_DEBUGGER_FAST_RE.test(a))) {
+      const mode = targetCmd.startsWith('deno') ? 'deno' : (targetCmd.startsWith('bun') ? 'bun' : 'none');
+      if (hasNodeDebuggerArg(targetArgs, targetCmd.startsWith('node'), mode)) debuggedCmd = targetCmd;
+    }
   }
   if (debuggedCmd !== null) {
     blockExecution(`You attempted to start ${debuggedCmd} with a debugging flag.`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);

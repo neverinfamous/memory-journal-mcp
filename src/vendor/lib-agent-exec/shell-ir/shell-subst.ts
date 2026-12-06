@@ -373,11 +373,16 @@ export function findDoubleQuotedParenSubstEnd(
 
 export function findDoubleQuotedEndWithSubst(body: string, openQuoteIdx: number, isPwsh: boolean): number {
   const nextQuote = body.indexOf('"', openQuoteIdx + 1);
-  if (nextQuote !== -1 && (!isPwsh || body[nextQuote + 1] !== '"')) {
-    const seg = body.slice(openQuoteIdx + 1, nextQuote);
-    if (!seg.includes('$') && (isPwsh ? !seg.includes('`') : !seg.includes('\\') && !seg.includes('`'))) {
-      return nextQuote + 1;
+  if (nextQuote !== -1 && (!isPwsh || body.charCodeAt(nextQuote + 1) !== 34)) {
+    let specialIdx = -1;
+    for (let k = openQuoteIdx + 1; k < nextQuote; k++) {
+      const code = body.charCodeAt(k);
+      if (code === 36 || code === 96 || (!isPwsh && code === 92)) {
+        specialIdx = k;
+        break;
+      }
     }
+    if (specialIdx === -1) return nextQuote + 1;
   }
   for (let i = openQuoteIdx + 1; i < body.length; i++) {
     const ch = body.charAt(i);

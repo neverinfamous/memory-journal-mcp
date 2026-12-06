@@ -10,14 +10,15 @@ import {
 } from './repl-body-extractors.js';
 import { findInteractiveOrInspectInBody, findTriggeredShellBodyRule } from './repl-command-evaluators.js';
 import { type BodyInvocation, createBodyInvocationMemo, createBodyIrMemo } from './repl-shell-wrapper-peeler.js';
+import { BODY_FAST_BIT_DB_SSH, BODY_FAST_BIT_PM_WATCH, BODY_FAST_BIT_SSH, BODY_FAST_BIT_WATCH_SHELL, summarizeBodyFastFlags } from './repl-tui-rules.js';
 import {
-  REPL_BASE_SET, REPL_FAST_REGEX, SHELL_BODY_BLOCK_RULES, TUI_FAST_REGEX, WATCH_AND_SHELL_FAST_RE,
+  REPL_BASE_SET, SHELL_BODY_BLOCK_RULES,
   appendSegmentChunk, extractSshBodiesFromShellBody, findBlockedTuiAndReplInBody, findBlockedTuiOrReplInBody,
-  PM_WATCH_FAST_RE, findInteractiveDbOrSshInBody, findPmWrappedWatchInBody, findUnwrappedBodyCmdIndex, isAsciiWs,
+  findInteractiveDbOrSshInBody, findPmWrappedWatchInBody, findUnwrappedBodyCmdIndex, isAsciiWs,
   isEnvSplitCommandPrefix, stripLeadingParamFallback, wrapperBase,
 } from './repl-tui-constants.js';
 import { collectUnquotedHerestringBodies, extractGluedHerestringPrefix, extractPreCmdHerestringBody, normalizePosixParamExpansions, slicePreHereRawPrefix, stripPwshBacktickEscapes, stripPwshNonDelimBacktickEscapes } from './repl-runtime-parsers.js';
-import { type CodeSpan, type SpanScanCtx, advanceSubstFrameAfterSpan, collectUnquotedHeredocSubsts, pushDoubleQuotedSubsts, pushSubstFrame, resetSpanSegmentState, resolveShellBodySpans, restoreSubstFrame, stripPosixLineContinuations, stripPwshLineContinuations, unwindSubstStackAtEof } from './repl-quote-decoder.js';
+import { type CodeSpan, type HeredocSpan, type SpanScanCtx, advanceSubstFrameAfterSpan, collectUnquotedHeredocSubsts, pushDoubleQuotedSubsts, pushSubstFrame, resetSpanSegmentState, resolveShellBodySpans, restoreSubstFrame, stripPosixLineContinuations, stripPwshLineContinuations, unwindSubstStackAtEof } from './repl-quote-decoder.js';
 import {
   PM_CALL_PREFIX_RE, PM_DOUBLE_DASH_RE, appendEvalPart, decodeAnsiCString, decodeShellQuoteSpan, flushPendingNested, isGluedNonEvalOptionToken, isQuotedFlagHeadCmd, isUnescapedDollarSuffix, makeSpaces, quoteArgvToken, readTrailingShellWord, resolveGluedSpanPrefix, rewritePmEvalTail, scanLastPlainSegmentDelim, segmentHasEvalWrapper, shouldUnwrapQuotedFlagOrSubcmd, unwrapSegmentPrefixes,
 } from './repl-shell-quote-utils.js';
@@ -369,7 +370,8 @@ function stepQuoteSpan(ctx: SpanScanCtx, span: CodeSpan): void {
 }
 
 function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputedSpans?: readonly CodeSpan[], isPwsh = false): { sanitized: string; dbSanitized: string; nestedBodies: string[]; pwshNested: ReadonlySet<number>; spans: readonly CodeSpan[] } {
-  const spans = resolveShellBodySpans(body, isPwsh, precomputedSpans);
+  const heredocsRef: { value: readonly HeredocSpan[] | undefined } = { value: undefined };
+  const spans = resolveShellBodySpans(body, isPwsh, precomputedSpans, heredocsRef);
   if (spans.length === 0) return { sanitized: body, dbSanitized: sanitizedOnly ? '' : body, nestedBodies: [], pwshNested: EMPTY_NUM_SET, spans };
   const ctx: SpanScanCtx = {
     body, sanitizedOnly, isPwsh, hasHerestring: !isPwsh && body.includes('<<<'), sanitizedParts: [], dbParts: null,
@@ -386,7 +388,7 @@ function inspectShellQuoteSpans(body: string, sanitizedOnly = false, precomputed
     : rawRest;
   if (!sanitizedOnly) {
     flushPendingNested(ctx.evalParts, ctx.gluedNestedOpen, normalizePmEvalTail(ctx, flushRest), ctx.nestedBodies, false, ctx.gluedNestedIdx);
-    if (!isPwsh && body.includes('<<')) ctx.nestedBodies.push(...collectUnquotedHeredocSubsts(body));
+    if (!isPwsh && body.includes('<<')) ctx.nestedBodies.push(...collectUnquotedHeredocSubsts(body, heredocsRef.value));
   }
   ctx.sanitizedParts.push(rawRest); ctx.dbParts?.push(rawRest);
   const sanitized = ctx.sanitizedParts.join('');
@@ -403,7 +405,6 @@ function findBlockedReplName(body: string, skipBareRepl = false, skipBareScan = 
 
 function blockScriptPattern(hint: string, detail?: string): never { console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`); if (detail !== undefined) console.error(`   ${detail}`); console.error(`   Please use standard terminal commands instead.`); process.exit(1); }
 
-const SSH_SCAN_HINT_RE = /ssh/i;
 const WIN_EXE_BSLASH_FAST_RE = /\.(?:exe|cmd|bat)\b/i;
 
 function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, depth = 0, isPwsh = false): void {
@@ -419,13 +420,10 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   const resolveBodyIr = createBodyIrMemo();
   const resolveBodyInv = createBodyInvocationMemo(resolveBodyIr);
   const blockInteractive = (app: string): never => blockScriptPattern(`You passed '${app}' inside ${label}.`, `Because 'agent-exec.ts' is non-interactive, running TUI/REPL applications will hang indefinitely.`);
-  const hasBackslashWinExe = !isPwsh && dbSanitized.includes('\\') && WIN_EXE_BSLASH_FAST_RE.test(dbSanitized);
-  const checkTui = TUI_FAST_REGEX.test(body)
-    || (dbSanitized !== sanitized && (TUI_FAST_REGEX.test(dbSanitized) || (!isPwsh && dbSanitized.includes('\\'))) && (body !== sanitized || getUnwrappedDb() !== dbSanitized) && TUI_FAST_REGEX.test(getUnwrappedDb()))
-    || hasCmdAttachedSwitchCandidate(body)
-    || hasBackslashWinExe;
+  const hasBslash = dbSanitized.includes('\\');
+  const hasBackslashWinExe = !isPwsh && hasBslash && WIN_EXE_BSLASH_FAST_RE.test(dbSanitized);
+  const { bodyBits, dbBits, checkTui, checkRepl, watchBits } = summarizeBodyFastFlags(body, sanitized, dbSanitized, getUnwrappedDb, isPwsh, hasBslash, hasBackslashWinExe, hasCmdAttachedSwitchCandidate(body));
   const hasSingleCmdStdin = depth === 0 && ctx.payload.type === 'command' && typeof ctx.payload.stdin === 'string' && ctx.payload.stdin.length > 0 && !/[;\n&|]/.test(body);
-  const checkRepl = REPL_FAST_REGEX.test(dbSanitized) || (dbSanitized.includes('\\') && REPL_FAST_REGEX.test(getUnwrappedDb())) || hasBackslashWinExe;
   const hasRedirDiff = checkTui && checkRepl && dbSanitized.includes('<') && getReplUnwrappedDb() !== getUnwrappedDb();
   const canFuseBare = checkTui && checkRepl && !hasSingleCmdStdin && !hasRedirDiff;
   let fusedReplCmd: string | null = null;
@@ -435,25 +433,27 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
     fusedReplCmd = fused.replCmd;
   } else if (checkTui) { const tuiCmd = findBlockedTuiOrReplInBody(getUnwrappedDb(), 'tui', isPwsh); if (tuiCmd !== null) blockInteractive(tuiCmd); }
   const replCmd = checkRepl ? (findBlockedReplName(getReplUnwrappedDb(), hasSingleCmdStdin, canFuseBare, isPwsh, resolveBodyInv) ?? fusedReplCmd) : null; if (replCmd !== null) blockInteractive(replCmd);
-  const dbOrSshCmd = findInteractiveDbOrSshInBody(dbSanitized, () => resolveBodyIr(dbSanitized, isPwsh, false))
-    ?? (dbSanitized.includes('\\') && getUnwrappedDb() !== dbSanitized ? findInteractiveDbOrSshInBody(getUnwrappedDb(), () => resolveBodyIr(getUnwrappedDb(), isPwsh, false)) : null);
+  const dbOrSshCmd = ((dbBits & BODY_FAST_BIT_DB_SSH) !== 0 || hasBslash)
+    ? (findInteractiveDbOrSshInBody(dbSanitized, () => resolveBodyIr(dbSanitized, isPwsh, false))
+      ?? (hasBslash && getUnwrappedDb() !== dbSanitized ? findInteractiveDbOrSshInBody(getUnwrappedDb(), () => resolveBodyIr(getUnwrappedDb(), isPwsh, false)) : null))
+    : null;
   if (dbOrSshCmd !== null) blockInteractive(dbOrSshCmd);
-  const pmWatch = (PM_WATCH_FAST_RE.test(dbSanitized) || (!isPwsh && dbSanitized.includes('\\'))) ? findPmWrappedWatchInBody(getUnwrappedDb()) : null;
+  const pmWatch = ((dbBits & BODY_FAST_BIT_PM_WATCH) !== 0 || (!isPwsh && hasBslash)) ? findPmWrappedWatchInBody(getUnwrappedDb()) : null;
   if (pmWatch !== null) blockScriptPattern(`You passed '${pmWatch}' inside ${label}.`, 'Continuous watch commands will hang indefinitely.');
   const isPosixShellCmd = ctx.payload.type === 'command'
     && POSIX_CMD_SHELL_SET.has(ctx.cmdBasename.toLowerCase().replace(POSIX_SHELL_EXT_RE, ''));
   const isWslTarget = ctx.payload.target === 'wsl2' || isPosixShellCmd;
-  const watchBody = dbSanitized !== sanitized || dbSanitized.includes('\\') ? getUnwrappedDb() : body;
-  if (WATCH_AND_SHELL_FAST_RE.test(watchBody)) {
+  const watchBody = dbSanitized !== sanitized || hasBslash ? getUnwrappedDb() : body;
+  if ((watchBits & BODY_FAST_BIT_WATCH_SHELL) !== 0) {
     const hitRule = findTriggeredShellBodyRule(watchBody, SHELL_BODY_BLOCK_RULES, isWslTarget, isPwsh, resolveBodyInv)
-      ?? (watchBody !== dbSanitized && (dbSanitized.includes('\\') || dbSanitized.includes('<'))
+      ?? (watchBody !== dbSanitized && (hasBslash || dbSanitized.includes('<'))
         ? findTriggeredShellBodyRule(dbSanitized, SHELL_BODY_BLOCK_RULES, isWslTarget, isPwsh, resolveBodyInv) : null);
     if (hitRule !== null) blockScriptPattern(hitRule.hint.replace('{label}', label), hitRule.detail);
   }
   const getSharedBodyIr = (): ShellProgramIR => (depth === 0 ? getCachedPayloadShellIr(ctx.payload, effectiveBody, isPwsh, true, true) : resolveBodyIr(effectiveBody, isPwsh, true));
   if (depth < 3) {
     for (let i = 0; i < nestedBodies.length; i++) scanShellBody(ctx, nestedBodies[i] ?? '', label, depth + 1, pwshNested.has(i));
-    if (SSH_SCAN_HINT_RE.test(body)) {
+    if ((bodyBits & BODY_FAST_BIT_SSH) !== 0) {
       for (const sub of extractSshBodiesFromShellBody(body, () => resolveBodyIr(body, isPwsh, false), isPwsh)) scanShellBody(ctx, sub, label, depth + 1);
     }
     if (dbSanitized.includes('<<<')) {

@@ -125,6 +125,7 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
     EXPLICIT_SHELL_EVAL_INTERPS.has(evalInterp) ||
     (!NON_SHELL_EVAL_INTERPS.has(evalInterp) && (isCachedShellCommandScript(payload, payload.code) || (!isCachedJsOrTsCode(payload, payload.code) && !isCachedPythonCode(payload, payload.code))))
   ) {
+    // [INVARIANT]: Run after all payload.code rewrites; repl-script-scanner.ts skips its duplicate check when isEvalSearchExecChecked matches payload.code.
     guardShellBodySearchExecFlags(payload.code, isPwshEval, 0, () => getCachedPayloadShellIr(payload, payload.code, isPwshEval, false, true));
     markEvalSearchExecChecked(payload, payload.code, isPwshEval);
   }

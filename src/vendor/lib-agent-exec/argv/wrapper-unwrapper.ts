@@ -150,10 +150,6 @@ function tryConsumePmCallFlag(
   return { matched: true, immediate: false, pendingCall: callTarget.parsed, consumesNext: callTarget.consumesNext };
 }
 
-/**
- * [INTENT]: Inspect package-manager delegation (`npx`, `pnpx`, `bunx`, `pnpm exec/dlx/run`, `npm exec/run`,
- * `yarn`, `bun x/run`) with unified flag skipping, `--cwd`/`-C` extraction, `-c`/`--call` tokenization, and `--shell-mode`.
- */
 const BUN_PRE_INLINE_STOP_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '-p', '--print']);
 const BUN_PRE_VALUE_FLAGS: ReadonlySet<string> = new Set(['-r', '--preload', '--env-file', '--tsconfig-override', '--conditions']);
 
@@ -182,6 +178,10 @@ function resolvePmFlagStep(
   return { ...(cwdOverride !== undefined ? { cwdOverride } : {}), consumesNext };
 }
 
+/**
+ * [INTENT]: Inspect package-manager delegation (`npx`, `pnpx`, `bunx`, `pnpm exec/dlx/run`, `npm exec/run`,
+ * `yarn`, `bun x/run`) with unified flag skipping, `--cwd`/`-C` extraction, `-c`/`--call` tokenization, and `--shell-mode`.
+ */
 export function inspectPmWrapperTokens(
   cmdOrFirstToken: string,
   restArgs: readonly string[],

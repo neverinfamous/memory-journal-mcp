@@ -219,20 +219,20 @@ function handleCoreJsPm(
   preResolvedHostDir?: string,
   isAgentExecSelfCall = false,
 ): void {
-  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
+  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx, argsMutated } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
   ctx.envOverrides['CI'] = '1';
   ctx.envOverrides['PNPM_INTERACTIVE'] = 'false';
 
   const origIsBun = !(rawCmd.startsWith('npm') || isYarn || isPnpm) && cmdBasename.startsWith('bun');
   const isYarnOrPnpm = isYarn || isPnpm || cmdBasename.includes('yarn') || cmdBasename.includes('pnpm') || cmdBasename.startsWith('bun');
-  const { positionals: initialPositionals, firstPosIdx } = (!cmdBasename.startsWith('bun') && (rawCmd.startsWith('npm') || isYarn || isPnpm))
+  const { positionals: initialPositionals, firstPosIdx } = (!argsMutated && (rawCmd.startsWith('npm') || isYarn || isPnpm))
     ? { positionals: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx }
     : getCorePmPositionals(rawCmd, args, origIsBun);
   stripScopedInteractiveFlags(args, cmdBasename, isYarnOrPnpm, ctx, initialPositionals);
 
   const nonFlagArgs = initialPositionals;
   const subCmd = nonFlagArgs[0];
-  const targetIdx = guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm);
+  const targetIdx = guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm, firstPosIdx);
   if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd, targetIdx !== -1 ? targetIdx : undefined)) return;
 
   if (subCmd === 'upgrade-interactive') {

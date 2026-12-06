@@ -56,6 +56,8 @@ function getDefaultWslPathEnv(): string {
   return value;
 }
 
+const INVALID_ENV_KEY_RE = /[=\r\n\0]/;
+
 /**
  * [INTENT]: Append sanitized `KEY=VALUE` pairs for `wsl.exe env ...` into `out`, normalizing PATH and protecting immutable overrides.
  */
@@ -67,7 +69,7 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
     for (const k in payloadEnv) {
       if (!Object.hasOwn(payloadEnv, k)) continue;
       const v = payloadEnv[k];
-      if (v === undefined || v === null || k.length === 0 || k.startsWith('-') || /[=\r\n\0]/.test(k)) continue;
+      if (v === undefined || v === null || k.length === 0 || k.startsWith('-') || INVALID_ENV_KEY_RE.test(k)) continue;
       const strVal = typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
       if (strVal.length === 0 && typeof v !== 'string') continue;
       const upperKey = k.toUpperCase();
@@ -89,12 +91,13 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
   for (const k in envOverrides) {
     if (!Object.hasOwn(envOverrides, k)) continue;
     const v = envOverrides[k];
-    if (v === undefined || k.length === 0 || k.startsWith('-') || /[=\r\n\0]/.test(k)) continue;
+    if (v === undefined) continue;
     const defEntry = defaultWslEnvPairMap.get(k);
     if (defEntry !== undefined && defEntry.val === v) {
       out.push(defEntry.pair);
       continue;
     }
+    if (k.length === 0 || k.startsWith('-') || INVALID_ENV_KEY_RE.test(k)) continue;
     const upperKey = k.toUpperCase();
     if (upperKey !== 'AGENT_EXEC_INLINE_CWD' && (IMMUTABLE_ENV_OVERRIDES.has(upperKey) || isBlockedPayloadEnvKey(upperKey))) {
       continue;
@@ -119,9 +122,6 @@ export function appendWslEnvArgs(out: string[], payloadEnv?: Record<string, unkn
   }
 }
 
-/**
- * [INTENT]: Build sanitized `KEY=VALUE` pairs for `wsl.exe env ...`, normalizing PATH and protecting immutable overrides.
- */
 export function buildWslEnvArgs(payloadEnv?: Record<string, unknown>, envOverrides: Record<string, string> = {}): string[] {
   const wslEnvArgs: string[] = [];
   appendWslEnvArgs(wslEnvArgs, payloadEnv, envOverrides);

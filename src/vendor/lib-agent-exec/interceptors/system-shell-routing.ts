@@ -54,7 +54,7 @@ function stripLeadingComments(
     cursor = span.end;
   }
   if (hashChunks !== null) hashChunks.push(content.slice(cursor));
-  // Strip full-line `//` comments outside strings/heredocs while preserving URLs (`https://...`) and globs (`/tmp/*`).
+  // Strip full-line `//` comments outside quoted spans while preserving URLs (`https://...`) and globs (`/tmp/*`).
   const partiallyClean = hashChunks !== null ? hashChunks.join('') : content;
   if (!partiallyClean.includes('//')) return { commentFree: partiallyClean, spans };
   const lines = partiallyClean.split('\n');
