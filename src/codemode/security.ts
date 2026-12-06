@@ -23,6 +23,8 @@ const DEFAULT_BLOCKED_FAST_RE =
 
 const MAX_VALIDATE_CODE_CACHE = 256
 const MAX_VALIDATE_CACHE_CODE_LEN = 16_384
+const DEFAULT_MAX_CODE_LENGTH = DEFAULT_SECURITY_CONFIG.maxCodeLength
+const DEFAULT_BLOCKED_PATTERNS = DEFAULT_SECURITY_CONFIG.blockedPatterns
 const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
 // =============================================================================
@@ -34,11 +36,13 @@ const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
  */
 export function validateSandboxCode(
     code: string,
-    config: SecurityConfig = DEFAULT_SECURITY_CONFIG
+    config?: SecurityConfig
 ): ValidationResult {
+    const resolvedConfig = config ?? DEFAULT_SECURITY_CONFIG
     const useCache =
-        config.maxCodeLength === DEFAULT_SECURITY_CONFIG.maxCodeLength &&
-        config.blockedPatterns === DEFAULT_SECURITY_CONFIG.blockedPatterns &&
+        (config === undefined ||
+            (resolvedConfig.maxCodeLength === DEFAULT_MAX_CODE_LENGTH &&
+                resolvedConfig.blockedPatterns === DEFAULT_BLOCKED_PATTERNS)) &&
         code.length <= MAX_VALIDATE_CACHE_CODE_LEN
     if (useCache) {
         const cached = VALIDATE_CODE_CACHE.get(code)
@@ -53,10 +57,10 @@ export function validateSandboxCode(
         }
     }
 
-    if (Buffer.byteLength(code, 'utf-8') > config.maxCodeLength) {
+    if (Buffer.byteLength(code, 'utf-8') > resolvedConfig.maxCodeLength) {
         return {
             valid: false,
-            errors: [`Code exceeds maximum length of ${String(config.maxCodeLength)} bytes`],
+            errors: [`Code exceeds maximum length of ${String(resolvedConfig.maxCodeLength)} bytes`],
         }
     }
 
@@ -71,10 +75,10 @@ export function validateSandboxCode(
     const strippedCode = stripCommentsAndStrings(code)
 
     if (
-        config.blockedPatterns !== DEFAULT_SECURITY_CONFIG.blockedPatterns ||
+        resolvedConfig.blockedPatterns !== DEFAULT_BLOCKED_PATTERNS ||
         DEFAULT_BLOCKED_FAST_RE.test(strippedCode)
     ) {
-        for (const pattern of config.blockedPatterns) {
+        for (const pattern of resolvedConfig.blockedPatterns) {
             if (pattern.test(strippedCode)) {
                 let hint = ''
                 if (pattern.source.includes('require') || pattern.source.includes('import')) {
