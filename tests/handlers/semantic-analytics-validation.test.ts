@@ -70,7 +70,7 @@ describe('semantic, vector admin, and analytics strict validation coverage', () 
     beforeEach(async () => {
         tmpDir = path.join(os.tmpdir(), `mj-sem-analytics-${crypto.randomUUID()}`)
         fs.mkdirSync(tmpDir, { recursive: true })
-        db = new DatabaseAdapter(path.join(tmpDir, 'test.db'))
+        db = new DatabaseAdapter(':memory:')
         await db.initialize()
         runtime = new ServerRuntime()
         config = {

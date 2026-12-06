@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runSyncVendor } from '../../scripts/sync-vendor.js';
 
 function runGit(cwd: string, args: string[]): string {
@@ -14,6 +14,13 @@ function runGit(cwd: string, args: string[]): string {
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
       GIT_TERMINAL_PROMPT: '0',
+      GIT_CONFIG_COUNT: '3',
+      GIT_CONFIG_KEY_0: 'core.fsmonitor',
+      GIT_CONFIG_VALUE_0: 'false',
+      GIT_CONFIG_KEY_1: 'core.autocrlf',
+      GIT_CONFIG_VALUE_1: 'false',
+      GIT_CONFIG_KEY_2: 'gc.auto',
+      GIT_CONFIG_VALUE_2: '0',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -58,11 +65,39 @@ function seedUpstreamAndDownstream(makeDir: (prefix: string) => string): { upstr
 
 describe('sync-vendor workflow enhancements', () => {
   const tempDirs: string[] = [];
+  let templateRoot = '';
+  let templateEmptyGitDir = '';
+  let templateUpstream = '';
+  let templateDownstream = '';
+
+  beforeAll(() => {
+    templateRoot = mkdtempSync(path.join(os.tmpdir(), 'sync-wf-tpl-'));
+    const emptyGitRoot = mkdtempSync(path.join(templateRoot, 'empty-git-'));
+    runGit(emptyGitRoot, ['init', '--quiet']);
+    templateEmptyGitDir = path.join(emptyGitRoot, '.git');
+    const seeded = seedUpstreamAndDownstream((prefix) => mkdtempSync(path.join(templateRoot, prefix)));
+    templateUpstream = seeded.upstream;
+    templateDownstream = seeded.downstream;
+  });
+
+  afterAll(() => {
+    if (templateRoot !== '' && existsSync(templateRoot)) {
+      rmSync(templateRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
 
   function makeTempDir(prefix: string): string {
     const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
     tempDirs.push(dir);
     return dir;
+  }
+
+  function cloneSeededRepos(makeDir: (prefix: string) => string): { upstream: string; downstream: string } {
+    const upstream = makeDir('sync-wf-upstream-');
+    const downstream = makeDir('sync-wf-downstream-');
+    cpSync(templateUpstream, upstream, { recursive: true });
+    cpSync(templateDownstream, downstream, { recursive: true });
+    return { upstream, downstream };
   }
 
   afterEach(() => {
@@ -76,7 +111,7 @@ describe('sync-vendor workflow enhancements', () => {
   });
 
   it('normalizes CRLF to LF on synced .ts/.md files and emits structured JSON with --json', () => {
-    const { upstream, downstream } = seedUpstreamAndDownstream(makeTempDir);
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
     const logs: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((msg: unknown) => logs.push(String(msg)));
 
@@ -107,7 +142,7 @@ describe('sync-vendor workflow enhancements', () => {
   });
 
   it('detects clean vs drifted state with --drift --json without mutating files', () => {
-    const { upstream, downstream } = seedUpstreamAndDownstream(makeTempDir);
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
     const logs: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((msg: unknown) => logs.push(String(msg)));
 
@@ -140,7 +175,7 @@ describe('sync-vendor workflow enhancements', () => {
   });
 
   it('stages only synced vendor paths with --stage and leaves unrelated files unstaged', () => {
-    const { upstream, downstream } = seedUpstreamAndDownstream(makeTempDir);
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
     writeFileSync(path.join(downstream, 'README.md'), '# dirty unrelated file\n', 'utf8');
     writeFileSync(path.join(downstream, 'untracked-notes.txt'), 'temp\n', 'utf8');
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -158,7 +193,7 @@ describe('sync-vendor workflow enhancements', () => {
   });
 
   it('rejects incompatible flag combinations fail-closed', () => {
-    const { upstream, downstream } = seedUpstreamAndDownstream(makeTempDir);
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
     expect(() => runSyncVendor(['--drift', '--check', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
     expect(() => runSyncVendor(['--drift', '--stage', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
     expect(() => runSyncVendor(['--check', '--stage', '--upstream-root', upstream], downstream)).toThrow(/Cannot combine/);
@@ -169,7 +204,7 @@ describe('sync-vendor workflow enhancements', () => {
   });
 
   it('auto-discovers transitive imports, prunes removed upstream files, and stages deletions with --sync-manifest --stage', () => {
-    const { upstream, downstream } = seedUpstreamAndDownstream(makeTempDir);
+    const { upstream, downstream } = cloneSeededRepos(makeTempDir);
     mkdirSync(path.join(upstream, 'src-lib', 'sub'), { recursive: true });
     writeFileSync(path.join(upstream, 'src-lib', 'index.ts'), "export * from './sub/used.js';\n", 'utf8');
     writeFileSync(path.join(upstream, 'src-lib', 'sub', 'used.ts'), 'export const used = 1;\n', 'utf8');
@@ -238,13 +273,13 @@ describe('sync-vendor workflow enhancements', () => {
     mkdirSync(path.join(upstreamA, 'src'), { recursive: true });
     writeFileSync(path.join(upstreamA, 'package.json'), '{"name":"lib-alpha","dependencies":{}}', 'utf8');
     writeFileSync(path.join(upstreamA, 'src', 'alpha.ts'), 'export const alpha = 1;\n', 'utf8');
-    runGit(upstreamA, ['init', '--quiet']);
+    cpSync(templateEmptyGitDir, path.join(upstreamA, '.git'), { recursive: true });
     commitAll(upstreamA, 'feat: alpha');
 
     mkdirSync(path.join(upstreamB, '.agents', 'scripts'), { recursive: true });
     writeFileSync(path.join(upstreamB, 'package.json'), '{"name":"host-tools","dependencies":{}}', 'utf8');
     writeFileSync(path.join(upstreamB, '.agents', 'scripts', 'helper.ts'), 'export const helper = true;\n', 'utf8');
-    runGit(upstreamB, ['init', '--quiet']);
+    cpSync(templateEmptyGitDir, path.join(upstreamB, '.git'), { recursive: true });
     commitAll(upstreamB, 'feat: helper');
 
     mkdirSync(path.join(downstream, 'src', 'vendor', 'lib-alpha'), { recursive: true });
@@ -265,7 +300,7 @@ describe('sync-vendor workflow enhancements', () => {
       ) + '\n',
       'utf8'
     );
-    runGit(downstream, ['init', '--quiet']);
+    cpSync(templateEmptyGitDir, path.join(downstream, '.git'), { recursive: true });
     commitAll(downstream, 'chore: init consumer');
 
     const logs: string[] = [];

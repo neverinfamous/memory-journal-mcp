@@ -8,6 +8,7 @@ import {
     loadProjectRegistryFromConfig,
     resolveProjectContext,
 } from '../../../utils/workspace-resolver.js'
+import { findBestMatchingPathEntry } from '../../../utils/workspace-registry-match.js'
 import { uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { getActiveProjectRegistry } from '../../../codemode/normalizers/generic-field-aliases.js'
@@ -61,7 +62,17 @@ function resolveNamedProjectTarget(
     if (strVal === '*') return true
     if (strVal === '') return true
 
-    const canonicalKey = findCanonicalRegistryKey(strVal, registry)
+    const isPathCandidate =
+        strVal.includes('\\') ||
+        strVal.startsWith('/') ||
+        strVal.startsWith('./') ||
+        strVal.startsWith('../') ||
+        /^[A-Za-z]:[\\/]/.test(strVal)
+    const pathMatch =
+        isPathCandidate && registry !== undefined
+            ? findBestMatchingPathEntry(strVal, registry)?.workspaceId
+            : undefined
+    const canonicalKey = findCanonicalRegistryKey(strVal, registry) ?? pathMatch
     const matchedWs =
         canonicalKey ?? (strVal.toLowerCase() === 'default' ? 'default' : undefined)
     if (matchedWs === undefined) return true
@@ -105,9 +116,24 @@ function isUnregisteredRepoSlug(
     return findCanonicalRegistryKey(strVal, registry) === undefined
 }
 
-function applyNamedProjectAlias(
+function createLazyRegistryGetter(
+    projectRegistry?: Record<string, ProjectRegistryEntry>
+): () => Record<string, ProjectRegistryEntry> | undefined {
+    let loaded = false
+    let cached: Record<string, ProjectRegistryEntry> | undefined = projectRegistry
+    if (projectRegistry !== undefined) loaded = true
+    return () => {
+        if (!loaded) {
+            cached = getActiveProjectRegistry() ?? loadProjectRegistryFromConfig()
+            loaded = true
+        }
+        return cached
+    }
+}
+
+function applyNamedProjectAliasLazy(
     obj: Record<string, unknown>,
-    registry: Record<string, ProjectRegistryEntry> | undefined
+    getRegistry: () => Record<string, ProjectRegistryEntry> | undefined
 ): boolean {
     let modified = false
     for (const aliasKey of PROJECT_ALIAS_KEYS) {
@@ -119,7 +145,7 @@ function applyNamedProjectAlias(
                 ? obj['workspace_id'].trim()
                 : undefined
         const strVal = String(rawVal).trim()
-        const conflicting = resolveNamedProjectTarget(obj, strVal, existingWs, registry)
+        const conflicting = resolveNamedProjectTarget(obj, strVal, existingWs, getRegistry())
         if (!conflicting) {
             Reflect.deleteProperty(obj, aliasKey)
             modified = true
@@ -132,7 +158,9 @@ function applyNamedProjectAlias(
         const rawVal = obj[repoKey]
         if (typeof rawVal !== 'string') continue
         const strVal = rawVal.trim()
-        if (hasExplicitOwner || isUnregisteredRepoSlug(strVal, registry)) continue
+        if (hasExplicitOwner) continue
+        const registry = getRegistry()
+        if (isUnregisteredRepoSlug(strVal, registry)) continue
         const existingWs =
             typeof obj['workspace_id'] === 'string' && obj['workspace_id'].trim() !== ''
                 ? obj['workspace_id'].trim()
@@ -151,9 +179,9 @@ function applyNamedProjectAlias(
     return modified
 }
 
-function normalizeStringProjectNumberField(
+function normalizeStringProjectNumberFieldLazy(
     obj: Record<string, unknown>,
-    registry: Record<string, ProjectRegistryEntry> | undefined
+    getRegistry: () => Record<string, ProjectRegistryEntry> | undefined
 ): boolean {
     if (!('project_number' in obj) || typeof obj['project_number'] !== 'string') return false
     const cleaned = obj['project_number'].trim()
@@ -174,7 +202,7 @@ function normalizeStringProjectNumberField(
         return false
     }
 
-    const canonicalKey = findCanonicalRegistryKey(cleaned, registry)
+    const canonicalKey = findCanonicalRegistryKey(cleaned, getRegistry())
     const matchedWs =
         canonicalKey ?? (cleaned.toLowerCase() === 'default' ? 'default' : undefined)
     if (
@@ -195,10 +223,10 @@ export function normalizeProjectFields(
     obj: Record<string, unknown>,
     projectRegistry?: Record<string, ProjectRegistryEntry>
 ): boolean {
-    const registry = projectRegistry ?? getActiveProjectRegistry() ?? loadProjectRegistryFromConfig()
+    const getRegistry = createLazyRegistryGetter(projectRegistry)
     let modified = normalizeWorkspaceAliasKeys(obj)
-    if (normalizeStringProjectNumberField(obj, registry)) modified = true
-    if (applyNamedProjectAlias(obj, registry)) modified = true
+    if (normalizeStringProjectNumberFieldLazy(obj, getRegistry)) modified = true
+    if (applyNamedProjectAliasLazy(obj, getRegistry)) modified = true
     return modified
 }
 
@@ -214,7 +242,7 @@ export function inferWorkspaceAndProject(
         return false
     }
     let modified = false
-    const registry = projectRegistry ?? getActiveProjectRegistry() ?? loadProjectRegistryFromConfig()
+    const getRegistry = createLazyRegistryGetter(projectRegistry)
     const rawWs = typeof obj['workspace_id'] === 'string' ? obj['workspace_id'].trim() : undefined
     const wsId = rawWs !== undefined && rawWs !== '' ? rawWs : undefined
     const isDefaultWs = wsId?.toLowerCase() === 'default'
@@ -223,7 +251,7 @@ export function inferWorkspaceAndProject(
             ? obj['project_number']
             : undefined
 
-    // [INVARIANT] H2: only apply MCP_WORKSPACE_ID when neither workspace_id nor project_number
+    // [INVARIANT] Only apply MCP_WORKSPACE_ID when neither workspace_id nor project_number
     // was explicitly supplied so an explicit project_number can resolve its own workspace.
     if (
         wsId === undefined &&
@@ -239,13 +267,14 @@ export function inferWorkspaceAndProject(
     const hasConcreteWs =
         effectiveWs !== undefined && effectiveWs !== '' && effectiveWs.toLowerCase() !== 'default'
     if (projNum !== undefined && !hasConcreteWs && effectiveWs?.toLowerCase() !== 'default') {
-        // [INVARIANT] H2: only look up registered workspaces for project_number; never fall back to disk CWD.
-        const matchedWs = uniqueWorkspaceForProject(projNum, registry)
+        // [INVARIANT] Only look up registered workspaces for project_number; never fall back to disk CWD.
+        const matchedWs = uniqueWorkspaceForProject(projNum, getRegistry())
         if (matchedWs !== undefined && matchedWs !== 'default') {
             obj['workspace_id'] = matchedWs
             modified = true
         }
     } else if (projNum === undefined && hasConcreteWs && !isDefaultWs && effectiveWs !== '*') {
+        const registry = getRegistry()
         const resolved = resolveProjectContext(
             { workspace_id: effectiveWs },
             registry !== undefined ? { projectRegistry: registry } : undefined

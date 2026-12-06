@@ -64,7 +64,7 @@ export interface AuthMiddlewareConfig {
  * Supports:
  * - Exact matches: '/health' matches '/health'
  * - Wildcard suffix: '/api/*' matches '/api/users', '/api/posts/1'
- * - Well-known paths are always public
+ * - Exact OAuth discovery and JWKS `/.well-known/*` paths are always public
  */
 function isPublicPath(path: string, publicPaths: string[]): boolean {
     // Exact OAuth discovery & JWKS endpoints are public
@@ -134,7 +134,7 @@ function sendInvalidTokenResponse(
 }
 
 function attachValidatedClaims(authReq: AuthRequest, token: string, claims: TokenClaims): void {
-    // [INVARIANT] AuthInfo.expiresAt uses Unix epoch seconds matching JWT `exp` (M2).
+    // [INVARIANT] AuthInfo.expiresAt uses Unix epoch seconds matching JWT `exp`.
     const authInfo: AuthInfo = {
         token,
         clientId: claims.client_id || claims.sub,
@@ -158,10 +158,12 @@ async function handleAuthRequest(
     authReq.requestId = crypto.randomUUID()
 
     if ((req.method === 'GET' || req.method === 'HEAD') && isPublicPath(req.path, publicPaths)) {
-        logger.debug(`Public path accessed: ${req.path}`, {
-            module: 'AUTH',
-            operation: 'public-path',
-        })
+        if (logger.isLevelEnabled('debug')) {
+            logger.debug(`Public path accessed: ${req.path}`, {
+                module: 'AUTH',
+                operation: 'public-path',
+            })
+        }
         next()
         return
     }
@@ -185,11 +187,13 @@ async function handleAuthRequest(
     }
 
     attachValidatedClaims(authReq, token, claims)
-    logger.debug(`Request authenticated: ${claims.sub}`, {
-        module: 'AUTH',
-        operation: 'authenticate',
-        entityId: claims.sub,
-    })
+    if (logger.isLevelEnabled('debug')) {
+        logger.debug(`Request authenticated: ${claims.sub}`, {
+            module: 'AUTH',
+            operation: 'authenticate',
+            entityId: claims.sub,
+        })
+    }
     next()
 }
 

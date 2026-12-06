@@ -19,6 +19,8 @@ import {
     type ISearchFilters,
     type EntryWithSource,
 } from './helpers.js'
+import { prefetchAnchorsForChunk } from './team-search-helpers.js'
+import type { SearchHighlight } from './result-enrichment.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { collapseTeamMirrors } from '../../../utils/team-mirror.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
@@ -64,6 +66,8 @@ type HybridSearchOptions = ISearchFilters & {
     limit: number
     ftsWeight?: number
     semanticWeight?: number
+    includeHighlights?: boolean | undefined
+    exactMatch?: boolean | undefined
     teamDb?: IDatabaseAdapter
     teamVectorManager?: VectorSearchManager
 }
@@ -121,6 +125,15 @@ async function queryStoreHybrid(
                 workflowRunId: options.workflowRunId, tags: options.tags, excludeTags: options.excludeTags,
                 entryType, startDate: options.startDate, endDate: options.endDate,
                 includeArchived: options.includeArchived, workspaceId: options.workspaceId,
+                includeHighlights: options.includeHighlights,
+                exactMatch: options.exactMatch,
+                anchorPath: options.anchorPath,
+                excludeInvalidatedAnchors: options.excludeInvalidatedAnchors,
+                minTrustScore: options.minTrustScore,
+                validationStatus: options.validationStatus,
+                sessionId: options.sessionId,
+                skipImportanceAttachment: true,
+                skipLikeFallback: true,
             })
         ),
         vecMgr
@@ -189,10 +202,17 @@ function hydrateQualifiedStoreCandidates(
         }
     }
 
+    const prefetchedAnchors = prefetchAnchorsForChunk(
+        store,
+        Array.from(hydratedById.keys()),
+        options.workspaceId ?? 'default',
+        options
+    )
+
     const candidates: EntryWithSource[] = []
     for (const id of ids) {
         const entry = hydratedById.get(id)
-        if (!entry || !passMetadataFilters(entry, options, store)) continue
+        if (!entry || !passMetadataFilters(entry, options, store, prefetchedAnchors)) continue
         const entryRecord: unknown = entry
         const rawAuthor = isRecord(entryRecord) ? entryRecord['author'] : undefined
         candidates.push({
@@ -268,7 +288,10 @@ function compareHybridCandidates(
     const scoreDiff =
         (qualifiedFusionScores.get(bKey) ?? 0) - (qualifiedFusionScores.get(aKey) ?? 0)
     if (scoreDiff !== 0) return scoreDiff
-    return (b.timestamp ?? '').localeCompare(a.timestamp ?? '')
+    const tsA = a.timestamp ?? ''
+    const tsB = b.timestamp ?? ''
+    if (tsB !== tsA) return tsB > tsA ? 1 : -1
+    return 0
 }
 
 function stampTeamMirrorOriginsForChunk(
@@ -334,7 +357,7 @@ function assembleHybridCandidates(
     }
 
     const ordered = accumulated.sort((a, b) => compareHybridCandidates(a, b, qualifiedFusionScores))
-    // [INVARIANT] M2: collapse personal/team mirror pairs (keep personal, annotate `alsoInTeam`).
+    // [INVARIANT] Collapse personal/team mirror pairs (keep personal, annotate `alsoInTeam`).
     return collapseTeamMirrors(ordered).slice(0, options.limit)
 }
 
@@ -350,7 +373,16 @@ function fuseHybridStoreResults(
 } {
     const ftsWeight = options.ftsWeight ?? 1.0
     const semanticWeight = options.semanticWeight ?? 1.0
-    const personalFtsKeys = personalStoreRes.ftsResults.entries.map((e) => `personal:${String(e.id)}`)
+    const personalFtsWeight =
+        personalStoreRes.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
+    const teamFtsWeight =
+        teamStoreRes?.ftsResults.matchStrategy === 'fts_relaxed' ? ftsWeight * 0.5 : ftsWeight
+    const personalFtsKeys: string[] = []
+    const personalFtsById = new Map<number, JournalEntry>()
+    for (const e of personalStoreRes.ftsResults.entries) {
+        personalFtsKeys.push(`personal:${String(e.id)}`)
+        personalFtsById.set(e.id, e)
+    }
     const personalSemanticRanked = personalStoreRes.semanticResults.map((r) => ({
         key: `personal:${String(r.entryId)}`,
         score: readHitScore(r),
@@ -370,23 +402,18 @@ function fuseHybridStoreResults(
             : [personalFtsKeys, unifiedSemanticKeys]
     const weights =
         teamLists.teamFtsKeys.length > 0
-            ? [ftsWeight, ftsWeight, semanticWeight]
-            : [ftsWeight, semanticWeight]
+            ? [personalFtsWeight, teamFtsWeight, semanticWeight]
+            : [personalFtsWeight, semanticWeight]
     const qualifiedFusionScores = computeQualifiedRRFScores(rankedLists, weights)
 
-    // Hydrate candidate pool before slicing so post-fusion metadata filters cannot under-fill `limit`
     const candidateCap = Math.min(Math.max(options.limit * 10, 200), 1000)
     const sortedKeys = [...qualifiedFusionScores.entries()]
         .sort((a, b) => b[1] - a[1])
         .slice(0, candidateCap)
         .map(([key]) => key)
-
-    return {
-        qualifiedFusionScores,
-        sortedKeys,
-        personalFtsById: new Map(personalStoreRes.ftsResults.entries.map((e) => [e.id, e])),
-        teamFtsById: new Map((teamStoreRes?.ftsResults.entries ?? []).map((e) => [e.id, e])),
-    }
+    const teamFtsById = new Map<number, JournalEntry>()
+    for (const e of teamStoreRes?.ftsResults.entries ?? []) teamFtsById.set(e.id, e)
+    return { qualifiedFusionScores, sortedKeys, personalFtsById, teamFtsById }
 }
 
 /**
@@ -397,7 +424,12 @@ export async function hybridSearch(
     db: IDatabaseAdapter,
     vectorManager: VectorSearchManager | undefined,
     options: HybridSearchOptions
-): Promise<{ entries: EntryWithSource[]; fusionScores: Map<string, number>; degraded?: boolean }> {
+): Promise<{
+    entries: EntryWithSource[]
+    fusionScores: Map<string, number>
+    degraded?: boolean
+    ftsHighlights?: SearchHighlight[]
+}> {
     const overfetchLimit = Math.min(Math.max(options.limit * OVERFETCH_MULTIPLIER, 50), 500)
     const teamDb = options.teamDb
     const canQueryTeam =
@@ -410,33 +442,25 @@ export async function hybridSearch(
     const [personalStoreRes, teamStoreRes] = await Promise.all([
         queryStoreHybrid(query, db, vectorManager, options, overfetchLimit, options.isPersonal),
         canQueryTeam && teamDb !== undefined
-            ? queryStoreHybrid(
-                  query,
-                  teamDb,
-                  options.teamVectorManager,
-                  options,
-                  overfetchLimit,
-                  undefined
-              )
+            ? queryStoreHybrid(query, teamDb, options.teamVectorManager, options, overfetchLimit, undefined)
             : Promise.resolve(undefined),
     ])
 
     const { qualifiedFusionScores, sortedKeys, personalFtsById, teamFtsById } =
         fuseHybridStoreResults(personalStoreRes, teamStoreRes, options)
-    const combined = assembleHybridCandidates(
-        sortedKeys,
-        qualifiedFusionScores,
-        db,
-        teamDb,
-        canQueryTeam,
-        options,
-        personalFtsById,
-        teamFtsById
-    )
+    const combined = assembleHybridCandidates(sortedKeys, qualifiedFusionScores, db, teamDb, canQueryTeam, options, personalFtsById, teamFtsById)
     const isDegraded =
         personalStoreRes.ftsResults.degraded === true ||
         personalStoreRes.semanticDegraded ||
         teamStoreRes?.ftsResults.degraded === true ||
-        teamStoreRes?.semanticDegraded === true
-    return { entries: combined, fusionScores: qualifiedFusionScores, degraded: isDegraded }
+        teamStoreRes?.semanticDegraded === true ||
+        (canQueryTeam && options.teamVectorManager === undefined)
+    const ftsHighlights: SearchHighlight[] | undefined =
+        options.includeHighlights === true
+            ? [
+                  ...(personalStoreRes.ftsResults.highlights ?? []).map((h) => ({ ...h, source: 'personal' as const })),
+                  ...(teamStoreRes?.ftsResults.highlights ?? []).map((h) => ({ ...h, source: 'team' as const })),
+              ]
+            : undefined
+    return { entries: combined, fusionScores: qualifiedFusionScores, degraded: isDegraded, ...(ftsHighlights !== undefined ? { ftsHighlights } : {}) }
 }

@@ -4,16 +4,20 @@ import { fileURLToPath } from 'node:url'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { logger } from '../../../utils/logger.js'
-import { ASSISTANT_FOCUSED, withPriority } from '../../../utils/resource-annotations.js'
+import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../../utils/resource-annotations.js'
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import {
     assertSafeDirectoryPath,
+    assertSafeDirectoryPathAsync,
     assertSafeFilePath,
+    assertSafeFilePathAsync,
     fenceNonCanonicalRefOrKey,
 } from '../../../utils/security-utils.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
-import { redactHomePaths } from './briefing/preview-helpers.js'
+import { extractPreview } from './briefing/preview-helpers.js'
+
+const SKILL_EXCERPT_LENGTH = 160
 
 /** Linearly strip HTML comments (`<!-- ... -->`) without regex backtracking. */
 function stripHtmlComments(text: string): string {
@@ -35,10 +39,46 @@ function stripHtmlComments(text: string): string {
 
 export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
 
+/** Return true if `currentPath` or any ancestor up to `root` is a symbolic link. */
+async function hasSymlinkAncestorAsync(currentPath: string, root: string): Promise<boolean> {
+    let current = currentPath
+    for (;;) {
+        // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk short-circuits on first symlink
+        const st = await fs.promises.lstat(current).catch(() => null)
+        if (st?.isSymbolicLink() === true) return true
+        if (current === root) return false
+        const parent = path.dirname(current)
+        if (parent === current) return false
+        current = parent
+    }
+}
+
 /**
  * [BOUNDARY] Reject symlinked operator paths (or any symlinked ancestor directory) unless
  * their resolved target stays within explicitly configured `allowedRoots`.
  */
+export async function assertOperatorPathNotSymlinkEscapeAsync(
+    targetPath: string,
+    allowedRoots: readonly string[],
+    isDirectory: boolean
+): Promise<void> {
+    if (hasUncOrWinDevicePrefix(targetPath, allowedRoots)) {
+        throw new Error('UNC or Win32 device path is not permitted outside configured allowed roots')
+    }
+    const resolved = path.resolve(targetPath)
+    const root = path.parse(resolved).root
+    const hasSymlink = await hasSymlinkAncestorAsync(resolved, root)
+    if (!hasSymlink) return
+    if (allowedRoots.length === 0) {
+        throw new Error('Symlinked target or ancestor directory is not permitted')
+    }
+    if (isDirectory) {
+        await assertSafeDirectoryPathAsync(targetPath, [...allowedRoots])
+    } else {
+        await assertSafeFilePathAsync(targetPath, [...allowedRoots])
+    }
+}
+
 export function assertOperatorPathNotSymlinkEscape(
     targetPath: string,
     allowedRoots: readonly string[],
@@ -100,7 +140,7 @@ const SKILLS_READ_CONCURRENCY = 16
 let cachedShippedSkillsDir: string | null | undefined
 
 /** Resolve the package's own skills/ directory (ships with npm package). */
-function getShippedSkillsDir(): string | undefined {
+async function getShippedSkillsDirAsync(): Promise<string | undefined> {
     if (cachedShippedSkillsDir !== undefined) {
         return cachedShippedSkillsDir ?? undefined
     }
@@ -108,9 +148,19 @@ function getShippedSkillsDir(): string | undefined {
         const thisFile = fileURLToPath(import.meta.url)
         let dir = path.dirname(thisFile)
         for (;;) {
-            if (fs.existsSync(path.join(dir, 'package.json'))) {
+            // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk terminates at nearest package.json
+            const hasPkg = await fs.promises.access(path.join(dir, 'package.json')).then(
+                () => true,
+                () => false
+            )
+            if (hasPkg) {
                 const shipped = path.join(dir, 'skills')
-                cachedShippedSkillsDir = fs.existsSync(shipped) ? shipped : null
+                // eslint-disable-next-line no-await-in-loop -- terminal probe inside ancestor walk; returns immediately
+                const hasShipped = await fs.promises.access(shipped).then(
+                    () => true,
+                    () => false
+                )
+                cachedShippedSkillsDir = hasShipped ? shipped : null
                 return cachedShippedSkillsDir ?? undefined
             }
             const parent = path.dirname(dir)
@@ -132,7 +182,7 @@ async function readSingleSkillEntry(
 ): Promise<{ name: string; path: string; excerpt: string; source: string } | null> {
     const skillMdPath = path.join(dir, skillName, 'SKILL.md')
     try {
-        assertSafeFilePath(skillMdPath, [dir])
+        await assertSafeFilePathAsync(skillMdPath, [dir])
         const handle = await fs.promises.open(skillMdPath, READ_NOFOLLOW_FLAGS)
         let content: string
         try {
@@ -142,19 +192,16 @@ async function readSingleSkillEntry(
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)
         }
-        const bodyContent = stripHtmlComments(
-            content.replace(
-                /^\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)---(?:\r\n|\r|\n)?/,
-                ''
-            )
-        )
-        const lines = bodyContent.split(/\r\n|\r|\n/)
-        const excerptLine = lines.find(
-            (l) => l.trim().length > 0 && !l.startsWith('#') && !l.startsWith('---')
-        )
-        const excerpt = excerptLine
-            ? sliceUntrustedInline(redactHomePaths(excerptLine.trim()), 160)
-            : ''
+        const bodyContent = stripHtmlComments(content)
+        // [INVARIANT] Route skill excerpts through `extractPreview` (`skipHeadings: true`) so YAML
+        // frontmatter, GFM alert headers (`> [!NOTE]`), inline link URLs, fenced blocks, HRs, and
+        // unclosed backticks never leak raw.
+        const preview = extractPreview(bodyContent, SKILL_EXCERPT_LENGTH, {
+            firstLineOnly: true,
+            skipHeadings: true,
+        })
+        const excerpt =
+            preview !== '' ? sliceUntrustedInline(preview, SKILL_EXCERPT_LENGTH + 1) : ''
         return { name: skillName, path: skillMdPath, excerpt, source }
     } catch (err) {
         logger.debug('Skipped unreadable skill entry', {
@@ -166,16 +213,27 @@ async function readSingleSkillEntry(
     }
 }
 
+const SKILL_NAME_COLLATOR = new Intl.Collator('en')
+const MAX_SKILLS_DIR_ENTRIES = 10_000
+
 async function scanSkillsDir(
     dir: string,
     source: string
 ): Promise<{ name: string; path: string; excerpt: string; source: string }[]> {
+    let entries: fs.Dirent[]
     try {
-        await fs.promises.access(dir)
+        entries = await fs.promises.readdir(dir, { withFileTypes: true })
     } catch {
         return []
     }
-    const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    if (entries.length > MAX_SKILLS_DIR_ENTRIES) {
+        logger.warning('Skills directory exceeds entry cap; truncating scan', {
+            module: 'UtilitiesResource',
+            count: entries.length,
+            limit: MAX_SKILLS_DIR_ENTRIES,
+        })
+        entries = entries.slice(0, MAX_SKILLS_DIR_ENTRIES)
+    }
     const dirNames = entries.filter((e) => e.isDirectory()).map((e) => e.name)
     const skills: { name: string; path: string; excerpt: string; source: string }[] = []
 
@@ -200,13 +258,19 @@ async function scanSkillsDir(
     return skills
 }
 
-async function validateUserSkillsDir(userSkillsDir: string, allowedIoRoots: string[]): Promise<void> {
+async function validateUserSkillsDir(
+    userSkillsDir: string,
+    allowedIoRoots: string[],
+    enforceAllowedRoots = false
+): Promise<void> {
     try {
-        const safeRoots = hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)
+        const safeRoots = enforceAllowedRoots
             ? [...allowedIoRoots]
-            : [...allowedIoRoots, userSkillsDir]
-        assertSafeDirectoryPath(userSkillsDir, safeRoots)
-        assertOperatorPathNotSymlinkEscape(userSkillsDir, allowedIoRoots, true)
+            : hasUncOrWinDevicePrefix(userSkillsDir, allowedIoRoots)
+              ? [...allowedIoRoots]
+              : [...allowedIoRoots, userSkillsDir]
+        await assertSafeDirectoryPathAsync(userSkillsDir, safeRoots)
+        await assertOperatorPathNotSymlinkEscapeAsync(userSkillsDir, allowedIoRoots, true)
     } catch (err) {
         logger.warning('Configured SKILLS_DIR_PATH failed validation', {
             module: 'UtilitiesResource',
@@ -254,11 +318,15 @@ async function handleSkillsResource(
     const rawUserSkillsDir = context.briefingConfig?.skillsDirPath ?? process.env['SKILLS_DIR_PATH']
     const trimmedUserSkillsDir = rawUserSkillsDir?.trim()
     const userSkillsDir = trimmedUserSkillsDir !== '' ? trimmedUserSkillsDir : undefined
-    const shippedSkillsDir = getShippedSkillsDir()
+    const shippedSkillsDir = await getShippedSkillsDirAsync()
     const hasAnySource = !!userSkillsDir || !!shippedSkillsDir
 
     if (userSkillsDir) {
-        await validateUserSkillsDir(userSkillsDir, context.briefingConfig?.allowedIoRoots ?? [])
+        await validateUserSkillsDir(
+            userSkillsDir,
+            context.briefingConfig?.allowedIoRoots ?? [],
+            context.runtime?.networkTransport === true
+        )
     }
     if (!hasAnySource) {
         throw new ProtocolError(
@@ -279,17 +347,15 @@ async function handleSkillsResource(
             string,
             { name: string; path: string; excerpt: string; source: string }
         >()
-        if (shippedSkillsDir) {
-            for (const skill of await scanSkillsDir(shippedSkillsDir, 'shipped')) {
-                skillMap.set(skill.name, skill)
-            }
-        }
-        if (userSkillsDir) {
-            for (const skill of await scanSkillsDir(userSkillsDir, 'user')) {
-                skillMap.set(skill.name, skill)
-            }
-        }
-        const skills = [...skillMap.values()].sort((a, b) => a.name.localeCompare(b.name))
+        const [shippedSkills, userSkills] = await Promise.all([
+            shippedSkillsDir ? scanSkillsDir(shippedSkillsDir, 'shipped') : Promise.resolve([]),
+            userSkillsDir ? scanSkillsDir(userSkillsDir, 'user') : Promise.resolve([]),
+        ])
+        for (const skill of shippedSkills) skillMap.set(skill.name, skill)
+        for (const skill of userSkills) skillMap.set(skill.name, skill)
+        const skills = [...skillMap.values()].sort((a, b) =>
+            SKILL_NAME_COLLATOR.compare(a.name, b.name)
+        )
         setCachedSkillsEntry(currentDirs, { skills, timestamp: Date.now() })
         return buildSkillsPayloadResult(skills)
     } catch (err) {
@@ -308,6 +374,6 @@ export const skillsResource: InternalResourceDef = {
     description: 'Index of available agent skills (shipped + user-configured via SKILLS_DIR_PATH)',
     mimeType: 'application/json',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: handleSkillsResource,
 }

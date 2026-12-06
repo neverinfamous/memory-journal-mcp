@@ -8,15 +8,17 @@ export interface CommitReference {
     action: ReferenceAction
 }
 
+const COMMIT_REFERENCE_RE =
+    /(?:(?<action>fixes|closes|resolves)\s+)?(?:(?<owner>[\w-]+)\/(?<repo>[\w.-]+))?(?:#|GH-)(?<number>\d+)/gi
+
 export function parseCommitReferences(message: string): CommitReference[] {
+    if (!message.includes('#') && !message.includes('GH-') && !message.includes('gh-')) return []
     const refs: CommitReference[] = []
     const seen = new Set<string>()
 
-    const regex =
-        /(?:(?<action>fixes|closes|resolves)\s+)?(?:(?<owner>[\w-]+)\/(?<repo>[\w.-]+))?(?:#|GH-)(?<number>\d+)/gi
-
+    COMMIT_REFERENCE_RE.lastIndex = 0
     let match
-    while ((match = regex.exec(message)) !== null) {
+    while ((match = COMMIT_REFERENCE_RE.exec(message)) !== null) {
         if (!match.groups) continue
 
         const actionStr = match.groups['action']?.toLowerCase()

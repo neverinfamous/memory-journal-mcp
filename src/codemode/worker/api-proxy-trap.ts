@@ -4,6 +4,7 @@
 
 import { METHOD_ALIASES } from '../api-constants.js'
 import {
+    API_GROUP_METHODS,
     API_OWN_KEYS,
     LAZY_TOP_LEVEL_METHOD_NAMES,
     getCanonicalHelpGroups,
@@ -34,6 +35,8 @@ const KNOWN_PROMPTS = [
 export interface ApiRootTrapContext {
     api: Record<string, unknown>
     concreteApiKeys?: readonly string[] | undefined
+    rootOwnKeys?: readonly string[] | undefined
+    rootOwnKeySet?: ReadonlySet<string> | undefined
     methods: Record<string, string[]>
     schemas: Record<string, Record<string, string>> | undefined
     readonlyMode: boolean | undefined
@@ -41,6 +44,11 @@ export interface ApiRootTrapContext {
     topLevelMethods?: readonly string[] | undefined
     topLevelSet?: ReadonlySet<string> | undefined
     resolveLazyTopLevel?: ((methodName: string) => unknown) | undefined
+    resolveLazyGroup?: ((groupName: string) => unknown) | undefined
+    resolveLazyVirtual?: ((prop: string, cache: Map<string, unknown>) => unknown) | undefined
+    groupSet?: ReadonlySet<string> | undefined
+    virtualKeySet?: ReadonlySet<string> | undefined
+    rootRef?: { current?: Record<string, unknown> } | undefined
     createMethodProxyFn: (
         groupName: string,
         methodName: string,
@@ -54,21 +62,27 @@ export interface ApiRootTrapContext {
     ) => string | undefined
 }
 
-function resolveStaticRootAlias(target: Record<string, unknown>, prop: string): { hit: true; value: unknown } | { hit: false } {
-    if (prop === 'gitApi') return { hit: true, value: target['git'] }
+function resolveStaticRootAlias(
+    _target: Record<string, unknown>,
+    prop: string,
+    getGroup: (groupName: string) => unknown,
+    getVirtual: (prop: string) => unknown,
+    rootObj: Record<string, unknown>
+): { hit: true; value: unknown } | { hit: false } {
+    if (prop === 'gitApi') return { hit: true, value: getGroup('git') }
     if (prop === 'graph' || prop === 'rel' || prop === 'relations' || prop === 'relationship') {
-        return { hit: true, value: target['relationships'] ?? target }
+        return { hit: true, value: getGroup('relationships') ?? rootObj }
     }
     if (prop === 'journal' || prop === 'memory' || prop === 'entries' || prop === 'entry') {
-        return { hit: true, value: target['core'] ?? target }
+        return { hit: true, value: getGroup('core') ?? rootObj }
     }
-    if (prop === 'schema') return { hit: true, value: target['schema'] }
-    if (prop === 'projects' || prop === 'project') return { hit: true, value: target['projects'] }
-    if (prop === 'tags' || prop === 'tag') return { hit: true, value: target['tags'] }
-    if (prop === 'system') return { hit: true, value: target['system'] }
-    if (prop === 'context') return { hit: true, value: target['context'] }
-    if (prop === 'getContext' || prop === 'get_context') return { hit: true, value: target['getContext'] }
-    if (prop === 'sqlite' || prop === 'sqlite3' || prop === 'db') return { hit: true, value: target }
+    if (prop === 'schema') return { hit: true, value: getVirtual('schema') }
+    if (prop === 'projects' || prop === 'project') return { hit: true, value: getVirtual('projects') }
+    if (prop === 'tags' || prop === 'tag') return { hit: true, value: getVirtual('tags') }
+    if (prop === 'system') return { hit: true, value: getVirtual('system') }
+    if (prop === 'context') return { hit: true, value: getVirtual('context') }
+    if (prop === 'getContext' || prop === 'get_context') return { hit: true, value: getVirtual('getContext') }
+    if (prop === 'sqlite' || prop === 'sqlite3' || prop === 'db') return { hit: true, value: rootObj }
     if (prop === 'then') return { hit: true, value: undefined }
     return { hit: false }
 }
@@ -186,21 +200,101 @@ export function resolveFallbackSchema(
 export function createApiRootGetTrap(
     ctx: ApiRootTrapContext
 ): (target: Record<string, unknown>, prop: string | symbol) => unknown {
+    const resolvedGroups = new Map<string, unknown>()
+    const resolvedVirtuals = new Map<string, unknown>()
+    const getGroup = (groupName: string): unknown => {
+        if (Object.hasOwn(ctx.api, groupName)) return ctx.api[groupName]
+        if (resolvedGroups.has(groupName)) return resolvedGroups.get(groupName)
+        if (ctx.resolveLazyGroup === undefined) return undefined
+        const built = ctx.resolveLazyGroup(groupName)
+        if (built !== undefined) {
+            resolvedGroups.set(groupName, built)
+        }
+        return built
+    }
+    const getVirtual = (prop: string): unknown => {
+        if (Object.hasOwn(ctx.api, prop)) return ctx.api[prop]
+        if (resolvedVirtuals.has(prop)) return resolvedVirtuals.get(prop)
+        if (ctx.resolveLazyVirtual === undefined) return undefined
+        return ctx.resolveLazyVirtual(prop, resolvedVirtuals)
+    }
     return (target, prop): unknown => {
         if (prop === LAZY_TOP_LEVEL_METHOD_NAMES) return ctx.topLevelMethods
         if (prop === API_OWN_KEYS) return ctx.concreteApiKeys ?? Object.keys(ctx.api)
+        if (prop === API_GROUP_METHODS) return ctx.methods
         if (typeof prop === 'symbol') return undefined
         if (Object.hasOwn(target, prop)) return target[prop]
+        if (ctx.virtualKeySet?.has(prop) === true) {
+            const v = getVirtual(prop)
+            if (v !== undefined) return v
+        }
+        if (ctx.groupSet?.has(prop) === true) {
+            const built = getGroup(prop)
+            if (built !== undefined) return built
+        }
         if (ctx.healingEnabled === false) return undefined
         if (ctx.topLevelSet?.has(prop) === true && ctx.resolveLazyTopLevel !== undefined) {
             return ctx.resolveLazyTopLevel(prop)
         }
-        const staticHit = resolveStaticRootAlias(target, prop)
+        const staticHit = resolveStaticRootAlias(target, prop, getGroup, getVirtual, ctx.rootRef?.current ?? target)
         if (staticHit.hit) return staticHit.value
-        if (FACTORY_METHOD_NAMES.has(prop)) return createFactoryFnProxy(ctx.api)
+        if (FACTORY_METHOD_NAMES.has(prop)) return createFactoryFnProxy(ctx.rootRef?.current ?? ctx.api)
         const dynamicMatch = resolveDynamicMethodAlias(ctx, prop)
         if (dynamicMatch !== undefined) return dynamicMatch
         return resolveReadonlyOrUnknownRoot(ctx, prop)
+    }
+}
+
+function buildRootProxyHandler(
+    getTrap: (target: Record<string, unknown>, prop: string | symbol) => unknown,
+    rootOwnKeys: readonly string[],
+    rootOwnKeysSet: ReadonlySet<string>,
+    healingEnabled: boolean,
+    topLevelSet: ReadonlySet<string>
+): ProxyHandler<Record<string, unknown>> {
+    return {
+        ...READONLY_MUTATION_TRAPS,
+        get: getTrap,
+        has(target, prop): boolean {
+            if (typeof prop === 'symbol') return Reflect.has(target, prop)
+            return rootOwnKeysSet.has(prop)
+        },
+        ownKeys(target): (string | symbol)[] {
+            if (!Object.isExtensible(target)) return Reflect.ownKeys(target)
+            return [...rootOwnKeys]
+        },
+        preventExtensions(target): boolean {
+            for (const key of rootOwnKeys) {
+                if (!Object.hasOwn(target, key)) {
+                    Object.defineProperty(target, key, {
+                        configurable: true,
+                        enumerable: true,
+                        writable: false,
+                        value: getTrap(target, key),
+                    })
+                }
+            }
+            Object.freeze(target)
+            return true
+        },
+        getOwnPropertyDescriptor(target, prop): PropertyDescriptor | undefined {
+            if (typeof prop === 'symbol') return Reflect.getOwnPropertyDescriptor(target, prop)
+            if (!Object.isExtensible(target)) return Reflect.getOwnPropertyDescriptor(target, prop)
+            if (!rootOwnKeysSet.has(prop)) return undefined
+            if (healingEnabled && topLevelSet.has(prop)) {
+                return {
+                    configurable: true,
+                    enumerable: true,
+                    get: () => getTrap(target, prop),
+                }
+            }
+            return {
+                configurable: true,
+                enumerable: true,
+                writable: false,
+                value: getTrap(target, prop),
+            }
+        },
     }
 }
 
@@ -212,9 +306,24 @@ export function wrapRootApiProxy(
     topLevelMethods: readonly string[],
     topLevelSet: ReadonlySet<string>,
     createMethodProxyFn: ApiRootTrapContext['createMethodProxyFn'],
-    healingEnabled = true
+    healingEnabled = true,
+    resolveLazyGroup?: (groupName: string) => unknown,
+    rootRef?: { current?: Record<string, unknown> },
+    resolveLazyVirtual?: (prop: string, cache: Map<string, unknown>) => unknown
 ): Record<string, unknown> {
-    const concreteApiKeys = Object.keys(api)
+    const groupNames = Object.keys(methods).filter((g) => g !== '_topLevel')
+    const virtualKeys = healingEnabled
+        ? ['schema', 'projects', 'project', 'tags', 'tag', 'system', 'adapters', 'context', 'getContext', 'get_context']
+        : ['schema', 'context']
+    const virtualKeySet = new Set(virtualKeys)
+    const concreteApiKeys = Array.from(new Set([...Object.keys(api), ...virtualKeys, ...groupNames]))
+    const groupSet = new Set(groupNames)
+    const rootOwnKeysSet = new Set<string>(concreteApiKeys)
+    if (healingEnabled) {
+        for (const topMethod of topLevelMethods) rootOwnKeysSet.add(topMethod)
+    }
+    const rootOwnKeys = Array.from(rootOwnKeysSet)
+
     const resolvedTopLevelCache = new Map<string, unknown>()
     const resolveLazyTopLevel = (methodName: string): unknown => {
         if (resolvedTopLevelCache.has(methodName)) return resolvedTopLevelCache.get(methodName)
@@ -223,34 +332,33 @@ export function wrapRootApiProxy(
         return fn
     }
 
-    if (healingEnabled) {
-        const lazyDescriptors: PropertyDescriptorMap = {}
-        for (const topMethod of topLevelMethods) {
-            if (Object.hasOwn(api, topMethod) || Object.hasOwn(lazyDescriptors, topMethod)) continue
-            lazyDescriptors[topMethod] = {
-                enumerable: true,
-                configurable: true,
-                get: () => resolveLazyTopLevel(topMethod),
-            }
-        }
-        Object.defineProperties(api, lazyDescriptors)
-    }
-    Object.freeze(api)
-
-    return new Proxy(api, {
-        ...READONLY_MUTATION_TRAPS,
-        get: createApiRootGetTrap({
-            api,
-            concreteApiKeys,
-            methods,
-            schemas,
-            readonlyMode,
-            healingEnabled,
-            topLevelMethods,
-            topLevelSet,
-            resolveLazyTopLevel,
-            createMethodProxyFn,
-            resolveFallbackSchema,
-        }),
+    const getTrap = createApiRootGetTrap({
+        api,
+        concreteApiKeys,
+        rootOwnKeys,
+        rootOwnKeySet: rootOwnKeysSet,
+        methods,
+        schemas,
+        readonlyMode,
+        healingEnabled,
+        topLevelMethods,
+        topLevelSet,
+        resolveLazyTopLevel,
+        resolveLazyGroup,
+        resolveLazyVirtual,
+        groupSet,
+        virtualKeySet,
+        rootRef,
+        createMethodProxyFn,
+        resolveFallbackSchema,
     })
+
+    const proxy = new Proxy(
+        api,
+        buildRootProxyHandler(getTrap, rootOwnKeys, rootOwnKeysSet, healingEnabled, topLevelSet)
+    )
+    if (rootRef !== undefined) {
+        rootRef.current = proxy
+    }
+    return proxy
 }

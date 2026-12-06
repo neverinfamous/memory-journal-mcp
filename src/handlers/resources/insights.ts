@@ -7,7 +7,7 @@
  */
 
 import { ICON_ANALYTICS } from '../../constants/icons.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import { resourceProjectNumber, resourceWorkspace, sliceUntrustedInline } from './shared.js'
 import { sanitizeAuthor } from '../../utils/security-utils.js'
@@ -61,9 +61,7 @@ export const digestInsightsResource: InternalResourceDef = {
         'Full analytics digest with activity trends, significance spikes, stale projects, relationship density, and top importance entries.',
     mimeType: 'application/json',
     icons: [ICON_ANALYTICS],
-    annotations: {
-        ...withPriority(0.5, ASSISTANT_FOCUSED),
-    },
+    annotations: withCacheHints(0, 'none', withPriority(0.5, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
         const lastModified = new Date().toISOString()
         const wsId = resourceWorkspace(context)
@@ -115,9 +113,7 @@ export const teamCollaborationResource: InternalResourceDef = {
     mimeType: 'application/json',
     capabilities: { requiresTeamScope: true },
     icons: [ICON_ANALYTICS],
-    annotations: {
-        ...withPriority(0.4, ASSISTANT_FOCUSED),
-    },
+    annotations: withCacheHints(0, 'none', withPriority(0.4, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
         const lastModified = new Date().toISOString()
 
@@ -189,10 +185,6 @@ export const teamCollaborationResource: InternalResourceDef = {
         }
     },
 }
-
-// ============================================================================
-
-// Removed computeTeamCollaborationMatrix (migrated to SQLite adapter)
 
 /**
  * Get all insight resource definitions

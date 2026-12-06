@@ -20,9 +20,43 @@ function canonicalizeEntryType(obj: Record<string, unknown>): void {
     if (alias !== undefined) obj['entry_type'] = alias
 }
 
-/** Synthesize structured entry fields (title, description, context, findings, etc.) into `content`. */
-export function synthesizeEntryMutationFields(obj: Record<string, unknown>, isUpdate = false): void {
-    canonicalizeEntryType(obj)
+const SYNTHESIS_ALIAS_KEYS = [
+    'heading',
+    'subject',
+    'name',
+    'description',
+    'details',
+    'summary',
+    'notes',
+    'text',
+    'message',
+    'context',
+    'focus',
+    'goal',
+    'objective',
+    'resolution',
+    'fix',
+    'solution',
+    'result',
+    'artifacts',
+    'files',
+    'changes',
+    'modified_files',
+    'findings',
+    'results',
+    'key_findings',
+    'discoveries',
+]
+
+function hasAnySynthesisField(obj: Record<string, unknown>, isUpdate: boolean): boolean {
+    if (!isUpdate && Object.hasOwn(obj, 'title')) return true
+    for (const k of SYNTHESIS_ALIAS_KEYS) {
+        if (Object.hasOwn(obj, k)) return true
+    }
+    return false
+}
+
+function applyStructuredSynthesisFields(obj: Record<string, unknown>, isUpdate: boolean): void {
     const contentParts: string[] = []
 
     const consumeGroup = (keys: string[], format: (val: unknown) => string): void => {
@@ -95,8 +129,16 @@ export function synthesizeEntryMutationFields(obj: Record<string, unknown>, isUp
     } else if (contentParts.length > 0) {
         obj['content'] = contentParts.join('\n\n')
     }
+}
 
-    if (typeof obj['content'] === 'string') {
+/** Synthesize structured entry fields (title, description, context, findings, etc.) into `content`. */
+export function synthesizeEntryMutationFields(obj: Record<string, unknown>, isUpdate = false): void {
+    canonicalizeEntryType(obj)
+    if (hasAnySynthesisField(obj, isUpdate)) {
+        applyStructuredSynthesisFields(obj, isUpdate)
+    }
+
+    if (typeof obj['content'] === 'string' && obj['content'].includes('\\')) {
         // Agents frequently double-escape quotes (\" / \') in entry content; heal them.
         obj['content'] = obj['content'].replace(/\\+'/g, "'").replace(/\\+"/g, '"')
     }

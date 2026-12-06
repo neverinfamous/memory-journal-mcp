@@ -20,19 +20,22 @@ function isUnknownArray(val: unknown): val is unknown[] {
     return Array.isArray(val)
 }
 
+const TITLE_KEYS = ['title', 'heading', 'subject', 'name'] as const
+
 /** Fold title/heading/subject/name aliases into the content as a markdown heading. */
 function healTitleField(obj: Record<string, unknown>): boolean {
-    const titleKeys = ['title', 'heading', 'subject', 'name'] as const
-    const definedKeys = titleKeys.filter((k) => obj[k] !== undefined)
-    if (definedKeys.length === 0) return false
-    const validStrings: string[] = []
-    for (const k of definedKeys) {
+    let firstTitle: string | undefined
+    for (const k of TITLE_KEYS) {
         const val = obj[k]
-        if (typeof val !== 'string' || val.trim() === '') return false
-        validStrings.push(val.trim())
+        if (val === undefined) continue
+        if (typeof val !== 'string') return false
+        const trimmed = val.trim()
+        if (trimmed === '') return false
+        if (firstTitle === undefined) firstTitle = trimmed
+        else if (trimmed !== firstTitle) return false
     }
-    if (validStrings.some((v) => v !== validStrings[0])) return false
-    const cleanTitle = (validStrings[0] ?? '').replace(/^#+\s*/, '')
+    if (firstTitle === undefined) return false
+    const cleanTitle = firstTitle.replace(/^#+\s*/, '')
     const currentContent = safeString(obj['content']).trim()
     const hasNoContent =
         !('content' in obj) ||
@@ -40,7 +43,7 @@ function healTitleField(obj: Record<string, unknown>): boolean {
         obj['content'] === null ||
         currentContent === ''
     if (hasNoContent) {
-        // [INVARIANT] H8: update payloads (entry_id/id) fully overwrite content, so a
+        // [INVARIANT] Update payloads (entry_id/id) fully overwrite content, so a
         // bare title must never synthesize a replacement body.
         if (!('query' in obj) && !isUpdatePayload(obj)) obj['content'] = `# ${cleanTitle}`
     } else if (!currentContent.startsWith(`# ${cleanTitle}`)) {
@@ -277,8 +280,10 @@ export function healRelationshipFields(obj: Record<string, unknown>): boolean {
         modified = true
     }
 
-    for (const [key, canonicalType] of Object.entries(RELATION_KEY_MAP)) {
-        if (!(key in obj)) continue
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key) || !Object.hasOwn(RELATION_KEY_MAP, key)) continue
+        const canonicalType = RELATION_KEY_MAP[key]
+        if (canonicalType === undefined) continue
         const val = obj[key]
 
         if (
@@ -384,4 +389,28 @@ export function healIncludeArchivedField(obj: Record<string, unknown>): boolean 
         }
     }
     return modified
+}
+
+/** Promote a non-negative integer `cursor` string into `offset` or strip redundant duplicates. */
+export function healCursorOffsetField(obj: Record<string, unknown>): boolean {
+    if (typeof obj['cursor'] !== 'string') return false
+    const trimmed = obj['cursor'].trim()
+    if (!/^(?:0|[1-9]\d*)$/.test(trimmed)) return false
+    const parsed = Number(trimmed)
+    if (!Number.isSafeInteger(parsed) || String(parsed) !== trimmed) return false
+    const existingOffset = obj['offset']
+    if (existingOffset === undefined) {
+        obj['offset'] = parsed
+        Reflect.deleteProperty(obj, 'cursor')
+        return true
+    }
+    const offsetStr =
+        typeof existingOffset === 'string' || typeof existingOffset === 'number'
+            ? String(existingOffset).trim()
+            : undefined
+    if (offsetStr === trimmed) {
+        Reflect.deleteProperty(obj, 'cursor')
+        return true
+    }
+    return false
 }

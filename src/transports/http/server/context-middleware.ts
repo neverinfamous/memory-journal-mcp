@@ -7,7 +7,7 @@ import type { RequestHandler } from 'express'
 import { runWithAuthContext as propagateCtx } from '../../../auth/auth-context.js'
 import type { TokenClaims } from '../../../auth/index.js'
 import type { AuthRequest } from '../../../auth/middleware.js'
-import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
+import { getRequestContext, requestContextStorage, type RequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { getClientIp } from '../security.js'
 import { extractSessionId } from './protocol-route-handlers.js'
@@ -55,15 +55,22 @@ function extractNormalizedAuthClaims(rawAuth: Record<string, unknown>): TokenCla
         ...(typeof rawAuth['jti'] === 'string' ? { jti: rawAuth['jti'] } : {}),
         ...(typeof rawAuth['client_id'] === 'string' ? { client_id: rawAuth['client_id'] } : {}),
     }
-    for (const [k, v] of Object.entries(rawAuth)) {
+    for (const k in rawAuth) {
+        if (!Object.hasOwn(rawAuth, k)) continue
         if (!RESERVED_CLAIM_KEYS.has(k)) {
-            claims[k] = v
+            claims[k] = rawAuth[k]
         }
     }
     return claims
 }
 
-export function createPropagateContextMiddleware(): RequestHandler {
+export function createPropagateContextMiddleware(
+    stateless = false,
+    getDefaultRequestContext?: () => Pick<
+        RequestContext,
+        'agentHealing' | 'hasProjectRegistry' | 'projectRegistry'
+    >
+): RequestHandler {
     return (req: AuthRequest, _res, next) => {
         const tokenClaims = req.tokenClaims
         const rawAuth: unknown = req.auth
@@ -71,11 +78,24 @@ export function createPropagateContextMiddleware(): RequestHandler {
         const ip = getClientIp(req)
         const runWithReqCtx = (fn: () => void): void => {
             const existing = getRequestContext()
+            const defaults = getDefaultRequestContext?.()
             requestContextStorage.run(
                 {
                     ...existing,
+                    ...(defaults?.agentHealing !== undefined && existing?.agentHealing === undefined
+                        ? { agentHealing: defaults.agentHealing }
+                        : {}),
+                    ...(defaults?.hasProjectRegistry === true && existing?.hasProjectRegistry !== true
+                        ? {
+                              hasProjectRegistry: true,
+                              projectRegistry: defaults.projectRegistry,
+                          }
+                        : {}),
                     ip,
                     ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
+                    ...(stateless && existing?.ephemeralSessionProject === undefined
+                        ? { ephemeralSessionProject: {} }
+                        : {}),
                 },
                 fn
             )

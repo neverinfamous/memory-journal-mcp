@@ -42,6 +42,7 @@ export function resolveProjectScope(
     projectNumber: number
 ): { workspaceId: string; cwd?: string; repoPath?: string; hasRegistry: boolean; hint?: string } {
     const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const fallbackCwd = context.runtime?.networkTransport === true ? undefined : process.cwd()
     if (registry !== undefined && Object.keys(registry).length > 0) {
         const matches = Object.entries(registry).filter(
             ([, entry]) => entry.project_number === projectNumber
@@ -66,12 +67,16 @@ export function resolveProjectScope(
         }
         return {
             workspaceId: resourceWorkspace(context),
-            cwd: process.cwd(),
+            ...(fallbackCwd !== undefined ? { cwd: fallbackCwd } : {}),
             hasRegistry: true,
             hint: `Project #${String(projectNumber)} is not in the project registry, so no workspace or repository could be resolved for it.`,
         }
     }
-    return { workspaceId: resourceWorkspace(context), cwd: process.cwd(), hasRegistry: false }
+    return {
+        workspaceId: resourceWorkspace(context),
+        ...(fallbackCwd !== undefined ? { cwd: fallbackCwd } : {}),
+        hasRegistry: false,
+    }
 }
 
 /** Unique commit SHAs referenced by session-summary / commit-narrative entries. */
@@ -115,7 +120,7 @@ export function collectProjectCommitMetadata(entries: JournalEntry[]): {
     return { rawUniqueCommits: Array.from(new Set(commits)), metadata }
 }
 
-/** Resolve the GitHub integration scoped to a project registry path (H20). */
+/** Resolve the GitHub integration scoped to a project registry path. */
 export function resolveCommitGithub(
     context: ResourceContext,
     scope: { repoPath?: string; hasRegistry: boolean }
@@ -123,7 +128,7 @@ export function resolveCommitGithub(
     if (scope.repoPath !== undefined) {
         return getGitHubIntegration(scope.repoPath, context.runtime)
     }
-    if (scope.hasRegistry) {
+    if (scope.hasRegistry || context.runtime?.networkTransport === true) {
         return undefined
     }
     return context.github ?? undefined

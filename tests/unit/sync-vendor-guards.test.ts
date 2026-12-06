@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import {
   acquireSyncVendorLock,
@@ -39,8 +39,15 @@ function runGit(cwd: string, args: string[]): string {
   });
 }
 
+let baseGitDir = '';
+let committedWorktreeTemplate = '';
+
 function initAndCommitTempGitRepo(rootDir: string, message: string): void {
-  runGit(rootDir, ['init', '--quiet']);
+  if (baseGitDir !== '') {
+    cpSync(baseGitDir, path.join(rootDir, '.git'), { recursive: true });
+  } else {
+    runGit(rootDir, ['init', '--quiet']);
+  }
   runGit(rootDir, ['add', '.']);
   runGit(rootDir, [
     '-c', 'user.email=test@example.com',
@@ -51,6 +58,10 @@ function initAndCommitTempGitRepo(rootDir: string, message: string): void {
 }
 
 function initTempGitRepo(rootDir: string): void {
+  if (committedWorktreeTemplate !== '') {
+    cpSync(committedWorktreeTemplate, rootDir, { recursive: true });
+    return;
+  }
   writeFileSync(path.join(rootDir, 'README.md'), '# temp\n', 'utf8');
   mkdirSync(path.join(rootDir, 'src', 'vendor', 'lib-agent-exec'), { recursive: true });
   writeFileSync(path.join(rootDir, 'src', 'vendor', 'VENDOR.json'), '{}\n', 'utf8');
@@ -60,6 +71,33 @@ function initTempGitRepo(rootDir: string): void {
 
 describe('sync-vendor-guards', () => {
   const tempDirs: string[] = [];
+  let templateGitRoot = '';
+  let templateWorktreeRoot = '';
+
+  beforeAll(() => {
+    templateGitRoot = mkdtempSync(path.join(os.tmpdir(), 'sync-guards-git-tpl-'));
+    runGit(templateGitRoot, ['init', '--quiet']);
+    baseGitDir = path.join(templateGitRoot, '.git');
+
+    templateWorktreeRoot = mkdtempSync(path.join(os.tmpdir(), 'sync-guards-wt-tpl-'));
+    writeFileSync(path.join(templateWorktreeRoot, 'README.md'), '# temp\n', 'utf8');
+    mkdirSync(path.join(templateWorktreeRoot, 'src', 'vendor', 'lib-agent-exec'), { recursive: true });
+    writeFileSync(path.join(templateWorktreeRoot, 'src', 'vendor', 'VENDOR.json'), '{}\n', 'utf8');
+    writeFileSync(path.join(templateWorktreeRoot, 'src', 'vendor', 'lib-agent-exec', 'utils.ts'), 'export {}\n', 'utf8');
+    initAndCommitTempGitRepo(templateWorktreeRoot, 'chore: init');
+    committedWorktreeTemplate = templateWorktreeRoot;
+  });
+
+  afterAll(() => {
+    baseGitDir = '';
+    committedWorktreeTemplate = '';
+    if (templateGitRoot !== '' && existsSync(templateGitRoot)) {
+      rmSync(templateGitRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+    if (templateWorktreeRoot !== '' && existsSync(templateWorktreeRoot)) {
+      rmSync(templateWorktreeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
 
   function makeTempDir(prefix: string): string {
     const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -295,13 +333,13 @@ describe('sync-vendor-guards', () => {
     it('B-L1: rejects undeclared dynamic import() packages', () => {
       const upstream = makeTempDir('sync-up-');
       const down = makeTempDir('sync-down-');
+      initTempGitRepo(upstream);
       mkdirSync(path.join(upstream, 'src'), { recursive: true });
       writeFileSync(
         path.join(upstream, 'src', 'index.ts'),
         "export async function load(): Promise<unknown> { return await import('undeclared-pkg-pass67'); }\n",
         'utf8'
       );
-      initAndCommitTempGitRepo(upstream, 'init');
 
       mkdirSync(path.join(down, 'src', 'vendor', 'demo'), { recursive: true });
       writeFileSync(path.join(down, 'package.json'), '{"name":"demo-down","dependencies":{}}\n', 'utf8');
@@ -343,9 +381,9 @@ describe('sync-vendor-guards', () => {
     it('B-L2: rejects escaping upstream source directories', () => {
       const upstream = makeTempDir('sync-up-');
       const down = makeTempDir('sync-down-');
+      initTempGitRepo(upstream);
       mkdirSync(path.join(upstream, 'src'), { recursive: true });
       writeFileSync(path.join(upstream, 'src', 'index.ts'), 'export const x = 1;\n', 'utf8');
-      initAndCommitTempGitRepo(upstream, 'init');
 
       mkdirSync(path.join(down, 'src', 'vendor', 'demo'), { recursive: true });
       writeFileSync(path.join(down, 'package.json'), '{"name":"demo-down","dependencies":{}}\n', 'utf8');

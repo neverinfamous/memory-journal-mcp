@@ -13,6 +13,7 @@ describe('McpLogger', () => {
     let errorSpy: ReturnType<typeof vi.spyOn>
 
     beforeEach(() => {
+        delete process.env['LOG_LEVEL']
         mcpLog = new McpLogger()
         errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     })

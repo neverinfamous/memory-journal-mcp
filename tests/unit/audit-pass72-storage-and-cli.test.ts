@@ -279,10 +279,10 @@ describe('Pass 72 Audit — Audit, DB, Converters, Team Tools, CLI & Prompt Pari
                 'node', 'mj', 'search', '--query', '--foo_bar',
             ])
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
             const cq = await getCodeQualityAuditPromptDefinition().handler({}, db)
             const cqText = cq.messages[0]?.content.type === 'text' ? cq.messages[0].content.text : ''
-            for (const tok of ['explore', 'generalPurpose', 'code-quality-audit', 'param-normalizer.ts', 'SCAN_OK scanned=', 'Present the plan as markdown in the chat.', 'Do not add an audit plan file to the repository.']) {
+            for (const tok of ['code-quality-audit', 'SCAN_OK scanned=', 'Do not add an audit plan file to the repository.']) {
                 expect(cqText).toContain(tok)
             }
             for (const bad of ['docs/audits/', 'Cursor canvas', 'invoke_subagent', 'bun path/to/commit.ts']) {

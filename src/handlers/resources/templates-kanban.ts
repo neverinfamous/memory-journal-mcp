@@ -2,11 +2,11 @@
  * Memory Journal MCP Server - Kanban Template Resource Definitions
  *
  * Extracted from templates.ts to keep resource modules under 500 lines
- * and preserve cache immutability when stripping large item bodies (M10).
+ * and preserve cache immutability when stripping large item bodies.
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { MEDIUM_PRIORITY } from '../../utils/resource-annotations.js'
+import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import { ValidationError } from '../../types/errors.js'
 import {
     activeProjectRegistry,
@@ -64,7 +64,7 @@ function validateKanbanTargetScope(
 }
 
 export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
-    // [INVARIANT] M10: Return cloned columns/items so cached board data is never mutated.
+    // [INVARIANT] Return cloned columns/items so cached board data is never mutated.
     return {
         ...board,
         projectTitle: fenceInline(board.projectTitle),
@@ -75,23 +75,22 @@ export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
         columns: board.columns.map((column) => ({
             ...column,
             status: fenceKanbanStatus(column.status),
-            items: column.items.map((item) => {
-                const cloned = {
-                    ...item,
-                    title: fenceInline(item.title),
-                    ...(item.status !== null ? { status: fenceKanbanStatus(item.status) } : {}),
-                    ...(item.labels !== undefined
-                        ? { labels: item.labels.map((label) => fenceInline(label)) }
-                        : {}),
-                    ...(item.assignees !== undefined
-                        ? { assignees: item.assignees.map((assignee) => fenceInline(assignee)) }
-                        : {}),
-                }
-                if ('body' in cloned) {
-                    Reflect.deleteProperty(cloned, 'body')
-                }
-                return cloned
-            }),
+            items: column.items.map((item) => ({
+                id: item.id,
+                title: fenceInline(item.title),
+                url: item.url,
+                type: item.type,
+                status: item.status !== null ? fenceKanbanStatus(item.status) : null,
+                createdAt: item.createdAt,
+                updatedAt: item.updatedAt,
+                ...(item.number !== undefined ? { number: item.number } : {}),
+                ...(item.labels !== undefined
+                    ? { labels: item.labels.map((label) => fenceInline(label)) }
+                    : {}),
+                ...(item.assignees !== undefined
+                    ? { assignees: item.assignees.map((assignee) => fenceInline(assignee)) }
+                    : {}),
+            })),
         })),
     }
 }
@@ -150,7 +149,7 @@ export function getKanbanTemplateDefinitions(): InternalResourceDef[] {
             title: 'GitHub Project Kanban Board',
             description: 'View a GitHub Project v2 as a Kanban board with items grouped by Status',
             mimeType: 'application/json',
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleKanbanResource,
         },
     ]

@@ -188,12 +188,14 @@ describe('Pass 99 Adversarial Performance Remediations', () => {
         expect(findWorkspaceByProjectNumber(5, registry)).toBe('memory-journal-mcp')
 
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        logger.setLevel('info')
         try {
             logger.info('pass99-log-only-mod', { module: 'Perf', operation: 'op' })
             logger.info('pass99-log-bigint', { module: 'Perf', count: 42n })
             expect(errSpy).toHaveBeenCalledTimes(2)
             expect(String(errSpy.mock.calls[1]?.[0])).toContain('"count":"42"')
         } finally {
+            logger.setLevel('error')
             errSpy.mockRestore()
         }
 
@@ -268,15 +270,12 @@ describe('Pass 99 Adversarial Performance Remediations', () => {
         expect(await insightsMgr.getTrafficData('o', 'r')).toBeNull()
         expect(getClonesSpy).toHaveBeenCalledTimes(2)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
-        expect(promptText).toContain('recursive graph/insights queries')
-        expect(promptText).toContain('logger & telemetry formatters')
         expect(promptText).toContain('AsyncLocalStorage.run()')
-        expect(promptText).toContain('script-healer fast-path regex')
     })
 })

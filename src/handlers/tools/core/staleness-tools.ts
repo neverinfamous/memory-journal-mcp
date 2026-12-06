@@ -25,30 +25,57 @@ function parsePositiveAnchorId(rawVal: unknown): number | undefined {
     return undefined
 }
 
+const CANONICAL_ANCHOR_STATUSES = new Set([
+    'pending',
+    'valid',
+    'stale',
+    'invalidated',
+    'unresolvable',
+])
+
+function isCanonicalAnchorUpdateItem(rawItem: unknown): boolean {
+    if (!isRecord(rawItem)) return true
+    if (rawItem['anchor_id'] !== undefined || rawItem['anchorId'] !== undefined) return false
+    const idVal = rawItem['id']
+    if (typeof idVal !== 'number' || !Number.isSafeInteger(idVal) || idVal <= 0) return false
+    const statusVal = rawItem['status']
+    return typeof statusVal === 'string' && CANONICAL_ANCHOR_STATUSES.has(statusVal)
+}
+
 function normalizeAnchorUpdateItem(rawItem: unknown): unknown {
     if (!isRecord(rawItem)) {
         return rawItem
     }
     const item: Record<string, unknown> = { ...rawItem }
-    // [INVARIANT] M2: only anchor-ID aliases map to entry_anchors.id. entry_id/entryId are
+    // [INVARIANT] Only anchor-ID aliases map to entry_anchors.id. entry_id/entryId are
     // journal entry IDs and are left unmapped so the schema rejects them (missing `id`).
     const idKeys = ['id', 'anchor_id', 'anchorId'] as const
-    const definedKeys = idKeys.filter((k) => item[k] !== undefined)
-    const parsedNums = definedKeys.map((k) => ({ k, num: parsePositiveAnchorId(item[k]) }))
-    const allValid = parsedNums.length > 0 && parsedNums.every((p) => p.num !== undefined)
-    const noConflict =
-        allValid && parsedNums.every((p) => p.num === parsedNums[0]?.num)
-    if (noConflict && parsedNums[0]?.num !== undefined) {
-        item['id'] = parsedNums[0].num
+    let defCount = 0
+    let firstKey: (typeof idKeys)[number] | undefined
+    let firstNum: number | undefined
+    let allValidAndEqual = true
+    for (const k of idKeys) {
+        const rawVal = item[k]
+        if (rawVal === undefined) continue
+        defCount++
+        firstKey ??= k
+        const parsedNum = parsePositiveAnchorId(rawVal)
+        if (parsedNum === undefined) {
+            allValidAndEqual = false
+        } else if (firstNum === undefined) {
+            firstNum = parsedNum
+        } else if (parsedNum !== firstNum) {
+            allValidAndEqual = false
+        }
+    }
+    if (defCount > 0 && allValidAndEqual && firstNum !== undefined) {
+        item['id'] = firstNum
         delete item['anchor_id']
         delete item['anchorId']
-    } else if (item['id'] === undefined && definedKeys.length === 1 && definedKeys[0] !== 'id') {
-        const onlyKey = definedKeys[0]
-        if (onlyKey !== undefined) {
-            item['id'] = item[onlyKey]
-            delete item['anchor_id']
-            delete item['anchorId']
-        }
+    } else if (item['id'] === undefined && defCount === 1 && firstKey !== undefined && firstKey !== 'id') {
+        item['id'] = item[firstKey]
+        delete item['anchor_id']
+        delete item['anchorId']
     }
     const mappedStatus = coerceAnchorStatusAlias(item['status'])
     if (mappedStatus !== undefined) {
@@ -60,8 +87,19 @@ function normalizeAnchorUpdateItem(rawItem: unknown): unknown {
 function preprocessMarkAnchorsStale(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    const needsAnchorsAlias = val['updates'] === undefined && Array.isArray(val['anchors'])
+    if (!needsAnchorsAlias && Array.isArray(val['updates'])) {
+        let allCanonical = true
+        for (const item of val['updates']) {
+            if (!isCanonicalAnchorUpdateItem(item)) {
+                allCanonical = false
+                break
+            }
+        }
+        if (allCanonical) return val
+    }
     const obj: Record<string, unknown> = { ...val }
-    if (obj['updates'] === undefined && Array.isArray(obj['anchors'])) {
+    if (needsAnchorsAlias) {
         obj['updates'] = obj['anchors']
         delete obj['anchors']
     }
@@ -139,7 +177,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
             name: 'mark_anchors_stale',
             title: 'Mark Anchors Stale',
             description:
-                'Update the status of multiple anchors (e.g. to stale or invalidated) based on validation rules or git history checks.',
+                'Update the status of multiple anchors (e.g. to valid, stale, or invalidated; setting status to "valid" stamps reviewed_at as the baseline for future staleness checks).',
             group: 'core',
             inputSchema: MarkAnchorsStaleSchemaMcp,
             outputSchema: MarkAnchorsStaleOutputSchema,
@@ -181,6 +219,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
                             error: 'No anchors were updated',
                             code: 'RESOURCE_NOT_FOUND',
                             category: 'resource',
+                            suggestion: 'Verify the entry IDs and workspace_id/project_number, then retry.',
                             recoverable: true,
                             updated_count: 0,
                             ...(missingIds.length > 0 ? { not_found_ids: missingIds } : {}),

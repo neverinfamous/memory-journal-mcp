@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { sanitizeFtsQuery } from '../../src/database/sqlite-adapter/entries/search/index.js'
+import {
+    sanitizeFtsQuery,
+    buildTrigramQuery,
+    buildRelaxedFtsQuery,
+    isPlainProseMultiWord,
+} from '../../src/database/sqlite-adapter/entries/search/index.js'
 
 describe('sanitizeFtsQuery', () => {
     it('preserves balanced double quotes for exact phrases', () => {
@@ -71,5 +76,69 @@ describe('sanitizeFtsQuery', () => {
         expect(sanitizeFtsQuery('AGENTS.md AND hooks.json')).toBe('"AGENTS md" AND "hooks json"')
         expect(sanitizeFtsQuery('"AGENTS.md"')).toBe('"AGENTS md"')
         expect(sanitizeFtsQuery('"@scope/pkg"')).toBe('"@scope pkg"'.replace('@', ''))
+    })
+})
+
+describe('buildTrigramQuery', () => {
+    it('selects the most selective indexable token for probeLikePattern and escapes all verifyTokens', () => {
+        const plan = buildTrigramQuery('100% SearchQuery foo_bar')
+        expect(plan).not.toBeNull()
+        expect(plan?.probeLikePattern).toBe('%SearchQuery%')
+        expect(plan?.verifyTokens).toEqual(['100\\%', 'SearchQuery', 'foo\\_bar'])
+        expect(plan?.truncated).toBe(false)
+    })
+
+    it('returns null when no token has a >= 3 code-point non-wildcard run', () => {
+        expect(buildTrigramQuery('a b c')).toBeNull()
+        expect(buildTrigramQuery('ab_cd%ef')).toBeNull()
+        expect(buildTrigramQuery('""   \u0000')).toBeNull()
+    })
+
+    it('strips quotes/control chars and includes < 3-char tokens in verifyTokens', () => {
+        const plan = buildTrigramQuery('a b "Search\u0000Query"')
+        expect(plan).not.toBeNull()
+        expect(plan?.probeLikePattern).toBe('%Search%')
+        expect(plan?.verifyTokens).toEqual(['a', 'b', 'Search', 'Query'])
+        expect(plan?.truncated).toBe(true)
+    })
+
+    it('counts UTF-16 surrogate pairs by code points and caps at 64 code points and 8 tokens', () => {
+        const emoji2 = '😀😀'
+        const emoji3 = '😀😀😀'
+        const planEmoji = buildTrigramQuery(`${emoji2} ${emoji3}`)
+        expect(planEmoji).not.toBeNull()
+        expect(planEmoji?.probeLikePattern).toBe(`%${emoji3}%`)
+        expect(planEmoji?.verifyTokens).toEqual([emoji2, emoji3])
+
+        const longToken = 'a'.repeat(80)
+        const manyTokens = Array.from({ length: 12 }, (_, i) => `tok${String(i)}`).join(' ')
+        const bounded = buildTrigramQuery(`${longToken} ${manyTokens}`)
+        expect(bounded).not.toBeNull()
+        expect(bounded?.verifyTokens).toHaveLength(8)
+        expect(bounded?.probeLikePattern).toBe(`%${'a'.repeat(64)}%`)
+        expect(bounded?.truncated).toBe(true)
+    })
+})
+
+describe('buildRelaxedFtsQuery & isPlainProseMultiWord', () => {
+    it('strips stopwords and < 3-char tokens, deduplicates, and joins with OR', () => {
+        expect(buildRelaxedFtsQuery('how does backup-schema-guard validate fts_content?')).toBe(
+            'backup OR schema OR guard OR validate OR fts_content'
+        )
+    })
+
+    it('opts out on exactMatch: true, quotes, or explicit OR/NOT operators', () => {
+        expect(buildRelaxedFtsQuery('backup schema guard', true)).toBe('')
+        expect(buildRelaxedFtsQuery('"backup schema" guard')).toBe('')
+        expect(buildRelaxedFtsQuery('backup OR guard')).toBe('')
+        expect(buildRelaxedFtsQuery('backup NOT guard')).toBe('')
+        expect(buildRelaxedFtsQuery('onlyone')).toBe('')
+    })
+
+    it('detects plain multi-word prose vs code/camelCase queries', () => {
+        expect(isPlainProseMultiWord('how does the database handle backups')).toBe(true)
+        expect(isPlainProseMultiWord('how does backup-schema-guard work')).toBe(false)
+        expect(isPlainProseMultiWord('how does buildSearchQuery work')).toBe(false)
+        expect(isPlainProseMultiWord('short query')).toBe(false)
     })
 })

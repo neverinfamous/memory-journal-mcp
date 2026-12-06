@@ -1,13 +1,8 @@
 /**
  * memory-journal-mcp — Frontmatter Parser & Serializer
  *
- * Hand-rolled YAML frontmatter parser (~100 lines) for zero-dependency
- * markdown interoperability. Supports scalar values, string arrays,
- * and object arrays (for relationships).
- *
- * Design rationale: Avoids adding a YAML parsing dependency (js-yaml,
- * yaml, etc.) to keep supply-chain surface minimal. The subset of YAML
- * used by MJ frontmatter is simple enough to parse with line splitting.
+ * Strict JSON frontmatter parser and serializer with Zod schema validation.
+ * Supports scalar values, string arrays, anchors, and relationship objects.
  */
 
 import { z } from 'zod'
@@ -144,53 +139,67 @@ export function serializeFrontmatter(data: FrontmatterData | null | undefined): 
 // Parser
 // ============================================================================
 
+const MAX_FM_HEADER_SCAN_CHARS = 200_005
+
+function findFrontmatterClosingFence(
+    withoutBom: string,
+    firstNl: number
+): { closingLineStart: number; closingLineEnd: number } {
+    // Scan lines in header only via indexOf to avoid splitting/rejoining multi-MB bodies.
+    // Cap scan window at 200_005 raw chars (~2x the 100KB post-CRLF limit) so huge headers fail fast.
+    const scanLimit = Math.min(withoutBom.length, firstNl + 1 + MAX_FM_HEADER_SCAN_CHARS)
+    let pos = firstNl + 1
+    let exceededScanLimit = false
+    while (pos <= scanLimit) {
+        const nextNl = withoutBom.indexOf('\n', pos)
+        if (nextNl === -1 || nextNl > scanLimit) {
+            if (nextNl === -1 && withoutBom.length <= scanLimit && withoutBom.slice(pos).trim() === '---') {
+                return { closingLineStart: pos, closingLineEnd: withoutBom.length }
+            }
+            exceededScanLimit = nextNl !== -1 || withoutBom.length > scanLimit
+            break
+        }
+        if (withoutBom.slice(pos, nextNl).trim() === '---') {
+            return { closingLineStart: pos, closingLineEnd: nextNl + 1 }
+        }
+        pos = nextNl + 1
+    }
+    if (exceededScanLimit) {
+        throw new Error('Invalid frontmatter: Frontmatter block exceeds maximum size of 100KB.')
+    }
+    throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
+}
+
 /**
- * Parse a markdown file with YAML frontmatter.
+ * Parse a markdown file with strict JSON frontmatter.
  *
- * - First line must be `---`
- * - Frontmatter ends at the next `---` line
- * - Supports: scalar values, string arrays (`- item`), relationship objects
- * - Returns validated metadata + body content
+ * - First line must be `---`, closing at the next `---` line
+ * - Content between fences must be a strict JSON object (`{ ... }`)
+ * - Returns Zod-validated metadata + body content
  *
  * @throws Error if frontmatter is malformed or fails validation
  */
 export function parseFrontmatter(content: string): ParseResult {
     const withoutBom = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
-    const normalized = withoutBom.includes('\r')
-        ? withoutBom.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-        : withoutBom
-    const firstNl = normalized.indexOf('\n')
-    const firstLine = (firstNl === -1 ? normalized : normalized.slice(0, firstNl)).trim()
+    const firstNl = withoutBom.indexOf('\n')
+    const firstLineRaw = firstNl === -1 ? withoutBom : withoutBom.slice(0, firstNl)
+    const firstLine = firstLineRaw.trim()
 
-    // Must start with ---
+    // Must start with --- (slice line 1 before full-body CRLF normalization).
     if (firstLine !== '---') {
-        return { metadata: {}, body: normalized }
+        const bodyNormalized = withoutBom.includes('\r')
+            ? withoutBom.replace(/\r\n?/g, '\n')
+            : withoutBom
+        return { metadata: {}, body: bodyNormalized }
     }
     if (firstNl === -1) {
         throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
     }
 
-    // Scan lines in header only via indexOf to avoid splitting/rejoining multi-MB bodies
-    let pos = firstNl + 1
-    let closingLineStart = -1
-    let closingLineEnd = -1
-    while (pos <= normalized.length) {
-        const nextNl = normalized.indexOf('\n', pos)
-        const lineEnd = nextNl === -1 ? normalized.length : nextNl
-        if (normalized.slice(pos, lineEnd).trim() === '---') {
-            closingLineStart = pos
-            closingLineEnd = nextNl === -1 ? normalized.length : nextNl + 1
-            break
-        }
-        if (nextNl === -1) break
-        pos = nextNl + 1
-    }
+    const { closingLineStart, closingLineEnd } = findFrontmatterClosingFence(withoutBom, firstNl)
 
-    if (closingLineStart === -1) {
-        throw new Error('Invalid frontmatter: Found opening --- fence but no closing --- fence')
-    }
-
-    const rawFmText = normalized.slice(firstNl + 1, closingLineStart)
+    const rawFmSlice = withoutBom.slice(firstNl + 1, closingLineStart)
+    const rawFmText = rawFmSlice.includes('\r') ? rawFmSlice.replace(/\r\n?/g, '\n') : rawFmSlice
     if (rawFmText.length > 100_000) {
         throw new Error('Invalid frontmatter: Frontmatter block exceeds maximum size of 100KB.')
     }
@@ -224,8 +233,11 @@ export function parseFrontmatter(content: string): ParseResult {
     }
 
     // Body is everything after the closing ---
-    const rawBody = normalized.slice(closingLineEnd)
-    const body = rawBody.startsWith('\n') ? rawBody.slice(1) : rawBody
+    const rawBodySlice = withoutBom.slice(closingLineEnd)
+    const normalizedBody = rawBodySlice.includes('\r')
+        ? rawBodySlice.replace(/\r\n?/g, '\n')
+        : rawBodySlice
+    const body = normalizedBody.startsWith('\n') ? normalizedBody.slice(1) : normalizedBody
 
     return { metadata: parseResult.data, body }
 }

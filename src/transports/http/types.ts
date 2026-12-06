@@ -4,6 +4,8 @@
  * Shared interfaces and constants for the HTTP transport module.
  */
 
+import type { RequestContext } from '../../utils/request-context.js'
+
 // =============================================================================
 // Server Timeout Constants
 // =============================================================================
@@ -81,8 +83,8 @@ export interface HttpTransportConfig {
 
     /**
      * Trust proxy headers for client IP extraction (default: false).
-     * When enabled, uses the leftmost IP from X-Forwarded-For for rate limiting.
-     * Only enable when running behind a trusted reverse proxy.
+     * When enabled, sets Express `'trust proxy'` to `'loopback'`, trusting only loopback
+     * reverse proxies and deriving `req.ip` from the rightmost untrusted hop for rate limiting.
      */
     trustProxy?: boolean | undefined
 
@@ -140,4 +142,12 @@ export interface HttpTransportConfig {
 
     /** Metrics export format. When set to 'prometheus', exposes GET /metrics endpoint. */
     metricsExport?: 'prometheus' | undefined
+
+    /**
+     * Optional resolver returning default request-context bindings (`agentHealing`,
+     * `projectRegistry`) so HTTP requests populate scope without re-entering ALS downstream.
+     */
+    getDefaultRequestContext?:
+        | (() => Pick<RequestContext, 'agentHealing' | 'hasProjectRegistry' | 'projectRegistry'>)
+        | undefined
 }

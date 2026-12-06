@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { RG_VALUE_FLAGS as RG_VALUE_FLAGS_LIST, extractLeadingShortFlags, healFragmentedQuotes, inspectCombinedShortFlag } from '../command-utils.js';
-import { stripRipgrepPsCommonParams } from './ripgrep-ps-params.js';
+import { rejoinSplitRipgrepGlobFlags, stripRipgrepPsCommonParams } from './ripgrep-ps-params.js';
 import { unbundleSearchCommandArgs } from './search-flag-unpack.js';
 import { type ExecutionContext } from './types.js';
 
@@ -49,8 +49,8 @@ function countRgNonValuePositionals(args: readonly string[]): { count: number; h
   return { count, hasPatternFlag };
 }
 
-function reassembleRipgrepQuotes(ctx: ExecutionContext): void {
-  const reassembledArgs = healFragmentedQuotes(ctx.args, ctx.payload.cwd ?? ctx.cwd);
+function reassembleRipgrepQuotes(ctx: ExecutionContext, rawCwd: string | undefined): void {
+  const reassembledArgs = healFragmentedQuotes(ctx.args, rawCwd);
   const changed = reassembledArgs.length !== ctx.args.length || reassembledArgs.some((arg, idx) => arg !== ctx.args[idx]);
   if (!changed) return;
   ctx.args = reassembledArgs;
@@ -311,16 +311,37 @@ function hasQuoteHealerTrigger(arg: string): boolean {
   return c0 === 34 || c0 === 39 || (c0 === 92 && arg.length > 1 && arg.charCodeAt(1) === 34) || arg.charCodeAt(arg.length - 1) === 92;
 }
 
+function isGlobExtStartChar(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 95 || code === 45;
+}
+
+function sanitizeLogToken(value: string): string {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || (code >= 127 && code <= 159)) {
+      let cleaned = value.slice(0, i);
+      for (let j = i + 1; j < value.length; j++) {
+        const c = value.charCodeAt(j);
+        if (c >= 32 && (c < 127 || c > 159)) cleaned += value[j] ?? '';
+      }
+      return cleaned;
+    }
+  }
+  return value;
+}
+
 function scanRgCandidateFlags(args: readonly string[]): {
   hasQuotes: boolean;
   hasRecursiveCandidate: boolean;
   hasGrepStyleCandidate: boolean;
   hasPsCommonParamCandidate: boolean;
+  hasSplitGlobCandidate: boolean;
 } {
   let hasQuotes = false;
   let hasRecursiveCandidate = false;
   let hasGrepStyleCandidate = false;
   let hasPsCommonParamCandidate = false;
+  let hasSplitGlobCandidate = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
@@ -333,6 +354,12 @@ function scanRgCandidateFlags(args: readonly string[]): {
       break;
     }
     if (!a.startsWith('-')) continue;
+    if (!hasSplitGlobCandidate && a.endsWith('*') && a.includes('=')) {
+      const next = args[i + 1];
+      if (next !== undefined && next.length >= 2 && next.charCodeAt(0) === 46 && isGlobExtStartChar(next.charCodeAt(1))) {
+        hasSplitGlobCandidate = true;
+      }
+    }
     if (a === '--recursive') hasRecursiveCandidate = true;
     else if (a.startsWith('--include') || a.startsWith('--exclude')) hasGrepStyleCandidate = true;
     else if (!a.startsWith('--')) {
@@ -346,34 +373,48 @@ function scanRgCandidateFlags(args: readonly string[]): {
       if (a.includes('E')) hasGrepStyleCandidate = true;
     }
   }
-  return { hasQuotes, hasRecursiveCandidate, hasGrepStyleCandidate, hasPsCommonParamCandidate };
+  return { hasQuotes, hasRecursiveCandidate, hasGrepStyleCandidate, hasPsCommonParamCandidate, hasSplitGlobCandidate };
 }
 
-export function normalizeRipgrepInvocation(ctx: ExecutionContext): boolean {
+export function normalizeRipgrepInvocation(
+  ctx: ExecutionContext,
+  getKindCache?: () => Map<string, 'dir' | 'file' | 'none'>,
+): boolean {
   const unbundledFlags = unbundleSearchCommandArgs(ctx);
+  const rawCwd = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : ctx.cwd;
   const scan0 = scanRgCandidateFlags(ctx.args);
   let hasRecursiveCandidate = scan0.hasRecursiveCandidate;
   let hasGrepStyleCandidate = scan0.hasGrepStyleCandidate;
   let hasPsCommonParamCandidate = scan0.hasPsCommonParamCandidate;
+  let hasSplitGlobCandidate = scan0.hasSplitGlobCandidate;
   if (unbundledFlags || scan0.hasQuotes) {
     const prevArgsRef = ctx.args;
     const prevLen = ctx.args.length;
-    reassembleRipgrepQuotes(ctx);
+    reassembleRipgrepQuotes(ctx, rawCwd);
     if (ctx.args !== prevArgsRef || ctx.args.length !== prevLen) {
-      ({ hasRecursiveCandidate, hasGrepStyleCandidate, hasPsCommonParamCandidate } = scanRgCandidateFlags(ctx.args));
+      ({ hasRecursiveCandidate, hasGrepStyleCandidate, hasPsCommonParamCandidate, hasSplitGlobCandidate } = scanRgCandidateFlags(ctx.args));
     }
   }
-  if (!hasPsCommonParamCandidate && !hasRecursiveCandidate && !hasGrepStyleCandidate) return unbundledFlags;
-  const psCleaned = hasPsCommonParamCandidate
-    ? stripRipgrepPsCommonParams(ctx.args, RG_VALUE_FLAGS, (arg) => splitRgExtendedCluster(arg) !== null)
+  if (!hasSplitGlobCandidate && !hasPsCommonParamCandidate && !hasRecursiveCandidate && !hasGrepStyleCandidate) return unbundledFlags;
+  const splitGlob = hasSplitGlobCandidate
+    ? rejoinSplitRipgrepGlobFlags(ctx.args, RG_VALUE_FLAGS, isGrepExtendedBeforeFlag, rawCwd, ctx.payload.target === 'wsl2', getKindCache)
     : null;
-  let curArgs = psCleaned !== null ? psCleaned.args : ctx.args;
+  let curArgs = splitGlob !== null ? splitGlob.args : ctx.args;
+  const psCleaned = hasPsCommonParamCandidate
+    ? stripRipgrepPsCommonParams(curArgs, RG_VALUE_FLAGS, (arg) => splitRgExtendedCluster(arg) !== null)
+    : null;
+  if (psCleaned !== null) curArgs = psCleaned.args;
   const stripped = hasRecursiveCandidate ? stripRipgrepRecursiveFlags(curArgs) : null;
   if (stripped !== null) curArgs = stripped.args;
   const healed = hasGrepStyleCandidate ? normalizeRipgrepGrepStyleFlags(curArgs) : null;
   if (healed !== null) curArgs = healed.args;
   ctx.args = curArgs;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
+  if (splitGlob !== null && splitGlob.rejoined.length > 0) {
+    for (const pair of splitGlob.rejoined) {
+      console.error(`\n   🛠️ AUTONOMOUS HEALING: Recombining PowerShell-split 'rg' glob flag '${sanitizeLogToken(pair.from)}' into '${sanitizeLogToken(pair.to)}'... (Frictionless Recovery)`);
+    }
+  }
   if (psCleaned?.stripped === true) {
     const msgSuffix = psCleaned.injectedNoMessages ? " and injecting '--no-messages'" : '';
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripping PowerShell common parameter(s) from 'rg'${msgSuffix}... (Frictionless Recovery)`);

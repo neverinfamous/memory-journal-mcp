@@ -263,15 +263,11 @@ describe('Pass 101 Adversarial Performance Remediations', () => {
         expect(await insights.getRepoStats('o', 'r')).toBeNull()
         expect(getRepo).toHaveBeenCalledTimes(1)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
-        expect(promptText).toContain('USING COVERING INDEX')
-        expect(promptText).toContain('hasAnchors: false')
-        expect(promptText).toContain('off-critical-path 1-slot single-use pre-warming')
-        expect(promptText).toContain('wal_autocheckpoint')
     })
 })

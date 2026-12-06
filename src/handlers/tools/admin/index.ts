@@ -18,7 +18,7 @@ const UpdateConfigurationOutputSchema = z
     .object({
         success: z.boolean().optional(),
         updated: z.array(z.string()).optional(),
-        // [INTENT] M5: surface non-fatal persistence warnings instead of stripping them.
+        // [INTENT] Surface non-fatal persistence warnings instead of stripping them.
         warning: z.string().optional(),
         persisted: z.boolean().optional(),
         partial: z.boolean().optional(),
@@ -49,7 +49,16 @@ export function getAdminTools(context: ToolContext): ToolDefinition[] {
             },
             handler: async (params: unknown) => {
                 if (!context.config) {
-                     return { success: false, updated: [], error: 'Configuration context missing' }
+                    return {
+                        success: false,
+                        updated: [],
+                        error: 'Configuration context missing',
+                        code: 'CONFIGURATION_ERROR',
+                        category: 'configuration',
+                        suggestion:
+                            'Ensure the server is initialized with a ConfigContext before calling update_configuration.',
+                        recoverable: false,
+                    }
                 }
                 try {
                     const parsed = updateConfigurationSchema.parse(params)

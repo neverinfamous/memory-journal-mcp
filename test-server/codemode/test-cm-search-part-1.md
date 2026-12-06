@@ -20,7 +20,7 @@ Test search, semantic search, date range, analytics, and vector index operations
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
-5. Provide a very brief final summary.
+5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
 ## Phase 21: Search & Semantics via Code Mode
@@ -48,12 +48,16 @@ Test search, semantic search, date range, analytics, and vector index operations
 | Prefix          | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "auth*" });`                                   | ≥ 2 results (S1, S8)            |
 | FTS5 NOT        | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "deploy NOT staging", mode: "fts" });`         | Returns S3 but NOT S5           |
 | FTS5 OR         | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "deploy OR release", mode: "fts" });`          | ≥ 2 results (S3, S4, S5)        |
+| Trigram substring | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "back", mode: "fts" });` | `matchStrategy: "trigram"`, `degraded: false` (S5/S8) |
+| Relaxed multi-term | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architecture nonmatchingxyz", mode: "fts" });` | `matchStrategy: "fts_relaxed"` (≥ 1 result); `exact_match: true` returns 0 |
 | LIKE fallback   | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "test's", mode: "fts" });`                     | ≥ 1 result (S6)                 |
 | Special chars   | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "100%", mode: "fts" });`                       | ≥ 1 result (S6)                 |
 | Fuzzy fallback  | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architeqture", mode: "fts", fuzzy_match: true });` | ≥ 1 result (S1/S11)             |
 | Fuzzy off       | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architeqture", mode: "fts", fuzzy_match: false });`| 0 results                       |
+| Question auto   | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "how did we fix performance" });`              | `searchMode: "hybrid (auto)"` (RRF bridging FTS+Vector) |
 | Hybrid auto     | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "performance architecture fix" });`              | Heuristic RRF triggering S7     |
 | Forced semantic | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "improving performance", mode: "semantic" });` | Vector similarity bypassing FTS |
+| Session non-inject | Call `mj_execute_code` with top-level `session_id: "ephemeral-cm-session"` running `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "architecture" });` | Returns historical S1/S11 (`search_entries` is NOT auto-filtered by top-level `session_id`) |
 
 ### 21.2 Search Filters
 

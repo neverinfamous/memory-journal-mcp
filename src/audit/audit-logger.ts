@@ -10,7 +10,7 @@
  *   - Async buffered: 50-entry high-water mark + 100ms auto-flush
  *   - Rotation: configurable max size, keep 5 historical archives (.1–.5)
  *   - Graceful close: flushes remaining entries and stops the timer
- *   - Streaming tail-read: recent() reads only last 64KB for O(1) memory
+ *   - Backward chunked read: recent() reads backward in 64KB chunks (`AUDIT_SEARCH_CHUNK_BYTES`) until `count` entries are collected
  *   - stderr mode: `--audit-log stderr` routes to process.stderr
  *
  * Non-throwing by design: telemetry failures log to stderr but never
@@ -25,7 +25,7 @@ import { getRequestContext } from '../utils/request-context.js'
 import { getErrnoCode } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
-import { bigintReplacer } from '../observability/token-estimator.js'
+import { serializeBoundedAuditEntry } from './audit-entry-serializer.js'
 import { appendRegularFileNoFollow, rotateAuditLogFiles, searchAuditFileBackward } from './audit-file-helpers.js'
 import { compileAuditSearchFilters } from './audit-filter-helpers.js'
 
@@ -52,99 +52,11 @@ const MAX_ARCHIVES = 5
 // AuditLogger Class
 // ============================================================================
 
-const MAX_AUDIT_LINE_BYTES = 262_144
-
-function capAuditString(value: string | undefined, maxLen: number): string | undefined {
-    if (value === undefined) return undefined
-    return value.length > maxLen ? value.slice(0, maxLen) : value
-}
-
-function capBoundedAuditEntry(entry: AuditEntry, lineBytes: number): AuditEntry {
-    const boundedScopes = Array.isArray(entry.scopes)
-        ? entry.scopes.slice(0, 32).map((sc) => sc.slice(0, 64))
-        : []
-    const boundedError =
-        entry.error !== undefined && entry.error.length > 4096
-            ? `${entry.error.slice(0, 4096)}...[truncated]`
-            : entry.error
-    return {
-        timestamp: entry.timestamp.slice(0, 64),
-        requestId: entry.requestId.slice(0, 128),
-        ...(entry.sessionId !== undefined ? { sessionId: capAuditString(entry.sessionId, 256) } : {}),
-        tool: entry.tool.slice(0, 256),
-        category: entry.category,
-        scope: entry.scope,
-        user: entry.user !== null ? entry.user.slice(0, 256) : null,
-        scopes: boundedScopes,
-        durationMs: entry.durationMs,
-        tokenEstimate: entry.tokenEstimate,
-        ...(entry.workspaceId !== undefined ? { workspaceId: capAuditString(entry.workspaceId, 255) } : {}),
-        ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
-        success: entry.success,
-        ...(boundedError !== undefined ? { error: boundedError } : {}),
-        ...(entry.args !== undefined ? { args: { _truncated: true, originalBytes: lineBytes } } : {}),
-    }
-}
-
-function serializeAuditEntryWithFallback(target: AuditEntry): string {
-    try {
-        const json = JSON.stringify(target)
-        if (typeof json === 'string') return json
-    } catch {
-        // Fall through to bigint-coercing / stripped fallback below
-    }
-    try {
-        return JSON.stringify(target, bigintReplacer)
-    } catch {
-        return JSON.stringify({
-            timestamp: target.timestamp,
-            requestId: target.requestId,
-            ...(target.sessionId !== undefined ? { sessionId: target.sessionId } : {}),
-            tool: target.tool,
-            category: target.category,
-            scope: target.scope,
-            user: target.user,
-            scopes: target.scopes,
-            durationMs: target.durationMs,
-            tokenEstimate: target.tokenEstimate,
-            ...(target.workspaceId !== undefined ? { workspaceId: target.workspaceId } : {}),
-            ...(target.projectNumber !== undefined ? { projectNumber: target.projectNumber } : {}),
-            success: target.success,
-            ...(target.error !== undefined ? { error: target.error.slice(0, 4096) } : {}),
-            args: { _serializationError: 'Audit args could not be JSON serialized' },
-        })
-    }
-}
-
-function serializeBoundedAuditEntry(entry: AuditEntry): string {
-    const serialized = serializeAuditEntryWithFallback(entry)
-    if (serialized.length * 3 <= MAX_AUDIT_LINE_BYTES) return serialized
-    const lineBytes = Buffer.byteLength(serialized, 'utf8')
-    if (lineBytes <= MAX_AUDIT_LINE_BYTES) return serialized
-
-    // Keep the serialized JSONL line well below the 1 MB backward-reader skip ceiling across ALL fields
-    const bounded = serializeAuditEntryWithFallback(capBoundedAuditEntry(entry, lineBytes))
-    if (Buffer.byteLength(bounded, 'utf8') <= MAX_AUDIT_LINE_BYTES) return bounded
-
-    return JSON.stringify({
-        timestamp: entry.timestamp.slice(0, 64),
-        requestId: entry.requestId.slice(0, 128),
-        tool: entry.tool.slice(0, 256),
-        category: entry.category,
-        scope: entry.scope,
-        user: entry.user !== null ? entry.user.slice(0, 128) : null,
-        scopes: [],
-        durationMs: entry.durationMs,
-        tokenEstimate: entry.tokenEstimate,
-        success: entry.success,
-        args: { _truncated: true, originalBytes: lineBytes },
-    })
-}
-
 export class AuditLogger {
     readonly config: AuditConfig
 
     private buffer: string[] = []
+    private bufferHead = 0
     private flushTimer: ReturnType<typeof setTimeout> | null = null
     private flushQueue: Promise<void> = Promise.resolve()
     private closed = false
@@ -198,9 +110,13 @@ export class AuditLogger {
         const serialized = serializeBoundedAuditEntry(entry)
         this.buffer.push(serialized)
 
-        // Hard cap to prevent unbounded heap growth if flush loop hangs
-        if (this.buffer.length > 5000) {
-            this.buffer.shift()
+        // Hard cap to prevent unbounded heap growth if flush loop hangs (O(1) amortized head-cursor drop).
+        if (this.buffer.length - this.bufferHead > 5000) {
+            this.bufferHead++
+            if (this.bufferHead >= 512) {
+                this.buffer = this.buffer.slice(this.bufferHead)
+                this.bufferHead = 0
+            }
             if (this._droppedCount === 0) {
                 logger.warning(
                     'Telemetry buffer overflow. Dropping oldest entries. Note: This log is a lossy operational telemetry mechanism.',
@@ -210,7 +126,7 @@ export class AuditLogger {
             this._droppedCount++
         }
 
-        if (this.buffer.length >= BUFFER_HIGH_WATER) void this.flush()
+        if (this.buffer.length - this.bufferHead >= BUFFER_HIGH_WATER) void this.flush()
         else this.scheduleFlush()
     }
 
@@ -246,21 +162,22 @@ export class AuditLogger {
             clearTimeout(this.flushTimer)
             this.flushTimer = null
         }
-        if (this.buffer.length === 0) {
+        if (this.buffer.length - this.bufferHead === 0) {
             await this.flushQueue
             return
         }
 
         this.flushQueue = this.flushQueue
             .then(async () => {
-                if (this.buffer.length === 0) return
+                if (this.buffer.length - this.bufferHead === 0) return
 
                 // Rotate before writing if the log exceeds the configured size
                 await this.rotateIfNeeded()
 
                 // Swap the buffer so new entries can accumulate while we write
-                const lines = this.buffer
+                const lines = this.bufferHead > 0 ? this.buffer.slice(this.bufferHead) : this.buffer
                 this.buffer = []
+                this.bufferHead = 0
 
                 try {
                     const payload = lines.join('\n') + '\n'
@@ -283,16 +200,21 @@ export class AuditLogger {
                     logger.error(`Write failed: ${message}`, { module: 'Audit' })
                     this.flushError = err instanceof Error ? err : new Error(String(err))
                     // Re-queue the failed lines so they aren't lost
-                    this.buffer.unshift(...lines)
+                    const pending =
+                        this.bufferHead > 0 ? this.buffer.slice(this.bufferHead) : this.buffer
+                    const combined = [...lines, ...pending]
+                    this.bufferHead = 0
                     // Prevent infinite memory leak under permanent IO failure
-                    if (this.buffer.length > 5000) {
+                    if (combined.length > 5000) {
                         logger.error(
-                            `Buffer overflow (${String(this.buffer.length)} entries), dropping oldest entries`,
+                            `Buffer overflow (${String(combined.length)} entries), dropping oldest entries`,
                             { module: 'Audit' }
                         )
-                        const toDrop = this.buffer.length - 5000
-                        this.buffer = this.buffer.slice(-5000)
+                        const toDrop = combined.length - 5000
+                        this.buffer = combined.slice(-5000)
                         this._droppedCount += toDrop
+                    } else {
+                        this.buffer = combined
                     }
                 }
             })
@@ -324,8 +246,8 @@ export class AuditLogger {
 
     /**
      * Read the most recent audit entries from the log file.
-     * Uses a streaming tail-read: only the last TAIL_READ_BYTES (64 KB) are
-     * read from disk, preventing O(n) memory spikes for large audit logs.
+     * Delegates to `searchAuditFileBackward`, reading backward in 64 KB chunks
+     * (`AUDIT_SEARCH_CHUNK_BYTES`) until `count` entries are collected.
      * Used by the `memory://audit` resource.
      *
      * @param count Maximum number of entries to return (default 50)

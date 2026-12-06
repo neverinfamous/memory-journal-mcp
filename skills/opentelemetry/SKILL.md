@@ -1,9 +1,9 @@
 ---
 name: opentelemetry
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   tags: "agent-skill"
-compatibility: "Node >=22.15 (OTel SDK) / runtime-agnostic (@opentelemetry/api)"
+compatibility: "Node >=22.15 (OTel JS SDK 3.0 / @opentelemetry/sdk-node 0.302+) / runtime-agnostic (@opentelemetry/api 1.10+)"
 description: |
   Observability standards using OpenTelemetry. Use when instrumenting applications for distributed tracing, metrics, and structured logging, including GenAI/MCP `gen_ai.*` conventions and Prometheus `/metrics` hygiene. Do NOT use for Datadog-specific `pup`, dashboard, or Agent configuration work (use `datadog`), Prometheus/Grafana/Loki/Datadog stack or dashboard audits, or SQL query authoring.
   Triggers on: "OpenTelemetry", "OTel", "distributed tracing", "OTel metrics", "/metrics", "structured logging", "OTLP", "telemetry".
@@ -28,8 +28,8 @@ Production standards for instrumenting applications to achieve high-fidelity obs
   - Database queries
   - GenAI observability (LLM calls, token exchanges, tool invocations)
   - Background task executions
-- **Semantic Conventions**: Use standardized span attributes (for example `http.request.method`, `http.response.status_code`, `db.system.name`, `db.query.text`). Do not invent custom attribute names when standard ones exist.
-- **GenAI & MCP Semantic Conventions**: When tracing LLM interactions, agent orchestration, or Model Context Protocol (MCP) tool calls, use the official `gen_ai.*` and `mcp.*` conventions (still Development status: prefer `gen_ai.provider.name`, replacing deprecated `gen_ai.system`, alongside `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, plus `mcp.method.name`, `mcp.session.id`, `mcp.protocol.version`, `mcp.resource.uri`, and W3C `traceparent` via JSON-RPC `params._meta`) so observability vendors such as Datadog and Grafana can map and analyze AI token usage and latency.
+- **Semantic Conventions**: Use standardized span attributes (for example `http.request.method`, `http.response.status_code`, `db.system.name`, `db.query.text`). Stable `db.query.text` requires parameterized/sanitized SQL so literal values and secrets never leak into traces. Do not invent custom attribute names when standard ones exist.
+- **GenAI & MCP Semantic Conventions**: When tracing LLM interactions, agent orchestration, or Model Context Protocol (MCP) tool calls, use the official `gen_ai.*` and `mcp.*` conventions (maintained at **Development** status in `open-telemetry/semantic-conventions-genai` — pin instrumentation versions): prefer `gen_ai.provider.name` (replacing deprecated `gen_ai.system`), `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, plus `mcp.method.name`, `mcp.session.id`, `mcp.protocol.version`, `mcp.resource.uri`, and W3C `traceparent` via JSON-RPC `params._meta`, so observability vendors such as Datadog and Grafana can map and analyze AI token usage and latency.
 
 ## 2. Span Implementation Guidelines
 
@@ -66,17 +66,17 @@ tracer.startActiveSpan('database.query', (span) => {
 ## 4. Exporters and Infrastructure
 
 - **OTLP Exporters**: Export telemetry using OTLP (gRPC or HTTP) to an OpenTelemetry Collector rather than directly to backend vendors from the application.
-- **Data Transport**: The ecosystem is adopting the OpenTelemetry Arrow Protocol (OTAP) for performant columnar transport.
+- **Data Transport**: The OpenTelemetry Arrow Protocol (OTAP, Phase 2 Rust OTel-Arrow Dataflow Engine) is currently **Incubating** for performant columnar transport; continue using standard OTLP HTTP/gRPC for production workloads.
 - **Batching**: Use batch span processors (`BatchSpanProcessor`) in production. Use `SimpleSpanProcessor` only for local debugging.
 
 ## 5. Cloudflare Workers Integration
 
-- **Trace Exporters**: Standard OTLP exporters may fail under Workers runtime constraints. Use native Wrangler `observability.traces` OTLP export, `@microlabs/otel-cf-workers`, or fetch-based HTTP exporters.
+- **Trace Exporters**: On Cloudflare Workers, prefer Cloudflare's native platform OTel integration (`observability.traces.destinations` in `wrangler.jsonc`) first for zero-overhead OTLP trace/log export; reserve `@microlabs/otel-cf-workers` (with `nodejs_compat`) or fetch-based HTTP exporters for custom in-isolate SDK spans.
 - **Context Preservation**: Wrap the Worker's `fetch` or scheduled handler with the telemetry wrapper so trace context flows through the V8 isolate.
 
 ## 6. Structured Logging
 
-- **Native OTel Logs SDK**: The Logs signal is stable (in OTel JS 3.0, use `@opentelemetry/api` + `@opentelemetry/sdk-logs` or an OTel-native appender) to emit OTLP logs rather than wrapping legacy loggers.
+- **Native OTel Logs SDK & JS SDK `3.0` (`@opentelemetry/sdk-node 0.302+`)**: The Logs signal is stable; JS SDK `3.0` folds `@opentelemetry/api-logs` into `@opentelemetry/api` (`1.10+`) and supports `startNodeSdk()` with declarative configuration (`@opentelemetry/sdk-config`, `file_format: "1.2"`). Use the native Logs SDK (or an OTel-native appender) to emit OTLP logs rather than wrapping legacy loggers.
 - **Correlated Logs**: Emit the current `trace_id` and `span_id` on every log line to bridge logs and traces (the native Logs SDK does this through Context).
 - **JSON Format & Stdio Framing**: Output logs as JSON in production (avoid unstructured string logging). Keep application logs on `stderr` so `stdout` JSON-RPC framing stays intact; in `memory-journal-mcp`, `--audit-log stderr` emits pure JSONL events with `requestId` correlation to `stderr`.
 

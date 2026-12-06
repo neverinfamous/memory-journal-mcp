@@ -251,6 +251,7 @@ const SUPPORTED_READ_BY_ID_OPS = new Set(['', 'get', 'read', 'get_entry', 'get_e
 const SUPPORTED_ENTRY_MUTATION_OPS = new Set([
     'create_entry', 'add_entry', 'create', 'update_entry', 'update', 'team_create_entry', 'team_update_entry',
 ])
+const PROJECT_NUMBER_KEYS = ['project_number', 'projectNumber', 'project_id', 'projectId'] as const
 const UPDATE_META_KEYS = [
     'tags', 'significance_type', 'significanceType', 'validation_status', 'validationStatus',
     'impact_score', 'impactScore', 'impact', 'trust_score', 'trustScore', 'trust',
@@ -259,15 +260,10 @@ const UPDATE_META_KEYS = [
     'relationships', 'anchors', 'auto_context', 'autoContext',
 ] as const
 
-function hasEntryUpdateMetadata(
-    signals: PayloadSignals,
-    target: Record<string, unknown>,
-    original: Record<string, unknown>
-): boolean {
+function hasEntryUpdateMetadata(signals: PayloadSignals, target: Record<string, unknown>, original: Record<string, unknown>): boolean {
     if (signals.hasType) return true
-    return UPDATE_META_KEYS.some(
-        (k) => target[k] !== undefined || (original !== target && original[k] !== undefined)
-    )
+    if (UPDATE_META_KEYS.some((k) => target[k] !== undefined || (original !== target && original[k] !== undefined))) return true
+    return PROJECT_NUMBER_KEYS.some((k) => target[k] === null || (original !== target && original[k] === null))
 }
 
 function formatScopedMutationOp(
@@ -447,6 +443,7 @@ function copyOptionalEntryFields(
     if (wsId !== undefined) entryParams['workspace_id'] = wsId
     const projNum = readProjectNumber(target)
     if (projNum !== undefined) entryParams['project_number'] = projNum
+    else if (isUpdate && firstDefinedAlias(target, undefined, PROJECT_NUMBER_KEYS) === null) entryParams['project_number'] = null
     for (const [outKey, aliases, nonBlank, nullableOnUpdate] of [
         ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], true, false],
         ['session_id', ['session_id', 'sessionId'], false, true],

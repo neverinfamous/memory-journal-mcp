@@ -11,10 +11,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
 
-vi.mock('../../src/utils/logger.js', () => ({
-    logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
-}))
-
 import { TokenValidator, createTokenValidator } from '../../src/auth/token-validator.js'
 import { AUTH_ERROR_CODES } from '../../src/auth/errors.js'
 import { searchByDateRange } from '../../src/database/sqlite-adapter/entries/search/index.js'

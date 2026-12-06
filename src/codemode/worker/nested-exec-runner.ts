@@ -47,6 +47,7 @@ export interface VmExecutionContextOptions {
     activeTimers: Set<NodeJS.Timeout>
     executionLifecycle?: ExecutionLifecycleState
     nestedDepth?: number
+    bareGlobalCode?: string
 }
 
 const nestedRpcOverridesStorage = new AsyncLocalStorage<ScopedRpcOverrides>()
@@ -135,11 +136,12 @@ export function mergeNestedExecutionContext(
     }
     const merged: Record<string, unknown> = { ...(outerContext ?? {}) }
     if (nestedContext !== undefined) {
-        for (const [k, v] of Object.entries(nestedContext)) {
+        for (const k in nestedContext) {
+            if (!Object.hasOwn(nestedContext, k)) continue
             if (k.startsWith('__mj_') || k === '__proto__' || k === 'constructor' || k === 'prototype') {
                 continue
             }
-            merged[k] = v
+            merged[k] = nestedContext[k]
         }
     }
     if (workspaceId !== undefined) {
@@ -170,6 +172,7 @@ function buildNestedVmContextOptions(
     childTimers: Set<NodeJS.Timeout>,
     childLifecycle: ExecutionLifecycleState,
     nextDepth: number,
+    bareGlobalCode: string,
     overrides?: NestedExecIsolationOverrides
 ): { vmOpts: VmExecutionContextOptions; nextTimeout: number; nextMaxResult: number | undefined } {
     const nextWs = outerWs ?? overrides?.workspaceId
@@ -218,6 +221,7 @@ function buildNestedVmContextOptions(
             dryRunMode: nestedDryRun,
             useTestDbMode: nestedUseTestDb,
             ...(options.healingEnabled !== undefined ? { healingEnabled: options.healingEnabled } : {}),
+            bareGlobalCode,
             parentRpcOverrides: rpcOverrides,
             pinnedWorkspaceRaw: nextWs ?? options.pinnedWorkspaceRaw,
             pinnedProjectRaw: nextProj,
@@ -325,7 +329,7 @@ export function createIsolatedNestedRunner(
         const { vmOpts, nextTimeout, nextMaxResult } = buildNestedVmContextOptions(
             options, childSendRpcRequest, outerWs, outerProj,
             nestedReadonly, nestedDryRun, nestedUseTestDb,
-            childTimers, childLifecycle, nextDepth, overrides
+            childTimers, childLifecycle, nextDepth, wrapped, overrides
         )
         const nestedContext = buildVmContext(vmOpts)
         try {
@@ -338,7 +342,7 @@ export function createIsolatedNestedRunner(
                 nextTimeout,
                 childTimers
             )
-            // [M11] Teardown child lifecycle & timers BEFORE enforceNestedResultLimit runs untrusted toJSON()/getters.
+            // [INVARIANT] Teardown child lifecycle & timers BEFORE enforceNestedResultLimit runs untrusted toJSON()/getters.
             cleanupChild()
             return enforceNestedResultLimit(rawResult, nextMaxResult)
         } finally {

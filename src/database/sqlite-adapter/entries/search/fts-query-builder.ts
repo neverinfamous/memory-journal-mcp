@@ -7,21 +7,30 @@ import {
     buildScopedFtsImportanceCte,
 } from '../importance.js'
 import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
-import { decodeCursor, type SortBy } from './cursor.js'
+import { decodeCursor, type MatchStrategy, type SortBy } from './cursor.js'
 import { sanitizeFtsQuery } from './fts-sanitizer.js'
+import {
+    appendStructuralFilterConditions,
+    buildAnchorSeedCte,
+    normalizeSearchAnchorPath,
+    resolveSearchOrderExpressions,
+    selectSearchFromClause,
+    type StructuralFilterOptions,
+} from './filter-clauses.js'
+
+export type FtsTable = 'fts_content' | 'fts_trigram'
 import {
     effectiveWorkspace,
     normalizeDateRangeStart,
     normalizeDateRangeEnd,
 } from '../../../workspace-scope.js'
-import { chunkedInPredicate } from '../../row-helpers.js'
-import { expandTagFilterValues } from '../../tags.js'
 import {
-    excludesCommitNarrative,
-    legacyCommitExclusionSql,
-} from '../../../../utils/legacy-commit-narrative.js'
+    appendCombinedTagFilters,
+    buildImportanceSeedExtras,
+    buildTagSeedCte,
+} from './date-range-filters.js'
 
-export interface SearchQueryOptions {
+export interface SearchQueryOptions extends StructuralFilterOptions {
     limit?: number | undefined
     isPersonal?: boolean | undefined
     projectNumber?: number | undefined
@@ -37,6 +46,9 @@ export interface SearchQueryOptions {
     sortBy?: SortBy | undefined
     includeArchived?: boolean | undefined
     includeHighlights?: boolean | undefined
+    exactMatch?: boolean | undefined
+    skipImportanceAttachment?: boolean | undefined
+    skipLikeFallback?: boolean | undefined
     workspaceId?: string | undefined
 }
 
@@ -46,6 +58,7 @@ export interface SearchPosition {
     keysetT: string
     keysetId: number
     degradedCursor: boolean
+    strategy?: MatchStrategy | undefined
 }
 
 export function readSearchPosition(options?: {
@@ -57,6 +70,7 @@ export function readSearchPosition(options?: {
     let keysetId = 0
     let hasKeyset = false
     let degradedCursor = false
+    let strategy: MatchStrategy | undefined
     if (options?.cursor !== undefined && options.cursor !== '') {
         const decoded = decodeCursor(options.cursor)
         if (decoded === null) {
@@ -70,9 +84,10 @@ export function readSearchPosition(options?: {
         } else {
             offset = decoded.offset
             degradedCursor = decoded.degraded === true
+            strategy = decoded.strategy
         }
     }
-    return { offset, hasKeyset, keysetT, keysetId, degradedCursor }
+    return { offset, hasKeyset, keysetT, keysetId, degradedCursor, strategy }
 }
 
 interface SearchSqlParts {
@@ -81,6 +96,7 @@ interface SearchSqlParts {
     orderExpr: string
     outerOrderExpr: string
     importanceCol: string
+    hasMaterializedTopIds: boolean
 }
 
 function buildSearchSqlParts(
@@ -88,83 +104,80 @@ function buildSearchSqlParts(
     useFts: boolean,
     targetWs: string,
     hasQuery: boolean,
-    useMaterializedFtsOuter: boolean
+    useMaterializedFtsOuter: boolean,
+    hasWsCte: boolean,
+    ftsTable: FtsTable,
+    ftsHitsLimit: number | undefined,
+    anchorSeedCteSql: string | undefined,
+    tagSeedCteSql: string | undefined,
+    importanceSeedExtraConds: readonly string[],
+    ftsExtraConds: readonly string[]
 ): SearchSqlParts {
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
-    const importanceCol = needsImportance
-        ? `, ${buildImportanceSqlExpression()} AS importanceScore`
-        : ''
+    const importanceCol = needsImportance ? `, ${buildImportanceSqlExpression()} AS importanceScore` : ''
     const hasProject = options?.projectNumber !== undefined
     const includeArchived = options?.includeArchived === true
 
-    let ctePrefix = ''
+    const cteSegments: string[] = []
+    if (anchorSeedCteSql !== undefined) cteSegments.push(anchorSeedCteSql)
+    if (tagSeedCteSql !== undefined) cteSegments.push(tagSeedCteSql)
     if (needsImportance) {
-        ctePrefix =
+        cteSegments.push(
             useFts && hasQuery
-                ? `WITH ${buildScopedFtsImportanceCte(targetWs !== '*')},`
-                : `WITH ${buildImportanceCte(targetWs !== '*', { projectNumber: hasProject, includeArchived })},`
+                ? buildScopedFtsImportanceCte(targetWs !== '*', {
+                      ftsTable,
+                      includeArchived,
+                      projectNumber: hasProject,
+                      ...(ftsHitsLimit !== undefined ? { maxHits: ftsHitsLimit } : {}),
+                      ...(ftsExtraConds.length > 0 ? { extraConds: ftsExtraConds } : {}),
+                  })
+                : buildImportanceCte(targetWs !== '*', {
+                      projectNumber: hasProject,
+                      includeArchived,
+                      extraConds: importanceSeedExtraConds,
+                  })
+        )
     }
+    const ctePrefix = cteSegments.length > 0 ? `WITH ${cteSegments.join(',\n')},` : ''
     const joinClause = needsImportance
         ? `LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
         : ''
-
-    let fromClause: string
-    if (useMaterializedFtsOuter) {
-        fromClause = `FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id ${joinClause}`
-    } else if (useFts) {
-        fromClause = `FROM fts_content fts CROSS JOIN memory_journal e ON e.id = fts.rowid ${joinClause}`
-    } else {
-        fromClause = `FROM memory_journal e ${joinClause}`
-    }
-
-    let orderExpr: string
-    let outerOrderExpr: string
-    if (options?.sortBy === 'blended' && useFts) {
-        const rankExpr = useMaterializedFtsOuter ? 'fts.fts_rank' : 'rank'
-        orderExpr = `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `((-top.fts_rank) * (1.0 + 0.35 * top.importanceScore)) DESC, e.timestamp DESC, e.id DESC`
-    } else if (needsImportance) {
-        orderExpr = `importanceScore DESC, e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `top.importanceScore DESC, e.timestamp DESC, e.id DESC`
-    } else if (useFts) {
-        orderExpr = `fts.rank, e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `top.fts_rank, e.timestamp DESC, e.id DESC`
-    } else {
-        orderExpr = `e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `e.timestamp DESC, e.id DESC`
-    }
-
-    return { ctePrefix, fromClause, orderExpr, outerOrderExpr, importanceCol }
-}
-
-function entryTagExistsSql(placeholders: string, negated: boolean): string {
-    const exists = `EXISTS (SELECT 1 FROM entry_tags et JOIN tags t ON et.tag_id = t.id WHERE et.entry_id = e.id AND LOWER(t.name) IN (${placeholders}))`
-    return negated ? `NOT ${exists}` : exists
-}
-
-function appendTagMembership(
-    conditions: string[],
-    params: unknown[],
-    tags: string[] | undefined,
-    negated: boolean
-): string[] {
-    if (tags === undefined || tags.length === 0) return []
-    const expanded = expandTagFilterValues(tags)
-    if (expanded.length === 0) return []
-    const membership = chunkedInPredicate(
-        expanded,
-        (placeholders) => entryTagExistsSql(placeholders, negated),
-        negated ? 'AND' : 'OR'
+    const fromClause = selectSearchFromClause(
+        useMaterializedFtsOuter, useFts, ftsTable, needsImportance, hasWsCte, anchorSeedCteSql, tagSeedCteSql, joinClause
     )
-    conditions.push(membership.sql)
-    params.push(...membership.params)
-    return expanded
+
+    const useUnscopedEntityOrder =
+        targetWs === '*' &&
+        anchorSeedCteSql === undefined &&
+        tagSeedCteSql === undefined &&
+        (options?.issueNumber !== undefined ||
+            options?.prNumber !== undefined ||
+            options?.workflowRunId !== undefined ||
+            (options?.sessionId !== undefined && options.sessionId.trim() !== ''))
+
+    const { orderExpr, outerOrderExpr } = resolveSearchOrderExpressions(
+        options?.sortBy,
+        useFts,
+        needsImportance,
+        useMaterializedFtsOuter,
+        useUnscopedEntityOrder
+    )
+
+    const hasMaterializedTopIds =
+        useFts ||
+        needsImportance ||
+        anchorSeedCteSql !== undefined ||
+        tagSeedCteSql !== undefined ||
+        useUnscopedEntityOrder
+    return { ctePrefix, fromClause, orderExpr, outerOrderExpr, importanceCol, hasMaterializedTopIds }
 }
 
 function appendFilterConditions(
     conditions: string[],
     params: unknown[],
-    options: SearchQueryOptions | undefined
+    options: SearchQueryOptions | undefined,
+    useAnchorSeedCte: boolean,
+    skipTagSeed: boolean
 ): void {
     if (options?.isPersonal !== undefined) {
         conditions.push(`e.is_personal = ?`)
@@ -190,12 +203,7 @@ function appendFilterConditions(
         conditions.push(`e.workflow_run_id = ?`)
         params.push(options.workflowRunId)
     }
-    appendTagMembership(conditions, params, options?.tags, false)
-    const expandedExcludedTags = appendTagMembership(conditions, params, options?.excludeTags, true)
-    // [INVARIANT] M1 read-side fallback: untagged legacy session-commits rows are also excluded.
-    if (expandedExcludedTags.length > 0 && excludesCommitNarrative(expandedExcludedTags)) {
-        conditions.push(legacyCommitExclusionSql('e'))
-    }
+    appendCombinedTagFilters(conditions, params, options?.tags, options?.excludeTags, skipTagSeed)
     if (options?.entryType !== undefined) {
         conditions.push(`e.entry_type = ?`)
         params.push(options.entryType)
@@ -208,6 +216,7 @@ function appendFilterConditions(
         conditions.push(`e.timestamp <= ?`)
         params.push(normalizeDateRangeEnd(options.endDate))
     }
+    appendStructuralFilterConditions(conditions, params, options, useAnchorSeedCte)
 }
 
 function formatFinalSearchSql(
@@ -217,7 +226,7 @@ function formatFinalSearchSql(
     needsImportance: boolean,
     useMaterializedFtsOuter: boolean
 ): string {
-    if (useFts || needsImportance) {
+    if (parts.hasMaterializedTopIds) {
         const selectIds = useMaterializedFtsOuter
             ? 'SELECT e.id, fts.fts_rank'
             : useFts
@@ -247,6 +256,110 @@ function formatFinalSearchSql(
         `
 }
 
+function appendQueryTextConditions(
+    conditions: string[],
+    params: unknown[],
+    queryStr: string,
+    useFts: boolean,
+    useMaterializedFtsOuter: boolean,
+    sanitizedFts: string,
+    ftsTable: FtsTable,
+    verifyTokens: readonly string[] | undefined
+): void {
+    if (queryStr.length === 0 || useMaterializedFtsOuter) return
+    if (useFts) {
+        conditions.push(ftsTable === 'fts_trigram' ? 'fts.content LIKE ?' : `${ftsTable} MATCH ?`)
+        params.push(sanitizedFts)
+    } else {
+        conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
+        params.push(sanitizeSearchQuery(queryStr))
+    }
+    if (useFts && verifyTokens !== undefined && verifyTokens.length > 0) {
+        for (const escapedTok of verifyTokens) {
+            conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
+            params.push(escapedTok)
+        }
+    }
+}
+
+function collectInitialSearchParams(args: {
+    anchorSeedParams: readonly string[] | undefined
+    tagSeedParams: readonly string[] | undefined
+    needsImportance: boolean
+    useFts: boolean
+    hasQuery: boolean
+    sanitizedFts: string
+    targetWs: string
+    projectNumber: number | undefined
+    ftsHitsLimit: number | undefined
+    importanceSeedExtraParams: readonly unknown[]
+    ftsExtraParams: readonly unknown[]
+}): unknown[] {
+    const params: unknown[] = []
+    if (args.anchorSeedParams !== undefined) params.push(...args.anchorSeedParams)
+    if (args.tagSeedParams !== undefined) params.push(...args.tagSeedParams)
+    if (!args.needsImportance) return params
+    if (args.useFts && args.hasQuery) {
+        params.push(args.sanitizedFts)
+        if (args.targetWs !== '*') params.push(args.targetWs)
+        if (args.projectNumber !== undefined) params.push(args.projectNumber)
+        params.push(...args.ftsExtraParams)
+        if (args.ftsHitsLimit !== undefined) params.push(args.ftsHitsLimit)
+    } else {
+        if (args.targetWs !== '*') params.push(args.targetWs)
+        if (args.projectNumber !== undefined) params.push(args.projectNumber)
+        params.push(...args.importanceSeedExtraParams)
+    }
+    return params
+}
+
+function buildOuterWhereConditions(args: {
+    hasSeededImportance: boolean
+    targetWs: string
+    options: SearchQueryOptions | undefined
+    queryStr: string
+    useFts: boolean
+    useMaterializedFtsOuter: boolean
+    sanitizedFts: string
+    ftsTable: FtsTable
+    verifyTokens: readonly string[] | undefined
+    useAnchorSeedCte: boolean
+    useTagSeedCte: boolean
+    hasKeyset: boolean
+    needsImportance: boolean
+    keysetT: string
+    keysetId: number
+    params: unknown[]
+}): string {
+    const conditions: string[] = []
+    const { options, params } = args
+    if (!args.hasSeededImportance) {
+        conditions.push('e.deleted_at IS NULL')
+        if (args.targetWs !== '*') {
+            conditions.push('e.workspace_id = ?')
+            params.push(args.targetWs)
+        }
+        if (options?.includeArchived !== true) conditions.push('e.is_archived = 0')
+    }
+    appendQueryTextConditions(
+        conditions, params, args.queryStr, args.useFts, args.useMaterializedFtsOuter,
+        args.sanitizedFts, args.ftsTable, args.verifyTokens
+    )
+    if (!args.hasSeededImportance) {
+        appendFilterConditions(conditions, params, options, args.useAnchorSeedCte, args.useTagSeedCte)
+    }
+    if (args.hasKeyset) {
+        if (args.useFts || args.needsImportance) {
+            throw new ValidationError(
+                'Timestamp keyset cursor cannot be used with FTS or importance-sorted queries; omit cursor or re-run from page 1.'
+            )
+        }
+        conditions.push(`(e.timestamp < ? OR (e.timestamp = ? AND e.id < ?))`)
+        params.push(args.keysetT, args.keysetT, args.keysetId)
+    }
+    return conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+}
+
 export function buildSearchQuery(
     queryStr: string,
     options: SearchQueryOptions | undefined,
@@ -255,65 +368,64 @@ export function buildSearchQuery(
     hasKeyset: boolean,
     keysetT: string,
     keysetId: number,
-    preSanitizedFts?: string
+    preSanitizedFts?: string,
+    ftsTable: FtsTable = 'fts_content',
+    verifyTokens?: readonly string[],
+    ftsHitsLimit?: number,
+    useSelectiveTagSeed = false
 ): { sql: string; params: unknown[] } {
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const targetWs = effectiveWorkspace(options?.workspaceId)
     const hasQuery = queryStr.length > 0
     const sanitizedFts = useFts && hasQuery ? (preSanitizedFts ?? sanitizeFtsQuery(queryStr)) : ''
     const useMaterializedFtsOuter = needsImportance && useFts && hasQuery
-    const parts = buildSearchSqlParts(options, useFts, targetWs, hasQuery, useMaterializedFtsOuter)
-
-    const params: unknown[] = []
-    if (needsImportance) {
-        if (useFts && hasQuery) {
-            params.push(sanitizedFts)
-            if (targetWs !== '*') params.push(targetWs)
-        } else {
-            if (targetWs !== '*') params.push(targetWs)
-            if (options?.projectNumber !== undefined) params.push(options.projectNumber)
+    const anchorSeed =
+        (!useFts || useMaterializedFtsOuter) &&
+        options?.anchorPath !== undefined &&
+        options.anchorPath.trim() !== ''
+            ? buildAnchorSeedCte(normalizeSearchAnchorPath(options.anchorPath))
+            : undefined
+    const tagSeed =
+        !useFts && !needsImportance && anchorSeed === undefined && useSelectiveTagSeed
+            ? buildTagSeedCte(options?.tags)
+            : undefined
+    const ftsExtra = useMaterializedFtsOuter
+        ? buildImportanceSeedExtras(options, anchorSeed !== undefined, 'mj')
+        : { conds: [], params: [] }
+    if (useMaterializedFtsOuter && verifyTokens !== undefined && verifyTokens.length > 0) {
+        for (const escapedTok of verifyTokens) {
+            ftsExtra.conds.push(`mj.content LIKE '%' || ? || '%' ESCAPE '\\'`)
+            ftsExtra.params.push(escapedTok)
         }
     }
-    const conditions: string[] = ['e.deleted_at IS NULL']
-
-    if (targetWs !== '*' && !useMaterializedFtsOuter) {
-        conditions.push('e.workspace_id = ?')
-        params.push(targetWs)
-    }
-    if (options?.includeArchived !== true) {
-        conditions.push('e.is_archived = 0')
-    }
-    if (hasQuery) {
-        if (useFts && !useMaterializedFtsOuter) {
-            conditions.push(`fts_content MATCH ?`)
-            params.push(sanitizedFts)
-        } else if (!useFts) {
-            conditions.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
-            params.push(sanitizeSearchQuery(queryStr))
-        }
-    }
-
-    appendFilterConditions(conditions, params, options)
-
-    if (hasKeyset) {
-        if (useFts || needsImportance) {
-            throw new ValidationError(
-                'Timestamp keyset cursor cannot be used with FTS or importance-sorted queries; omit cursor or re-run from page 1.'
-            )
-        }
-        conditions.push(`(e.timestamp < ? OR (e.timestamp = ? AND e.id < ?))`)
-        params.push(keysetT, keysetT, keysetId)
-    }
-
-    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-    params.push(options?.limit ?? 10, offset)
-    const sql = formatFinalSearchSql(
-        parts,
-        whereSql,
-        useFts,
-        needsImportance,
-        useMaterializedFtsOuter
+    const importanceSeedExtras =
+        needsImportance && !useMaterializedFtsOuter
+            ? buildImportanceSeedExtras(options, anchorSeed !== undefined)
+            : { conds: [], params: [] }
+    const hasWsCte =
+        needsImportance &&
+        !useMaterializedFtsOuter &&
+        (targetWs !== '*' ||
+            options?.projectNumber !== undefined ||
+            options?.includeArchived !== true ||
+            importanceSeedExtras.conds.length > 0)
+    const parts = buildSearchSqlParts(
+        options, useFts, targetWs, hasQuery, useMaterializedFtsOuter, hasWsCte, ftsTable, ftsHitsLimit,
+        anchorSeed?.cteSql, tagSeed?.cteSql, importanceSeedExtras.conds, ftsExtra.conds
     )
+    const params = collectInitialSearchParams({
+        anchorSeedParams: anchorSeed?.params, tagSeedParams: tagSeed?.params, needsImportance,
+        useFts, hasQuery, sanitizedFts, targetWs, projectNumber: options?.projectNumber,
+        ftsHitsLimit, importanceSeedExtraParams: importanceSeedExtras.params, ftsExtraParams: ftsExtra.params,
+    })
+    const whereSql = buildOuterWhereConditions({
+        hasSeededImportance: useMaterializedFtsOuter || hasWsCte, targetWs, options, queryStr,
+        useFts, useMaterializedFtsOuter, sanitizedFts, ftsTable, verifyTokens,
+        useAnchorSeedCte: anchorSeed !== undefined, useTagSeedCte: tagSeed !== undefined,
+        hasKeyset, needsImportance, keysetT, keysetId, params,
+    })
+    params.push(options?.limit ?? 10, offset)
+    const sql = formatFinalSearchSql(parts, whereSql, useFts, needsImportance, useMaterializedFtsOuter)
     return { sql, params }
 }
 

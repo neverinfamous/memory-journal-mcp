@@ -6,164 +6,17 @@
  * adversarial-audit-seo, adversarial-audit-skill, adversarial-build-skill, adversarial-audit-workflow
  */
 
-import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
-import { ICON_PROMPT } from '../../constants/icons.js'
-import type { InternalPromptDef, PromptMessage } from './index.js'
-import type { BriefingConfig } from '../resources/shared.js'
-import {
-    planReviewArgsSchema,
-    PLAN_REVIEW_ARGUMENTS,
-    type ReviewDepth,
-    buildDimensionsTable,
-    buildCopilotStep,
-    sanitizeCopilotTarget,
-    sanitizePromptTarget,
-    buildPlanReviewPriorContextSection,
-    buildSubagentProtocolGuidance,
-    validateAdversarialPromptScope,
-} from './adversarial-helpers.js'
+import type { InternalPromptDef } from './index.js'
+import { buildSubagentProtocolGuidance } from './adversarial-helpers.js'
 import {
     buildAuditPromptDefinition,
     buildSharedAuditPreamble,
     buildStandardAuditClosing,
 } from './adversarial-audit-factory.js'
+import { getPlanReviewPromptDefinition } from './adversarial-plan-review.js'
 import { getCodeQualityAuditPromptDefinition } from './adversarial-code-quality.js'
 import { getPerformanceAuditPromptDefinition } from './adversarial-performance.js'
 import { getSecurityAuditPromptDefinition } from './adversarial-security.js'
-
-function buildPlanReviewPromptText(
-    topic: string,
-    depth: ReviewDepth,
-    dimensionsTable: string,
-    copilotInstruction: string,
-    priorContextSection: string
-): string {
-    return `# Adversarial Plan Review: "${topic}"
-
-${buildSharedAuditPreamble(topic, 'topic or module', { label: 'Topic', placeholder: '{topic}', actionVerb: 'Review' })}
-
-**Depth**: ${depth}
-
-## Protocol
-
-Execute a multi-pass adversarial planning workflow for this topic. You will alternate between two roles:
-
-1. **Agent A (Planner)** — Draft a structured plan, then refine it based on critique
-2. **Agent B (Reviewer)** — Critically review the plan, scoring each dimension and finding weaknesses
-
-### Phase 1: Draft Plan (Agent A)
-
-Produce a plan with these sections:
-- **Scope**: What is included and explicitly excluded
-- **Context**: Background, motivation, dependencies on existing systems
-- **Proposed Changes**: Grouped by component, with file-level detail
-- **Task Ordering**: Numbered sequence with dependencies and parallelization
-- **Risk Assessment**: Table with Risk, Likelihood, Impact, Mitigation
-- **Open Questions**: Anything requiring user input
-
-### Phase 2: Adversarial Review (Agent B)
-
-Switch to a skeptical reviewer mindset. Score each dimension 1–5:
-
-${dimensionsTable}
-
-Produce a findings table:
-
-| # | Dimension | Severity | Finding | Remediation |
-| --- | --- | --- | --- | --- |
-
-List any **blocking issues** that must be addressed before proceeding.
-
-### Phase 3: Refinement (Agent A)
-
-Address every finding with a disposition:
-
-| Disposition | Meaning |
-| --- | --- |
-| **Accept** | Incorporate the suggestion |
-| **Reject** | Explain why it doesn't apply |
-| **Modify** | Accept the spirit, implement differently |
-
-### Phase 4: External Validation (Copilot — Opt-In)
-
-${copilotInstruction}
-
-### Phase 5: Present to User
-
-Present the refined plan for approval with the final score, all disposition decisions, and Copilot feedback (if enabled).
-
-${priorContextSection}`
-}
-
-function handlePlanReviewPrompt(
-    args: Record<string, string> | undefined,
-    db: IDatabaseAdapter,
-    briefingConfig?: BriefingConfig,
-    runtime?: object | null
-): { messages: PromptMessage[] } {
-    const parsed = planReviewArgsSchema.parse(args ?? {})
-    const scope = validateAdversarialPromptScope(
-        parsed.workspace_id,
-        parsed.project_number,
-        briefingConfig,
-        parsed.topic
-    )
-    const topic = sanitizePromptTarget(parsed.topic ?? '{topic}')
-    const depth: ReviewDepth = parsed.depth ?? 'standard'
-    const useCopilot = parsed.copilot === 'true'
-
-    const priorContextSection = buildPlanReviewPriorContextSection(
-        db,
-        topic,
-        parsed.topic,
-        briefingConfig,
-        scope.effectiveWorkspaceId,
-        runtime,
-        scope.projectNumber
-    )
-
-    const dimensionsTable = buildDimensionsTable(depth)
-    const copilotInstruction = buildCopilotStep(
-        useCopilot,
-        `gh copilot -- -p "Review the plan for ${sanitizeCopilotTarget(topic)} at <scratch_dir>/plan.md for correctness and edge cases. Explore the codebase to verify assumptions. When viewing or reading files, always provide the 'path' parameter correctly. Never write plan files inside the repository. What did we miss?" --allow-all`
-    )
-
-    return {
-        messages: [
-            {
-                role: 'user' as const,
-                content: {
-                    type: 'text' as const,
-                    text: buildPlanReviewPromptText(
-                        topic,
-                        depth,
-                        dimensionsTable,
-                        copilotInstruction,
-                        priorContextSection
-                    ),
-                },
-            },
-        ],
-    }
-}
-
-function getPlanReviewPromptDefinition(): InternalPromptDef {
-    return {
-        name: 'adversarial-plan-review',
-        description:
-            'Bootstrap an adversarial planning workflow with structured review dimensions, scoring rubric, and prior plan context from the journal. Optional parameters: topic, depth, copilot, workspace_id, project_number.',
-        icons: [ICON_PROMPT],
-        arguments: PLAN_REVIEW_ARGUMENTS,
-        handler: (
-            args: Record<string, string> | undefined,
-            db: IDatabaseAdapter,
-            _teamDb?: IDatabaseAdapter,
-            _github?: unknown,
-            briefingConfig?: BriefingConfig,
-            runtime?: object | null
-        ) => handlePlanReviewPrompt(args, db, briefingConfig, runtime),
-    }
-}
 
 const seoAudit = buildAuditPromptDefinition({
     name: 'adversarial-audit-seo',

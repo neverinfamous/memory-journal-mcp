@@ -92,13 +92,15 @@ function advanceCommandBuiltins(toks: readonly string[], startIdx: number, lowTo
   return idx;
 }
 
-function skipSegmentLeadingPrefixes(toks: readonly string[], isPwsh: boolean): number | null {
+function skipSegmentLeadingPrefixes(toks: readonly string[], isPwsh: boolean): { idx: number; sawEval: boolean } | null {
   let idx = 0;
+  let sawEval = false;
   while (idx < toks.length) {
     const raw = toks[idx] ?? '';
     const normTok = isPwsh ? raw : normalizeShellCmdToken(raw);
     const lowTok = normTok.toLowerCase();
     if (lowTok === 'command' || lowTok === 'builtin' || lowTok === 'eval' || lowTok === 'time' || lowTok === 'exec') {
+      if (lowTok === 'eval') sawEval = true;
       const nextIdx = advanceCommandBuiltins(toks, idx, lowTok, isPwsh);
       if (nextIdx === null) return null;
       idx = nextIdx;
@@ -111,7 +113,7 @@ function skipSegmentLeadingPrefixes(toks: readonly string[], isPwsh: boolean): n
     }
     break;
   }
-  return idx;
+  return { idx, sawEval };
 }
 
 const UNQUOTED_REDIR_PREFIX_RE = /^(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?)/;
@@ -135,12 +137,18 @@ export function unwrapShellSegmentTokens(
   rawTokens: readonly string[],
   isPwsh = false,
   includePm: boolean | 'exec-only' = true,
-): { base: string; args: string[] } | null {
+): { base: string; args: string[]; evalJoinedBody?: string } | null {
   let curToks: readonly string[] = expandAttachedWrapperTokens(rawTokens);
+  let evalJoinedBody: string | undefined;
   for (let pass = 0; pass < 8; pass++) {
-    const startIdx = skipSegmentLeadingPrefixes(curToks, isPwsh);
-    const headTok = startIdx === null ? undefined : curToks[startIdx];
-    if (startIdx === null || headTok === undefined) return null;
+    const leadRes = skipSegmentLeadingPrefixes(curToks, isPwsh);
+    if (leadRes === null) return null;
+    if (leadRes.sawEval && evalJoinedBody === undefined) {
+      evalJoinedBody = curToks.slice(leadRes.idx).join(' ');
+    }
+    const startIdx = leadRes.idx;
+    const headTok = curToks[startIdx];
+    if (headTok === undefined) return null;
     if (isPwsh && headTok === '.' && startIdx + 1 < curToks.length) {
       curToks = expandAttachedWrapperTokens(curToks.slice(startIdx + 1));
       continue;
@@ -154,7 +162,8 @@ export function unwrapShellSegmentTokens(
       curToks = expandAttachedWrapperTokens([nextBase, ...(unwrapped !== null ? unwrapped.args : curToks.slice(startIdx + 1))]);
       continue;
     }
-    return { base: nextBase, args: unwrapped !== null ? [...unwrapped.args] : curToks.slice(startIdx + 1) };
+    const args = unwrapped !== null ? [...unwrapped.args] : curToks.slice(startIdx + 1);
+    return evalJoinedBody !== undefined ? { base: nextBase, args, evalJoinedBody } : { base: nextBase, args };
   }
   return null;
 }
@@ -389,7 +398,7 @@ export function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
         return;
       case 'flag':
         if (tok.canonicalKey === '--pre' || tok.canonicalKey === '--hostname-bin') {
-          console.error(`\n   💡 AGENT HINT: 'rg ${tok.canonicalKey}' invokes an external preprocessor/command outside interceptors.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+          console.error(`\n   💡 AGENT HINT: 'rg ${tok.canonicalKey}' invokes an external preprocessor/command outside interceptors (to search for literal '${tok.canonicalKey}', pass '-e ${tok.canonicalKey}' or '-- ${tok.canonicalKey}').\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
           process.exit(1);
         }
         break;
@@ -403,16 +412,16 @@ export function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
 export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
   const effectiveHasStdin = hasStdin || typeof ctx.payload.stdin === 'string';
   assertNoUnsafeRipgrepExecFlags(ctx.args);
+  let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
+  const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
   const preArgs = ctx.args;
-  const unbundledFlags = normalizeRipgrepInvocation(ctx);
+  const unbundledFlags = normalizeRipgrepInvocation(ctx, getKindCache);
   if (unbundledFlags || ctx.args !== preArgs) {
     assertNoUnsafeRipgrepExecFlags(ctx.args);
   }
   const postUnbundleArgs = ctx.args;
   const postUnbundleLen = ctx.args.length;
   const flags = readRipgrepSearchFlags(ctx);
-  let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
-  const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());
   const shapeState: RipgrepPatternShapeState = { mutated: false };
   const hasHelpOrVersion = healRipgrepPatternShape(ctx, effectiveHasStdin, flags, getKindCache, shapeState);
   const postShapeFlags = shapeState.mutated ? (shapeState.flags ?? readRipgrepSearchFlags(ctx)) : flags;

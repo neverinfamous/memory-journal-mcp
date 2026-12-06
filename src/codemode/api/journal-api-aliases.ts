@@ -2,6 +2,7 @@ import type { ToolDefinition } from '../../types/index.js'
 import { METHOD_ALIASES } from '../api-constants.js'
 import type { GroupApiRecord, ProjectRegistryProvider, RegistryOpsConfig } from './types.js'
 import { toolNameToMethodName } from './group-factory.js'
+import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { isRecord } from '../normalizers/shared-utils.js'
 import { runWithSilentTeamProbe } from '../rpc-context.js'
 import {
@@ -128,7 +129,7 @@ function resolveGetConfigFn(
 ): (...args: unknown[]) => Promise<unknown> {
     if (!hasDispatcher) return createGetConfigFn(registryProvider)
     if (typeof existingListProjects !== 'function') return disabledToolStub('list_projects')
-    // [M3] Route through listProjectsFn so --tool-filter, OAuth scopes, and AuditInterceptor apply identically.
+    // [INVARIANT] Route through listProjectsFn so --tool-filter, OAuth scopes, and AuditInterceptor apply identically.
     return async (): Promise<unknown> => {
         const res = await listProjectsFn({})
         if (isRecord(res) && res['success'] === false) return res
@@ -281,7 +282,7 @@ function normalizeAutoRouteArg(
 function extractAutoRouteUseTestDb(normalized: Record<string, unknown>): boolean | undefined {
     const scan = (rec: Record<string, unknown>): boolean | undefined => {
         for (const [k, v] of Object.entries(rec)) {
-            if (k.replace(/_/g, '').toLowerCase() === 'usetestdb' && typeof v === 'boolean') {
+            if (isUseTestDbKey(k) && typeof v === 'boolean') {
                 return v
             }
         }

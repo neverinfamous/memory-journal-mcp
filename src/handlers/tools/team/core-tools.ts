@@ -95,7 +95,7 @@ function resolveTeamCreateScopeAndAuthor(
                 error: 'Missing or unresolvable project_number. Team entry creation blocked because no valid project could be determined for this entry.',
                 code: 'VALIDATION_ERROR',
                 category: 'validation',
-                suggestion: 'To find your project_number, call list_projects (or mj.admin.listProjects()), read memory://agent-context/<repo-name> via read_resource (e.g. read_resource("memory-journal-mcp", "memory://agent-context/memory-journal-mcp")), or inspect memory://briefing/<project-name>. Avoid bare memory://agent-id in multi-project setups. Then pass project_number explicitly in your request.',
+                suggestion: 'To find your project_number, call list_projects (or mj.admin.listProjects()), read memory://agent-context/{+repo} via read_resource (e.g. read_resource("memory-journal-mcp", "memory://agent-context/memory-journal-mcp")), or inspect memory://briefing/{+repo}. Avoid bare memory://agent-id in multi-project setups. Then pass project_number explicitly in your request.',
                 recoverable: true,
             },
         }
@@ -319,7 +319,7 @@ function buildTeamEntryTool(context: ToolContext): ToolDefinition {
             'structure content as: ## Accomplished, ## Unfinished / Blocked, ## Context for Next Session, ## Commits. ' +
             'REQUIRED: You MUST include project_number. ' +
             'REQUIRED: You MUST include impact_score, trust_score, and validation_status. ' +
-            'REQUIRED: You MUST use related_to to anchor the entry to a session summary or nearby context. ' +
+            'REQUIRED: Pass relationships: [{ targetId, relationType }] to link the entry to a session summary or related entry. ' +
             'Requires TEAM_DB_PATH.',
         group: 'team',
         inputSchema: TeamCreateEntrySchemaMcp,
@@ -350,7 +350,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             name: 'team_get_entry_by_id',
             title: 'Get Team Entry by ID',
             description:
-                'Get a specific team entry by ID with full details including relationships and importance score. Requires TEAM_DB_PATH.',
+                'Get a specific team entry by ID with full details including relationships, importance score, and persisted anchors. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamGetEntryByIdSchemaMcp,
             outputSchema: TeamEntryDetailOutputSchema,

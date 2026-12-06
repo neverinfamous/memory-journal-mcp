@@ -1,18 +1,19 @@
 import fs from 'fs';
 
-const ssotPath = process.argv[2] ?? process.env['SSOT_MAPPING_PATH'];
-if (!ssotPath) {
-  throw new Error('Provide the SSoT mapping file path as argv[2] or SSOT_MAPPING_PATH');
+const rawSsotPath = process.argv[2] ?? process.env['SSOT_MAPPING_PATH'];
+const ssotPath = typeof rawSsotPath === 'string' ? rawSsotPath.trim() : '';
+if (ssotPath === '') {
+  throw new Error('Provide a non-empty SSoT mapping file path as argv[2] or SSOT_MAPPING_PATH');
 }
 const ssot = fs.readFileSync(ssotPath, 'utf8');
 const toolMap = JSON.parse(fs.readFileSync(new URL('./tool-map.json', import.meta.url), 'utf8'));
 
 const ssotTools = new Set();
-for (const line of ssot.split('\n')) {
+for (const line of ssot.split(/\r?\n/)) {
     if (line.startsWith('- **')) {
-        const parts = line.split(':');
-        if (parts.length > 1) {
-            const tools = parts[1].match(/`([^`]+)`/g);
+        const colonIdx = line.indexOf(':');
+        if (colonIdx !== -1) {
+            const tools = line.slice(colonIdx + 1).match(/`([^`]+)`/g);
             if (tools) {
                 for (const t of tools) {
                     ssotTools.add(t.replace(/`/g, ''));
@@ -20,6 +21,9 @@ for (const line of ssot.split('\n')) {
             }
         }
     }
+}
+if (ssotTools.size === 0) {
+    throw new Error(`No SSoT tools parsed from ${ssotPath}`);
 }
 
 const mapTools = new Set(Object.keys(toolMap.toolMap));

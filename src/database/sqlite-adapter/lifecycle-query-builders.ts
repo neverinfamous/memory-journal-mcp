@@ -91,16 +91,21 @@ function resolveLifecycleUpperIso(options: LifecycleOptions): string | undefined
 
 function buildLifecycleImportanceCte(
     scopedWorkspace: string | undefined,
+    scopedProject: number | undefined,
     upperIso: string | undefined
-): { cte: string; cteParams: unknown[] } {
-    if (scopedWorkspace === undefined && upperIso === undefined) {
-        return { cte: buildImportanceCte(false), cteParams: [] }
+): { cte: string; cteParams: unknown[]; hasSeedCte: boolean } {
+    if (scopedWorkspace === undefined && scopedProject === undefined && upperIso === undefined) {
+        return { cte: buildImportanceCte(false), cteParams: [], hasSeedCte: false }
     }
     const conditions = ['deleted_at IS NULL']
     const cteParams: unknown[] = []
     if (scopedWorkspace !== undefined) {
         conditions.push('workspace_id = ?')
         cteParams.push(scopedWorkspace)
+    }
+    if (scopedProject !== undefined) {
+        conditions.push('project_number = ?')
+        cteParams.push(scopedProject)
     }
     if (upperIso !== undefined) {
         conditions.push('timestamp < ?')
@@ -111,7 +116,7 @@ function buildLifecycleImportanceCte(
             SELECT id, workspace_id FROM memory_journal WHERE ${conditions.join(' AND ')}
         ),${buildStatsCteBody({ name: 'seed_entries', col: 'id' }, scopedWorkspace !== undefined)}
     `
-    return { cte, cteParams }
+    return { cte, cteParams, hasSeedCte: true }
 }
 
 function ageRangeFilter(
@@ -156,32 +161,38 @@ function buildHardDeleteQuery(options: LifecycleOptions, scope: CandidateScope):
 function buildPruneQuery(
     options: LifecycleOptions,
     scope: CandidateScope,
-    importanceExpr: string
+    importanceExpr: string,
+    hasSeedCte: boolean
 ): CandidateQuery {
     const { excludeTags, scopedWorkspace, scopedProject } = scope
     const age = ageRangeFilter('e.timestamp', options.pruneOlderThanDays)
     const tagExclusion = tagExclusionSql('e.id', excludeTags)
+    const fromClause = hasSeedCte
+        ? 'FROM seed_entries s CROSS JOIN memory_journal e ON e.id = s.id'
+        : 'FROM memory_journal e'
+    const baseWhere = hasSeedCte ? '1=1' : 'e.deleted_at IS NULL'
+    const scopeSql = hasSeedCte
+        ? ''
+        : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
     const sql = `
             SELECT e.id, ${importanceExpr} as importance_score
-            FROM memory_journal e
+            ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-            WHERE e.deleted_at IS NULL
+            WHERE ${baseWhere}
               ${age.sql}
               AND ${importanceExpr} < ?
               AND e.significance_type IS NULL
               AND COALESCE(e.impact_score, 0.0) < 0.5
               AND COALESCE(rs.rel_count, 0) = 0
-              ${tagExclusion.sql}
-              ${scopedWorkspace !== undefined ? 'AND e.workspace_id = ?' : ''}
-              ${scopedProject !== undefined ? 'AND e.project_number = ?' : ''}
+              ${tagExclusion.sql}${scopeSql}
         `
     const params: unknown[] = [
         ...age.params,
         options.importanceThreshold,
         ...tagExclusion.params,
-        ...(scopedWorkspace !== undefined ? [scopedWorkspace] : []),
-        ...(scopedProject !== undefined ? [scopedProject] : []),
+        ...(hasSeedCte || scopedWorkspace === undefined ? [] : [scopedWorkspace]),
+        ...(hasSeedCte || scopedProject === undefined ? [] : [scopedProject]),
     ]
     return { sql, params }
 }
@@ -189,29 +200,35 @@ function buildPruneQuery(
 function buildArchiveQuery(
     options: LifecycleOptions,
     scope: CandidateScope,
-    importanceExpr: string
+    importanceExpr: string,
+    hasSeedCte: boolean
 ): CandidateQuery {
     const { excludeTags, scopedWorkspace, scopedProject } = scope
     const age = ageRangeFilter('e.timestamp', options.archiveOlderThanDays)
     const tagExclusion = tagExclusionSql('e.id', excludeTags)
+    const fromClause = hasSeedCte
+        ? 'FROM seed_entries s CROSS JOIN memory_journal e ON e.id = s.id'
+        : 'FROM memory_journal e'
+    const baseWhere = hasSeedCte ? 'e.is_archived = 0' : 'e.deleted_at IS NULL AND e.is_archived = 0'
+    const scopeSql = hasSeedCte
+        ? ''
+        : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
     const sql = `
             SELECT e.id, ${importanceExpr} as importance_score
-            FROM memory_journal e
+            ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-            WHERE e.deleted_at IS NULL AND e.is_archived = 0
+            WHERE ${baseWhere}
             ${age.sql}
             AND ${importanceExpr} < ?
-            ${tagExclusion.sql}
-            ${scopedWorkspace !== undefined ? 'AND e.workspace_id = ?' : ''}
-            ${scopedProject !== undefined ? 'AND e.project_number = ?' : ''}
+            ${tagExclusion.sql}${scopeSql}
         `
     const params: unknown[] = [
         ...age.params,
         options.importanceThreshold,
         ...tagExclusion.params,
-        ...(scopedWorkspace !== undefined ? [scopedWorkspace] : []),
-        ...(scopedProject !== undefined ? [scopedProject] : []),
+        ...(hasSeedCte || scopedWorkspace === undefined ? [] : [scopedWorkspace]),
+        ...(hasSeedCte || scopedProject === undefined ? [] : [scopedProject]),
     ]
     return { sql, params }
 }
@@ -230,12 +247,16 @@ export function buildCandidateQueries(options: LifecycleOptions): CandidateQueri
         scopedProject: options.projectNumber,
     }
     const upperIso = resolveLifecycleUpperIso(options)
-    const { cte, cteParams } = buildLifecycleImportanceCte(scopedWorkspace, upperIso)
+    const { cte, cteParams, hasSeedCte } = buildLifecycleImportanceCte(
+        scopedWorkspace,
+        scope.scopedProject,
+        upperIso
+    )
 
     return {
         hardDelete: buildHardDeleteQuery(options, scope),
-        prune: buildPruneQuery(options, scope, importanceExpr),
-        archive: buildArchiveQuery(options, scope, importanceExpr),
+        prune: buildPruneQuery(options, scope, importanceExpr, hasSeedCte),
+        archive: buildArchiveQuery(options, scope, importanceExpr, hasSeedCte),
         cte,
         cteParams,
     }

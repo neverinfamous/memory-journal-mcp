@@ -1,5 +1,6 @@
 // @ts-nocheck
 import path from 'node:path';
+import { normalizeToolBasename } from '../argv/tool-specs.js';
 import { NESTED_NODE_ONLY_VALUE_FLAGS, NESTED_SAFE_BOOL_FLAGS, NESTED_SAFE_VALUE_FLAGS } from '../nested-agent-exec.js';
 
 const NESTED_RUNNER_SUBCMDS = new Set(['run', 'exec', 'x', 'dlx']);
@@ -17,7 +18,6 @@ const NESTED_DISALLOWED_FLAGS = new Set([
 ]);
 const CANONICAL_AGENT_EXEC_SUFFIX_RE = /(?:^|\/)(?:\.agents\/(?:scripts|dist\/agent-exec)|bin|dist)\/agent-exec\.(?:ts|js)$/;
 const NESTED_PKG_NAME_SET = new Set(['tsx', 'ts-node']);
-const OUTER_BIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const INNER_BIN_EXT_RE = /\.(?:exe|cmd)$/i;
 const NESTED_SHORT_UNSAFE_RE = /[epridc]/i;
 const WIN_DRIVE_ABS_RE = /^[a-zA-Z]:[/\\]/;
@@ -39,7 +39,7 @@ export function findNestedAgentExecScript(
   let sawWrapper = false;
   let usedPackageFlag = false;
   let sawFilter = false;
-  const outerBase = outerCmdBasename !== undefined ? path.basename(outerCmdBasename).toLowerCase().replace(OUTER_BIN_EXT_RE, '') : undefined;
+  const outerBase = outerCmdBasename !== undefined ? normalizeToolBasename(outerCmdBasename) : undefined;
   const isOuterJsRuntime = outerBase !== undefined && NESTED_JS_WRAPPERS.has(outerBase);
   const isConditionsRunner = outerBase === 'node' || outerBase === 'bun' || outerBase === 'tsx';
   const isPkgExecOuter = outerBase === 'npx' || outerBase === 'pnpx' || outerBase === 'bunx';
@@ -52,7 +52,7 @@ export function findNestedAgentExecScript(
     if (!arg.startsWith('-')) {
       const allowSubcmd = outerBase === undefined ? NESTED_RUNNER_SUBCMDS.has(low) : ((outerBase === 'bun' && low === 'run') || (isPmOuter && (low === 'exec' || low === 'dlx')));
       if (!sawSubcmd && !sawWrapper && allowSubcmd) { sawSubcmd = true; continue; }
-      const base = path.basename(arg).toLowerCase();
+      const base = path.posix.basename(arg.replace(/\\/g, '/')).toLowerCase();
       if (base === 'agent-exec.ts' || base === 'agent-exec.js') {
         if (sawFilter && !isStrictAbsoluteScriptPath(arg)) return null;
         const normArgPath = arg.replace(/\\/g, '/').toLowerCase();

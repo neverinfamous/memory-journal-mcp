@@ -16,7 +16,11 @@ import { activeProjectRegistry, pairStoredScope } from '../../../../utils/write-
 import { sendProgress } from '../../../../utils/progress-utils.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../../batch-indexing.js'
 import { linkRequestedRelationships } from '../../relationship-linking.js'
-import { applyDeterministicAutoLinksForEntry } from '../../core/create-entry-helpers.js'
+import {
+    applyDeterministicAutoLinksForEntry,
+    prefetchBatchAutoLinkAnchorPeers,
+    prefetchBatchAutoLinkSessions,
+} from '../../core/create-entry-helpers.js'
 import { resolveWriteWorkspaceId } from '../../write-workspace.js'
 import { assertCanonicalFallbackToolAllowed, triggerTeamNotifications } from '../helpers.js'
 import type { TeamBatchCreateEntriesSchema } from '../schemas.js'
@@ -31,6 +35,7 @@ type TeamBatchCreateInput = z.infer<typeof TeamBatchCreateEntriesSchema>
 type TeamBatchCreateItem = TeamBatchCreateInput['entries'][number]
 
 import { resolveTeamCreateAuthor } from './create-author-helper.js'
+import { inheritBatchProjectNumber } from '../../admin/batch-vector-helpers.js'
 
 export { resolveTeamCreateAuthor }
 
@@ -93,6 +98,59 @@ function validateRootBatchScope(
     return undefined
 }
 
+function resolveTeamBatchItemScope(
+    e: TeamBatchCreateInput['entries'][number],
+    input: TeamBatchCreateInput,
+    config: ToolHandlerConfig | undefined,
+    registry: ReturnType<typeof activeProjectRegistry>,
+    scopeCache: Map<string, { targetWorkspaceId: string; projectNumber: number }>
+):
+    | { errorResponse: Record<string, unknown> }
+    | { targetWorkspaceId: string; projectNumber: number } {
+    const namedWorkspace = e.workspace_id ?? input.workspace_id
+    const inheritedProject = inheritBatchProjectNumber(
+        e.workspace_id,
+        e.project_number,
+        input.workspace_id,
+        input.project_number
+    )
+    const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
+    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject ?? ''}`
+    const cachedScope = scopeCache.get(scopeKey)
+    if (cachedScope !== undefined) return cachedScope
+
+    const resolved = resolveProjectContext(
+        { workspace_id: namedWorkspace, project_number: effectiveProject },
+        config
+    )
+    const projectNumber = resolveBatchItemProjectNumber(namedWorkspace, effectiveProject, config)
+    if (projectNumber === undefined || projectNumber === null) {
+        return {
+            errorResponse: {
+                success: false,
+                error: 'Missing project_number. Each entry in the batch MUST provide a valid project_number or name a registered workspace.',
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                suggestion: 'Specify the project_number for every entry, or name a registered workspace whose project is already known.',
+                recoverable: true,
+            },
+        }
+    }
+    const explicitDefault = namedWorkspace?.trim().toLowerCase() === 'default'
+    const workspaceId = resolveWriteWorkspaceId(
+        explicitDefault ? 'default' : resolved.workspaceId !== 'default' ? resolved.workspaceId : namedWorkspace,
+        projectNumber,
+        config
+    )
+    const paired = pairStoredScope(workspaceId, projectNumber, registry)
+    const computed = {
+        targetWorkspaceId: paired.workspaceId ?? workspaceId,
+        projectNumber: paired.projectNumber ?? projectNumber,
+    }
+    scopeCache.set(scopeKey, computed)
+    return computed
+}
+
 function validateTeamBatchCreateEntries(
     input: TeamBatchCreateInput,
     teamDb: TeamDbInstance,
@@ -102,6 +160,7 @@ function validateTeamBatchCreateEntries(
     if (rootError !== undefined) return rootError
 
     const registry = activeProjectRegistry(config?.projectRegistry)
+    const scopeCache = new Map<string, { targetWorkspaceId: string; projectNumber: number }>()
     const authorCache = new Map<string, ReturnType<typeof resolveTeamCreateAuthor>>()
     const resolvedEntries: ResolvedBatchCreateItem[] = []
     for (const e of input.entries) {
@@ -117,38 +176,9 @@ function validateTeamBatchCreateEntries(
                 },
             }
         }
-        const namedWorkspace = e.workspace_id ?? input.workspace_id
-        const itemNamesOtherWorkspace =
-            e.workspace_id !== undefined &&
-            input.workspace_id !== undefined &&
-            e.workspace_id.trim().toLowerCase() !== input.workspace_id.trim().toLowerCase()
-        const effectiveProject =
-            e.project_number ?? (!itemNamesOtherWorkspace ? input.project_number : undefined)
-        const resolved = resolveProjectContext(
-            { workspace_id: namedWorkspace, project_number: effectiveProject },
-            config
-        )
-        const projectNumber = resolveBatchItemProjectNumber(namedWorkspace, effectiveProject, config)
-        if (projectNumber === undefined || projectNumber === null) {
-            return {
-                errorResponse: {
-                    success: false,
-                    error: 'Missing project_number. Each entry in the batch MUST provide a valid project_number or name a registered workspace.',
-                    code: 'VALIDATION_ERROR',
-                    category: 'validation',
-                    suggestion: 'Specify the project_number for every entry, or name a registered workspace whose project is already known.',
-                    recoverable: true,
-                },
-            }
-        }
-        const explicitDefault = namedWorkspace?.trim().toLowerCase() === 'default'
-        const workspaceId = resolveWriteWorkspaceId(
-            explicitDefault ? 'default' : resolved.workspaceId !== 'default' ? resolved.workspaceId : namedWorkspace,
-            projectNumber,
-            config
-        )
-        const paired = pairStoredScope(workspaceId, projectNumber, registry)
-        const targetWorkspaceId = paired.workspaceId ?? workspaceId
+        const scopeRes = resolveTeamBatchItemScope(e, input, config, registry, scopeCache)
+        if ('errorResponse' in scopeRes) return scopeRes
+        const { targetWorkspaceId, projectNumber: resolvedProjectNumber } = scopeRes
         const authorCacheKey = `${e.author ?? ''}\0${targetWorkspaceId}`
         let authorResult = authorCache.get(authorCacheKey)
         if (authorResult === undefined) {
@@ -160,7 +190,7 @@ function validateTeamBatchCreateEntries(
         resolvedEntries.push({
             e,
             author: authorResult.author,
-            projectNumber: paired.projectNumber ?? projectNumber,
+            projectNumber: resolvedProjectNumber,
             workspaceId: targetWorkspaceId,
         })
     }
@@ -239,6 +269,43 @@ function applyTeamBatchAutoLinks(
     inputs: Parameters<TeamDbInstance['createEntries']>[0],
     relationshipWarnings: string[]
 ): number {
+    const prefetchRequests: { wsId: string; sessionId: string | undefined }[] = []
+    const anchorPrefetchRequests: {
+        entryId: number
+        wsId: string
+        projectNumber: number | undefined
+        sessionId: string | undefined
+    }[] = []
+    for (let i = 0; i < results.length; i++) {
+        const createdEntry = results[i]
+        if (createdEntry === undefined) continue
+        const sourceIdx = createdSourceIndices[i] ?? i
+        const rawEntry = rawEntries[sourceIdx]
+        if (
+            rawEntry?.auto_link !== true ||
+            (rawEntry.relationships !== undefined && rawEntry.relationships.length > 0) ||
+            rawEntry.tags.includes('commit-narrative')
+        ) {
+            continue
+        }
+        const prepInput = inputs[sourceIdx]
+        const wsId = prepInput?.workspaceId ?? 'default'
+        prefetchRequests.push({ wsId, sessionId: rawEntry.session_id })
+        if (prepInput?.anchors !== undefined && prepInput.anchors.length > 0) {
+            anchorPrefetchRequests.push({
+                entryId: createdEntry.id,
+                wsId,
+                projectNumber: prepInput.projectNumber,
+                sessionId: rawEntry.session_id,
+            })
+        }
+    }
+    const prefetchedSessionEntries = prefetchBatchAutoLinkSessions(teamDb, prefetchRequests)
+    const prefetchedAnchorPeers = prefetchBatchAutoLinkAnchorPeers(
+        teamDb,
+        anchorPrefetchRequests,
+        prefetchedSessionEntries
+    )
     let linked = 0
     for (let i = 0; i < results.length; i++) {
         const createdEntry = results[i]
@@ -258,6 +325,8 @@ function applyTeamBatchAutoLinks(
             hasExplicitRelationships:
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
             hasAnchors: prepInput?.anchors !== undefined && prepInput.anchors.length > 0,
+            prefetchedSessionEntries,
+            prefetchedAnchorPeers,
         })
     }
     return linked

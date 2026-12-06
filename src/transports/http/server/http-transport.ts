@@ -4,6 +4,7 @@ import type { McpServerFactory } from '../../../server/mcp-server/index.js'
 import express from 'express'
 import type { Express, Request, Response, RequestHandler, NextFunction } from 'express'
 import { logger } from '../../../utils/logger.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import type { HttpTransportConfig, RateLimitEntry } from '../types.js'
 import {
     DEFAULT_MAX_BODY_BYTES,
@@ -33,13 +34,6 @@ import { registerMcpProtocolRoutes } from './protocol-handlers.js'
 import { assertHttpBindIsSafe } from './protocol-route-handlers.js'
 import { createPropagateContextMiddleware } from './context-middleware.js'
 
-/**
- * HTTP Transport for Memory Journal MCP Server
- *
- * Supports two transport protocols simultaneously:
- * 1. Streamable HTTP (MCP 2025-03-26) via `/mcp` — preferred for modern clients
- * 2. Legacy SSE (MCP 2024-11-05) via `/sse` + `/messages` — backward compatibility
- */
 export { buildAllowedHostHeaders } from '../security.js'
 
 function isWildcardBindHost(host: string): boolean {
@@ -98,6 +92,13 @@ function createWildcardHostValidationMiddleware(): RequestHandler {
     }
 }
 
+/**
+ * HTTP Transport for Memory Journal MCP Server
+ *
+ * Supports two transport protocols simultaneously:
+ * 1. Streamable HTTP (MCP 2025-03-26) via `/mcp` — preferred for modern clients
+ * 2. Legacy SSE (MCP 2024-11-05) via `/sse` + `/messages` — backward compatibility
+ */
 export class HttpTransport {
     private readonly app: Express
     private readonly config: HttpTransportConfig
@@ -132,6 +133,7 @@ export class HttpTransport {
         const isAuthenticatedWildcard =
             isWildcardBindHost(host) && hasAuth && !hasCustomPublicOrigin
 
+        // [BOUNDARY] Validate Host header syntax unconditionally so authenticated wildcard binds still reject malformed/userinfo Host headers.
         this.app.use(createWildcardHostValidationMiddleware())
         if (!isAuthenticatedWildcard) {
             this.app.use(
@@ -180,7 +182,7 @@ export class HttpTransport {
 
         try {
             // [INVARIANT] Rate limiting and authentication run before body parsing so
-            // rate-limited (429) and unauthenticated (401) requests never parse JSON bodies (M4).
+            // rate-limited (429) and unauthenticated (401) requests never parse JSON bodies.
             this.installRateLimiting()
             this.app.use((req: Request, res: Response, next: () => void) => {
                 if (req.method === 'OPTIONS') {
@@ -215,7 +217,6 @@ export class HttpTransport {
     /** Install the body-size guard, JSON parser and body-parser error responses. */
     private installBodyParsing(): void {
         const maxBody = this.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES
-        const jsonParser = express.json({ limit: maxBody }) as RequestHandler
         this.app.use((req: Request, res: Response, next: NextFunction) => {
             const contentLength = parseInt(req.headers['content-length'] ?? '0', 10)
             if (contentLength > maxBody) {
@@ -229,36 +230,34 @@ export class HttpTransport {
                 })
                 return
             }
-            jsonParser(req, res, next)
+            next()
         })
+        this.app.use(express.json({ limit: maxBody }))
 
         this.app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-            if (err !== null && typeof err === 'object' && 'type' in err) {
-                const errRecord = err as Record<string, unknown>
-                if (typeof errRecord['type'] === 'string') {
-                    const errType = errRecord['type']
-                    if (errType === 'entity.too.large') {
-                        res.status(413).json({
-                            jsonrpc: '2.0',
-                            error: {
-                                code: -32000,
-                                message: 'Payload Too Large: Maximum request body size exceeded',
-                            },
-                            id: null,
-                        })
-                        return
-                    }
-                    if (errType === 'entity.parse.failed') {
-                        res.status(400).json({
-                            jsonrpc: '2.0',
-                            error: {
-                                code: -32700,
-                                message: 'Parse error: Invalid JSON',
-                            },
-                            id: null,
-                        })
-                        return
-                    }
+            if (isRecord(err) && typeof err['type'] === 'string') {
+                const errType = err['type']
+                if (errType === 'entity.too.large') {
+                    res.status(413).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32000,
+                            message: 'Payload Too Large: Maximum request body size exceeded',
+                        },
+                        id: null,
+                    })
+                    return
+                }
+                if (errType === 'entity.parse.failed') {
+                    res.status(400).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32700,
+                            message: 'Parse error: Invalid JSON',
+                        },
+                        id: null,
+                    })
+                    return
                 }
             }
             next(err)
@@ -305,7 +304,9 @@ export class HttpTransport {
         runtime: ServerRuntime,
         oauthInstalled = false
     ): void {
-        /* codeql[js/missing-rate-limiting] */ this.app.use(createPropagateContextMiddleware())
+        /* codeql[js/missing-rate-limiting] */ this.app.use(
+            createPropagateContextMiddleware(this.config.stateless, this.config.getDefaultRequestContext)
+        )
 
         this.app.get('/health', handleHealthCheck)
 

@@ -55,7 +55,8 @@ export function isLegacyCommitNarrative(row: {
  * [BOUNDARY] Literal-only SQL; safe to inline because it binds no user input.
  */
 export function legacyCommitExclusionSql(alias = 'e'): string {
-    return `COALESCE(${alias}.auto_context, '') NOT LIKE '%${SESSION_COMMITS_MARKER}%'`
+    const prefix = alias !== '' ? `${alias}.` : ''
+    return `COALESCE(${prefix}auto_context, '') NOT LIKE '%${SESSION_COMMITS_MARKER}%'`
 }
 
 export interface CanonicalizedEntryType {

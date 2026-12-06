@@ -7,8 +7,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { extractAuditScopeFromUri } from '../../../src/audit/audit-query-helpers.js'
 import { resolveCliRepoTarget } from '../../../src/cli/commands/admin-repo-map.js'
 import { DatabaseAdapter } from '../../../src/database/sqlite-adapter/index.js'
+import { readCodeMapPathAsync } from '../../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { formatUserMessage } from '../../../src/handlers/resources/core/briefing/user-message.js'
 import { readResource } from '../../../src/handlers/resources/index.js'
+import {
+    detectCodeMapSummaryAsync,
+    resolveSafeSubpathAsync,
+} from '../../../src/handlers/resources/repo-map/async-scanner.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
     clearRepoMapCache,
@@ -16,6 +21,7 @@ import {
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
 import {
+    detectCodeMapSummary,
     isSecretFileName,
     isStillContainedDirectory,
     resolveSafeSubpath,
@@ -611,7 +617,7 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         )
     })
 
-    it('blocks intra-repo intermediate symlinks/junctions bridging into ignored or restricted directories (F1)', () => {
+    it('blocks intra-repo intermediate symlinks/junctions bridging into ignored or restricted directories (F1)', async () => {
         const symDir = fs.mkdtempSync(
             path.join(os.tmpdir(), `mj-repo-map-intrasym-${crypto.randomUUID()}-`)
         )
@@ -633,6 +639,48 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 ok: false,
                 error: 'Requested subpath is not a regular directory.',
             })
+            await expect(resolveSafeSubpathAsync(canonicalRoot, 'alias')).resolves.toEqual({
+                ok: false,
+                error: 'Requested subpath is not a regular directory.',
+            })
+            await expect(resolveSafeSubpathAsync(canonicalRoot, 'alias/keys')).resolves.toEqual({
+                ok: false,
+                error: 'Requested subpath is not a regular directory.',
+            })
+            await expect(
+                readResource(
+                    'memory://repo-map/sym-repo?path=alias/keys',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    {
+                        projectRegistry: {
+                            'sym-repo': { path: canonicalRoot, project_number: 99 },
+                        },
+                    }
+                )
+            ).rejects.toThrow(/Requested subpath is not a regular directory/)
+
+            const externalCodeMapDir = fs.mkdtempSync(
+                path.join(os.tmpdir(), `mj-code-map-ext-${crypto.randomUUID()}-`)
+            )
+            const symlinkedTestServer = path.join(canonicalRoot, 'test-server')
+            const symlinkedDocs = path.join(canonicalRoot, 'docs')
+            try {
+                fs.writeFileSync(path.join(externalCodeMapDir, 'code-map.md'), '# External\n', 'utf8')
+                fs.writeFileSync(path.join(canonicalRoot, '.ssh', 'code-map.md'), '## Secret\n', 'utf8')
+                fs.symlinkSync(externalCodeMapDir, symlinkedTestServer, linkType)
+                fs.symlinkSync(path.join(canonicalRoot, '.ssh'), symlinkedDocs, linkType)
+                await expect(readCodeMapPathAsync(canonicalRoot)).resolves.toBeNull()
+                expect(detectCodeMapSummary(canonicalRoot)).toBeNull()
+                await expect(detectCodeMapSummaryAsync(canonicalRoot)).resolves.toBeNull()
+            } finally {
+                fs.rmSync(symlinkedDocs, { recursive: true, force: true })
+                fs.rmSync(symlinkedTestServer, { recursive: true, force: true })
+                fs.rmSync(externalCodeMapDir, { recursive: true, force: true })
+            }
         } finally {
             fs.rmSync(aliasPath, { recursive: true, force: true })
             fs.rmSync(symDir, { recursive: true, force: true })
@@ -667,6 +715,22 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         })
         expect(masked).toContain('Map: `memory://repo-map`')
         expect(masked).not.toContain('memory://repo-map/_')
+
+        const explicitDefault = resolveCliRepoTarget(
+            { repo: 'default' },
+            { defaultProjectNumber: 5, projectRegistry: {} }
+        )
+        expect(explicitDefault.projectNumber).toBe(5)
+
+        const registeredNoProj = resolveCliRepoTarget(
+            { repo: 'demo-repo' },
+            {
+                defaultWorkspaceId: 'demo-repo',
+                defaultProjectNumber: 7,
+                projectRegistry: { 'demo-repo': { path: repoDir } },
+            }
+        )
+        expect(registeredNoProj.projectNumber).toBe(7)
     })
 
     it('parses 16-char and 64-char SHA-256 commit hashes in git recency output (F5)', () => {

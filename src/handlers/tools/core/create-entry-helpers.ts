@@ -1,7 +1,5 @@
 import type { z } from 'zod'
 import type { CreateEntryInput, JournalEntry, ToolContext } from '../../../types/index.js'
-import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
-import type { VectorSearchManager } from '../../../vector/vector-search-manager/index.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { sendProgress, type ProgressContext } from '../../../utils/progress-utils.js'
@@ -15,17 +13,45 @@ import {
     executeTeamGetEntryById,
 } from '../team/helpers.js'
 import { probeMatchingTeamEntry } from '../search/helpers.js'
+import { applyCompactAndTruncation } from '../search/result-enrichment.js'
 import { isDummyToolAllowedByFilter } from '../dummy-filter-helpers.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { GetEntryByIdSchema, type CreateEntrySchema } from './schemas.js'
-import { linkRequestedRelationships } from '../relationship-linking.js'
 import {
-    computeDeterministicSuggestedLinks,
     computeSuggestedLinks,
+    type TargetProjectsMap,
 } from './link-suggestions.js'
+import { applyDeterministicAutoLinkCandidates } from './batch-auto-link-helpers.js'
+export {
+    prefetchBatchAutoLinkSessions,
+    prefetchBatchAutoLinkAnchorPeers,
+    applyDeterministicAutoLinksForEntry,
+    applyAutoLinksForEntry,
+    type ApplyAutoLinksParams,
+} from './batch-auto-link-helpers.js'
 
 type CreateEntryParams = z.infer<typeof CreateEntrySchema>
 type GetEntryByIdParams = z.infer<typeof GetEntryByIdSchema>
+
+function formatGetEntryByIdPayload(
+    entry: Record<string, unknown>,
+    compact: boolean,
+    maxContentChars: number | undefined
+): Record<string, unknown> {
+    if (!compact && maxContentChars === undefined) return entry
+    if (typeof entry['content'] !== 'string' || typeof entry['timestamp'] !== 'string') return entry
+    const hadSource = Object.hasOwn(entry, 'source')
+    const sourceVal = entry['source'] === 'team' ? 'team' : 'personal'
+    const [formatted] = applyCompactAndTruncation(
+        [{ ...entry, content: entry['content'], timestamp: entry['timestamp'], source: sourceVal }],
+        { compact, maxContentChars }
+    )
+    if (formatted === undefined) return entry
+    if (!hadSource) {
+        Reflect.deleteProperty(formatted, 'source')
+    }
+    return formatted
+}
 
 function delegateTeamGetEntryById(
     input: GetEntryByIdParams,
@@ -60,6 +86,13 @@ function delegateTeamGetEntryById(
         if ('breakdown' in rawImp && rawImp.breakdown !== undefined) {
             teamRes['importanceBreakdown'] = rawImp.breakdown
         }
+    }
+    if (isRecord(teamRes['entry'])) {
+        teamRes['entry'] = formatGetEntryByIdPayload(
+            teamRes['entry'],
+            input.compact,
+            input.max_content_chars
+        )
     }
     return teamRes
 }
@@ -101,9 +134,17 @@ export function executeGetEntryById(params: unknown, context: ToolContext): unkn
         }
     }
 
-    const result: Record<string, unknown> = { success: true, entry }
+    const formattedEntry =
+        input.compact || input.max_content_chars !== undefined
+            ? formatGetEntryByIdPayload({ ...entry }, input.compact, input.max_content_chars)
+            : entry
+    const result: Record<string, unknown> = { success: true, entry: formattedEntry }
     if (input.include_relationships) {
         result['relationships'] = context.db.getRelationships(input.entry_id, wsId)
+    }
+    const anchors = context.db.getAnchorsByEntryId(input.entry_id, wsId)
+    if (anchors.length > 0) {
+        result['anchors'] = anchors
     }
     const importance = context.db.calculateImportance(input.entry_id, wsId)
     if (importance !== null) {
@@ -215,7 +256,7 @@ export async function recordTeamShareOutcome(
         )
         return { sharedWithTeam: false }
     }
-    // [INVARIANT] M5: the personal entry is already committed; a team-share or team-vector
+    // [INVARIANT] The personal entry is already committed; a team-share or team-vector
     // failure must surface as a warning, not fail (or silently drop) the create.
     let shared: { author: string; entry: JournalEntry } | undefined
     try {
@@ -287,7 +328,8 @@ export function tryResolveEntryResourceUri(
                 context.github,
                 context.teamDb,
                 context.config?.briefingConfig,
-                context.config?.runtime
+                context.config?.runtime,
+                context.teamVectorManager
             )
             return {
                 success: true,
@@ -305,101 +347,16 @@ export function tryResolveEntryResourceUri(
                 ),
                 code: 'RESOURCE_ERROR',
                 category: 'resource',
+                suggestion: 'Verify the resource URI or pass a numeric entry_id to get_entry_by_id.',
                 recoverable: true,
             }
         }
     })()
 }
 
-function applyDeterministicAutoLinkCandidates(params: {
-    db: IDatabaseAdapter
-    createdEntryId: number
-    candidateSuggestions: Awaited<ReturnType<typeof computeSuggestedLinks>>
-    wsId: string
-    projectNumber: number | undefined
-    relationshipWarnings: string[]
-}): number {
-    const { db, createdEntryId, candidateSuggestions, wsId, projectNumber, relationshipWarnings } =
-        params
-    const autoTargets = candidateSuggestions
-        .filter((s) => s.reason === 'same-session' || s.reason === 'shared-anchor')
-        .slice(0, 2)
-    if (autoTargets.length > 0) {
-        relationshipWarnings.push(
-            ...linkRequestedRelationships(
-                db,
-                createdEntryId,
-                autoTargets.map((t) => ({ targetId: t.targetId, relationType: t.relationType })),
-                wsId,
-                projectNumber
-            )
-        )
-    }
-    return autoTargets.length
-}
-
-export interface ApplyAutoLinksParams {
-    db: IDatabaseAdapter
-    vectorManager?: VectorSearchManager | undefined
-    createdEntry: JournalEntry
-    wsId: string
-    projectNumber: number | undefined
-    sessionId: string | undefined
-    relationshipWarnings: string[]
-    tags?: readonly string[] | undefined
-    hasExplicitRelationships?: boolean
-    hasAnchors?: boolean | undefined
-}
-
-/**
- * Synchronous deterministic same-session / shared-anchor auto-linking for `auto_link: true`
- * entries inside batch transactions.
- */
-export function applyDeterministicAutoLinksForEntry(params: ApplyAutoLinksParams): number {
-    const {
-        db,
-        createdEntry,
-        wsId,
-        projectNumber,
-        sessionId,
-        relationshipWarnings,
-        tags,
-        hasExplicitRelationships = false,
-        hasAnchors,
-    } = params
-    if (hasExplicitRelationships || tags?.includes('commit-narrative') === true) {
-        return 0
-    }
-    const candidates = computeDeterministicSuggestedLinks({
-        db,
-        entryId: createdEntry.id,
-        workspaceId: wsId,
-        projectNumber,
-        sessionId,
-        hasAnchors,
-        limit: 2,
-    })
-    return applyDeterministicAutoLinkCandidates({
-        db,
-        createdEntryId: createdEntry.id,
-        candidateSuggestions: candidates,
-        wsId,
-        projectNumber,
-        relationshipWarnings,
-    })
-}
-
-/**
- * Deterministic same-session / shared-anchor auto-linking for `auto_link: true` entries
- * across batch and team entry-creation handlers.
- */
-export function applyAutoLinksForEntry(params: ApplyAutoLinksParams): Promise<number> {
-    return Promise.resolve(applyDeterministicAutoLinksForEntry(params))
-}
-
 /**
  * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`,
- * extracted so `executeCreateEntry` stays under the 80-line function budget (Appendix B).
+ * extracted so `executeCreateEntry` stays under the 80-line function budget.
  */
 export async function resolveAndApplyCreateLinks(params: {
     context: ToolContext
@@ -412,6 +369,7 @@ export async function resolveAndApplyCreateLinks(params: {
 }): Promise<Awaited<ReturnType<typeof computeSuggestedLinks>>> {
     const { context, createdEntry, input, wsId, projectNumber, hasAnchors, relationshipWarnings } =
         params
+    const targetProjects: TargetProjectsMap = new Map()
     const candidateSuggestions =
         (!input.relationships || input.relationships.length === 0) &&
         !input.tags?.includes('commit-narrative')
@@ -424,6 +382,7 @@ export async function resolveAndApplyCreateLinks(params: {
                   sessionId: input.session_id,
                   hasAnchors,
                   skipSemanticWhenDeterministicFound: input.auto_link === true,
+                  targetProjectsOut: targetProjects,
               })
             : []
     const linked =
@@ -435,6 +394,7 @@ export async function resolveAndApplyCreateLinks(params: {
                   wsId,
                   projectNumber,
                   relationshipWarnings,
+                  prefetchedTargets: targetProjects,
               })
             : 0
     return linked > 0 ? [] : candidateSuggestions

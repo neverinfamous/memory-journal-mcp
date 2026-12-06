@@ -1,8 +1,8 @@
-import { constants, realpathSync } from 'node:fs'
+import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { convertFile, type ParsedFile } from '../../markdown/index.js'
-import { assertSafeDirectoryPath, assertSafeFilePath } from '../../utils/security-utils.js'
+import { assertSafeChildFileAsync, assertSafeDirectoryPathAsync } from '../../utils/security-utils.js'
 
 const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024
 const MAX_DIRECTORY_SCAN_ENTRIES = 10_000
@@ -15,13 +15,12 @@ type ExternalImportFormat = 'notion' | 'obsidian' | 'logseq'
 async function readSingleExternalFile(
     resolvedDir: string,
     filename: string,
-    format: ExternalImportFormat,
-    allowedRoots: string[]
+    format: ExternalImportFormat
 ): Promise<{ ok: true; file: ParsedFile | null } | { ok: false; error: string }> {
     let handle
     try {
         const filepath = path.join(resolvedDir, filename)
-        assertSafeFilePath(filepath, allowedRoots)
+        await assertSafeChildFileAsync(resolvedDir, filename, filepath)
         handle = await fs.open(filepath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
         const stats = await handle.stat()
         if (!stats.isFile()) {
@@ -62,9 +61,9 @@ export async function collectExternalMarkdownFiles(
     format: ExternalImportFormat,
     limit = DEFAULT_EXTERNAL_IMPORT_LIMIT
 ): Promise<{ parsedFiles: ParsedFile[]; errors: { file: string; error: string }[] }> {
-    const pinnedDir = realpathSync.native(resolvedDir)
+    const pinnedDir = await fs.realpath(resolvedDir)
     const allowedRoots = [pinnedDir]
-    assertSafeDirectoryPath(pinnedDir, allowedRoots)
+    await assertSafeDirectoryPathAsync(pinnedDir, allowedRoots)
     const allMdFiles: string[] = []
     let scannedEntries = 0
     const dir = await fs.opendir(pinnedDir)
@@ -93,9 +92,11 @@ export async function collectExternalMarkdownFiles(
 
     await batches.reduce<Promise<void>>(async (prev, batch) => {
         await prev
-        assertSafeDirectoryPath(realpathSync.native(pinnedDir), allowedRoots)
+        if ((await fs.realpath(pinnedDir)) !== pinnedDir) {
+            throw new Error('Source directory realpath changed during import scan.')
+        }
         const settled = await Promise.all(
-            batch.map((filename) => readSingleExternalFile(pinnedDir, filename, format, allowedRoots))
+            batch.map((filename) => readSingleExternalFile(pinnedDir, filename, format))
         )
         for (let j = 0; j < settled.length; j++) {
             const outcome = settled[j]

@@ -3,9 +3,10 @@ import { z } from 'zod'
 import { relaxedNumber } from '../schemas.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 
 /**
- * [M10] Null/empty/non-numeric/non-positive timeouts resolve to `undefined` (server default)
+ * [INVARIANT] Null/empty/non-numeric/non-positive timeouts resolve to `undefined` (server default)
  * instead of `z.coerce.number()` turning `null`/`""` into a 0ms timeout.
  */
 const POSITIVE_TIMEOUT = z.preprocess((val) => {
@@ -20,11 +21,6 @@ const POSITIVE_TIMEOUT = z.preprocess((val) => {
     return Number.isFinite(num) && num > 0 ? Math.max(1, Math.ceil(num)) : undefined
 }, z.number().int().positive().optional())
 
-// ============================================================================
-// Tool Classification Sets
-// ============================================================================
-
-
 /**
  * Tools that require version awareness (expected_version logic)
  */
@@ -35,24 +31,29 @@ export const VERSION_AWARE_TOOL_NAMES = new Set([
     'delete_entry',
 ])
 
-// ============================================================================
-// Execution Schemas
-// ============================================================================
-
 export const ExecuteCodeSchema = z.preprocess((val) => {
     if (isRecord(val) && val['dry_run'] === undefined) {
-        const dryVals: unknown[] = []
-        for (const [k, v] of Object.entries(val)) {
-            if (v !== undefined && k.replace(/_/g, '').toLowerCase() === 'dryrun') {
-                dryVals.push(v)
+        let matchedDryVal: boolean | undefined
+        let validDryAlias = true
+        for (const k in val) {
+            if (!Object.hasOwn(val, k)) continue
+            const flagInfo = classifyControlFlagAlias(k)
+            if (flagInfo === 'none') continue
+            const v = val[k]
+            if (v === undefined) continue
+            if (flagInfo === 'overpadded') {
+                validDryAlias = false
+                break
             }
+            if (flagInfo.kind !== 'dryrun') continue
+            if (typeof v !== 'boolean' || (matchedDryVal !== undefined && v !== matchedDryVal)) {
+                validDryAlias = false
+                break
+            }
+            matchedDryVal = v
         }
-        if (
-            dryVals.length > 0 &&
-            typeof dryVals[0] === 'boolean' &&
-            dryVals.every((v) => v === dryVals[0])
-        ) {
-            return { ...val, dry_run: dryVals[0] }
+        if (validDryAlias && matchedDryVal !== undefined) {
+            return { ...val, dry_run: matchedDryVal }
         }
     }
     if (getRequestContext()?.agentHealing === false) return val
@@ -160,7 +161,7 @@ export const ExecuteCodeSchemaMcp = z.object({
         .describe(
             'Numeric project ID to bind to all tool calls in this sandbox. ' +
             'Repo name strings (e.g., "mysql-mcp") are auto-resolved via the project registry. ' +
-            'Falls back to DEFAULT_PROJECT_NUMBER if unspecified. Find it by querying memory://agent-context/<repo>.'
+            'Falls back to DEFAULT_PROJECT_NUMBER if unspecified. Find it by querying memory://agent-context/{+repo}.'
         ),
     workspace_id: z
         .string()

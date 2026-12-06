@@ -1,3 +1,4 @@
+import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { isRecord, healSessionSummaryContent, hasAccomplishedLikeHeader } from './shared-utils.js'
 
 const CREATE_METHODS = new Set([
@@ -170,7 +171,20 @@ function normalizeUpdateAndDeleteEntryArgs(
     alreadyCloned: boolean
 ): { error: Record<string, unknown> } | { cloned: boolean } {
     if (UPDATE_ENTRY_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
+        const raw = args[0]
+        if (UPDATE_FORBIDDEN_KEYS.some((k) => raw[k] !== undefined)) {
+            return batchValidationError(
+                `${methodName} does not support q, query, search, path, or mode parameters.`,
+                'Remove these parameters. Use entry_id and content to update the entry.'
+            )
+        }
+        const needsClone =
+            alreadyCloned ||
+            raw['version'] !== undefined ||
+            raw['keep'] !== undefined ||
+            UPDATE_CONTENT_ALIASES.some((a) => raw[a] !== undefined)
+        if (!needsClone) return { cloned: false }
+        const obj = alreadyCloned ? raw : { ...raw }
         args[0] = obj
         if (obj['version'] !== undefined && obj['expected_version'] === undefined) {
             obj['expected_version'] = obj['version']
@@ -186,17 +200,15 @@ function normalizeUpdateAndDeleteEntryArgs(
                 Reflect.deleteProperty(obj, alias)
             }
         }
-        if (UPDATE_FORBIDDEN_KEYS.some((k) => obj[k] !== undefined)) {
-            return batchValidationError(
-                `${methodName} does not support q, query, search, path, or mode parameters.`,
-                'Remove these parameters. Use entry_id and content to update the entry.'
-            )
-        }
         return { cloned: true }
     }
 
     if (DELETE_ENTRY_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
+        const raw = args[0]
+        if (!alreadyCloned && (raw['version'] === undefined || raw['expected_version'] !== undefined)) {
+            return { cloned: false }
+        }
+        const obj = alreadyCloned ? raw : { ...raw }
         args[0] = obj
         if (obj['version'] !== undefined && obj['expected_version'] === undefined) {
             obj['expected_version'] = obj['version']
@@ -213,9 +225,14 @@ function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
     delete obj['entry']
     for (const [k, v] of Object.entries(nested)) {
         if (v === undefined) continue
-        if (k.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+        const testDbKind = classifyUseTestDbKey(k)
+        if (testDbKind === 'overpadded') {
+            obj[k] = v
+            continue
+        }
+        if (testDbKind === 'match') {
             const existingKey = Object.keys(obj).find(
-                (ok) => ok.replace(/_/g, '').toLowerCase() === 'usetestdb' && obj[ok] !== undefined
+                (ok) => classifyUseTestDbKey(ok) === 'match' && obj[ok] !== undefined
             )
             if (existingKey === undefined) {
                 obj['use_test_db'] = v
@@ -228,73 +245,95 @@ function unwrapNestedEntryObject(obj: Record<string, unknown>): void {
     }
 }
 
+function normalizeCreateArgs(
+    methodName: string,
+    args: unknown[],
+    cloned: boolean
+): { error: Record<string, unknown> } | { cloned: boolean } {
+    if (!CREATE_METHODS.has(methodName) || args.length !== 1 || !isRecord(args[0])) {
+        return { cloned }
+    }
+    const raw = args[0]
+    if (CREATE_FORBIDDEN_KEYS.some((k) => raw[k] !== undefined)) {
+        return batchValidationError(
+            `${methodName} does not support q, query, search, path, mode, or keep parameters. It creates a new journal entry.`,
+            'Remove these parameters. Ensure you are providing the "content" of the entry.'
+        )
+    }
+    if (
+        raw['auto_context'] !== undefined &&
+        typeof raw['auto_context'] !== 'string' &&
+        (typeof raw['auto_context'] !== 'object' || raw['auto_context'] === null)
+    ) {
+        return batchValidationError(
+            `${methodName}: auto_context must be a JSON string or plain object (received ${typeof raw['auto_context']}).`,
+            'Pass auto_context as a JSON string, e.g. JSON.stringify({ commits: ["<sha>"] }), or as a plain object like { commits: ["<sha>"] }.'
+        )
+    }
+    const needsClone =
+        cloned ||
+        isRecord(raw['entry']) ||
+        CREATE_CONTENT_ALIASES.some((k) => raw[k] !== undefined) ||
+        (raw['auto_context'] !== undefined && typeof raw['auto_context'] !== 'string')
+    if (!needsClone) return { cloned: false }
+
+    const obj = cloned ? raw : { ...raw }
+    args[0] = obj
+    unwrapNestedEntryObject(obj)
+    for (const aliasKey of CREATE_CONTENT_ALIASES) {
+        if (obj[aliasKey] !== undefined) {
+            if (obj['content'] === undefined && typeof obj[aliasKey] === 'string') obj['content'] = obj[aliasKey]
+            Reflect.deleteProperty(obj, aliasKey)
+        }
+    }
+    if (obj['auto_context'] !== undefined && typeof obj['auto_context'] === 'object' && obj['auto_context'] !== null) {
+        try {
+            obj['auto_context'] = JSON.stringify(obj['auto_context'])
+        } catch {
+            return batchValidationError(
+                `${methodName}: auto_context could not be serialized to JSON. Ensure it is a plain object (e.g. { commits: ['<sha>'] }) or a valid JSON string.`,
+                'Pass auto_context as either a JSON string (e.g. JSON.stringify({ commits: [sha] })) or a plain serializable object.'
+            )
+        }
+    }
+    return { cloned: true }
+}
+
 function normalizeCreateAndSummaryArgs(
     methodName: string,
     args: unknown[],
     alreadyCloned: boolean
 ): { error: Record<string, unknown> } | undefined {
-    let cloned = alreadyCloned
-    if (CREATE_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = cloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        cloned = true
-        unwrapNestedEntryObject(obj)
-        for (const aliasKey of CREATE_CONTENT_ALIASES) {
-            if (obj[aliasKey] !== undefined) {
-                if (obj['content'] === undefined && typeof obj[aliasKey] === 'string') obj['content'] = obj[aliasKey]
-                Reflect.deleteProperty(obj, aliasKey)
-            }
-        }
-        if (obj['auto_context'] !== undefined) {
-            if (typeof obj['auto_context'] === 'object' && obj['auto_context'] !== null) {
-                try {
-                    obj['auto_context'] = JSON.stringify(obj['auto_context'])
-                } catch {
-                    return batchValidationError(
-                        `${methodName}: auto_context could not be serialized to JSON. Ensure it is a plain object (e.g. { commits: ['<sha>'] }) or a valid JSON string.`,
-                        'Pass auto_context as either a JSON string (e.g. JSON.stringify({ commits: [sha] })) or a plain serializable object.'
-                    )
-                }
-            } else if (typeof obj['auto_context'] !== 'string') {
-                return batchValidationError(
-                    `${methodName}: auto_context must be a JSON string or plain object (received ${typeof obj['auto_context']}).`,
-                    'Pass auto_context as a JSON string, e.g. JSON.stringify({ commits: ["<sha>"] }), or as a plain object like { commits: ["<sha>"] }.'
-                )
-            }
-        }
-        if (CREATE_FORBIDDEN_KEYS.some((k) => obj[k] !== undefined)) {
-            return batchValidationError(
-                `${methodName} does not support q, query, search, path, mode, or keep parameters. It creates a new journal entry.`,
-                'Remove these parameters. Ensure you are providing the "content" of the entry.'
-            )
-        }
-    }
+    const createRes = normalizeCreateArgs(methodName, args, alreadyCloned)
+    if ('error' in createRes) return createRes
+    const cloned = createRes.cloned
 
     if (SESSION_SUMMARY_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const obj = cloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        const tags = Array.isArray(obj['tags']) ? obj['tags'] : undefined
-        const entryType = typeof obj['entry_type'] === 'string' ? obj['entry_type'] : undefined
+        const raw = args[0]
+        const tags = Array.isArray(raw['tags']) ? raw['tags'] : undefined
+        const entryType = typeof raw['entry_type'] === 'string' ? raw['entry_type'] : undefined
         const isSemanticCompaction =
             tags?.includes('semantic-summary') === true ||
             tags?.includes('cms-02-nrem-consolidation') === true
-        if (tags?.includes('session-summary') && isSemanticCompaction) {
-            obj['tags'] = tags.filter((t) => t !== 'session-summary')
-        }
-        const effectiveTags = Array.isArray(obj['tags']) ? obj['tags'] : undefined
-        const content = obj['content']
+        const stripSummaryTag = tags?.includes('session-summary') === true && isSemanticCompaction
+        const effectiveTags = stripSummaryTag ? tags.filter((t) => t !== 'session-summary') : tags
+        const content = raw['content']
         const isUpdateWithOnlyNonAccomplishedHeaders =
             UPDATE_ENTRY_METHODS.has(methodName) &&
             typeof content === 'string' &&
             /^#+\s+/m.test(content) &&
             !hasAccomplishedLikeHeader(content)
-        if (
+        const shouldNormalize =
             typeof content === 'string' &&
             content.trim() !== '' &&
             !isSemanticCompaction &&
             !isUpdateWithOnlyNonAccomplishedHeaders &&
-            (effectiveTags?.includes('session-summary') || entryType === 'retrospective')
-        ) {
+            (effectiveTags?.includes('session-summary') === true || entryType === 'retrospective')
+        if (!stripSummaryTag && !shouldNormalize) return undefined
+        const obj = cloned ? raw : { ...raw }
+        args[0] = obj
+        if (stripSummaryTag) obj['tags'] = effectiveTags
+        if (shouldNormalize) {
             obj['content'] = healSessionSummaryContent(content, { normalizeSynonyms: true, usePeriodOnNone: false })
         }
     }

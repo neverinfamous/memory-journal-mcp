@@ -5,7 +5,7 @@ import type { Tag } from '../../types/index.js'
 import type { NativeConnectionManager } from './native-connection.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { MAX_TAG_LENGTH, TAG_ALIASES, TAG_CONTROL_CHAR_RE } from '../../types/entities.js'
-import { bucketInParams, runImmediateWriteTx } from './row-helpers.js'
+import { bucketInParams, runImmediateWriteTx, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 
 const hasDeletedAtCache = new WeakMap<Database, boolean>()
 
@@ -58,12 +58,9 @@ export class TagsManager {
             const uniqueTags = Array.from(new Set(tagNames.filter((t) => t.length > 0)))
             if (uniqueTags.length === 0) return
 
-            const insertTagStmt = db.prepare(
-                'INSERT OR IGNORE INTO tags (name, usage_count) VALUES (?, 0)'
+            db.prepare('INSERT OR IGNORE INTO tags (name, usage_count) SELECT value, 0 FROM json_each(?)').run(
+                JSON.stringify(uniqueTags)
             )
-            for (const tag of uniqueTags) {
-                insertTagStmt.run(tag)
-            }
             const tagIds: number[] = []
             for (const { placeholders, params } of bucketInParams(uniqueTags)) {
                 const rows = db
@@ -75,16 +72,12 @@ export class TagsManager {
             }
             if (tagIds.length === 0) return
 
-            const insertLinkStmt = db.prepare(
-                'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)'
-            )
-            const newlyLinkedTagIds: number[] = []
-            for (const tagId of tagIds) {
-                const res = insertLinkStmt.run(entryId, tagId)
-                if (res.changes > 0) {
-                    newlyLinkedTagIds.push(tagId)
-                }
-            }
+            const newlyLinkedRows = db
+                .prepare<unknown[], { tag_id: number }>(
+                    'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) SELECT ?, CAST(value AS INTEGER) FROM json_each(?) RETURNING tag_id'
+                )
+                .all(entryId, JSON.stringify(tagIds))
+            const newlyLinkedTagIds = newlyLinkedRows.map((row) => row.tag_id)
 
             for (const { placeholders, params } of bucketInParams(newlyLinkedTagIds)) {
                 db.prepare(
@@ -270,23 +263,16 @@ export class TagsManager {
         return entryRows.map((r) => r.entry_id)
     }
 
-    /** Link entries not already linked to `targetTagId` in 500-row chunks and update usage count. */
+    /** Link entries not already linked to `targetTagId` in one set-based statement and update usage count. */
     private linkTargetTagToEntries(targetTagId: number, entryIds: number[]): number {
+        if (entryIds.length === 0) return 0
         const db = this.db
-        const existingRows = db
-            .prepare<unknown[], { entry_id: number }>('SELECT entry_id FROM entry_tags WHERE tag_id = ?')
-            .all(targetTagId)
-        const existingEntryIds = new Set(existingRows.map((r) => r.entry_id))
-        const newEntryIds = entryIds.filter((id) => !existingEntryIds.has(id))
-        if (newEntryIds.length === 0) return 0
-
-        const insertLinkStmt = db.prepare(
-            'INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)'
-        )
-        let insertedCount = 0
-        for (const entryId of newEntryIds) {
-            insertedCount += insertLinkStmt.run(entryId, targetTagId).changes
-        }
+        const insertedCount = db
+            .prepare(
+                `INSERT OR IGNORE INTO entry_tags (entry_id, tag_id)
+                 SELECT CAST(value AS INTEGER), ? FROM json_each(?)`
+            )
+            .run(targetTagId, JSON.stringify(entryIds)).changes
         if (insertedCount > 0) {
             db.prepare('UPDATE tags SET usage_count = usage_count + ? WHERE id = ?').run(
                 insertedCount,
@@ -328,15 +314,14 @@ export class TagsManager {
     }
 
     /**
-     * Remove the source tag from the merged entries (all entries when unscoped), then delete
-     * the source tag if no links remain. Returns whether the source tag was deleted.
-     * A positive project number keeps the detach inside that project, including when workspace is '*'.
+     * Remove `sourceTagId` from the pre-filtered `entryIds`, then delete the source tag if no
+     * links remain. Returns whether the source tag was deleted.
      */
     private detachSourceTag(sourceTagId: number, entryIds: number[]): boolean {
         const db = this.db
         if (entryIds.length > 0) {
             let totalDeleted = 0
-            for (const { placeholders, params } of bucketInParams(entryIds)) {
+            for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
                 const delResult = db
                     .prepare(
                         `DELETE FROM entry_tags WHERE tag_id = ? AND entry_id IN (${placeholders})`
@@ -351,9 +336,9 @@ export class TagsManager {
         }
 
         const remaining = db
-            .prepare<unknown[], { count: number }>('SELECT COUNT(*) as count FROM entry_tags WHERE tag_id = ?')
+            .prepare<unknown[], { '1': number }>('SELECT 1 FROM entry_tags WHERE tag_id = ? LIMIT 1')
             .get(sourceTagId)
-        const sourceDeleted = (remaining?.count ?? 0) === 0
+        const sourceDeleted = remaining === undefined
         if (sourceDeleted) {
             db.prepare('DELETE FROM tags WHERE id = ?').run(sourceTagId)
         }

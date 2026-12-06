@@ -1,8 +1,8 @@
 /**
  * Memory Journal MCP Server - MCP Protocol Logger
  *
- * Logging that sends structured messages via MCP notifications/message.
- * Falls back to stderr when MCP server is not connected.
+ * Logging that sends structured messages via MCP notifications/message
+ * when connected and always logs to stderr for local debugging.
  * Follows RFC 5424 severity levels as per MCP spec.
  */
 
@@ -85,8 +85,8 @@ function resolveInitialMcpLogLevel(): McpLogLevel {
 /**
  * MCP Protocol Logger
  *
- * Sends structured log messages via MCP notifications/message protocol.
- * Falls back to stderr when server not connected.
+ * Sends structured log messages via MCP notifications/message when connected
+ * and always logs to stderr for local debugging.
  */
 export class McpLogger {
     private server: McpLoggingReceiver | null = null
@@ -187,16 +187,17 @@ export class McpLogger {
         record: Record<string, unknown>,
         depth = 0,
         seen = new WeakSet(),
-        budget: ScrubBudget = { count: 0 }
+        budget: ScrubBudget = { count: 0 },
+        skipRootMessage = false
     ): Record<string, unknown> {
         const sanitized = createNullProtoRecord()
-        const entries = Object.entries(record)
-        const limit = Math.min(entries.length, MAX_LOG_SCRUB_OBJECT_KEYS)
-        for (let i = 0; i < limit; i++) {
-            const pair = entries[i]
-            if (pair === undefined) continue
-            const [k, v] = pair
+        let count = 0
+        let extra = 0
+        for (const k in record) {
+            if (!Object.hasOwn(record, k)) continue
+            const v = record[k]
             if (
+                (skipRootMessage && k === 'message') ||
                 k === '__proto__' ||
                 k === 'constructor' ||
                 k === 'prototype' ||
@@ -205,29 +206,34 @@ export class McpLogger {
             ) {
                 continue
             }
+            if (count >= MAX_LOG_SCRUB_OBJECT_KEYS) {
+                extra++
+                continue
+            }
+            count++
             const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
             sanitized[safeKey] =
                 SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
                     ? '[REDACTED]'
                     : this.sanitizeValue(v, depth + 1, seen, budget)
         }
-        if (entries.length > MAX_LOG_SCRUB_OBJECT_KEYS) {
-            sanitized['_truncatedKeys'] = entries.length - MAX_LOG_SCRUB_OBJECT_KEYS
+        if (extra > 0) {
+            sanitized['_truncatedKeys'] = extra
         }
         return sanitized
     }
 
-    private sanitizeData(data: LogData): LogData {
-        const { message: rawMessage, ...restData } = data
+    private sanitizeData(data: LogData): Record<string, unknown> {
         const cleanedMessage =
-            typeof rawMessage === 'string'
-                ? sanitizeErrorForLogging(sliceForLogScrub(rawMessage)).replace(/[\r\n]+/g, ' ')
+            typeof data.message === 'string'
+                ? sanitizeErrorForLogging(sliceForLogScrub(data.message)).replace(/[\r\n]+/g, ' ')
                 : ''
         const rootSeen = new WeakSet()
         rootSeen.add(data)
         try {
-            const rest = this.sanitizePlainRecord(restData, 0, rootSeen, { count: 0 })
-            return { ...rest, message: cleanedMessage }
+            const sanitized = this.sanitizePlainRecord(data, 0, rootSeen, { count: 0 }, true)
+            sanitized['message'] = cleanedMessage
+            return sanitized
         } finally {
             rootSeen.delete(data)
         }
@@ -236,20 +242,26 @@ export class McpLogger {
     /**
      * Format message for stderr fallback
      */
-    private formatSanitizedForStderr(level: McpLogLevel, loggerName: string, sanitized: LogData): string {
+    private formatSanitizedForStderr(
+        level: McpLogLevel,
+        safeLogger: string,
+        sanitized: Record<string, unknown>
+    ): string {
         const timestamp = new Date().toISOString()
         const levelUpper = level.toUpperCase().padEnd(9)
-        const safeLogger = sanitizeErrorForLogging(sliceForLogScrub(loggerName)).replace(/[\r\n]+/g, ' ')
         const module = safeLogger ? `[${safeLogger}]` : ''
+        const msg = typeof sanitized['message'] === 'string' ? sanitized['message'] : ''
 
-        let formatted = `[${timestamp}] [${levelUpper}] ${module} ${sanitized.message}`
+        let formatted = `[${timestamp}] [${levelUpper}] ${module} ${msg}`
 
-        // Add extra context (filter out message and module)
-        const extras = Object.fromEntries(
-            Object.entries(sanitized).filter(([key]) => key !== 'message' && key !== 'module')
-        )
+        let extras: Record<string, unknown> | undefined
+        for (const key in sanitized) {
+            if (!Object.hasOwn(sanitized, key) || key === 'message' || key === 'module') continue
+            extras ??= createNullProtoRecord()
+            extras[key] = sanitized[key]
+        }
 
-        if (Object.keys(extras).length > 0) {
+        if (extras !== undefined) {
             try {
                 formatted += ` ${JSON.stringify(extras)}`
             } catch {
@@ -260,9 +272,7 @@ export class McpLogger {
         return formatted
     }
 
-    /**
-     * Send log message via MCP protocol or fallback to stderr
-     */
+    /** Send log message via MCP protocol (when connected) and write to stderr. */
     log(level: McpLogLevel, loggerName: string, data: LogData): void {
         if (!this.shouldLog(level)) return
 
@@ -282,10 +292,10 @@ export class McpLogger {
                         data: sanitized,
                     })
                 ).catch(() => {
-                    // stderr fallback is written below
+                    // Best-effort MCP notification; stderr is written unconditionally below
                 })
             } catch {
-                // stderr fallback is written below
+                // Best-effort MCP notification; stderr is written unconditionally below
             }
         }
 

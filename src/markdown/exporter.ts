@@ -5,20 +5,16 @@
  * Deterministic filenames allow re-export to overwrite identically.
  */
 
-import { lstat, mkdir, open } from 'node:fs/promises'
+import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { constants, realpathSync } from 'node:fs'
+import { constants } from 'node:fs'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import { serializeFrontmatter } from './frontmatter.js'
 import type { FrontmatterAnchor, FrontmatterData } from './frontmatter.js'
 import { logger } from '../utils/logger.js'
 
-import { assertSafeDirectoryPath } from '../utils/security-utils.js'
-
-// ============================================================================
-// Types
-// ============================================================================
+import { assertSafeDirectoryPathAsync } from '../utils/security-utils.js'
 
 /** Entry shape from database query results */
 export interface ExportableEntry {
@@ -43,10 +39,6 @@ export interface ExportResult {
     errors?: { file: string; error: string }[]
 }
 
-// ============================================================================
-// Slug Generation
-// ============================================================================
-
 /**
  * Generate a URL-safe slug from content text.
  *
@@ -61,7 +53,6 @@ export function generateSlug(content: string): string {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
-        .replace(/-{2,}/g, '-')
 
     return slug || 'untitled'
 }
@@ -73,10 +64,6 @@ export function generateSlug(content: string): string {
 export function generateFilename(id: number, content: string): string {
     return `${String(id)}-${generateSlug(content)}.md`
 }
-
-// ============================================================================
-// Exporter
-// ============================================================================
 
 interface ExportRelationshipRef {
     relationshipType: string
@@ -139,7 +126,7 @@ async function writeExportFile(
 ): Promise<'written' | { error: string }> {
     const filepath = join(resolvedOutputDir, filename)
     try {
-        const preStat = await lstat(filepath)
+        const preStat = await fsPromises.lstat(filepath)
         if (
             preStat.isSymbolicLink() ||
             (typeof preStat.isFile === 'function' && !preStat.isFile())
@@ -158,9 +145,9 @@ async function writeExportFile(
             return { error: errMessage }
         }
     }
-    let handle: Awaited<ReturnType<typeof open>> | undefined
+    let handle: Awaited<ReturnType<typeof fsPromises.open>> | undefined
     try {
-        handle = await open(
+        handle = await fsPromises.open(
             filepath,
             constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0),
             0o600
@@ -284,22 +271,22 @@ async function prepareSafeExportDir(
     outputDir: string,
     allowedRoots: string[]
 ): Promise<{ resolvedOutputDir: string; pinnedRealDir: string }> {
-    assertSafeDirectoryPath(outputDir, allowedRoots)
+    await assertSafeDirectoryPathAsync(outputDir, allowedRoots)
 
     const resolvedOutputDir = resolve(outputDir)
     const resolvedTmpDir = resolve(tmpdir())
     let realTmpDir = resolvedTmpDir
     try {
-        realTmpDir = realpathSync.native(resolvedTmpDir)
+        realTmpDir = await fsPromises.realpath(resolvedTmpDir)
     } catch {
         // Use resolvedTmpDir when realpath lookup fails
     }
-    const isWin32 = process.platform === 'win32'
+    const isCaseInsensitiveFs = process.platform === 'win32' || process.platform === 'darwin'
     const isInsideTmp = (candidate: string): boolean => {
         for (const tmpRoot of [resolvedTmpDir, realTmpDir]) {
             const relToTmp = relative(
-                isWin32 ? tmpRoot.toLowerCase() : tmpRoot,
-                isWin32 ? candidate.toLowerCase() : candidate
+                isCaseInsensitiveFs ? tmpRoot.toLowerCase() : tmpRoot,
+                isCaseInsensitiveFs ? candidate.toLowerCase() : candidate
             )
             if (
                 relToTmp === '' ||
@@ -310,11 +297,12 @@ async function prepareSafeExportDir(
         }
         return false
     }
-    const resolveNearestExistingRealPath = (target: string): string => {
+    const resolveNearestExistingRealPath = async (target: string): Promise<string> => {
         let cur = target
         while (true) {
             try {
-                return realpathSync.native(cur)
+                // eslint-disable-next-line no-await-in-loop -- walks ancestor directories sequentially until nearest existing path
+                return await fsPromises.realpath(cur)
             } catch {
                 const parent = resolve(cur, '..')
                 if (parent === cur) return cur
@@ -322,17 +310,65 @@ async function prepareSafeExportDir(
             }
         }
     }
-    if (isInsideTmp(resolvedOutputDir) || isInsideTmp(resolveNearestExistingRealPath(resolvedOutputDir))) {
+    if (
+        isInsideTmp(resolvedOutputDir) ||
+        isInsideTmp(await resolveNearestExistingRealPath(resolvedOutputDir))
+    ) {
         throw new Error('Refusing to export markdown files into the OS temporary directory')
     }
 
-    await mkdir(resolvedOutputDir, { recursive: true, mode: 0o700 })
-    const postMkdirReal = realpathSync.native(resolvedOutputDir)
-    assertSafeDirectoryPath(postMkdirReal, allowedRoots)
+    await fsPromises.mkdir(resolvedOutputDir, { recursive: true, mode: 0o700 })
+    const postMkdirReal = await fsPromises.realpath(resolvedOutputDir)
+    await assertSafeDirectoryPathAsync(postMkdirReal, allowedRoots)
     if (isInsideTmp(postMkdirReal)) {
         throw new Error('Refusing to export markdown files into the OS temporary directory')
     }
     return { resolvedOutputDir, pinnedRealDir: postMkdirReal }
+}
+
+async function exportVerifiedChunk(
+    chunk: readonly ExportableEntry[],
+    resolvedOutputDir: string,
+    pinnedRealDir: string,
+    allowedRoots: string[],
+    relationshipsMap: ReturnType<typeof loadExportRelationships>,
+    anchorsMap: ReadonlyMap<number, FrontmatterAnchor[]>,
+    files: string[],
+    errors: { file: string; error: string }[]
+): Promise<number> {
+    const preChunkRealpath = await fsPromises.realpath(resolvedOutputDir)
+    if (preChunkRealpath !== pinnedRealDir) {
+        throw new Error(
+            'Directory swapped during export operation! Aborting to prevent path traversal.'
+        )
+    }
+    await assertSafeDirectoryPathAsync(preChunkRealpath, allowedRoots)
+
+    let chunkSkipped = 0
+    await Promise.all(
+        chunk.map(async (entry) => {
+            const relationships = relationshipsMap.get(entry.id) ?? []
+            const anchors = anchorsMap.get(entry.id)
+            const fileContent = buildExportFileContent(entry, relationships, anchors)
+            const filename = generateFilename(entry.id, entry.content)
+            const outcome = await writeExportFile(preChunkRealpath, filename, fileContent)
+            if (outcome === 'written') {
+                files.push(filename)
+            } else {
+                chunkSkipped++
+                errors.push({ file: filename, error: outcome.error })
+            }
+        })
+    )
+
+    const postChunkRealpath = await fsPromises.realpath(resolvedOutputDir)
+    if (preChunkRealpath !== postChunkRealpath) {
+        throw new Error(
+            'Directory swapped during export operation! Aborting to prevent path traversal.'
+        )
+    }
+    await assertSafeDirectoryPathAsync(postChunkRealpath, allowedRoots)
+    return chunkSkipped
 }
 
 /**
@@ -345,7 +381,8 @@ async function prepareSafeExportDir(
  *
  * @param entries - Entries to export
  * @param outputDir - Target directory for `.md` files
- * @param db - Database adapter for relationship lookups
+ * @param db - Database adapter for relationship and anchor lookups
+ * @param allowedRoots - Allowed root directories for output path validation
  * @returns Export result with file list and counts
  */
 export async function exportEntriesToMarkdown(
@@ -369,38 +406,18 @@ export async function exportEntriesToMarkdown(
     const CHUNK_SIZE = 50
     for (let index = 0; index < validEntries.length; index += CHUNK_SIZE) {
         const chunk = validEntries.slice(index, index + CHUNK_SIZE)
-        const preChunkRealpath = realpathSync.native(resolvedOutputDir)
-        if (preChunkRealpath !== pinnedRealDir) {
-            throw new Error(
-                'Directory swapped during export operation! Aborting to prevent path traversal.'
-            )
-        }
-        assertSafeDirectoryPath(preChunkRealpath, allowedRoots)
-
-        // eslint-disable-next-line no-await-in-loop
-        await Promise.all(
-            chunk.map(async (entry) => {
-                const relationships = relationshipsMap.get(entry.id) ?? []
-                const anchors = anchorsMap.get(entry.id)
-                const fileContent = buildExportFileContent(entry, relationships, anchors)
-                const filename = generateFilename(entry.id, entry.content)
-                const outcome = await writeExportFile(preChunkRealpath, filename, fileContent)
-                if (outcome === 'written') {
-                    files.push(filename)
-                } else {
-                    skipped++
-                    errors.push({ file: filename, error: outcome.error })
-                }
-            })
+        // [INVARIANT] Re-verify directory pin sequentially before/after each write chunk.
+        // eslint-disable-next-line no-await-in-loop -- re-verify directory pin sequentially around each write chunk
+        skipped += await exportVerifiedChunk(
+            chunk,
+            resolvedOutputDir,
+            pinnedRealDir,
+            allowedRoots,
+            relationshipsMap,
+            anchorsMap,
+            files,
+            errors
         )
-
-        const postChunkRealpath = realpathSync.native(resolvedOutputDir)
-        if (preChunkRealpath !== postChunkRealpath) {
-            throw new Error(
-                'Directory swapped during export operation! Aborting to prevent path traversal.'
-            )
-        }
-        assertSafeDirectoryPath(postChunkRealpath, allowedRoots)
     }
 
     return {

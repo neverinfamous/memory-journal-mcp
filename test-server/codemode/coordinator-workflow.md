@@ -42,4 +42,4 @@ Please execute the parts in order.
 
 ## Summary Reporting
 
-When the suite finishes, report the **Total Number of Issues Fixed** and any blocking defects or unresolved infrastructure absences during the entire suite (token metrics are collected externally via Datadog and Grafana).
+When the suite finishes, report the **Total Number of Issues Fixed** and any blocking defects or unresolved infrastructure absences during the entire suite (token metrics are collected externally via Datadog and Grafana). If any subagent created disposable GitHub test project(s) via `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing every created project (`title`, `#projectNumber`, `url`) and reminding the user to delete them in the GitHub UI.

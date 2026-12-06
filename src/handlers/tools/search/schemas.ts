@@ -13,6 +13,35 @@ import {
     StrictWorkspaceIdSchema,
 } from '../schemas.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
+import { normalizeSearchAnchorPath } from '../../../database/sqlite-adapter/entries/search/filter-clauses.js'
+
+const SESSION_ID_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u
+
+export const StrictSearchAnchorPathSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .superRefine((val, ctx) => {
+        try {
+            normalizeSearchAnchorPath(val)
+        } catch (err: unknown) {
+            ctx.addIssue({
+                code: 'custom',
+                message: err instanceof Error ? err.message : 'Invalid anchor_path.',
+            })
+        }
+    })
+    .transform((val) => normalizeSearchAnchorPath(val))
+
+export const StrictSearchSessionIdSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .refine((val) => !SESSION_ID_CONTROL_RE.test(val), {
+        message: 'session_id must not contain control characters.',
+    })
 
 function preprocessSearchPayload(val: unknown): unknown {
     return healSearchPayload(val)
@@ -63,7 +92,15 @@ export const SearchEntriesSchema = z.preprocess(
         .describe('Include team entries in the search results'),
     include_archived: z.boolean().optional().default(false),
     include_facets: z.boolean().optional().default(false).describe('Include facet distributions (tags, entry types) for the search results'),
-    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (only applies to fts mode)'),
+    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, semantic, and hybrid modes)'),
+    anchor_path: StrictSearchAnchorPathSchema.optional().describe('Filter by code anchor file, directory prefix, or file#symbol'),
+    exclude_invalidated_anchors: z.boolean().optional().default(false).describe('Exclude entries that have any invalidated code anchor'),
+    min_trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional().describe('Minimum trust_score (0.0-1.0, unset defaults to 0.5)'),
+    validation_status: z.enum(['passed', 'none', 'failed']).optional().describe('Filter by validation_status (passed, none, failed)'),
+    session_id: StrictSearchSessionIdSchema.optional().describe('Filter by originating agent session_id'),
+    compact: z.boolean().optional().default(false).describe('Strip null metadata fields and truncate content (default 300 chars unless max_content_chars is set)'),
+    max_content_chars: z.preprocess(coerceIntString, z.number().int().min(50).max(50_000)).optional().describe('Surrogate-safe maximum content characters per entry (50-50000)'),
+    include_neighbors: z.boolean().optional().default(false).describe('Attach up to 5 store-isolated 1-hop causal relationship neighbors per returned entry'),
     fts_weight: z
         .preprocess(coerceFiniteNumberString, z.number().min(0).max(100))
         .optional()
@@ -76,7 +113,7 @@ export const SearchEntriesSchema = z.preprocess(
         .describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Relaxed schema — passed to SDK inputSchema so Zod enum errors reach the handler */
@@ -119,12 +156,20 @@ export const SearchEntriesSchemaMcp = z.preprocess(
         .describe('Include team entries in the search results (default: true)'),
     include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
     include_facets: z.boolean().optional().default(false).describe('Include facet distributions (tags, entry types) for the search results'),
-    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (only applies to fts mode)'),
+    include_highlights: z.boolean().optional().default(false).describe('Include snippets with matched terms highlighted (supports fts, trigram, semantic, and hybrid modes)'),
+    anchor_path: z.string().optional().describe('Filter by relative code anchor file, directory prefix, or file#symbol'),
+    exclude_invalidated_anchors: z.boolean().optional().describe('Exclude entries that have any invalidated code anchor (default: false)'),
+    min_trust_score: relaxedNumber().optional().describe('Minimum trust_score (0.0-1.0, unset defaults to 0.5)'),
+    validation_status: z.string().optional().describe('Filter by validation_status (passed, none, failed)'),
+    session_id: z.string().optional().describe('Filter by originating agent session_id'),
+    compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
+    max_content_chars: relaxedNumber().optional().describe('Maximum content characters per entry (50-50000)'),
+    include_neighbors: z.boolean().optional().describe('Attach up to 5 store-isolated 1-hop causal relationship neighbors per entry (default: false)'),
     fts_weight: relaxedNumber().optional().default(1.0).describe('Weight multiplier for FTS5 results in hybrid search (default: 1.0)'),
     semantic_weight: relaxedNumber().optional().default(1.0).describe('Weight multiplier for semantic results in hybrid search (default: 1.0)'),
     fuzzy_match: z.boolean().optional().default(false).describe('If true and no exact FTS5 results found, returns typo-tolerant suggestions (fts mode only)'),
     auto_correct: z.boolean().optional().default(false).describe('If true and fuzzy_match=true, automatically runs a new search with the best suggestion if distance <= 1'),
-    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true'),
+    exact_match: z.boolean().optional().describe('Legacy hallucinated alias. Maps exact_match: false to fuzzy_match: true; exact_match: true disables the fts_relaxed OR fallback cascade'),
 }).strict())
 
 /** Strict schema — used inside handler for structured Zod errors */
@@ -175,6 +220,8 @@ export const SearchByDateRangeSchema = z.preprocess(
         .default(true)
         .describe('Include team entries in the search results'),
     include_archived: z.boolean().optional().default(false),
+    compact: z.boolean().optional().default(false).describe('Strip null metadata fields and truncate content (default 300 chars unless max_content_chars is set)'),
+    max_content_chars: z.preprocess(coerceIntString, z.number().int().min(50).max(50_000)).optional().describe('Surrogate-safe maximum content characters per entry (50-50000)'),
 }).strict())
 
 /** Relaxed schema — passed to SDK inputSchema so Zod errors reach the handler */
@@ -213,6 +260,8 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         .optional()
         .describe('Include team entries in the search results (default: true)'),
     include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
+    compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
+    max_content_chars: relaxedNumber().optional().describe('Maximum content characters per entry (50-50000)'),
 }).strict())
 
 /** Strict schema — used inside handler for structured Zod errors */
@@ -332,6 +381,15 @@ export const SemanticSearchOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+const VectorRebuildProgressSchema = z.object({
+    inProgress: z.boolean(),
+    processed: z.number(),
+    total: z.number(),
+    indexed: z.number(),
+    failed: z.number(),
+    startedAt: z.string(),
+})
+
 export const VectorStatsOutputSchema = z
     .object({
         available: z.boolean().optional(),
@@ -339,6 +397,10 @@ export const VectorStatsOutputSchema = z
         itemCount: z.number().nullable().optional(),
         modelName: z.string().optional(),
         dimensions: z.number().optional(),
+        isReady: z.boolean().optional(),
+        formatVersionStale: z.boolean().optional(),
+        rebuildInProgress: z.boolean().optional(),
+        rebuildProgress: VectorRebuildProgressSchema.optional(),
         success: z.boolean().optional(),
     })
     .extend(ErrorFieldsMixin.shape)

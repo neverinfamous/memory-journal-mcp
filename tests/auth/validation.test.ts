@@ -1,11 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { enforceAccessBoundary } from '../../src/auth/validation.js'
 import { PermissionError } from '../../src/types/errors.js'
-import * as authContext from '../../src/auth/auth-context.js'
-
-vi.mock('../../src/auth/auth-context.js', () => ({
-    getAuthContext: vi.fn(),
-}))
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
 
 describe('enforceAccessBoundary', () => {
     let originalEnv: NodeJS.ProcessEnv
@@ -25,7 +21,6 @@ describe('enforceAccessBoundary', () => {
         process.env['USERNAME'] = 'ambient-win-user'
         process.env['USER'] = 'ambient-posix-user'
         process.env['CODEMODE_INTERNAL_FULL_ACCESS'] = 'false'
-        vi.mocked(authContext.getAuthContext).mockReturnValue(undefined)
 
         expect(() => enforceAccessBoundary('memory://team/test', 'resource')).toThrow(
             PermissionError
@@ -40,7 +35,6 @@ describe('enforceAccessBoundary', () => {
         delete process.env['USERNAME']
         delete process.env['USER']
         process.env['CODEMODE_INTERNAL_FULL_ACCESS'] = 'true'
-        vi.mocked(authContext.getAuthContext).mockReturnValue(undefined)
 
         expect(() => enforceAccessBoundary('memory://team/test', 'resource')).toThrow(
             PermissionError
@@ -48,19 +42,22 @@ describe('enforceAccessBoundary', () => {
     })
 
     it('should require audit or admin scope for memory://audit resource', () => {
-        vi.mocked(authContext.getAuthContext).mockReturnValue({
-            authenticated: true,
-            claims: { sub: 'test', scopes: ['read'], exp: 0, iat: 0, iss: '', aud: '' },
-            scopes: ['read'],
-        })
-
         const mockAuditLogger = {
             logDenial: vi.fn(),
         }
 
-        expect(() =>
-            enforceAccessBoundary('memory://audit', 'resource', undefined, mockAuditLogger as any)
-        ).toThrow(PermissionError)
+        runWithAuthContext(
+            {
+                authenticated: true,
+                claims: { sub: 'test', scopes: ['read'], exp: 0, iat: 0, iss: '', aud: '' },
+                scopes: ['read'],
+            },
+            () => {
+                expect(() =>
+                    enforceAccessBoundary('memory://audit', 'resource', undefined, mockAuditLogger as any)
+                ).toThrow(PermissionError)
+            }
+        )
         expect(mockAuditLogger.logDenial).toHaveBeenCalledWith(
             'memory://audit',
             'Insufficient scope',
@@ -69,43 +66,53 @@ describe('enforceAccessBoundary', () => {
     })
 
     it('should allow if audit or admin scope is present for memory://audit', () => {
-        vi.mocked(authContext.getAuthContext).mockReturnValue({
-            authenticated: true,
-            claims: { sub: 'test', scopes: ['audit'], exp: 0, iat: 0, iss: '', aud: '' },
-            scopes: ['audit'],
-        })
+        runWithAuthContext(
+            {
+                authenticated: true,
+                claims: { sub: 'test', scopes: ['audit'], exp: 0, iat: 0, iss: '', aud: '' },
+                scopes: ['audit'],
+            },
+            () => {
+                expect(() => enforceAccessBoundary('memory://audit', 'resource')).not.toThrow()
+            }
+        )
 
-        expect(() => enforceAccessBoundary('memory://audit', 'resource')).not.toThrow()
-
-        vi.mocked(authContext.getAuthContext).mockReturnValue({
-            authenticated: true,
-            claims: { sub: 'test', scopes: ['admin'], exp: 0, iat: 0, iss: '', aud: '' },
-            scopes: ['admin'],
-        })
-
-        expect(() => enforceAccessBoundary('memory://audit', 'resource')).not.toThrow()
+        runWithAuthContext(
+            {
+                authenticated: true,
+                claims: { sub: 'test', scopes: ['admin'], exp: 0, iat: 0, iss: '', aud: '' },
+                scopes: ['admin'],
+            },
+            () => {
+                expect(() => enforceAccessBoundary('memory://audit', 'resource')).not.toThrow()
+            }
+        )
     })
 
     it('should log denial with team category when team scope is missing', () => {
-        vi.mocked(authContext.getAuthContext).mockReturnValue({
-            authenticated: true,
-            claims: { sub: 'test', scopes: ['read'], exp: 0, iat: 0, iss: '', aud: '' },
-            scopes: ['read'],
-        })
         process.env['TEAM_AUTHOR'] = 'test-author'
 
         const mockAuditLogger = {
             logDenial: vi.fn(),
         }
 
-        expect(() =>
-            enforceAccessBoundary(
-                'team_create_entry',
-                'tool',
-                { requiresTeamScope: true },
-                mockAuditLogger as any
-            )
-        ).toThrow(PermissionError)
+        runWithAuthContext(
+            {
+                authenticated: true,
+                claims: { sub: 'test', scopes: ['read'], exp: 0, iat: 0, iss: '', aud: '' },
+                scopes: ['read'],
+            },
+            () => {
+                expect(() =>
+                    enforceAccessBoundary(
+                        'team_create_entry',
+                        'tool',
+                        { requiresTeamScope: true },
+                        mockAuditLogger as any
+                    )
+                ).toThrow(PermissionError)
+            }
+        )
         expect(mockAuditLogger.logDenial).toHaveBeenCalledWith(
             'team_create_entry',
             'Insufficient scope',

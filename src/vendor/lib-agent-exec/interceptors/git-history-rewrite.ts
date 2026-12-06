@@ -11,6 +11,7 @@ import {
   HISTORY_ANY_VALUE_FLAG_SET,
   HISTORY_VALUE_FLAG_SET,
   REL_DOTDOT_PATH_RE,
+  isGitLogLineRangeFlag,
   processHistoryArgs,
 } from './git-history-args.js';
 import { parseRewritableGitStatus, rewriteGitStatus } from './git-status-rewrite.js';
@@ -41,19 +42,32 @@ function isValidEnvScriptPath(rawPath: string | undefined): string | null {
   return isRegularNonSymlinkFile(candidate) ? candidate : null;
 }
 
+const HISTORY_MNT_PATH_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
+const IS_WIN32 = process.platform === 'win32';
+
+function toHostDir(dir: string): string {
+  return IS_WIN32 && HISTORY_MNT_PATH_RE.test(dir) ? convertToWindowsPath(dir) : dir;
+}
+
+function normalizeWinKey(p: string): string {
+  return IS_WIN32 ? path.resolve(p).toLowerCase() : p;
+}
+
 export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: string): string | null {
   const envOverride = isValidEnvScriptPath(process.env['AGENT_EXEC_GIT_HISTORY_SCRIPT']);
   if (envOverride !== null) return envOverride;
   const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
-  const cacheKey = `${targetCwd}\0${rawCwd}\0${cwd}`;
+  const cacheKey = `${normalizeWinKey(targetCwd)}\0${normalizeWinKey(rawCwd)}\0${normalizeWinKey(cwd)}`;
   const now = bypass ? 0 : Date.now();
   const hit = !bypass ? HISTORY_SCRIPT_CACHE.get(cacheKey) : undefined;
   if (hit !== undefined && hit.expiresAt > now) return hit.value;
   let resolved: string | null = null;
   const checked = new Set<string>();
   for (const dir of [targetCwd, rawCwd, cwd]) {
-    if (dir.length === 0 || hasUnsafeWin32PathSyntax(dir) || checked.has(dir)) continue;
-    checked.add(dir);
+    if (dir.length === 0 || hasUnsafeWin32PathSyntax(dir)) continue;
+    const dirKey = normalizeWinKey(dir);
+    if (checked.has(dirKey)) continue;
+    checked.add(dirKey);
     if ((resolved = findEcosystemScript(dir, 'get-git-history-json.ts')) !== null) break;
   }
   if (resolved === null) {
@@ -95,9 +109,9 @@ function isKnownGitPath(argStr: string, targetCwd: string, cwd: string, getProbe
     try {
       const p1 = path.resolve(targetCwd, argStr);
       if (!hasUnsafeWin32PathSyntax(targetCwd) && !hasUnsafeWin32PathSyntax(p1) && fs.existsSync(p1)) return true;
-      if (cwd !== targetCwd && !hasUnsafeWin32PathSyntax(cwd)) {
+      if (normalizeWinKey(cwd) !== normalizeWinKey(targetCwd) && !hasUnsafeWin32PathSyntax(cwd)) {
         const p2 = path.resolve(cwd, argStr);
-        if (p2 !== p1 && !hasUnsafeWin32PathSyntax(p2) && fs.existsSync(p2)) return true;
+        if ((IS_WIN32 ? p2.toLowerCase() !== p1.toLowerCase() : p2 !== p1) && !hasUnsafeWin32PathSyntax(p2) && fs.existsSync(p2)) return true;
       }
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -271,7 +285,7 @@ function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], s
       break;
     }
     if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
-    if (checkLogL && arg.startsWith('-L')) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
+    if (checkLogL && isGitLogLineRangeFlag(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
     if (arg.startsWith('-')) {
       if (HISTORY_ANY_VALUE_FLAG_SET.has(arg)) i += 1;
       continue;
@@ -350,9 +364,9 @@ function prewarmGitPathCache(
     if (!hasUnsafeWin32PathSyntax(argStr)) {
       const p1 = path.resolve(targetCwd, argStr);
       if (!hasUnsafeWin32PathSyntax(targetCwd) && !hasUnsafeWin32PathSyntax(p1) && safeGitPathExists(p1)) { knownPathCache.set(argStr, true); continue; }
-      if (cwd !== targetCwd && !hasUnsafeWin32PathSyntax(cwd)) {
+      if (normalizeWinKey(cwd) !== normalizeWinKey(targetCwd) && !hasUnsafeWin32PathSyntax(cwd)) {
         const p2 = path.resolve(cwd, argStr);
-        if (p2 !== p1 && !hasUnsafeWin32PathSyntax(p2) && safeGitPathExists(p2)) { knownPathCache.set(argStr, true); continue; }
+        if ((IS_WIN32 ? p2.toLowerCase() !== p1.toLowerCase() : p2 !== p1) && !hasUnsafeWin32PathSyntax(p2) && safeGitPathExists(p2)) { knownPathCache.set(argStr, true); continue; }
       }
     }
     if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
@@ -395,7 +409,6 @@ export function rewriteGitInspection(
   }
   let probeCwdChecked = false;
   let probeCwdVal: string | undefined;
-  const toHostDir = (dir: string): string => (process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/.test(dir) ? convertToWindowsPath(dir) : dir);
   const getProbeCwd = (): string | undefined => {
     if (probeCwdChecked) return probeCwdVal;
     probeCwdChecked = true;

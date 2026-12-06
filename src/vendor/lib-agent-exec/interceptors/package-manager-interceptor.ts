@@ -1,5 +1,7 @@
 // @ts-nocheck
 import path from 'node:path';
+import { classifyShortInlineFlag } from '../argv/shell-cli-parsers.js';
+import { PM_RUNNER_DIR_FLAGS, normalizeToolBasename } from '../argv/tool-specs.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { type ExecutionContext } from './types.js';
@@ -12,7 +14,7 @@ import {
 } from './package-manager-tool-rewrites.js';
 import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { nestedAgentExec } from './system-timeout-flags.js';
-import { isPreSubcmdShortCallCluster } from './utils.js';
+import { PKG_VALUE_FLAGS, isPmArgConsumingNext } from './utils.js';
 
 const CORE_JS_PM_CMDS = new Set(['npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe']);
 const RUNNER_CMDS = new Set(['npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe', 'bunx', 'bunx.cmd', 'bunx.exe']);
@@ -171,12 +173,7 @@ function normalizeBunTestDotSlashPaths(ctx: ExecutionContext, cmdBasename: strin
   if (modified && 'command' in ctx.payload) ctx.payload.args = args;
 }
 
-const CORE_PM_VALUE_FLAGS = new Set([
-  '--dir', '-C', '--cwd', '--prefix', '--filter', '-F', '--config', '-c',
-  '--registry', '--userconfig', '--globalconfig', '--cache', '--store-dir',
-  '--loglevel', '--reporter', '--mutex', '--network-timeout', '-w', '--workspace',
-  '--tag', '--access', '--otp', '--scope', '--auth-type', '--call', '--package',
-]);
+const CORE_PM_VALUE_FLAGS = PKG_VALUE_FLAGS;
 const CONDA_VALUE_FLAGS = new Set(['-n', '--name', '-p', '--prefix']);
 const BUN_EVAL_VALUE_FLAGS = new Set([
   '-e', '--eval', '-p', '--print', '--env-file', '--env-file-if-exists',
@@ -185,12 +182,17 @@ const BUN_EVAL_VALUE_FLAGS = new Set([
 
 function getCorePmPositionals(cmdBasename: string, args: readonly string[], isBun = cmdBasename.startsWith('bun')): { positionals: string[]; firstPosIdx: number } {
   const isConda = cmdBasename.startsWith('conda') || cmdBasename.startsWith('mamba');
+  const pmBase = normalizeToolBasename(cmdBasename);
   const out: string[] = [];
   let firstPosIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (CORE_PM_VALUE_FLAGS.has(a) || (isBun && out.length === 0 && BUN_EVAL_VALUE_FLAGS.has(a)) || (!isBun && out.length === 0 && isPreSubcmdShortCallCluster(a)) || (isConda && CONDA_VALUE_FLAGS.has(a))) {
+    if (
+      isPmArgConsumingNext(pmBase, a, { allowShortCall: !isBun && out.length === 0, allowBareC: out.length === 0 })
+      || (isBun && out.length === 0 && (BUN_EVAL_VALUE_FLAGS.has(a) || classifyShortInlineFlag('bun', a) !== null))
+      || (isConda && CONDA_VALUE_FLAGS.has(a))
+    ) {
       i++;
       continue;
     }
@@ -217,21 +219,21 @@ function handleCoreJsPm(
   preResolvedHostDir?: string,
   isAgentExecSelfCall = false,
 ): void {
-  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
+  const { cmdBasename, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx, argsMutated } = rewriteJsPackageManager(ctx, rawCmd, args, projectDir, preResolvedHostDir);
   ctx.envOverrides['CI'] = '1';
   ctx.envOverrides['PNPM_INTERACTIVE'] = 'false';
 
   const origIsBun = !(rawCmd.startsWith('npm') || isYarn || isPnpm) && cmdBasename.startsWith('bun');
   const isYarnOrPnpm = isYarn || isPnpm || cmdBasename.includes('yarn') || cmdBasename.includes('pnpm') || cmdBasename.startsWith('bun');
-  const { positionals: initialPositionals, firstPosIdx } = (!cmdBasename.startsWith('bun') && (rawCmd.startsWith('npm') || isYarn || isPnpm))
+  const { positionals: initialPositionals, firstPosIdx } = (!argsMutated && (rawCmd.startsWith('npm') || isYarn || isPnpm))
     ? { positionals: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx }
-    : getCorePmPositionals(cmdBasename, args, origIsBun);
+    : getCorePmPositionals(rawCmd, args, origIsBun);
   stripScopedInteractiveFlags(args, cmdBasename, isYarnOrPnpm, ctx, initialPositionals);
 
   const nonFlagArgs = initialPositionals;
   const subCmd = nonFlagArgs[0];
-  const targetIdx = guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm);
-  if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd, (rawCmd.startsWith('pnpm') || isPnpm) === (cmdBasename.includes('pnpm') || cmdBasename.includes('pnpx')) ? targetIdx : undefined)) return;
+  const targetIdx = guardCorePmDelegateCallAndShellArgs(rawCmd, cmdBasename, args, subCmd, rewrittenNonFlagArgs[0], origIsBun, isPnpm, firstPosIdx);
+  if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd, targetIdx !== -1 ? targetIdx : undefined)) return;
 
   if (subCmd === 'upgrade-interactive') {
     console.error(`\n   💡 AGENT HINT: 'yarn upgrade-interactive' is a TUI tool and will hang. Use 'yarn upgrade' instead.\n${AUTONOMOUS_HEALING_MSG}`);
@@ -291,19 +293,24 @@ function handleCoreJsPm(
 }
 
 const RUNNER_VALUE_FLAGS = new Set(['-p', '--package', '-c', '--call', '--userconfig', '--cwd']);
-const PNPM_COMPAT_VALUE_PREFIX_FLAGS = new Set(['--dir', '-C', '--cwd', '--prefix', '--filter', '-F']);
+const PNPM_COMPAT_VALUE_PREFIX_FLAGS = new Set([...PM_RUNNER_DIR_FLAGS, '--filter', '--filter-prod', '-F']);
 const PM_HELP_VALUE_FLAGS = new Set([...RUNNER_VALUE_FLAGS, ...CORE_PM_VALUE_FLAGS]);
 
 const NON_HELP_PASSTHROUGH_SUBCMDS = new Set(['exec', 'dlx', 'x', 'run', 'tsx', 'ts-node']);
 const LOWER_V_VERSION_PM_CMDS: ReadonlySet<string> = new Set([...ALL_JS_PM_CMDS, 'apt', 'apt-get']);
 
 function hasPackageManagerHelpFlag(args: readonly string[], cmdBasename: string): boolean {
-  const isPnpx = cmdBasename.startsWith('pnpx');
+  const pmBase = normalizeToolBasename(cmdBasename);
+  const isPnpx = pmBase === 'pnpx';
+  const isBun = pmBase === 'bun';
   let subCmd: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
-    if (!(isPnpx && a === '-c') && PM_HELP_VALUE_FLAGS.has(a)) { i++; continue; }
+    if (
+      isPmArgConsumingNext(pmBase, a, { allowShortCall: !isPnpx, allowBareC: !isPnpx })
+      || (isBun && subCmd === undefined && (BUN_EVAL_VALUE_FLAGS.has(a) || classifyShortInlineFlag('bun', a) !== null))
+    ) { i++; continue; }
     if (a === '-h' || a === '-V' || a === '--version' || (a === '-v' && LOWER_V_VERSION_PM_CMDS.has(cmdBasename))) return subCmd === undefined;
     if (a === '--help') {
       return subCmd === undefined || (!RUNNER_CMDS.has(cmdBasename) && !NON_HELP_PASSTHROUGH_SUBCMDS.has(subCmd));
@@ -319,7 +326,7 @@ function hasPackageManagerHelpFlag(args: readonly string[], cmdBasename: string)
   return false;
 }
 
-const PM_COMPAT_PREFIX_EQ_RE = /^(?:--dir|-C|--prefix|--filter)=/;
+const PM_COMPAT_PREFIX_EQ_RE = /^(?:--dir|-C|--prefix|--filter|--filter-prod)=/;
 
 function collectPnpmCompatPrefixFlags(args: readonly string[], limitIdx: number): string[] {
   const compat: string[] = [];
@@ -347,20 +354,18 @@ function collectPnpmCompatPrefixFlags(args: readonly string[], limitIdx: number)
 }
 
 const MNT_DRIVE_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/;
-const PM_BUNDLED_SHORT_P_RE = /^-[a-bd-oq-zA-Z]*p$/;
-const PM_CALL_NEXT_SHORT_RE = /^-[a-bd-oq-zA-Z]*c$/;
 
 function toHostFsPathIfWin32(p: string): string {
   return process.platform === 'win32' && MNT_DRIVE_RE.test(p) ? convertToWindowsPath(p) : p;
 }
 
-function findRunnerTargetIndex(args: readonly string[], isPnpx = false): number {
+function findRunnerTargetIndex(args: readonly string[], isPnpx = false, cmdBasename = isPnpx ? 'pnpx' : 'npx'): number {
+  const pmBase = normalizeToolBasename(cmdBasename);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) break;
     if (a === '--') return i + 1 < args.length ? i + 1 : -1;
-    const isCallNext = !isPnpx && (a === '-c' || (!a.startsWith('--') && PM_CALL_NEXT_SHORT_RE.test(a)));
-    if ((a !== '-c' && PM_HELP_VALUE_FLAGS.has(a)) || PM_BUNDLED_SHORT_P_RE.test(a) || isCallNext) {
+    if (isPmArgConsumingNext(pmBase, a, { allowShortCall: !isPnpx, allowBareC: !isPnpx })) {
       i++;
       continue;
     }
@@ -372,11 +377,11 @@ function findRunnerTargetIndex(args: readonly string[], isPnpx = false): number 
 
 function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string[], projectDir: string, preResolvedHostDir?: string): void {
   const isPnpx = cmdBasename.startsWith('pnpx');
-  const firstNonFlagIdx = findRunnerTargetIndex(args, isPnpx);
+  const firstNonFlagIdx = findRunnerTargetIndex(args, isPnpx, cmdBasename);
   if (isPnpx && firstNonFlagIdx !== -1 && args.slice(0, firstNonFlagIdx).some(f => PNPM_SHELL_MODE_FLAGS.has(f))) {
     guardShellBodySearchExecFlags(args.slice(firstNonFlagIdx).join(' '));
   } else if (!isPnpx) {
-    guardPmCallFlagValues(args, 0, firstNonFlagIdx === -1 ? args.length : firstNonFlagIdx);
+    guardPmCallFlagValues(args, 0, firstNonFlagIdx === -1 ? args.length : firstNonFlagIdx, true, 0, cmdBasename.startsWith('npx') ? 'npx' : 'bunx');
   }
   const runnerTarget = firstNonFlagIdx !== -1 ? args[firstNonFlagIdx] : undefined;
   const searchTool = runnerTarget !== undefined ? normalizeSearchPackageSpec(runnerTarget) : null;
@@ -389,7 +394,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
   }
   if (cmdBasename.startsWith('npx') && runnerTarget === 'tsx') {
     const prefixFlags = collectPnpmCompatPrefixFlags(args, firstNonFlagIdx);
-    ctx.cmdBasename = process.platform === 'win32' && ctx.payload.target !== 'wsl2' ? 'pnpm.cmd' : 'pnpm';
+    ctx.cmdBasename = 'pnpm';
     args.splice(0, firstNonFlagIdx, ...prefixFlags, 'exec');
     if ('command' in ctx.payload) {
       ctx.payload.command = ctx.cmdBasename;
@@ -397,7 +402,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
     }
     ctx.envOverrides['CI'] = '1';
     const tsxStartIdx = prefixFlags.length + 2;
-    const resolvedHostDir = preResolvedHostDir ?? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir));
+    const resolvedHostDir = preResolvedHostDir ?? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, ctx.cmdBasename));
     rewriteTsxInvocation(ctx, 'tsx', args, tsxStartIdx, resolvedHostDir);
     applyPackageManagerTimeouts(ctx, ctx.cmdBasename, args, false, 'tsx', 'exec', resolvedHostDir);
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'npx tsx' to 'pnpm exec tsx' to prevent interactive installation prompts... (Frictionless Recovery)`);
@@ -431,31 +436,44 @@ const ALL_PM_INTERCEPTOR_CMDS: ReadonlySet<string> = new Set([
   'uv', 'uv.exe', 'uvx', 'uvx.exe',
 ]);
 
+const PM_AGENT_EXEC_RE = /agent-exec/i;
+const PM_COMMIT_OR_RUN_RE = /^(?:run|exec)$|commit/i;
+
+function scanJsPmArgHints(args: readonly string[]): { hasLeadingFlag: boolean; hasAgentExec: boolean; hasAgentsScript: boolean; hasCommitOrRun: boolean; hasHelpOrVer: boolean } {
+  let hasLeadingFlag = false; let hasAgentExec = false; let hasAgentsScript = false; let hasCommitOrRun = false; let hasHelpOrVer = false; let seenPos = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') break;
+    if (!seenPos && a.startsWith('-')) hasLeadingFlag = true;
+    else if (!a.startsWith('-')) seenPos = true;
+    if (!hasAgentExec && PM_AGENT_EXEC_RE.test(a)) hasAgentExec = true;
+    if (!hasAgentsScript && a.includes('.agents')) hasAgentsScript = true;
+    if (!hasCommitOrRun && PM_COMMIT_OR_RUN_RE.test(a)) hasCommitOrRun = true;
+    if (!hasHelpOrVer && (a === 'help' || a.startsWith('-h') || a.startsWith('--help') || a.startsWith('-v') || a.startsWith('-V') || a.startsWith('--version'))) hasHelpOrVer = true;
+  }
+  return { hasLeadingFlag, hasAgentExec, hasAgentsScript, hasCommitOrRun, hasHelpOrVer };
+}
+
 export function packageManagerInterceptor(ctx: ExecutionContext): void {
   const { cmdBasename, envOverrides, args } = ctx;
   const cmdLower = cmdBasename.toLowerCase();
   if (!ALL_PM_INTERCEPTOR_CMDS.has(cmdLower)) return;
 
-  const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
-    ? ctx.payload.cwd
-    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
-  const isPosixWslCwd = ctx.payload.target === 'wsl2'
-    && baseCwdCandidate !== undefined
-    && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
-  const projectDir = baseCwdCandidate !== undefined
-    ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(toHostFsPathIfWin32(baseCwdCandidate)))
-    : process.cwd();
-  let targetProjectDir: string | undefined;
-  let isAgentExecSelfCall = false;
   if (ALL_JS_PM_CMDS.has(cmdLower)) {
-    targetProjectDir = toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir));
-    isAgentExecSelfCall = args.some(a => a.toLowerCase().includes('agent-exec')) && nestedAgentExec(args, 0, cmdLower);
-    if (!isAgentExecSelfCall) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload);
-    if (tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
+    const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+    const isPosixWslCwd = ctx.payload.target === 'wsl2' && baseCwdCandidate !== undefined && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
+    const projectDir = baseCwdCandidate !== undefined ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(toHostFsPathIfWin32(baseCwdCandidate))) : process.cwd();
+    const hints = scanJsPmArgHints(args);
+    const targetProjectDir = hints.hasLeadingFlag ? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, cmdLower)) : toHostFsPathIfWin32(projectDir);
+    const isAgentExecSelfCall = hints.hasAgentExec && nestedAgentExec(args, 0, cmdLower);
+    if (!isAgentExecSelfCall && hints.hasAgentsScript) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload, cmdLower);
+    if (hints.hasCommitOrRun && tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
+    if (hints.hasHelpOrVer && hasPackageManagerHelpFlag(args, cmdLower)) return;
+    if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
+    if (RUNNER_CMDS.has(cmdLower)) { handleRunnerPm(ctx, cmdLower, args, projectDir, targetProjectDir); return; }
+  } else if (hasPackageManagerHelpFlag(args, cmdLower)) {
+    return;
   }
-  if (hasPackageManagerHelpFlag(args, cmdLower)) return;
-  if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
-  if (RUNNER_CMDS.has(cmdLower)) { handleRunnerPm(ctx, cmdLower, args, projectDir, targetProjectDir); return; }
 
   applySystemPackageFlags(ctx, cmdLower, args, envOverrides);
 

@@ -19,6 +19,7 @@ import type { ToolDispatcher, GroupApiRecord } from './types.js'
 import { normalizeParams } from './param-normalizer.js'
 import { isRecord } from '../normalizers/shared-utils.js'
 import {
+    canReuseInputBoundsMark,
     DEFAULT_MAX_TOOL_INPUT_ELEMENTS,
     exceedsMaxToolInputElements,
     getValidatedToolInputMax,
@@ -51,15 +52,6 @@ export function toolNameToMethodName(toolName: string, groupName: string): strin
     return name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase())
 }
 
-/**
- * Create a group API from tool definitions.
- * Each tool becomes a method on the group object.
- *
- * @param groupName - Tool group name (e.g., 'core', 'search')
- * @param tools - Tool definitions for this group
- * @param dispatcher - Optional SEC-1.1 dispatch gate; when provided, calls go
- *   through callTool() rather than tool.handler() for full middleware enforcement.
- */
 function invokeGroupToolMethod(
     tool: ToolDefinition,
     methodName: string,
@@ -84,23 +76,31 @@ function invokeGroupToolMethod(
                         recoverable: false,
                     }
                 }
+                rpcValidatedMax ??= DEFAULT_MAX_TOOL_INPUT_ELEMENTS
             }
             const normalizedParams = healingEnabled
                 ? (normalizeParams(methodName, args) ?? {})
                 : (isRecord(args[0]) ? args[0] : {})
-            if (rpcValidatedMax !== undefined && isRecord(normalizedParams)) {
+            if (
+                rpcValidatedMax !== undefined &&
+                isRecord(normalizedParams) &&
+                (!healingEnabled || canReuseInputBoundsMark(args[0], normalizedParams))
+            ) {
                 markValidatedToolInput(normalizedParams, rpcValidatedMax)
             }
             if (dispatcher) {
                 return await dispatcher(tool.name, normalizedParams)
             }
-            const cleanDirectParams = isRecord(normalizedParams)
-                ? ((): Record<string, unknown> => {
-                      const cloned = { ...normalizedParams }
-                      delete cloned['_alias_derived_workspace']
-                      return cloned
-                  })()
-                : normalizedParams
+            let cleanDirectParams = normalizedParams
+            if (isRecord(normalizedParams) && Object.hasOwn(normalizedParams, '_alias_derived_workspace')) {
+                const rest: Record<string, unknown> = {}
+                for (const key in normalizedParams) {
+                    if (Object.hasOwn(normalizedParams, key) && key !== '_alias_derived_workspace') {
+                        rest[key] = normalizedParams[key]
+                    }
+                }
+                cleanDirectParams = rest
+            }
             return await Promise.resolve(tool.handler(cleanDirectParams))
         } catch (error) {
             if (
@@ -128,6 +128,16 @@ function invokeGroupToolMethod(
     }
 }
 
+/**
+ * Create a group API from tool definitions.
+ * Each tool becomes a method on the group object.
+ *
+ * @param groupName - Tool group name (e.g., 'core', 'search')
+ * @param tools - Tool definitions for this group
+ * @param dispatcher - Optional dispatch gate; when provided, calls go
+ *   through callTool() rather than tool.handler() for full middleware enforcement.
+ * @param healingEnabled - Whether agent-healing method aliases and error hints are enabled.
+ */
 export function createGroupApi(
     groupName: string,
     tools: ToolDefinition[],

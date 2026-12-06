@@ -25,6 +25,7 @@ import {
   stageGitPaths,
   toPosixRelPath,
   type ResolvedLibUpstream,
+  type ScannedVendorSourceSpecifiers,
 } from './sync-vendor-workflow.js';
 import { collectModuleSpecifiers } from './vendor-import-scanner.js';
 import { hasHostScriptReferences, neutralizeVendoredDoc } from './vendor-doc-neutralizer.js';
@@ -32,12 +33,20 @@ import { hasHostScriptReferences, neutralizeVendoredDoc } from './vendor-doc-neu
 const BUILTIN_MODULES = new Set(builtinModules);
 
 /**
- * Extract relative and third-party package specifiers using TypeScript's lightweight preprocessor scan.
+ * Extract relative and third-party package specifiers using the lightweight ESM specifier scanner (`collectModuleSpecifiers`).
  */
-function classifyVendorSpecifiers(source: string): { relative: string[]; packages: Set<string> } {
+function classifyVendorSpecifiers(
+  source: string,
+  precomputed?: ScannedVendorSourceSpecifiers
+): { relative: string[]; packages: Set<string> } {
   const relativeSpecifiers: string[] = [];
   const packages = new Set<string>();
-  for (const specifier of collectModuleSpecifiers(source)) {
+  const matchesPrecomputed =
+    precomputed !== undefined &&
+    (precomputed.sourceText === source ||
+      (precomputed.renderedText !== undefined && precomputed.renderedText === source));
+  const specifiers = matchesPrecomputed ? precomputed.specifiers : collectModuleSpecifiers(source);
+  for (const specifier of specifiers) {
     if (specifier.startsWith('.')) {
       relativeSpecifiers.push(specifier);
       continue;
@@ -128,7 +137,8 @@ function stageVendorWrites(
   cwd: string,
   upstreams: ReadonlyMap<string, ResolvedLibUpstream>,
   libsToSync: string[],
-  manifest: VendorManifest
+  manifest: VendorManifest,
+  preScannedSpecifiers?: ReadonlyMap<string, ScannedVendorSourceSpecifiers>
 ): {
   writes: StagedWrite[];
   stagedTsSources: Map<string, string>;
@@ -159,7 +169,11 @@ function stageVendorWrites(
       assertNoSymlinkInSubpath(vendorRoot, destFile, `vendor destination ${lib}`);
       stagedPaths.add(destFile);
       if (file.endsWith('.ts')) {
-        const cleanContent = renderVendoredTs(readFileSync(srcFile, 'utf8'));
+        const key = `${lib}/${file.replace(/\\/g, '/')}`;
+        const cached = preScannedSpecifiers?.get(key);
+        const rawSource = cached !== undefined ? cached.sourceText : readFileSync(srcFile, 'utf8');
+        const cleanContent = renderVendoredTs(rawSource);
+        if (cached !== undefined) cached.renderedText = cleanContent;
         stagedTsSources.set(destFile, cleanContent);
         writes.push({ kind: 'ts', destFile, content: cleanContent });
       } else if (file.endsWith('.md')) {
@@ -185,7 +199,8 @@ function targetExists(target: string, existingTargets: Set<string>, missingTarge
 
 function validateVendorLibraries(
   cwd: string, libsToSync: string[], manifest: VendorManifest, declared: ReadonlySet<string>,
-  stagedTsSources?: ReadonlyMap<string, string>, stagedPaths?: ReadonlySet<string>
+  stagedTsSources?: ReadonlyMap<string, string>, stagedPaths?: ReadonlySet<string>,
+  preScannedSpecifiers?: ReadonlyMap<string, ScannedVendorSourceSpecifiers>
 ): { unresolved: Map<string, Set<string>>; missing: Map<string, Set<string>> } {
   const missing = new Map<string, Set<string>>();
   const unresolved = new Map<string, Set<string>>();
@@ -199,7 +214,10 @@ function validateVendorLibraries(
       if (!file.endsWith('.ts')) continue;
       const filePath = resolve(join(libRoot, file));
       const source = stagedTsSources?.get(filePath) ?? readFileSync(filePath, 'utf8');
-      const { relative: relativeSpecifiers, packages } = classifyVendorSpecifiers(source);
+      const { relative: relativeSpecifiers, packages } = classifyVendorSpecifiers(
+        source,
+        preScannedSpecifiers?.get(`${lib}/${file.replace(/\\/g, '/')}`)
+      );
       for (const specifier of relativeSpecifiers) {
         const target = resolve(dirname(filePath), specifier.replace(/\.js$/, '.ts'));
         const targetRel = relative(libRoot, target);
@@ -313,10 +331,23 @@ function resolveSelectedLibs(vendorData: VendorManifest, rawLib?: string): strin
 }
 
 function validateAndAssertLibraries(
-  cwd: string, libsToSync: string[], manifest: VendorManifest, resolveUpstreamDeps: () => Record<string, string>, staged?: ReturnType<typeof stageVendorWrites>
+  cwd: string,
+  libsToSync: string[],
+  manifest: VendorManifest,
+  resolveUpstreamDeps: () => Record<string, string>,
+  staged?: ReturnType<typeof stageVendorWrites>,
+  preScannedSpecifiers?: ReadonlyMap<string, ScannedVendorSourceSpecifiers>
 ): void {
   const declared = readDeclaredPackages(cwd);
-  const { unresolved, missing } = validateVendorLibraries(cwd, libsToSync, manifest, declared, staged?.stagedTsSources, staged?.stagedPaths);
+  const { unresolved, missing } = validateVendorLibraries(
+    cwd,
+    libsToSync,
+    manifest,
+    declared,
+    staged?.stagedTsSources,
+    staged?.stagedPaths,
+    preScannedSpecifiers
+  );
   assertNoVendorIssues(unresolved, missing, resolveUpstreamDeps);
 }
 
@@ -377,9 +408,9 @@ function runWriteMode(
     for (const [root, dirs] of dirsByRoot) assertCleanUpstreamLibPaths(root, dirs, allowDirty);
     const workingManifest = syncManifest ? structuredClone(vendorData) : vendorData;
     const reconciled = syncManifest ? reconcileManifestFiles(cwd, upstreams, libsToSync, workingManifest) : undefined;
-    const staged = stageVendorWrites(cwd, upstreams, libsToSync, workingManifest);
+    const staged = stageVendorWrites(cwd, upstreams, libsToSync, workingManifest, reconciled?.scannedSpecifiers);
     const uniqueRoots = [...dirsByRoot.keys()];
-    validateAndAssertLibraries(cwd, libsToSync, staged.nextManifest, () => readUpstreamDepRanges(uniqueRoots), staged);
+    validateAndAssertLibraries(cwd, libsToSync, staged.nextManifest, () => readUpstreamDepRanges(uniqueRoots), staged, reconciled?.scannedSpecifiers);
     commitStagedVendorWrites(cwd, vendorJsonPath, vendorData, libsToSync, upstreams, staged, { stage, json: jsonOutput, syncManifest }, reconciled);
   } finally {
     releaseLock();

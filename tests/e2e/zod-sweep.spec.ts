@@ -259,6 +259,7 @@ test.describe('Zod Sweep: GitHub', () => {
         'add_kanban_item',
         'move_kanban_item',
         'delete_kanban_item',
+        'create_github_project',
         'get_github_milestone',
         'create_github_milestone',
         'update_github_milestone',

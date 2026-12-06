@@ -7,7 +7,7 @@
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
 import type { ToolContext } from '../../../types/index.js'
 import type { SemanticSearchResult } from '../../../vector/vector-search-manager/index.js'
-import { passMetadataFilters } from './helpers.js'
+import { passMetadataFilters, prefetchAnchorsForChunk } from './team-search-helpers.js'
 
 type VectorManager = NonNullable<ToolContext['vectorManager']>
 type SearchFilterOpts = Parameters<typeof passMetadataFilters>[1]
@@ -55,6 +55,13 @@ function hydrateCandidateChunk(
         }
     }
 
+    const prefetchedAnchors = prefetchAnchorsForChunk(
+        db,
+        Array.from(entriesMap.keys()),
+        wsId,
+        filterOptions
+    )
+
     for (const candidate of chunk) {
         const entry = entriesMap.get(candidate.entryId)
         if (!entry) continue
@@ -64,7 +71,7 @@ function hydrateCandidateChunk(
             : wsId !== '*' && (entry.workspaceId ?? 'default') !== wsId
         if (wsMismatch) continue
         if (projectNumber !== undefined && entry.projectNumber !== projectNumber) continue
-        if (!passMetadataFilters(entry, filterOptions, db)) continue
+        if (!passMetadataFilters(entry, filterOptions, db, prefetchedAnchors)) continue
         out.push({
             entryId: candidate.entryId,
             entry,

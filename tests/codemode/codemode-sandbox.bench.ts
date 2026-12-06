@@ -14,6 +14,11 @@ import { callTool } from '../../src/handlers/tools/index.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import type { ToolContext } from '../../src/types/index.js'
 import { logger, type LogLevel } from '../../src/utils/logger.js'
+import { isRecord } from '../../src/utils/type-guards.js'
+
+function parseLogLevel(raw: string | undefined): LogLevel {
+    return raw === 'debug' || raw === 'info' || raw === 'warning' || raw === 'error' ? raw : 'info'
+}
 
 let db: DatabaseAdapter
 const runtime = new ServerRuntime()
@@ -32,6 +37,9 @@ let sessionContext: ToolContext
 let savedEncKey: string | undefined
 let savedDbEncKey: string | undefined
 let savedLogLevel: string | undefined
+
+const BENCH_CLAIM_IAT = Math.floor(Date.now() / 1000)
+const BENCH_CLAIM_EXP = BENCH_CLAIM_IAT + 3600
 
 const CLEAN_SCRIPT =
     'const res = await mj.core.getRecentEntries({ limit: 5, workspace_id: "bench-ws" }); return res.entries?.length ?? 0;'
@@ -61,12 +69,12 @@ beforeAll(async () => {
     db = new DatabaseAdapter(dbPath)
     await db.initialize()
     db.executeInTransaction(() => {
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < 1000; i++) {
             db.createEntry({
-                workspaceId: 'bench-ws',
-                projectNumber: 1,
-                content: `Code Mode benchmark entry ${i}`,
-                entryType: 'technical_note',
+                workspaceId: i % 5 === 0 ? 'bench-ws' : `ws-${i % 5}`,
+                projectNumber: (i % 4) + 1,
+                content: `Code Mode benchmark entry ${i} analyzing query selectivity and worker RPC overhead`,
+                entryType: i % 3 === 0 ? 'project_decision' : 'technical_note',
             })
         }
     })
@@ -84,8 +92,17 @@ beforeAll(async () => {
     if (!bundleProbe.journalApi) {
         throw new Error('Benchmark pre-flight failed for getOrCreateCodemodeBundle')
     }
-    const execProbe = (await runWithAuthContext(
-        { authenticated: true, claims: { sub: 'bench-preflight-1', scopes: ['full'] }, scopes: ['full'] },
+    const execProbe: unknown = await runWithAuthContext(
+        {
+            authenticated: true,
+            claims: {
+                sub: 'bench-preflight-1',
+                scopes: ['full'],
+                iat: BENCH_CLAIM_IAT,
+                exp: BENCH_CLAIM_EXP,
+            },
+            scopes: ['full'],
+        },
         () =>
             callTool(
                 'mj_execute_code',
@@ -95,12 +112,21 @@ beforeAll(async () => {
                 undefined,
                 config
             )
-    )) as { success?: boolean; result?: unknown; error?: unknown }
-    if (execProbe.success !== true || execProbe.result !== 2) {
+    )
+    if (!isRecord(execProbe) || execProbe['success'] !== true || execProbe['result'] !== 2) {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code: ${JSON.stringify(execProbe)}`)
     }
-    const rpcProbe = (await runWithAuthContext(
-        { authenticated: true, claims: { sub: 'bench-preflight-2', scopes: ['full'] }, scopes: ['full'] },
+    const rpcProbe: unknown = await runWithAuthContext(
+        {
+            authenticated: true,
+            claims: {
+                sub: 'bench-preflight-2',
+                scopes: ['full'],
+                iat: BENCH_CLAIM_IAT,
+                exp: BENCH_CLAIM_EXP,
+            },
+            scopes: ['full'],
+        },
         () =>
             callTool(
                 'mj_execute_code',
@@ -110,8 +136,8 @@ beforeAll(async () => {
                 undefined,
                 config
             )
-    )) as { success?: boolean; result?: unknown; error?: unknown }
-    if (rpcProbe.success !== true || rpcProbe.result !== 5) {
+    )
+    if (!isRecord(rpcProbe) || rpcProbe['success'] !== true || rpcProbe['result'] !== 5) {
         throw new Error(`Benchmark pre-flight failed for mj_execute_code RPC: ${JSON.stringify(rpcProbe)}`)
     }
 })
@@ -124,42 +150,65 @@ afterAll(() => {
     if (savedDbEncKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbEncKey
     if (savedLogLevel !== undefined) process.env['LOG_LEVEL'] = savedLogLevel
     else delete process.env['LOG_LEVEL']
-    logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
+    logger.setLevel(parseLogLevel(savedLogLevel))
 })
 
-test('validateSandboxCode (valid script)', async ({ bench }) => {
+let codemodeBenchSink = 0
+
+test('validateSandboxCode (valid script x200)', async ({ bench }) => {
     const runValidate = validateSandboxCode
-    await bench('validateSandboxCode (valid script)', () => {
-        runValidate(CLEAN_SCRIPT)
+    await bench('validateSandboxCode (valid script x200)', () => {
+        for (let i = 0; i < 200; i++) {
+            if (runValidate(CLEAN_SCRIPT).valid) codemodeBenchSink++
+        }
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
-test('healCodeModeScript (fast-path no-op)', async ({ bench }) => {
+test('healCodeModeScript (fast-path no-op x200)', async ({ bench }) => {
     const runHeal = healCodeModeScript
-    await bench('healCodeModeScript (fast-path no-op)', () => {
-        runHeal(CLEAN_SCRIPT)
+    await bench('healCodeModeScript (fast-path no-op x200)', () => {
+        for (let i = 0; i < 200; i++) {
+            codemodeBenchSink += runHeal(CLEAN_SCRIPT).length
+        }
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
-test('healCodeModeScript (import rewrite)', async ({ bench }) => {
+test('healCodeModeScript (import rewrite x200)', async ({ bench }) => {
     const runHeal = healCodeModeScript
-    await bench('healCodeModeScript (import rewrite)', () => {
-        runHeal(ALIASED_SCRIPT)
+    await bench('healCodeModeScript (import rewrite x200)', () => {
+        for (let i = 0; i < 200; i++) {
+            codemodeBenchSink += runHeal(ALIASED_SCRIPT).length
+        }
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
-test('getOrCreateCodemodeBundle (warm cache hit)', async ({ bench }) => {
+test('getOrCreateCodemodeBundle (warm cache hit x1000)', async ({ bench }) => {
     const getBundle = getOrCreateCodemodeBundle
-    await bench('getOrCreateCodemodeBundle (warm cache hit)', () => {
-        getBundle(sessionContext, sessionContext, false)
+    await bench('getOrCreateCodemodeBundle (warm cache hit x1000)', () => {
+        for (let i = 0; i < 1000; i++) {
+            codemodeBenchSink += getBundle(sessionContext, sessionContext, false).apiBindings ? 1 : 0
+        }
     }).run()
+    if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
     let scalarIter = 0
     await bench('callTool mj_execute_code (warm worker scalar)', async () => {
-        const res = (await runWithAuthContext(
-            { authenticated: true, claims: { sub: `bench-scalar-${String(++scalarIter)}`, scopes: ['full'] }, scopes: ['full'] },
+        const res: unknown = await runWithAuthContext(
+            {
+                authenticated: true,
+                claims: {
+                    sub: `bench-scalar-${String(++scalarIter)}`,
+                    scopes: ['full'],
+                    iat: BENCH_CLAIM_IAT,
+                    exp: BENCH_CLAIM_EXP,
+                },
+                scopes: ['full'],
+            },
             () =>
                 callTool(
                     'mj_execute_code',
@@ -169,8 +218,8 @@ test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
                     undefined,
                     config
                 )
-        )) as { success?: boolean; error?: unknown }
-        if (res.success !== true) {
+        )
+        if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`Scalar bench failed: ${JSON.stringify(res)}`)
         }
     }).run()
@@ -179,8 +228,17 @@ test('callTool mj_execute_code (warm worker scalar)', async ({ bench }) => {
 test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
     let rpcIter = 0
     await bench('callTool mj_execute_code (warm worker RPC)', async () => {
-        const res = (await runWithAuthContext(
-            { authenticated: true, claims: { sub: `bench-rpc-${String(++rpcIter)}`, scopes: ['full'] }, scopes: ['full'] },
+        const res: unknown = await runWithAuthContext(
+            {
+                authenticated: true,
+                claims: {
+                    sub: `bench-rpc-${String(++rpcIter)}`,
+                    scopes: ['full'],
+                    iat: BENCH_CLAIM_IAT,
+                    exp: BENCH_CLAIM_EXP,
+                },
+                scopes: ['full'],
+            },
             () =>
                 callTool(
                     'mj_execute_code',
@@ -190,8 +248,8 @@ test('callTool mj_execute_code (warm worker RPC)', async ({ bench }) => {
                     undefined,
                     config
                 )
-        )) as { success?: boolean; error?: unknown }
-        if (res.success !== true) {
+        )
+        if (!isRecord(res) || res['success'] !== true) {
             throw new Error(`RPC bench failed: ${JSON.stringify(res)}`)
         }
     }).run()
@@ -201,9 +259,18 @@ test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
     let burstIter = 0
     await bench('callTool mj_execute_code (4x concurrent burst)', async () => {
         const base = ++burstIter * 4
-        const results = (await Promise.all([0, 1, 2, 3].map((slot) =>
+        const results: unknown[] = await Promise.all([0, 1, 2, 3].map((slot) =>
             runWithAuthContext(
-                { authenticated: true, claims: { sub: `bench-burst-${String(base + slot)}`, scopes: ['full'] }, scopes: ['full'] },
+                {
+                    authenticated: true,
+                    claims: {
+                        sub: `bench-burst-${String(base + slot)}`,
+                        scopes: ['full'],
+                        iat: BENCH_CLAIM_IAT,
+                        exp: BENCH_CLAIM_EXP,
+                    },
+                    scopes: ['full'],
+                },
                 () =>
                     callTool(
                         'mj_execute_code',
@@ -214,9 +281,9 @@ test('callTool mj_execute_code (4x concurrent burst)', async ({ bench }) => {
                         config
                     )
             )
-        ))) as { success?: boolean; error?: unknown }[]
+        ))
         for (const res of results) {
-            if (res.success !== true) {
+            if (!isRecord(res) || res['success'] !== true) {
                 throw new Error(`Concurrent burst bench failed: ${JSON.stringify(res)}`)
             }
         }

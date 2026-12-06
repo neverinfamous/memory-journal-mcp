@@ -109,8 +109,11 @@ function countOwnKeys(obj: object): number {
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
-    const keyCount = countOwnKeys(registry)
     const cached = REGISTRY_INDEX_CACHE.get(registry)
+    if (cached !== undefined && Object.isFrozen(registry)) {
+        return cached
+    }
+    const keyCount = countOwnKeys(registry)
     if (cached?.keyCount === keyCount) {
         return cached
     }
@@ -247,18 +250,24 @@ export function matchRegistryByTagsOrContent(
     input: ResolutionInput,
     registry: Record<string, RegistryEntry>
 ): ResolvedContext | undefined {
-    const tagSet = new Set((input.tags ?? []).map((t) => t.toLowerCase().trim()))
-    const tagTokens = new Set<string>()
-    for (const tag of tagSet) {
-        tagTokens.add(tag)
-        for (const part of tag.split(/[-_:.]+/)) {
-            if (part.length >= 2) tagTokens.add(part)
-        }
-    }
-    const contentLower = (input.content ?? '').toLowerCase()
-
     // [INTENT] Longest keys first so composite projects win over their prefixes.
     const sortedEntries = getRegistryLookupIndex(registry).sortedNonSentinelEntries
+    if (sortedEntries.length === 0) return undefined
+    const hasTags = input.tags !== undefined && input.tags.length > 0
+    const hasContent = input.content !== undefined && input.content.length > 0
+    if (!hasTags && !hasContent) return undefined
+
+    const tagTokens = new Set<string>()
+    if (hasTags && input.tags !== undefined) {
+        for (const rawTag of input.tags) {
+            const tag = rawTag.toLowerCase().trim()
+            tagTokens.add(tag)
+            for (const part of tag.split(/[-_:.]+/)) {
+                if (part.length >= 2) tagTokens.add(part)
+            }
+        }
+    }
+    const contentLower = hasContent && input.content !== undefined ? input.content.toLowerCase() : ''
 
     for (const [key, entry] of sortedEntries) {
         const matchedAliases = collectAliasesForKey(key)

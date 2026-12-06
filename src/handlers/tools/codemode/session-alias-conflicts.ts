@@ -1,6 +1,7 @@
 import { ValidationError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
+import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import type { ToolContext } from '../../../types/index.js'
 import type { ExecuteCodeInput } from './payload-synthesizer.js'
@@ -19,7 +20,7 @@ const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
     'rebuildvectorindex', 'addtovectorindex', 'batchcreateentries', 'batchupdateentries',
     'batchdeleteentries', 'registerproject', 'updateproject', 'deleteproject', 'linkentries',
     'exportmarkdown', 'importmarkdown', 'importexternal', 'backupjournal', 'restorebackup',
-    'cleanupbackups', 'checkentrystaleness', 'creategithubissuewithentry',
+    'cleanupbackups', 'checkentrystaleness', 'optimizedatabase', 'creategithubproject', 'creategithubissuewithentry',
     'closegithubissuewithentry', 'creategithubmilestone', 'updategithubmilestone',
     'deletegithubmilestone', 'movekanbanitem', 'addkanbanitem', 'deletekanbanitem',
     'teamcreateentry', 'teamupdateentry', 'teamdeleteentry', 'teamrestoreentry',
@@ -49,7 +50,7 @@ const MJ_CALL_TOKEN_RE =
     /\bmj\s*\.\s*([a-zA-Z_$][\w$]*)(?:\s*\.\s*([a-zA-Z_$][\w$]*))?(?=\s*(?:\(|\)|\||$))/g
 
 const MUTATING_SYNTHESIS_METHOD_RE =
-    /\bmj\s*\.\s*(?:[a-zA-Z_$][\w$]*\s*\.\s*)?(?:team_?)?(?:batch_?|bulk_?)?(?:create|update|delete|restore|merge|link|unlink|backup|cleanup|import|rebuild|add|remove|register|consolidate|run_?auto_?prune|auto_?prune|prune|save_?memory|mark_?anchors|mark_?stale|close_?github|close_?issue|move_?kanban|set_?|append_?|export_?markdown|check_?(?:entry_?)?staleness|edit|modify|upsert|change_?role)[A-Za-z0-9_]*(?:\s*\)|\s*\(|\s*\|\|)/i
+    /\bmj\s*\.\s*(?:[a-zA-Z_$][\w$]*\s*\.\s*)?(?:team_?)?(?:batch_?|bulk_?)?(?:create|update|delete|restore|merge|link|unlink|backup|cleanup|import|rebuild|optimize|vacuum|add|remove|register|consolidate|run_?auto_?prune|auto_?prune|prune|save_?memory|mark_?anchors|mark_?stale|close_?github|close_?issue|move_?kanban|set_?|append_?|export_?markdown|check_?(?:entry_?)?staleness|edit|modify|upsert|change_?role)[A-Za-z0-9_]*(?:\s*\)|\s*\(|\s*\|\|)/i
 
 export function isSynthesizedMutatingCode(code: string): boolean {
     if (MUTATING_SYNTHESIS_METHOD_RE.test(code)) return true
@@ -106,24 +107,99 @@ function conflictError(error: string): { errorResponse: Record<string, unknown> 
     }
 }
 
+type ControlFlagKind = 'readonly' | 'dryrun' | 'usetestdb'
+
+const CONTROL_FLAG_CONFLICT_MESSAGES: Record<ControlFlagKind, string> = {
+    readonly: "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'.",
+    dryrun: "Conflicting values provided for 'dry_run' and 'dryRun'.",
+    usetestdb: "Conflicting values provided for 'use_test_db' and 'useTestDb'.",
+}
+
+function classifyControlFlagKey(k: string): ControlFlagKind | 'overpadded' | undefined {
+    const res = classifyControlFlagAlias(k)
+    if (res === 'none') return undefined
+    if (res === 'overpadded') return 'overpadded'
+    return res.kind
+}
+
+export function collectAndValidateCodeModeControlFlags(
+    input: ExecuteCodeInput,
+    rawParams: unknown
+): { readonlyRequested: boolean; isDryRun: boolean; useTestDb: boolean } {
+    let readonlyVal: boolean | undefined
+    let dryRunVal: boolean | undefined
+    let useTestDbVal: boolean | undefined
+    const rawRec = isRecord(rawParams) ? rawParams : undefined
+
+    const inspectRecord = (rec: Record<string, unknown>, skipRec?: Record<string, unknown>): void => {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            if (skipRec !== undefined && Object.hasOwn(skipRec, k)) continue
+            const kind = classifyControlFlagKey(k)
+            if (kind === undefined) continue
+            const v = rec[k]
+            if (v === undefined) continue
+            if (kind === 'overpadded') {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
+            if (typeof v !== 'boolean') {
+                throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
+            }
+            if (kind === 'readonly') {
+                if (readonlyVal !== undefined && readonlyVal !== v) {
+                    throw new ValidationError(CONTROL_FLAG_CONFLICT_MESSAGES.readonly)
+                }
+                readonlyVal = v
+            } else if (kind === 'dryrun') {
+                if (dryRunVal !== undefined && dryRunVal !== v) {
+                    throw new ValidationError(CONTROL_FLAG_CONFLICT_MESSAGES.dryrun)
+                }
+                dryRunVal = v
+            } else {
+                if (useTestDbVal !== undefined && useTestDbVal !== v) {
+                    throw new ValidationError(CONTROL_FLAG_CONFLICT_MESSAGES.usetestdb)
+                }
+                useTestDbVal = v
+            }
+        }
+    }
+
+    if (rawRec !== undefined) inspectRecord(rawRec)
+    inspectRecord(input, rawRec)
+    return {
+        readonlyRequested: readonlyVal === true,
+        isDryRun: dryRunVal === true,
+        useTestDb: useTestDbVal === true,
+    }
+}
+
 export function validateReadonlyAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
     validateNormalizedBooleanFlagConflicts(
         input,
         rawParams,
         'readonly',
-        "Conflicting values provided for 'readonly', 'readOnly', or 'read_only'."
+        CONTROL_FLAG_CONFLICT_MESSAGES.readonly
     )
 }
 
 function hasNormalizedBooleanAliasTrue(
     input: ExecuteCodeInput,
     rawParams: unknown,
-    normalizedName: string
+    normalizedName: ControlFlagKind
 ): boolean {
-    const hasTrue = (rec: Record<string, unknown>): boolean =>
-        Object.entries(rec).some(
-            ([k, v]) => k.replace(/_/g, '').toLowerCase() === normalizedName && v === true
-        )
+    const hasTrue = (rec: Record<string, unknown>): boolean => {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            const kind = classifyControlFlagKey(k)
+            if (kind === 'overpadded' && rec[k] !== undefined) {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
+            }
+            if (kind === normalizedName && rec[k] === true) {
+                return true
+            }
+        }
+        return false
+    }
     return hasTrue(input) || (isRecord(rawParams) && hasTrue(rawParams))
 }
 
@@ -142,29 +218,33 @@ export function hasUseTestDbAliasTrue(input: ExecuteCodeInput, rawParams?: unkno
 function validateNormalizedBooleanFlagConflicts(
     input: ExecuteCodeInput,
     rawParams: unknown,
-    normalizedName: string,
+    normalizedName: ControlFlagKind,
     errorMessage: string
 ): void {
     const rawRec = isRecord(rawParams) ? rawParams : undefined
-    const vals: boolean[] = []
-    const seen = new Set<string>()
-    const collect = (entries: [string, unknown][]): void => {
-        for (const [k, v] of entries) {
-            if (seen.has(k) || k.replace(/_/g, '').toLowerCase() !== normalizedName || v === undefined) {
-                continue
+    let firstVal: boolean | undefined
+    const check = (rec: Record<string, unknown>, skipRec?: Record<string, unknown>): void => {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            if (skipRec !== undefined && Object.hasOwn(skipRec, k)) continue
+            const kind = classifyControlFlagKey(k)
+            const v = rec[k]
+            if (v === undefined) continue
+            if (kind === 'overpadded') {
+                throw new ValidationError(`Invalid over-padded control flag key '${k.slice(0, 32)}…'.`)
             }
+            if (kind !== normalizedName) continue
             if (typeof v !== 'boolean') {
                 throw new ValidationError(`Invalid value for '${k}': must be a boolean.`)
             }
-            seen.add(k)
-            vals.push(v)
+            if (firstVal !== undefined && firstVal !== v) {
+                throw new ValidationError(errorMessage)
+            }
+            firstVal = v
         }
     }
-    if (rawRec !== undefined) collect(Object.entries(rawRec))
-    collect(Object.entries(input))
-    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
-        throw new ValidationError(errorMessage)
-    }
+    if (rawRec !== undefined) check(rawRec)
+    check(input, rawRec)
 }
 
 export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams: unknown): void {
@@ -172,7 +252,7 @@ export function validateDryRunAliasConflicts(input: ExecuteCodeInput, rawParams:
         input,
         rawParams,
         'dryrun',
-        "Conflicting values provided for 'dry_run' and 'dryRun'."
+        CONTROL_FLAG_CONFLICT_MESSAGES.dryrun
     )
 }
 
@@ -181,7 +261,7 @@ export function validateUseTestDbAliasConflicts(input: ExecuteCodeInput, rawPara
         input,
         rawParams,
         'usetestdb',
-        "Conflicting values provided for 'use_test_db' and 'useTestDb'."
+        CONTROL_FLAG_CONFLICT_MESSAGES.usetestdb
     )
 }
 
@@ -208,7 +288,7 @@ function resolveNonConflictingStringAlias(
 
 function canonicalProjectAliasComparable(val: unknown): string | undefined {
     if (typeof val === 'number') {
-        return Number.isSafeInteger(val) && val > 0 ? String(val) : String(val)
+        return String(val)
     }
     if (typeof val === 'string') {
         const trimmed = val.trim()

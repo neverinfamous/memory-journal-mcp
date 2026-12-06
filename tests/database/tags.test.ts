@@ -2,10 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import Database from 'better-sqlite3'
 import { NativeConnectionManager } from '../../src/database/sqlite-adapter/native-connection.js'
 import { TagsManager } from '../../src/database/sqlite-adapter/tags.js'
-
-vi.mock('../../src/utils/logger.js', () => ({
-    logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
-}))
+import { logger } from '../../src/utils/logger.js'
 
 function createTagsManager(): { conn: NativeConnectionManager; manager: TagsManager } {
     const conn = new NativeConnectionManager(':memory:')
@@ -41,6 +38,8 @@ describe('TagsManager', () => {
 
     beforeEach(() => {
         vi.clearAllMocks()
+        vi.spyOn(logger, 'error').mockImplementation(() => {})
+        vi.spyOn(logger, 'warning').mockImplementation(() => {})
         const setup = createTagsManager()
         conn = setup.conn
         manager = setup.manager

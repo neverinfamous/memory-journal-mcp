@@ -1,7 +1,7 @@
 /**
  * Search Group — Semantic Search Helpers
  *
- * Extracted from semantic-search.ts (Appendix B decomposition).
+ * Extracted from semantic-search.ts.
  */
 
 import type { z } from 'zod'
@@ -12,6 +12,15 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/write-scope.js'
 import type { SemanticSearchResult } from '../../../vector/vector-search-manager/index.js'
+
+const VECTOR_UNAVAILABLE_ERROR = {
+    success: false,
+    error: 'Vector manager unavailable',
+    code: 'CONFIGURATION_ERROR',
+    category: 'configuration',
+    suggestion: 'Ensure vector search is enabled and initialized before calling semantic_search.',
+    recoverable: true,
+} as const
 import { progressiveSearchVectorResults } from './semantic-candidate-hydration.js'
 import {
     passMetadataFilters,
@@ -20,7 +29,9 @@ import {
     resolveAuthorizedIncludeTeam,
     isTeamDbReady,
     type EntryWithSource,
+    type ISearchFilters,
 } from './helpers.js'
+import { prefetchAnchorsForChunk } from './team-search-helpers.js'
 import { SemanticSearchSchema } from './schemas.js'
 
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>
@@ -76,17 +87,6 @@ function computeSemanticInternalLimit(input: SemanticSearchInput): number {
     return hasFilters ? Math.min(Math.max(input.limit * 10, 100), 1000) : input.limit * 2
 }
 
-type VectorManagerWithPrefetch = VectorManager & {
-    searchByEntryId: (
-        entryId: number,
-        limit?: number,
-        threshold?: number,
-        workspaceId?: string,
-        projectNumber?: number,
-        prefetchedEntry?: JournalEntry
-    ) => Promise<SemanticSearchResult[]>
-}
-
 function buildPersonalSemanticSearch(
     db: IDatabaseAdapter,
     vectorManager: VectorManager,
@@ -95,9 +95,12 @@ function buildPersonalSemanticSearch(
     projectNumber: number | undefined,
     internalLimit: number,
     threshold: number,
-    filterOptions: Record<string, unknown>
+    filterOptions: ISearchFilters
 ):
-    | { personalPromise: Promise<SemanticSearchResult[]>; effectiveQuery: string | undefined }
+    | {
+          personalPromise: Promise<{ results: SemanticSearchResult[]; alreadyFiltered: boolean }>
+          effectiveQuery: string | undefined
+      }
     | { errorResponse: Record<string, unknown> } {
     if (input.entry_id === undefined) {
         const hasPostFilters = internalLimit > input.limit * 2
@@ -121,8 +124,11 @@ function buildPersonalSemanticSearch(
                     hasTagFilters,
                     hasPostFilters,
                 })
-                if (progressive !== null) return progressive
-                return vectorManager.search(query, internalLimit, threshold, wsId, projectNumber)
+                if (progressive !== null) return { results: progressive, alreadyFiltered: true }
+                return {
+                    results: await vectorManager.search(query, internalLimit, threshold, wsId, projectNumber),
+                    alreadyFiltered: false,
+                }
             })(),
         }
     }
@@ -134,22 +140,17 @@ function buildPersonalSemanticSearch(
                 error: `Entry ${String(input.entry_id)} not found`,
                 code: 'RESOURCE_NOT_FOUND',
                 category: 'resource',
+                suggestion: 'Verify the entry_id, workspace_id, and project_number, then retry.',
                 recoverable: true,
                 ...(input.query !== undefined ? { query: input.query } : {}),
             },
         }
     }
-    const managerWithPrefetch = vectorManager as VectorManagerWithPrefetch
     return {
         effectiveQuery: input.query ?? seed.content,
-        personalPromise: managerWithPrefetch.searchByEntryId(
-            input.entry_id,
-            internalLimit,
-            threshold,
-            wsId,
-            projectNumber,
-            seed
-        ),
+        personalPromise: vectorManager
+            .searchByEntryId(input.entry_id, internalLimit, threshold, wsId, projectNumber, seed)
+            .then((results) => ({ results, alreadyFiltered: false })),
     }
 }
 
@@ -160,11 +161,12 @@ async function runSemanticSearchQueries(
     wsId: string,
     projectNumber: number | undefined,
     internalLimit: number,
-    filterOptions: Record<string, unknown>,
+    filterOptions: ISearchFilters,
     includeTeam: boolean
 ): Promise<
     | {
           results: SemanticSearchResult[]
+          alreadyFiltered: boolean
           effectiveQuery: string | undefined
           teamEntries: EntryWithSource[]
       }
@@ -204,15 +206,16 @@ async function runSemanticSearchQueries(
               })
             : Promise.resolve<EntryWithSource[]>([])
 
-    const [results, teamEntries] = await Promise.all([personalPromise, teamPromise])
-    return { results, effectiveQuery, teamEntries }
+    const [{ results, alreadyFiltered }, teamEntries] = await Promise.all([personalPromise, teamPromise])
+    return { results, alreadyFiltered, effectiveQuery, teamEntries }
 }
 
 function hydratePersonalSemanticEntries(
     db: IDatabaseAdapter,
     results: SemanticSearchResult[],
+    alreadyFiltered: boolean,
     input: SemanticSearchInput,
-    filterOptions: Record<string, unknown>,
+    filterOptions: ISearchFilters,
     wsId: string
 ): EntryWithSource[] {
     const unhydratedIds: number[] = []
@@ -223,11 +226,44 @@ function hydratePersonalSemanticEntries(
     }
     const fallbackMap = unhydratedIds.length > 0 ? db.getEntriesByIds(unhydratedIds, wsId) : null
 
+    if (!alreadyFiltered) {
+        const needTags =
+            (filterOptions.tags !== undefined && filterOptions.tags.length > 0) ||
+            (filterOptions.excludeTags !== undefined && filterOptions.excludeTags.length > 0)
+        if (needTags) {
+            const missingTagEntries: JournalEntry[] = []
+            for (const r of results) {
+                const entry = extractHydratedEntry(r) ?? fallbackMap?.get(r.entryId)
+                if (entry !== undefined && !Array.isArray(entry.tags)) {
+                    missingTagEntries.push(entry)
+                }
+            }
+            if (missingTagEntries.length > 0) {
+                const tagsMap = db.getTagsForEntries(missingTagEntries.map((e) => e.id))
+                for (const entry of missingTagEntries) {
+                    entry.tags = tagsMap.get(entry.id) ?? []
+                }
+            }
+        }
+    }
+
+    const resolvedIds: number[] = []
+    if (!alreadyFiltered) {
+        for (const r of results) {
+            const entry = extractHydratedEntry(r) ?? fallbackMap?.get(r.entryId)
+            if (entry !== undefined) resolvedIds.push(entry.id)
+        }
+    }
+    const prefetchedAnchors =
+        !alreadyFiltered && resolvedIds.length > 0
+            ? prefetchAnchorsForChunk(db, resolvedIds, wsId, filterOptions)
+            : undefined
+
     const entries: EntryWithSource[] = []
     for (const r of results) {
         const entry = extractHydratedEntry(r) ?? fallbackMap?.get(r.entryId)
         if (entry === undefined) continue
-        if (!passMetadataFilters(entry, filterOptions, db)) continue
+        if (!alreadyFiltered && !passMetadataFilters(entry, filterOptions, db, prefetchedAnchors)) continue
         if (input.entry_id !== undefined && entry.id === input.entry_id) continue
         entries.push({
             ...entry,
@@ -265,7 +301,7 @@ function buildSemanticFilterOptions(
     projectNumber: number | undefined,
     includeTeam: boolean,
     config?: ToolContext['config']
-): Record<string, unknown> {
+): ISearchFilters {
     return {
         isPersonal: input.is_personal,
         projectNumber,
@@ -288,10 +324,11 @@ function mergeAndFormatSemanticResponse(
     context: ToolContext,
     vectorManager: VectorManager,
     input: SemanticSearchInput,
-    filterOptions: Record<string, unknown>,
+    filterOptions: ISearchFilters,
     wsId: string,
     queryOutcome: {
         results: SemanticSearchResult[]
+        alreadyFiltered: boolean
         effectiveQuery: string | undefined
         teamEntries: EntryWithSource[]
     }
@@ -299,6 +336,7 @@ function mergeAndFormatSemanticResponse(
     const personalEntries = hydratePersonalSemanticEntries(
         context.db,
         queryOutcome.results,
+        queryOutcome.alreadyFiltered,
         input,
         filterOptions,
         wsId
@@ -360,7 +398,7 @@ export async function executeSemanticSearch(
 
         const preconditionError = validateSemanticSearchPreconditions(input, vectorManager)
         if (preconditionError !== undefined || !vectorManager) {
-            return preconditionError ?? { success: false, error: 'Vector manager unavailable' }
+            return preconditionError ?? VECTOR_UNAVAILABLE_ERROR
         }
         if (
             input.start_date !== undefined &&

@@ -22,7 +22,7 @@ The MCP server natively binds its embedded metrics server strictly to loopback (
 
 ## Dashboards (`pup` CLI)
 
-- Sync Datadog dashboards (`my6-q9k-682` `datadog-dashboard.json`, `79q-b3r-jhu` `datadog-ai-dashboard.json`) via `node test-server/infrastructure/scripts/backup-dashboards.mjs` and `upload-dashboards.mjs`.
+- Sync Datadog dashboards (`datadog-dashboard.json` via `DD_DASHBOARD_ID_OVERVIEW`, `datadog-ai-dashboard.json` via `DD_DASHBOARD_ID_AI`) via `node test-server/infrastructure/scripts/backup-dashboards.mjs` and `upload-dashboards.mjs`.
 
 ## Ports
 - Grafana: `3002` (admin/admin)

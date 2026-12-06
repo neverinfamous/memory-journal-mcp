@@ -80,6 +80,7 @@ function buildPruneAbortResponse(
         error,
         code: 'INTERNAL_ERROR',
         category: 'internal',
+        suggestion: 'Check backup directory permissions and disk space, then retry run_auto_prune.',
         recoverable: true,
         archivedCount: counts.archivedCount,
         prunedCount: counts.prunedCount,
@@ -136,6 +137,7 @@ async function executeRunAutoPrune(
                 error: 'Team database is not configured.',
                 code: 'CONFIGURATION_ERROR',
                 category: 'configuration',
+                suggestion: 'Set TEAM_DB_PATH or --team-db before running team auto-prune.',
                 recoverable: false,
             }
         }
@@ -224,6 +226,7 @@ function executeOptimizeDatabase(
                 error: 'Team database is not configured.',
                 code: 'CONFIGURATION_ERROR',
                 category: 'configuration',
+                suggestion: 'Set TEAM_DB_PATH or --team-db before optimizing the team database.',
                 recoverable: false,
             }
         }

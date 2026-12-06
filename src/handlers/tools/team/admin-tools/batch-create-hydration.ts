@@ -1,5 +1,5 @@
 /**
- * Team Batch Create Hydration Helpers (M12 / Appendix A)
+ * Team Batch Create Hydration Helpers
  *
  * Pre-fetches commit anchors and resolves GitHub issue URLs for `team_batch_create_entries`,
  * matching the personal `batch_create_entries` pipeline without growing `batch-create-helpers.ts`.
@@ -29,20 +29,16 @@ async function hydrateSingleTeamEntry(
     prefetchedCommitFiles: Awaited<ReturnType<typeof prefetchBatchCommitFiles>>
 ): Promise<Parameters<TeamDbInstance['createEntries']>[0][number]> {
     const { e, author, projectNumber, workspaceId } = item
-    const resolvedIssueUrl = await resolveIssueUrl(
-        context,
-        projectNumber,
-        e.issue_number,
-        e.issue_url,
-        workspaceId
-    )
-    const resolvedAnchors = await resolveEntryAnchors(
-        e.anchors,
-        e.auto_context,
-        workspaceId,
-        context,
-        prefetchedCommitFiles
-    )
+    const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
+        resolveIssueUrl(context, projectNumber, e.issue_number, e.issue_url, workspaceId),
+        resolveEntryAnchors(
+            e.anchors,
+            e.auto_context,
+            workspaceId,
+            context,
+            prefetchedCommitFiles
+        ),
+    ])
     return {
         content: e.content,
         entryType: e.entry_type,

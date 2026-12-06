@@ -1,4 +1,5 @@
 import { isRecord } from './shared-utils.js'
+import { applyBackupInterceptions } from './backup-interceptions.js'
 
 const GITHUB_METHODS: ReadonlySet<string> = new Set([
     'get_github_issues',
@@ -19,6 +20,8 @@ const GITHUB_METHODS: ReadonlySet<string> = new Set([
     'addKanbanItem',
     'delete_kanban_item',
     'deleteKanbanItem',
+    'create_github_project',
+    'createGithubProject',
     'create_github_issue_with_entry',
     'createGithubIssueWithEntry',
     'close_github_issue_with_entry',
@@ -119,6 +122,13 @@ const MILESTONE_WRITE_LEAVES: ReadonlySet<string> = new Set([
     'create_github_milestone', 'createGithubMilestone',
     'update_github_milestone', 'updateGithubMilestone',
 ])
+const CREATE_PROJECT_LEAVES: ReadonlySet<string> = new Set([
+    'create_github_project', 'createGithubProject',
+])
+const TEMPLATE_PROJECT_ALIASES = ['template_project', 'template'] as const
+const TEMPLATE_PROJECT_CONFLICT_AWARE_ALIASES: ReadonlySet<string> = new Set(
+    TEMPLATE_PROJECT_ALIASES
+)
 const CLOSE_ISSUE_LEAVES: ReadonlySet<string> = new Set([
     'close_github_issue', 'closeGithubIssue',
     'close_github_issue_with_entry', 'closeGithubIssueWithEntry',
@@ -129,10 +139,6 @@ const STATE_PARAM_LEAVES: ReadonlySet<string> = new Set([
     'get_github_milestones', 'getGithubMilestones',
 ])
 const GITHUB_CONTEXT_LEAVES: ReadonlySet<string> = new Set(['get_github_context', 'getGithubContext'])
-const BACKUP_CREATE_METHODS: ReadonlySet<string> = new Set(['backup_journal', 'backupJournal', 'team_backup', 'teamBackup'])
-const BACKUP_LIST_METHODS: ReadonlySet<string> = new Set(['list_backups', 'listBackups', 'team_list_backups', 'teamListBackups'])
-const BACKUP_RESTORE_METHODS: ReadonlySet<string> = new Set(['restore_backup', 'restoreBackup', 'team_restore_backup', 'teamRestoreBackup'])
-const BACKUP_CLEANUP_METHODS: ReadonlySet<string> = new Set(['cleanup_backups', 'cleanupBackups', 'team_cleanup_backups', 'teamCleanupBackups'])
 
 function leafEquals(methodName: string, names: ReadonlySet<string>): boolean {
     return names.has(methodLeaf(methodName))
@@ -141,24 +147,51 @@ function leafEquals(methodName: string, names: ReadonlySet<string>): boolean {
 function mapGithubTextKeys(methodName: string, obj: Record<string, unknown>): void {
     const isCreateIssue = leafEquals(methodName, CREATE_ISSUE_LEAVES)
     const isMilestoneWrite = leafEquals(methodName, MILESTONE_WRITE_LEAVES)
+    const isCreateProject = leafEquals(methodName, CREATE_PROJECT_LEAVES)
     const isCloseIssue = leafEquals(methodName, CLOSE_ISSUE_LEAVES)
+
+    if (isCreateProject) {
+        if (obj['name'] !== undefined) {
+            if (obj['title'] === undefined) {
+                obj['title'] = obj['name']
+                Reflect.deleteProperty(obj, 'name')
+            } else if (Object.is(obj['title'], obj['name'])) {
+                Reflect.deleteProperty(obj, 'name')
+            }
+        }
+        if (obj['short_description'] !== undefined) {
+            if (obj['description'] === undefined) {
+                obj['description'] = obj['short_description']
+                Reflect.deleteProperty(obj, 'short_description')
+            } else if (Object.is(obj['description'], obj['short_description'])) {
+                Reflect.deleteProperty(obj, 'short_description')
+            }
+        }
+        remapSingularNumberAliases(
+            obj,
+            'template_project_number',
+            TEMPLATE_PROJECT_ALIASES,
+            TEMPLATE_PROJECT_CONFLICT_AWARE_ALIASES
+        )
+    }
+
+    if (isCreateIssue && obj['journal_content'] !== undefined) {
+        if (obj['entry_content'] === undefined) {
+            obj['entry_content'] = obj['journal_content']
+            Reflect.deleteProperty(obj, 'journal_content')
+        } else if (obj['entry_content'] === obj['journal_content']) {
+            Reflect.deleteProperty(obj, 'journal_content')
+        }
+    }
 
     for (const key of ['text', 'message', 'description'] as const) {
         if (obj[key] === undefined) continue
         if (isCreateIssue) {
-            if (obj['journal_content'] !== undefined) {
-                if (obj['entry_content'] === undefined) {
-                    obj['entry_content'] = obj['journal_content']
-                    Reflect.deleteProperty(obj, 'journal_content')
-                } else if (obj['entry_content'] === obj['journal_content']) {
-                    Reflect.deleteProperty(obj, 'journal_content')
-                }
-            }
             if (obj['body'] === undefined) {
                 obj['body'] = obj[key]
                 Reflect.deleteProperty(obj, key)
             }
-        } else if (isMilestoneWrite) {
+        } else if (isMilestoneWrite || isCreateProject) {
             if (key !== 'description' && obj['title'] === undefined) {
                 obj['title'] = obj[key]
                 Reflect.deleteProperty(obj, key)
@@ -266,60 +299,48 @@ function splitOwnerRepoSlug(obj: Record<string, unknown>): void {
     }
 }
 
-const BACKUP_NAME_ALIASES = ['description', 'message', 'text', 'path', 'q', 'keep', 'mode'] as const
-const BACKUP_RESTORE_ALIASES = ['path', 'file', 'text', 'message', 'description', 'q', 'keep', 'mode'] as const
-const BACKUP_CLEANUP_ALIASES = ['keep', 'limit', 'q', 'mode', 'text', 'message', 'description', 'path'] as const
-
-function promoteFirstBackupAlias(
-    obj: Record<string, unknown>,
-    aliases: readonly string[],
-    canonicalKey: string
-): void {
-    if (obj[canonicalKey] !== undefined) return
-    for (const k of aliases) {
-        const val = obj[k]
-        if (val !== undefined && obj[canonicalKey] === undefined) {
-            obj[canonicalKey] = val
-            Reflect.deleteProperty(obj, k)
-        } else if (val === undefined) {
-            Reflect.deleteProperty(obj, k)
+function resolveGithubRepoAlias(
+    obj: Record<string, unknown>
+): { error: Record<string, unknown> } | null {
+    for (const aliasKey of ['repo_name', 'repoName', 'repository'] as const) {
+        if (!(aliasKey in obj)) continue
+        const aliasVal = obj[aliasKey]
+        if (aliasVal === undefined) {
+            Reflect.deleteProperty(obj, aliasKey)
+            continue
+        }
+        if (obj['repo'] === undefined) {
+            obj['repo'] = aliasVal
+            Reflect.deleteProperty(obj, aliasKey)
+            continue
+        }
+        if (
+            typeof obj['repo'] === 'string' &&
+            typeof aliasVal === 'string' &&
+            obj['repo'].trim().toLowerCase() === aliasVal.trim().toLowerCase()
+        ) {
+            Reflect.deleteProperty(obj, aliasKey)
+            continue
+        }
+        return {
+            error: {
+                success: false,
+                error: `Conflicting values provided for 'repo' and '${aliasKey}'.`,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                suggestion: "Pass only the canonical 'repo' parameter.",
+                recoverable: true,
+            },
         }
     }
+    return null
 }
 
-function applyGithubInterceptions(
+function validateGithubDisallowedParams(
     methodName: string,
-    rawObj: Record<string, unknown>,
-    alreadyCloned: boolean
-): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    const obj = alreadyCloned ? rawObj : { ...rawObj }
-
-    if (obj['repo'] === undefined && obj['repo_name'] !== undefined) {
-        obj['repo'] = obj['repo_name']
-        delete obj['repo_name']
-    }
-
-    splitOwnerRepoSlug(obj)
-    mapGithubTextKeys(methodName, obj)
-
-    const hasStateParam = leafEquals(methodName, STATE_PARAM_LEAVES)
-    if (hasStateParam && obj['keep'] !== undefined && obj['state'] === undefined) {
-        if (obj['keep'] === true) obj['state'] = 'open'
-        else if (obj['keep'] === false) obj['state'] = 'closed'
-        else if (typeof obj['keep'] === 'string') obj['state'] = obj['keep']
-        delete obj['keep']
-    }
-
-    mapKanbanAndMilestoneKeepAliases(methodName, obj)
-
-    if (
-        obj['summary_only'] === undefined &&
-        (obj['mode'] === 'summary' || obj['mode'] === 'full')
-    ) {
-        obj['summary_only'] = obj['mode'] === 'summary'
-        delete obj['mode']
-    }
-
+    hasStateParam: boolean,
+    obj: Record<string, unknown>
+): { error: Record<string, unknown> } | null {
     if (hasStateParam && (obj['q'] !== undefined || obj['query'] !== undefined || obj['search'] !== undefined)) {
         return {
             error: {
@@ -346,64 +367,41 @@ function applyGithubInterceptions(
         }
     }
 
-    return { obj }
+    return null
 }
 
-function applyBackupInterceptions(
+function applyGithubInterceptions(
     methodName: string,
     rawObj: Record<string, unknown>,
     alreadyCloned: boolean
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
     const obj = alreadyCloned ? rawObj : { ...rawObj }
+    const aliasErr = resolveGithubRepoAlias(obj)
+    if (aliasErr !== null) return aliasErr
 
-    if (BACKUP_CREATE_METHODS.has(methodName)) {
-        promoteFirstBackupAlias(obj, BACKUP_NAME_ALIASES, 'name')
+    splitOwnerRepoSlug(obj)
+    mapGithubTextKeys(methodName, obj)
+
+    const hasStateParam = leafEquals(methodName, STATE_PARAM_LEAVES)
+    if (hasStateParam && obj['keep'] !== undefined && obj['state'] === undefined) {
+        if (obj['keep'] === true) obj['state'] = 'open'
+        else if (obj['keep'] === false) obj['state'] = 'closed'
+        else if (typeof obj['keep'] === 'string') obj['state'] = obj['keep']
+        delete obj['keep']
     }
 
-    if (BACKUP_LIST_METHODS.has(methodName)) {
-        if (
-            obj['q'] !== undefined ||
-            obj['query'] !== undefined ||
-            obj['search'] !== undefined ||
-            obj['text'] !== undefined ||
-            obj['message'] !== undefined ||
-            obj['description'] !== undefined ||
-            obj['path'] !== undefined ||
-            obj['keep'] !== undefined ||
-            obj['mode'] !== undefined
-        ) {
-            return {
-                error: {
-                    success: false,
-                    error: `${methodName} does not support search queries or other parameters. It lists all available backups.`,
-                    code: 'VALIDATION_ERROR',
-                    category: 'validation',
-                    suggestion: 'Remove these parameters.',
-                    recoverable: true,
-                },
-            }
-        }
-        if (obj['limit'] !== undefined) {
-            return {
-                error: {
-                    success: false,
-                    error: `${methodName} does not support a limit parameter.`,
-                    code: 'VALIDATION_ERROR',
-                    category: 'validation',
-                    suggestion: 'Remove the limit parameter.',
-                    recoverable: true,
-                },
-            }
-        }
+    mapKanbanAndMilestoneKeepAliases(methodName, obj)
+
+    if (
+        obj['summary_only'] === undefined &&
+        (obj['mode'] === 'summary' || obj['mode'] === 'full')
+    ) {
+        obj['summary_only'] = obj['mode'] === 'summary'
+        delete obj['mode']
     }
 
-    if (BACKUP_RESTORE_METHODS.has(methodName)) {
-        promoteFirstBackupAlias(obj, BACKUP_RESTORE_ALIASES, 'filename')
-    }
-
-    if (BACKUP_CLEANUP_METHODS.has(methodName)) {
-        promoteFirstBackupAlias(obj, BACKUP_CLEANUP_ALIASES, 'keep_count')
-    }
+    const paramErr = validateGithubDisallowedParams(methodName, hasStateParam, obj)
+    if (paramErr !== null) return paramErr
 
     return { obj }
 }

@@ -20,8 +20,7 @@ import {
 } from '../../shared.js'
 import { sanitizeDisplayIdentifier } from '../../fencing-helpers.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
-import { logger } from '../../../../utils/logger.js'
-import type { InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
+import type { BriefingConfig, InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
 import { buildGitHubSection } from './github-section.js'
 import {
     safeBuildJournalContext,
@@ -30,6 +29,7 @@ import {
     type JournalContext,
 } from './context-section.js'
 import { formatUserMessage } from './user-message.js'
+import { relativeAge } from './user-message-sections.js'
 import { buildInsightsSection } from './insights-section.js'
 import { buildBriefingSystemSummary, type SystemContext } from './system-section.js'
 import {
@@ -39,6 +39,15 @@ import {
     resolveToolHintName,
 } from './graph-pivots-section.js'
 import { resolveBriefingScope } from './scope-resolver.js'
+import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
+import { resolveHintCodemodeAccess } from '../instructions.js'
+import {
+    createFanOutGate,
+    settleBriefingGitHubSection,
+    settleBriefingSystemSection,
+} from './fan-out.js'
+
+export { yieldForAsyncFanOut } from './fan-out.js'
 
 function parsePinSessionOption(uri: string): boolean {
     const hashIdx = uri.indexOf('#')
@@ -79,53 +88,61 @@ export const dynamicBriefingResource: InternalResourceDef = {
     },
 }
 
-function buildFallbackSystemContext(
-    config: typeof DEFAULT_BRIEFING_CONFIG,
-    workspaceId: string,
-    filterConfig?: ResourceContext['filterConfig']
-): SystemContext {
-    return {
-        version: '',
-        toolCount: 0,
-        resourceCount: 0,
-        promptCount: 0,
-        localTime: '',
-        gitHistory: null,
-        testHealth: null,
-        filterSummary: null,
-        isReadonly: filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false,
-        ioRootCount: config.allowedIoRoots?.length ?? 0,
-        hasCodeMap: false,
-        codeMapPath: null,
-        hasLocalRepo: false,
-        lastReleaseDaysAgo: null,
-        localCheck: null,
-        workspaceId,
-    }
-}
-
-function buildBriefingToolHints(filterConfig: ResourceContext['filterConfig']): {
+function buildBriefingToolHints(
+    filterConfig: ResourceContext['filterConfig'],
+    codemodeFullAccess: boolean
+): {
     expand: string
     link: string
     summary: string
     team: string
 } {
+    const resolvedLink = resolveToolHintName(
+        filterConfig,
+        'link_entries',
+        'mj.relationships.linkEntries',
+        'link_entries',
+        codemodeFullAccess
+    )
     const canLink =
-        !filterConfig ||
-        (!isFilterEffectivelyReadOnly(filterConfig) &&
-            resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries') !== '')
+        !filterConfig || (!isFilterEffectivelyReadOnly(filterConfig) && resolvedLink !== '')
     return {
         expand: resolveToolHintName(
             filterConfig,
             'visualize_relationships',
-            'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })'
+            'mj.relationships.visualizeRelationships({ entry_id, depth: 2 })',
+            'visualize_relationships',
+            codemodeFullAccess
         ),
-        link: canLink
-            ? resolveToolHintName(filterConfig, 'link_entries', 'mj.relationships.linkEntries')
-            : '',
-        summary: resolveToolHintName(filterConfig, 'get_entry_by_id', 'mj.core.getEntryById'),
-        team: resolveToolHintName(filterConfig, 'team_get_entry_by_id', 'mj.team.teamGetEntryById'),
+        link: canLink ? resolvedLink : '',
+        summary: resolveToolHintName(
+            filterConfig,
+            'get_entry_by_id',
+            'mj.core.getEntryById',
+            'get_entry_by_id',
+            codemodeFullAccess
+        ),
+        team: resolveToolHintName(
+            filterConfig,
+            'team_get_entry_by_id',
+            'mj.team.teamGetEntryById',
+            'team_get_entry_by_id',
+            codemodeFullAccess
+        ),
     }
+}
+
+function hasEnabledGithubFeatures(config: typeof DEFAULT_BRIEFING_CONFIG): boolean {
+    return (
+        config.issueCount > 0 ||
+        config.prCount > 0 ||
+        config.prStatusBreakdown ||
+        (config.milestoneCount ?? 3) > 0 ||
+        config.workflowCount > 0 ||
+        config.workflowStatusBreakdown ||
+        config.copilotReviews ||
+        config.insights !== false
+    )
 }
 
 function resolveGithubApiConfigured(
@@ -183,10 +200,15 @@ function buildBriefingGraphSection(
                   healthyDirtyPaths
               )
             : undefined
-    const graphStats = buildGraphContext(context, journal.workspaceId, journal.totalEntries, {
-        includeHubs: graphPivots === undefined || graphPivots.activeThreads.length === 0,
-        includeOrphanRatio: graphPivots === undefined,
-    })
+    const graphStats = buildGraphContext(
+        context,
+        journal.workspaceId,
+        journal.projectScoped === true ? undefined : journal.totalEntries,
+        {
+            includeHubs: graphPivots === undefined || graphPivots.activeThreads.length === 0,
+            includeOrphanRatio: graphPivots === undefined,
+        }
+    )
     return { graphPivots, graphStats }
 }
 
@@ -209,7 +231,10 @@ function renderBriefingUserMessage(params: {
         system
     )
     const toolNaming = resolveBriefingToolNaming(context.filterConfig)
-    const toolHints = buildBriefingToolHints(context.filterConfig)
+    const toolHints = buildBriefingToolHints(
+        context.filterConfig,
+        resolveHintCodemodeAccess(context)
+    )
     const latestPreviews = journal.latestEntries.map(
         (e) => `#${e.id} (${e.type})${degreeSuffix(graphPivots, e.id)}: ${e.preview}`
     )
@@ -218,12 +243,21 @@ function renderBriefingUserMessage(params: {
             ? team.teamLatestEntries.map((e) => `#${e.id} (${e.type}): ${e.preview}`)
             : undefined
     const summaryPreviews = journal.sessionSummaries
-        ? journal.sessionSummaries.map(
-              (s) => `#${s.id} (${s.type})${degreeSuffix(graphPivots, s.id)}: ${s.preview}`
-          )
+        ? journal.sessionSummaries.map((s) => {
+              const age = s.timestamp ? relativeAge(s.timestamp) : null
+              const staleDays = age?.endsWith('d ago') ? Number.parseInt(age, 10) : 0
+              const ageSuffix = Number.isFinite(staleDays) && staleDays >= 2 && age ? ` · ${age}` : ''
+              return `#${s.id} (${s.type})${degreeSuffix(graphPivots, s.id)}${ageSuffix}: ${s.preview}`
+          })
         : null
     const githubConfigured = resolveGithubApiConfigured(activeGithub, context.github)
     const ciSuppressed = github !== null ? github.ciSuppressed === true : true
+    const vectorUpgradeNotice = collectStaleVectorUpgradeNotice(
+        context,
+        config,
+        journal.workspaceId ?? system.workspaceId ?? config.defaultWorkspaceId ?? 'default',
+        team !== undefined
+    )
 
     return formatUserMessage({
         repoName: github?.repo ?? 'local',
@@ -249,11 +283,13 @@ function renderBriefingUserMessage(params: {
         includeTeam: config.includeTeam,
         teamConfigured: !!context.teamDb,
         githubConfigured,
+        githubFeaturesEnabled: hasEnabledGithubFeatures(config),
         ioRootCount: system.ioRootCount,
         hasLocalRepo: system.hasLocalRepo,
         ...(system.codeMapPath !== null ? { codeMapPath: system.codeMapPath } : {}),
         workspaceId: journal.workspaceId ?? system.workspaceId,
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
+        ...(vectorUpgradeNotice !== undefined ? { vectorUpgradeNotice } : {}),
     })
 }
 
@@ -262,47 +298,20 @@ function buildUnresolvedRepoBriefing(context: ResourceContext, unresolvedRepo: s
     const listHint = resolveToolHintName(
         context.filterConfig,
         'list_projects',
-        'mj.admin.listProjects'
+        'mj.admin.listProjects',
+        'list_projects',
+        resolveHintCodemodeAccess(context)
     )
+    const discoveryGuidance =
+        listHint !== ''
+            ? `Use \`${listHint}\` (or the project registry) to find a registered repository name`
+            : 'Check the project registry to find a registered repository name'
     return {
-        data: `# Briefing · ${safeRepo}\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. Use \`${listHint}\` (or the project registry) to find a registered repository name, or read \`memory://briefing/default\`.`,
+        data: `# Briefing · \`${safeRepo}\`\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. ${discoveryGuidance}, or read \`memory://briefing/default\`.`,
         annotations: {
             lastModified: new Date().toISOString(),
         },
     }
-}
-
-function settleBriefingGitHubSection(
-    githubSettled: PromiseSettledResult<Awaited<ReturnType<typeof buildGitHubSection>>>
-): Awaited<ReturnType<typeof buildGitHubSection>> {
-    if (githubSettled.status === 'fulfilled') return githubSettled.value
-    logger.warning('Briefing GitHub section failed (degraded)', {
-        module: 'BRIEFING',
-        operation: 'github-section',
-        error:
-            githubSettled.reason instanceof Error
-                ? githubSettled.reason.message
-                : String(githubSettled.reason),
-    })
-    return null
-}
-
-function settleBriefingSystemSection(
-    systemSettled: PromiseSettledResult<SystemContext>,
-    config: typeof DEFAULT_BRIEFING_CONFIG,
-    journalWorkspaceId: string,
-    filterConfig?: ResourceContext['filterConfig']
-): SystemContext {
-    if (systemSettled.status === 'fulfilled') return systemSettled.value
-    logger.warning('Briefing system section failed (degraded)', {
-        module: 'BRIEFING',
-        operation: 'system-section',
-        error:
-            systemSettled.reason instanceof Error
-                ? systemSettled.reason.message
-                : String(systemSettled.reason),
-    })
-    return buildFallbackSystemContext(config, journalWorkspaceId, filterConfig)
 }
 
 function resolveSystemRepoPath(
@@ -328,7 +337,34 @@ function resolveSystemRepoPath(
     return activeRepoPath ?? (suppressSystemCwd ? null : undefined)
 }
 
-export async function buildBriefingData(
+function buildBriefingSyncSections(
+    context: ResourceContext,
+    config: BriefingConfig,
+    activeProjectNumber: number | undefined,
+    activeWorkspaceId: string | undefined
+): {
+    journal: JournalContext
+    team: ReturnType<typeof buildTeamContext> | undefined
+    insights: ReturnType<typeof buildInsightsSection> | null
+} {
+    const journal = safeBuildJournalContext(context, config, activeProjectNumber, activeWorkspaceId)
+    const team = config.includeTeam
+        ? buildTeamContext(
+              context,
+              config,
+              activeProjectNumber,
+              activeWorkspaceId,
+              journal.mirrorCandidates
+          )
+        : undefined
+    const insights =
+        config.insights !== false && hasBriefingJournalData(journal)
+            ? buildInsightsSection(context, activeWorkspaceId, { includeTopImportance: false })
+            : null
+    return { journal, team, insights }
+}
+
+async function buildBriefingData(
     context: ResourceContext,
     targetRepo?: string,
     options?: { pinSession?: boolean }
@@ -351,13 +387,16 @@ export async function buildBriefingData(
         targetRepo
     )
 
-    // [INTENT] Start network/git work first so the synchronous SQLite journal queries overlap it.
+    // [INTENT] Start network/git work first so the synchronous SQLite journal queries overlap it;
+    // the bounded gate lets cold-cache repo resolution spawn its subprocesses before SQLite blocks.
+    const gate = createFanOutGate()
     const settledPromise = Promise.allSettled([
         buildGitHubSection(
             activeGithub,
             config,
             activeRepoPath !== undefined ? activeWorkspaceId : undefined,
-            ...(activeGithub !== undefined && context.runtime !== undefined ? [context.runtime] : [])
+            activeGithub !== undefined ? context.runtime : undefined,
+            gate.githubStarted
         ),
         buildBriefingSystemSummary(
             config,
@@ -365,23 +404,16 @@ export async function buildBriefingData(
             systemRepoPath,
             context.resourceCount,
             journalWorkspaceId,
-            { lite: true }
+            { lite: true, onFanOutStarted: gate.systemStarted }
         ),
     ])
-    const journal = safeBuildJournalContext(context, config, activeProjectNumber, activeWorkspaceId)
-    const team = config.includeTeam
-        ? buildTeamContext(
-              context,
-              config,
-              activeProjectNumber,
-              activeWorkspaceId,
-              journal.mirrorCandidates
-          )
-        : undefined
-    const insights =
-        config.insights !== false && hasBriefingJournalData(journal)
-            ? buildInsightsSection(context, activeWorkspaceId, { includeTopImportance: false })
-            : null
+    await gate.wait()
+    const { journal, team, insights } = buildBriefingSyncSections(
+        context,
+        config,
+        activeProjectNumber,
+        activeWorkspaceId
+    )
     const [githubSettled, systemSettled] = await settledPromise
     const github = settleBriefingGitHubSection(githubSettled)
     const system = settleBriefingSystemSection(

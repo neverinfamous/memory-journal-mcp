@@ -34,19 +34,169 @@ export function parseByteSizeValue(
     return undefined
 }
 
-/** Parses stringified `context` payloads, returning structured records for JSON objects. */
-export function parseStringContextPayload(raw: string): Record<string, unknown> {
+export const MAX_CONTEXT_JSON_DEPTH = 64
+export const MAX_CONTEXT_JSON_ELEMENTS = 25_000
+export const MAX_NESTED_CONTEXT_JSON_DEPTH = 12
+export const MAX_NESTED_CONTEXT_JSON_ELEMENTS = 2_000
+const FIRST_JSON_OBJECT_PROP_RE = /^\{\s*(?:"[^"\r\n\\]{1,64}"|'[^'\r\n\\]{1,64}')\s*:/
+const WRAPPER_KEY_TOKENS = ['"content"', '"entry"', '"entries"', '"updates"', '"text"'] as const
+
+function looksLikeJsonWrapperCandidate(trimmed: string): boolean {
+    let candidate = trimmed
+    if (candidate.startsWith('[')) {
+        candidate = candidate.slice(1).trimStart()
+    }
+    if (!candidate.startsWith('{')) return false
+    const head = candidate.slice(0, 512)
+    if (FIRST_JSON_OBJECT_PROP_RE.test(head)) return true
+    for (const token of WRAPPER_KEY_TOKENS) {
+        let pos = head.indexOf(token)
+        while (pos !== -1) {
+            let after = pos + token.length
+            while (after < head.length && (head[after] === ' ' || head[after] === '\t')) after++
+            if (head[after] === ':') return true
+            pos = head.indexOf(token, after)
+        }
+    }
+    return false
+}
+
+/**
+ * Single-pass $O(N)$ pre-`JSON.parse` structural depth and element-count check
+ * so stringified `context` payloads cannot amplify past object bounds.
+ */
+export function checkJsonStringStructuralBounds(
+    trimmed: string,
+    maxDepth: number,
+    maxElements: number
+): { overDepth: boolean; overElements: boolean } {
+    let inString = false
+    let escaped = false
+    let depth = 0
+    let elements = 0
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed.charCodeAt(i)
+        if (inString) {
+            if (escaped) {
+                escaped = false
+            } else if (ch === 0x5c) {
+                escaped = true
+            } else if (ch === 0x22) {
+                inString = false
+            }
+            continue
+        }
+        if (ch === 0x22) {
+            inString = true
+        } else if (ch === 0x7b || ch === 0x5b) {
+            depth++
+            if (depth > maxDepth) return { overDepth: true, overElements: false }
+            elements++
+            if (elements > maxElements) return { overDepth: false, overElements: true }
+        } else if (ch === 0x7d || ch === 0x5d) {
+            if (depth > 0) depth--
+        } else if (ch === 0x2c) {
+            elements++
+            if (elements > maxElements) return { overDepth: false, overElements: true }
+        }
+    }
+    return { overDepth: false, overElements: false }
+}
+
+interface BoundedStringContextOptions {
+    maxDepth?: number
+    maxElements?: number
+    failOnOverBounds?: boolean
+    rejectMalformedWrapper?: boolean
+    overBoundsError?: string
+}
+
+const MALFORMED_WRAPPER_ERROR =
+    'Malformed JSON string in context parameter (failed JSON.parse). Pass context as a plain JSON object (e.g., { content: "..." }) instead of a serialized string, or fix JSON escaping.'
+
+function parseBoundedStringContext(
+    raw: string,
+    opts?: BoundedStringContextOptions
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
     const trimmed = raw.trim()
+    const rejectMalformed = opts?.rejectMalformedWrapper === true
     const looksJson =
         (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
         (trimmed.startsWith('[') && trimmed.endsWith(']'))
-    if (!looksJson) return { content: raw, text: raw, raw }
+    if (!looksJson) {
+        if (rejectMalformed && looksLikeJsonWrapperCandidate(trimmed)) {
+            return { ok: false, error: MALFORMED_WRAPPER_ERROR }
+        }
+        return { ok: true, value: { content: raw, text: raw, raw } }
+    }
+    const bounds = checkJsonStringStructuralBounds(
+        trimmed,
+        opts?.maxDepth ?? MAX_CONTEXT_JSON_DEPTH,
+        opts?.maxElements ?? MAX_CONTEXT_JSON_ELEMENTS
+    )
+    if (bounds.overDepth || bounds.overElements) {
+        if (opts?.failOnOverBounds === true) {
+            return {
+                ok: false,
+                error:
+                    opts.overBoundsError ??
+                    'Context exceeds maximum nesting depth or element bounds.',
+            }
+        }
+        return { ok: true, value: { content: raw, text: raw, raw } }
+    }
     try {
         const parsed: unknown = JSON.parse(trimmed)
-        return isPlainContextRecord(parsed) ? parsed : { value: parsed, raw, text: raw, content: raw }
+        return {
+            ok: true,
+            value: isPlainContextRecord(parsed)
+                ? parsed
+                : { value: parsed, raw, text: raw, content: raw },
+        }
     } catch {
-        return { content: raw, text: raw, raw }
+        if (rejectMalformed && looksLikeJsonWrapperCandidate(trimmed)) {
+            return { ok: false, error: MALFORMED_WRAPPER_ERROR }
+        }
+        return { ok: true, value: { content: raw, text: raw, raw } }
     }
+}
+
+/** Parses stringified `context` payloads, returning structured records for JSON objects. */
+export function parseStringContextPayload(
+    raw: string,
+    opts?: { maxDepth?: number; maxElements?: number }
+): Record<string, unknown> {
+    const res = parseBoundedStringContext(raw, opts)
+    return res.ok ? res.value : { content: raw, text: raw, raw }
+}
+
+/**
+ * Parses top-level stringified `context` payloads and fails closed on malformed
+ * JSON wrapper strings (such as `{"content":...}`) or exceeded depth/element bounds
+ * so broken JSON is not silently persisted verbatim as `context.content`.
+ */
+export function parseTopLevelStringContextPayload(
+    raw: string,
+    opts?: { maxDepth?: number; maxElements?: number }
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+    return parseBoundedStringContext(raw, {
+        ...opts,
+        failOnOverBounds: true,
+        rejectMalformedWrapper: true,
+    })
+}
+
+/** Strict bounded parser for nested `executeCode` string `context` arguments. */
+export function parseNestedStringContextPayload(
+    raw: string
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+    return parseBoundedStringContext(raw, {
+        maxDepth: MAX_NESTED_CONTEXT_JSON_DEPTH,
+        maxElements: MAX_NESTED_CONTEXT_JSON_ELEMENTS,
+        failOnOverBounds: true,
+        rejectMalformedWrapper: true,
+        overBoundsError: 'Nested context exceeds maximum nesting depth or element bounds.',
+    })
 }
 
 const OPTIONAL_QUERY_SEARCH_FIELDS = [

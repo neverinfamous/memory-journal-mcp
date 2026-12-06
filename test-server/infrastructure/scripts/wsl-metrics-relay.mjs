@@ -79,6 +79,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, {
             'Content-Type': contentType,
             'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
         });
         res.end(method === 'HEAD' ? undefined : body);
     } catch (err) {

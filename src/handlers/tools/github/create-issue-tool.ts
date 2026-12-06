@@ -55,6 +55,7 @@ const CreateIssueHandlerInputSchema = z.preprocess(
             initial_status: strictNonBlankString('initial_status', 255).optional(),
             entry_content: z.string().max(MAX_CONTENT_LENGTH).optional(),
             tags: z.array(StrictTagNameSchema).max(50).optional(),
+            session_id: strictNonBlankString('session_id', 255).optional(),
         })
         .strict()
 )
@@ -129,7 +130,6 @@ async function executeCreateIssueOutbox(
     | {
           entryId: number
           issue: CreatedGitHubIssue
-          projectResult: IssueProjectResult | undefined
       }
 > {
     const { db } = context
@@ -141,6 +141,7 @@ async function executeCreateIssueOutbox(
                 ? `\nDescription: ${input.body.slice(0, 200)}${input.body.length > 200 ? '...' : ''}`
                 : '')
 
+    const effectiveSessionId = input.session_id ?? getRequestContext()?.sessionId
     const entry = db.createEntry({
         content: entryContent,
         entryType: 'planning',
@@ -150,6 +151,7 @@ async function executeCreateIssueOutbox(
         projectNumber,
         projectOwner: resolved.owner,
         workspaceId,
+        ...(effectiveSessionId !== undefined ? { sessionId: effectiveSessionId } : {}),
     })
 
     const issueRes = await dispatchCreateIssueOnGitHub(
@@ -162,31 +164,47 @@ async function executeCreateIssueOutbox(
     )
     if ('errorResponse' in issueRes) return issueRes
 
-    let projectResult: IssueProjectResult | undefined = undefined
-    if (projectNumber !== undefined && issueRes.issue.nodeId) {
-        projectResult = await addIssueToProject(
-            resolved.github,
-            resolved.owner,
-            resolved.repo,
-            issueRes.issue.nodeId,
-            projectNumber,
-            input.initial_status
-        )
-    } else if (projectNumber !== undefined) {
-        projectResult = { projectNumber, added: false, error: 'Issue nodeId unavailable' }
-    }
+    return { entryId: entry.id, issue: issueRes.issue }
+}
 
-    return { entryId: entry.id, issue: issueRes.issue, projectResult }
+function resolveCreateIssueWarnings(
+    initialStatus: string | undefined,
+    projectResult: IssueProjectResult | undefined,
+    indexStatus: Awaited<ReturnType<typeof autoIndexEntry>>
+): { projectItemError: string | undefined; combinedWarning: string | undefined } {
+    const vectorWarning =
+        indexStatus === 'failed'
+            ? 'Journal entry saved, but vector indexing failed.'
+            : undefined
+    const projectWarning =
+        projectResult !== undefined && !projectResult.added
+            ? (projectResult.error ?? 'Issue was created but it was not added to the project.')
+            : undefined
+    const statusError =
+        initialStatus !== undefined && projectResult?.initialStatus?.set !== true
+            ? (projectResult?.initialStatus?.error ??
+              `Initial status "${initialStatus}" could not be applied.`)
+            : undefined
+    const projectItemError = projectWarning ?? statusError
+    const combinedWarning =
+        projectItemError !== undefined && vectorWarning !== undefined
+            ? `${projectItemError}; ${vectorWarning}`
+            : (projectItemError ?? vectorWarning)
+    return { projectItemError, combinedWarning }
 }
 
 async function finalizeIssueJournalEntry(
     context: ToolContext,
     input: CreateIssueInput,
+    resolved: {
+        owner: string
+        repo: string
+        github: NonNullable<ToolContext['github']>
+    },
     entryId: number,
-    issue: { number: number; title: string; url: string },
+    issue: CreatedGitHubIssue,
     workspaceId: string,
-    projectNumber: number | undefined,
-    projectResult: IssueProjectResult | undefined
+    projectNumber: number | undefined
 ): Promise<Record<string, unknown>> {
     const { db } = context
     const finalContent =
@@ -206,30 +224,31 @@ async function finalizeIssueJournalEntry(
         workspaceId,
     })
 
-    const indexStatus = await autoIndexEntry(
-        context.vectorManager,
-        db,
-        updatedEntry ?? entryId,
-        workspaceId
+    const projectPromise: Promise<IssueProjectResult | undefined> =
+        projectNumber !== undefined && issue.nodeId !== undefined
+            ? addIssueToProject(
+                  resolved.github,
+                  resolved.owner,
+                  resolved.repo,
+                  issue.nodeId,
+                  projectNumber,
+                  input.initial_status
+              )
+            : Promise.resolve(
+                  projectNumber !== undefined
+                      ? { projectNumber, added: false, error: 'Issue nodeId unavailable' }
+                      : undefined
+              )
+
+    const [projectResult, indexStatus] = await Promise.all([
+        projectPromise,
+        autoIndexEntry(context.vectorManager, db, updatedEntry ?? entryId, workspaceId),
+    ])
+    const { projectItemError, combinedWarning } = resolveCreateIssueWarnings(
+        input.initial_status,
+        projectResult,
+        indexStatus
     )
-    const vectorWarning =
-        indexStatus === 'failed'
-            ? 'Journal entry saved, but vector indexing failed.'
-            : undefined
-    const projectWarning =
-        projectResult !== undefined && !projectResult.added
-            ? (projectResult.error ?? 'Issue was created but it was not added to the project.')
-            : undefined
-    const statusError =
-        input.initial_status !== undefined && projectResult?.initialStatus?.set !== true
-            ? (projectResult?.initialStatus?.error ??
-              `Initial status "${input.initial_status}" could not be applied.`)
-            : undefined
-    const projectItemError = projectWarning ?? statusError
-    const combinedWarning =
-        projectItemError !== undefined && vectorWarning !== undefined
-            ? `${projectItemError}; ${vectorWarning}`
-            : (projectItemError ?? vectorWarning)
 
     return {
         success: projectItemError === undefined,
@@ -287,6 +306,10 @@ const CreateGitHubIssueSchemaMcp = z.object({
         .optional()
         .describe('Alias for entry_content (custom journal content)'),
     tags: z.array(z.string()).optional().describe('Journal entry tags'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional session identifier for journal entry correlation'),
 })
 
 export function getCreateGitHubIssueTool(context: ToolContext): ToolDefinition {
@@ -340,11 +363,11 @@ export function getCreateGitHubIssueTool(context: ToolContext): ToolDefinition {
                 return await finalizeIssueJournalEntry(
                     context,
                     input,
+                    resolved,
                     outbox.entryId,
                     outbox.issue,
                     workspaceId,
-                    projectNumber,
-                    outbox.projectResult
+                    projectNumber
                 )
             } catch (err) {
                 return formatHandlerError(err)

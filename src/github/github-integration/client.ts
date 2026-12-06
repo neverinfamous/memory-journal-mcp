@@ -16,6 +16,71 @@ export interface CacheEntry<T> {
 type SimpleGitType = typeof simpleGitImport.simpleGit
 const simpleGit: SimpleGitType = simpleGitImport.simpleGit
 
+function isObjRecord(val: unknown): val is Record<string, unknown> {
+    return typeof val === 'object' && val !== null && !Array.isArray(val)
+}
+
+function isUnknownArr(val: unknown): val is readonly unknown[] {
+    return Array.isArray(val)
+}
+
+function estimateSerializedBytes(value: unknown, budget: number): number {
+    const stack: unknown[] = [value]
+    let total = 0
+    let seen: WeakSet<object> | undefined
+
+    while (stack.length > 0) {
+        if (total > budget) return total
+        const curr = stack.pop()
+        if (curr === null || curr === undefined) {
+            total += 4
+            continue
+        }
+        if (typeof curr === 'string') {
+            total += Buffer.byteLength(curr, 'utf8') + 2
+            continue
+        }
+        if (typeof curr === 'number') {
+            total += 16
+            continue
+        }
+        if (typeof curr === 'boolean') {
+            total += curr ? 4 : 5
+            continue
+        }
+        if (typeof curr !== 'object') {
+            total += 8
+            continue
+        }
+        if (curr instanceof Date) {
+            total += 28
+            continue
+        }
+        seen ??= new WeakSet()
+        if (seen.has(curr)) return 1024
+        seen.add(curr)
+        if (isUnknownArr(curr)) {
+            total += 2 + curr.length
+            for (let i = curr.length - 1; i >= 0; i--) {
+                stack.push(curr[i])
+            }
+            continue
+        }
+        if (!isObjRecord(curr)) {
+            total += 32
+            continue
+        }
+        total += 2
+        for (const k in curr) {
+            if (!Object.hasOwn(curr, k)) continue
+            total += Buffer.byteLength(k, 'utf8') + 4
+            if (total > budget) return total
+            stack.push(curr[k])
+        }
+    }
+    return total
+}
+
 export class GitHubClient {
     public octokit: OctokitClient | null = null
     public graphqlWithAuth: OctokitGraphqlFn | null = null
@@ -124,9 +189,9 @@ export class GitHubClient {
         const normalizedKey = this.normalizeCacheKey(key)
         let sizeBytes: number
         try {
-            sizeBytes = Buffer.byteLength(JSON.stringify(data) || '', 'utf8')
+            sizeBytes = estimateSerializedBytes(data, this.MAX_ENTRY_BYTES + 1)
         } catch {
-            sizeBytes = 1024 // Fallback rough estimate if circular
+            sizeBytes = 1024 // Fallback rough estimate
         }
 
         if (sizeBytes > this.MAX_ENTRY_BYTES) {

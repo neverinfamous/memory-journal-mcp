@@ -258,7 +258,7 @@ describe('pass 36 code quality', () => {
     })
 
     it('records the pass 36 prompt revision and restore rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()
         try {
@@ -267,7 +267,6 @@ describe('pass 36 code quality', () => {
             const text = rendered.messages.map((message) => message.content.text).join('\n')
             expect(text).toContain('exemptedOver80')
             expect(text).toContain('foreign_key_check')
-            expect(text).toContain('busy !== 0')
         } finally {
             db.close()
         }

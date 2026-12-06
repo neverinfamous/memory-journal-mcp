@@ -54,6 +54,7 @@ import { ConfigurationError } from '../../types/errors.js'
 import {
     applyArgInterceptions,
     injectProjectNames,
+    isProjectNamesInjected,
     getToolIcon,
     instrumentToolDefinitions,
     throwToolNotFoundError,
@@ -342,7 +343,7 @@ export async function callTool(
     const mapToUse = config?.runtime?.toolMapCache ?? toolMapCache ?? EMPTY_TOOL_MAP
     const preTool = mapToUse.get(name)
     const rewriteUri = getEntryToResourceRewriteUri(name, args, mapToUse, config)
-    const preGuard = enforcePreHealingToolGuards(name, preTool, config)
+    const preGuard = enforcePreHealingToolGuards(name, preTool, config, args)
     if (preGuard.blocked) return preGuard.result
 
     const healed = applyToolHealingArgs(name, args, config)
@@ -358,6 +359,7 @@ export async function callTool(
     const tool = postRewriteUri !== undefined || preTool === undefined ? mapToUse.get(name) : preTool
     if (!tool) throwToolNotFoundError(name)
 
+    // [BOUNDARY] Re-run filter and access checks whenever healing/URI-rewrite changes the dispatched tool.
     const needsPostChecks = preTool === undefined || postRewriteUri !== undefined
     if (needsPostChecks && config?.filterConfig) {
         const disabled = assertToolFilterAllowsCall(
@@ -390,7 +392,9 @@ export async function callTool(
         )
     const result = await runWithProgressContext(runTool, config, progress)
 
-    injectProjectNames(result, config?.projectRegistry)
+    if (!isProjectNamesInjected(result)) {
+        injectProjectNames(result, config?.projectRegistry)
+    }
     return injectTokenEstimate(result)
 }
 

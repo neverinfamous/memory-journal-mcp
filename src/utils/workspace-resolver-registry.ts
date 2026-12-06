@@ -28,10 +28,6 @@ export {
     type RegistryEntry,
 }
 
-interface ParsedConfig {
-    projectRegistry?: Record<string, ProjectRegistryEntry>
-}
-
 function isTestRunner(): boolean {
     return process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
 }
@@ -89,8 +85,8 @@ export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryE
         return undefined
     }
     try {
-        const config = readCachedConfigObject(getConfigPath()) as ParsedConfig | undefined
-        return sanitizeLoadedProjectRegistry(config?.projectRegistry)
+        const config = readCachedConfigObject(getConfigPath())
+        return sanitizeLoadedProjectRegistry(config?.['projectRegistry'])
     } catch (error) {
         logger.debug('Failed to load project registry from config', {
             module: 'workspace-resolver',
@@ -115,8 +111,8 @@ export function resolveProjectNumberFromPath(
     try {
         let projectRegistry = registryOverride
         if (projectRegistry === undefined) {
-            const config = readCachedConfigObject(getConfigPath()) as ParsedConfig | undefined
-            projectRegistry = sanitizeLoadedProjectRegistry(config?.projectRegistry)
+            const config = readCachedConfigObject(getConfigPath())
+            projectRegistry = sanitizeLoadedProjectRegistry(config?.['projectRegistry'])
         }
         if (projectRegistry === undefined || projectRegistry === null) return undefined
         return findBestMatchingPathEntry(cwd, projectRegistry)?.projectNumber

@@ -1,13 +1,13 @@
 /**
- * GitHub Tool Group - 18 tools
+ * GitHub Tool Group - 19 tools
  *
  * Tools: get_github_issues, get_github_prs, get_github_issue, get_github_pr,
  *        get_github_context, get_kanban_board, move_kanban_item,
+ *        add_kanban_item, delete_kanban_item, create_github_project,
  *        create_github_issue_with_entry, close_github_issue_with_entry,
  *        get_github_milestones, get_github_milestone,
  *        create_github_milestone, update_github_milestone, delete_github_milestone,
- *        get_repo_insights,
- *        get_copilot_reviews
+ *        get_repo_insights, get_copilot_reviews
  */
 
 import type { ToolDefinition, ToolContext } from '../../types/index.js'
@@ -23,10 +23,6 @@ export {
     GitHubPullRequestOutputSchema,
     GitHubMilestoneOutputSchema,
 } from './github/schemas.js'
-
-// ============================================================================
-// Tool Definitions
-// ============================================================================
 
 export function getGitHubTools(context: ToolContext): ToolDefinition[] {
     return [

@@ -6,8 +6,8 @@
  * local time, unreleased change summary, test health indicators,
  * active filter state, and operational configuration context.
  *
- * Heavy operations (file reads) are cached at module load to avoid
- * repeated I/O on every briefing read.
+ * File/git metadata is stored in lazy per-repo 60s-TTL LRU caches
+ * (`CACHE_TTL_MS = 60_000`, `CACHE_MAX_ENTRIES = 32`) to bound repeated I/O.
  */
 
 import * as fsPromises from 'node:fs/promises'
@@ -29,7 +29,7 @@ import {
     parseGitCommitLines,
     readCodeMapPathAsync,
     readLocalCheckAsync,
-    resolveProjectRoot,
+    resolveProjectRootAsync,
 } from './system-section-helpers.js'
 
 export { parseGitCommitLines }
@@ -92,9 +92,9 @@ export interface SystemContext {
     workspaceId?: string | undefined
 }
 
-// ============================================================================
-// Cached Startup Data
-// ============================================================================
+const UNIT_TESTS_BADGE_RE = /(?<!E2E[_ ]|E2E%20|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i
+const E2E_TESTS_BADGE_RE = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i
+const COVERAGE_BADGE_RE = /Coverage-([0-9.]+)%25/i
 
 /**
  * Parse README.md badge lines for test counts and coverage.
@@ -104,10 +104,6 @@ export interface SystemContext {
  * - `E2E_Tests-(\d+)_passed` or `E2E%20Tests-(\d+)_passed`
  * - `Coverage-([0-9.]+)%25`
  */
-const UNIT_TESTS_BADGE_RE = /(?<!E2E[_ ]|E2E%20|E2E)Tests-(\d+)[_ %]*(passed|%20passed)/i
-const E2E_TESTS_BADGE_RE = /E2E(?:[_ ]|%20)*Tests-(\d+)[_ %]*(passed|%20passed)/i
-const COVERAGE_BADGE_RE = /Coverage-([0-9.]+)%25/i
-
 export function parseTestHealth(content: string): TestHealth | null {
     const unitMatch = UNIT_TESTS_BADGE_RE.exec(content)
     const e2eMatch = E2E_TESTS_BADGE_RE.exec(content)
@@ -122,6 +118,10 @@ export function parseTestHealth(content: string): TestHealth | null {
     }
 }
 
+// ============================================================================
+// Lazy Per-Repo TTL Caches
+// ============================================================================
+
 interface TtlCacheEntry<T> {
     value: T
     expiresAt: number
@@ -133,6 +133,10 @@ const CACHE_MAX_ENTRIES = 32
 const cachedGitHistory = new Map<string, TtlCacheEntry<GitHistorySummary | null>>()
 const cachedTestHealth = new Map<string, TtlCacheEntry<TestHealth | null>>()
 const cachedCodeMapPath = new Map<string, TtlCacheEntry<string | null>>()
+const inflightGitHistory = new Map<string, Promise<GitHistorySummary | null>>()
+const inflightTestHealth = new Map<string, Promise<TestHealth | null>>()
+const inflightCodeMapPath = new Map<string, Promise<string | null>>()
+const inflightLastReleaseDaysAgo = new Map<string, Promise<number | null>>()
 
 function normalizeCacheRoot(root: string): string {
     const resolved = path.resolve(root)
@@ -169,6 +173,25 @@ function setCached<T>(map: Map<string, TtlCacheEntry<T>>, key: string, value: T)
     return value
 }
 
+function loadWithTtlAndInFlight<T>(
+    cache: Map<string, TtlCacheEntry<T>>,
+    inflight: Map<string, Promise<T>>,
+    key: string,
+    loader: () => Promise<T>
+): Promise<T> {
+    const cached = getCached(cache, key)
+    if (cached.hit) return Promise.resolve(cached.value)
+    const pending = inflight.get(key)
+    if (pending !== undefined) return pending
+    const promise = loader()
+        .then((value) => setCached(cache, key, value))
+        .finally(() => {
+            inflight.delete(key)
+        })
+    inflight.set(key, promise)
+    return promise
+}
+
 // ============================================================================
 // Last Release Age (from CHANGELOG.md)
 // ============================================================================
@@ -193,31 +216,27 @@ async function loadCachedGitHistoryAsync(
     targetPath?: string | null
 ): Promise<GitHistorySummary | null> {
     if (commitCount <= 0 || targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
-    const cached = getCached(cachedGitHistory, cacheKey)
-    if (cached.hit) return cached.value
-    try {
-        if (process.env['VITEST']) return setCached(cachedGitHistory, cacheKey, null)
-        return setCached(
-            cachedGitHistory,
-            cacheKey,
-            await fetchGitHistoryFromRepoAsync(root, commitCount)
-        )
-    } catch (err: unknown) {
-        logger.debug('Failed to get git history via child_process (non-critical)', {
-            module: 'BRIEFING',
-            operation: 'git-history',
-            error: err instanceof Error ? err.message : String(err),
-        })
-        return setCached(cachedGitHistory, cacheKey, null)
-    }
+    return loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
+        try {
+            if (process.env['VITEST']) return null
+            return await fetchGitHistoryFromRepoAsync(root, commitCount)
+        } catch (err: unknown) {
+            logger.debug('Failed to get git history via child_process (non-critical)', {
+                module: 'BRIEFING',
+                operation: 'git-history',
+                error: err instanceof Error ? err.message : String(err),
+            })
+            return null
+        }
+    })
 }
 
 async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
     const handle = await fsPromises.open(path.join(root, 'README.md'), 'r')
     try {
-        const buf = Buffer.alloc(2048)
+        const buf = Buffer.allocUnsafe(2048)
         const { bytesRead } = await handle.read(buf, 0, 2048, 0)
         return buf.toString('utf-8', 0, bytesRead)
     } finally {
@@ -225,68 +244,110 @@ async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
     }
 }
 
+/** Read an optional UTF-8 file: absence (`ENOENT`/`ENOTDIR`) is silent, other I/O errors are logged. */
+async function readOptionalFileAsync(filePath: string, label: string): Promise<string | null> {
+    try {
+        return await fsPromises.readFile(filePath, 'utf-8')
+    } catch (error: unknown) {
+        const code = isRecord(error) ? error['code'] : undefined
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+            logger.debug('Failed to read optional briefing file', {
+                module: 'BRIEFING',
+                operation: label,
+                error: error instanceof Error ? error.message : String(error),
+            })
+        }
+        return null
+    }
+}
+
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
     if (targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
-    const cached = getCached(cachedTestHealth, cacheKey)
-    if (cached.hit) return cached.value
-    try {
-        const raw = await fsPromises
-            .readFile(path.join(root, '.test-output', 'coverage', 'coverage-summary.json'), 'utf-8')
-            .catch(() => null)
-        if (raw !== null) {
-            const summary: unknown = JSON.parse(raw)
-            const total = isRecord(summary) ? summary['total'] : undefined
-            const lines = isRecord(total) ? total['lines'] : undefined
-            const pct = isRecord(lines) ? lines['pct'] : undefined
-            const coverage = typeof pct === 'number' ? pct : 0
-            let unitTests = 0
-            let e2eTests = 0
-            try {
-                const badge = await readReadmeBadgeChunkAsync(root)
-                const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
-                const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
-                unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
-                e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
-            } catch {
-                // Ignore error if README.md is missing
+    return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
+        try {
+            const raw = await readOptionalFileAsync(
+                path.join(root, '.test-output', 'coverage', 'coverage-summary.json'),
+                'coverage-summary'
+            )
+            if (raw !== null) {
+                const summary: unknown = JSON.parse(raw)
+                const total = isRecord(summary) ? summary['total'] : undefined
+                const lines = isRecord(total) ? total['lines'] : undefined
+                const pct = isRecord(lines) ? lines['pct'] : undefined
+                const coverage = typeof pct === 'number' ? pct : 0
+                let unitTests = 0
+                let e2eTests = 0
+                try {
+                    const badge = await readReadmeBadgeChunkAsync(root)
+                    const unitMatch = UNIT_TESTS_BADGE_RE.exec(badge)
+                    const e2eMatch = E2E_TESTS_BADGE_RE.exec(badge)
+                    unitTests = unitMatch?.[1] ? parseInt(unitMatch[1], 10) : 0
+                    e2eTests = e2eMatch?.[1] ? parseInt(e2eMatch[1], 10) : 0
+                } catch (error: unknown) {
+                    logger.debug('Failed to read README badges during test-health check', {
+                        module: 'BRIEFING',
+                        error: error instanceof Error ? error.message : String(error),
+                    })
+                }
+                return { unitTests, e2eTests, coverage }
             }
-            return setCached(cachedTestHealth, cacheKey, { unitTests, e2eTests, coverage })
+            return parseTestHealth(await readReadmeBadgeChunkAsync(root))
+        } catch (error: unknown) {
+            logger.debug('Failed to load briefing test health summary', {
+                module: 'BRIEFING',
+                error: error instanceof Error ? error.message : String(error),
+            })
+            return null
         }
-        return setCached(cachedTestHealth, cacheKey, parseTestHealth(await readReadmeBadgeChunkAsync(root)))
-    } catch {
-        return setCached(cachedTestHealth, cacheKey, null)
-    }
+    })
 }
 
 async function loadCachedLastReleaseDaysAgoAsync(
     targetPath?: string | null
 ): Promise<number | null> {
     if (targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
-    const cached = getCached(cachedLastReleaseDaysAgo, cacheKey)
-    if (cached.hit) return cached.value
-    try {
-        const content = await fsPromises
-            .readFile(path.join(root, 'CHANGELOG.md'), 'utf-8')
-            .catch(() => null)
-        const age = content !== null ? parseLastReleaseAge(content) : null
-        return setCached(cachedLastReleaseDaysAgo, cacheKey, age)
-    } catch {
-        return setCached(cachedLastReleaseDaysAgo, cacheKey, null)
-    }
+    return loadWithTtlAndInFlight(
+        cachedLastReleaseDaysAgo,
+        inflightLastReleaseDaysAgo,
+        cacheKey,
+        async () => {
+            const content = await readOptionalFileAsync(path.join(root, 'CHANGELOG.md'), 'changelog')
+            return content !== null ? parseLastReleaseAge(content) : null
+        }
+    )
 }
 
 async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<string | null> {
     if (targetPath === null) return null
-    const root = targetPath || resolveProjectRoot()
+    const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = normalizeCacheRoot(root)
-    const cached = getCached(cachedCodeMapPath, cacheKey)
-    if (cached.hit) return cached.value
-    const found = await readCodeMapPathAsync(root).catch(() => null)
-    return setCached(cachedCodeMapPath, cacheKey, found)
+    return loadWithTtlAndInFlight(cachedCodeMapPath, inflightCodeMapPath, cacheKey, () =>
+        readCodeMapPathAsync(root).catch((error: unknown) => {
+            logger.debug('Failed to probe briefing code-map path', {
+                module: 'BRIEFING',
+                error: error instanceof Error ? error.message : String(error),
+            })
+            return null
+        })
+    )
+}
+
+async function resolveTargetRootForSummary(
+    targetRepoPath: string | null | undefined,
+    onFanOutStarted?: () => void
+): Promise<string | null> {
+    if (targetRepoPath === null) return null
+    if (targetRepoPath !== undefined && targetRepoPath !== '') return targetRepoPath
+    try {
+        return await resolveProjectRootAsync()
+    } catch (error: unknown) {
+        onFanOutStarted?.()
+        throw error
+    }
 }
 
 /**
@@ -298,17 +359,21 @@ export async function buildBriefingSystemSummary(
     targetRepoPath?: string | null,
     resourceCount?: number,
     activeWorkspaceId?: string,
-    options?: { lite?: boolean }
+    options?: { lite?: boolean; onFanOutStarted?: () => void }
 ): Promise<SystemContext> {
     const isReadonly = filterConfig ? isFilterEffectivelyReadOnly(filterConfig) : false
     const ioRootCount = config?.allowedIoRoots?.length ?? 0
-    const hasLocalRepo = targetRepoPath !== null
+    const root = await resolveTargetRootForSummary(targetRepoPath, options?.onFanOutStarted)
+    const hasLocalRepo = root !== null
     if (options?.lite === true) {
         // [INTENT] Skip localTime/toolCount/filterSummary in lite briefing mode: never rendered.
-        const [gitHistory, codeMapPath] = await Promise.all([
-            loadCachedGitHistoryAsync(config?.commitCount ?? 3, targetRepoPath),
-            loadCachedCodeMapPathAsync(targetRepoPath),
+        const litePromise = Promise.all([
+            loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
+            loadCachedCodeMapPathAsync(root),
         ])
+        // [SIDE-EFFECT] Signal the briefing fan-out gate once `git log`/fs probes are in flight.
+        options.onFanOutStarted?.()
+        const [gitHistory, codeMapPath] = await litePromise
         return {
             version: VERSION,
             toolCount: 0,
@@ -337,14 +402,15 @@ export async function buildBriefingSystemSummary(
             filterSummary = `${filterConfig.raw} (${String(enabled)}/${String(totalTools)})`
         }
     }
-    const root = targetRepoPath === null ? null : (targetRepoPath || resolveProjectRoot())
-    const [codeMapPath, localCheck, gitHistory, testHealth, lastReleaseDaysAgo] = await Promise.all([
-        loadCachedCodeMapPathAsync(targetRepoPath),
+    const fullPromise = Promise.all([
+        loadCachedCodeMapPathAsync(root),
         readLocalCheckAsync(root),
-        loadCachedGitHistoryAsync(config?.commitCount ?? 3, targetRepoPath),
-        loadCachedTestHealthAsync(targetRepoPath),
-        loadCachedLastReleaseDaysAgoAsync(targetRepoPath),
+        loadCachedGitHistoryAsync(config?.commitCount ?? 3, root),
+        loadCachedTestHealthAsync(root),
+        loadCachedLastReleaseDaysAgoAsync(root),
     ])
+    options?.onFanOutStarted?.()
+    const [codeMapPath, localCheck, gitHistory, testHealth, lastReleaseDaysAgo] = await fullPromise
     return {
         version: VERSION,
         toolCount: totalTools,

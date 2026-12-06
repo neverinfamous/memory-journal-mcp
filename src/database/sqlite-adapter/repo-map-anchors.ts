@@ -39,18 +39,28 @@ const DEFAULT_ANCHOR_ROW_LIMIT = 500
 const MAX_ANCHOR_ROW_LIMIT = 1000
 const MAX_RECENT_IDS_PER_PATH = 3
 
+const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
+const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
+
 /**
- * Strip `#symbol` suffixes, normalize separators to POSIX `/`, and reject traversal segments.
+ * Strip `#symbol` and `:line`/`:line-range` suffixes, normalize separators to POSIX `/`,
+ * and reject traversal, UNC, Win32 drive/ADS (`:`), and reserved device segments.
  */
 export function normalizeAnchorFilePath(raw: string): string | null {
     const hashIdx = raw.indexOf('#')
-    const base = (hashIdx === -1 ? raw : raw.slice(0, hashIdx)).trim()
-    if (base === '') return null
-    const posix = base.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
+    const withoutSymbol = (hashIdx === -1 ? raw : raw.slice(0, hashIdx)).trim()
+    if (withoutSymbol.startsWith('//') || withoutSymbol.startsWith('\\\\')) return null
+    const base = withoutSymbol.replace(ANCHOR_LINE_SUFFIX_RE, '').trim()
+    if (base === '' || base.includes(':')) return null
+    const slashNormalized = base.replace(/\\/g, '/')
+    if (slashNormalized.startsWith('//')) return null
+    const posix = slashNormalized.replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
     if (posix === '') return null
     const segments = posix.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..') return null
+        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+            return null
+        }
     }
     return posix
 }
@@ -113,13 +123,18 @@ export function queryRepoMapAnchors(
     projectNumber?: number,
     limit = DEFAULT_ANCHOR_ROW_LIMIT
 ): RepoMapAnchorSummary {
+    if (
+        projectNumber !== undefined &&
+        (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
+    ) {
+        return { byPath: new Map(), totalActive: 0, totalStale: 0, distinctPaths: 0 }
+    }
     const safeLimit = Number.isFinite(limit)
         ? Math.min(Math.max(1, Math.floor(limit)), MAX_ANCHOR_ROW_LIMIT)
         : DEFAULT_ANCHOR_ROW_LIMIT
     const ws = effectiveWorkspace(workspaceId)
     const scopedWs = ws !== '*'
-    const scopedProject =
-        projectNumber !== undefined && Number.isInteger(projectNumber) && projectNumber > 0
+    const scopedProject = projectNumber !== undefined
 
     const wsClause = scopedWs ? ' AND m.workspace_id = ?' : ''
     const projClause = scopedProject ? ' AND m.project_number = ?' : ''
@@ -129,15 +144,18 @@ export function queryRepoMapAnchors(
         safeLimit,
     ]
 
+    // [INVARIANT] Drive from memory_journal so scoped/unscoped recency indexes satisfy ORDER BY without TEMP B-TREE,
+    // and exclude invalidated/unresolvable anchors via covering index idx_entry_anchors_entry_status_path.
     const rows = db
         .prepare<unknown[], AnchorRow>(
             `SELECT ea.anchor_path AS anchor_path,
                     ea.entry_id AS entry_id,
                     ea.status AS status
-             FROM entry_anchors ea
-             JOIN memory_journal m ON m.id = ea.entry_id
-             WHERE m.deleted_at IS NULL${wsClause}${projClause}
-             ORDER BY m.timestamp DESC, m.id DESC, ea.id DESC
+             FROM memory_journal m
+             CROSS JOIN entry_anchors ea ON ea.entry_id = m.id
+               AND ea.status NOT IN ('invalidated', 'unresolvable')
+             WHERE m.deleted_at IS NULL AND m.is_archived = 0${wsClause}${projClause}
+             ORDER BY m.timestamp DESC, m.id DESC
              LIMIT ?`
         )
         .all(...params)
@@ -148,6 +166,7 @@ export function queryRepoMapAnchors(
     let totalStale = 0
 
     for (const row of rows) {
+        if (row.status === 'invalidated' || row.status === 'unresolvable') continue
         const filePath = normalizeAnchorFilePath(row.anchor_path)
         if (filePath === null) continue
         const isStale = row.status === 'stale'

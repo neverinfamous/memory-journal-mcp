@@ -46,7 +46,7 @@ export function resolveProjectContext(
 
 /**
  * Resolves the effective workspace ID from available context.
- * Priority: explicit workspace_id > project_number lookup > content/tags lookup > config default > 'default'
+ * Priority: explicit workspace_id (or '*') > project_number lookup > CWD registry match > active session scope > concrete config default > content/tags lookup > 'default'
  */
 export function resolveWorkspaceId(
     explicitWorkspaceId: string | undefined,
@@ -72,7 +72,7 @@ export function resolveWorkspaceId(
 
 /**
  * Resolve CLI query `(workspaceId, projectNumber)` while keeping `requestedProject` separated
- * from `config.defaultProjectNumber` during `resolveWorkspaceId` (H4), then propagating an
+ * from `config.defaultProjectNumber` during `resolveWorkspaceId`, then propagating an
  * unclaimed `defaultProjectNumber` onto read queries when `workspaceId === 'default'`.
  */
 export function resolveCliQueryScope(

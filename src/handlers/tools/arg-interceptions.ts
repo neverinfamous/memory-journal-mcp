@@ -1,7 +1,7 @@
 /**
  * Tool Argument Interception, Normalization & Instrumentation Helpers
  *
- * Extracted from src/handlers/tools/index.ts to keep module sizes modular (< 420 lines).
+ * Extracted from src/handlers/tools/index.ts to keep modules under the 500-line ceiling.
  */
 
 import { z } from 'zod'
@@ -10,8 +10,10 @@ import type {
     ToolHandlerConfig,
     ProjectRegistryEntry,
 } from '../../types/index.js'
-import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
+import { ValidationError } from '../../types/errors.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { classifyUseTestDbKey, isUseTestDbKey } from '../../utils/use-test-db-key.js'
+export { getToolIcon, throwToolNotFoundError } from './arg-interceptions-icons.js'
 import { invalidateSerializedPayload, wrapWithMetrics } from '../../observability/index.js'
 import { requestContextStorage, getRequestContext } from '../../utils/request-context.js'
 import { applyArgInterceptions as applyCodeModeArgInterceptions } from '../../codemode/param-normalizer.js'
@@ -20,7 +22,8 @@ import {
     setScopedProjectRegistryReader,
 } from '../../codemode/normalizers/generic-field-aliases.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { isRecord, isUnknownArray } from '../../utils/type-guards.js'
+import { SDK_PREPROCESSED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 
 setFallbackProjectRegistryLoader(loadProjectRegistryFromConfig)
 setScopedProjectRegistryReader(() => {
@@ -50,9 +53,9 @@ function stripInternalNormalizerMarkers(val: unknown): unknown {
     if (!isRecord(val)) return val
     const record = val
     const hasMarker = '_alias_derived_workspace' in record
-    const rawEntries = Array.isArray(record['entries']) ? (record['entries'] as unknown[]) : undefined
+    const rawEntries = isUnknownArray(record['entries']) ? record['entries'] : undefined
     const cleanedEntries = rawEntries !== undefined ? stripMarkerArray(rawEntries) : undefined
-    const rawUpdates = Array.isArray(record['updates']) ? (record['updates'] as unknown[]) : undefined
+    const rawUpdates = isUnknownArray(record['updates']) ? record['updates'] : undefined
     const cleanedUpdates = rawUpdates !== undefined ? stripMarkerArray(rawUpdates) : undefined
     if (
         !hasMarker &&
@@ -107,32 +110,48 @@ function getReverseProjectMap(
 }
 
 const projectNamesInjected = new WeakSet()
+const SKIP_PROJECT_INJECT_KEYS = new Set([
+    'tags',
+    '_meta',
+    'highlights',
+    'facets',
+    'importanceBreakdown',
+])
+
+export function isProjectNamesInjected(obj: unknown): boolean {
+    return obj !== undefined && obj !== null && typeof obj === 'object' && projectNamesInjected.has(obj)
+}
+
+interface InjectProjectNamesState {
+    mutated: boolean
+    seen: WeakSet<object> | undefined
+}
 
 function injectProjectNamesRecursive(
     obj: unknown,
     reverseMap: ReadonlyMap<number, string>,
     depth: number,
-    seen: WeakSet<object>
-): boolean {
+    state: InjectProjectNamesState
+): void {
     if (depth > 10 || obj === undefined || obj === null || typeof obj !== 'object') {
-        return false
+        return
     }
-    if (seen.has(obj)) return false
-    seen.add(obj)
+    if (state.seen !== undefined) {
+        if (state.seen.has(obj)) return
+        state.seen.add(obj)
+    }
 
-    let mutated = false
-    if (Array.isArray(obj)) {
-        for (const item of obj as unknown[]) {
+    if (isUnknownArray(obj)) {
+        for (const item of obj) {
             if (typeof item === 'object' && item !== null) {
-                if (injectProjectNamesRecursive(item, reverseMap, depth + 1, seen)) {
-                    mutated = true
-                }
+                state.seen ??= new WeakSet([obj])
+                injectProjectNamesRecursive(item, reverseMap, depth + 1, state)
             }
         }
-        return mutated
+        return
     }
 
-    if (!isRecord(obj)) return false
+    if (!isRecord(obj)) return
     const record = obj
     const pNum =
         typeof record['projectNumber'] === 'number'
@@ -145,18 +164,17 @@ function injectProjectNamesRecursive(
         const projectName = reverseMap.get(pNum)
         if (projectName !== undefined) {
             record['projectName'] = projectName
-            mutated = true
+            state.mutated = true
         }
     }
-    for (const key of Object.keys(record)) {
+    for (const key in record) {
+        if (!Object.hasOwn(record, key) || SKIP_PROJECT_INJECT_KEYS.has(key)) continue
         const child = record[key]
         if (typeof child === 'object' && child !== null) {
-            if (injectProjectNamesRecursive(child, reverseMap, depth + 1, seen)) {
-                mutated = true
-            }
+            state.seen ??= new WeakSet([obj])
+            injectProjectNamesRecursive(child, reverseMap, depth + 1, state)
         }
     }
-    return mutated
 }
 
 /**
@@ -176,87 +194,15 @@ export function injectProjectNames(
     }
     const reverseMap = getReverseProjectMap(registry)
     if (reverseMap.size > 0) {
-        const mutated = injectProjectNamesRecursive(obj, reverseMap, depth, seen ?? new WeakSet())
-        if (mutated) {
+        const state: InjectProjectNamesState = { mutated: false, seen }
+        injectProjectNamesRecursive(obj, reverseMap, depth, state)
+        if (state.mutated) {
             invalidateSerializedPayload(obj)
         }
     }
     if (depth === 0) {
         projectNamesInjected.add(obj)
     }
-}
-
-interface ToolGroupIconMetadata {
-    iconUrl: string
-    title: string
-    description: string
-}
-
-const TOOL_GROUP_ICON_METADATA: Record<string, ToolGroupIconMetadata> = {
-    core: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/notebook.svg',
-        title: 'Journal Core',
-        description: 'Core journal operations',
-    },
-    search: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/magnify.svg',
-        title: 'Search',
-        description: 'Entry search operations',
-    },
-    analytics: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/chart-bar.svg',
-        title: 'Analytics',
-        description: 'Journal analytics',
-    },
-    relationships: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/graph-outline.svg',
-        title: 'Relationships',
-        description: 'Entry relationship management',
-    },
-    io: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/swap-horizontal.svg',
-        title: 'IO',
-        description: 'Import/export operations',
-    },
-    admin: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/cog.svg',
-        title: 'Admin',
-        description: 'Administrative operations',
-    },
-    github: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/github.svg',
-        title: 'GitHub',
-        description: 'GitHub integration',
-    },
-    backup: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/backup-restore.svg',
-        title: 'Backup',
-        description: 'Backup and restore',
-    },
-    team: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/account-group.svg',
-        title: 'Team',
-        description: 'Team collaboration',
-    },
-    codemode: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/code-braces.svg',
-        title: 'Code Mode',
-        description: 'Sandboxed code execution',
-    },
-    git: {
-        iconUrl: 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/source-branch.svg',
-        title: 'Git History',
-        description: 'Git history operations',
-    },
-}
-
-/**
- * Map a tool group identifier to its Material Design icon metadata.
- */
-export function getToolIcon(group: string): ToolGroupIconMetadata | undefined {
-    return Object.hasOwn(TOOL_GROUP_ICON_METADATA, group)
-        ? TOOL_GROUP_ICON_METADATA[group]
-        : undefined
 }
 
 function extractSafeUseTestDb(
@@ -267,8 +213,21 @@ function extractSafeUseTestDb(
     | { errorResponse: ReturnType<typeof formatHandlerError> } {
     let seenBool: boolean | undefined
     let hasMatchedKey = false
-    for (const [key, val] of Object.entries(params)) {
-        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') continue
+    for (const key in params) {
+        if (!Object.hasOwn(params, key)) continue
+        const kind = classifyUseTestDbKey(key)
+        if (kind === 'none') continue
+        const val = params[key]
+        if (kind === 'overpadded') {
+            if (val === undefined) continue
+            return {
+                errorResponse: formatHandlerError(
+                    new ValidationError(
+                        `Invalid over-padded control flag key '${key.slice(0, 32)}…'.`
+                    )
+                ),
+            }
+        }
         hasMatchedKey = true
         if (val === undefined) continue
         if (typeof val !== 'boolean') {
@@ -296,8 +255,11 @@ function extractSafeUseTestDb(
         return { cleanArgs: params, useTest: false }
     }
     const rest: Record<string, unknown> = {}
-    for (const [key, val] of Object.entries(params)) {
-        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') rest[key] = val
+    for (const key in params) {
+        if (Object.hasOwn(params, key) && !isUseTestDbKey(key)) rest[key] = params[key]
+    }
+    if (SDK_PREPROCESSED_ARGS.has(params)) {
+        SDK_PREPROCESSED_ARGS.add(rest)
     }
     return { cleanArgs: rest, useTest: seenBool === true }
 }
@@ -446,46 +408,4 @@ export function instrumentToolDefinitions(
         inputSchema: extendSchemaWithUseTestDb(t.inputSchema),
         handler: wrapToolHandlerWithInterceptors(t.name, t.handler, config),
     }))
-}
-
-const CODEMODE_FLAT_PREFIXES = [
-    'mj_core_', 'mj_admin_', 'mj_search_', 'mj_analytics_', 'mj_relationships_',
-    'mj_io_', 'mj_github_', 'mj_git_', 'mj_backup_', 'mj_team_',
-]
-const CORE_CODEMODE_HINTS: Record<string, string> = {
-    create_entry: 'mj.core.createEntry', createEntry: 'mj.core.createEntry',
-    insert_entry: 'mj.core.createEntry', insertEntry: 'mj.core.createEntry',
-    add_entry: 'mj.core.createEntry', addEntry: 'mj.core.createEntry',
-    search_entries: 'mj.search.searchEntries', searchEntries: 'mj.search.searchEntries',
-    get_recent_entries: 'mj.core.getRecentEntries', getRecentEntries: 'mj.core.getRecentEntries',
-    list_projects: 'mj.admin.listProjects', listProjects: 'mj.admin.listProjects',
-    get_project: 'mj.admin.getProject', getProject: 'mj.admin.getProject',
-}
-
-/** Throw descriptive ResourceNotFoundError with Code Mode guidance when an unknown tool is called. */
-export function throwToolNotFoundError(name: string): never {
-    if (name === 'read_resource' || name === 'readResource') {
-        throw new ResourceNotFoundError(
-            'Tool',
-            `${name}. Code Mode cannot directly call read_resource as an MCP tool. Use mj_execute_code or query tools directly.`
-        )
-    }
-    const hintMethod = Object.hasOwn(CORE_CODEMODE_HINTS, name) ? CORE_CODEMODE_HINTS[name] : undefined
-    if (hintMethod !== undefined) {
-        throw new ResourceNotFoundError(
-            'Tool',
-            `${name}. memory-journal-mcp uses Code Mode: use 'mj_execute_code' with JavaScript (e.g. return await ${hintMethod}(...)).`
-        )
-    }
-    if (
-        name.includes('.') ||
-        name.startsWith('mj.') ||
-        CODEMODE_FLAT_PREFIXES.some((prefix) => name.startsWith(prefix))
-    ) {
-        throw new ResourceNotFoundError(
-            'Tool',
-            `${name}. '${name}' is a Code Mode JavaScript function/namespace, not a top-level MCP tool. Use 'mj_execute_code' with JavaScript (e.g. return await ${name}({ ... })).`
-        )
-    }
-    throw new ResourceNotFoundError('Tool', name)
 }

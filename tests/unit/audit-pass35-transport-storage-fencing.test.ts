@@ -312,13 +312,11 @@ describe('Pass 35 Security Audit — Transport, SSRF, Storage, RBAC & Fencing', 
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const secDef = getSecurityAuditPromptDefinition()
         const rendered = await Promise.resolve(secDef.handler({ target: 'memory-journal-mcp' }, db))
         const promptText = rendered.messages.map((m) => m.content.text).join('\n')
         expect(promptText).toContain('198.18.0.0/15')
-        expect(promptText).toContain('mj.team.*')
-        expect(promptText).toContain('%GeneratorPrototype%')
         expect(promptText).toContain('SECURITY.md')
     })
 })

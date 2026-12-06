@@ -8,6 +8,7 @@ import {
     queryActiveThreads,
     queryAnchoredEntriesForPaths,
     queryEntriesSharingAnchors,
+    queryEntriesSharingAnchorsBatch,
     queryEntryIdsByCommitShas,
     queryOpenBlockers,
     queryRecentLinkageStats,
@@ -18,12 +19,21 @@ import {
     type OpenBlockerEdge,
     type RecentLinkageStats,
     type RecentNeighborhood,
+    type SharedAnchorPeer,
     type StaleAnchorSummary,
 } from './graph-pivots.js'
+import { notCommitNarrativeSql } from './graph-pivots-signals.js'
 import {
     queryRepoMapAnchors,
     type RepoMapAnchorSummary,
 } from './repo-map-anchors.js'
+import {
+    queryNeighborSummariesForEntries,
+    type NeighborSummary,
+    type NeighborSummaryOptions,
+} from './neighbor-summaries.js'
+
+export type { NeighborSummary, NeighborSummaryOptions }
 
 export class RelationshipsManager {
     private ctx: NativeConnectionManager
@@ -54,27 +64,32 @@ export class RelationshipsManager {
         // Omitted workspace stays unscoped so both endpoints must share one workspace. '*' stays unscoped.
         const scopeId = workspaceId === undefined ? undefined : effectiveWorkspace(workspaceId)
         const scoped = scopeId !== undefined && scopeId !== '*'
+        const createdAt = new Date().toISOString()
         const performInsert = (): number => {
-            const wsStmt = db.prepare<unknown[], { workspace_id: string }>(
-                `SELECT workspace_id FROM memory_journal WHERE id = ? AND deleted_at IS NULL${scoped ? ' AND workspace_id = ?' : ''}`
-            )
-            const getWs = (entryId: number): { workspace_id: string } | undefined =>
-                scoped ? wsStmt.get(entryId, scopeId) : wsStmt.get(entryId)
-            const fromRow = getWs(fromEntryId)
-            if (!fromRow) {
+            const rows = db
+                .prepare<unknown[], { id: number; workspace_id: string }>(
+                    `SELECT id, workspace_id FROM memory_journal WHERE id IN (?, ?) AND deleted_at IS NULL${scoped ? ' AND workspace_id = ?' : ''}`
+                )
+                .all(...(scoped ? [fromEntryId, toEntryId, scopeId] : [fromEntryId, toEntryId]))
+            let fromRowWs: string | undefined
+            let toRowWs: string | undefined
+            for (const row of rows) {
+                if (row.id === fromEntryId) fromRowWs = row.workspace_id
+                if (row.id === toEntryId) toRowWs = row.workspace_id
+            }
+            if (fromRowWs === undefined) {
                 throw new ResourceNotFoundError('Entry', String(fromEntryId))
             }
-            const toRow = getWs(toEntryId)
-            if (!toRow || (workspaceId === undefined && fromRow.workspace_id !== toRow.workspace_id)) {
+            if (toRowWs === undefined || (workspaceId === undefined && fromRowWs !== toRowWs)) {
                 throw new ResourceNotFoundError('Entry', String(toEntryId))
             }
 
             const result = db
                 .prepare(
-                    `INSERT INTO relationships (from_entry_id, to_entry_id, relationship_type, description)
-                     VALUES (?, ?, ?, ?)`
+                    `INSERT INTO relationships (from_entry_id, to_entry_id, relationship_type, description, created_at)
+                     VALUES (?, ?, ?, ?, ?)`
                 )
-                .run(fromEntryId, toEntryId, relationshipType, description ?? null)
+                .run(fromEntryId, toEntryId, relationshipType, description ?? null, createdAt)
 
             return Number(result.lastInsertRowid)
         }
@@ -92,7 +107,7 @@ export class RelationshipsManager {
             toEntryId,
             relationshipType,
             description: description ?? null,
-            createdAt: new Date().toISOString(),
+            createdAt,
         }
     }
 
@@ -194,6 +209,13 @@ export class RelationshipsManager {
         return result
     }
 
+    getNeighborSummariesForEntries(
+        entryIds: number[],
+        opts?: NeighborSummaryOptions
+    ): Map<number, NeighborSummary[]> {
+        return queryNeighborSummariesForEntries(this.db, entryIds, opts)
+    }
+
     /**
      * Get the top relationship hubs — entries with the most connections.
      * Used by the briefing resource to surface knowledge graph highlights.
@@ -204,9 +226,10 @@ export class RelationshipsManager {
     ): { entryId: number; content: string; totalLinks: number }[] {
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
+        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0 AND ${notCommitNarrativeSql('endpoint')}`
         const peerFilter = scoped
-            ? 'endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.workspace_id = ? AND peer.workspace_id = ?'
-            : 'endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL'
+            ? `${baseActiveFilter} AND endpoint.workspace_id = ? AND peer.workspace_id = ?`
+            : baseActiveFilter
         const linkFrom = `SELECT r.from_entry_id as entry_id, COUNT(*) as link_count
                FROM relationships r
                JOIN memory_journal endpoint ON endpoint.id = r.from_entry_id
@@ -314,6 +337,23 @@ export class RelationshipsManager {
         return queryEntriesSharingAnchors(
             this.db,
             entryId,
+            sinceIso,
+            limit,
+            workspaceId,
+            projectNumber
+        )
+    }
+
+    getEntriesSharingAnchorsBatch(
+        entryIds: readonly number[],
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number
+    ): Map<number, SharedAnchorPeer[]> {
+        return queryEntriesSharingAnchorsBatch(
+            this.db,
+            entryIds,
             sinceIso,
             limit,
             workspaceId,

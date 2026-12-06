@@ -5,28 +5,35 @@
  * and mocked better-sqlite3 database. No real model loading or extension I/O needed.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vitest'
+import {
+    resetTransformersModuleLoader,
+    setTransformersModuleLoader,
+} from '../../src/vector/vector-search-manager/model-cache.js'
 
 // ============================================================================
-// Hoisted mock functions (must be declared before vi.mock)
+// Mock functions
 // ============================================================================
 
-const { mockEmbedderFn, mockPrepare, mockRun, mockAll, mockGet } = vi.hoisted(() => ({
-    mockEmbedderFn: vi.fn(),
-    mockPrepare: vi.fn(),
-    mockRun: vi.fn(),
-    mockAll: vi.fn(),
-    mockGet: vi.fn(),
-}))
+const mockEmbedderFn = vi.fn()
+const pipelineMock = vi.fn().mockResolvedValue(mockEmbedderFn)
+const mockPrepare = vi.fn()
+const mockRun = vi.fn()
+const mockAll = vi.fn()
+const mockGet = vi.fn()
 
-// ============================================================================
-// Module mocks
-// ============================================================================
+beforeAll(() => {
+    setTransformersModuleLoader(() =>
+        Promise.resolve({
+            pipeline: pipelineMock,
+            env: { allowRemoteModels: false, localModelPath: '' },
+        })
+    )
+})
 
-vi.mock('@huggingface/transformers', () => ({
-    pipeline: vi.fn().mockResolvedValue(mockEmbedderFn),
-    env: { allowRemoteModels: false, localModelPath: '' },
-}))
+afterAll(() => {
+    resetTransformersModuleLoader()
+})
 
 // Import AFTER mocks are set up
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
@@ -216,10 +223,7 @@ describe('VectorSearchManager', () => {
         })
 
         it('should throw initialization error if not initialized', async () => {
-            const { pipeline: pipelineMock } = await import('@huggingface/transformers')
-            ;(pipelineMock as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-                new Error('Init failed during add')
-            )
+            pipelineMock.mockRejectedValueOnce(new Error('Init failed during add'))
             const vm2 = new VectorSearchManager(adapter)
             await expect(vm2.addEntry({ id: 99, content: 'Content', entryType: 'note', tags: [] } as any)).rejects.toThrow('Init failed during add')
         })
@@ -271,10 +275,7 @@ describe('VectorSearchManager', () => {
         })
 
         it('should return empty if initialization fails', async () => {
-            const { pipeline: pipelineMock } = await import('@huggingface/transformers')
-            ;(pipelineMock as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-                'Init failed during search string error'
-            )
+            pipelineMock.mockRejectedValueOnce('Init failed during search string error')
             const vm2 = new VectorSearchManager(adapter)
             await expect(vm2.search('query')).rejects.toThrow(
                 'Init failed during search string error'
@@ -322,10 +323,7 @@ describe('VectorSearchManager', () => {
         })
 
         it('should return empty if initialization fails', async () => {
-            const { pipeline: pipelineMock } = await import('@huggingface/transformers')
-            ;(pipelineMock as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-                'Init fail string error'
-            )
+            pipelineMock.mockRejectedValueOnce('Init fail string error')
             const vm2 = new VectorSearchManager(adapter)
             await expect(vm2.searchByEntryId(1)).rejects.toThrow('Init fail string error')
         })
@@ -479,10 +477,7 @@ describe('VectorSearchManager', () => {
         })
 
         it('should throw initialization error if initialize fails', async () => {
-            const { pipeline: pipelineMock } = await import('@huggingface/transformers')
-            ;(pipelineMock as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-                'Pipeline broke string error'
-            )
+            pipelineMock.mockRejectedValueOnce('Pipeline broke string error')
             await expect(vm.rebuildIndex()).rejects.toThrow('Pipeline broke string error')
         })
 
@@ -518,10 +513,7 @@ describe('VectorSearchManager', () => {
 
     describe('initialize error', () => {
         it('should rethrow pipeline errors', async () => {
-            const { pipeline: pipelineMock } = await import('@huggingface/transformers')
-            ;(pipelineMock as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-                'Model not found string'
-            )
+            pipelineMock.mockRejectedValueOnce('Model not found string')
 
             const vm2 = new VectorSearchManager(adapter)
             await expect(vm2.initialize()).rejects.toEqual('Model not found string')

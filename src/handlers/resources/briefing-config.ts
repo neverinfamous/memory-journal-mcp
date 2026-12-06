@@ -67,6 +67,9 @@ export interface BriefingConfig {
     instructionLevel?: 'essential' | 'detailed' | 'full' | undefined
 }
 
+/** Shared upper bound (0..100) for all numeric briefing count options across CLI, config file, and hot-reload. */
+export const MAX_BRIEFING_COUNT = 100
+
 /** Default briefing configuration — preserves pre-existing behavior */
 export const DEFAULT_BRIEFING_CONFIG: BriefingConfig = {
     commitCount: 3,

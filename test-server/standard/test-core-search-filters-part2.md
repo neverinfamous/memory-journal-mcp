@@ -17,7 +17,7 @@
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
-5. Provide a very brief final summary.
+5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 ## Importance, Pagination, Highlights & Hybrid Ranking
 
@@ -36,7 +36,9 @@
 | Search date range arch | `search_by_date_range(workspace_id: "test-ws", start_date: "2026-01-01", end_date: "2026-12-31", include_archived: true)` | Returns archived entries matching date range                                                                                                                                              |
 | Search cursor pag.     | `search_entries(workspace_id: "test-ws", query: "test", limit: 2)`                                                  | Returns 2 matching entries and a non-empty `next_cursor` string                                                                                                                               |
 | Search cursor pag. rd  | `search_entries(workspace_id: "test-ws", query: "test", limit: 2, cursor: "<next_cursor>")`                         | Returns next page of matching results sequentially                                                                                                                                            |
-| Search highlights      | `search_entries(workspace_id: "test-ws", query: "architecture", include_highlights: true)`                          | Results include `highlights` snippet array for FTS match                                                                                                                                      |
+| Search highlights      | `search_entries(workspace_id: "test-ws", query: "architecture", include_highlights: true)`                          | Results include `highlights` snippet array across FTS, trigram, hybrid, and semantic modes (never empty on matched entries)                                                                   |
+| Search compact/trunc   | `search_entries(workspace_id: "test-ws", query: "architecture", compact: true, max_content_chars: 120)`             | Truncates `content` safely to `<= 120` chars with `truncated: true`, `contentLength`, and omits nullable metadata fields |
+| Search 1-hop neighbors | `search_entries(workspace_id: "test-ws", query: "architecture", include_neighbors: true)`                           | Attaches bounded `neighbors` summaries (`<= 5` per entry, `<= 100` unique peers) isolated to matching `workspace_id` / `project_number` / `(source, team_db)`                                 |
 | Search facets          | `search_entries(workspace_id: "test-ws", query: "architecture", include_facets: true)`                              | Results include `facets` object with `tags` and `entryTypes` distributions                                                                                                                    |
 | Hybrid search weights  | `search_entries(workspace_id: "test-ws", query: "architecture", mode: "hybrid", fts_weight: 2.0, semantic_weight: 0.5)` | Executes successfully without validation errors and returns results                                                                                                                       |
 | True phrase quotes     | `search_entries(workspace_id: "test-ws", query: "\"exact match\" \"other phrase\"", mode: "fts")`                   | Executes successfully without SQLite syntax errors (balanced quotes preserved)                                                                                                                |
@@ -51,9 +53,11 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- `search_entries` with `mode: 'auto'` routes questions to `semantic (auto)` and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion
+- `search_entries` with `mode: 'auto'` routes both questions and 3+ word multi-term queries to `hybrid (auto)` via Reciprocal Rank Fusion
 - `search_entries` `mode: 'fts'` phrase, prefix, and boolean operators work correctly
-- `search_entries` gracefully falls back to LIKE for FTS5-unsafe queries (single quotes, `%`)
+- `search_entries` cascades cleanly through `fts` → `trigram` → `fts_relaxed` → `like` and surfaces `matchStrategy`
+- `search_entries` supports `compact`, `max_content_chars` (`truncated` / `contentLength`), and `include_neighbors` (tenant-isolated 1-hop summaries)
+- `search_entries` with `include_highlights: true` returns bounded `**match**` snippets across FTS, trigram, hybrid, and semantic modes
 - `search_entries` gracefully falls back to fuzzy Levenshtein matching when `fuzzy_match` is true and FTS yields zero results
 - `search_entries` filters work: `issue_number`, `pr_status`, `workflow_run_id`, `workspace_id`, `is_personal`, `tags`, `entry_type`, `start_date`, `end_date`
 - `search_by_date_range` filters work: `entry_type`, `tags`, `is_personal`, `workspace_id`

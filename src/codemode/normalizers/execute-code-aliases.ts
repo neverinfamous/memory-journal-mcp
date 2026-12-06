@@ -160,7 +160,9 @@ function deleteRepoAlias(
 
 function normalizeReadonlyAliases(obj: Record<string, unknown>): void {
     for (const k of Object.keys(obj)) {
-        if (k === 'readonly' || k.replace(/_/g, '').toLowerCase() !== 'readonly') continue
+        if (k === 'readonly' || k.length > 64 || k.replace(/_/g, '').toLowerCase() !== 'readonly') {
+            continue
+        }
         const val = obj[k]
         if (val === undefined) continue
         if (obj['readonly'] === undefined) {

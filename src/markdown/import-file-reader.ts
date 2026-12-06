@@ -6,7 +6,7 @@ import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { constants } from 'node:fs'
 import { parseFrontmatter } from './frontmatter.js'
-import { assertSafeChildFile } from '../utils/security-utils.js'
+import { assertSafeChildFileAsync } from '../utils/security-utils.js'
 import { logger } from '../utils/logger.js'
 import { getErrnoCode } from '../utils/type-guards.js'
 import type { ParsedFile } from './importer.js'
@@ -20,7 +20,7 @@ export async function readAndParseMarkdownFile(
     let handle
     try {
         const filepath = join(sourceDir, filename)
-        assertSafeChildFile(sourceDir, filename, filepath)
+        await assertSafeChildFileAsync(sourceDir, filename, filepath)
         try {
             handle = await open(filepath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
         } catch (err: unknown) {

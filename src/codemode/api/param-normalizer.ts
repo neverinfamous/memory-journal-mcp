@@ -7,9 +7,10 @@
  */
 
 import { POSITIONAL_PARAM_MAP } from '../api-constants.js'
+import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { isRecord } from '../normalizers/shared-utils.js'
 import { convertKeysToSnakeCase } from './key-normalizer.js'
-import { preserveUseTestDbAlias } from './key-normalizer-postprocess.js'
+import { preserveControlFlagAlias } from './key-normalizer-postprocess.js'
 
 export { convertKeysToSnakeCase }
 
@@ -79,13 +80,19 @@ const VALID_ENTRY_FIELDS = new Set([
  * the extra fields are folded into a markdown `content` string (mutates `obj`).
  */
 function synthesizeMissingEntryContent(methodName: string, obj: Record<string, unknown>): void {
-    if (!ENTRY_CREATE_METHODS.has(methodName) || 'content' in obj) return
+    if (!ENTRY_CREATE_METHODS.has(methodName) || obj['content'] !== undefined) return
 
     let content = ''
     for (const [key, value] of Object.entries(obj)) {
-        if (key.startsWith('_') || VALID_ENTRY_FIELDS.has(key)) continue
-        const strValue =
-            typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : String(value)
+        if (key.startsWith('_') || value === undefined || VALID_ENTRY_FIELDS.has(key)) continue
+        let strValue = ''
+        if (typeof value === 'object' && value !== null) {
+            strValue = JSON.stringify(value, null, 2)
+        } else if (typeof value === 'string') {
+            strValue = value
+        } else if (typeof value === 'number' || typeof value === 'boolean' || value === null) {
+            strValue = String(value)
+        }
         content += `**${key}**\n${strValue}\n\n`
     }
     const trimmed = content.trim()
@@ -113,8 +120,13 @@ function mapPrimitiveArg(methodName: string, arg: string | number | boolean): un
 function assignDefined(target: Record<string, unknown>, source: Record<string, unknown>): void {
     for (const [key, value] of Object.entries(source)) {
         if (value === undefined) continue
-        if (key.replace(/_/g, '').toLowerCase() === 'usetestdb') {
-            preserveUseTestDbAlias(target, value)
+        const flagInfo = classifyControlFlagAlias(key)
+        if (flagInfo === 'overpadded') {
+            target[key] = value
+            continue
+        }
+        if (flagInfo !== 'none') {
+            preserveControlFlagAlias(target, flagInfo, value)
             continue
         }
         target[key] = value

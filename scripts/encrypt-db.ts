@@ -14,7 +14,7 @@ const inPath = values.in
 const outPath = values.out
 const key = process.env['MJ_DB_ENCRYPTION_KEY'] || process.env['DB_ENCRYPTION_KEY']
 
-if (!inPath || !outPath || !key) {
+if (inPath === undefined || inPath.trim() === '' || outPath === undefined || outPath.trim() === '' || !key) {
     console.error('Usage: DB_ENCRYPTION_KEY=<secret> npm run encrypt-db -- --in <plaintext.db> --out <encrypted.db>')
     console.error('Set MJ_DB_ENCRYPTION_KEY or DB_ENCRYPTION_KEY in the environment (CLI --key flag disabled to prevent process-table exposure).')
     process.exit(1)
@@ -103,6 +103,12 @@ function removeIfExists(filePath: string): void {
     }
 }
 
+function isCkptBusyZero(raw: unknown): boolean {
+    if (!Array.isArray(raw) || raw.length === 0) return false
+    const first: unknown = raw[0]
+    return typeof first === 'object' && first !== null && 'busy' in first && first.busy === 0
+}
+
 let renamedToOut = false
 try {
     // [INVARIANT] Fold pending WAL frames into the main file first; copying only the .db would silently drop them.
@@ -110,8 +116,8 @@ try {
     try {
         source.pragma('trusted_schema = OFF')
         source.pragma('busy_timeout = 5000')
-        const ckpt = source.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy?: number }>
-        if (!Array.isArray(ckpt) || ckpt.length === 0 || ckpt[0]?.busy !== 0) {
+        const ckpt: unknown = source.pragma('wal_checkpoint(TRUNCATE)')
+        if (!isCkptBusyZero(ckpt)) {
             throw new Error(
                 'Source database has active WAL locks (wal_checkpoint failed or busy != 0); retry when idle.'
             )
@@ -153,8 +159,8 @@ try {
         if (integrity !== 'ok') {
             throw new Error(`Encrypted database integrity check failed: ${String(integrity)}`)
         }
-        const fkViolations = verify.pragma('foreign_key_check') as unknown[]
-        if (fkViolations.length > 0) {
+        const fkViolations: unknown = verify.pragma('foreign_key_check')
+        if (Array.isArray(fkViolations) && fkViolations.length > 0) {
             throw new Error(
                 `Encrypted database foreign_key_check failed with ${String(fkViolations.length)} violation(s)`
             )

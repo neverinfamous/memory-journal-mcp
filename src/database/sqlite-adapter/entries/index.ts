@@ -40,7 +40,12 @@ import {
 export { levenshteinDistance, buildVocabulary, findFuzzyMatches, expandFuzzyQuery } from './fuzzy-matcher.js'
 import { calculateImportance, getEntriesByIdsWithImportance, getImportanceScoresByIds } from './importance.js'
 import { getGraphSummaryStats, getStatistics, type GraphSummaryStats } from './statistics.js'
-import { updateAnchorStatus, getAnchorsByEntryId, getAnchorsByEntryIds } from './anchors.js'
+import {
+    updateAnchorStatus,
+    getAnchorsByEntryId,
+    getAnchorsByEntryIds,
+    getRecentAnchoredEntries,
+} from './anchors.js'
 
 export class EntriesManager {
     private sharedContext: EntriesSharedContext
@@ -259,10 +264,26 @@ export class EntriesManager {
             includeHighlights?: boolean
             fuzzy_match?: boolean
             auto_correct?: boolean
+            exactMatch?: boolean
+            anchorPath?: string
+            excludeInvalidatedAnchors?: boolean
+            minTrustScore?: number
+            validationStatus?: 'passed' | 'none' | 'failed'
+            sessionId?: string
+            skipImportanceAttachment?: boolean
+            skipLikeFallback?: boolean
             workspaceId?: string
             offset?: number
         }
-    ): { entries: JournalEntry[]; nextCursor?: string | undefined; degraded?: boolean | undefined; highlights?: { id: number; snippet: string }[] | undefined; suggestions?: string[] | undefined; correctedQuery?: string | undefined } {
+    ): {
+        entries: JournalEntry[]
+        nextCursor?: string | undefined
+        degraded?: boolean | undefined
+        matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
+        highlights?: { id: number; snippet: string }[] | undefined
+        suggestions?: string[] | undefined
+        correctedQuery?: string | undefined
+    } {
         return searchEntries(this.sharedContext, queryStr, options)
     }
 
@@ -281,6 +302,12 @@ export class EntriesManager {
             startDate?: string
             endDate?: string
             includeArchived?: boolean
+            exactMatch?: boolean
+            anchorPath?: string
+            excludeInvalidatedAnchors?: boolean
+            minTrustScore?: number
+            validationStatus?: 'passed' | 'none' | 'failed'
+            sessionId?: string
             workspaceId?: string
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean } {
@@ -363,6 +390,21 @@ export class EntriesManager {
 
     getAnchorsByEntryIds(entryIds: number[], workspaceId?: string): Map<number, Anchor[]> {
         return getAnchorsByEntryIds(this.sharedContext, entryIds, workspaceId)
+    }
+
+    getRecentAnchoredEntries(
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number,
+        sessionId?: string
+    ): { id: number; timestamp: string }[] {
+        return getRecentAnchoredEntries(
+            this.sharedContext,
+            limit,
+            workspaceId,
+            projectNumber,
+            sessionId
+        )
     }
 
     getEntriesByProject(projectNumber: number, limit = 50, workspaceId?: string): JournalEntry[] {

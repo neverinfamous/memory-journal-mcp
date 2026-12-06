@@ -23,6 +23,7 @@ import {
     KEY_ALIAS_MAP,
     CONTENT_ALIASES,
 } from './constants-and-primitives.js'
+import { isCanonicalDirectAgentRecord } from './hallucination-healer-fast-path.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { MAX_TAG_LENGTH, TAG_CONTROL_CHAR_RE } from '../../../types/entities.js'
@@ -34,8 +35,16 @@ import {
     parseHealedEntryIdString,
     healSearchPayload,
 } from './hallucination-healer-search.js'
+import {
+    aliasValuesEquivalent,
+    appendHealedTag,
+    healMetadataAndContextFields,
+    toStr,
+} from './hallucination-healer-metadata.js'
 import { logger } from '../../../utils/logger.js'
 import { getRequestContext } from '../../../utils/request-context.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registration/healed-args-marker.js'
+import { getActiveProjectRegistry } from '../../../codemode/worker/registry-state.js'
 import {
     hasAccomplishedLikeHeader,
     healSessionSummaryContent,
@@ -48,178 +57,62 @@ setNormalizerDebugLogger((message, context) => {
 
 export { healSearchPayload }
 
-function appendHealedTag(obj: Record<string, unknown>, tag: string): void {
-    const rawTags = obj['tags']
-    if (Array.isArray(rawTags)) {
-        const existingTags: unknown[] = rawTags
-        if (!existingTags.includes(tag)) obj['tags'] = [...existingTags, tag]
-        return
-    }
-    // [INVARIANT] M7: never synthesize `tags: [...]` onto update payloads when `tags` was omitted,
-    // or updateEntry will overwrite and wipe existing entry tags.
-    if (!isUpdatePayload(obj) && (obj['tags'] === undefined || obj['tags'] === null)) {
-        obj['tags'] = [tag]
-    }
-}
-
-function toStr(v: unknown, pretty = false): string {
-    if (typeof v === 'string') return v
-    if (typeof v === 'number' || typeof v === 'boolean') return String(v)
-    if (v !== null && v !== undefined) {
-        try {
-            return pretty ? JSON.stringify(v, null, 2) : JSON.stringify(v)
-        } catch {
-            return ''
-        }
-    }
-    return ''
-}
-
-const CONTEXT_WRAPPER_KEYS = new Set(['content', 'text', 'raw', 'body'])
-
-function extractUnwrappedContextWrapper(val: unknown): string | undefined {
-    if (!isRecord(val)) return undefined
-    const rec = val
-    const rawContent = rec['content']
-    if (typeof rawContent !== 'string' || rawContent.trim() === '') return undefined
-    const keys = Object.keys(rec)
-    return keys.length > 0 && keys.every((k) => CONTEXT_WRAPPER_KEYS.has(k)) ? rawContent : undefined
-}
-
-function healMetadataAndContextFields(obj: Record<string, unknown>): boolean {
-    let modified = false
-
-    for (const extraKey of ['date', 'created_at', 'updated_at', 'type', 'status']) {
-        if (extraKey in obj && extraKey !== 'entry_type') {
-            if (extraKey === 'type' && obj['entry_type'] !== undefined && obj['type'] !== undefined) {
-                if (!aliasValuesEquivalent(obj['entry_type'], obj['type'])) continue
-            }
-            if (extraKey === 'type' && obj['entry_type'] === undefined && obj['type'] !== undefined) {
-                obj['entry_type'] = obj['type']
-            }
-            Reflect.deleteProperty(obj, extraKey)
-            modified = true
-        }
-    }
-
-    for (const [field, label] of [
-        ['context', 'Context'], ['focus', 'Focus'], ['resolution', 'Resolution'],
-    ] as const) {
-        if (!(field in obj)) continue
-        if (field === 'context') {
-            const unwrapped = extractUnwrappedContextWrapper(obj[field])
-            if (unwrapped !== undefined) {
-                const existingContent = toStr(obj['content'])
-                if (existingContent.trim() === '' && !isUpdatePayload(obj)) {
-                    obj['content'] = unwrapped
-                } else if (
-                    existingContent.trim() !== '' &&
-                    existingContent.trim() !== unwrapped.trim()
-                ) {
-                    obj['content'] = `${existingContent}\n\n${unwrapped}`
-                }
-                Reflect.deleteProperty(obj, field)
-                modified = true
-                continue
-            }
-        }
-        const val =
-            field === 'context' && typeof obj[field] === 'object' && obj[field] !== null
-                ? toStr(obj[field], true)
-                : toStr(obj[field])
-        const existingContent = toStr(obj['content'])
-        // [INVARIANT] H8: never synthesize a full-overwrite body on update payloads.
-        if (val !== '' && (existingContent !== '' || !isUpdatePayload(obj))) {
-            obj['content'] =
-                existingContent !== '' ? `${existingContent}\n\n**${label}:** ${val}` : val
-        }
-        Reflect.deleteProperty(obj, field)
-        modified = true
-    }
-
-    if ('artifacts' in obj) {
-        if (Array.isArray(obj['artifacts']) && obj['artifacts'].length > 0) {
-            const artStr = obj['artifacts']
-                .map((a) => toStr(a))
-                .join(', ')
-            const existingContent = toStr(obj['content'])
-            if (existingContent !== '' || !isUpdatePayload(obj)) {
-                obj['content'] =
-                    existingContent !== '' ? `${existingContent}\n\n**Artifacts:** ${artStr}` : artStr
-            }
-        }
-        Reflect.deleteProperty(obj, 'artifacts')
-        modified = true
-    }
-
-    if ('category' in obj) {
-        if (typeof obj['category'] === 'string' && obj['category'].trim() !== '') {
-            appendHealedTag(obj, obj['category'].trim())
-        }
-        Reflect.deleteProperty(obj, 'category')
-        modified = true
-    }
-
-    return modified
-}
-
 const ENTRY_TYPE_SET = new Set<string>(ENTRY_TYPES)
 const SIGNIFICANCE_TYPE_SET = new Set<string>(SIGNIFICANCE_TYPES)
 
+function healEntryTypeField(obj: Record<string, unknown>): boolean {
+    if (!('entry_type' in obj) || typeof obj['entry_type'] !== 'string') return false
+    const rawEntryType = obj['entry_type']
+    if (ENTRY_TYPE_SET.has(rawEntryType)) return false
+    const etLower = rawEntryType.toLowerCase()
+    const mapped = mapKnownEntryTypeAlias(etLower)
+    if (mapped !== undefined) {
+        obj['entry_type'] = mapped.entryType
+        if (mapped.tag !== undefined) appendHealedTag(obj, mapped.tag)
+        if (
+            mapped.significanceType !== undefined &&
+            (obj['significance_type'] === undefined ||
+                obj['significance_type'] === null ||
+                obj['significance_type'] === '')
+        ) {
+            obj['significance_type'] = mapped.significanceType
+        }
+        return true
+    }
+    if (TAG_CONTROL_CHAR_RE.test(rawEntryType)) return false
+    const cleanedTag = etLower.replace(/^[^a-z0-9]+/, '').replace(/_/g, '-').slice(0, MAX_TAG_LENGTH)
+    if (cleanedTag.length > 0) appendHealedTag(obj, cleanedTag)
+    obj['entry_type'] = 'other'
+    return true
+}
+
+function healSignificanceTypeField(obj: Record<string, unknown>): boolean {
+    if (!('significance_type' in obj)) return false
+    let modified = false
+    if (obj['significance_type'] === null && !isUpdatePayload(obj)) {
+        Reflect.deleteProperty(obj, 'significance_type')
+        modified = true
+    }
+    const originalSigType = obj['significance_type']
+    coerceSignificanceAlias(obj)
+    if (typeof obj['significance_type'] === 'string') {
+        const sig = obj['significance_type']
+        if (!SIGNIFICANCE_TYPE_SET.has(sig) && !TAG_CONTROL_CHAR_RE.test(sig)) {
+            const badSig = sig.toLowerCase().trim()
+            if (badSig.length > 0) {
+                appendHealedTag(obj, `significance:${badSig}`.slice(0, MAX_TAG_LENGTH))
+            }
+            delete obj['significance_type']
+        }
+    }
+    return modified || originalSigType !== obj['significance_type']
+}
+
 function healTagsAndEntryType(obj: Record<string, unknown>): boolean {
-    let modified = normalizeTagsField(obj)
-
-    if ('entry_type' in obj && typeof obj['entry_type'] === 'string') {
-        const etLower = obj['entry_type'].toLowerCase()
-        const mapped = mapKnownEntryTypeAlias(etLower)
-        if (mapped !== undefined) {
-            obj['entry_type'] = mapped.entryType
-            if (mapped.tag !== undefined) appendHealedTag(obj, mapped.tag)
-            if (
-                mapped.significanceType !== undefined &&
-                (obj['significance_type'] === undefined ||
-                    obj['significance_type'] === null ||
-                    obj['significance_type'] === '')
-            ) {
-                obj['significance_type'] = mapped.significanceType
-            }
-            modified = true
-        } else if (!ENTRY_TYPE_SET.has(obj['entry_type']) && !TAG_CONTROL_CHAR_RE.test(obj['entry_type'])) {
-            const cleanedTag = etLower
-                .replace(/^[^a-z0-9]+/, '')
-                .replace(/_/g, '-')
-                .slice(0, MAX_TAG_LENGTH)
-            if (cleanedTag.length > 0) appendHealedTag(obj, cleanedTag)
-            obj['entry_type'] = 'other'
-            modified = true
-        }
-    }
-
-    if ('significance_type' in obj) {
-        if (obj['significance_type'] === null && !isUpdatePayload(obj)) {
-            Reflect.deleteProperty(obj, 'significance_type')
-            modified = true
-        }
-        const originalSigType = obj['significance_type']
-        coerceSignificanceAlias(obj)
-
-        if (typeof obj['significance_type'] === 'string') {
-            if (
-                !SIGNIFICANCE_TYPE_SET.has(obj['significance_type']) &&
-                !TAG_CONTROL_CHAR_RE.test(obj['significance_type'])
-            ) {
-                const badSig = obj['significance_type'].toLowerCase().trim()
-                if (badSig.length > 0) {
-                    appendHealedTag(obj, `significance:${badSig}`.slice(0, MAX_TAG_LENGTH))
-                }
-                delete obj['significance_type']
-            }
-        }
-
-        if (originalSigType !== obj['significance_type']) modified = true
-    }
-
-    return modified
+    const tagModified = normalizeTagsField(obj)
+    const entryTypeModified = healEntryTypeField(obj)
+    const sigModified = healSignificanceTypeField(obj)
+    return tagModified || entryTypeModified || sigModified
 }
 
 function healWorkspaceAndProjectContext(obj: Record<string, unknown>): boolean {
@@ -338,41 +231,45 @@ function synthesizeFallbackAnchorContent(obj: Record<string, unknown>): boolean 
     return true
 }
 
-function aliasValuesEquivalent(a: unknown, b: unknown): boolean {
-    if (Object.is(a, b)) return true
-    if (typeof a === 'string' && typeof b === 'string') return a.trim() === b.trim()
-    if (Array.isArray(a) && Array.isArray(b)) {
-        return a.length === b.length && a.every((item, idx) => aliasValuesEquivalent(item, b[idx]))
-    }
-    return false
-}
+const CONTENT_ALIASES_SET = new Set<string>(CONTENT_ALIASES)
 
 function remapAgentKeyAliases(obj: Record<string, unknown>): boolean {
     let modified = false
-    for (const [badKey, goodKey] of Object.entries(KEY_ALIAS_MAP)) {
-        if (badKey in obj) {
-            if (
-                goodKey in obj &&
-                obj[goodKey] !== undefined &&
-                obj[badKey] !== undefined &&
-                !aliasValuesEquivalent(obj[goodKey], obj[badKey])
-            ) {
-                continue
-            }
-            if (obj[goodKey] === undefined && obj[badKey] !== undefined) obj[goodKey] = obj[badKey]
-            Reflect.deleteProperty(obj, badKey)
-            modified = true
+    for (const badKey in obj) {
+        if (!Object.hasOwn(obj, badKey) || !Object.hasOwn(KEY_ALIAS_MAP, badKey)) continue
+        const goodKey = KEY_ALIAS_MAP[badKey]
+        if (goodKey === undefined) continue
+        if (
+            goodKey in obj &&
+            obj[goodKey] !== undefined &&
+            obj[badKey] !== undefined &&
+            !aliasValuesEquivalent(obj[goodKey], obj[badKey])
+        ) {
+            continue
         }
+        if (obj[goodKey] === undefined && obj[badKey] !== undefined) obj[goodKey] = obj[badKey]
+        Reflect.deleteProperty(obj, badKey)
+        modified = true
     }
     return modified
 }
 
-/**
- * Shared preprocessor to heal common LLM hallucinations in payloads before Zod validation.
- */
+const NO_AGENT_REGISTRY = Symbol('no-agent-registry')
+const UNMODIFIED_AGENT_HEAL_CACHE = new WeakMap<object, unknown>()
+
+/** Shared preprocessor to heal common LLM hallucinations in payloads before Zod validation. */
 export function healAgentHallucinations(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
+
+    const rawReg = getActiveProjectRegistry()
+    const regKey = rawReg ?? NO_AGENT_REGISTRY
+    if (UNMODIFIED_AGENT_HEAL_CACHE.get(val) === regKey) return val
+    if (isCanonicalDirectAgentRecord(val, rawReg !== undefined)) {
+        UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+        return val
+    }
 
     const obj: Record<string, unknown> = { ...val }
     let modified = false
@@ -385,17 +282,26 @@ export function healAgentHallucinations(val: unknown): unknown {
     }
     if (healValidationAndScoreFields(obj)) modified = true
 
-    for (const key of CONTENT_ALIASES) {
-        if (!(key in obj)) continue
-        if (obj['content'] === undefined && obj[key] !== undefined) {
-            obj['content'] = obj[key]
-            Reflect.deleteProperty(obj, key)
-            modified = true
-            continue
+    let hasContentAlias = false
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k) && CONTENT_ALIASES_SET.has(k)) {
+            hasContentAlias = true
+            break
         }
-        if (obj[key] === undefined || aliasValuesEquivalent(obj['content'], obj[key])) {
-            Reflect.deleteProperty(obj, key)
-            modified = true
+    }
+    if (hasContentAlias) {
+        for (const key of CONTENT_ALIASES) {
+            if (!(key in obj)) continue
+            if (obj['content'] === undefined && obj[key] !== undefined) {
+                obj['content'] = obj[key]
+                Reflect.deleteProperty(obj, key)
+                modified = true
+                continue
+            }
+            if (obj[key] === undefined || aliasValuesEquivalent(obj['content'], obj[key])) {
+                Reflect.deleteProperty(obj, key)
+                modified = true
+            }
         }
     }
 
@@ -409,7 +315,11 @@ export function healAgentHallucinations(val: unknown): unknown {
     if (healSessionSummaryPayload(obj)) modified = true
     if (healWorkspaceAndProjectContext(obj)) modified = true
 
-    return modified ? obj : val
+    if (!modified) {
+        UNMODIFIED_AGENT_HEAL_CACHE.set(val, regKey)
+        return val
+    }
+    return obj
 }
 
 /** True when an update omitted `tags` yet carries an Accomplished-like section heading. */

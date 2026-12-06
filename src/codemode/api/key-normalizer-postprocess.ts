@@ -16,12 +16,33 @@ import {
     RELATIONSHIP_TYPE_KEYS,
     pickRecordField,
 } from '../../handlers/tools/schemas/entry-constants.js'
+import {
+    classifyControlFlagAlias,
+    type ControlFlagAliasInfo,
+} from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 
 const READ_ONLY_PROJECT_FILTER_METHODS_LOWER = new Set(
     Array.from(READ_ONLY_PROJECT_FILTER_METHODS, (m) => m.toLowerCase())
 )
+
+const HAS_UPPER_RE = /[A-Z]/
+const UPPER_LETTER_RE = /[A-Z]/g
+const SNAKE_KEY_CACHE = new Map<string, string>()
+const MAX_SNAKE_KEY_CACHE = 512
+
+/** Convert camelCase object keys to snake_case using a fixed-size bounded Map cache. */
+export function toSnakeCaseKey(key: string): string {
+    if (!HAS_UPPER_RE.test(key)) return key
+    const cached = SNAKE_KEY_CACHE.get(key)
+    if (cached !== undefined) return cached
+    const converted = key.replace(UPPER_LETTER_RE, (letter) => `_${letter.toLowerCase()}`)
+    if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
+        SNAKE_KEY_CACHE.set(key, converted)
+    }
+    return converted
+}
 
 const FORBIDDEN_DYNAMIC_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -111,7 +132,7 @@ function propagateBatchProjectNumber(result: Record<string, unknown>): void {
                 item['project'] ??
                 item['project_name'] ??
                 item['projectName']
-            // [C5] Never pair the batch root project_number with an item naming another workspace.
+            // [INVARIANT] Never pair the batch root project_number with an item naming another workspace.
             const namesOtherWs =
                 (itemWs !== undefined &&
                     itemWs !== '' &&
@@ -151,6 +172,12 @@ function parseCanonicalIdString(val: unknown): number | undefined {
 
 function normalizeRelationshipItemRecord(rel: unknown): unknown {
     if (!isRecord(rel)) return rel
+    const hasCanonicalTarget = typeof rel['targetId'] === 'number'
+    const hasTargetAlias = RELATIONSHIP_TARGET_KEYS.some((k) => k !== 'targetId' && k in rel)
+    const hasTypeAlias = RELATIONSHIP_TYPE_KEYS.some((k) => k !== 'relationType' && k in rel)
+    if (hasCanonicalTarget && !hasTargetAlias && !hasTypeAlias) {
+        return rel
+    }
     const healedRel: Record<string, unknown> = { ...rel }
     const rawTarget = pickRecordField(rel, RELATIONSHIP_TARGET_KEYS)
     if (rawTarget !== undefined && healedRel['targetId'] === undefined) {
@@ -172,11 +199,37 @@ function normalizeRelationshipItemRecord(rel: unknown): unknown {
     return healedRel
 }
 
+function normalizeTagArrayCow(raw: unknown[]): unknown[] {
+    let out: unknown[] | undefined
+    for (let i = 0; i < raw.length; i++) {
+        const item = raw[i]
+        const mapped = typeof item === 'string' ? TAG_ALIASES[item.trim().toLowerCase()] : undefined
+        if (mapped !== undefined && mapped !== item) {
+            out ??= raw.slice()
+            out[i] = mapped
+        }
+    }
+    return out ?? raw
+}
+
+function normalizeRelationshipsCow(raw: unknown[]): unknown[] {
+    let out: unknown[] | undefined
+    for (let i = 0; i < raw.length; i++) {
+        const item = raw[i]
+        const normalized = normalizeRelationshipItemRecord(item)
+        if (normalized !== item) {
+            out ??= raw.slice()
+            out[i] = normalized
+        }
+    }
+    return out ?? raw
+}
+
 function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     if ('content' in result && typeof result['content'] === 'string') {
         const c = result['content']
         if (/#+\s+Accomplished/i.test(c) && /#+\s+Unfinished \/ Blocked/i.test(c)) {
-            if (!('entry_type' in result)) result['entry_type'] = 'retrospective'
+            if (result['entry_type'] === undefined) result['entry_type'] = 'retrospective'
             let tags = result['tags']
             if (!Array.isArray(tags)) {
                 tags = tags !== undefined && tags !== null ? [tags] : []
@@ -204,7 +257,7 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
         'tags' in result &&
         Array.isArray(result['tags']) &&
         result['tags'].includes('commit-narrative') &&
-        !('auto_context' in result) &&
+        result['auto_context'] === undefined &&
         'content' in result &&
         typeof result['content'] === 'string'
     ) {
@@ -215,29 +268,89 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     healAutoContext(result)
 }
 
+const USE_TEST_DB_FLAG_INFO: ControlFlagAliasInfo = {
+    kind: 'usetestdb',
+    canonical: 'use_test_db',
+    secondary: 'useTestDb',
+}
+
 /**
- * Preserve non-boolean or conflicting `use_test_db` alias values across merges/unwraps
- * so downstream `extractTestDbOverride` / `extractSafeUseTestDb` fail closed.
+ * Preserve non-boolean or conflicting control-flag (`readonly`, `dry_run`, `use_test_db`)
+ * alias values across merges/unwraps so downstream validation fails closed.
  */
-export function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
+export function preserveControlFlagAlias(
+    result: Record<string, unknown>,
+    flagInfo: ControlFlagAliasInfo,
+    value: unknown
+): boolean {
     if (value === undefined) return true
-    const existing = result['use_test_db']
+    const { canonical, secondary } = flagInfo
+    const existing = result[canonical]
     if (existing === undefined) {
-        result['use_test_db'] = value
+        result[canonical] = value
         return true
     }
-    if (typeof value !== 'boolean' || existing !== value) {
-        result['useTestDb'] = value
+    if (
+        result[secondary] === undefined &&
+        (typeof existing !== 'boolean' || typeof value !== 'boolean' || existing !== value)
+    ) {
+        result[secondary] = value
     }
     return true
+}
+
+export function preserveUseTestDbAlias(result: Record<string, unknown>, value: unknown): boolean {
+    return preserveControlFlagAlias(result, USE_TEST_DB_FLAG_INFO, value)
+}
+
+export function healArchitectureAndDecisionType(
+    rawObj: Record<string, unknown>,
+    result: Record<string, unknown>
+): void {
+    if (!('entry_type' in result)) return
+    const rawEntryType =
+        rawObj['entry_type'] ?? rawObj['entryType'] ?? rawObj['type'] ?? rawObj['kind']
+    const etLower = typeof rawEntryType === 'string' ? rawEntryType.trim().toLowerCase() : ''
+    const isMutation =
+        'content' in result || 'title' in result || 'content' in rawObj || 'title' in rawObj
+    const hasExplicitSig =
+        result['significance_type'] !== undefined ||
+        rawObj['significance'] !== undefined ||
+        rawObj['significanceType'] !== undefined ||
+        rawObj['significance_type'] !== undefined
+    if (
+        etLower === 'architecture' ||
+        etLower === 'architecture_decision' ||
+        etLower === 'architecture-decision' ||
+        etLower === 'architectural_decision' ||
+        etLower === 'architectural-decision' ||
+        etLower === 'adr'
+    ) {
+        result['entry_type'] = 'project_decision'
+        if (isMutation && !hasExplicitSig) {
+            result['significance_type'] = 'architecture'
+        }
+    } else if (etLower === 'decision' && isMutation && !hasExplicitSig) {
+        result['significance_type'] = 'decision'
+    }
 }
 
 function flattenFilterObject(result: Record<string, unknown>): void {
     if (!Object.hasOwn(result, 'filter') || !isRecord(result['filter'])) return
     const filterObj = result['filter']
-    for (const [k, v] of Object.entries(filterObj)) {
-        if (FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
-        let snakeK = k.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+    for (const k in filterObj) {
+        if (!Object.hasOwn(filterObj, k) || FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
+        const v = filterObj[k]
+        const rawFlag = classifyControlFlagAlias(k)
+        if (rawFlag === 'overpadded') {
+            if (v !== undefined) result[k] = v
+            continue
+        }
+        if (rawFlag !== 'none') {
+            preserveControlFlagAlias(result, rawFlag, v)
+            continue
+        }
+        let snakeK = toSnakeCaseKey(k)
         if (snakeK === 'id' && filterObj['entry_id'] === undefined && filterObj['entryId'] === undefined) {
             snakeK = 'entry_id'
         }
@@ -245,10 +358,6 @@ function flattenFilterObject(result: Record<string, unknown>): void {
             snakeK = 'project_number'
         }
         if (FORBIDDEN_DYNAMIC_KEYS.has(snakeK)) continue
-        if (snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
-            preserveUseTestDbAlias(result, v)
-            continue
-        }
         if (k !== snakeK && Object.hasOwn(filterObj, snakeK) && filterObj[snakeK] !== undefined) {
             continue
         }
@@ -285,23 +394,25 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
     }
 
     if ('tags' in result && Array.isArray(result['tags'])) {
-        result['tags'] = result['tags'].map((tag: unknown) =>
-            typeof tag === 'string' ? (TAG_ALIASES[tag.trim().toLowerCase()] ?? tag) : tag
-        )
+        const nextTags = normalizeTagArrayCow(result['tags'])
+        if (nextTags !== result['tags']) result['tags'] = nextTags
     }
     if ('exclude_tags' in result && Array.isArray(result['exclude_tags'])) {
-        result['exclude_tags'] = result['exclude_tags'].map((tag: unknown) =>
-            typeof tag === 'string' ? (TAG_ALIASES[tag.trim().toLowerCase()] ?? tag) : tag
-        )
+        const nextExcluded = normalizeTagArrayCow(result['exclude_tags'])
+        if (nextExcluded !== result['exclude_tags']) result['exclude_tags'] = nextExcluded
     }
 
     if ('relationships' in result && Array.isArray(result['relationships'])) {
-        result['relationships'] = result['relationships'].map(normalizeRelationshipItemRecord)
+        const nextRels = normalizeRelationshipsCow(result['relationships'])
+        if (nextRels !== result['relationships']) result['relationships'] = nextRels
     }
 
     if ('commits' in result && Array.isArray(result['commits'])) {
-        if (!('auto_context' in result) || typeof result['auto_context'] !== 'string') {
+        const existingAutoContext = result['auto_context']
+        if (existingAutoContext === undefined || existingAutoContext === null) {
             result['auto_context'] = JSON.stringify({ commits: result['commits'] })
+        } else if (isRecord(existingAutoContext)) {
+            result['auto_context'] = { ...existingAutoContext, commits: result['commits'] }
         }
         delete result['commits']
     }
@@ -310,4 +421,37 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
         propagateBatchProjectNumber(result)
     }
     healSessionAndCommitMetadata(result)
+}
+
+export function unwrapNestedEntryOrFilterRecord(
+    container: Record<string, unknown>,
+    containerKey: 'entry' | 'filter'
+): Record<string, unknown> {
+    const nested = container[containerKey]
+    if (!isRecord(nested)) return container
+    const cloned = { ...container }
+    Reflect.deleteProperty(cloned, containerKey)
+    const outerSnakeKeys = new Set<string>()
+    for (const [existingKey, existingVal] of Object.entries(cloned)) {
+        if (existingVal !== undefined) outerSnakeKeys.add(toSnakeCaseKey(existingKey))
+    }
+    for (const [k, v] of Object.entries(nested)) {
+        if (FORBIDDEN_DYNAMIC_KEYS.has(k) || v === undefined) continue
+        const rawFlag = classifyControlFlagAlias(k)
+        if (rawFlag === 'overpadded') {
+            cloned[k] = v
+            continue
+        }
+        if (rawFlag !== 'none') {
+            preserveControlFlagAlias(cloned, rawFlag, v)
+            continue
+        }
+        const snakeK = toSnakeCaseKey(k)
+        if (outerSnakeKeys.has(snakeK)) continue
+        if (k !== snakeK && Object.hasOwn(nested, snakeK) && nested[snakeK] !== undefined) continue
+        if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) {
+            cloned[k] = v
+        }
+    }
+    return cloned
 }

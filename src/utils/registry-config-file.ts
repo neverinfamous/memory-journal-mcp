@@ -19,10 +19,12 @@ export class RegistryConfigError extends Error {
 interface CachedRegistryFile {
     mtimeMs: number
     size: number
-    parsed: Record<string, unknown>
+    checkedAtMs: number
+    parsed: Record<string, unknown> | undefined
 }
 
 const REGISTRY_FILE_CACHE_MAX = 32
+const REGISTRY_STAT_TTL_MS = 1000
 const registryFileCache = new Map<string, CachedRegistryFile>()
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -55,9 +57,18 @@ export function parseConfigObjectContent(configPath: string, raw: string): unkno
  */
 export function readCachedConfigObject(configPath: string): Record<string, unknown> | undefined {
     const resolved = path.resolve(configPath)
+    const now = Date.now()
+    const preCached = registryFileCache.get(resolved)
+    if (preCached !== undefined && now - preCached.checkedAtMs < REGISTRY_STAT_TTL_MS) {
+        return preCached.parsed
+    }
+
     const preStat = fs.lstatSync(resolved, { throwIfNoEntry: false })
     if (preStat === undefined) {
-        registryFileCache.delete(resolved)
+        if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
+            registryFileCache.clear()
+        }
+        registryFileCache.set(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
         return undefined
     }
     if (preStat.isSymbolicLink() || !preStat.isFile()) {
@@ -66,8 +77,12 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
             `Refusing to load project registry from symlink or non-regular file: ${resolved}`
         )
     }
-    const preCached = registryFileCache.get(resolved)
-    if (preCached?.mtimeMs === preStat.mtimeMs && preCached.size === preStat.size) {
+    if (
+        preCached?.parsed !== undefined &&
+        preCached.mtimeMs === preStat.mtimeMs &&
+        preCached.size === preStat.size
+    ) {
+        preCached.checkedAtMs = now
         return preCached.parsed
     }
 
@@ -81,12 +96,20 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
         )
     }
     if (safe === undefined) {
-        registryFileCache.delete(resolved)
+        if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
+            registryFileCache.clear()
+        }
+        registryFileCache.set(resolved, { mtimeMs: -1, size: -1, checkedAtMs: now, parsed: undefined })
         return undefined
     }
     const { content: raw, stat } = safe
     const cached = registryFileCache.get(resolved)
-    if (cached?.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    if (
+        cached?.parsed !== undefined &&
+        cached.mtimeMs === stat.mtimeMs &&
+        cached.size === stat.size
+    ) {
+        cached.checkedAtMs = now
         return cached.parsed
     }
     const parsed = parseConfigObjectContent(resolved, raw)
@@ -98,7 +121,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
     if (registryFileCache.size >= REGISTRY_FILE_CACHE_MAX) {
         registryFileCache.clear()
     }
-    registryFileCache.set(resolved, { mtimeMs: stat.mtimeMs, size: stat.size, parsed })
+    registryFileCache.set(resolved, { mtimeMs: stat.mtimeMs, size: stat.size, checkedAtMs: now, parsed })
     return parsed
 }
 
@@ -118,7 +141,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
     }
     fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 })
     const serialized = isYamlPath(resolved)
-        ? (stringifyYaml as (value: unknown) => string)(config)
+        ? stringifyYaml(config)
         : JSON.stringify(config, null, 4)
     const tmpPath = `${resolved}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false
@@ -138,6 +161,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
             registryFileCache.set(resolved, {
                 mtimeMs: stat.mtimeMs,
                 size: stat.size,
+                checkedAtMs: Date.now(),
                 parsed: structuredClone(config),
             })
         } catch {

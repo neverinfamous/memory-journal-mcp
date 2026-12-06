@@ -116,7 +116,8 @@ export async function readResource(
     github?: GitHubIntegration | null,
     teamDb?: IDatabaseAdapter,
     briefingConfig?: BriefingConfig,
-    runtime?: ServerRuntime
+    runtime?: ServerRuntime,
+    teamVectorManager?: VectorSearchManager
 ): Promise<{
     data: unknown
     mimeType?: string | undefined
@@ -133,6 +134,7 @@ export async function readResource(
         db,
         teamDb,
         vectorManager,
+        teamVectorManager,
         filterConfig,
         github,
         briefingConfig,
@@ -195,6 +197,9 @@ const RESOURCE_URI_ALIASES: Record<string, string> = {
     'memory://journal/recent': 'memory://recent',
     'memory://journal/briefing': 'memory://briefing',
     'memory://journal/repo-map': 'memory://repo-map',
+    'memory://journal/graph': 'memory://graph',
+    'memory://journal/agent-id': 'memory://agent-context/default',
+    'memory://journal/agent-context': 'memory://agent-context/default',
     'memory://entries/recent': 'memory://recent',
     'memory://status': 'memory://health',
     'memory://server': 'memory://health',
@@ -205,8 +210,9 @@ const RESOURCE_URI_ALIASES: Record<string, string> = {
 
 /**
  * Generate alias resource definitions for common hallucinated URIs.
- * Each alias clones the canonical resource but with the alias URI,
- * delegating to the canonical handler with the canonical URI.
+ * Each alias clones the canonical resource with the alias URI and
+ * forwards the caller's URI to the canonical handler so bare aliases
+ * resolve context without forcing `/default`.
  */
 function generateResourceAliases(resources: InternalResourceDef[]): InternalResourceDef[] {
     const aliases: InternalResourceDef[] = []
@@ -227,7 +233,7 @@ function generateResourceAliases(resources: InternalResourceDef[]): InternalReso
                 ...canonical,
                 uri: aliasUri,
                 name: aliasName,
-                // Delegate to canonical handler with caller's URI so bare aliases resolve context without forcing `/default` (H17)
+                // Delegate to canonical handler with caller's URI so bare aliases resolve context without forcing `/default`
                 handler: (uri, context) => canonical.handler(uri, context),
             })
         }

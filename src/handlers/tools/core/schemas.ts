@@ -2,12 +2,18 @@ import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
-import { healSortByField, healIncludeArchivedField } from '../schemas/hallucination-healer-fields.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registration/healed-args-marker.js'
+import {
+    healSortByField,
+    healIncludeArchivedField,
+    healCursorOffsetField,
+} from '../schemas/hallucination-healer-fields.js'
 import {
     ENTRY_TYPES,
     SIGNIFICANCE_TYPES,
     EntryOutputSchema,
     RelationshipOutputSchema,
+    AnchorOutputSchema,
     ImportanceBreakdownSchema,
     MAX_CONTENT_LENGTH,
     coerceFiniteNumberString,
@@ -23,20 +29,19 @@ import {
     relationshipTypeEnumError,
 } from '../schemas.js'
 
-// ============================================================================
-// Shared Constants
-// ============================================================================
 const MAX_SEARCH_LIMIT = 500
-
-// ============================================================================
-// Core Schemas
-// ============================================================================
 
 export const CreateEntrySchema = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z.object({
         entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
-        content: z.string().min(1).max(MAX_CONTENT_LENGTH),
+        content: z
+            .string()
+            .min(1)
+            .max(MAX_CONTENT_LENGTH)
+            .refine((val) => val.trim().length > 0, {
+                message: 'content cannot be empty or whitespace.',
+            }),
         tags: z.array(StrictTagNameSchema).max(100).optional(),
         is_personal: z.boolean().optional().default(true),
         significance_type: z.enum(SIGNIFICANCE_TYPES).optional(),
@@ -238,27 +243,28 @@ export const CreateEntryOutputSchema = z
 function preprocessGetEntryById(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
-    const obj: Record<string, unknown> = { ...val }
-    let modified = false
-    if (typeof obj['source'] === 'string') {
-        const normalizedSource = obj['source'].trim().toLowerCase()
-        if (normalizedSource !== obj['source']) {
-            obj['source'] = normalizedSource
-            modified = true
-        }
-    }
-    if (obj['entry_id'] === undefined && typeof obj['uri'] === 'string') {
-        const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(obj['uri'].trim())
+    const rawSource = val['source']
+    const normalizedSource =
+        typeof rawSource === 'string' ? rawSource.trim().toLowerCase() : undefined
+    const needsSourceNorm = normalizedSource !== undefined && normalizedSource !== rawSource
+    let parsedUriId: number | undefined
+    if (val['entry_id'] === undefined && typeof val['uri'] === 'string') {
+        const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(val['uri'].trim())
         if (match?.[1] !== undefined) {
             const parsed = Number(match[1])
             if (Number.isSafeInteger(parsed) && String(parsed) === match[1]) {
-                obj['entry_id'] = parsed
-                delete obj['uri']
-                return obj
+                parsedUriId = parsed
             }
         }
     }
-    return modified ? obj : val
+    if (!needsSourceNorm && parsedUriId === undefined) return val
+    const obj: Record<string, unknown> = { ...val }
+    if (needsSourceNorm) obj['source'] = normalizedSource
+    if (parsedUriId !== undefined) {
+        obj['entry_id'] = parsedUriId
+        delete obj['uri']
+    }
+    return obj
 }
 
 export const GetEntryByIdSchema = z.preprocess(
@@ -269,6 +275,8 @@ export const GetEntryByIdSchema = z.preprocess(
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
         source: z.enum(['personal', 'team']).optional(),
+        compact: z.boolean().optional().default(false),
+        max_content_chars: z.preprocess(coerceIntString, z.number().int().min(50).max(50_000)).optional(),
     }).strict()
 )
 
@@ -279,6 +287,8 @@ export const GetEntryByIdSchemaMcp = z.object({
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key. [ANTI-HALLUCINATION] If an entry returns RESOURCE_NOT_FOUND, it might belong to another workspace. Set workspace_id: "*" to search globally.'),
     source: z.string().optional().describe("Store to read from: 'personal' (default) or 'team' (delegates to team_get_entry_by_id with Team RBAC)"),
     uri: z.string().optional().describe('Optional MCP resource URI alias (e.g., "memory://entries/123")'),
+    compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
+    max_content_chars: relaxedNumber().optional().describe('Maximum content characters for the returned entry (50-50000)'),
 })
 
 export const EntryByIdOutputSchema = z
@@ -286,6 +296,7 @@ export const EntryByIdOutputSchema = z
         success: z.boolean().optional(),
         entry: EntryOutputSchema.optional(),
         relationships: z.array(RelationshipOutputSchema).optional(),
+        anchors: z.array(AnchorOutputSchema).optional(),
         importance: z.number().optional(),
         importanceBreakdown: ImportanceBreakdownSchema.optional(),
         error: z.string().optional(),
@@ -295,31 +306,25 @@ export const EntryByIdOutputSchema = z
 function preprocessSortByOnly(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
+    const rawSortBy = val['sort_by']
+    const needsSortHeal =
+        val['sort'] !== undefined ||
+        val['order'] !== undefined ||
+        val['order_by'] !== undefined ||
+        (rawSortBy !== undefined && rawSortBy !== 'timestamp' && rawSortBy !== 'importance') ||
+        val['archived'] !== undefined ||
+        val['is_archived'] !== undefined ||
+        val['isArchived'] !== undefined ||
+        val['includeArchived'] !== undefined ||
+        (val['include_archived'] !== undefined && typeof val['include_archived'] !== 'boolean') ||
+        typeof val['cursor'] === 'string'
+    if (!needsSortHeal) return val
     const obj: Record<string, unknown> = { ...val }
     let modified = false
     if (healSortByField(obj)) modified = true
     if (healIncludeArchivedField(obj)) modified = true
-    if (typeof obj['cursor'] === 'string') {
-        const trimmed = obj['cursor'].trim()
-        if (/^(?:0|[1-9]\d*)$/.test(trimmed)) {
-            const parsed = Number(trimmed)
-            if (Number.isSafeInteger(parsed) && String(parsed) === trimmed) {
-                const existingOffset = obj['offset']
-                const offsetStr =
-                    typeof existingOffset === 'string' || typeof existingOffset === 'number'
-                        ? String(existingOffset).trim()
-                        : undefined
-                if (existingOffset === undefined) {
-                    obj['offset'] = parsed
-                    Reflect.deleteProperty(obj, 'cursor')
-                    modified = true
-                } else if (offsetStr === trimmed) {
-                    Reflect.deleteProperty(obj, 'cursor')
-                    modified = true
-                }
-            }
-        }
-    }
+    if (healCursorOffsetField(obj)) modified = true
     return modified ? obj : val
 }
 
@@ -366,10 +371,6 @@ export const GetRecentEntriesSchemaMcp = z.preprocess(
     })
 )
 
-// ============================================================================
-// History Schemas
-// ============================================================================
-
 export const GetEntryHistorySchema = z
     .object({
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
@@ -404,10 +405,6 @@ export const GetEntryHistoryOutputSchema = z
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// ============================================================================
-// Testing/Misc Schemas
-// ============================================================================
 
 export const TagsListOutputSchema = z
     .object({

@@ -9,7 +9,7 @@ vi.mock('node:fs/promises', () => ({
     readFile: vi.fn(),
     stat: vi.fn().mockResolvedValue({ isDirectory: () => true, size: 100 }),
     lstat: vi.fn().mockResolvedValue({ isSymbolicLink: () => false, isFile: () => true }),
-    realpath: vi.fn(),
+    realpath: vi.fn((p: unknown) => Promise.resolve(String(p))),
     open: vi.fn().mockImplementation(async (path) => {
         const fsPromises = await import('node:fs/promises')
         return {
@@ -36,6 +36,8 @@ vi.mock('../../src/utils/security-utils.js', async (importOriginal) => {
     return {
         ...actual,
         assertSafeDirectoryPath: vi.fn(),
+        assertSafeDirectoryPathAsync: vi.fn().mockResolvedValue(undefined),
+        assertSafeChildFileAsync: vi.fn().mockResolvedValue(undefined),
     }
 })
 

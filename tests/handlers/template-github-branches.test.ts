@@ -9,10 +9,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
-vi.mock('../../src/utils/logger.js', () => ({
-    logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
-}))
-
 import { getTemplateResourceDefinitions } from '../../src/handlers/resources/templates.js'
 import { getGitHubResourceDefinitions } from '../../src/handlers/resources/github.js'
 

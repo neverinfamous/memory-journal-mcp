@@ -4,6 +4,8 @@ import type { SemanticSearchResult } from './types.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { asNumberArrayLike, isCallable } from './model-cache.js'
+import { embedEntriesWithChunkPooling, embedFormattedEntryWithChunkPooling } from './chunk-pooling.js'
+import { resolveEntryAnchorPathsSafely } from './live-entry-helpers.js'
 
 export interface VectorCandidate {
     entryId: number
@@ -11,13 +13,20 @@ export interface VectorCandidate {
     similarityScore: number
 }
 
-/** Build the embedding text representation for a journal entry (type + tags + content). */
-export function formatEntryForEmbedding(entry: JournalEntry): string {
+/** Build the pure, DB-free embedding text representation for a journal entry (type + tags + anchors + content). */
+export function formatEntryForEmbedding(
+    entry: JournalEntry,
+    anchorPaths?: readonly string[]
+): string {
     const tagsText =
         entry.tags !== undefined && entry.tags !== null && entry.tags.length > 0
             ? ` [Tags: ${entry.tags.join(', ')}]`
             : ''
-    return `[${entry.entryType}]${tagsText} ${entry.content}`
+    const anchorsText =
+        anchorPaths !== undefined && anchorPaths.length > 0
+            ? ` [Anchors: ${anchorPaths.slice(0, 16).join(', ')}]`
+            : ''
+    return `[${entry.entryType}]${tagsText}${anchorsText} ${entry.content}`
 }
 
 function sliceBatchTensor(
@@ -76,7 +85,7 @@ export async function embedTextsSequentiallySettled(
     for (let i = startIndex; i < texts.length; i++) {
         const text = texts[i]
         if (text !== undefined) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- sequential single-text fallback bounds peak memory and preserves order
             results.push(await embedSingleSettled(text, fallbackSingle))
         }
     }
@@ -100,8 +109,7 @@ function extractBatchTensorOutput(rawOut: unknown): {
     }
 }
 
-/** Batch-extract per-entry settled embeddings from a pipeline function using 2D [N, D] tensor batching when available. */
-export async function runPipelineBatchEmbeddingsSettled(
+async function runRawPipelineSubBatchSettled(
     pipeline: unknown,
     texts: readonly string[],
     dimensions: number,
@@ -136,6 +144,30 @@ export async function runPipelineBatchEmbeddingsSettled(
         return embedTextsSequentiallySettled(texts, startIndex, fallbackSingle, results)
     }
     return embedTextsSequentiallySettled(texts, 0, fallbackSingle)
+}
+
+/** Batch-extract per-entry settled embeddings with chunk-pooling and bounded ONNX sub-batching. */
+export async function runPipelineBatchEmbeddingsSettled(
+    pipeline: unknown,
+    texts: readonly string[],
+    dimensions: number,
+    fallbackSingle: (text: string) => Promise<Float32Array>,
+    preSplit = false
+): Promise<PromiseSettledResult<Float32Array>[]> {
+    if (texts.length === 0) return []
+    if (preSplit) {
+        const results: PromiseSettledResult<Float32Array>[] = []
+        for (let offset = 0; offset < texts.length; offset += 32) {
+            const slice = texts.slice(offset, offset + 32)
+            // eslint-disable-next-line no-await-in-loop -- bounded ONNX sub-batches cap peak tensor RSS (~180 MB)
+            const settled = await runRawPipelineSubBatchSettled(pipeline, slice, dimensions, fallbackSingle)
+            results.push(...settled)
+        }
+        return results
+    }
+    return embedEntriesWithChunkPooling(texts, dimensions, (subBatch) =>
+        runRawPipelineSubBatchSettled(pipeline, subBatch, dimensions, fallbackSingle)
+    )
 }
 
 /**
@@ -180,7 +212,7 @@ export function resolveCandidates(
     }
 
     const entriesMap =
-        typeof (dbAdapter as { getEntriesByIds?: unknown }).getEntriesByIds === 'function'
+        typeof dbAdapter.getEntriesByIds === 'function'
             ? dbAdapter.getEntriesByIds(
                   candidates.map((c) => c.entryId),
                   targetWs
@@ -224,22 +256,15 @@ export async function searchSimilarEntriesById(
     projectNumber?: number,
     prefetchedEntry?: JournalEntry,
     expectedDimensions?: number,
-    persistVector?: (entryId: number, embedding: Float32Array) => Promise<void>
+    persistVector?: (entryId: number, embedding: Float32Array) => Promise<void>,
+    embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
 ): Promise<SemanticSearchResult[]> {
-    if (!Number.isSafeInteger(entryId) || entryId <= 0) {
-        throw new Error(`Entry ${String(entryId)} not found`)
-    }
-    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(threshold)) {
-        return []
-    }
+    if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new Error(`Entry ${String(entryId)} not found`)
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isFinite(threshold)) return []
     const safeLimit = Math.min(limit, 10_000)
     const sourceEntry =
-        prefetchedEntry?.id === entryId
-            ? prefetchedEntry
-            : dbAdapter.getEntryById(entryId, targetWs)
-    if (!sourceEntry) {
-        throw new Error(`Entry ${entryId} not found`)
-    }
+        prefetchedEntry?.id === entryId ? prefetchedEntry : dbAdapter.getEntryById(entryId, targetWs)
+    if (!sourceEntry) throw new Error(`Entry ${entryId} not found`)
     if (targetWs !== '*' && (sourceEntry.workspaceId ?? 'default') !== targetWs) {
         throw new Error(`Entry ${entryId} not found`)
     }
@@ -254,21 +279,17 @@ export async function searchSimilarEntriesById(
         queryEmbedding !== null &&
         queryEmbedding.length !== expectedDimensions
     if (!queryEmbedding || hasDimensionMismatch) {
-        queryEmbedding = await generateEmbedding(formatEntryForEmbedding(sourceEntry))
-        if (
-            expectedDimensions !== undefined &&
-            expectedDimensions > 0 &&
-            queryEmbedding.length !== expectedDimensions
-        ) {
+        const anchorPaths = resolveEntryAnchorPathsSafely(dbAdapter, entryId, sourceEntry.workspaceId)
+        queryEmbedding = await embedFormattedEntryWithChunkPooling(
+            formatEntryForEmbedding(sourceEntry, anchorPaths), generateEmbedding, embedBatch
+        )
+        if (expectedDimensions !== undefined && expectedDimensions > 0 && queryEmbedding.length !== expectedDimensions) {
             throw new Error(
                 `Embedding dimension mismatch: expected ${String(expectedDimensions)}, got ${String(queryEmbedding.length)}`
             )
         }
-        if (persistVector !== undefined) {
-            await persistVector(entryId, queryEmbedding)
-        } else {
-            dbAdapter.upsertVector(entryId, queryEmbedding)
-        }
+        if (persistVector !== undefined) await persistVector(entryId, queryEmbedding)
+        else dbAdapter.upsertVector(entryId, queryEmbedding)
     }
 
     const results = dbAdapter.searchVectors(queryEmbedding, safeLimit + 1, targetWs, projectNumber)
@@ -283,7 +304,8 @@ export async function upsertEntryChunksSequentially(
     embedSettled: (texts: readonly string[]) => Promise<PromiseSettledResult<Float32Array>[]>,
     upsertBatch: ((items: { entryId: number; embedding: Float32Array }[]) => void) | undefined,
     upsertSingle: (entryId: number, embedding: Float32Array) => void,
-    shouldAbort?: () => boolean
+    shouldAbort?: () => boolean,
+    anchorsByEntryId?: ReadonlyMap<number, readonly string[]>
 ): Promise<void> {
     let firstRejection: unknown = undefined
     let hasRejection = false
@@ -294,7 +316,9 @@ export async function upsertEntryChunksSequentially(
         }
         const chunk = entries.slice(offset, offset + batchSize)
         // eslint-disable-next-line no-await-in-loop -- sequential chunk embedding bounds peak retained heap to O(batchSize)
-        const settled = await embedSettled(chunk.map(formatEntryForEmbedding))
+        const settled = await embedSettled(
+            chunk.map((e) => formatEntryForEmbedding(e, anchorsByEntryId?.get(e.id)))
+        )
         if (shouldAbort?.() === true) {
             throw new Error('VectorSearchManager has been disposed')
         }
@@ -344,6 +368,10 @@ export async function runVectorCandidateQuery(opts: {
         return undefined
     }
     const safeLimit = Math.min(opts.limit, 10_000)
+    if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
+    if (typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
+        return undefined
+    }
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
     if (typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
@@ -370,7 +398,7 @@ export async function runVectorCandidateQuery(opts: {
 
 /** Execute similarity lookup by entry ID with validation, init/disposal checks, and error logging. */
 export async function runEntryIdVectorLookup(opts: {
-    dbAdapter: IDatabaseAdapter
+    dbAdapter: IDatabaseAdapter | null | undefined
     entryId: number
     limit: number
     threshold: number
@@ -380,6 +408,7 @@ export async function runEntryIdVectorLookup(opts: {
     expectedDimensions: number | (() => number | undefined) | undefined
     initialize: () => Promise<void>
     generateEmbedding: (text: string) => Promise<Float32Array>
+    embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
     isDisposed: () => boolean
     disposedErrorMessage: string
     persistVector: (entryId: number, embedding: Float32Array) => Promise<void>
@@ -391,6 +420,22 @@ export async function runEntryIdVectorLookup(opts: {
         return []
     }
     const safeLimit = Math.min(opts.limit, 10_000)
+    if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
+    const dbAdapter = opts.dbAdapter
+    if (dbAdapter === undefined || dbAdapter === null) {
+        throw new Error('Vector database not available')
+    }
+    const sourceEntry =
+        opts.prefetchedEntry?.id === opts.entryId
+            ? opts.prefetchedEntry
+            : dbAdapter.getEntryById(opts.entryId, opts.targetWs)
+    if (
+        !sourceEntry ||
+        (opts.targetWs !== '*' && (sourceEntry.workspaceId ?? 'default') !== opts.targetWs) ||
+        (opts.projectNumber !== undefined && sourceEntry.projectNumber !== opts.projectNumber)
+    ) {
+        throw new Error(`Entry ${opts.entryId} not found`)
+    }
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
     const expectedDims =
@@ -400,16 +445,17 @@ export async function runEntryIdVectorLookup(opts: {
 
     try {
         return await searchSimilarEntriesById(
-            opts.dbAdapter,
+            dbAdapter,
             opts.generateEmbedding,
             opts.entryId,
             safeLimit,
             opts.threshold,
             opts.targetWs,
             opts.projectNumber,
-            opts.prefetchedEntry,
+            sourceEntry,
             expectedDims,
-            opts.persistVector
+            opts.persistVector,
+            opts.embedBatch
         )
     } catch (error) {
         logger.error(`Semantic search by entry ID ${opts.entryId} failed`, {

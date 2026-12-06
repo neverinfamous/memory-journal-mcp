@@ -2,7 +2,7 @@
  * Script syntax healing and AST/regex normalization for Code Mode execution payloads.
  */
 
-import { extractAndRecoverJsonCode } from './json-entry-recovery.js'
+import { extractAndRecoverJsonCode, extractAndRecoverRecordCode } from './json-entry-recovery.js'
 import { extractAndRecoverSqlCode, extractAndRecoverPreparedStatementCode } from './sql-recovery.js'
 import {
     buildNonCodeSpans,
@@ -214,6 +214,33 @@ function countRegexMatchesUpTo(src: string, re: RegExp, cap: number): number {
     return count
 }
 
+function healObjectPropertyQuotes(executionCode: string): string {
+    let code = executionCode
+    if (code.includes('`')) {
+        code = replaceOutsideNonCode(
+            code,
+            /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)`([\s\S]*?)`(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                shouldLeaveValidSnippetUntouched(`{ ${match} }`, true) ? match : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
+        )
+    }
+    if (code.includes("'")) {
+        code = replaceOutsideNonCode(
+            code,
+            /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)'([\s\S]*?)'(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
+            (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, "'")
+        )
+    }
+    if (code.includes('"')) {
+        code = replaceOutsideNonCode(
+            code,
+            /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)"([\s\S]*?)"(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
+            (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, '"')
+        )
+    }
+    return code
+}
+
 function applyTemplateAndQuoteDelimiterHealing(
     src: string,
     precomputed?: { valid?: boolean; accidentalBackticks?: boolean }
@@ -229,58 +256,52 @@ function applyTemplateAndQuoteDelimiterHealing(
     ) {
         return src
     }
-    let executionCode = src
+    let executionCode = src.includes(':') ? healObjectPropertyQuotes(src) : src
     const statementKeywordsOrBraces =
         /(?:;\s*\n|\b(?:const|let|var|return|if|for|while|function|switch|class|export|import)\b|\{|\})/
+    const hasParen = executionCode.includes('(')
+    const hasEquals = executionCode.includes('=')
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)`([\s\S]*?)`(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            shouldLeaveValidSnippetUntouched(`{ ${match} }`, true) ? match : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)'([\s\S]*?)'(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-        (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, "'")
-    )
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:content|title|text|description|message|instructions|body|notes|details|resolution_notes|query|script|comment|summary|heading)\s*:\s*)"([\s\S]*?)"(?=\s*(?:,\s*[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/g,
-        (match: string, prefix: string, content: string): string => healQuotedPropMatch(match, prefix, content, '"')
-    )
+    if (hasParen && executionCode.includes('`')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)`([\s\S]*?)`(?=\s*(?:,\s*|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                statementKeywordsOrBraces.test(content) ||
+                (!hasAccidentalTaggedTemplateBackticks(match) && isValidJsScript(`${match})`))
+                    ? match
+                    : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
+        )
+    }
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)`([\s\S]*?)`(?=\s*(?:,\s*|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            statementKeywordsOrBraces.test(content)
-                ? match
-                : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
-    )
+    if (hasParen && executionCode.includes("'")) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)'([\s\S]*?)'(?=\s*(?:,\s*|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                healQuotedCallArgMatch(match, prefix, content, "'", statementKeywordsOrBraces)
+        )
+    }
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)'([\s\S]*?)'(?=\s*(?:,\s*|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            healQuotedCallArgMatch(match, prefix, content, "'", statementKeywordsOrBraces)
-    )
+    if (hasParen && executionCode.includes('"')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)"([\s\S]*?)"(?=\s*(?:,\s*|\)))/g,
+            (match: string, prefix: string, content: string): string =>
+                healQuotedCallArgMatch(match, prefix, content, '"', statementKeywordsOrBraces)
+        )
+    }
 
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch)\s*\(\s*)"([\s\S]*?)"(?=\s*(?:,\s*|\)))/g,
-        (match: string, prefix: string, content: string): string =>
-            healQuotedCallArgMatch(match, prefix, content, '"', statementKeywordsOrBraces)
-    )
-
-    executionCode = replaceOutsideNonCode(
-        executionCode,
-        /(\b(?:const|let|var)\s+[\w$]+\s*=\s*)`([\s\S]*?)`(?=(?:\s*;|[ \t\r]*\n\s*(?:const|let|var|return|await|mj\.|function|\/\*|\/\/)))/g,
-        (match: string, prefix: string, content: string): string =>
-            shouldLeaveValidSnippetUntouched(match, false)
-                ? match
-                : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
-    )
+    if (hasEquals && executionCode.includes('`')) {
+        executionCode = replaceOutsideNonCode(
+            executionCode,
+            /(\b(?:const|let|var)\s+[\w$]+\s*=\s*)`([\s\S]*?)`(?=(?:\s*;|[ \t\r]*\n\s*(?:const|let|var|return|await|mj\.|function|\/\*|\/\/)))/g,
+            (match: string, prefix: string, content: string): string =>
+                shouldLeaveValidSnippetUntouched(match, false)
+                    ? match
+                    : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
+        )
+    }
 
     return executionCode
 }
@@ -335,6 +356,9 @@ function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthes
                 accidentalBackticks: true,
             })
         } else if (
+            (executionCode.includes("'") ||
+                executionCode.includes('"') ||
+                executionCode.includes('`')) &&
             (DELIMITER_HEAL_PROP_OR_CALL_RE.test(executionCode) ||
                 (executionCode.includes('`') && DELIMITER_HEAL_VAR_RE.test(executionCode))) &&
             !isValidJsScript(executionCode)
@@ -352,21 +376,57 @@ function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthes
  * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads,
  * reporting whether SQL, prepared-statement, JSON, or nested-executeCode NL synthesis occurred.
  */
-export function healCodeModeScriptWithMeta(code: string): {
+interface HealScriptMetaResult {
     code: string
     synthesized: boolean
     jsonRecovered: boolean
-} {
+}
+
+const MAX_HEAL_SCRIPT_CACHE = 256
+const MAX_HEAL_CACHE_CODE_LEN = 16_384
+const HEAL_SCRIPT_CACHE = new Map<string, HealScriptMetaResult>()
+
+export function healCodeModeScriptWithMeta(
+    code: string,
+    parsedJsonRecord?: Record<string, unknown>
+): HealScriptMetaResult {
     if (Buffer.byteLength(code, 'utf-8') > 50 * 1024) {
         return { code, synthesized: false, jsonRecovered: false }
     }
+    const useCache = parsedJsonRecord === undefined && code.length <= MAX_HEAL_CACHE_CODE_LEN && !code.trimStart().startsWith('{')
+    if (useCache) {
+        const cached = HEAL_SCRIPT_CACHE.get(code)
+        if (cached !== undefined) {
+            HEAL_SCRIPT_CACHE.delete(code)
+            HEAL_SCRIPT_CACHE.set(code, cached)
+            return { ...cached }
+        }
+    }
+    const result = computeHealedCodeModeScript(code, parsedJsonRecord)
+    if (useCache && !result.jsonRecovered) {
+        if (HEAL_SCRIPT_CACHE.size >= MAX_HEAL_SCRIPT_CACHE) {
+            const oldestKey = HEAL_SCRIPT_CACHE.keys().next().value
+            if (oldestKey !== undefined) HEAL_SCRIPT_CACHE.delete(oldestKey)
+        }
+        HEAL_SCRIPT_CACHE.set(code, { ...result })
+    }
+    return result
+}
+
+function computeHealedCodeModeScript(
+    code: string,
+    parsedJsonRecord?: Record<string, unknown>
+): HealScriptMetaResult {
     let executionCode = code
 
     const healedSql = extractAndRecoverSqlCode(executionCode)
     if (healedSql !== null) return { code: healedSql, synthesized: true, jsonRecovered: false }
     const healedPrepared = extractAndRecoverPreparedStatementCode(executionCode)
     if (healedPrepared !== null) return { code: healedPrepared, synthesized: true, jsonRecovered: false }
-    const healedJson = extractAndRecoverJsonCode(executionCode)
+    const healedJson =
+        parsedJsonRecord !== undefined
+            ? extractAndRecoverRecordCode(parsedJsonRecord)
+            : extractAndRecoverJsonCode(executionCode)
     if (healedJson !== null) return { code: healedJson, synthesized: true, jsonRecovered: true }
 
     if (executionCode.includes('<')) {
@@ -382,9 +442,7 @@ export function healCodeModeScriptWithMeta(code: string): {
     return { code: finalCode, synthesized: rewritten.synthesized, jsonRecovered: false }
 }
 
-/**
- * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads.
- */
+/** Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads. */
 export function healCodeModeScript(code: string): string {
     return healCodeModeScriptWithMeta(code).code
 }

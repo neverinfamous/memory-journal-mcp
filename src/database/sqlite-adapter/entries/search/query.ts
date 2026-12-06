@@ -1,5 +1,4 @@
 export {
-    extractSnippet,
     type SearchQueryRow,
     searchEntries,
 } from './fts-and-hybrid.js'

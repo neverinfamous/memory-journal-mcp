@@ -1,10 +1,15 @@
 // @ts-nocheck
 import path from 'node:path';
+import { parseShortOptionCluster } from './argv/argv-scanner.js';
+import { classifyShortInlineFlag } from './argv/shell-cli-parsers.js';
+import { charSetFrom, normalizeToolBasename } from './argv/tool-specs.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWslPath, inspectCombinedShortFlag } from './command-utils.js';
 import { buildNonCodeSpans } from './quote-spans.js';
 import { healModuleImports, type HealModuleImportOptions } from './path-module-healer.js';
 import { healSingleEvalPathResult } from './path-eval-path.js';
 import { createPathProbeCache, type PathProbeCache } from './path-healer.js';
+import { scanPosixHeredocSpans } from './shell-ir/shell-heredoc.js';
+import { type ShellDialect, findDoubleQuotedEndWithSubst } from './shell-ir/shell-subst.js';
 import {
   type EvalHealTarget as HealTarget,
   type EvalNonCodeSpans as NonCodeSpans,
@@ -28,8 +33,9 @@ const FILE_TOOL_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   diff: new Set(['-U', '--unified', '-C', '--context', '-W', '--width', '-I', '--ignore-matching-lines', '-S', '--starting-file', '-x', '--exclude', '-X', '--exclude-from']),
 };
 const RUNNER_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-e', '--eval', '-p', '--print', '-c', '--config', '--env-file', '--outfile', '--outdir',
+  '-e', '--eval', '-p', '--print', '--config', '--env-file', '--outfile', '--outdir',
   '-r', '--preload', '--require', '--import', '--cwd', '-m', '--conditions', '-C', '--filter', '--port',
+  '--input-type', '--loader', '--experimental-loader', '--tsconfig',
 ]);
 const RUNNER_ABORT_SUBCMDS: ReadonlySet<string> = new Set([
   'add', 'remove', 'rm', 'install', 'i', 'upgrade', 'update', 'outdated',
@@ -127,6 +133,7 @@ function healInspectionMatch(
   restArgs: string,
   cwd: string,
   target: HealTarget | undefined,
+  dialect: ShellDialect,
   deferredLogs?: string[],
   cache?: PathProbeCache,
 ): string | null {
@@ -134,7 +141,7 @@ function healInspectionMatch(
   const isDirTool = READ_DIR_TOOLS.has(lower);
   const isMutatingTool = MUTATING_FILE_TOOLS.has(lower);
   const valueFlags = Object.hasOwn(FILE_TOOL_VALUE_FLAGS, lower) ? FILE_TOOL_VALUE_FLAGS[lower] : undefined;
-  const tokens = tokenizeEvalArgsLossless(restArgs);
+  const tokens = tokenizeEvalArgsLossless(restArgs, dialect);
   if (tokens === null) return null;
   let sawRedirect = false;
   let skipNext = false;
@@ -157,9 +164,9 @@ const FILE_INSPECTION_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(cat|head|tail|wc|ls|
 const SEARCH_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(grep|egrep|fgrep|rg)\b/g;
 const RUNNER_EVAL_HEAD_RE = /(?:^|(?<=[;&|\n]))([ \t]*)(bun|node|tsx|ts-node|python|python3)\b/gi;
 
-function healEvalFileTools(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
+function healEvalFileTools(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, dialect: ShellDialect, deferredLogs?: string[], cache?: PathProbeCache): string {
   return rewriteEvalStatements(code, FILE_INSPECTION_HEAD_RE, getSpans, (prefixWs, cmdWord, restArgs) =>
-    healInspectionMatch(prefixWs, cmdWord, restArgs, cwd, target, deferredLogs, cache),
+    healInspectionMatch(prefixWs, cmdWord, restArgs, cwd, target, dialect, deferredLogs, cache),
   );
 }
 
@@ -210,9 +217,9 @@ function healSearchToken(
   return wrapped;
 }
 
-function healEvalSearchTools(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
+function healEvalSearchTools(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, dialect: ShellDialect, deferredLogs?: string[], cache?: PathProbeCache): string {
   return rewriteEvalStatements(code, SEARCH_HEAD_RE, getSpans, (prefixWs, cmdWord, restArgs) => {
-    const tokens = tokenizeEvalArgsLossless(restArgs);
+    const tokens = tokenizeEvalArgsLossless(restArgs, dialect);
     if (tokens === null) return null;
     const cmdBase = cmdWord.toLowerCase();
     const state = { seenDoubleDash: false, skipNext: false, hasPatternFlag: false, posCount: 0, sawRedirect: false };
@@ -242,6 +249,18 @@ function healRunnerToken(token: string, runnerCmd: string, cwd: string, target: 
   return wrapped;
 }
 
+const RUNNER_SHORT_PY_M_CHARS: ReadonlySet<string> = charSetFrom('m');
+const RUNNER_SHORT_PY_PRE_CHARS: ReadonlySet<string> = charSetFrom('WXmQ');
+
+function isRunnerShortInlineCluster(lowerRunner: string, flagKey: string): boolean {
+  if (classifyShortInlineFlag(lowerRunner, flagKey) !== null) return true;
+  if (lowerRunner === 'python' || lowerRunner === 'python3') {
+    const parsed = parseShortOptionCluster(flagKey, RUNNER_SHORT_PY_M_CHARS);
+    return parsed !== null && parsed.terminalChar === 'm' && !parsed.prefixFlags.some(f => RUNNER_SHORT_PY_PRE_CHARS.has(f));
+  }
+  return false;
+}
+
 function stepRunnerToken(
   token: string,
   state: { sawRedirect: boolean; skipNext: boolean; aborted: boolean; sawScript: boolean },
@@ -257,14 +276,19 @@ function stepRunnerToken(
   if (state.skipNext) { state.skipNext = false; return null; }
   if (trimmed.startsWith('-')) {
     const flagKey = trimmed.split('=')[0] ?? trimmed;
-    if (runnerCmd.toLowerCase() === 'bun' && flagKey === '--cwd') { state.aborted = true; return null; }
-    if (!trimmed.includes('=') && RUNNER_VALUE_FLAGS.has(flagKey)) state.skipNext = true;
     const lowerRunner = runnerCmd.toLowerCase();
     const isPython = lowerRunner === 'python' || lowerRunner === 'python3';
+    if (lowerRunner === 'bun' && flagKey === '--cwd') { state.aborted = true; return null; }
+    if (
+      !trimmed.includes('=')
+      && (RUNNER_VALUE_FLAGS.has(flagKey) || (lowerRunner === 'bun' && flagKey === '-c') || (isPython && (flagKey === '-W' || flagKey === '-X')))
+    ) {
+      state.skipNext = true;
+    }
     if (
       flagKey === '-e' || flagKey === '--eval' || flagKey === '-p' || flagKey === '--print' ||
-      flagKey === '-pe' || flagKey === '-ep' ||
-      (isPython && (flagKey === '-c' || flagKey === '-m' || trimmed.startsWith('-c') || trimmed.startsWith('-m')))
+      (isPython && (flagKey === '-c' || flagKey === '-m' || trimmed.startsWith('-c') || trimmed.startsWith('-m'))) ||
+      isRunnerShortInlineCluster(lowerRunner, flagKey)
     ) {
       state.sawScript = true;
     }
@@ -277,9 +301,9 @@ function stepRunnerToken(
   return healRunnerToken(token, runnerCmd, cwd, target, deferredLogs, cache);
 }
 
-function healEvalRunners(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, deferredLogs?: string[], cache?: PathProbeCache): string {
+function healEvalRunners(code: string, cwd: string, target: HealTarget | undefined, getSpans: () => NonCodeSpans, dialect: ShellDialect, deferredLogs?: string[], cache?: PathProbeCache): string {
   return rewriteEvalStatements(code, RUNNER_EVAL_HEAD_RE, getSpans, (prefixWs, runnerCmd, restArgs) => {
-    const tokens = tokenizeEvalArgsLossless(restArgs);
+    const tokens = tokenizeEvalArgsLossless(restArgs, dialect);
     if (tokens === null) return null;
     const state = { sawRedirect: false, skipNext: false, aborted: false, sawScript: false };
     const modified = healTokensInPlace(tokens, (token) => stepRunnerToken(token, state, runnerCmd, cwd, target, deferredLogs, cache));
@@ -287,12 +311,25 @@ function healEvalRunners(code: string, cwd: string, target: HealTarget | undefin
   });
 }
 
+function resolveEvalDialect(code: string, interpBase: string | undefined, target: HealTarget | undefined): ShellDialect {
+  if (interpBase === 'cmd') return 'cmd';
+  if (
+    interpBase === 'pwsh'
+    || interpBase === 'powershell'
+    || (interpBase === undefined && target !== 'wsl2' && (code.includes('`') || /\b(?:Get-|Set-|Out-|Write-|Select-|Remove-)/i.test(code)))
+  ) {
+    return 'pwsh';
+  }
+  return 'posix';
+}
+
 export function healEvalCodePathHallucinations(code: string, cwd: string, target?: HealTarget, options?: HealModuleImportOptions): string {
   const deferredLogs = options?.deferredLogs;
   const probeCache = options?.probeCache ?? createPathProbeCache();
   let updated = healEvalMcpConfig(code, deferredLogs);
   updated = healModuleImports(updated, cwd, target, options !== undefined ? { ...options, probeCache } : { probeCache });
-  if (options?.interpreter !== undefined && !SHELL_EVAL_INTERPRETER_RE.test(path.basename(options.interpreter.trim()))) {
+  const interpBase = options?.interpreter !== undefined ? normalizeToolBasename(options.interpreter.trim()) : undefined;
+  if (interpBase !== undefined && !SHELL_EVAL_INTERPRETER_RE.test(interpBase)) {
     return updated;
   }
   let cachedCode: string | null = null;
@@ -300,13 +337,47 @@ export function healEvalCodePathHallucinations(code: string, cwd: string, target
   const getSpans = (): NonCodeSpans => {
     if (cachedCode !== updated || cachedSpans === null) {
       cachedCode = updated;
-      cachedSpans = buildNonCodeSpans(updated, { includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false });
+      const dialect = resolveEvalDialect(updated, interpBase, target);
+      if (dialect === 'cmd') {
+        cachedSpans = buildNonCodeSpans(updated, {
+          includeHashComments: false, includeSlashComments: false, includeRegexLiterals: false,
+          cmdQuoteMode: true, allowMultilineQuotes: true, respectOpenQuoteEscapes: true,
+        });
+      } else if (dialect === 'pwsh') {
+        cachedSpans = buildNonCodeSpans(updated, {
+          includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false,
+          pwshQuoteMode: true, allowMultilineQuotes: true, respectOpenQuoteEscapes: true,
+          findSubstDoubleQuoteEnd: (s, openIdx) => findDoubleQuotedEndWithSubst(s, openIdx, true),
+        });
+      } else {
+        const posixOpts = {
+          includeHashComments: true, includeSlashComments: false, includeRegexLiterals: false,
+          noSingleQuoteEscape: true, allowMultilineQuotes: true, respectOpenQuoteEscapes: true, ansiCSingleQuoteEscapes: true,
+          findSubstDoubleQuoteEnd: (s: string, openIdx: number): number => findDoubleQuotedEndWithSubst(s, openIdx, false),
+        };
+        const heredocs = updated.includes('<<') ? scanPosixHeredocSpans(updated) : [];
+        if (heredocs.length > 0) {
+          let masked = '';
+          let last = 0;
+          for (const hd of heredocs) {
+            masked += `${updated.slice(last, hd.start)}${' '.repeat(hd.end - hd.start)}`;
+            last = hd.end;
+          }
+          masked += updated.slice(last);
+          const merged = [...buildNonCodeSpans(masked, posixOpts), ...heredocs.map(h => ({ start: h.start, end: h.end }))];
+          merged.sort((a, b) => a.start - b.start);
+          cachedSpans = merged;
+        } else {
+          cachedSpans = buildNonCodeSpans(updated, posixOpts);
+        }
+      }
     }
     return cachedSpans;
   };
-  updated = healEvalFileTools(updated, cwd, target, getSpans, deferredLogs, probeCache);
-  updated = healEvalSearchTools(updated, cwd, target, getSpans, deferredLogs, probeCache);
+  const dialect = resolveEvalDialect(updated, interpBase, target);
+  updated = healEvalFileTools(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
+  updated = healEvalSearchTools(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
   updated = healEvalPowerShell(updated, cwd, target, getSpans, deferredLogs, options?.interpreter, probeCache);
-  updated = healEvalRunners(updated, cwd, target, getSpans, deferredLogs, probeCache);
+  updated = healEvalRunners(updated, cwd, target, getSpans, dialect, deferredLogs, probeCache);
   return healEvalPathFlag(updated, cwd, target, getSpans, deferredLogs, options?.interpreter, probeCache);
 }

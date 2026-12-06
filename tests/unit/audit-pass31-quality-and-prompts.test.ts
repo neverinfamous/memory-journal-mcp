@@ -262,7 +262,9 @@ describe('Pass 31 Quality, Config, Prompt & Tooling Regressions (M1-M12, L1-L8, 
         expect(customSkill?.excerpt).not.toContain('hidden frontmatter')
 
         const eslintConfig = fs.readFileSync(path.join(process.cwd(), 'eslint.config.js'), 'utf-8')
-        expect(eslintConfig).toContain("files: ['scripts/**/*.ts', 'scripts/**/*.mjs']")
+        expect(eslintConfig).toContain(
+            "files: ['scripts/**/*.ts', 'scripts/**/*.mjs', 'test-server/scripts/**/*.mjs']"
+        )
         const pkgJson = fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8')
         expect(pkgJson).toContain('eslint src/ tests/ scripts/ --fix')
         const vitestCfg = fs.readFileSync(path.join(process.cwd(), 'vitest.config.ts'), 'utf-8')
@@ -270,7 +272,7 @@ describe('Pass 31 Quality, Config, Prompt & Tooling Regressions (M1-M12, L1-L8, 
     })
 
     it('AP1-AP6: enforces canonical roots, multi-statement Detector 3 rules, fallback query hints, Copilot sanitization, and Win32 targets', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
 
         const def = getCodeQualityAuditPromptDefinition()
         const promptResult = def.handler({ target: 'src' }, db, {
@@ -279,8 +281,6 @@ describe('Pass 31 Quality, Config, Prompt & Tooling Regressions (M1-M12, L1-L8, 
         })
         const text = (promptResult.messages[0]?.content as { text: string }).text
         expect(text).toContain("['src','app','apps','packages','components','lib','workers']")
-        expect(text).toContain('const defs = [...]; return [...defs, ...extra]')
-        expect(text).toContain('handler: (...) => { ... }')
 
         expect(
             hasExplicitPromptTarget({ projectRegistry: TEST_REGISTRY }, 'memory-journal-mcp', undefined)

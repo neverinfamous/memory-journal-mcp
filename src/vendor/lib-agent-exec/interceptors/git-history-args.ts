@@ -17,9 +17,11 @@ const PAIRED_FLAGS: readonly FlagRule[] = [
 ];
 
 export const HISTORY_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
-  '-n', '--max-count', '--skip', '--author', '--committer', '--grep', '--since', '--after',
-  '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search', '-L', '--format', '--pretty',
-  '-U', '--diff-context', '--diff-filter',
+  '-n', '--max-count', '--skip', '--author', '--committer', '--grep', '--grep-reflog',
+  '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
+  '-L', '--format', '--pretty', '-U', '--diff-context', '--diff-filter',
+  '--date', '--exclude', '--encoding', '-O', '--output', '--inter-hunk-context',
+  '--pathspec-from-file', '--find-object',
 ]);
 
 const PAIRED_FLAG_NAME_SET: ReadonlySet<string> = new Set(PAIRED_FLAGS.flatMap(rule => rule.names));
@@ -98,7 +100,109 @@ function classifyPositional(arg: string, knownPath: (value: string) => boolean):
 }
 
 function isGitStatFlag(arg: string): boolean {
-  return arg === '--stat' || arg.startsWith('--stat=') || arg === '--numstat' || arg === '--shortstat';
+  return arg === '--stat' || arg.startsWith('--stat=') || arg === '--numstat' || arg === '--shortstat'
+    || arg === '--name-only' || arg === '--name-status';
+}
+
+const GIT_LOG_SEPARATE_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-n', '--max-count', '--skip', '--author', '--committer', '--grep', '--grep-reflog',
+  '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
+  '--format', '--diff-context', '--diff-filter', '--date', '--exclude', '--encoding',
+  '-O', '--output', '--inter-hunk-context', '--pathspec-from-file', '--find-object',
+]);
+const GIT_BLAME_SEPARATE_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-S', '--since', '--contents', '--date', '--ignore-rev', '--ignore-revs-file',
+  '--encoding', '--reverse', '--diff-algorithm',
+]);
+const GIT_LOG_SPACE_RANGE_RE = /^([1-9]\d*)[ \t]+([+-]?[1-9]\d*):(.+)$/;
+const GIT_BLAME_SPACE_RANGE_RE = /^([1-9]\d*)[ \t]+([+-]?[1-9]\d*)$/;
+
+function isAsciiLetterCode(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isGitShortValueChar(ch: string, isLog: boolean): boolean {
+  return isLog ? (ch === 'S' || ch === 'G' || ch === 'n' || ch === 'O') : ch === 'S';
+}
+
+function matchGitShortLineRangeFlag(arg: string, isLog: boolean): { prefix: string; attached: string } | null {
+  if (arg.length < 2 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return null;
+  for (let k = 1; k < arg.length; k++) {
+    const ch = arg.charAt(k);
+    if (ch === 'L') return { prefix: arg.slice(0, k + 1), attached: arg.slice(k + 1) };
+    if (isGitShortValueChar(ch, isLog) || !isAsciiLetterCode(arg.charCodeAt(k))) return null;
+  }
+  return null;
+}
+
+export function isGitLogLineRangeFlag(arg: string): boolean {
+  return matchGitShortLineRangeFlag(arg, true) !== null;
+}
+
+function isClusteredGitShortValueFlag(arg: string, isLog: boolean): boolean {
+  if (arg.length < 3 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return false;
+  for (let k = 1; k < arg.length; k++) {
+    const ch = arg.charAt(k);
+    if (!isAsciiLetterCode(arg.charCodeAt(k))) return false;
+    if (isGitShortValueChar(ch, isLog)) return k === arg.length - 1;
+  }
+  return false;
+}
+
+function healSingleGitLineRangeValue(raw: string, isLog: boolean): string | null {
+  if (raw.length < 3) return null;
+  const c0 = raw.charCodeAt(0);
+  if (c0 < 49 || c0 > 57 || (!raw.includes(' ') && !raw.includes('\t'))) return null;
+  if (isLog) {
+    const m = GIT_LOG_SPACE_RANGE_RE.exec(raw);
+    return m !== null && m[1] !== undefined && m[2] !== undefined && m[3] !== undefined
+      ? `${m[1]},${m[2]}:${m[3]}`
+      : null;
+  }
+  const m = GIT_BLAME_SPACE_RANGE_RE.exec(raw);
+  return m !== null && m[1] !== undefined && m[2] !== undefined
+    ? `${m[1]},${m[2]}`
+    : null;
+}
+
+/**
+ * [INTENT]: Restore PowerShell comma-to-space mangling in `git log -L <start>,<end>:<file>`
+ * and `git blame -L <start>,<end>` arguments (e.g. `310 322:src/foo.ts` -> `310,322:src/foo.ts`).
+ */
+export function healGitLineRangeArgs(args: string[], cmd: string, subcmdIdx: number): boolean {
+  if ((cmd !== 'log' && cmd !== 'blame') || subcmdIdx < 0) return false;
+  const isLog = cmd === 'log';
+  const valueFlags = isLog ? GIT_LOG_SEPARATE_VALUE_FLAGS : GIT_BLAME_SEPARATE_VALUE_FLAGS;
+  let healed = false;
+  for (let i = subcmdIdx + 1; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined || arg.length < 2 || arg.charCodeAt(0) !== 45) continue;
+    if (arg === '--') break;
+    const rangeFlag = matchGitShortLineRangeFlag(arg, isLog);
+    if (rangeFlag !== null && rangeFlag.attached.length > 0) {
+      const fixed = healSingleGitLineRangeValue(rangeFlag.attached, isLog);
+      if (fixed !== null) {
+        args[i] = `${rangeFlag.prefix}${fixed}`;
+        healed = true;
+      }
+      continue;
+    }
+    if (rangeFlag !== null) {
+      const next = args[i + 1];
+      if (next === undefined || next === '--') break;
+      const fixed = healSingleGitLineRangeValue(next, isLog);
+      if (fixed !== null) {
+        args[i + 1] = fixed;
+        healed = true;
+      }
+      i += 1;
+      continue;
+    }
+    if ((valueFlags.has(arg) || isClusteredGitShortValueFlag(arg, isLog)) && args[i + 1] !== '--') {
+      i += 1;
+    }
+  }
+  return healed;
 }
 
 /**

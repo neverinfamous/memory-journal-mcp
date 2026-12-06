@@ -1,13 +1,26 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { JournalEntry } from '../../types/index.js'
-import type { ProgressContext } from '../../utils/progress-utils.js'
-import { sendProgress } from '../../utils/progress-utils.js'
+import { type ProgressContext, sendProgress } from '../../utils/progress-utils.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import { logger } from '../../utils/logger.js'
-import { REBUILD_BATCH_SIZE, REBUILD_PAGE_SIZE } from './types.js'
 import type { VectorSearchManager } from './manager.js'
 import { formatEntryForEmbedding } from './candidate-search.js'
-import { effectiveWorkspace } from '../../database/workspace-scope.js'
-import { DISPOSED_MANAGER_ERROR, verifyVecTableSchema } from './lifecycle-helpers.js'
+import {
+    cleanupStaleVectorsSafely,
+    parseRebuildOptions,
+    sleepCancelableDelay,
+    type VectorRebuildOptions,
+} from './rebuild-state.js'
+import {
+    DISPOSED_MANAGER_ERROR,
+    isEmbeddingFormatVersionStale,
+    prefetchAnchorPathsMap,
+    verifyVecTableSchema,
+} from './lifecycle-helpers.js'
+import {
+    EMBEDDING_FORMAT_VERSION,
+    embedFormattedEntryWithChunkPooling,
+} from './chunk-pooling.js'
 
 export { verifyVecTableSchema }
 
@@ -64,17 +77,26 @@ function recordEmbedError(entryId: number, err: unknown, stats: RebuildStats): v
     })
 }
 
-/** Embed one entry; returns null (and records the error) on failure. */
+/** Embed one entry (with anchor enrichment & chunk-pooling); returns null on failure. */
 async function embedEntry(
     manager: VectorSearchManager,
     entry: JournalEntry,
-    stats: RebuildStats
+    stats: RebuildStats,
+    anchorPaths?: readonly string[]
 ): Promise<{ entryId: number; embedding: Float32Array } | null> {
     if (isManagerDisposed(manager)) return null
     try {
-        const embedding = await manager.generateEmbedding(formatEntryForEmbedding(entry), {
-            bypassQueryCache: true,
-        })
+        const formatted = formatEntryForEmbedding(entry, anchorPaths)
+        const useBatchChunks =
+            typeof manager.hasCustomEmbeddingGenerator !== 'function' ||
+            !manager.hasCustomEmbeddingGenerator()
+        const embedding = await embedFormattedEntryWithChunkPooling(
+            formatted,
+            (chunk) => manager.generateEmbedding(chunk, { bypassQueryCache: true }),
+            ...(useBatchChunks
+                ? [(chunks: readonly string[]) => manager.generateEmbeddings(chunks, { preSplit: true })]
+                : [])
+        )
         return { entryId: entry.id, embedding }
     } catch (err) {
         if (isManagerDisposed(manager)) return null
@@ -91,9 +113,7 @@ function lookupExistingBatchVectorIds(
     projectNumber: number | undefined
 ): ReadonlySet<number> | undefined {
     if (force || skipExistenceCheck) return undefined
-    const adapterWithBatch = dbAdapter as IDatabaseAdapter & {
-        getExistingVectorIds?: (entryIds: number[]) => Set<number>
-    }
+    const adapterWithBatch = dbAdapter
     if (typeof adapterWithBatch.getExistingVectorIds !== 'function') return undefined
 
     const candidateIds: number[] = []
@@ -116,7 +136,8 @@ function lookupExistingBatchVectorIds(
 async function generateBatchVectors(
     manager: VectorSearchManager,
     toEmbed: JournalEntry[],
-    stats: RebuildStats
+    stats: RebuildStats,
+    anchorsByEntryId?: ReadonlyMap<number, readonly string[]>
 ): Promise<{ entryId: number; embedding: Float32Array }[] | null> {
     const canBatchPipeline =
         toEmbed.length > 1 &&
@@ -129,7 +150,7 @@ async function generateBatchVectors(
             async (accPromise, entry) => {
                 const acc = await accPromise
                 if (isManagerDisposed(manager)) return acc
-                const vector = await embedEntry(manager, entry, stats)
+                const vector = await embedEntry(manager, entry, stats, anchorsByEntryId?.get(entry.id))
                 if (vector !== null) acc.push(vector)
                 return acc
             },
@@ -139,7 +160,9 @@ async function generateBatchVectors(
 
     let settled: PromiseSettledResult<Float32Array>[]
     try {
-        settled = await manager.generateEmbeddingsSettled(toEmbed.map(formatEntryForEmbedding))
+        settled = await manager.generateEmbeddingsSettled(
+            toEmbed.map((e) => formatEntryForEmbedding(e, anchorsByEntryId?.get(e.id)))
+        )
     } catch (err) {
         if (isManagerDisposed(manager)) return null
         throw err
@@ -164,11 +187,12 @@ async function processBatch(
     manager: VectorSearchManager,
     dbAdapter: IDatabaseAdapter,
     toEmbed: JournalEntry[],
-    stats: RebuildStats
+    stats: RebuildStats,
+    anchorsByEntryId?: ReadonlyMap<number, readonly string[]>
 ): Promise<boolean> {
     if (isManagerDisposed(manager) || toEmbed.length === 0) return false
 
-    const vectorsToUpsert = await generateBatchVectors(manager, toEmbed, stats)
+    const vectorsToUpsert = await generateBatchVectors(manager, toEmbed, stats, anchorsByEntryId)
     if (vectorsToUpsert === null || isManagerDisposed(manager)) return false
 
     const liveVectors = manager.filterLiveVectors(vectorsToUpsert)
@@ -208,29 +232,19 @@ function filterPageEntriesToEmbed(
     return toEmbed
 }
 
-function cleanupStaleVectorsSafely(dbAdapter: IDatabaseAdapter): string | undefined {
-    if (typeof dbAdapter.cleanupStaleVectors !== 'function') return undefined
-    try {
-        dbAdapter.cleanupStaleVectors()
-        return undefined
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        logger.warning('Failed to cleanup stale vectors after rebuild', { error: err })
-        return message
-    }
-}
-
 interface RebuildLoopContext {
     manager: VectorSearchManager
     dbAdapter: IDatabaseAdapter
     totalEntries: number
     pageSize: number
     batchSize: number
+    batchDelayMs: number
     force: boolean
     skipExistenceCheck: boolean
     wsScope: string
     projectNumber: number | undefined
     progress: ProgressContext | undefined
+    onProgress: VectorRebuildOptions['onProgress']
     stats: RebuildStats
     useKeyset: boolean
     lastYieldMs: number
@@ -240,26 +254,45 @@ async function processPageBatchesSequentially(
     ctx: RebuildLoopContext,
     toEmbed: JournalEntry[],
     pageEntryCount: number,
-    offset: number
+    offset: number,
+    pageAnchorPaths: ReadonlyMap<number, readonly string[]>
 ): Promise<boolean> {
     let anyEmbedded = false
     for (let batchOffset = 0; batchOffset < toEmbed.length; batchOffset += ctx.batchSize) {
         if (isManagerDisposed(ctx.manager)) break
         const batch = toEmbed.slice(batchOffset, batchOffset + ctx.batchSize)
-        // eslint-disable-next-line no-await-in-loop
-        const didEmbed = await processBatch(ctx.manager, ctx.dbAdapter, batch, ctx.stats)
+        // eslint-disable-next-line no-await-in-loop -- sequential batches bound peak heap and honor mid-loop disposal
+        const didEmbed = await processBatch(ctx.manager, ctx.dbAdapter, batch, ctx.stats, pageAnchorPaths)
         if (didEmbed) anyEmbedded = true
         if (isManagerDisposed(ctx.manager)) break
-        // eslint-disable-next-line no-await-in-loop
-        if (didEmbed) await new Promise((resolve) => setTimeoutFn(resolve, 0))
+        const hasMoreBatches = batchOffset + ctx.batchSize < toEmbed.length
+        const yieldMs = hasMoreBatches ? ctx.batchDelayMs : 0
+        if (didEmbed && yieldMs > 0) {
+            const registerWakeup =
+                typeof ctx.manager.registerDisposeWakeup === 'function'
+                    ? (fn: () => void): (() => void) => ctx.manager.registerDisposeWakeup(fn)
+                    : undefined
+            // eslint-disable-next-line no-await-in-loop -- inter-batch pacing delay yields event loop between sequential batches
+            await sleepCancelableDelay(yieldMs, registerWakeup, setTimeoutFn)
+        }
+        if (isManagerDisposed(ctx.manager)) break
         const processedInPage = Math.min(pageEntryCount, Math.round(((batchOffset + batch.length) / toEmbed.length) * pageEntryCount))
-        // eslint-disable-next-line no-await-in-loop
-        await sendProgress(
-            ctx.progress,
-            offset + processedInPage,
-            ctx.totalEntries,
-            `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
-        )
+        const processedTotal = Math.min(ctx.totalEntries, offset + processedInPage)
+        ctx.onProgress?.({
+            processed: processedTotal,
+            total: ctx.totalEntries,
+            indexed: ctx.stats.indexed,
+            failed: ctx.stats.errorsCount,
+        })
+        if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
+            // eslint-disable-next-line no-await-in-loop -- emit ordered progress notifications after each completed batch
+            await sendProgress(
+                ctx.progress,
+                processedTotal,
+                ctx.totalEntries,
+                `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
+            )
+        }
     }
     return anyEmbedded
 }
@@ -281,17 +314,32 @@ async function runRebuildPagesSequentially(
         const toEmbed = filterPageEntriesToEmbed(entries, ctx.dbAdapter, ctx.force, ctx.skipExistenceCheck, ctx.projectNumber, pageExistingVectorIds, ctx.stats)
         let pageEmbedded = false
         if (toEmbed.length === 0) {
-            // eslint-disable-next-line no-await-in-loop
-            await sendProgress(ctx.progress, offset + entries.length, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
+            const processedTotal = Math.min(ctx.totalEntries, offset + entries.length)
+            ctx.onProgress?.({
+                processed: processedTotal,
+                total: ctx.totalEntries,
+                indexed: ctx.stats.indexed,
+                failed: ctx.stats.errorsCount,
+            })
+            if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
+                // eslint-disable-next-line no-await-in-loop -- emit ordered progress notification for fully-skipped page
+                await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
+            }
         } else {
-            // eslint-disable-next-line no-await-in-loop
-            pageEmbedded = await processPageBatchesSequentially(ctx, toEmbed, entries.length, offset)
+            // Batch-prefetch anchors once per page (zero N+1)
+            const pageAnchorPaths = prefetchAnchorPathsMap(
+                ctx.dbAdapter,
+                toEmbed.map((e) => e.id),
+                ctx.wsScope
+            )
+            // eslint-disable-next-line no-await-in-loop -- process pages sequentially to preserve keyset cursor order and bound RSS
+            pageEmbedded = await processPageBatchesSequentially(ctx, toEmbed, entries.length, offset, pageAnchorPaths)
         }
         if (isManagerDisposed(ctx.manager)) break
         if (pageEmbedded) {
             ctx.lastYieldMs = performance.now()
         } else if (performance.now() - ctx.lastYieldMs >= 16) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- cooperative event-loop yield when skipped pages exceed 16ms budget
             await new Promise((resolve) => setTimeoutFn(resolve, 0))
             ctx.lastYieldMs = performance.now()
         }
@@ -307,31 +355,16 @@ async function runRebuildPagesSequentially(
 }
 
 async function runRebuildLoop(
-    manager: VectorSearchManager,
-    dbAdapter: IDatabaseAdapter,
-    totalEntries: number,
-    pageSize: number,
-    batchSize: number,
-    force: boolean,
-    skipExistenceCheck: boolean,
-    wsScope: string,
-    projectNumber: number | undefined,
-    progress: ProgressContext | undefined,
+    manager: VectorSearchManager, dbAdapter: IDatabaseAdapter, totalEntries: number,
+    pageSize: number, batchSize: number, batchDelayMs: number, force: boolean,
+    skipExistenceCheck: boolean, wsScope: string, projectNumber: number | undefined,
+    progress: ProgressContext | undefined, onProgress: VectorRebuildOptions['onProgress'],
     stats: RebuildStats
 ): Promise<void> {
     await runRebuildPagesSequentially(
         {
-            manager,
-            dbAdapter,
-            totalEntries,
-            pageSize,
-            batchSize,
-            force,
-            skipExistenceCheck,
-            wsScope,
-            projectNumber,
-            progress,
-            stats,
+            manager, dbAdapter, totalEntries, pageSize, batchSize, batchDelayMs, force,
+            skipExistenceCheck, wsScope, projectNumber, progress, onProgress, stats,
             useKeyset: typeof dbAdapter.getEntriesAfter === 'function',
             lastYieldMs: performance.now(),
         },
@@ -340,56 +373,18 @@ async function runRebuildLoop(
     )
 }
 
-interface ParsedRebuildOptions {
-    force: boolean
-    batchSize: number
-    pageSize: number
-    wsScope: string
-    projectNumber: number | undefined
-}
-
-function parseRebuildOptions(options?: {
-    force?: boolean
-    batchSize?: number
-    pageSize?: number
-    projectNumber?: number
-    workspaceId?: string
-}): ParsedRebuildOptions {
-    const rawBatch = options?.batchSize
-    const batchSize =
-        typeof rawBatch === 'number' && Number.isFinite(rawBatch) && rawBatch >= 1
-            ? Math.floor(rawBatch)
-            : REBUILD_BATCH_SIZE
-    const rawPage = options?.pageSize
-    const pageSize =
-        typeof rawPage === 'number' && Number.isFinite(rawPage) && rawPage >= 1
-            ? Math.floor(rawPage)
-            : REBUILD_PAGE_SIZE
-    const wsScope = options?.workspaceId !== undefined ? effectiveWorkspace(options.workspaceId) : '*'
-    return { force: options?.force ?? false, batchSize, pageSize, wsScope, projectNumber: options?.projectNumber }
-}
-
-/**
- * Rebuild the vector index incrementally to avoid blocking the event loop or database.
- * This function handles the orchestration, while relying on the manager instance for
- * generating embeddings and upserting into the database.
- */
+/** Rebuild vector index incrementally without blocking the event loop or database. */
 export async function rebuildIndex(
     manager: VectorSearchManager,
     dbAdapter: IDatabaseAdapter,
     progress?: ProgressContext,
-    options?: {
-        force?: boolean
-        batchSize?: number
-        pageSize?: number
-        projectNumber?: number
-        workspaceId?: string
-    }
+    options?: VectorRebuildOptions
 ): Promise<{ success: boolean; indexed: number; failed: number; firstError: string | null; warning?: string }> {
     if (isManagerDisposed(manager)) {
         return { success: false, indexed: 0, failed: 0, firstError: DISPOSED_MANAGER_ERROR }
     }
-    const { force, batchSize, pageSize, wsScope, projectNumber } = parseRebuildOptions(options)
+    const { force, allowFormatUpgrade, batchSize, pageSize, batchDelayMs, wsScope, projectNumber } =
+        parseRebuildOptions(options)
     const stats: RebuildStats = { indexed: 0, skipped: 0, errorsCount: 0, firstError: null }
 
     let totalEntries: number
@@ -412,12 +407,21 @@ export async function rebuildIndex(
         }
     }
 
-    const skipExistenceCheck = !force && typeof dbAdapter.hasVectors === 'function' && !dbAdapter.hasVectors()
+    const isUnscoped = wsScope === '*' && projectNumber === undefined
+    const hasExistingVectors =
+        typeof dbAdapter.hasVectors === 'function' ? dbAdapter.hasVectors() : undefined
+    const formatStale =
+        hasExistingVectors === false
+            ? false
+            : isEmbeddingFormatVersionStale(dbAdapter, hasExistingVectors === true ? 1 : undefined)
+    const effectiveForce = force || (allowFormatUpgrade && isUnscoped && formatStale)
+    const skipExistenceCheck = !effectiveForce && hasExistingVectors === false
 
+    options?.onProgress?.({ processed: 0, total: totalEntries, indexed: 0, failed: 0 })
     await sendProgress(progress, 0, totalEntries, 'Starting vector index rebuild')
     await runRebuildLoop(
-        manager, dbAdapter, totalEntries, pageSize, batchSize,
-        force, skipExistenceCheck, wsScope, projectNumber, progress, stats
+        manager, dbAdapter, totalEntries, pageSize, batchSize, batchDelayMs,
+        effectiveForce, skipExistenceCheck, wsScope, projectNumber, progress, options?.onProgress, stats
     )
 
     if (isManagerDisposed(manager)) {
@@ -430,9 +434,14 @@ export async function rebuildIndex(
     }
 
     const cleanupError = cleanupStaleVectorsSafely(dbAdapter)
+    const cleanSuccess = stats.errorsCount === 0 && cleanupError === undefined
+    const canStampFormatVersion = !formatStale || effectiveForce || skipExistenceCheck
+    if (isUnscoped && cleanSuccess && canStampFormatVersion && typeof dbAdapter.setVectorMetadata === 'function') {
+        dbAdapter.setVectorMetadata('embedding_format_version', EMBEDDING_FORMAT_VERSION)
+    }
 
     return {
-        success: stats.errorsCount === 0 && cleanupError === undefined,
+        success: cleanSuccess,
         indexed: stats.indexed,
         failed: stats.errorsCount + (cleanupError !== undefined ? 1 : 0),
         firstError: stats.firstError ?? cleanupError ?? null,

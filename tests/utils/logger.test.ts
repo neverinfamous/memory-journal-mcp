@@ -4,13 +4,14 @@
  * Tests the stderr Logger class: level filtering, formatting, sanitization.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { logger } from '../../src/utils/logger.js'
 
 describe('Logger', () => {
     let errorSpy: ReturnType<typeof vi.spyOn>
 
     beforeEach(() => {
+        logger.setLevel('info')
         errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     })
 
@@ -18,6 +19,10 @@ describe('Logger', () => {
         errorSpy.mockRestore()
         // Reset to default level
         logger.setLevel('info')
+    })
+
+    afterAll(() => {
+        logger.setLevel('error')
     })
 
     // ========================================================================

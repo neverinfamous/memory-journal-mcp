@@ -1,15 +1,17 @@
 /**
  * Prefetched Git Commit Counter & Response Helpers
  *
- * Extracted from `git-staleness.ts` (Appendix A) to keep file line counts
+ * Extracted from `git-staleness.ts` to keep file line counts
  * within project modularization budgets.
  */
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { AnchorStatus } from '../../types/index.js'
+import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { normalizeSqliteUtcTimestamp } from './git-staleness-noise.js'
 
 export interface CompanionWikiFallback {
     wikiRoot: string
@@ -23,6 +25,42 @@ export function isOutsideRoot(rootPath: string, candidatePath: string): boolean 
             ? path.relative(rootPath.toLowerCase(), candidatePath.toLowerCase())
             : path.relative(rootPath, candidatePath)
     return relPath === '..' || relPath.startsWith('..' + path.sep) || path.isAbsolute(relPath)
+}
+
+const STALENESS_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
+const STALENESS_WIN32_RESERVED_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
+
+export function resolveSafeStalenessAnchorFile(
+    rawAnchorPath: string,
+    resolvedRoot: string
+): { relAnchorFile: string; fullPath: string } {
+    const normalizedRaw = rawAnchorPath.replace(/\\/g, '/')
+    const hashIdx = normalizedRaw.indexOf('#')
+    const withoutSymbol = (hashIdx >= 0 ? normalizedRaw.slice(0, hashIdx) : normalizedRaw).trim()
+    const candidatePath = withoutSymbol.replace(STALENESS_LINE_SUFFIX_RE, '').trim()
+    const hasWinDrivePrefix = process.platform === 'win32' && /^[A-Za-z]:\//.test(candidatePath)
+    const pathBody = hasWinDrivePrefix ? candidatePath.slice(3) : candidatePath
+    if (
+        candidatePath === '' ||
+        pathBody === '' ||
+        candidatePath.startsWith('//') ||
+        pathBody.includes(':') ||
+        pathBody.split('/').some((seg) => STALENESS_WIN32_RESERVED_RE.test(seg))
+    ) {
+        throw new Error(`Path traversal detected: ${rawAnchorPath}`)
+    }
+    const fullPath = path.resolve(resolvedRoot, candidatePath)
+    if (isOutsideRoot(resolvedRoot, fullPath)) {
+        throw new Error(`Path traversal detected: ${rawAnchorPath}`)
+    }
+    const alignedRoot =
+        hasWinDrivePrefix && /^[A-Za-z]:/.test(resolvedRoot) && /^[A-Za-z]:/.test(fullPath)
+            ? fullPath.charAt(0) + resolvedRoot.slice(1)
+            : resolvedRoot
+    const relAnchorFile = hasWinDrivePrefix
+        ? path.relative(alignedRoot, fullPath).replace(/\\/g, '/')
+        : candidatePath
+    return { relAnchorFile, fullPath }
 }
 
 export async function assertAnchorWithinRealWorkspaceRoot(
@@ -154,7 +192,16 @@ export function formatStalenessResponse(
         .map((row) => `${row.path}: ${row.error ?? ''}`)
     const skipped = skippedWorkspaces.length > 0 ? { skippedWorkspaces } : {}
     if (failureMessages.length > 0) {
-        return { success: false, results, error: failureMessages.join('; '), ...skipped }
+        return {
+            success: false,
+            results,
+            error: failureMessages.join('; '),
+            code: 'GIT_ERROR',
+            category: 'internal',
+            suggestion: 'Verify the registered repository path and git history, then retry.',
+            recoverable: true,
+            ...skipped,
+        }
     }
     if (
         results.length === 0 &&
@@ -165,6 +212,10 @@ export function formatStalenessResponse(
             success: false,
             results,
             error: 'No anchor check ran because no workspace had a registered repository path.',
+            code: 'CONFIGURATION_ERROR',
+            category: 'configuration',
+            suggestion: 'Register a local repository path for the workspace via register_project before running check_entry_staleness.',
+            recoverable: true,
             skippedWorkspaces,
         }
     }
@@ -175,6 +226,7 @@ export interface PrefetchedCommitFiles {
     date: string
     files?: { file: string; oldFile?: string | undefined }[] | undefined
     isFilesTruncated?: boolean | undefined
+    nonSemantic?: boolean | undefined
 }
 
 export function normalizeRepoRelPath(p: string): string {
@@ -193,7 +245,12 @@ export function buildPrefetchedCommitCounter(
             paths.add(normalizeRepoRelPath(f.file))
             if (f.oldFile !== undefined) paths.add(normalizeRepoRelPath(f.oldFile))
         }
-        return { epochMs: Date.parse(c.date), paths, truncated: c.isFilesTruncated === true }
+        return {
+            epochMs: Date.parse(c.date),
+            paths,
+            truncated: c.isFilesTruncated === true,
+            nonSemantic: c.nonSemantic === true,
+        }
     })
     const windowTruncated = prefetched.length >= fetchCap
     const oldestMs = indexed.reduce(
@@ -201,17 +258,17 @@ export function buildPrefetchedCommitCounter(
         Infinity
     )
     return (anchorPath: string, since: string): number | undefined => {
-        const sinceMs = Date.parse(since)
+        const sinceMs = Date.parse(normalizeSqliteUtcTimestamp(since))
         if (Number.isNaN(sinceMs)) return undefined
         const target = normalizeRepoRelPath(anchorPath)
         let hits = 0
         let sawTruncated = false
         for (const c of indexed) {
-            if (Number.isNaN(c.epochMs) || c.epochMs < sinceMs) continue
+            if (c.nonSemantic || Number.isNaN(c.epochMs) || c.epochMs < sinceMs) continue
             if (c.paths.has(target)) hits++
             else if (c.truncated) sawTruncated = true
         }
-        if (hits === 0 && (sawTruncated || (windowTruncated && sinceMs < oldestMs))) return undefined
+        if (hits === 0 && (sawTruncated || (windowTruncated && sinceMs <= oldestMs))) return undefined
         return Math.min(hits, maxCommitsPerAnchor)
     }
 }
@@ -225,13 +282,14 @@ export async function resolvePrefetchedLookup(
         | undefined
 ): Promise<((anchorPath: string, since: string) => number | undefined) | undefined> {
     if (prefetchCommitsSince === undefined || anchorJobs.length < 4) return undefined
-    let earliestSince = anchorJobs[0]?.entryTimestamp ?? ''
+    let earliestSince = normalizeSqliteUtcTimestamp(anchorJobs[0]?.entryTimestamp ?? '')
     let earliestMs = Date.parse(earliestSince)
     for (const job of anchorJobs) {
-        const ms = Date.parse(job.entryTimestamp)
+        const normalizedJobTs = normalizeSqliteUtcTimestamp(job.entryTimestamp)
+        const ms = Date.parse(normalizedJobTs)
         if (!Number.isNaN(ms) && (Number.isNaN(earliestMs) || ms < earliestMs)) {
             earliestMs = ms
-            earliestSince = job.entryTimestamp
+            earliestSince = normalizedJobTs
         }
     }
     if (earliestSince === '') return undefined
@@ -246,4 +304,17 @@ export async function resolvePrefetchedLookup(
         )
         return undefined
     }
+}
+
+export function flushPendingAnchorUpdates(
+    db: IDatabaseAdapter,
+    wsId: string,
+    pendingUpdates: readonly { anchorId: number; status: AnchorStatus }[]
+): void {
+    if (pendingUpdates.length === 0) return
+    const flushUpdates = (): void => {
+        for (const u of pendingUpdates) db.updateAnchorStatus(u.anchorId, u.status, wsId)
+    }
+    if (typeof db.executeInTransaction === 'function') db.executeInTransaction(flushUpdates)
+    else flushUpdates()
 }

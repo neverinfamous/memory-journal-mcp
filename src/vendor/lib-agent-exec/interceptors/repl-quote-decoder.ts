@@ -2,16 +2,21 @@
 import { buildNonCodeSpans } from '../quote-spans.js';
 import { normalizePosixParamExpansions } from '../shell-ir/shell-parser.js';
 import { scanPosixHeredocSpans, stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
+export type HeredocSpan = ReturnType<typeof scanPosixHeredocSpans>[number];
 import {
+  type CaseFrame,
   decodeAnsiCString,
+  decodePwshDoubleQuotedInner,
   extractDoubleQuotedCommandSubstitutions,
   findDoubleQuotedBacktickEnd,
   findDoubleQuotedEndWithSubst,
   findDoubleQuotedParamSubstEnd,
   findDoubleQuotedParenSubstEnd,
+  stepSubstCaseChar,
   unescapeDoubleQuotedInner,
 } from '../shell-ir/shell-subst.js';
-import { scanGluedHerestringTail as scanGluedHerestringTailBase, tokenizeShellSegment } from './repl-ansi-c-decoder.js';
+import { PM_WRAPPER_BASES } from '../argv/tool-specs.js';
+import { scanGluedHerestringTail as scanGluedHerestringTailBase, splitUnquotedShellSegments, tokenizeShellSegment } from './repl-ansi-c-decoder.js';
 import type { PreHereCacheEntry } from './repl-runtime-parsers.js';
 
 export type CodeSpan = { start: number; end: number; isHeredoc?: boolean };
@@ -20,48 +25,218 @@ export interface SubstFrame {
   readonly segTokens: string[];
   readonly segEndsWithWs: boolean; readonly segActive: boolean;
   readonly segCmdIdx: number; readonly segHeadBase: string;
-  readonly segIsEval: boolean; readonly segIsPmCall: boolean;
+  readonly segIsEval: boolean; readonly segIsPmCall: boolean; readonly segIsEnvSplit: boolean;
   readonly segHasHerestring: boolean; readonly segLastHereIdx: number; readonly segStart: number;
   readonly herestrWordEnd: number; readonly herestrGluedActive: boolean;
-  readonly evalParts: string[] | null; readonly gluedNestedOpen: boolean; parenDepth: number;
+  readonly evalParts: string[] | null; readonly gluedNestedOpen: boolean; readonly gluedNestedIdx: number;
+  parenDepth: number; atCmdStart: boolean; caseStack: CaseFrame[] | null;
 }
 
 export interface SpanScanCtx {
   readonly body: string; readonly sanitizedOnly: boolean; readonly isPwsh: boolean; readonly hasHerestring: boolean;
   readonly sanitizedParts: string[]; dbParts: string[] | null;
   segTokens: string[]; segEndsWithWs: boolean; segActive: boolean;
-  segCmdIdx: number; segHeadBase: string; segIsEval: boolean; segIsPmCall: boolean;
+  segCmdIdx: number; segHeadBase: string; segIsEval: boolean; segIsPmCall: boolean; segIsEnvSplit: boolean;
   segHasHerestring: boolean; segLastHereIdx: number; segStart: number;
-  herestrWordEnd: number; herestrGluedActive: boolean; gluedNestedOpen: boolean; last: number;
+  herestrWordEnd: number; herestrGluedActive: boolean; gluedNestedOpen: boolean; gluedNestedIdx: number; last: number;
   evalParts: string[] | null; preHereCache: Map<number, PreHereCacheEntry> | null;
   readonly nestedBodies: string[]; pwshNested: Set<number> | null; readonly substStack: SubstFrame[];
+}
+
+export function resetSpanSegmentState(ctx: SpanScanCtx): void {
+  ctx.segTokens.length = 0; ctx.segEndsWithWs = true; ctx.segActive = true; ctx.segCmdIdx = -1;
+  ctx.segHeadBase = ''; ctx.segIsEval = false; ctx.segIsPmCall = false; ctx.segIsEnvSplit = false;
+  ctx.segHasHerestring = false; ctx.segLastHereIdx = -1;
+  ctx.herestrWordEnd = -1; ctx.herestrGluedActive = false;
+}
+
+export function pushDoubleQuotedSubsts(ctx: SpanScanCtx, rawInner: string): void {
+  for (const sub of extractDoubleQuotedCommandSubstitutions(rawInner, ctx.isPwsh)) {
+    if (ctx.isPwsh) (ctx.pwshNested ??= new Set()).add(ctx.nestedBodies.length);
+    ctx.nestedBodies.push(sub);
+  }
+}
+
+export function advanceSubstFrameAfterSpan(ctx: SpanScanCtx): void {
+  if (ctx.isPwsh || ctx.substStack.length === 0) return;
+  const topFrame = ctx.substStack[ctx.substStack.length - 1];
+  if (topFrame === undefined) return;
+  const topCase = topFrame.caseStack !== null ? topFrame.caseStack[topFrame.caseStack.length - 1] : undefined;
+  if (topCase !== undefined && topCase.depth === topFrame.parenDepth + 1 && topCase.state === 'header-init') {
+    topCase.state = 'header-sub';
+  }
+  topFrame.atCmdStart = false;
 }
 
 export function snapshotSubstFrame(ctx: SpanScanCtx): SubstFrame {
   return {
     segTokens: ctx.segTokens, segEndsWithWs: ctx.segEndsWithWs, segActive: ctx.segActive,
-    segCmdIdx: ctx.segCmdIdx, segHeadBase: ctx.segHeadBase, segIsEval: ctx.segIsEval, segIsPmCall: ctx.segIsPmCall,
+    segCmdIdx: ctx.segCmdIdx, segHeadBase: ctx.segHeadBase, segIsEval: ctx.segIsEval, segIsPmCall: ctx.segIsPmCall, segIsEnvSplit: ctx.segIsEnvSplit,
     segHasHerestring: ctx.segHasHerestring, segLastHereIdx: ctx.segLastHereIdx, segStart: ctx.segStart,
     herestrWordEnd: ctx.herestrWordEnd, herestrGluedActive: ctx.herestrGluedActive,
-    evalParts: ctx.evalParts, gluedNestedOpen: ctx.gluedNestedOpen, parenDepth: 0,
+    evalParts: ctx.evalParts, gluedNestedOpen: ctx.gluedNestedOpen, gluedNestedIdx: ctx.gluedNestedIdx, parenDepth: 0, atCmdStart: true, caseStack: null,
   };
 }
 
 export function restoreSubstFrame(ctx: SpanScanCtx, f: SubstFrame): void {
   ctx.segTokens = f.segTokens; ctx.segEndsWithWs = f.segEndsWithWs; ctx.segActive = f.segActive;
-  ctx.segCmdIdx = f.segCmdIdx; ctx.segHeadBase = f.segHeadBase; ctx.segIsEval = f.segIsEval; ctx.segIsPmCall = f.segIsPmCall;
+  ctx.segCmdIdx = f.segCmdIdx; ctx.segHeadBase = f.segHeadBase; ctx.segIsEval = f.segIsEval; ctx.segIsPmCall = f.segIsPmCall; ctx.segIsEnvSplit = f.segIsEnvSplit;
   ctx.segHasHerestring = f.segHasHerestring; ctx.segLastHereIdx = f.segLastHereIdx; ctx.segStart = f.segStart;
   ctx.herestrWordEnd = f.herestrWordEnd; ctx.herestrGluedActive = f.herestrGluedActive;
-  ctx.evalParts = f.evalParts; ctx.gluedNestedOpen = f.gluedNestedOpen;
+  ctx.evalParts = f.evalParts; ctx.gluedNestedOpen = f.gluedNestedOpen; ctx.gluedNestedIdx = f.gluedNestedIdx;
+}
+
+export function pushSubstFrame(ctx: SpanScanCtx, resetSegState: () => void): void {
+  advanceSubstFrameAfterSpan(ctx);
+  ctx.substStack.push(snapshotSubstFrame(ctx));
+  ctx.segTokens = [];
+  resetSegState();
+  ctx.evalParts = null;
+  ctx.gluedNestedOpen = false;
+  ctx.gluedNestedIdx = -1;
+}
+
+export function unwindSubstStackAtEof(
+  ctx: SpanScanCtx,
+  rest: string,
+  resetSegState: () => void,
+  flushFrame: (tail: string) => void,
+): string {
+  let cursor = 0;
+  let tailStart = 0;
+  for (let k = 0; k < rest.length && ctx.substStack.length > 0; k++) {
+    const ch = rest.charAt(k);
+    if (ch === (ctx.isPwsh ? '`' : '\\')) { k++; continue; }
+    if (!ctx.isPwsh && ch === '$' && rest[k + 1] === '{') {
+      advanceSubstFrameAfterSpan(ctx);
+      k = findDoubleQuotedParamSubstEnd(rest, k + 2, 0, false);
+      continue;
+    }
+    if ((ch === '$' || (!ctx.isPwsh && (ch === '<' || ch === '>'))) && rest[k + 1] === '(') {
+      pushSubstFrame(ctx, resetSegState);
+      cursor = k + 2;
+      tailStart = cursor;
+      k++;
+      continue;
+    }
+    const top = ctx.substStack[ctx.substStack.length - 1];
+    if (top === undefined) break;
+    if (!ctx.isPwsh) {
+      const step = stepSubstCaseChar(rest, tailStart, k, top);
+      if (step.action === 'close') {
+        flushFrame(k > cursor ? rest.slice(cursor, k) : '');
+        const popped = ctx.substStack.pop();
+        if (popped !== undefined) restoreSubstFrame(ctx, popped);
+        cursor = k + 1;
+        tailStart = k + 1;
+        continue;
+      }
+      if (step.nextIdx !== undefined) k = step.nextIdx;
+      continue;
+    }
+    if (ch === '(') { top.parenDepth++; continue; }
+    if (ch !== ')') continue;
+    if (top.parenDepth > 0) { top.parenDepth--; continue; }
+    flushFrame(k > cursor ? rest.slice(cursor, k) : '');
+    const popped = ctx.substStack.pop();
+    if (popped !== undefined) restoreSubstFrame(ctx, popped);
+    cursor = k + 1;
+    tailStart = k + 1;
+  }
+  while (ctx.substStack.length > 0) {
+    flushFrame('');
+    const popped = ctx.substStack.pop();
+    if (popped !== undefined) restoreSubstFrame(ctx, popped);
+  }
+  return rest.slice(tailStart);
+}
+
+const ENV_NESTED_DELIMS: ReadonlySet<string> = new Set([';', '\n', '&', '|', '{', '}', '(', ')', '`']);
+
+/** [INTENT]: Concatenate glued plain-text suffixes after a nested shell quote span (`'v'im`, `'v'i'm'`). */
+export function glueTrailingNestedText(chunk: string, nestedBodies: string[], targetIdx = nestedBodies.length - 1): boolean {
+  if (targetIdx < 0 || targetIdx >= nestedBodies.length) return false;
+  if (chunk.length === 0) return true;
+  let k = 0;
+  while (k < chunk.length) {
+    const ch = chunk.charAt(k);
+    const code = chunk.charCodeAt(k);
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12 || ENV_NESTED_DELIMS.has(ch)) break;
+    k++;
+  }
+  if (k > 0) nestedBodies[targetIdx] += chunk.slice(0, k);
+  return k === chunk.length;
+}
+
+export function decodeShellQuoteSpan(quote: string, isAnsiC: boolean, rawInner: string, isPwsh = false): string {
+  if (isPwsh) {
+    return quote === "'" ? rawInner.replaceAll("''", "'") : (quote === '"' ? decodePwshDoubleQuotedInner(rawInner) : rawInner);
+  }
+  return isAnsiC ? decodeAnsiCString(rawInner) : (quote === '"' ? unescapeDoubleQuotedInner(rawInner) : rawInner);
+}
+
+export function appendEvalPart(evalParts: string[] | null, text: string, fallbackPrefix: string): string[] {
+  const parts = evalParts ?? [fallbackPrefix];
+  parts.push(text);
+  return parts;
+}
+
+export function flushEvalParts(evalParts: string[] | null, tail: string, nestedBodies: string[]): null {
+  if (evalParts !== null) {
+    if (tail.length > 0) evalParts.push(tail);
+    const joined = evalParts.join('').trim();
+    if (joined.length > 0) nestedBodies.push(joined);
+  }
+  return null;
+}
+
+export const PM_CALL_PREFIX_RE = /(?:^|\s)(?:--call=?|-[a-bd-oq-zA-Z]*c=?)\s*$/;
+export const PM_DOUBLE_DASH_RE = /(?:^|\s)--(?:\s|$)/;
+const PM_CALL_TAIL_RE = /(?:^|\s)(?:--call(?:=|\s+)|-[a-bd-oq-zA-Z]*c(?:=|\s+))/g;
+
+export function rewritePmEvalTail(tail: string): { text: string; sawDoubleDash: boolean } {
+  const dd = PM_DOUBLE_DASH_RE.exec(tail);
+  if (dd === null) return { text: tail.replace(PM_CALL_TAIL_RE, '; '), sawDoubleDash: false };
+  return { text: `${tail.slice(0, dd.index).replace(PM_CALL_TAIL_RE, '; ')}${tail.slice(dd.index)}`, sawDoubleDash: true };
+}
+
+export function flushPendingNested(
+  evalParts: string[] | null,
+  gluedNestedOpen: boolean,
+  tail: string,
+  nestedBodies: string[],
+  allowKeepGlued: boolean,
+  gluedNestedIdx = nestedBodies.length - 1,
+): { evalParts: string[] | null; gluedNestedOpen: boolean; gluedNestedIdx: number } {
+  if (evalParts !== null) return { evalParts: flushEvalParts(evalParts, tail, nestedBodies), gluedNestedOpen: false, gluedNestedIdx: -1 };
+  const nextGlued = gluedNestedOpen && glueTrailingNestedText(tail, nestedBodies, gluedNestedIdx) && allowKeepGlued;
+  return { evalParts: null, gluedNestedOpen: nextGlued, gluedNestedIdx: nextGlued ? gluedNestedIdx : -1 };
+}
+
+export function resolveGluedSpanPrefix(
+  segTokens: readonly string[],
+  segCmdIdx: number,
+  segHeadBase: string,
+  isNestedPrefix: (toks: readonly string[], cmdIdx: number) => boolean,
+  extractHerePrefix: () => string | null,
+): string | null {
+  const lastSegTok = segTokens[segTokens.length - 1] ?? '';
+  if (PM_WRAPPER_BASES.has(segHeadBase) && lastSegTok.startsWith('-') && !segTokens.slice(Math.max(0, segCmdIdx) + 1, -1).includes('--')) {
+    return null;
+  }
+  if (segTokens.length >= 2 && isNestedPrefix(segTokens.slice(0, -1), -1)) return lastSegTok;
+  return extractHerePrefix();
 }
 
 export {
   decodeAnsiCString,
+  decodePwshDoubleQuotedInner,
   extractDoubleQuotedCommandSubstitutions,
   findDoubleQuotedEndWithSubst,
   findDoubleQuotedParamSubstEnd,
   findDoubleQuotedParenSubstEnd,
   normalizePosixParamExpansions,
+  splitUnquotedShellSegments,
   stripPosixLineContinuations,
   stripPwshLineContinuations,
   tokenizeShellSegment,
@@ -87,9 +262,9 @@ function mergeHeredocSpans(base: readonly QuoteSpan[], heredocs: readonly { star
   return out;
 }
 
-export function collectUnquotedHeredocSubsts(body: string): string[] {
+export function collectUnquotedHeredocSubsts(body: string, precomputedHeredocs?: readonly HeredocSpan[]): string[] {
   if (!body.includes('<<')) return [];
-  const heredocs = scanPosixHeredocSpans(body);
+  const heredocs = precomputedHeredocs ?? scanPosixHeredocSpans(body);
   if (heredocs.length === 0) return [];
   const out: string[] = [];
   for (const hd of heredocs) {
@@ -107,6 +282,7 @@ export function resolveShellBodySpans(
   body: string,
   isPwsh: boolean,
   precomputedSpans?: readonly CodeSpan[],
+  outHeredocs?: { value: readonly HeredocSpan[] | undefined },
 ): readonly CodeSpan[] {
   const spanOpts = isPwsh ? PWSH_SCAN_SPAN_OPTS : POSIX_SCAN_SPAN_OPTS;
   if (precomputedSpans !== undefined) {
@@ -114,6 +290,7 @@ export function resolveShellBodySpans(
   }
   if (!isPwsh && body.includes('<<')) {
     const heredocs = scanPosixHeredocSpans(body);
+    if (outHeredocs !== undefined) outHeredocs.value = heredocs;
     if (heredocs.length > 0) {
       let masked = '';
       let last = 0;
@@ -218,83 +395,6 @@ export function repairDoubleQuotedSubstSpans(
   return out ?? spans;
 }
 
-function flushDoubleQuotedSubstitutions(text: string, start: number, end: number, segments: string[], depth: number): void {
-  if (depth >= 6 || start === -1) return;
-  for (const sub of extractDoubleQuotedCommandSubstitutions(text.slice(start + 1, end))) {
-    splitShellSegmentsInto(sub, segments, depth + 1);
-  }
-}
-
-const BRACE_OPEN_PREV_RE = /[\s;(|&]/;
-const BRACE_CLOSE_PREV_RE = /[\s;&)]/;
-const BRACE_CLOSE_NEXT_RE = /[\s;|&)]/;
-
-function isStandaloneBraceToken(text: string, i: number, ch: string): boolean {
-  if (ch === '{') {
-    const next = text[i + 1];
-    if (next === undefined || !/\s/.test(next)) return false;
-    return i === 0 || BRACE_OPEN_PREV_RE.test(text.charAt(i - 1));
-  }
-  if (i === 0 || !BRACE_CLOSE_PREV_RE.test(text.charAt(i - 1))) return false;
-  const next = text[i + 1];
-  return next === undefined || BRACE_CLOSE_NEXT_RE.test(next);
-}
-
-function splitShellSegmentsInto(text: string, segments: string[], depth: number): void {
-  let segStart = 0;
-  let quote = '';
-  let inAnsiC = false;
-  let dqStart = -1;
-  let esc = false;
-  for (let i = 0; i <= text.length; i++) {
-    const ch = i < text.length ? text.charAt(i) : ';';
-    if (i < text.length) {
-      if (esc) { esc = false; continue; }
-      if (quote === "'") {
-        if (inAnsiC && ch === '\\') { esc = true; continue; }
-        if (ch === "'") { quote = ''; inAnsiC = false; }
-        continue;
-      }
-      if (quote === '"') {
-        if (ch === '\\') esc = true;
-        else if (ch === '$' && text[i + 1] === '(') {
-          const end = findDoubleQuotedParenSubstEnd(text, i + 2);
-          i = end < text.length ? end : text.length - 1;
-        } else if (ch === '$' && text[i + 1] === '{') {
-          const end = findDoubleQuotedParamSubstEnd(text, i + 2);
-          i = end < text.length ? end : text.length - 1;
-        } else if (ch === '`') {
-          const end = findDoubleQuotedBacktickEnd(text, i + 1);
-          i = end < text.length ? end : text.length - 1;
-        } else if (ch === '"') {
-          flushDoubleQuotedSubstitutions(text, dqStart, i, segments, depth);
-          quote = '';
-          dqStart = -1;
-        }
-        continue;
-      }
-      if (ch === '\\') { esc = true; continue; }
-      if (ch === '$' && text[i + 1] === "'") { quote = "'"; inAnsiC = true; i++; continue; }
-      if (ch === '$' && text[i + 1] === '"') { quote = '"'; dqStart = i + 1; i++; continue; }
-      if (ch === "'" || ch === '"') { quote = ch; if (ch === '"') dqStart = i; continue; }
-      if (ch === '$' && text[i + 1] === '{') {
-        const end = findDoubleQuotedParamSubstEnd(text, i + 2, 0, false);
-        i = end < text.length ? end : text.length - 1;
-        continue;
-      }
-      if (ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<' || text[i + 1] === '>')) continue;
-      if ((ch === '{' || ch === '}') && !isStandaloneBraceToken(text, i, ch)) continue;
-      if (ch !== ';' && ch !== '\n' && ch !== '&' && ch !== '|' && ch !== '{' && ch !== '}' && ch !== '(' && ch !== ')' && ch !== '`' && !(ch === '$' && text[i + 1] === '(')) continue;
-    } else if (quote === '"') {
-      flushDoubleQuotedSubstitutions(text, dqStart, text.length, segments, depth);
-    }
-    const piece = text.slice(segStart, i).trim();
-    if (piece.length > 0) segments.push(piece);
-    if (ch === '$' && text[i + 1] === '(') i++;
-    segStart = i + 1;
-  }
-}
-
 export function scanGluedHerestringTail(
   segTail: string,
   startOffset = 0,
@@ -305,10 +405,4 @@ export function scanGluedHerestringTail(
     findParamEnd: (s, start) => findDoubleQuotedParamSubstEnd(s, start, 0, false),
     findParenEnd: (s, start) => findDoubleQuotedParenSubstEnd(s, start, 0, false),
   }, startOffset);
-}
-
-export function splitUnquotedShellSegments(text: string): string[] {
-  const segments: string[] = [];
-  splitShellSegmentsInto(text, segments, 0);
-  return segments;
 }

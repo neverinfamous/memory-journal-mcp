@@ -121,8 +121,7 @@ export function getZodTypeString(schema: unknown, seen = new WeakSet()): string 
         return schema.options.map((o: unknown) => getZodTypeString(o, seen)).join(' | ')
     }
     if (schema instanceof z.ZodObject) {
-        const shape = schema.shape as Record<string, unknown>
-        const props = Object.entries(shape).map(([k, v]) => {
+        const props = Object.entries(schema.shape).map(([k, v]) => {
             const isOptional = isSchemaOptional(v)
             return `${k}${isOptional ? '?' : ''}: ${getZodTypeString(v, seen)}`
         })

@@ -1,5 +1,6 @@
 {
   "description": "AI Efficiency metrics for memory-journal-mcp server (Standard API input pricing)\n\n*Note: Datadog automatically formats values less than 0.01 in scientific notation. During low-traffic periods, micro-costs may appear in scientific format (e.g., 5e-5 $) until the accumulated cost exceeds $0.01.*",
+  "experience_type": "default",
   "layout_type": "ordered",
   "notify_list": [],
   "reflow_type": "fixed",
@@ -18,14 +19,14 @@
             "conditional_formats": [
               {
                 "comparator": ">=",
-                "custom_bg_color": "#063d05",
+                "custom_bg_color": "#083f09",
                 "palette": "custom_bg",
                 "value": 0
               }
             ],
             "formulas": [
               {
-                "formula": "(((default_zero(query1)) / 1000000) * 3)"
+                "formula": "(((default_zero(query1)) / 1000000) * 2)"
               }
             ],
             "queries": [
@@ -39,15 +40,15 @@
             "response_format": "scalar"
           }
         ],
-        "title": "Total Cost (Gemini 4 Neon) ($)",
+        "title": "Total Cost (Claude Sonnet 5.5) ($)",
         "title_align": "left",
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 74868358445735,
+      "id": 3867370951191716,
       "layout": {
         "height": 2,
-        "width": 2,
+        "width": 3,
         "x": 0,
         "y": 0
       }
@@ -92,98 +93,8 @@
       "id": 1108273956124995,
       "layout": {
         "height": 2,
-        "width": 2,
-        "x": 2,
-        "y": 0
-      }
-    },
-    {
-      "definition": {
-        "autoscale": true,
-        "description": "Amounts under a penny will show in scientific notation.",
-        "precision": 2,
-        "requests": [
-          {
-            "aggregator": "sum",
-            "conditional_formats": [
-              {
-                "comparator": ">=",
-                "custom_bg_color": "#083f0f",
-                "palette": "custom_bg",
-                "value": 0
-              }
-            ],
-            "formulas": [
-              {
-                "formula": "(((default_zero(query1)) / 1000000) * 8)"
-              }
-            ],
-            "queries": [
-              {
-                "aggregator": "sum",
-                "data_source": "metrics",
-                "name": "query1",
-                "query": "sum:memory_journal_mcp.mcp_tool_tokens_by_name.count{*}.as_count()"
-              }
-            ],
-            "response_format": "scalar"
-          }
-        ],
-        "title": "Total Cost (GPT-6.2 Astra) ($)",
-        "title_align": "left",
-        "title_size": "16",
-        "type": "query_value"
-      },
-      "id": 504802242786021,
-      "layout": {
-        "height": 2,
-        "width": 2,
-        "x": 4,
-        "y": 0
-      }
-    },
-    {
-      "definition": {
-        "autoscale": true,
-        "description": "Amounts under a penny will show in scientific notation.",
-        "precision": 2,
-        "requests": [
-          {
-            "aggregator": "sum",
-            "conditional_formats": [
-              {
-                "comparator": ">=",
-                "custom_bg_color": "#083f09",
-                "palette": "custom_bg",
-                "value": 0
-              }
-            ],
-            "formulas": [
-              {
-                "formula": "(((default_zero(query1)) / 1000000) * 2)"
-              }
-            ],
-            "queries": [
-              {
-                "aggregator": "sum",
-                "data_source": "metrics",
-                "name": "query1",
-                "query": "sum:memory_journal_mcp.mcp_tool_tokens_by_name.count{*}.as_count()"
-              }
-            ],
-            "response_format": "scalar"
-          }
-        ],
-        "title": "Total Cost (Claude Sonnet 5.5) ($)",
-        "title_align": "left",
-        "title_size": "16",
-        "type": "query_value"
-      },
-      "id": 3867370951191716,
-      "layout": {
-        "height": 2,
-        "width": 2,
-        "x": 6,
+        "width": 3,
+        "x": 3,
         "y": 0
       }
     },
@@ -227,14 +138,15 @@
       "id": 8963360244781651,
       "layout": {
         "height": 2,
-        "width": 2,
-        "x": 8,
+        "width": 3,
+        "x": 6,
         "y": 0
       }
     },
     {
       "definition": {
         "autoscale": true,
+        "description": "Amounts under a penny will show in scientific notation.",
         "precision": 2,
         "requests": [
           {
@@ -242,14 +154,14 @@
             "conditional_formats": [
               {
                 "comparator": ">=",
-                "custom_bg_color": "#0b4107",
+                "custom_bg_color": "#063d05",
                 "palette": "custom_bg",
                 "value": 0
               }
             ],
             "formulas": [
               {
-                "formula": "default_zero(query1)"
+                "formula": "(((default_zero(query1)) / 1000000) * 3)"
               }
             ],
             "queries": [
@@ -263,16 +175,16 @@
             "response_format": "scalar"
           }
         ],
-        "title": "Total Tokens Used",
+        "title": "Total Cost (Gemini 4 Neon) ($)",
         "title_align": "left",
         "title_size": "16",
         "type": "query_value"
       },
-      "id": 3208252485683038,
+      "id": 74868358445735,
       "layout": {
         "height": 2,
-        "width": 2,
-        "x": 10,
+        "width": 3,
+        "x": 9,
         "y": 0
       }
     },
@@ -416,6 +328,141 @@
     {
       "definition": {
         "autoscale": true,
+        "description": "Amounts under a penny will show in scientific notation.",
+        "precision": 2,
+        "requests": [
+          {
+            "aggregator": "sum",
+            "conditional_formats": [
+              {
+                "comparator": ">=",
+                "custom_bg_color": "#063d05",
+                "palette": "custom_bg",
+                "value": 0
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "(((default_zero(query1)) / 1000000) * 4)"
+              }
+            ],
+            "queries": [
+              {
+                "aggregator": "sum",
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_tool_tokens_by_name.count{*}.as_count()"
+              }
+            ],
+            "response_format": "scalar"
+          }
+        ],
+        "title": "Total Cost (Gemini 4 Carbon) ($)",
+        "title_align": "left",
+        "title_size": "16",
+        "type": "query_value"
+      },
+      "id": 639607105081726,
+      "layout": {
+        "height": 2,
+        "is_column_break": true,
+        "width": 3,
+        "x": 0,
+        "y": 6
+      }
+    },
+    {
+      "definition": {
+        "autoscale": true,
+        "description": "Amounts under a penny will show in scientific notation.",
+        "precision": 2,
+        "requests": [
+          {
+            "aggregator": "sum",
+            "conditional_formats": [
+              {
+                "comparator": ">=",
+                "custom_bg_color": "#083f0f",
+                "palette": "custom_bg",
+                "value": 0
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "(((default_zero(query1)) / 1000000) * 8)"
+              }
+            ],
+            "queries": [
+              {
+                "aggregator": "sum",
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_tool_tokens_by_name.count{*}.as_count()"
+              }
+            ],
+            "response_format": "scalar"
+          }
+        ],
+        "title": "Total Cost (GPT-6.2 Astra) ($)",
+        "title_align": "left",
+        "title_size": "16",
+        "type": "query_value"
+      },
+      "id": 504802242786021,
+      "layout": {
+        "height": 2,
+        "width": 3,
+        "x": 3,
+        "y": 6
+      }
+    },
+    {
+      "definition": {
+        "autoscale": true,
+        "precision": 2,
+        "requests": [
+          {
+            "aggregator": "sum",
+            "conditional_formats": [
+              {
+                "comparator": ">=",
+                "custom_bg_color": "#0b4107",
+                "palette": "custom_bg",
+                "value": 0
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "default_zero(query1)"
+              }
+            ],
+            "queries": [
+              {
+                "aggregator": "sum",
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_tool_tokens_by_name.count{*}.as_count()"
+              }
+            ],
+            "response_format": "scalar"
+          }
+        ],
+        "title": "Total Tokens Used",
+        "title_align": "left",
+        "title_size": "16",
+        "type": "query_value"
+      },
+      "id": 3208252485683038,
+      "layout": {
+        "height": 2,
+        "width": 3,
+        "x": 6,
+        "y": 6
+      }
+    },
+    {
+      "definition": {
+        "autoscale": true,
         "precision": 0,
         "requests": [
           {
@@ -456,11 +503,10 @@
       },
       "id": 4078349398291238,
       "layout": {
-        "height": 2,
-        "is_column_break": true,
-        "width": 2,
+        "height": 4,
+        "width": 3,
         "x": 0,
-        "y": 6
+        "y": 8
       }
     },
     {
@@ -517,10 +563,10 @@
       },
       "id": 12938475619283,
       "layout": {
-        "height": 2,
-        "width": 2,
-        "x": 2,
-        "y": 6
+        "height": 4,
+        "width": 3,
+        "x": 3,
+        "y": 8
       }
     },
     {
@@ -562,10 +608,10 @@
       },
       "id": 203565609753226,
       "layout": {
-        "height": 6,
-        "width": 4,
-        "x": 8,
-        "y": 6
+        "height": 4,
+        "width": 3,
+        "x": 6,
+        "y": 8
       }
     }
   ]

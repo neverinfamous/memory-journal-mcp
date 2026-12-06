@@ -6,7 +6,6 @@
  * curated/header labels, and `code-map.md` section discovery for any registered or local repo.
  */
 
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
@@ -23,19 +22,23 @@ import {
     uniqueWorkspaceForProject,
 } from '../../../utils/write-scope.js'
 import { resolveToolHintName } from '../core/briefing/graph-pivots-section.js'
+import { resolveHintCodemodeAccess } from '../core/instructions.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
     getBaseUri,
+    resolveOwnedDefaultProjectNumber,
+    resourceProjectNumber,
     resourceWorkspace,
     safeDecodeUriSegment,
     type InternalResourceDef,
     type ResourceContext,
     type ResourceResult,
 } from '../shared.js'
-import { fetchGitRecencyAsync } from './git-recency.js'
-import { hydrateNodeLabels, parseStaticTreeLabels } from './labels.js'
-import { renderRepoMapMarkdown } from './renderer.js'
-import { detectCodeMapSummary, resolveSafeSubpath, scanRepositoryTree } from './scanner.js'
+import {
+    generateRepoMapMarkdown,
+    type GenerateRepoMapParams,
+} from './generator.js'
+import { clearRepoMapCache } from './cache.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -43,53 +46,11 @@ import {
     MAX_REPO_MAP_MAX_ENTRIES,
     MIN_REPO_MAP_DEPTH,
     MIN_REPO_MAP_MAX_ENTRIES,
-    SCAN_CACHE_MAX_ENTRIES,
     SCAN_CACHE_TTL_MS,
-    type GitRecencyResult,
     type RepoMapQueryOptions,
-    type RepoMapScanResult,
 } from './types.js'
 
-interface CachedScanPayload {
-    scan: RepoMapScanResult
-    gitRecency: GitRecencyResult | null
-    expiresAt: number
-}
-
-const scanCache = new Map<string, CachedScanPayload>()
-
-/** Clear cached FS/git scans (primarily for tests). */
-export function clearRepoMapCache(): void {
-    scanCache.clear()
-}
-
-function getCachedScan(key: string): CachedScanPayload | undefined {
-    const entry = scanCache.get(key)
-    if (entry === undefined) return undefined
-    if (Date.now() > entry.expiresAt) {
-        scanCache.delete(key)
-        return undefined
-    }
-    scanCache.delete(key)
-    scanCache.set(key, entry)
-    return entry
-}
-
-function setCachedScan(key: string, scan: RepoMapScanResult, gitRecency: GitRecencyResult | null): void {
-    const now = Date.now()
-    scanCache.delete(key)
-    if (scanCache.size >= SCAN_CACHE_MAX_ENTRIES) {
-        for (const [k, v] of scanCache) {
-            if (now > v.expiresAt) scanCache.delete(k)
-        }
-        while (scanCache.size >= SCAN_CACHE_MAX_ENTRIES) {
-            const oldest = scanCache.keys().next()
-            if (oldest.done === true) break
-            scanCache.delete(oldest.value)
-        }
-    }
-    scanCache.set(key, { scan, gitRecency, expiresAt: now + SCAN_CACHE_TTL_MS })
-}
+export { clearRepoMapCache, generateRepoMapMarkdown, type GenerateRepoMapParams }
 
 function parseStrictIntParam(
     params: URLSearchParams,
@@ -104,7 +65,7 @@ function parseStrictIntParam(
     if (parsed === undefined || parsed < min || parsed > max) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            `Invalid '${key}' query parameter '${raw}': expected an integer between ${String(min)} and ${String(max)}.`
+            `Invalid '${key}' query parameter '${sanitizeDisplayIdentifier(raw, 64)}': expected an integer between ${String(min)} and ${String(max)}.`
         )
     }
     return parsed
@@ -122,7 +83,7 @@ function parseStrictBoolParam(
     if (lower === 'false') return false
     throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        `Invalid '${key}' query parameter '${raw}': expected 'true' or 'false'.`
+        `Invalid '${key}' query parameter '${sanitizeDisplayIdentifier(raw, 64)}': expected 'true' or 'false'.`
     )
 }
 
@@ -184,6 +145,99 @@ function localCwdPath(context: ResourceContext): { repoPath?: string | undefined
     return context.runtime?.networkTransport === true ? {} : { repoPath: process.cwd() }
 }
 
+function resolveFallbackRepoMapTarget(
+    context: ResourceContext,
+    trimmed: string,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean
+): ResolvedRepoTarget {
+    if (trimmed.toLowerCase() === 'default') {
+        const projectNumber = resolveOwnedDefaultProjectNumber(
+            context.briefingConfig,
+            'default',
+            registry
+        )
+        return {
+            workspaceId: 'default',
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...localCwdPath(context),
+        }
+    }
+
+    const configuredDefaultWs = context.briefingConfig?.defaultWorkspaceId?.trim()
+    if (
+        configuredDefaultWs !== undefined &&
+        !isForbiddenProjectKey(configuredDefaultWs) &&
+        sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
+    ) {
+        const projectNumber = resolveOwnedDefaultProjectNumber(
+            context.briefingConfig,
+            configuredDefaultWs,
+            registry
+        )
+        return {
+            workspaceId: configuredDefaultWs,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...localCwdPath(context),
+        }
+    }
+
+    if (
+        context.runtime?.networkTransport !== true &&
+        !hasRegistry &&
+        path.basename(process.cwd()).toLowerCase() === trimmed.toLowerCase()
+    ) {
+        const projectNumber = resolveOwnedDefaultProjectNumber(
+            context.briefingConfig,
+            trimmed,
+            registry
+        )
+        return {
+            workspaceId: trimmed,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...localCwdPath(context),
+        }
+    }
+
+    return { workspaceId: trimmed, unresolvedRepo: trimmed }
+}
+
+function resolveExplicitRepoMapTarget(
+    context: ResourceContext,
+    trimmed: string,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean
+): ResolvedRepoTarget {
+    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            trimmed === '*'
+                ? "Wildcard '*' is not supported for memory://repo-map/{+repo}. Specify a concrete repository name."
+                : `Invalid repository name '${trimmed}' for memory://repo-map/{+repo}.`
+        )
+    }
+
+    const numericTarget = /^#?(\d+)$/.exec(trimmed)
+    const parsedNum =
+        numericTarget?.[1] !== undefined ? parseCanonicalPositiveInt(numericTarget[1]) : undefined
+    const matched =
+        exactRegistryKey(trimmed, registry) ??
+        (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
+    if (matched !== undefined && registry !== undefined) {
+        const entry = registry[matched]
+        const projectNumber =
+            entry?.project_number ??
+            resolveOwnedDefaultProjectNumber(context.briefingConfig, matched, registry)
+        return {
+            workspaceId: matched,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
+        }
+    }
+
+    return resolveFallbackRepoMapTarget(context, trimmed, registry, hasRegistry)
+}
+
 function resolveRepoMapTarget(
     context: ResourceContext,
     repo: string | undefined
@@ -204,62 +258,22 @@ function resolveRepoMapTarget(
         const matched = exactRegistryKey(ws, registry)
         if (matched !== undefined && registry !== undefined) {
             const entry = registry[matched]
+            const projectNumber = entry?.project_number ?? resourceProjectNumber(context, matched)
             return {
                 workspaceId: matched,
-                ...(entry?.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
+                ...(projectNumber !== undefined ? { projectNumber } : {}),
                 ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
             }
         }
-        return { workspaceId: ws, ...localCwdPath(context) }
-    }
-
-    const trimmed = repo.trim()
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            trimmed === '*'
-                ? "Wildcard '*' is not supported for memory://repo-map/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://repo-map/{+repo}.`
-        )
-    }
-
-    const numericTarget = /^#?(\d+)$/.exec(trimmed)
-    const parsedNum =
-        numericTarget?.[1] !== undefined ? parseCanonicalPositiveInt(numericTarget[1]) : undefined
-    const matched =
-        exactRegistryKey(trimmed, registry) ??
-        (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
-    if (matched !== undefined && registry !== undefined) {
-        const entry = registry[matched]
+        const projectNumber = resourceProjectNumber(context, ws)
         return {
-            workspaceId: matched,
-            ...(entry?.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
-            ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
+            workspaceId: ws,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...localCwdPath(context),
         }
     }
 
-    if (trimmed.toLowerCase() === 'default') {
-        return { workspaceId: 'default', ...localCwdPath(context) }
-    }
-
-    const configuredDefaultWs = context.briefingConfig?.defaultWorkspaceId?.trim()
-    if (
-        configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
-        sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
-    ) {
-        return { workspaceId: configuredDefaultWs, ...localCwdPath(context) }
-    }
-
-    if (
-        context.runtime?.networkTransport !== true &&
-        !hasRegistry &&
-        path.basename(process.cwd()).toLowerCase() === trimmed.toLowerCase()
-    ) {
-        return { workspaceId: trimmed, ...localCwdPath(context) }
-    }
-
-    return { workspaceId: trimmed, unresolvedRepo: trimmed }
+    return resolveExplicitRepoMapTarget(context, repo.trim(), registry, hasRegistry)
 }
 
 function queryLiveAnchors(
@@ -281,81 +295,6 @@ function queryLiveAnchors(
     }
 }
 
-export interface GenerateRepoMapParams {
-    workspaceId: string
-    repoPath: string
-    options: RepoMapQueryOptions
-    anchors: RepoMapAnchorSummary | null
-    skipCache?: boolean | undefined
-}
-
-export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Promise<string> {
-    let canonicalRoot: string
-    try {
-        const stat = fs.statSync(params.repoPath)
-        if (!stat.isDirectory()) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                `Repository path for '${sanitizeDisplayIdentifier(params.workspaceId)}' is not a directory.`
-            )
-        }
-        canonicalRoot = fs.realpathSync.native(params.repoPath)
-    } catch (error) {
-        if (error instanceof ProtocolError) throw error
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            `Repository path for '${sanitizeDisplayIdentifier(params.workspaceId)}' is inaccessible.`
-        )
-    }
-
-    const sub = resolveSafeSubpath(canonicalRoot, params.options.subpath)
-    if (!sub.ok) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, sub.error)
-    }
-
-    const rootKey = process.platform === 'win32' ? canonicalRoot.toLowerCase() : canonicalRoot
-    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}\0${String(params.options.includeGit)}`
-    const cached = params.skipCache === true ? undefined : getCachedScan(cacheKey)
-
-    let scan: RepoMapScanResult
-    let gitRecency: GitRecencyResult | null
-
-    if (cached !== undefined) {
-        scan = cached.scan
-        gitRecency = cached.gitRecency
-    } else {
-        const gitPromise = params.options.includeGit
-            ? fetchGitRecencyAsync(canonicalRoot)
-            : Promise.resolve(null)
-        const tree = scanRepositoryTree(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot)
-        const { labels: staticLabels, source: staticLabelSource } = parseStaticTreeLabels(canonicalRoot)
-        const headerLabelsUsed = hydrateNodeLabels(canonicalRoot, tree.nodes, staticLabels)
-        const codeMap = detectCodeMapSummary(canonicalRoot)
-        scan = {
-            canonicalRoot,
-            relSubpath: sub.relPosix,
-            nodes: tree.nodes,
-            totalFiles: tree.totalFiles,
-            walkTruncated: tree.walkTruncated,
-            codeMap,
-            staticLabelSource,
-            headerLabelsUsed,
-        }
-        gitRecency = await gitPromise
-        if (params.skipCache !== true) {
-            setCachedScan(cacheKey, scan, gitRecency)
-        }
-    }
-
-    return renderRepoMapMarkdown({
-        workspaceId: params.workspaceId,
-        scan,
-        options: params.options,
-        gitRecency,
-        anchors: params.options.includeAnchors ? params.anchors : null,
-    })
-}
-
 export async function buildRepoMapResourceMarkdown(
     uri: string,
     context: ResourceContext,
@@ -369,9 +308,15 @@ export async function buildRepoMapResourceMarkdown(
         const listHint = resolveToolHintName(
             context.filterConfig,
             'list_projects',
-            'mj.admin.listProjects'
+            'mj.admin.listProjects',
+            'list_projects',
+            resolveHintCodemodeAccess(context)
         )
-        return `# Repo Map · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. Use \`${listHint}\` (or register its path in \`PROJECT_REGISTRY\`) to inspect it, then re-read \`memory://repo-map/{repo}\`.`
+        const discoveryGuidance =
+            listHint !== ''
+                ? `Use \`${listHint}\` (or register its path in \`PROJECT_REGISTRY\`) to inspect it`
+                : 'Register its path in `PROJECT_REGISTRY` to inspect it'
+        return `# Repo Map · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read \`memory://repo-map/{repo}\`.`
     }
 
     if (target.repoPath === undefined || target.repoPath.trim() === '') {
@@ -388,6 +333,8 @@ export async function buildRepoMapResourceMarkdown(
         repoPath: target.repoPath,
         options,
         anchors,
+        allowedIoRoots: context.briefingConfig?.allowedIoRoots,
+        enforceAllowedRoots: context.runtime?.networkTransport === true,
     })
 }
 

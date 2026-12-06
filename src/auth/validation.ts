@@ -71,6 +71,22 @@ function isAuditResourceUri(normalizedTarget: string): boolean {
     )
 }
 
+const HAS_URL_STRIPPED_WS_RE = /[\t\r\n]/
+
+function mayBeSensitiveResourceUri(raw: string): boolean {
+    const lower = raw.toLowerCase()
+    return (
+        lower.includes('team') ||
+        lower.includes('audit') ||
+        lower.includes('metrics') ||
+        lower.includes('insights') ||
+        raw.includes('%') ||
+        raw.includes('..') ||
+        raw.includes('\\') ||
+        HAS_URL_STRIPPED_WS_RE.test(raw)
+    )
+}
+
 function classifyAccessTarget(
     targetName: string,
     targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
@@ -78,6 +94,13 @@ function classifyAccessTarget(
 ): { isTeam: boolean; isAudit: boolean; isAdmin: boolean } {
     if (targetType === 'protocol') {
         return { isTeam: false, isAudit: false, isAdmin: false }
+    }
+    if (targetType === 'resource' && !mayBeSensitiveResourceUri(targetName)) {
+        return {
+            isTeam: capabilities?.requiresTeamScope ?? false,
+            isAudit: capabilities?.requiresAuditScope ?? false,
+            isAdmin: capabilities?.requiresAdminScope ?? false,
+        }
     }
     const normalizedTarget =
         targetType === 'resource' ? canonicalizeMemoryResourceUri(targetName) : targetName.trim()
@@ -158,6 +181,29 @@ function scopeToDenialCategory(requiredScope: string): AuditCategory {
     return 'read'
 }
 
+function isTeamAccessTarget(
+    targetName: string,
+    targetType: 'resource' | 'tool' | 'prompt' | 'protocol',
+    capabilities?: AccessCapabilities
+): boolean {
+    if (targetType === 'protocol') return false
+    if (capabilities?.requiresTeamScope !== undefined) return capabilities.requiresTeamScope
+    if (targetType === 'resource') {
+        const trimmed = targetName.trim()
+        if (
+            !trimmed.toLowerCase().includes('team') &&
+            !trimmed.includes('%') &&
+            !trimmed.includes('..') &&
+            !trimmed.includes('\\') &&
+            !HAS_URL_STRIPPED_WS_RE.test(trimmed)
+        ) {
+            return false
+        }
+        return isTeamResourceUri(canonicalizeMemoryResourceUri(trimmed))
+    }
+    return isTeamToolOrPromptName(targetName.trim())
+}
+
 /**
  * Enforces unified access boundaries for tools, resources, prompts, and protocol list methods.
  *
@@ -173,14 +219,19 @@ export function enforceAccessBoundary(
     auditLogger?: AuditLogger | null
 ): void {
     const auth = getAuthContext()
+    if (!auth) {
+        if (isTeamAccessTarget(targetName, targetType, capabilities)) {
+            assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)
+        }
+        return
+    }
+
     const classification = classifyAccessTarget(targetName, targetType, capabilities)
 
     // Strict fail-closed boundary for team domains
     if (classification.isTeam) {
         assertTeamAccessBoundary(targetName, targetType, auth, auditLogger)
     }
-
-    if (!auth) return
 
     const requiredScope = resolveTargetRequiredScope(
         targetName,
@@ -198,7 +249,7 @@ export function enforceAccessBoundary(
     })
 
     if (auditLogger) {
-        // [INTENT] Denial category mirrors the scope that was required (M6).
+        // [INTENT] Denial category mirrors the scope that was required.
         auditLogger.logDenial(targetName, 'Insufficient scope', {
             ...(auth.claims?.sub !== undefined ? { user: auth.claims.sub } : {}),
             scopes: grantedScopes,

@@ -57,6 +57,9 @@ function computeReadonlyFilterState(
     return { active, postIncluded }
 }
 
+let lastReadonlyRaw: string | undefined
+let lastReadonlyState: ReadonlyFilterState | undefined
+
 /** Return memoized readonly filter state for a raw filter expression. */
 export function getCachedReadonlyFilterState(
     raw: string | undefined,
@@ -64,10 +67,15 @@ export function getCachedReadonlyFilterState(
 ): ReadonlyFilterState {
     if (raw === undefined || raw === '') return EMPTY_STATE
     if (raw.length > MAX_READONLY_RAW_LENGTH) return FAIL_CLOSED_STATE
+    if (raw === lastReadonlyRaw && lastReadonlyState !== undefined) return lastReadonlyState
     const cached = READONLY_FILTER_STATE_CACHE.get(raw)
     if (cached !== undefined) {
-        READONLY_FILTER_STATE_CACHE.delete(raw)
-        READONLY_FILTER_STATE_CACHE.set(raw, cached)
+        if (READONLY_FILTER_STATE_CACHE.size > 1) {
+            READONLY_FILTER_STATE_CACHE.delete(raw)
+            READONLY_FILTER_STATE_CACHE.set(raw, cached)
+        }
+        lastReadonlyRaw = raw
+        lastReadonlyState = cached
         return cached
     }
     const state = computeReadonlyFilterState(raw, ops)
@@ -76,5 +84,7 @@ export function getCachedReadonlyFilterState(
         if (oldestKey !== undefined) READONLY_FILTER_STATE_CACHE.delete(oldestKey)
     }
     READONLY_FILTER_STATE_CACHE.set(raw, state)
+    lastReadonlyRaw = raw
+    lastReadonlyState = state
     return state
 }

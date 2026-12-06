@@ -5,7 +5,7 @@
 [![GitHub](https://img.shields.io/badge/GitHub-neverinfamous/memory--journal--mcp-blue?logo=github)](https://github.com/neverinfamous/memory-journal-mcp) [![npm](https://img.shields.io/npm/v/memory-journal-mcp)](https://www.npmjs.com/package/memory-journal-mcp) [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/memory-journal-mcp)](https://hub.docker.com/r/writenotenow/memory-journal-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT) ![Status](https://img.shields.io/badge/status-Production%2FStable-brightgreen)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Published-green)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/memory-journal-mcp) [![Security](https://img.shields.io/badge/Security-Enhanced-green.svg)](SECURITY.md) [![GitHub Stars](https://img.shields.io/github/stars/neverinfamous/memory-journal-mcp?style=social)](https://github.com/neverinfamous/memory-journal-mcp) [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/memory-journal-mcp)
-![Coverage](https://img.shields.io/badge/Coverage-88.37%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-536%20passing%20%C2%B7%200%20skipped-blue.svg) ![Tests](https://img.shields.io/badge/Tests-2556_passed-brightgreen.svg) [![Benchmarks](https://img.shields.io/badge/Benchmarks-24_passed-brightgreen.svg)](https://github.com/neverinfamous/memory-journal-mcp/wiki/Performance) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
+![Coverage](https://img.shields.io/badge/Coverage-88.61%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-544%20passing%20%C2%B7%200%20skipped-blue.svg) ![Tests](https://img.shields.io/badge/Tests-4189_passed-brightgreen.svg) [![Benchmarks](https://img.shields.io/badge/Benchmarks-32_passed-brightgreen.svg)](https://github.com/neverinfamous/memory-journal-mcp/wiki/Performance) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
 
 **[📚 Full Documentation (Wiki)](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](CHANGELOG.md)** • **[Security](SECURITY.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
@@ -53,7 +53,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 | **GitHub Integration**        | Manage Issues, PRs, Actions, Kanban boards, and milestones. Access Copilot reviews and repository insights.          |
 | **Dynamic Project Routing**   | Switch contexts seamlessly and access CI/Issue tracking across multiple repositories from a single server instance.  |
 | **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually using Mermaid diagrams.                                |
-| **Hybrid Search**             | Find entries instantly using a blend of keyword, semantic, and date-range searches.                                  |
+| **Hybrid Search**             | Find entries instantly via a 4-stage FTS5/trigram cascade, structural filters, and anchor-enriched v2 chunk-pooled semantic embeddings. |
 | **Code Mode**                 | Execute multi-step operations efficiently in a sandboxed environment to reduce token usage.                          |
 | **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, live `memory://repo-map/{+repo}` & `code-map.md` pointers, actionable config alerts, conditional blockers/stale anchors, and `History-Impact` commit velocity. |
 | **Live Repo Maps**            | Serve read-only, token-budgeted file trees (`memory://repo-map/{+repo}` & CLI `admin repo-map`) with live file counts, cached single-pass git recency, SQLite `entry_anchors`, automatic header/label extraction, and `code-map.md` section discovery for any repository with zero external scripts. |
@@ -142,6 +142,14 @@ When the user initializes the session context by executing the `load-briefing` p
 5. Do NOT proactively ask the user to load the briefing. Wait for them to use the prompt.
 </details>
 
+<details>
+<summary><strong>View Recommended Journal &amp; Code Mode Rules</strong></summary>
+
+- **Code Mode (`mj_execute_code`)**: Pass explicit `workspace_id` + `project_number` (auto-inherited by inner `mj.*` calls), pass multi-line Markdown via `context: { content }`, and set `readonly: true` for read-only audits.
+- **Journal Writes (`mj.core.createEntry`)**: Provide `session_id`, canonical `entry_type`, `significance_type` (`'architecture' | 'decision' | 'milestone' | 'breakthrough' | 'lesson_learned' | 'blocker_resolved' | 'release' | 'security'`), `impact_score`, `trust_score`, `validation_status`, snake_case `anchors: [{ anchor_path, anchor_type: 'file' | 'symbol' }]`, and camelCase `relationships: [{ targetId, relationType }]` (`resolved` / `caused` / `blocked_by` / `evolves_from` / `implements` / `clarifies` / `references` / `response_to`). Omit `share_with_team` to keep routine entries in the Personal DB.
+- **Session Summaries**: Use `entry_type: "retrospective"`, tag `"session-summary"`, and include all 4 H2 headings (`## Accomplished`, `## Unfinished / Blocked`, `## Context for Next Session`, `## Commits`, plus `auto_context: { commits: ["<sha>"] }` when commits occurred).
+</details>
+
 ---
 
 ### Control Access with Tool Filtering
@@ -162,16 +170,17 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 | `essential`          | Minimal footprint                  |
 | `readonly`           | core, search, analytics, relationships, io, git, codemode |
 | `codemode`           | `mj_execute_code` + runtime config |
+| `-write` / `+write`  | Exclude or re-enable all mutating tools (`readOnlyHint: false`) |
 | `-github`            | Exclude a group                    |
 | `-github,-analytics` | Exclude multiple groups            |
 
 `readonly` exposes `core`, `search`, `analytics`, `relationships`, `io`, `git`, and `codemode`, then drops tools whose `readOnlyHint` is not `true` from registration, `tools/list`, and `tools/call`. `update_configuration` and `mj_execute_code` stay registered. Code Mode also limits `mj.*` dispatch to `readOnlyHint: true`.
 
-**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
+**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-write`/`+write` (disable/re-enable mutating tools) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
 
 **Custom Selection:** List individual tool names to create your own whitelist: `--tool-filter "create_entry,search_entries,semantic_search"`
 
-**Groups:** `core`, `search`, `analytics`, `relationships`, `io`, `admin`, `github`, `git`, `backup`, `team`, `codemode`
+**Groups:** `core`, `search`, `analytics`, `relationships`, `io` (legacy alias: `export`), `admin`, `github`, `git`, `backup`, `team`, `codemode`
 
 **[Complete tool filtering guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Tool-Filtering)**
 
@@ -190,7 +199,7 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 | `relationships` | Link entries, visualize graphs                                                                                                                                                                      |
 | `io`            | JSON/Markdown export, Markdown directory import/export, and external knowledge base import (Notion, Obsidian, Logseq)                                                                               |
 | `admin`         | Update configuration, project registry management, entry update/delete/restore, rebuild/add to vector index, merge tags, search audit log, auto-prune, database optimization (`optimize_database`), bulk operations (batch create/update/delete) |
-| `github`        | Issues, PRs, context, Kanban, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews**                                                                                                |
+| `github`        | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews**                                                                                                |
 | `git`           | Commit history, search, release info, patterns, staleness checks                                                                                                                                    |
 | `backup`        | Backup, list, restore, cleanup                                                                                                                                                                      |
 | `team`          | CRUD, search, stats, relationships, IO (Markdown & external import/export), backup, vector search, cross-project insights, matrix, RBAC member management, author aliases (requires `TEAM_DB_PATH`) |
@@ -219,7 +228,7 @@ Code executes in a **pre-warmed `worker_threads` V8 isolate pool + secondary `vm
 - **Frozen prototypes & cross-realm constructor lockdown** — all built-in prototypes (`Object`, `Function`, `Array`, `Error`, etc.) and `mj.*` API bindings are frozen, `.constructor` is neutered on `Function`, `AsyncFunction`, `GeneratorFunction`, `AsyncGeneratorFunction`, `Generator`, and `AsyncGenerator` prototypes in both the inner `vm` realm and outer worker realm (and on `Object.prototype` in the outer worker realm, while the inner `vm` realm deletes `Object.prototype.__proto__` and freezes `Object` and `Object.prototype`) to prevent dynamic constructor chain escapes
 - **Single-pass lexical validation** — pre-validation rate-limiting and 50KB byte caps run before any code normalization, followed by a single-pass lexical comment/string scanner (preserving `${...}` template expressions) and static rules blocking `require()`, `import()`, `process`, `eval()`, `Reflect.*`, `Symbol.*`, `Object.getPrototypeOf`/`setPrototypeOf`/`defineProperty`, `new Proxy()`, and filesystem/network access
 - **Proxy constructor nullified** — `Proxy: undefined` in the sandbox prevents meta-object protocol abuse
-- **Prototype-safe RPC allowlist** — host-side `Object.hasOwn()` validation, recursion-bounded argument normalization, and `--tool-filter` enforcement prevent workers from invoking unauthorized or filtered API methods
+- **Prototype-safe RPC allowlist & bounds** — host-side `Object.hasOwn()` validation, recursion-bounded argument normalization, 32 concurrent in-flight RPC call limit, 5MB / depth-64 serialized RPC arg cap (`serialized-byte-bounds.ts`), and `--tool-filter` enforcement prevent workers from invoking unauthorized or filtered API methods
 - **Rate limiting** — 60 executions per minute per client
 - **Hard timeouts** — configurable execution limit (default 30s) with bounded async timer tracking (`setTimeout`/`sleep` capped and cleared on completion)
 - **Egress boundary enforcement** — result serialization capped (default 100KB via `CODE_MODE_MAX_RESULT_SIZE`) with automatic payload compaction to prevent OOM via oversized payloads
@@ -318,8 +327,8 @@ Showcasing the full power of the server, including Multi-Project Routing, Team C
 The `memory://briefing` resource is **dynamically assembled** at each session start with **zero-waste suppression** (any setting set to `0` or `false` skips both its rendered output and its underlying GitHub API, SQLite, or `git` work). By default, it automatically surfaces:
 
 - **Repository & Tracking:** Active branch (with ahead/behind sync indicators when non-zero), CI workflow status, local dirty tree status with anchored-decision overlap (`Dirty (XM, YU) · touches #id`, 0 queries on clean trees), open issues/PRs, active branch PR, Copilot reviews, and milestones.
-- **Journal & Graph:** Recent personal entries (prioritizing non-`commit-narrative` entries when `Git History` is enabled), optional team entries, session summaries, 14-day knowledge graph pivots (node degrees, active threads, unresolved `Blocked:` edges, persisted `Stale anchors:`, commit→entry links, linkage rate), and recent git commits with `History-Impact` trailer velocity.
-- **Config & Insights:** Actionable config alerts only (read-only mode, missing team/GitHub config when enabled, I/O roots — omitted completely when empty), repo stats/traffic, analytics digest, and optional health/deprecation alerts.
+- **Journal & Graph:** Recent personal entries (prioritizing non-`commit-narrative` entries when `Git History` is enabled), optional team entries, session summaries, 14-day knowledge graph pivots (node degrees, non-`commit-narrative` active threads, unresolved `Blocked:` edges, 14-day `Stale anchors:` with semantic commit filtering and review-baseline clearing, commit→entry links, linkage rate), and recent git commits with `History-Impact` trailer velocity.
+- **Config & Insights:** Actionable config alerts only (read-only mode, missing team/GitHub config when enabled, I/O roots — omitted completely when empty), repo stats/traffic, analytics digest, optional health/deprecation alerts, and transient `Vector Maintenance` alerts (stale v1 vector indexes; auto-cleared after v2 upgrade).
 
 You control exactly what additional content your agent sees across three dimensions:
 
@@ -376,7 +385,7 @@ You control exactly what additional content your agent sees across three dimensi
 
 </details>
 
-**[Full briefing customization guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
+**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Full customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config above):
 
@@ -489,7 +498,7 @@ memory-journal-mcp --archive-older-than-days 90 \
 memory-journal-mcp admin backup
 memory-journal-mcp admin vacuum
 memory-journal-mcp admin prune
-memory-journal-mcp admin rebuild-index
+memory-journal-mcp admin rebuild-index --all-workspaces   # add --team for shared team DB
 ```
 
 | Flag                                   | Default | Description                                                                        |
@@ -605,6 +614,7 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 | `DB_PATH`                                                                                                                                                                                   | Path to the personal journal SQLite database (CLI: `--db`, `--database`, default: `./memory_journal.db`)                                                                                                                                                               |
 | `DB_ENCRYPTION_KEY`                                                                                                                                                                         | SQLCipher at-rest database encryption key (alias: `MJ_DB_ENCRYPTION_KEY`)                                                                                                                                                                                              |
 | `TEAM_DB_PATH`                                                                                                                                                                              | Path to the shared team SQLite database (CLI: `--team-db`, `--team-database`)                                                                                                                                                                                          |
+| `TEST_DB_PATH` / `TEST_TEAM_DB_PATH`                                                                                                                                                        | Optional isolated test SQLite database paths used when Code Mode runs with `use_test_db: true`                                                                                                                                                                         |
 | `TEAM_AUTHOR`                                                                                                                                                                               | Display name attached to team entries (used for local author identity; OAuth identity claims take precedence when creating team entries and RBAC ownership under active OAuth)                                                                                         |
 | `TEAM_DEFAULT_ROLE`                                                                                                                                                                         | Default RBAC role for unlisted team authors: `admin`, `member`, `viewer`, `denied` (CLI: `--team-default-role`, default: `denied`)                                                                                                                                     |
 | `TEAM_ADMIN`                                                                                                                                                                                | Bootstrap admin author name when the `team_members` table is empty (CLI: `--team-admin`)                                                                                                                                                                               |
@@ -621,7 +631,8 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 | `PROJECT_REGISTRY`                                                                                                                                                                          | JSON map of repo names to local paths and project numbers                                                                                                                                                                                                              |
 | `EMBEDDING_MODEL`                                                                                                                                                                           | HuggingFace transformers model for semantic search (CLI: `--embedding-model`, default: `Xenova/all-MiniLM-L6-v2`)                                                                                                                                                      |
 | `EMBEDDING_CACHE_DIR`                                                                                                                                                                       | Directory for cached HuggingFace ONNX model weights (default: `<dirname(DB_PATH)>/.cache/huggingface`)                                                                                                                                                                 |
-| `AUTO_REBUILD_INDEX`                                                                                                                                                                        | Rebuild vector search index on startup (`true`/`false`, CLI: `--auto-rebuild-index`)                                                                                                                                                                                   |
+| `AUTO_REBUILD_INDEX`                                                                                                                                                                        | Rebuild vector search index on startup (backfills missing vectors only; `true`/`false`, CLI: `--auto-rebuild-index`)                                                                                                                                                   |
+| `AUTO_UPGRADE_VECTORS`                                                                                                                                                                      | Auto-upgrade stale v1 vectors to v2 in the background (throttled, 15s post-boot) even on large (>1,000 entry) databases; small corpora (<=1,000 entries) auto-upgrade 15s post-boot (`true`/`false`, default: `false`, CLI: `--auto-upgrade-vectors`, config: `"autoUpgradeVectors"`) |
 | **Security & Tooling**                                                                                                                                                                      |                                                                                                                                                                                                                                                                        |
 | `ALLOWED_IO_ROOTS`                                                                                                                                                                          | Comma-separated paths for Code Mode and IO filesystem boundaries (fail-closed in stdio; mandatory when `--transport http` is used)                                                                                                                                     |
 | `MEMORY_JOURNAL_MCP_TOOL_FILTER`                                                                                                                                                            | Control tool exposure (`full`, `starter`, `essential`, `codemode`, `readonly`, `-github`; CLI: `--tool-filter`, `memory-journal.config.{yaml,yml,json}` key: `"toolFilter"`. `TOOL_FILTER` is not read by the filter parser)                                           |
@@ -638,7 +649,7 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 | `BRIEFING_IMPORTANCE_THRESHOLD`                                                                                                                                                             | Minimum importance score for briefing entries (default: 0.3)                                                                                                                                                                                                           |
 | `BRIEFING_INCLUDE_TEAM`                                                                                                                                                                     | Include entries from the team database (default: false)                                                                                                                                                                                                                |
 | `BRIEFING_GRAPH`                                                                                                                                                                            | Include relationship graph pivots & 14-day linkage hints in `memory://briefing` (default: true; disable via `false` or `--no-briefing-graph`)                                                                                                                          |
-| `BRIEFING_INSIGHTS`                                                                                                                                                                         | Include the Insights row (GitHub repo stats/traffic + analytics digest) in `memory://briefing`; `false` skips those API calls (default: true; disable via `false` or `--no-briefing-insights`)                                                                         |
+| `BRIEFING_INSIGHTS`                                                                                                                                                                         | Include the Insights row (GitHub repo stats/traffic + analytics digest) and Graph `🔗 density` metric in `memory://briefing`; `false` skips those API calls (default: true; disable via `false` or `--no-briefing-insights`) |
 | `BRIEFING_ISSUE_COUNT` / `BRIEFING_PR_COUNT` / `BRIEFING_PR_STATUS`                                                                                                                         | GitHub Issues (default: `0`), PRs (default: `0`), and PR status breakdown (default: `false`) in briefing                                                                                                                                                               |
 | `BRIEFING_MILESTONE_COUNT`                                                                                                                                                                  | GitHub Milestones to list with titles (default: `3`)                                                                                                                                                                                                                   |
 | `BRIEFING_WORKFLOW_COUNT` / `BRIEFING_WORKFLOW_STATUS` / `BRIEFING_COPILOT_REVIEWS` (alias: `BRIEFING_COPILOT`)                                                                             | CI workflow runs (default: `0`), status breakdown (default: `false`), and Copilot review state (default: `false`; `BRIEFING_COPILOT_REVIEWS` wins if both are set)                                                                                                     |
@@ -652,6 +663,7 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 | `METRICS_EXPORT` / `PERSIST_METRICS` / `METRICS_PATH` / `MJ_METRICS_PORT` / `MJ_METRICS_HOST`                                                                                               | Prometheus export (`METRICS_EXPORT=prometheus` auto-starts the standalone metrics server on `127.0.0.1:9465` in addition to mounting `/metrics` on the HTTP transport — skipped fail-closed when OAuth 2.1 is enabled without `--auth-token`/`MCP_AUTH_TOKEN`), disk-persisted metrics (`--persist-metrics`, `--metrics-path`), and dedicated scrape port/host |
 | `ARCHIVE_OLDER_THAN_DAYS` / `PRUNE_OLDER_THAN_DAYS` / `HARD_DELETE_OLDER_THAN_DAYS` / `PRUNE_IMPORTANCE_THRESHOLD` / `PRUNE_DRY_RUN` / `PRUNE_EXCLUDE_TAGS` | Startup lifecycle archiving and pruning (days default: `0` = disabled), importance threshold (default: `0.15`), dry-run (default: `false`), and exclusion tags                                                                                                     |
 | `DEBUG` / `DISABLE_ISSUE_LOGGING`                                                                                                                                                           | Append `details.internal_message` to structured `formatHandlerError()` payloads when `DEBUG=true` (use `LOG_LEVEL=debug` for verbose logging), and suppress automated runtime issue logging                                                                           |
+| `DISABLE_BUNDLED_SKILLS` / `VECTOR_EAGER_INIT`                                                                                                                                              | Process env flags (not loaded from `.env`): set `DISABLE_BUNDLED_SKILLS=true` to skip loading bundled SEP-2640 skills, or `VECTOR_EAGER_INIT=false` to disable background vector model warmup on startup                                                               |
 
 ### GitHub Integration (Optional)
 
@@ -667,14 +679,14 @@ Memory Journal provides a **hybrid approach** to GitHub management:
 
 | Capability Source  | Purpose                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------ |
-| **MCP Server**     | `create_github_issue_with_entry`, `close_github_issue_with_entry`, milestone create/update/delete, and Kanban moves |
+| **MCP Server**     | `create_github_project`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, milestone create/update/delete, and Kanban moves |
 | **Agent (gh CLI)** | Merging pull requests and managing releases                                                |
 
 **MCP Server Tools (Read + Kanban + Milestones + Issue Lifecycle):**
 
 See the **[Complete tools reference](https://github.com/neverinfamous/memory-journal-mcp/wiki/Tools)** for all supported GitHub integration capabilities, including query commands, Kanban management, milestone tracking, analytics, and issue lifecycle events.
 
-> Issue create and close are server tools: `create_github_issue_with_entry` and `close_github_issue_with_entry`, plus milestone create/update/delete and Kanban moves. Merging pull requests and managing releases stay with `gh`.
+> Issue create and close are server tools: `create_github_issue_with_entry` and `close_github_issue_with_entry`, plus `create_github_project`, milestone create/update/delete, and Kanban moves. Merging pull requests and managing releases stay with `gh`.
 
 **[Complete GitHub integration guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Git-Integration)**
 
@@ -750,12 +762,12 @@ flowchart TB
 
 ### Performance Benchmarks
 
-Memory Journal is designed for extremely low overhead during AI task execution. We include a sequential `vitest bench --run --no-file-parallelism` suite (24 benchmarks across database, vector search, Code Mode sandbox, and MCP server routines) to maintain these baseline guarantees:
+Memory Journal is designed for extremely low overhead during AI task execution. We include a sequential `vitest bench --run --no-file-parallelism` suite (32 benchmarks across database, vector search, Code Mode sandbox, and MCP server routines; multi-iteration micro-benchmarks report normalized per-operation rates) to maintain these baseline guarantees:
 
-- **Database Operations (`sqlite-adapter.bench.ts`, post-seed `ANALYZE`)**: `calculateImportance` runs at **~4,194 ops/sec** (~0.27ms mean) via a 256-entry LRU prepared statement cache. `updateEntry` executes at **~4,404 ops/sec** (~0.55ms mean, ~0.32ms p75), `getRecentEntries (limit 50)` at **~2,676 ops/sec** (~0.43ms mean; **~2,757 ops/sec** scoped by workspace + project), `getEntriesByIds (batch 50)` at **~2,577 ops/sec** (~0.45ms mean), `createEntry` at **~1,974 ops/sec** (~0.78ms p75, ~1.33ms mean), and `searchEntries` (FTS5 BM25 + post-`LIMIT` batch importance hydration) at **~343 ops/sec** (~3.11ms mean).
-- **Vector Search Engine (`vector-search.bench.ts`, 1,000 indexed entries, post-seed `ANALYZE`)**: `addEntry` runs at **~5,355 ops/sec** (~0.41ms mean, ~0.23ms p75) via `sqlite-vec` (`vec0` with `chunk_size=256`), and k-NN similarity `search` with batch entry hydration runs at **~572 ops/sec** (~1.87ms mean; **~331 ops/sec** / ~3.16ms scoped by workspace + project).
-- **Core MCP Routines (`mcp-server.bench.ts`)**: `getTools` uses cached O(1) dispatch (**~8.87M ops/sec**, ~0.0001ms; **~7.55M ops/sec** filtered `-team,-github` via `WeakMap` cache). Full end-to-end `callTool` invocations (including interceptor, token estimation, and project registry resolution) run at **~1,380 ops/sec** (~0.83ms) for `get_recent_entries` (**~1,593 ops/sec** / ~0.73ms with `progressToken`), **~2,145 ops/sec** (~0.97ms mean, ~0.60ms p75) for `create_entry`, **~649 ops/sec** (~2.62ms p75) for `batch_create_entries (5 entries)`, and **~594 ops/sec** (~1.89ms) for `search_entries` (rotating 8-term cache-miss workload).
-- **Code Mode Sandbox (`codemode-sandbox.bench.ts`)**: `getOrCreateCodemodeBundle` (warm cache hit) runs at **~4.59M ops/sec** (~0.0003ms), `healCodeModeScript` at **~488,200 ops/sec** (~0.0023ms no-op fast path) / **~58,500 ops/sec** (~0.020ms import rewrite), `validateSandboxCode` at **~190,000 ops/sec** (~0.0058ms), `callTool mj_execute_code` (warm worker scalar) at **~353 ops/sec** (~3.15ms), warm worker RPC at **~268 ops/sec** (~4.23ms), and 4x concurrent burst at **~118 ops/sec** (~9.40ms).
+- **Database Operations (`sqlite-adapter.bench.ts`, post-seed `ANALYZE`)**: `calculateImportance` runs at **~3,976 ops/sec** (~0.27ms mean) via a 256-entry LRU prepared statement cache. `updateEntry` executes at **~2,149 ops/sec** (~0.83ms mean, ~0.71ms p75), `getRecentEntries (limit 50)` at **~1,916 ops/sec** (~0.60ms mean; **~1,971 ops/sec** scoped by workspace + project), `getEntriesByIds (batch 50)` at **~2,265 ops/sec** (~0.47ms mean), `createEntry` at **~1,168 ops/sec** (~1.32ms mean), `getNeighborSummariesForEntries (batch 20)` at **~996 ops/sec** (~1.03ms mean), and `searchEntries` (FTS5 BM25 + post-`LIMIT` batch importance hydration) at **~303 ops/sec** (~3.42ms mean), with filter-only `anchor_path` + `excludeInvalidatedAnchors` queries at **~1,088 ops/sec** (~0.95ms mean), compact `fts_trigram` substring / multi-token probes at **~103–107 ops/sec** (~9.8–10.2ms mean), and relaxed multi-term + `blended` scoring at **~74 ops/sec** (~14.0ms mean).
+- **Vector Search Engine (`vector-search.bench.ts`, 1,000 indexed entries, post-seed `ANALYZE`)**: `addEntry` runs at **~3,621 ops/sec** (~0.40ms mean, ~0.37ms p75) via `sqlite-vec` (`vec0` with `chunk_size=256`), `splitIntoEmbeddingChunks + meanPoolAndNormalize` runs at **~89,944 ops/sec** (~0.012ms mean), and k-NN similarity `search` with batch entry hydration runs at **~520 ops/sec** (~2.01ms mean; **~219 ops/sec** / ~5.13ms scoped by workspace + project; **~255 ops/sec** / ~4.18ms on 2% selectivity small-workspace proportional k-NN jumps).
+- **Core MCP Routines (`mcp-server.bench.ts`)**: `getTools` uses cached O(1) dispatch (**~20.06M ops/sec**, ~0.0001ms; **~12.45M ops/sec** filtered `-team,-github` via `WeakMap` cache). Full end-to-end `callTool` invocations (including interceptor, token estimation, and project registry resolution) run at **~1,478 ops/sec** (~0.80ms) for `get_recent_entries` (**~1,486 ops/sec** / ~0.78ms with `progressToken`), **~1,508 ops/sec** (~1.41ms mean, ~0.86ms p75) for `create_entry`, **~230 ops/sec** (~6.07ms mean) for `batch_create_entries (5 entries)`, **~118 ops/sec** (~9.53ms mean) for `callTool concurrent burst (10x read)`, and **~459 ops/sec** (~2.62ms mean) for `search_entries` (rotating 8-term cache-miss workload).
+- **Code Mode Sandbox (`codemode-sandbox.bench.ts`)**: `getOrCreateCodemodeBundle` (warm cache hit) runs at **~3.46M ops/sec** (~0.0004ms), `healCodeModeScript` at **~475,370 ops/sec** (~0.0023ms no-op fast path) / **~75,814 ops/sec** (~0.0154ms import rewrite), `validateSandboxCode` at **~112,142 ops/sec** (~0.0100ms), `callTool mj_execute_code` (warm worker scalar) at **~411 ops/sec** (~2.84ms), warm worker RPC at **~230 ops/sec** (~5.45ms), and 4x concurrent burst at **~99 ops/sec** (~11.41ms).
 
 To run the benchmarking suite locally:
 
@@ -803,6 +815,7 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 ## 📚 Documentation & Resources
 
 - **[GitHub Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** - Complete documentation
+- **[Session Briefings Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** - Adaptive briefing anatomy, 14-day graph pivots, stale-anchor lifecycle, and zero-waste tuning
 - **[Examples & Deployment Templates](examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak 26.8.2 OAuth 2.1, and YAML config
 - **[Automations Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** - Nightly CMS consolidation (`CMS-02`), REM self-healing supervisor (`CMS-04`), and cross-client scheduling
 - **[Deployment Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Deployment)** - CI/CD pipeline, environments, and version bump checklist
@@ -818,6 +831,6 @@ MIT License - See [LICENSE](LICENSE) file for details.
 
 ## 🤝 Contributing
 
-Built by developers, for developers. PRs welcome! Ensure all unit and E2E tests, linting, and typechecks pass. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Built by developers, for developers. PRs welcome! Ensure all unit and E2E tests, linting, and typechecks pass. See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for guidelines.
 
 _Upgrading from an earlier version?_ Your existing SQLite database is automatically migrated on startup.

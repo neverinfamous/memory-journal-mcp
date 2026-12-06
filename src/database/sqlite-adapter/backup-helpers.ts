@@ -77,7 +77,7 @@ export async function assertIncomingBackupIntact(backupPath: string): Promise<vo
             const result: unknown = tempStmt.get()
             const integrityResult: unknown =
                 typeof result === 'object' && result !== null
-                    ? (Object.values(result) as unknown[])[0]
+                    ? Object.values(result)[0]
                     : undefined
             if (integrityResult !== 'ok') {
                 throw new Error(`Integrity check failed: ${String(integrityResult)}`)
@@ -170,6 +170,7 @@ export async function writeVerifiedBackupFile(
 ): Promise<void> {
     const tempBackupPath = `${backupPath}.${String(process.pid)}.${String(Date.now())}.${randomUUID().slice(0, 8)}.tmp`
     const isEncrypted = hasSqlCipherKey()
+    // [INVARIANT] Bypass native `.backup()` under SQLCipher; fall back to WAL truncate + copyRegularFileNoFollow.
     const nativeDb = !isEncrypted ? ctx.getNativeDb?.() : undefined
 
     if (nativeDb !== undefined) {

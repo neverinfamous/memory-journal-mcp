@@ -4,6 +4,8 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import { classifyUseTestDbKey, isUseTestDbKey } from '../../../utils/use-test-db-key.js'
+import { markFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
 import { injectProjectNames } from '../index.js'
 import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
 import { wrapWithMetrics } from '../../../observability/index.js'
@@ -19,6 +21,7 @@ import { getRequestContext, requestContextStorage } from '../../../utils/request
 import {
     exceedsMaxToolInputElements,
     getValidatedToolInputMax,
+    markValidatedToolInput,
     resolveEffectiveMaxToolInputElements,
 } from '../../../utils/tool-input-bounds.js'
 import { normalizeDispatchParams } from './dispatch-scope.js'
@@ -34,11 +37,25 @@ const MUTATING_TOOL_NAMES = new Set([
     'team_add_member', 'team_update_member_role', 'team_remove_member',
 ])
 
-function notifySubscriptionsIfMutated(tool: ToolDefinition, result: unknown, sessionContext: ToolContext): void {
+function notifySubscriptionsIfMutated(
+    tool: ToolDefinition,
+    argsRecord: Record<string, unknown>,
+    result: unknown,
+    sessionContext: ToolContext
+): void {
     if (!isRecord(result) || result['success'] !== true) return
+    if (
+        argsRecord['dry_run'] === true ||
+        result['simulated'] === true ||
+        result['dryRun'] === true ||
+        result['dry_run'] === true
+    ) {
+        return
+    }
     const isMutation =
+        tool.annotations?.readOnlyHint === false ||
         MUTATING_TOOL_NAMES.has(tool.name) ||
-        (tool.group === 'team' && tool.annotations.readOnlyHint !== true)
+        (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
     if (!isMutation) return
 
     const subMgr = sessionContext.config?.subscriptionManager ?? globalSubscriptionManager
@@ -48,7 +65,22 @@ function notifySubscriptionsIfMutated(tool: ToolDefinition, result: unknown, ses
     void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
     void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
 
-    if (tool.group === 'team') {
+    const teamWriteSkipped =
+        result['sharedWithTeam'] === false || typeof result['teamSkippedReason'] === 'string'
+    const touchesTeamStore =
+        tool.group === 'team' ||
+        (!teamWriteSkipped &&
+            (argsRecord['share_with_team'] === true ||
+                argsRecord['target'] === 'team' ||
+                argsRecord['target'] === 'both' ||
+                result['sharedWithTeam'] === true ||
+                (typeof result['sharedWithTeamCount'] === 'number' &&
+                    result['sharedWithTeamCount'] > 0) ||
+                (Array.isArray(argsRecord['entries']) &&
+                    argsRecord['entries'].some(
+                        (e) => isRecord(e) && e['share_with_team'] === true
+                    ))))
+    if (touchesTeamStore) {
         void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
         void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
     }
@@ -75,8 +107,21 @@ function extractTestDbOverride(toolParams: unknown):
     }
     let seenBool: boolean | undefined
     let hasMatchedKey = false
-    for (const [key, val] of Object.entries(toolParams)) {
-        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') continue
+    for (const key in toolParams) {
+        if (!Object.hasOwn(toolParams, key)) continue
+        const kind = classifyUseTestDbKey(key)
+        if (kind === 'none') continue
+        const val = toolParams[key]
+        if (kind === 'overpadded') {
+            if (val === undefined) continue
+            return {
+                errorResult: formatHandlerError(
+                    new ValidationError(
+                        `Invalid over-padded control flag key '${key.slice(0, 32)}…'.`
+                    )
+                ),
+            }
+        }
         hasMatchedKey = true
         if (val === undefined) continue
         if (typeof val !== 'boolean') {
@@ -101,9 +146,12 @@ function extractTestDbOverride(toolParams: unknown):
         return { cleanToolParams: toolParams, callUseTestDb: false }
     }
     const cloned: Record<string, unknown> = {}
-    for (const [key, val] of Object.entries(toolParams)) {
-        if (key.replace(/_/g, '').toLowerCase() !== 'usetestdb') cloned[key] = val
+    for (const key in toolParams) {
+        if (Object.hasOwn(toolParams, key) && !isUseTestDbKey(key)) cloned[key] = toolParams[key]
     }
+    const validatedMax = getValidatedToolInputMax(toolParams)
+    if (validatedMax !== undefined) markValidatedToolInput(cloned, validatedMax)
+    markFreshNormalizedRecord(cloned)
     return { cleanToolParams: cloned, callUseTestDb: seenBool === true }
 }
 
@@ -288,6 +336,8 @@ async function executeDispatcherCall(
             ...(explicitProject !== undefined ? { explicitProject } : {}),
             ...(scopeRes.effectiveSessionId !== undefined ? { sessionId: scopeRes.effectiveSessionId } : {}),
             ...(rpcOverrides?.projectNumber !== undefined ? { rpcPinnedProject: true } : {}),
+            // [INVARIANT] Defer DB probes/side effects to `postRbacCheck()` so they execute only
+            // after `validateRpcOverrideBounds` and `enforceTeamToolRbac` authorize the caller.
             deferSideEffects: true,
         })
         if ('errorResult' in normalized) return normalized.errorResult
@@ -424,6 +474,6 @@ async function invokeToolWithGuards(
             : await metricsWrapped(argsRecord)
 
     injectProjectNames(result, sessionContext.config?.projectRegistry)
-    notifySubscriptionsIfMutated(tool, result, sessionContext)
+    notifySubscriptionsIfMutated(tool, argsRecord, result, sessionContext)
     return result
 }

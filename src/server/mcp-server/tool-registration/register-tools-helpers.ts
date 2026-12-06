@@ -5,6 +5,8 @@ import type { ToolHandlerConfig } from '../../../types/index.js'
 import { ResourceNotFoundError, ValidationError } from '../../../types/errors.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
+import { logger } from '../../../utils/logger.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { formatHandlerError, formatZodError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
@@ -30,7 +32,7 @@ export {
 
 /**
  * Helpers extracted from `createServerInstance` (instruction generation, mutation
- * notifications, error formatting, briefing config resolution). Behaviour is unchanged.
+ * notifications, error formatting, briefing config resolution).
  */
 
 export const MUTATING_TOOLS = new Set([
@@ -47,13 +49,49 @@ export const MUTATING_TOOLS = new Set([
 ])
 
 /** Notify resource subscribers after a successful state-mutating tool call. */
-export function notifyMutationSubscribers(toolName: string): void {
-    void globalSubscriptionManager.notifyResourceUpdated('memory://briefing')
-    void globalSubscriptionManager.notifyResourceUpdated('memory://recent')
+export function notifyMutationSubscribers(
+    toolName: string,
+    toolArgs?: unknown,
+    result?: unknown,
+    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
+): void {
+    const argsRecord = isRecord(toolArgs) ? toolArgs : {}
+    const resultRecord = isRecord(result) ? result : {}
+    if (
+        argsRecord['dry_run'] === true ||
+        resultRecord['simulated'] === true ||
+        resultRecord['dryRun'] === true ||
+        resultRecord['dry_run'] === true
+    ) {
+        return
+    }
 
-    if (toolName.startsWith('team_')) {
-        void globalSubscriptionManager.notifyResourceUpdated('memory://team/recent')
-        void globalSubscriptionManager.notifyResourceUpdated('memory://team/statistics')
+    const subMgr = subscriptionManager ?? globalSubscriptionManager
+    const logSubErr = (err: unknown): void => {
+        logger.debug('Subscription notification failed', { error: err })
+    }
+    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
+    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
+
+    const teamWriteSkipped =
+        resultRecord['sharedWithTeam'] === false ||
+        typeof resultRecord['teamSkippedReason'] === 'string'
+    const touchesTeamStore =
+        toolName.startsWith('team_') ||
+        (!teamWriteSkipped &&
+            (argsRecord['share_with_team'] === true ||
+                argsRecord['target'] === 'team' ||
+                argsRecord['target'] === 'both' ||
+                resultRecord['sharedWithTeam'] === true ||
+                (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
+                    resultRecord['sharedWithTeamCount'] > 0) ||
+                (Array.isArray(argsRecord['entries']) &&
+                    argsRecord['entries'].some(
+                        (e) => isRecord(e) && e['share_with_team'] === true
+                    ))))
+    if (touchesTeamStore) {
+        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
+        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
     }
 }
 
@@ -213,7 +251,7 @@ function resolveActiveScopeDefaults(
  * Merge live briefing config with server-level defaults.
  * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is supplied
  * (ephemeral, per-read resource/prompt resolution). Tool calls pass `undefined` so session
- * state is never written onto the shared `customToolHandlerConfig` (C1).
+ * state is never written onto the shared `customToolHandlerConfig`.
  * Explicit configured `defaultProjectNumber` wins over the registry-derived project.
  */
 export function resolveActiveBriefingConfig(
@@ -272,22 +310,23 @@ export function resolveActiveBriefingConfig(
 }
 
 /** Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close. */
-export function attachStdioCloseCleanup(server: Parameters<typeof globalSubscriptionManager.registerServer>[1]): void {
-    const unregister = (): void => {
-        globalSubscriptionManager.unregisterServerIfMatch('stdio', server)
-    }
-    const serverWithClose = server as {
+export function attachStdioCloseCleanup(
+    server: Parameters<typeof globalSubscriptionManager.registerServer>[1] & {
         close?: () => Promise<void>
         server?: { onclose?: (() => void) | undefined }
     }
-    const origClose = serverWithClose.close
-    if (typeof origClose === 'function') {
-        serverWithClose.close = async () => {
+): void {
+    const unregister = (): void => {
+        globalSubscriptionManager.unregisterServerIfMatch('stdio', server)
+    }
+    if (typeof server.close === 'function') {
+        const boundClose = server.close.bind(server)
+        server.close = async () => {
             unregister()
-            return origClose.call(server)
+            return boundClose()
         }
     }
-    const inner = serverWithClose.server
+    const inner = server.server
     if (inner !== undefined && typeof inner === 'object') {
         const prevOnClose = inner.onclose
         inner.onclose = () => {
@@ -370,7 +409,7 @@ export function createResourceReadHandler(
         annotations?: Record<string, unknown>
     }[]
 }> {
-    const { configManager, db, teamDb, vectorManager, github, allowedIoRoots, runtime } =
+    const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots, runtime } =
         context
     return async (uri: URL, mimeType: string) => {
         const currentConfig = configManager.getConfig()
@@ -394,7 +433,8 @@ export function createResourceReadHandler(
                 github,
                 teamDb ?? undefined,
                 activeBriefingConfig,
-                runtime
+                runtime,
+                teamVectorManager
             )
 
             const dataStr =

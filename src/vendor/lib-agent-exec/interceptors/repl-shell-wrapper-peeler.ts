@@ -1,9 +1,5 @@
 // @ts-nocheck
-/**
- * [INTENT]: Linear O(N) shell segment splitter, redirection stripper, and recursive wrapper peeler
- * for Phase 2/3 command safety evaluation (replacing `CMD_PREFIX_SOURCE`, `SHELL_WRAPPER_PREFIX`,
- * and `SHELL_WRAPPER_SEG_RE` mega-regexes without catastrophic backtracking).
- */
+/** [INTENT]: Linear O(N) recursive shell-wrapper peeler and invocation collector over `parseShellProgram` IR. */
 import {
   type PosixShellParseInfo,
   type PwshInvocationKind,
@@ -11,7 +7,7 @@ import {
   parsePosixShellInvocation,
   parsePwshShellInvocation,
 } from '../argv/shell-cli-parsers.js';
-import { normalizeToolBasename } from '../argv/tool-specs.js';
+import { normalizeToolBasename, readEnvSplitFlagValue } from '../argv/tool-specs.js';
 import { unwrapCommandWrapperChain } from '../argv/wrapper-unwrapper.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
@@ -25,8 +21,8 @@ import {
   findDoubleQuotedParenSubstEnd,
   isWrapperConsumingShortCluster,
   normalizeShellCmdToken,
-  parseEnvSplitShortFlag,
   parseSuCommandShortFlag,
+  quoteArgvToken,
   skipLeadingEnvOptionsAndAssigns,
   stripLeadingParamFallback,
   tokenizeShellSegment,
@@ -168,7 +164,10 @@ function extractInlineWrapperBody(base: string, args: readonly string[], allowCm
       const raw = args[i];
       if (raw === undefined || raw === '--') return undefined;
       const low = raw.toLowerCase();
-      if (low === '-c' || low === '-command' || low === '/c' || low === '/r' || low === '-e' || low === '--exec') {
+      if (low === '-e' || low === '--exec') {
+        return args.slice(i + 1).map(quoteArgvToken).join(' ');
+      }
+      if (low === '-c' || low === '-command' || low === '/c' || low === '/r') {
         return args.slice(i + 1).join(' ');
       }
       if (!raw.startsWith('-')) return undefined;
@@ -180,15 +179,6 @@ function extractInlineWrapperBody(base: string, args: readonly string[], allowCm
   return undefined;
 }
 
-function readEnvSplitFlag(a: string, nextArg: string | undefined): { value: string; consumesNext: boolean } | null {
-  if (a.startsWith('--split-string=')) return { value: a.slice('--split-string='.length), consumesNext: false };
-  if (a === '--split-string') return nextArg !== undefined ? { value: nextArg, consumesNext: true } : null;
-  const splitShort = parseEnvSplitShortFlag(a);
-  if (splitShort === null) return null;
-  if (splitShort.attached.length > 0) return { value: splitShort.attached, consumesNext: false };
-  return nextArg !== undefined ? { value: nextArg, consumesNext: true } : null;
-}
-
 function tryPeelEnvSplit(
   restArgs: readonly string[], out: BodyInvocation[], depth: number, isPwsh: boolean, irResolver?: BodyIrResolver,
 ): boolean {
@@ -196,7 +186,7 @@ function tryPeelEnvSplit(
   for (let i = 0; i < restArgs.length; i++) {
     const a = restArgs[i] ?? '';
     if (a === '--') return false;
-    const split = readEnvSplitFlag(a, restArgs[i + 1]);
+    const split = readEnvSplitFlagValue(a, restArgs[i + 1]);
     if (split !== null) {
       if (split.value.includes(';') || split.value.includes('|') || split.value.includes('&') || split.value.includes('\n')) {
         collectBodyInvocationsInternal(split.value, out, depth + 1, false, irResolver);
@@ -343,10 +333,7 @@ export function createBodyInvocationMemo(irResolver?: BodyIrResolver): (body: st
   };
 }
 
-/**
- * [INTENT]: Linearly peel a leading inline shell wrapper (`bash -o pipefail -c <tail>`, `pwsh -c <tail>`,
- * `cmd /c <tail>`, `wsl -c <tail>`) from a single segment string (replacing `SHELL_WRAPPER_SEG_RE`).
- */
+/** [INTENT]: Linearly peel a leading inline shell wrapper (`bash -o pipefail -c`, `pwsh -c`, `cmd /c`, `wsl -c`) from a single segment string. */
 export function peelLeadingShellWrapperText(seg: string): { matched: true; tail: string } | { matched: false; toks: string[] } {
   const toks = tokenizeShellSegment(seg);
   const head = toks[0];

@@ -4,7 +4,7 @@ import { sanitizeRemoteUrl } from '../../utils/security-utils.js'
 import type { GitHubClient } from './client.js'
 import type { RepoInfo, LocalGitStatus } from './types.js'
 import type { GitHubWorkflowRun } from '../../types/index.js'
-import { isCachedRepoInfo, isCachedWorkflowRuns } from './cache-helpers.js'
+import { extractCachedLimitedSlice, isCachedRepoInfo, isCachedWorkflowRuns } from './cache-helpers.js'
 
 function normalizeWorkflowStatus(status: string | null): GitHubWorkflowRun['status'] {
     switch (status) {
@@ -35,16 +35,17 @@ const RESOLVES_ISSUE_PATTERN = /(?:fix|fixes|resolve|resolves|close|closes)\s+#(
 
 /** Extract unique issue numbers referenced by "fixes #N"-style keywords in commit messages. */
 function extractResolvedIssueNumbers(messages: string[]): number[] {
-    const resolved: number[] = []
+    const seen = new Set<number>()
     for (const message of messages) {
+        if (!message.includes('#')) continue
         for (const match of message.matchAll(RESOLVES_ISSUE_PATTERN)) {
             const num = parseInt(match[1] ?? '', 10)
-            if (!isNaN(num) && !resolved.includes(num)) {
-                resolved.push(num)
+            if (!isNaN(num)) {
+                seen.add(num)
             }
         }
     }
-    return resolved
+    return [...seen]
 }
 
 export class RepositoryManager {
@@ -137,19 +138,24 @@ export class RepositoryManager {
             throw new Error('GitHub API not available')
         }
 
-        const cacheKey = `workflows:${owner}:${repo}:${String(limit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedWorkflowRuns(cached)) return cached
+        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cacheKey = `workflows:${owner}:${repo}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            cappedLimit,
+            isCachedWorkflowRuns
+        )
+        if (cached !== null) return cached
 
         try {
             const response = await this.client.octokit.rest.actions.listWorkflowRunsForRepo({
                 owner,
                 repo,
-                per_page: limit,
+                per_page: cappedLimit,
                 request: { signal: abortSignal },
             })
 
-            const result = response.data.workflow_runs.map((run) => ({
+            const result = response.data.workflow_runs.slice(0, cappedLimit).map((run) => ({
                 id: run.id,
                 name: run.name ?? 'Unknown Workflow',
                 status: normalizeWorkflowStatus(run.status),
@@ -161,7 +167,11 @@ export class RepositoryManager {
                 updatedAt: run.updated_at,
             }))
 
-            this.client.setCache(cacheKey, result)
+            this.client.setCache(cacheKey, {
+                requestedLimit: cappedLimit,
+                items: result,
+                exhaustive: response.data.workflow_runs.length < cappedLimit,
+            })
             return result
         } catch (error) {
             logger.error('Failed to get workflow runs', {

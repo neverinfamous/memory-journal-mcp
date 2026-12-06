@@ -7,11 +7,13 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
+import { getRequestContext } from '../../../utils/request-context.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
 import {
     coerceIntString,
     MAX_CONTENT_LENGTH,
     relaxedNumber,
+    strictNonBlankString,
     StrictTagNameSchema,
 } from '../schemas.js'
 import { CloseGitHubIssueWithEntryOutputSchema } from './schemas.js'
@@ -28,6 +30,7 @@ const CloseIssueHandlerInputSchema = z
         move_to_done: z.boolean().optional().default(false),
         ...githubOwnerRepoParseFields,
         tags: z.array(StrictTagNameSchema).max(50).optional(),
+        session_id: strictNonBlankString('session_id', 255).optional(),
     })
     .strict()
 
@@ -134,13 +137,6 @@ async function finalizeClosedIssueEntry(
     closedUrl: string
 ): Promise<Record<string, unknown>> {
     const { db } = context
-    const kanbanResult = await resolveKanbanMoveIfRequested(
-        context,
-        input,
-        resolved,
-        issueDetails.nodeId,
-        projectNumber
-    )
     const finalContent =
         `Closed GitHub issue #${String(input.issue_number)}: ${safeIssueTitle}\n\n` +
         `URL: ${issueDetails.url}\n` +
@@ -153,12 +149,10 @@ async function finalizeClosedIssueEntry(
         workspaceId,
     })
 
-    const indexStatus = await autoIndexEntry(
-        context.vectorManager,
-        db,
-        updatedEntry ?? entryId,
-        workspaceId
-    )
+    const [kanbanResult, indexStatus] = await Promise.all([
+        resolveKanbanMoveIfRequested(context, input, resolved, issueDetails.nodeId, projectNumber),
+        autoIndexEntry(context.vectorManager, db, updatedEntry ?? entryId, workspaceId),
+    ])
     const vectorWarning =
         indexStatus === 'failed' ? 'Journal entry saved, but vector indexing failed.' : undefined
 
@@ -179,6 +173,12 @@ async function finalizeClosedIssueEntry(
         const kanbanMsg = kanbanResult?.error ?? 'Kanban move did not run.'
         return {
             success: false,
+            error: kanbanMsg,
+            code: 'GITHUB_API_ERROR',
+            category: 'github',
+            suggestion:
+                'Move the linked Kanban item manually via move_kanban_item once the Project v2 board and item ID are verified.',
+            recoverable: true,
             warning: vectorWarning !== undefined ? `${kanbanMsg}; ${vectorWarning}` : kanbanMsg,
             issue: closedIssue,
             journalEntry,
@@ -202,7 +202,8 @@ async function executeCloseIssueMutation(
     context: ToolContext,
     input: CloseIssueInput,
     resolved: ResolvedCloseIssueRepo,
-    issueDetails: { title: string; url: string; nodeId?: string }
+    issueDetails: { title: string; url: string; nodeId?: string },
+    entryScope: { workspaceId: string; projectNumber: number | undefined }
 ): Promise<Record<string, unknown>> {
     const { db } = context
     const safeIssueTitle = unwrapFencedRemoteText(issueDetails.title)
@@ -210,17 +211,8 @@ async function executeCloseIssueMutation(
         `[PENDING] Closing GitHub issue #${String(input.issue_number)}: ${safeIssueTitle}\n` +
         (input.resolution_notes ? `\nResolution: ${input.resolution_notes}` : '')
 
-    const entryScope = resolveIssueEntryScope(
-        context,
-        resolved.repo,
-        input.workspace_id,
-        input.project_number,
-        'close issues and write journal entries',
-        resolved.owner,
-        resolved.detectedOwner
-    )
-    if ('errorResponse' in entryScope) return entryScope.errorResponse
     const { workspaceId, projectNumber } = entryScope
+    const effectiveSessionId = input.session_id ?? getRequestContext()?.sessionId
     const entry = db.createEntry({
         content: entryContent,
         entryType: 'bug_fix',
@@ -231,6 +223,7 @@ async function executeCloseIssueMutation(
         projectNumber,
         projectOwner: resolved.owner,
         workspaceId,
+        ...(effectiveSessionId !== undefined ? { sessionId: effectiveSessionId } : {}),
     })
 
     const closedRes = await dispatchCloseIssueOnGitHub(
@@ -267,6 +260,10 @@ const CloseGitHubIssueSchemaMcp = z.object({
     owner: z.string().optional().describe('Repository owner - LEAVE EMPTY to auto-detect'),
     repo: z.string().optional().describe('Repository name - LEAVE EMPTY to auto-detect'),
     tags: z.array(z.string()).optional().describe('Journal entry tags'),
+    session_id: z
+        .string()
+        .optional()
+        .describe('Optional session identifier for journal entry correlation'),
 })
 
 export function getCloseGitHubIssueTool(context: ToolContext): ToolDefinition {
@@ -296,6 +293,17 @@ export function getCloseGitHubIssueTool(context: ToolContext): ToolDefinition {
                 const resolved = await resolveOwnerRepo(context, input)
                 if ('error' in resolved) return resolved.response
 
+                const entryScope = resolveIssueEntryScope(
+                    context,
+                    resolved.repo,
+                    input.workspace_id,
+                    input.project_number,
+                    'close issues and write journal entries',
+                    resolved.owner,
+                    resolved.detectedOwner
+                )
+                if ('errorResponse' in entryScope) return entryScope.errorResponse
+
                 const issueDetails = await resolved.github.getIssue(
                     resolved.owner,
                     resolved.repo,
@@ -323,7 +331,7 @@ export function getCloseGitHubIssueTool(context: ToolContext): ToolDefinition {
                     }
                 }
 
-                return await executeCloseIssueMutation(context, input, resolved, issueDetails)
+                return await executeCloseIssueMutation(context, input, resolved, issueDetails, entryScope)
             } catch (err) {
                 return formatHandlerError(err)
             }

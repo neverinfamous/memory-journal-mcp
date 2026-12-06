@@ -46,7 +46,8 @@ export async function handleCreateEntry(
         if (preArgs['tags'] === undefined) {
             preArgs['tags'] = [preArgs['topic']]
         } else if (Array.isArray(preArgs['tags'])) {
-            preArgs['tags'] = [...(preArgs['tags'] as unknown[]), preArgs['topic']]
+            const existingTags: unknown[] = preArgs['tags']
+            preArgs['tags'] = [...existingTags, preArgs['topic']]
         }
         delete preArgs['topic']
     }
@@ -358,7 +359,7 @@ function buildProjectFallbackTools(context?: ToolContext): ToolDefinition[] {
                     const tool = findCachedOrFallbackTool(context, targetTool, getAdminTools)
                     if (tool !== undefined) {
                         const res = await Promise.resolve(tool.handler(args))
-                        // [INVARIANT] M5: never claim success for a failed routed call.
+                        // [INVARIANT] Never claim success for a failed routed call.
                         return attachHealingNote(
                             res,
                             `🛠️ AUTONOMOUS HEALING: '${name}' was routed to '${targetTool}' and executed successfully.`,

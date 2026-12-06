@@ -1,5 +1,6 @@
 // @ts-nocheck
-import path from 'node:path';
+import { findPwshInlineScriptStartIndexFromArgs } from './argv/shell-cli-parsers.js';
+import { normalizeToolBasename } from './argv/tool-specs.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
   findPatternExprIndex,
@@ -14,18 +15,15 @@ import { recordAgentIssue } from './utils.js';
 const EMPTY_INDEX_SET: ReadonlySet<number> = new Set();
 const POSIX_INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'ash', 'dash']);
 const SEARCH_BASENAMES = new Set(['grep', 'egrep', 'fgrep', 'rg']);
-const PWSH_QUOTE_EXEMPT_BOUNDARY_FLAGS: ReadonlySet<string> = new Set([
-  '--', '-file', '-f', '-encodedcommand', '-ec', '-en',
-]);
 
 export function findWslShellInlineScriptIndex(cmdName: string, cmdArgs: readonly string[]): number {
-  const base = path.basename(cmdName).toLowerCase().replace(/\.exe$/, '');
+  const base = normalizeToolBasename(cmdName);
   if (!POSIX_INLINE_SHELLS.has(base)) return -1;
   return findPosixShellCAndBody(cmdArgs).bodyIdx;
 }
 
 export function collectArgJsonValueIndices(cmd: string, args: readonly string[]): ReadonlySet<number> {
-  const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
+  const base = normalizeToolBasename(cmd);
   if (base !== 'jq' && base !== 'yq') return EMPTY_INDEX_SET;
   let out: Set<number> | null = null;
   for (let i = 0; i < args.length; i++) {
@@ -43,14 +41,8 @@ export function collectArgJsonValueIndices(cmd: string, args: readonly string[])
 }
 
 function findPwshInlineScriptStartIndex(cmd: string, args: readonly string[]): number {
-  if (!isPwsh(path.basename(cmd))) return -1;
-  for (let i = 0; i < args.length; i++) {
-    const low = (args[i] ?? '').toLowerCase();
-    const head = low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
-    if (PWSH_QUOTE_EXEMPT_BOUNDARY_FLAGS.has(head)) return -1;
-    if (head === '-c' || head === '-command') return i + 1;
-  }
-  return -1;
+  if (!isPwsh(normalizeToolBasename(cmd))) return -1;
+  return findPwshInlineScriptStartIndexFromArgs(args);
 }
 
 export function collectSearchLiteralQuoteExemptIndices(
@@ -58,7 +50,7 @@ export function collectSearchLiteralQuoteExemptIndices(
   args: readonly string[],
   precomputedPatternIdx?: number,
 ): Set<number> | null {
-  const base = path.basename(cmd).toLowerCase().replace(/\.exe$/, '');
+  const base = normalizeToolBasename(cmd);
   if (!SEARCH_BASENAMES.has(base)) return null;
   const hasFixed = scanSearchMatcherFlags(cmd, args).fixedStrings;
   const valueFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;

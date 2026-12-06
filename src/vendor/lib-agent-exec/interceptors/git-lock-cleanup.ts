@@ -66,7 +66,7 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
         if (!isPathContained(realGitDir, realLockRoot)) {
           return null;
         }
-        return isValidGitDir(realGitDir) ? path.join(realGitDir, 'index.lock') : null;
+        return isValidGitDir(realGitDir, true) ? path.join(realGitDir, 'index.lock') : null;
       }
     } catch (err: unknown) {
       const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
@@ -82,9 +82,10 @@ export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): s
 function resolveWorktreeIndexLock(
   lockRoot: string,
   dotGitPath: string,
+  preStat?: fs.Stats,
 ): { lockPath: string; lockStats: fs.Stats } | null {
   try {
-    const dotGitStat = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
+    const dotGitStat = preStat ?? fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
     if (dotGitStat === undefined || dotGitStat.isSymbolicLink() || dotGitStat.isDirectory()) return null;
     const resolvedPath = resolveGitIndexLockPath(lockRoot, dotGitStat);
     if (resolvedPath === null) return null;
@@ -126,7 +127,7 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
         }
         if (!dotGitStat.isSymbolicLink() && dotGitStat.isFile()) {
           setCachedDotGitKind(dotGitPath, 'file');
-          wt = resolveWorktreeIndexLock(lockRoot, dotGitPath);
+          wt = resolveWorktreeIndexLock(lockRoot, dotGitPath, dotGitStat);
         }
       }
       if (wt === null) return;

@@ -4,6 +4,7 @@
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
+import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
@@ -16,6 +17,7 @@ import {
 import { checkSchemaAcceptsKey } from './dispatch-schema-introspection.js'
 import { autoPopulateGithubUrls } from './dispatch-github-urls.js'
 import { deepCamelToSnake } from './dispatch-key-normalizer.js'
+import { consumeFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
 
 export { checkSchemaAcceptsKey, deepCamelToSnake }
 
@@ -83,17 +85,16 @@ function coerceProjectNumberField(
 }
 
 function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void {
-    if (paramsObj['workspaceId'] !== undefined) {
-        if (paramsObj['workspace_id'] === undefined) {
-            paramsObj['workspace_id'] = paramsObj['workspaceId']
+    for (const aliasKey of ['workspaceId', 'workspace'] as const) {
+        const aliasVal = paramsObj[aliasKey]
+        if (aliasVal === undefined) continue
+        const curWs = paramsObj['workspace_id']
+        if (curWs === undefined) {
+            paramsObj['workspace_id'] = aliasVal
+            Reflect.deleteProperty(paramsObj, aliasKey)
+        } else if (sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
+            Reflect.deleteProperty(paramsObj, aliasKey)
         }
-        delete paramsObj['workspaceId']
-    }
-    if (paramsObj['workspace'] !== undefined) {
-        if (paramsObj['workspace_id'] === undefined) {
-            paramsObj['workspace_id'] = paramsObj['workspace']
-        }
-        delete paramsObj['workspace']
     }
     if (typeof paramsObj['workspace_id'] === 'number') {
         paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
@@ -122,10 +123,14 @@ const SESSION_INHERITANCE_EXCLUDED_TOOLS = new Set([
 ])
 
 // [INVARIANT] Do not auto-inject top-level Code Mode `session_id` into tools where
-// `session_id` acts as a narrow query filter (`check_entry_staleness`) or overwrites
-// historical entry ownership (`update_entry`, `team_update_entry`). Explicit inner
-// `session_id` values remain honored, and request-context telemetry still carries `sessionId`.
+// `session_id` acts as a narrow query filter (`search_entries`, `team_search`,
+// `cross_team_search`, `check_entry_staleness`) or overwrites historical entry
+// ownership (`update_entry`, `team_update_entry`). Explicit inner `session_id`
+// values remain honored, and request-context telemetry still carries `sessionId`.
 const SKIP_AUTO_SESSION_ID_TOOLS = new Set<string>([
+    'search_entries',
+    'team_search',
+    'cross_team_search',
     'check_entry_staleness',
     'update_entry',
     'team_update_entry',
@@ -311,7 +316,7 @@ function applyRootSessionInheritance(
     ) {
         paramsObj['project_number'] = projectId
     }
-    // [H2] Wildcard `'*'` only propagates automatically to read-only tools.
+    // [INVARIANT] Wildcard `'*'` only propagates automatically to read-only tools.
     const canInheritSessionWorkspace = workspaceId !== '*' || tool.annotations?.readOnlyHint === true
     if (
         !flags.callerPassedProjectOnly &&
@@ -348,7 +353,9 @@ export async function normalizeDispatchParams(
     if (!isRecord(finalParams)) return { params: finalParams }
 
     const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
-    const paramsObj = finalParams === toolParams ? { ...finalParams } : finalParams
+    const isFreshFromNormalizer = consumeFreshNormalizedRecord(toolParams)
+    const paramsObj =
+        finalParams === toolParams && !isFreshFromNormalizer ? { ...finalParams } : finalParams
     const aliasDerivedWs = paramsObj['_alias_derived_workspace'] === true
     if (Object.hasOwn(paramsObj, '_alias_derived_workspace')) {
         delete paramsObj['_alias_derived_workspace']

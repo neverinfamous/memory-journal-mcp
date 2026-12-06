@@ -8,6 +8,7 @@ import {
     type Icon,
 } from '@modelcontextprotocol/server'
 import { callTool } from '../../../handlers/tools/index.js'
+import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../../../handlers/tools/core/dummy-healing/alias-catalog.js'
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
 import { ResourceNotFoundError } from '../../../types/errors.js'
 import type { BriefingConfig } from '../../../handlers/resources/shared.js'
@@ -31,7 +32,13 @@ import {
     type RequestHandlerMap,
 } from './list-interceptor.js'
 import { attachCallToolInterceptor } from './call-interceptor.js'
-import { ALREADY_HEALED_ARGS, ALREADY_HEALED_REQUESTS } from './healed-args-marker.js'
+import {
+    ALREADY_HEALED_ARGS,
+    ALREADY_HEALED_REQUESTS,
+    PRE_CHECKED_TOOL_ARGS,
+    PRE_CHECKED_TOOL_REQUESTS,
+    SDK_PREPROCESSED_ARGS,
+} from './healed-args-marker.js'
 import {
     MUTATING_TOOLS,
     attachStdioCloseCleanup,
@@ -139,23 +146,30 @@ function extractProgressToken(extra: unknown): string | number | undefined {
     return typeof token === 'string' || typeof token === 'number' ? token : undefined
 }
 
+const CODE_MODE_DELEGATING_TOOLS = new Set<string>([
+    'mj_execute_code',
+    ...DUMMY_SQL_EXECUTION_TOOL_NAMES,
+])
+
 function formatRegisteredToolResponse(
     tool: ToolRegistration,
     result: unknown,
-    hasOutputSchema: boolean
+    hasOutputSchema: boolean,
+    toolArgs?: unknown,
+    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
 ): CallToolResult {
     const isSuccess = isRecord(result) && result['success'] === true
 
-    if (isSuccess) {
-        // [INTENT] Any tool that declares `readOnlyHint: false` (merge, link,
-        // import, Code Mode, ...) notifies subscribers, not just a fixed list (L5).
+    if (isSuccess && !CODE_MODE_DELEGATING_TOOLS.has(tool.name)) {
+        // [INTENT] Any direct tool that declares `readOnlyHint: false` notifies subscribers;
+        // `mj_execute_code` and its SQL/exec fallback shims notify per mutating inner call inside `secure-dispatcher.ts`.
         const isMutation =
             MUTATING_TOOLS.has(tool.name) ||
             readOnlyHintOf(tool) === false ||
             (tool.name.startsWith('team_') && readOnlyHintOf(tool) !== true)
 
         if (isMutation) {
-            notifyMutationSubscribers(tool.name)
+            notifyMutationSubscribers(tool.name, toolArgs, result, subscriptionManager)
         }
     }
 
@@ -182,9 +196,33 @@ interface SyncBriefingCache {
     resolvedBriefing?: unknown
 }
 
+function prepareToolArgsWithMarkers(
+    args: unknown,
+    hasInputSchema: boolean,
+    extra: unknown,
+    options: ServerOptions
+): Record<string, unknown> {
+    const toolArgs = isRecord(args) ? args : {}
+    if (hasInputSchema && isRecord(args)) {
+        SDK_PREPROCESSED_ARGS.add(toolArgs)
+    }
+    markValidatedToolInput(toolArgs, resolveEffectiveMaxToolInputElements(options.maxToolInputElements))
+    if (typeof extra === 'object' && extra !== null) {
+        if (ALREADY_HEALED_REQUESTS.has(extra)) {
+            ALREADY_HEALED_ARGS.add(toolArgs)
+        }
+        const preChecked = PRE_CHECKED_TOOL_REQUESTS.get(extra)
+        if (preChecked !== undefined) {
+            PRE_CHECKED_TOOL_ARGS.set(toolArgs, preChecked)
+        }
+    }
+    return toolArgs
+}
+
 async function executeRegisteredTool(
     server: McpServer,
     tool: ToolRegistration,
+    hasInputSchema: boolean,
     hasOutputSchema: boolean,
     args: unknown,
     extra: unknown,
@@ -193,15 +231,8 @@ async function executeRegisteredTool(
     customToolHandlerConfig: ToolHandlerConfig,
     syncCache: SyncBriefingCache
 ): Promise<CallToolResult> {
-    const {
-        configManager,
-        db,
-        teamDb,
-        vectorManager,
-        teamVectorManager,
-        github,
-        allowedIoRoots,
-    } = context
+    const { configManager, db, teamDb, vectorManager, teamVectorManager, github, allowedIoRoots } =
+        context
     try {
         const progressToken = extractProgressToken(extra)
         const progressContext =
@@ -213,22 +244,14 @@ async function executeRegisteredTool(
             syncCache.allowedIoRoots !== allowedIoRoots ||
             customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing
         ) {
-            const nextBriefing = resolveActiveBriefingConfig(
-                currentConfig.briefingConfig,
-                allowedIoRoots
-            )
+            const nextBriefing = resolveActiveBriefingConfig(currentConfig.briefingConfig, allowedIoRoots)
             syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
             syncCache.rawConfig = currentConfig
             syncCache.allowedIoRoots = allowedIoRoots
             syncCache.resolvedBriefing = nextBriefing
         }
 
-        const toolArgs = isRecord(args) ? args : {}
-        markValidatedToolInput(toolArgs, resolveEffectiveMaxToolInputElements(options.maxToolInputElements))
-        if (typeof extra === 'object' && extra !== null && ALREADY_HEALED_REQUESTS.has(extra)) {
-            ALREADY_HEALED_ARGS.add(toolArgs)
-        }
-
+        const toolArgs = prepareToolArgsWithMarkers(args, hasInputSchema, extra, options)
         const result = await callTool(
             tool.name,
             toolArgs,
@@ -240,16 +263,17 @@ async function executeRegisteredTool(
             teamDb ?? undefined,
             teamVectorManager ?? undefined
         )
-        return formatRegisteredToolResponse(tool, result, hasOutputSchema)
+        return formatRegisteredToolResponse(
+            tool,
+            result,
+            hasOutputSchema,
+            toolArgs,
+            customToolHandlerConfig.subscriptionManager
+        )
     } catch (error) {
-        const errorResult = injectTokenEstimate({ ...formatToolFailure(error, tool.name, args) })
+        const errorResult = injectTokenEstimate(formatToolFailure(error, tool.name, args))
         return {
-            content: [
-                {
-                    type: 'text' as const,
-                    text: getSerializedPayloadJson(errorResult),
-                },
-            ],
+            content: [{ type: 'text' as const, text: getSerializedPayloadJson(errorResult) }],
             ...(hasOutputSchema ? { structuredContent: errorResult } : {}),
             isError: true,
         }
@@ -266,6 +290,7 @@ function registerAllToolsOnServer(
     const syncCache: SyncBriefingCache = {}
     for (const tool of allTools) {
         const toolOptions = buildToolRegistrationOptions(tool)
+        const hasInputSchema = toolOptions.inputSchema !== undefined
         const hasOutputSchema = Boolean(tool.outputSchema)
 
         server.registerTool<StandardSchemaWithJSON, StandardSchemaWithJSON>(
@@ -275,6 +300,7 @@ function registerAllToolsOnServer(
                 executeRegisteredTool(
                     server,
                     tool,
+                    hasInputSchema,
                     hasOutputSchema,
                     args,
                     extra,
@@ -295,9 +321,13 @@ function attachResourceAndSubscriptionHandlers(
 ): void {
     const handleResourceRead = createResourceReadHandler(context, options)
     registerResources(server, resources, handleResourceRead, context.runtime)
+    if (options.statelessHttp === true) return
 
     server.server.setRequestHandler('resources/subscribe', (request, extra) => {
-        const sessionId = (extra as { sessionId?: string } | undefined)?.sessionId
+        const sessionId =
+            isRecord(extra) && typeof extra.sessionId === 'string'
+                ? extra.sessionId
+                : undefined
         const transportSessionId =
             sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
 
@@ -344,7 +374,10 @@ function attachResourceAndSubscriptionHandlers(
             undefined,
             context.runtime.auditLogger
         )
-        const sessionId = (extra as { sessionId?: string } | undefined)?.sessionId
+        const sessionId =
+            isRecord(extra) && typeof extra.sessionId === 'string'
+                ? extra.sessionId
+                : undefined
         if (
             (options.transport === 'http' || options.statelessHttp === true) &&
             (sessionId === undefined || sessionId === '')
@@ -420,6 +453,8 @@ export function createServerInstance(
     )
     attachReadScopeListInterceptors(requestHandlers, context.runtime.auditLogger)
     attachCallToolInterceptor(requestHandlers, context, options, prompts, allTools, allToolNames, customToolHandlerConfig, readOnlyHints)
-    attachStdioCloseCleanup(server)
+    if (options.transport !== 'http' && options.statelessHttp !== true) {
+        attachStdioCloseCleanup(server)
+    }
     return server
 }

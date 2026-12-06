@@ -13,6 +13,7 @@ import type {
 } from './graph-pivots.js'
 import type { RepoMapAnchorSummary } from './repo-map-anchors.js'
 import type { DigestSnapshot } from './entries/digest.js'
+import type { NeighborSummary, NeighborSummaryOptions } from './relationships.js'
 import { AdapterBaseDelegates } from './adapter-base-delegates.js'
 
 /**
@@ -46,6 +47,13 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         workspaceId?: string
     ): Map<number, Relationship[]> {
         return this.relationshipsMgr.getRelationshipsForEntries(entryIds, workspaceId)
+    }
+
+    getNeighborSummariesForEntries(
+        entryIds: number[],
+        opts?: NeighborSummaryOptions
+    ): Map<number, NeighborSummary[]> {
+        return this.relationshipsMgr.getNeighborSummariesForEntries(entryIds, opts)
     }
 
     getRelationshipHubs(
@@ -88,6 +96,31 @@ export class AdapterDelegates extends AdapterBaseDelegates {
     ): { entryId: number; entryType: string; content: string; sharedAnchors: number }[] {
         return this.relationshipsMgr.getEntriesSharingAnchors(
             entryId,
+            sinceIso,
+            limit,
+            workspaceId,
+            projectNumber
+        )
+    }
+
+    getEntriesSharingAnchorsBatch(
+        entryIds: readonly number[],
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number
+    ): Map<
+        number,
+        {
+            entryId: number
+            entryType: string
+            content: string
+            sharedAnchors: number
+            projectNumber?: number | null | undefined
+        }[]
+    > {
+        return this.relationshipsMgr.getEntriesSharingAnchorsBatch(
+            entryIds,
             sinceIso,
             limit,
             workspaceId,

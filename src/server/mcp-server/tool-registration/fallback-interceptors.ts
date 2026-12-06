@@ -120,12 +120,6 @@ function enforceFallbackAccessTargets(
     }
 }
 
-/**
- * [BOUNDARY] Runs autonomous unknown-tool healing fallbacks through the same guards as
- * registered tools: access boundary check first (outside audit/metrics/issue wrappers so
- * unauthorized calls do not double-log), then maintenance lock, audit interceptor, and
- * metrics (H5/M12). Failed payloads surface with `isError: true`.
- */
 function structuredContentObject(formatted: unknown): object | undefined {
     if (typeof formatted !== 'object' || formatted === null) return undefined
     if (!('structuredContent' in formatted)) return undefined
@@ -133,6 +127,12 @@ function structuredContentObject(formatted: unknown): object | undefined {
     return typeof sc === 'object' && sc !== null && !Array.isArray(sc) ? sc : undefined
 }
 
+/**
+ * [BOUNDARY] Runs autonomous unknown-tool healing fallbacks through the same guards as
+ * registered tools: access boundary check first (outside audit/metrics/issue wrappers so
+ * unauthorized calls do not double-log), then maintenance lock, audit interceptor, and
+ * metrics. Failed payloads surface with `isError: true`.
+ */
 export async function runFallbackWithInterceptors(
     requestedTool: string,
     toolArgs: Record<string, unknown>,

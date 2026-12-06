@@ -25,9 +25,14 @@ export const OPTIONAL_RUNTIME_GLOBALS = [
     'Float16Array',
 ] as const
 
+function isPlainGlobalRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null
+}
+
 function collectOptionalOuterBuiltins(): unknown[] {
     const out: unknown[] = []
-    const g = globalThis as Record<string, unknown>
+    const g: unknown = globalThis
+    if (!isPlainGlobalRecord(g)) return out
     for (const name of OPTIONAL_RUNTIME_GLOBALS) {
         if (g[name] !== undefined) out.push(g[name])
     }
@@ -229,14 +234,6 @@ function collectIntlSegmentPrototypes(): [object | null, object | null] {
     }
 }
 
-/**
- * Neuters `.constructor` on all outer function prototypes so untrusted scripts
- * inside `vm` cannot traverse `fn['con'+'structor']` to reach the outer realm's
- * Function/AsyncFunction/GeneratorFunction constructors.
- *
- * Returns the labels of hardening steps that failed (empty when all succeeded).
- * A single warning is written to stderr because the worker has no logger.
- */
 function collectGeneratorAndIteratorPrototypes(): (object | null)[] {
     const AsyncFnProto = Reflect.getPrototypeOf(async function () {
         /* noop */
@@ -285,6 +282,14 @@ function collectGeneratorAndIteratorPrototypes(): (object | null)[] {
     ]
 }
 
+/**
+ * Neuters `.constructor` on all outer function prototypes so untrusted scripts
+ * inside `vm` cannot traverse `fn['con'+'structor']` to reach the outer realm's
+ * Function/AsyncFunction/GeneratorFunction constructors.
+ *
+ * Returns the labels of hardening steps that failed (empty when all succeeded).
+ * A single warning is written to stderr because the worker has no logger.
+ */
 export function hardenOuterFunctionPrototypes(): string[] {
     const failures: string[] = []
     const noopConstructor = Object.freeze((): never => {
@@ -331,8 +336,8 @@ export function hardenOuterFunctionPrototypes(): string[] {
     return failures
 }
 
-const FREEZE_INNER_CONTEXT_SCRIPT = new vm.Script(`(function() {
-    "use strict";
+const FREEZE_INNER_CONTEXT_SCRIPT = new vm.Script(`"use strict";
+(function() {
     const noopCtor = Object.freeze(() => {
         throw new Error("Dynamic code generation is disabled in sandbox");
     });

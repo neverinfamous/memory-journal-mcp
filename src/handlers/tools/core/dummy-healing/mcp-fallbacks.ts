@@ -160,7 +160,8 @@ export async function handleReadResource(
                 context.github,
                 context.teamDb,
                 context.config?.briefingConfig,
-                context.config?.runtime
+                context.config?.runtime,
+                context.teamVectorManager
             )
             return {
                 success: true,
@@ -228,6 +229,10 @@ export function handleListTools(toolName: string, context?: ToolContext): unknow
         return {
             success: false,
             error: 'No server context was available, so the tool list was not built.',
+            code: 'CONFIGURATION_ERROR',
+            category: 'configuration',
+            suggestion: "Use MCP 'tools/list' or invoke a registered tool such as 'search_entries' or 'mj_execute_code'.",
+            recoverable: false,
             tools: [],
             _healing_note: `🛠️ AUTONOMOUS HEALING: '${toolName}' was called as an MCP tool instead of an MCP protocol request (tools/list). The tool list was not built because no server context was available.`,
         }
@@ -292,7 +297,8 @@ export async function handleServerInfo(
                 context.github,
                 context.teamDb,
                 context.config?.briefingConfig,
-                context.config?.runtime
+                context.config?.runtime,
+                context.teamVectorManager
             )
             if (isRecord(res.data)) {
                 healthData = res.data

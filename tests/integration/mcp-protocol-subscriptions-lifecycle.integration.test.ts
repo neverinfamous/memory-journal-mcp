@@ -3,18 +3,27 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server'
 import BetterSqlite3 from 'better-sqlite3'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    resetTransformersModuleLoader,
+    setTransformersModuleLoader,
+} from '../../src/vector/vector-search-manager/model-cache.js'
 
-const { deterministicEmbedder } = vi.hoisted(() => {
-    const embed = (): Promise<{ data: Float32Array }> =>
-        Promise.resolve({ data: new Float32Array(16).fill(0.25) })
-    return { deterministicEmbedder: embed }
+const deterministicEmbedder = (): Promise<{ data: Float32Array }> =>
+    Promise.resolve({ data: new Float32Array(16).fill(0.25) })
+
+beforeAll(() => {
+    setTransformersModuleLoader(() =>
+        Promise.resolve({
+            pipeline: vi.fn().mockResolvedValue(deterministicEmbedder),
+            env: { allowRemoteModels: false, localModelPath: '' },
+        })
+    )
 })
 
-vi.mock('@huggingface/transformers', () => ({
-    pipeline: vi.fn().mockResolvedValue(deterministicEmbedder),
-    env: { allowRemoteModels: false, localModelPath: '' },
-}))
+afterAll(() => {
+    resetTransformersModuleLoader()
+})
 
 import { AuditLogger } from '../../src/audit/index.js'
 import { DatabaseAdapterFactory } from '../../src/database/adapter-factory.js'

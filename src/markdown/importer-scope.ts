@@ -181,8 +181,8 @@ export function prefetchImportedEntriesById(
 export async function readMarkdownFilesParallel<T>(
     filenames: readonly string[],
     reader: (filename: string) => Promise<{ parsed?: T; skipped?: boolean }>,
-    beforeChunk?: (chunkIndex: number) => void,
-    afterChunk?: (chunkIndex: number) => void
+    beforeChunk?: (chunkIndex: number) => Promise<void> | void,
+    afterChunk?: (chunkIndex: number) => Promise<void> | void
 ): Promise<{
     parsedFiles: T[]
     skipped: number
@@ -193,9 +193,10 @@ export async function readMarkdownFilesParallel<T>(
     const errors: { file: string; error: string }[] = []
     const CONCURRENCY = 16
     for (let index = 0; index < filenames.length; index += CONCURRENCY) {
-        beforeChunk?.(index)
+        // eslint-disable-next-line no-await-in-loop -- run pre-chunk directory-pin check sequentially before each 16-file batch
+        await beforeChunk?.(index)
         const chunk = filenames.slice(index, index + CONCURRENCY)
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- bound concurrent file reads to 16 per chunk and preserve sorted order
         const outcomes = await Promise.all(
             chunk.map(async (filename) => {
                 try {
@@ -208,7 +209,8 @@ export async function readMarkdownFilesParallel<T>(
                 }
             })
         )
-        afterChunk?.(index)
+        // eslint-disable-next-line no-await-in-loop -- run post-chunk directory-pin check sequentially after each 16-file batch
+        await afterChunk?.(index)
         for (const item of outcomes) {
             if ('error' in item && item.error !== undefined) {
                 errors.push({ file: item.filename, error: item.error })

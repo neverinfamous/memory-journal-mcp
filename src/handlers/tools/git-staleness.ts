@@ -17,12 +17,15 @@ import {
     assertNoStalenessAliasConflicts,
     CheckEntryStalenessParseSchema,
 } from './git-schemas.js'
+import { resolveStalenessBaseline } from './git-staleness-noise.js'
 import {
     assertAnchorWithinRealWorkspaceRoot,
+    flushPendingAnchorUpdates,
     formatStalenessResponse,
     isOutsideRoot,
     resolveCompanionWikiRoot,
     resolvePrefetchedLookup,
+    resolveSafeStalenessAnchorFile,
     stalenessFailure,
     type CompanionWikiFallback,
     type PrefetchedCommitFiles,
@@ -31,6 +34,7 @@ import {
 
 export { stalenessFailure, type PrefetchedCommitFiles, type StalenessCheckRow } from './git-staleness-prefetch.js'
 export { resolveGitWorkingDir, type GitWorkingDirInput } from './git-workdir.js'
+export { resolveGitWorkingDirAsync } from './git-workdir-async.js'
 import { getSanitizedGitEnv } from './git-workdir.js'
 
 function stderrText(err: unknown): string {
@@ -41,7 +45,7 @@ function stderrText(err: unknown): string {
     return ''
 }
 
-/** `git describe` with no tags. Other describe failures must propagate. */
+/** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
 export async function readLatestGitTag(cwd: string): Promise<string | null> {
     try {
         const { stdout } = await execFileAsync('git', ['describe', '--tags', '--abbrev=0'], {
@@ -120,17 +124,10 @@ export async function evaluateAnchorStaleness(
 ): Promise<StalenessCheckRow> {
     try {
         const resolvedRoot = path.resolve(workspaceRoot)
-        const normalizedRaw = anchor.anchorPath.replace(/\\/g, '/')
-        const hashIdx = normalizedRaw.indexOf('#')
-        const withoutSymbol = (hashIdx >= 0 ? normalizedRaw.slice(0, hashIdx) : normalizedRaw).trim()
-        const relAnchorFile = withoutSymbol.replace(/:(\d+)(?::\d+)?$/, '').trim()
-        if (relAnchorFile === '') {
-            throw new Error(`Path traversal detected: ${anchor.anchorPath}`)
-        }
-        const fullPath = path.resolve(resolvedRoot, relAnchorFile)
-        if (isOutsideRoot(resolvedRoot, fullPath)) {
-            throw new Error(`Path traversal detected: ${anchor.anchorPath}`)
-        }
+        const { relAnchorFile, fullPath } = resolveSafeStalenessAnchorFile(
+            anchor.anchorPath,
+            resolvedRoot
+        )
 
         const { isDeleted, activeCountCommits } = await resolveAnchorExistenceWithWikiFallback(
             resolvedRoot,
@@ -152,6 +149,7 @@ export async function evaluateAnchorStaleness(
                 newStatus = 'stale'
             } else if (
                 anchor.status === 'pending' ||
+                anchor.status === 'stale' ||
                 anchor.status === 'invalidated' ||
                 anchor.status === 'unresolvable'
             ) {
@@ -215,7 +213,10 @@ export function resolveStalenessTargetWorkspaces(
 }
 
 function collectStalenessTargetsForWorkspace(
-    db: Pick<IDatabaseAdapter, 'getEntryByIdIncludeDeleted' | 'getRecentEntries'>,
+    db: Pick<
+        IDatabaseAdapter,
+        'getEntryByIdIncludeDeleted' | 'getRecentEntries' | 'getRecentAnchoredEntries'
+    >,
     wsId: string,
     rawWs: string | undefined,
     rawProj: number | undefined,
@@ -233,6 +234,9 @@ function collectStalenessTargetsForWorkspace(
         return [{ id: entry.id, timestamp: entry.timestamp }]
     }
     const projectNumber = typeof rawProj === 'number' ? rawProj : undefined
+    if (typeof db.getRecentAnchoredEntries === 'function') {
+        return db.getRecentAnchoredEntries(maxRecentEntries, wsId, projectNumber, sessionId)
+    }
     const { entries: recent } = db.getRecentEntries(maxRecentEntries, undefined, undefined, undefined, false, wsId, projectNumber)
     const trimmedSession = sessionId !== undefined && sessionId.trim() !== '' ? sessionId.trim() : undefined
     const filtered = trimmedSession !== undefined ? recent.filter((r) => r.sessionId === trimmedSession) : recent
@@ -375,7 +379,10 @@ export async function evaluateWorkspaceAnchors(options: {
         const anchors = anchorsByEntry !== undefined ? (anchorsByEntry.get(target.id) ?? []) : db.getAnchorsByEntryId(target.id, wsId)
         for (const anchor of anchors) {
             if (!includeInvalidated && anchor.status === 'invalidated') continue
-            anchorJobs.push({ anchor, entryTimestamp: target.timestamp })
+            anchorJobs.push({
+                anchor,
+                entryTimestamp: resolveStalenessBaseline(target.timestamp, anchor.reviewedAt),
+            })
         }
     }
 
@@ -400,13 +407,7 @@ export async function evaluateWorkspaceAnchors(options: {
         pendingUpdates,
         wikiFallback
     )
-    if (pendingUpdates.length > 0) {
-        const flushUpdates = (): void => {
-            for (const u of pendingUpdates) db.updateAnchorStatus(u.anchorId, u.status, wsId)
-        }
-        if (typeof db.executeInTransaction === 'function') db.executeInTransaction(flushUpdates)
-        else flushUpdates()
-    }
+    flushPendingAnchorUpdates(db, wsId, pendingUpdates)
     return { rows, skipped: false }
 }
 
@@ -419,18 +420,19 @@ export async function runCheckEntryStaleness(
 ): Promise<unknown> {
     try {
         const parsed = CheckEntryStalenessParseSchema.parse(params ?? {})
-        assertNoStalenessAliasConflicts(parsed)
+        const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+        assertNoStalenessAliasConflicts(parsed, registry)
         const resolvedEntryId = parsed.entry_id ?? parsed.entryId
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()
         const rawProj = parsed.project_number ?? parsed.projectNumber
         const includeInvalidated = parsed.include_invalidated ?? parsed.includeInvalidated ?? false
-        const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
         const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
         const defaultMaxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20
+        const maxPerWorkspace = targetWorkspaces.length > 1 ? 20 : 50
         const maxRecentEntries =
             parsed.limit !== undefined
-                ? Math.min(parsed.limit, defaultMaxRecentEntries)
+                ? Math.min(parsed.limit, maxPerWorkspace)
                 : defaultMaxRecentEntries
         const maxCommitsPerAnchor = targetWorkspaces.length > 1 ? 5 : 25
         const outcomes = await awaitAllSettledOrThrow(

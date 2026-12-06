@@ -118,7 +118,7 @@ describe('Pass 98 Adversarial Performance Remediations', () => {
                 )
                 .all('ws-p98', 'ws-p98', e1.id, '2020-01-01', '2020-01-01T00:00:00.000Z', 5)
                 .map((r) => r.detail)
-            expect(planDetails.join(' ')).toContain('SEARCH mine USING INDEX')
+            expect(planDetails.join(' ')).toMatch(/SEARCH mine USING (?:COVERING )?INDEX/)
             expect(planDetails.join(' ')).not.toContain('idx_memory_journal_workspace')
 
             const chunks = bucketInParams([10, 20, 30])
@@ -301,14 +301,12 @@ describe('Pass 98 Adversarial Performance Remediations', () => {
         expect(await msMgr.getMilestone('o', 'r', 404)).toBeNull()
         expect(milestoneGet).toHaveBeenCalledTimes(1)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
         expect(promptText).toContain('top_ids AS MATERIALIZED')
-        expect(promptText).toContain('parseResult.data')
-        expect(promptText).toContain('isCached*OrNull')
     })
 })

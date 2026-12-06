@@ -34,6 +34,13 @@ export interface ToolArgvSpec {
 
 const EMPTY_STR_SET: ReadonlySet<string> = new Set<string>();
 
+export function nullProtoRecord<T>(entries: Record<string, T>): Readonly<Record<string, T>> {
+  const out: Record<string, T> = {};
+  Object.setPrototypeOf(out, null);
+  for (const [k, v] of Object.entries(entries)) out[k] = v;
+  return out;
+}
+
 export const RG_VALUE_FLAGS: readonly string[] = [
   '-A', '-B', '-C', '-d', '-m', '-M', '-e', '-f', '-g', '-t', '-T', '-r', '-j', '-E',
   '--after-context', '--before-context', '--context', '--max-count', '--max-columns', '--max-depth',
@@ -57,7 +64,7 @@ export const JQ_TWO_ARG_FLAGS: ReadonlySet<string> = new Set([
   '--arg', '--argjson', '--slurpfile', '--rawfile', '--argfile',
 ]);
 
-export const CLI_MANDATORY_VALUE_FLAGS_BY_TOOL: Record<string, string[]> = {
+export const CLI_MANDATORY_VALUE_FLAGS_BY_TOOL: Readonly<Record<string, string[]>> = nullProtoRecord({
   grep: [...GREP_MANDATORY_VALUE_FLAGS],
   egrep: [...GREP_MANDATORY_VALUE_FLAGS],
   fgrep: [...GREP_MANDATORY_VALUE_FLAGS],
@@ -81,13 +88,15 @@ export const CLI_MANDATORY_VALUE_FLAGS_BY_TOOL: Record<string, string[]> = {
     '--homedir', '--status-fd', '--command-fd', '--keyserver', '--pinentry-mode', '--default-key',
     '--import-options', '--export-options',
   ],
-};
+});
 
-export const CLI_MANDATORY_VALUE_FLAG_SET_BY_TOOL: Record<string, ReadonlySet<string>> = Object.fromEntries(
-  Object.entries(CLI_MANDATORY_VALUE_FLAGS_BY_TOOL).map(([tool, flags]) => [tool, new Set(flags)]),
+export const CLI_MANDATORY_VALUE_FLAG_SET_BY_TOOL: Readonly<Record<string, ReadonlySet<string>>> = nullProtoRecord(
+  Object.fromEntries(
+    Object.entries(CLI_MANDATORY_VALUE_FLAGS_BY_TOOL).map(([tool, flags]) => [tool, new Set(flags)]),
+  ),
 );
 
-export const SHORT_VALUE_CHARS_BY_TOOL: Record<string, string> = {
+export const SHORT_VALUE_CHARS_BY_TOOL: Readonly<Record<string, string>> = nullProtoRecord({
   grep: 'efmdDABC',
   egrep: 'efmdDABC',
   fgrep: 'efmdDABC',
@@ -102,22 +111,22 @@ export const SHORT_VALUE_CHARS_BY_TOOL: Record<string, string> = {
   sort: 'ktoTS',
   uniq: 'fsw',
   gpg: 'urRo',
-};
+});
 
 export const SHORT_VALUE_CHAR_SET_BY_TOOL: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   Object.entries(SHORT_VALUE_CHARS_BY_TOOL).map(([tool, chars]) => [tool, charSetFrom(chars)]),
 );
 
-export const PATH_HEALER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+export const PATH_HEALER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = nullProtoRecord({
   rg: RG_VALUE_FLAG_SET,
-  grep: new Set([...GREP_MANDATORY_VALUE_FLAGS, '--color', '--colour']),
-  egrep: new Set([...GREP_MANDATORY_VALUE_FLAGS, '--color', '--colour']),
-  fgrep: new Set([...GREP_MANDATORY_VALUE_FLAGS, '--color', '--colour']),
+  grep: new Set([...GREP_MANDATORY_VALUE_FLAGS]),
+  egrep: new Set([...GREP_MANDATORY_VALUE_FLAGS]),
+  fgrep: new Set([...GREP_MANDATORY_VALUE_FLAGS]),
   head: new Set(['-n', '--lines', '-c', '--bytes']),
   tail: new Set(['-n', '--lines', '-c', '--bytes', '-s', '--sleep-interval']),
   eslint: new Set(['-c', '--config', '--ignore-path', '--rule', '--parser', '-o', '--output-file', '-f', '--format', '--cache-location']),
   prettier: new Set(['-c', '--config', '--ignore-path', '--parser']),
-  sed: new Set(['-e', '--expression', '-f', '--file', '-i', '--in-place']),
+  sed: new Set(['-e', '--expression', '-f', '--file']),
   awk: new Set(['-F', '--field-separator', '-v', '--assign', '-f', '--file']),
   find: new Set([
     '-maxdepth', '-mindepth', '-name', '-iname', '-path', '-ipath', '-regex', '-iregex', '-type', '-size', '-mtime',
@@ -125,9 +134,9 @@ export const PATH_HEALER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string
   ]),
   cat: EMPTY_STR_SET,
   wc: EMPTY_STR_SET,
-  ls: new Set(['-w', '--width', '--tabsize', '-T', '--time', '--time-style', '--sort', '--color', '--format', '--indicator-style', '--quoting-style', '-I', '--ignore', '--hide']),
-  dir: new Set(['-Filter', '-Include', '-Exclude', '-Depth', '-w', '--width', '--time-style', '--sort', '--color', '-I', '--ignore']),
-  diff: new Set(['-U', '--unified', '-C', '--context', '-L', '--label', '-I', '--ignore-matching-lines', '-S', '--starting-file', '-x', '--exclude', '-X', '--exclude-from', '--palette', '--color', '--tabsize', '-W', '--width', '-F', '--show-function-line']),
+  ls: new Set(['-w', '--width', '--tabsize', '-T', '--time', '--time-style', '--sort', '--format', '--indicator-style', '--quoting-style', '-I', '--ignore', '--hide']),
+  dir: new Set(['-Filter', '-Include', '-Exclude', '-Depth', '-w', '--width', '--time-style', '--sort', '-I', '--ignore']),
+  diff: new Set(['-U', '--unified', '-C', '--context', '-L', '--label', '-I', '--ignore-matching-lines', '-S', '--starting-file', '-x', '--exclude', '-X', '--exclude-from', '--palette', '--tabsize', '-W', '--width', '-F', '--show-function-line']),
   cmp: new Set(['-n', '--bytes', '-i', '--ignore-initial']),
   bun: new Set([
     '-e', '--eval', '-p', '--print', '--cwd', '--env-file', '-c', '--config', '--port', '--define', '-r', '--preload',
@@ -135,20 +144,27 @@ export const PATH_HEALER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string
     '--format', '--sourcemap', '-t', '--test-name-pattern', '--timeout', '--entry-naming', '--chunk-naming', '--asset-naming',
   ]),
   node: new Set(['-e', '--eval', '-p', '--print', '-r', '--require', '--import', '--env-file', '--env-file-if-exists', '--loader', '--experimental-loader', '--input-type', '-C', '--conditions']),
-};
+});
 
 export const PM_WRAPPER_BASES: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx', 'pnpm', 'npm', 'yarn', 'bun']);
 export const PM_DELEGATE_SUBCOMMANDS: ReadonlySet<string> = new Set(['exec', 'x', 'dlx', 'run']);
+export const PM_SHORT_VALUE_CHARS: ReadonlySet<string> = charSetFrom('cpCF');
+export const NPM_SHORT_VALUE_CHARS: ReadonlySet<string> = charSetFrom('cpwCF');
+export const PM_SHORT_BOOL_CHARS: ReadonlySet<string> = charSetFrom('abdefghijklmnoqrstuvxyzABDEGHIJKLMNOPQRSTUVWXYZ');
+export const NPM_VALUE_FLAGS: ReadonlySet<string> = new Set(['-w', '--workspace']);
 export const PM_RUNNER_DIR_FLAGS: ReadonlySet<string> = new Set(['--cwd', '--dir', '-C', '--prefix']);
 export const PM_SKIP_ONLY_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-p', '--package', '--config', '--call', '--userconfig', '--globalconfig', '--registry', '--cache', '--store-dir',
-  '--loglevel', '--reporter', '--mutex', '--network-timeout', '-w', '--workspace', '--tag', '--access', '--otp', '--scope', '--auth-type',
+  '--loglevel', '--reporter', '--mutex', '--network-timeout', '--tag', '--access', '--otp', '--scope', '--auth-type',
 ]);
 export const PM_COMMON_VALUE_FLAGS: ReadonlySet<string> = new Set([
   ...PM_RUNNER_DIR_FLAGS,
   ...PM_SKIP_ONLY_VALUE_FLAGS,
-  '--filter', '-F',
+  '--filter', '--filter-prod', '-F',
 ]);
+export const getPmShortValueChars = (base: string): ReadonlySet<string> => (base === 'npm' ? NPM_SHORT_VALUE_CHARS : PM_SHORT_VALUE_CHARS);
+export const isPmSkipValueFlag = (base: string, flagKey: string): boolean => PM_SKIP_ONLY_VALUE_FLAGS.has(flagKey) || (base === 'npm' && NPM_VALUE_FLAGS.has(flagKey));
+export const isPmCommonValueFlag = (base: string, flagKey: string): boolean => PM_COMMON_VALUE_FLAGS.has(flagKey) || (base === 'npm' && NPM_VALUE_FLAGS.has(flagKey));
 
 export const SYSTEM_WRAPPER_CHAIN_SET: ReadonlySet<string> = new Set([
   'sudo', 'sudo.exe', 'env', 'env.exe', 'su', 'su.exe', 'timeout', 'timeout.exe', 'doas', 'nohup', 'stdbuf',
@@ -165,7 +181,7 @@ export const WSL_SESSION_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
   '-d', '--distribution', '-u', '--user', '--cd', '--shell-type',
 ]);
 
-export const SYSTEM_WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+export const SYSTEM_WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = nullProtoRecord({
   sudo: new Set(['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-r', '--role', '-t', '--type', '-C', '--close-from', '-D', '--chdir', '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot', '-a', '--auth-type']),
   env: new Set(['-u', '--unset', '-C', '--chdir', '-a', '--argv0']),
   su: new Set(['-s', '--shell', '-g', '--group', '-G', '--supp-group', '-w', '--whitelist-environment']),
@@ -183,9 +199,9 @@ export const SYSTEM_WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<str
   taskset: EMPTY_STR_SET,
   setsid: EMPTY_STR_SET,
   eval: EMPTY_STR_SET,
-};
+});
 
-export const SYSTEM_WRAPPER_SHORT_VALUE_CHARS: Readonly<Record<string, ReadonlySet<string>>> = {
+export const SYSTEM_WRAPPER_SHORT_VALUE_CHARS: Readonly<Record<string, ReadonlySet<string>>> = nullProtoRecord({
   sudo: charSetFrom('ughprtCDTURa'),
   env: charSetFrom('uCa'),
   doas: charSetFrom('uC'),
@@ -195,7 +211,15 @@ export const SYSTEM_WRAPPER_SHORT_VALUE_CHARS: Readonly<Record<string, ReadonlyS
   ionice: charSetFrom('cn'),
   exec: charSetFrom('a'),
   time: charSetFrom('of'),
-};
+});
+
+export const PM2_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-n', '--name', '-i', '--instances', '-u', '--user', '--uid', '--gid', '--cwd',
+  '-l', '--log', '-o', '--output', '-e', '--error', '--pid', '-p', '--port',
+  '--lines', '--namespace', '--max-memory-restart', '--interpreter', '--interpreter-args',
+  '--node-args', '--log-type', '--log-date-format', '--cron', '--cron-restart',
+  '--watch-delay', '--restart-delay', '--max-restarts', '--min-uptime', '--kill-timeout', '--listen-timeout',
+]);
 
 export const CURL_SHORT_BOOL_CHARS: ReadonlySet<string> = charSetFrom('sSLfkiIvN46GO');
 export const WGET_SHORT_BOOL_CHARS: ReadonlySet<string> = charSetFrom('qnvckrNp');
@@ -295,15 +319,11 @@ const TOOL_SPEC_MAP: ReadonlyMap<string, ToolArgvSpec> = (() => {
   ];
   for (const [tool, flagSet] of Object.entries(CLI_MANDATORY_VALUE_FLAG_SET_BY_TOOL)) {
     if (!entries.some(([k]) => k === tool)) {
-      entries.push([tool, makeSpec(tool, flagSet, SHORT_VALUE_CHAR_SET_SET_FALLBACK(tool))]);
+      entries.push([tool, makeSpec(tool, flagSet, SHORT_VALUE_CHAR_SET_BY_TOOL.get(tool) ?? EMPTY_STR_SET)]);
     }
   }
   return new Map(entries);
 })();
-
-function SHORT_VALUE_CHAR_SET_SET_FALLBACK(tool: string): ReadonlySet<string> {
-  return SHORT_VALUE_CHAR_SET_BY_TOOL.get(tool) ?? EMPTY_STR_SET;
-}
 
 export function getToolArgvSpec(cmdOrBase: string): ToolArgvSpec | undefined {
   return TOOL_SPEC_MAP.get(normalizeToolBasename(cmdOrBase));
@@ -347,11 +367,91 @@ const PWSH_LONG_VALUE_PREFIXES: readonly { flag: string; minLen: number }[] = [
   { flag: '-version', minLen: 2 },
 ];
 
+export const PWSH_VERSION_VALUE_RE = /^\d+(?:\.\d+)*$/;
+
+export function isPwshNoProfileFlag(head: string): boolean {
+  return head.length >= 4 && '-noprofile'.startsWith(head);
+}
+
+export function isPwshNonInteractiveFlag(head: string): boolean {
+  return head.length >= 5 && '-noninteractive'.startsWith(head);
+}
+
+export function isPwshExecutionPolicyFlag(head: string): boolean {
+  return head === '-ep' || (head.length >= 3 && '-executionpolicy'.startsWith(head));
+}
+
 export function isPwshValueFlag(arg: string): boolean {
   const low = arg.toLowerCase();
   if (low.includes(':') || !low.startsWith('-')) return false;
   if (PWSH_EXEC_FLAGS.has(low)) return true;
   return PWSH_LONG_VALUE_PREFIXES.some(p => low.length >= p.minLen && p.flag.startsWith(low));
+}
+
+export function normalizePwshFlagToken(rawLower: string): string {
+  if (!rawLower.startsWith('/') || rawLower === '/?') return rawLower;
+  const colonIdx = rawLower.indexOf(':');
+  const hasExtraSlash = colonIdx !== -1
+    ? rawLower.includes('/', 1) && rawLower.indexOf('/', 1) < colonIdx
+    : rawLower.includes('/', 1);
+  return hasExtraSlash ? rawLower : `-${rawLower.slice(1)}`;
+}
+
+export function shouldSkipPwshValueOperand(head: string, hasColon: boolean, nextArg: string | undefined): boolean {
+  if (hasColon || !isPwshValueFlag(head)) return false;
+  if (head.length >= 2 && '-version'.startsWith(head)) {
+    return nextArg !== undefined && PWSH_VERSION_VALUE_RE.test(nextArg);
+  }
+  return true;
+}
+
+const ENV_S_FLAG_RE = /^-[i0v]*S([\s\S]*)$/;
+
+export function parseEnvSplitShortFlag(tok: string): { attached: string } | null {
+  const m = ENV_S_FLAG_RE.exec(tok);
+  return m !== null ? { attached: m[1] ?? '' } : null;
+}
+
+export function isEnvSplitLongFlagHead(head: string): boolean {
+  return head.length >= 3 && '--split-string'.startsWith(head);
+}
+
+export interface EnvSplitFlagMatch {
+  readonly kind: 'long' | 'short';
+  readonly attached: string;
+  readonly hasEq: boolean;
+}
+
+/**
+ * [INTENT]: Parse GNU `env` `-S`/`--split-string` (including `--s`..`--split-string` and `--s=...`,
+ * plus combined short `-iS`, `-0S`, `-vS`) into `{ kind, attached, hasEq }` (`readEnvSplitFlagValue` resolves `consumesNext`).
+ */
+export function parseEnvSplitFlagArg(tok: string): EnvSplitFlagMatch | null {
+  if (!tok.startsWith('-')) return null;
+  if (tok.startsWith('--')) {
+    const eqIdx = tok.indexOf('=');
+    const head = eqIdx !== -1 ? tok.slice(0, eqIdx) : tok;
+    if (!isEnvSplitLongFlagHead(head)) return null;
+    return {
+      kind: 'long',
+      attached: eqIdx !== -1 ? tok.slice(eqIdx + 1) : '',
+      hasEq: eqIdx !== -1,
+    };
+  }
+  const shortMatch = parseEnvSplitShortFlag(tok);
+  return shortMatch !== null ? { kind: 'short', attached: shortMatch.attached, hasEq: false } : null;
+}
+
+export function readEnvSplitFlagValue(
+  tok: string,
+  nextArg: string | undefined,
+): { readonly value: string; readonly consumesNext: boolean } | null {
+  const splitOpt = parseEnvSplitFlagArg(tok);
+  if (splitOpt === null) return null;
+  if (splitOpt.attached.length > 0 || splitOpt.hasEq) {
+    return { value: splitOpt.attached, consumesNext: false };
+  }
+  return nextArg !== undefined ? { value: nextArg, consumesNext: true } : null;
 }
 
 export function tokenizeArgs(str: string): string[] {

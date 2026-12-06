@@ -15,13 +15,14 @@ export function wildcardWriteRejection(workspaceId: string | undefined): Record<
         error: "workspace_id '*' cannot be used for a single-directory import or export.",
         code: 'VALIDATION_ERROR',
         category: 'validation',
+        suggestion: 'Specify a concrete workspace_id or project_number instead of "*".',
         recoverable: true,
     }
 }
 
 /**
  * Resolve the target workspace/project for a directory import.
- * [INVARIANT] C4: only lock `wsId` onto `ImportOptions` when the caller explicitly names a
+ * [INVARIANT] Only lock `wsId` onto `ImportOptions` when the caller explicitly names a
  * workspace, supplies a project number owned by a registered workspace, or targets a registered
  * repository directory; otherwise leave `wsId` undefined so each file keeps its frontmatter scope.
  */

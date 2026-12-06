@@ -133,6 +133,19 @@ function resolveTeamUpdateScope(
     return { wsId, projectNumber, existing, author }
 }
 
+function mapTeamUpdateAnchors(
+    anchors: { anchor_path: string; anchor_type: string; status?: string | undefined }[] | undefined
+): { anchors?: { anchorPath: string; anchorType: string; status?: string | undefined }[] } {
+    if (anchors === undefined) return {}
+    return {
+        anchors: anchors.map((a) => ({
+            anchorPath: a.anchor_path,
+            anchorType: a.anchor_type,
+            status: a.status,
+        })),
+    }
+}
+
 async function executeTeamUpdateEntry(
     teamDb: TeamDbInstance,
     context: ToolContext,
@@ -172,6 +185,7 @@ async function executeTeamUpdateEntry(
         trustScore: input.trust_score,
         validationStatus: input.validation_status,
         sessionId: input.session_id,
+        ...mapTeamUpdateAnchors(input.anchors),
     })
 
     if (!updated) {
@@ -187,7 +201,10 @@ async function executeTeamUpdateEntry(
 
     let indexError: string | undefined
     const needsVectorReindex =
-        input.content !== undefined || input.tags !== undefined || input.entry_type !== undefined
+        input.content !== undefined ||
+        input.tags !== undefined ||
+        input.entry_type !== undefined ||
+        input.anchors !== undefined
     if (context.teamVectorManager !== undefined && needsVectorReindex) {
         try {
             await context.teamVectorManager.addEntry(updated)
@@ -254,7 +271,6 @@ function executeTeamDeleteEntry(
         context.config
     )
 
-    // Verify entry exists and belongs to project (if projectNumber is specified)
     if (
         !existing ||
         (existing.projectNumber !== projectNumber &&
@@ -307,10 +323,6 @@ function executeTeamDeleteEntry(
     }
 }
 
-// ============================================================================
-// Tool Definitions
-// ============================================================================
-
 function teamRestoreNotFoundResponse(
     entryId: number,
     error: string,
@@ -352,7 +364,6 @@ async function executeTeamRestoreEntry(
         context.config
     )
 
-    // Verify entry exists and belongs to project (if projectNumber is specified)
     if (
         !existing ||
         (existing.projectNumber !== projectNumber &&

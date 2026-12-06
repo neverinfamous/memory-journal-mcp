@@ -1,6 +1,7 @@
 // @ts-nocheck
 import os from 'node:os';
 import path from 'node:path';
+import { normalizeToolBasename } from '../argv/tool-specs.js';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { configureCwdModuleResolution, rewriteInlineScriptToTempFile } from '../inline-script-healer.js';
 import {
@@ -15,11 +16,9 @@ import { resolvePackageProjectDir } from './package-manager-js-rewrites.js';
 import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { expandJoinedTestArgs } from './system-timeout-flags.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
-import { PKG_VALUE_FLAGS, findFirstPkgSubcmdIndex, getAgentExecReadmeUrl } from './utils.js';
+import { findFirstPkgSubcmdIndex, getAgentExecReadmeUrl, isPmArgConsumingNext } from './utils.js';
 
-const HEAL_PM_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '--dir', '-C', '--cwd', '--prefix', '--filter', '-F', '--config', '-c', '--userconfig', '-p', '--package', '--tsconfig',
-]);
+const HEAL_PM_EXTRA_FLAGS: ReadonlySet<string> = new Set(['--tsconfig']);
 const HEAL_PM_WRAPPER_TOKENS: ReadonlySet<string> = new Set([
   'run', 'exec', 'x', 'dlx', 'tsx', 'ts-node', 'ts-node-esm', 'node', 'bun',
 ]);
@@ -29,11 +28,13 @@ export function healMissingAgentScriptArgs(
   args: string[],
   projectDir: string,
   payload: ExecutionContext['payload'],
+  cmdBasename = 'pnpm',
 ): void {
+  const pmBase = normalizeToolBasename(cmdBasename);
   for (let i = 0; i < args.length; i++) {
     const rawArg = args[i];
     if (rawArg === undefined || rawArg === '--') break;
-    if (HEAL_PM_VALUE_FLAGS.has(rawArg)) {
+    if (HEAL_PM_EXTRA_FLAGS.has(rawArg) || isPmArgConsumingNext(pmBase, rawArg, { allowShortCall: true, allowBareC: true })) {
       i++;
       continue;
     }
@@ -141,19 +142,18 @@ export function splitJoinedTestTargetArgs(ctx: ExecutionContext, args: string[])
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)`);
 }
 
-const DLX_PREFIX_VALUE_FLAGS = new Set([
-  '-p', '--package', '-c', '--call', ...PKG_VALUE_FLAGS,
-]);
-const PM_BUNDLED_SHORT_P_RE = /^-[a-bd-oq-zA-Z]*p$/;
-const PM_CALL_NEXT_SHORT_RE = /^-[a-bd-oq-zA-Z]*c$/;
-
-export function findDlxTargetIndex(args: readonly string[], startIdx: number, isPnpm = false): number {
+export function findDlxTargetIndex(
+  args: readonly string[],
+  startIdx: number,
+  isPnpm = false,
+  cmdBasename = isPnpm ? 'pnpm' : 'npm',
+): number {
+  const pmBase = isPnpm ? 'pnpm' : normalizeToolBasename(cmdBasename);
   for (let i = startIdx; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) break;
     if (a === '--') return i + 1 < args.length ? i + 1 : -1;
-    const isCallNext = !isPnpm && (a === '-c' || (!a.startsWith('--') && PM_CALL_NEXT_SHORT_RE.test(a)));
-    if ((a !== '-c' && DLX_PREFIX_VALUE_FLAGS.has(a)) || PM_BUNDLED_SHORT_P_RE.test(a) || isCallNext) { i++; continue; }
+    if (isPmArgConsumingNext(pmBase, a, { allowShortCall: !isPnpm, allowBareC: !isPnpm })) { i++; continue; }
     if (a.startsWith('-')) continue;
     return i;
   }
@@ -179,6 +179,8 @@ export function translateNativeOrMcpTarget(
 
 export type SearchToolName = 'rg' | 'ripgrep' | 'fd' | 'fdfind';
 
+const WIN_BIN_EXT_RE = /\.(?:exe|cmd|bat)$/;
+
 /** [INTENT]: Strip optional `@scope/` and `@version` specifiers from npm/dlx/shell tool names to match canonical search binaries. */
 export function normalizeSearchPackageSpec(spec: string): SearchToolName | null {
   let name = spec.trim();
@@ -187,11 +189,15 @@ export function normalizeSearchPackageSpec(spec: string): SearchToolName | null 
     if (slashIdx === -1) return null;
     name = name.slice(slashIdx + 1);
   } else {
-    name = name.replace(/^.*[/\\]/, '');
+    const lastSep = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+    if (lastSep !== -1) name = name.slice(lastSep + 1);
   }
   const verIdx = name.indexOf('@');
   if (verIdx !== -1) name = name.slice(0, verIdx);
-  const low = name.toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '');
+  let low = name.toLowerCase();
+  if (low.endsWith('.exe') || low.endsWith('.cmd') || low.endsWith('.bat')) {
+    low = low.replace(WIN_BIN_EXT_RE, '');
+  }
   if (low === 'rg' || low === 'ripgrep' || low === 'fd' || low === 'fdfind') return low;
   return null;
 }
@@ -207,17 +213,18 @@ function hasRangeMatch(args: readonly string[], start: number, end: number, pred
 export function guardCorePmDelegateCallAndShellArgs(
   rawCmd: string, cmdBasename: string, args: readonly string[],
   subCmd: string | undefined, firstRewrittenSub: string | undefined,
-  origIsBun: boolean, isPnpm: boolean,
+  origIsBun: boolean, isPnpm: boolean, preSubCmdIdx?: number,
 ): number {
   if (subCmd !== 'dlx' && subCmd !== 'x' && subCmd !== 'exec' && !(subCmd === 'run' && cmdBasename.startsWith('bun'))) return -1;
-  const subCmdIdx = findFirstPkgSubcmdIndex(args, origIsBun);
+  const subCmdIdx = preSubCmdIdx !== undefined && preSubCmdIdx !== -1 ? preSubCmdIdx : findFirstPkgSubcmdIndex(args, origIsBun, rawCmd);
   if (subCmdIdx === -1) return -1;
   const isPnpmCmd = rawCmd.startsWith('pnpm') || isPnpm;
   const allowPreNpmCall = rawCmd.startsWith('npm') && (subCmd === 'exec' || subCmd === 'x' || firstRewrittenSub === 'exec' || firstRewrittenSub === 'x');
-  if (!isPnpmCmd) guardPmCallFlagValues(args, 0, subCmdIdx, allowPreNpmCall);
-  const targetIdx = findDlxTargetIndex(args, subCmdIdx + 1, isPnpmCmd);
+  const pmBase = rawCmd.startsWith('npm') ? 'npm' : (origIsBun ? 'bun' : 'yarn');
+  if (!isPnpmCmd) guardPmCallFlagValues(args, 0, subCmdIdx, allowPreNpmCall, 0, pmBase);
+  const targetIdx = findDlxTargetIndex(args, subCmdIdx + 1, isPnpmCmd, isPnpmCmd ? 'pnpm' : pmBase);
   if (!isPnpmCmd) {
-    guardPmCallFlagValues(args, subCmdIdx + 1, targetIdx === -1 ? args.length : targetIdx);
+    guardPmCallFlagValues(args, subCmdIdx + 1, targetIdx === -1 ? args.length : targetIdx, true, 0, pmBase);
     return targetIdx;
   }
   const isPnpmShellSub = subCmd === 'exec' || subCmd === 'dlx' || firstRewrittenSub === 'exec' || firstRewrittenSub === 'dlx';
@@ -245,8 +252,8 @@ export function translateNativeOrDlxTool(
     const targetIdx = preTargetIdx !== undefined
       ? preTargetIdx
       : ((): number => {
-        const subCmdIdx = findFirstPkgSubcmdIndex(args, cmdBasename.startsWith('bun'));
-        return subCmdIdx !== -1 ? findDlxTargetIndex(args, subCmdIdx + 1, cmdBasename.includes('pnpm') || cmdBasename.includes('pnpx')) : -1;
+        const subCmdIdx = findFirstPkgSubcmdIndex(args, cmdBasename.startsWith('bun'), cmdBasename);
+        return subCmdIdx !== -1 ? findDlxTargetIndex(args, subCmdIdx + 1, cmdBasename.includes('pnpm') || cmdBasename.includes('pnpx'), cmdBasename) : -1;
       })();
     const targetPkg = targetIdx !== -1 ? args[targetIdx] : undefined;
     const searchTool = targetPkg !== undefined ? normalizeSearchPackageSpec(targetPkg) : null;
@@ -331,7 +338,7 @@ export function rewriteToolBinary(
   const nextArgs = args.slice(targetIdx + 1);
   if (!isRg) assertNoUnsafeFdExecFlags(nextArgs);
   const baseDir = resolveToolBaseDir(ctx);
-  const prefixDir = resolvePackageProjectDir(args.slice(0, targetIdx), baseDir);
+  const prefixDir = resolvePackageProjectDir(args.slice(0, targetIdx), baseDir, label.split(' ')[0]);
   if (prefixDir !== baseDir) {
     const resolvedPrefixDir = process.platform === 'win32' && ctx.payload.target !== 'wsl2' && PM_TOOL_MNT_DRIVE_RE.test(prefixDir)
       ? convertToWindowsPath(prefixDir)
@@ -350,11 +357,12 @@ export function rewriteToolBinary(
   return true;
 }
 
-function applySubcmdPrefixCwd(ctx: ExecutionContext, args: readonly string[], preSubIdx?: number): { effectiveCwd: string | undefined; subIdx: number } {
-  const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args);
+function applySubcmdPrefixCwd(ctx: ExecutionContext, cmdBasename: string, args: readonly string[], preSubIdx?: number): { effectiveCwd: string | undefined; subIdx: number } {
+  const isBun = normalizeToolBasename(cmdBasename) === 'bun';
+  const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args, isBun, cmdBasename);
   const baseDir = resolveToolBaseDir(ctx);
   if (subIdx > 0) {
-    const prefixDir = resolvePackageProjectDir(args.slice(0, subIdx), baseDir);
+    const prefixDir = resolvePackageProjectDir(args.slice(0, subIdx), baseDir, cmdBasename);
     if (prefixDir !== baseDir) {
       ctx.payload.cwd = process.platform === 'win32' && ctx.payload.target !== 'wsl2' && PM_TOOL_MNT_DRIVE_RE.test(prefixDir)
         ? convertToWindowsPath(prefixDir)
@@ -385,7 +393,7 @@ function handleAgentNativeToolSubcmd(
     return true;
   }
   if (subCmd === 'list_dir') {
-    const { subIdx } = applySubcmdPrefixCwd(ctx, args, preSubIdx);
+    const { subIdx } = applySubcmdPrefixCwd(ctx, cmdBasename, args, preSubIdx);
     const afterSub = subIdx !== -1 ? args.slice(subIdx + 1) : args;
     const pathArg = afterSub.find(a => !a.startsWith('-')) ?? '.';
     const isWin32 = process.platform === 'win32';
@@ -397,18 +405,19 @@ function handleAgentNativeToolSubcmd(
     console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to ls... (Frictionless Recovery)\x1b[0m`);
     return true;
   }
-  if (subCmd === 'view_file') {
-    const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args);
+  if (subCmd === 'view_file' || subCmd === 'read_file') {
+    const isBun = normalizeToolBasename(cmdBasename) === 'bun';
+    const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args, isBun, cmdBasename);
     const afterSub = subIdx !== -1 ? args.slice(subIdx + 1) : args;
     const fileArg = afterSub.find(a => !a.startsWith('-'));
     if (fileArg) {
-      applySubcmdPrefixCwd(ctx, args, subIdx);
+      applySubcmdPrefixCwd(ctx, cmdBasename, args, subIdx);
       const isWin32 = process.platform === 'win32';
       ctx.cmdBasename = 'cat';
       ctx.args = [isWin32 ? convertToWslPath(fileArg) : fileArg];
       if (isWin32) ctx.payload.target = 'wsl2';
       if ('command' in ctx.payload) { ctx.payload.command = 'cat'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: 'view_file' is an agent-native tool, NOT a package manager script.`);
+      console.error(`\n   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script.`);
       console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to cat... (Frictionless Recovery)\x1b[0m`);
       return true;
     }
@@ -418,7 +427,7 @@ function handleAgentNativeToolSubcmd(
 }
 
 function translateGrepSearch(ctx: ExecutionContext, cmdBasename: string, args: string[], subCmd: string, preSubIdx?: number): void {
-  const { effectiveCwd, subIdx } = applySubcmdPrefixCwd(ctx, args, preSubIdx);
+  const { effectiveCwd, subIdx } = applySubcmdPrefixCwd(ctx, cmdBasename, args, preSubIdx);
   const after = subIdx !== -1 ? args.slice(subIdx + 1) : args;
   const parsed = parseGrepSearchArgs(after, effectiveCwd);
   const finalPattern = parsed.pattern;

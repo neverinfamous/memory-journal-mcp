@@ -17,6 +17,7 @@ import {
     runOptimizeAfterMigrations,
     runOptimizeAndCheckpointBeforeClose,
     runPassiveCheckpoint,
+    type FtsRebuildPlan,
 } from './connection-pragmas.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
@@ -96,7 +97,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
         const epoch = this.initEpoch
 
         const dir = path.dirname(this.dbPath)
-        if (dir && !fs.existsSync(dir)) {
+        if (dir && dir !== '.') {
             await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 })
         }
         if (this.initEpoch !== epoch) {
@@ -122,17 +123,23 @@ export class NativeConnectionManager implements IDatabaseConnection {
             }
 
             const expectedUserVersion = getExpectedUserVersion(this.teamSchemaApplied)
-            const isWarmCurrent =
+            const userVersionMatches =
                 expectedUserVersion > 0 &&
-                db.pragma('user_version', { simple: true }) === expectedUserVersion &&
-                db
-                    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_journal'`)
-                    .get() !== undefined
-            const hasVectorMeta =
-                isWarmCurrent &&
-                db
-                    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'vector_metadata'`)
-                    .get() !== undefined
+                db.pragma('user_version', { simple: true }) === expectedUserVersion
+            let isWarmCurrent = false
+            let hasVectorMeta = false
+            if (userVersionMatches) {
+                const existingTables = new Set(
+                    db
+                        .prepare<unknown[], { name: string }>(
+                            `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('memory_journal', 'vector_metadata')`
+                        )
+                        .all()
+                        .map((r) => r.name)
+                )
+                isWarmCurrent = existingTables.has('memory_journal')
+                hasVectorMeta = isWarmCurrent && existingTables.has('vector_metadata')
+            }
 
             // Run schema migrations (creates memory_journal and other core tables versioned)
             this.migrateSchema(isWarmCurrent)
@@ -198,7 +205,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
      * Defer rebuilding the FTS5 index (in-process, on the existing connection) so server startup is not blocked.
      * The timer is unref'd and cleared on close().
      */
-    private scheduleFtsRebuild(rebuildReason: string): void {
+    private scheduleFtsRebuild(plan: FtsRebuildPlan): void {
         const deferMs =
             process.env['NODE_ENV'] === 'test' ? FTS_REBUILD_DEFER_TEST_MS : FTS_REBUILD_DEFER_MS
         if (this.ftsRebuildTimer !== null) clearTimeout(this.ftsRebuildTimer)
@@ -209,12 +216,20 @@ export class NativeConnectionManager implements IDatabaseConnection {
             try {
                 // In-process rebuild on the existing (keyed, busy_timeout-configured) connection (live entries only)
                 runImmediateWriteTx(db, () => {
-                    db.exec("INSERT INTO fts_content(fts_content) VALUES ('delete-all')")
-                    db.exec(
-                        'INSERT INTO fts_content(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
-                    )
+                    if (plan.content) {
+                        db.exec("INSERT INTO fts_content(fts_content) VALUES ('delete-all')")
+                        db.exec(
+                            'INSERT INTO fts_content(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
+                        )
+                    }
+                    if (plan.trigram) {
+                        db.exec("INSERT INTO fts_trigram(fts_trigram) VALUES ('delete-all')")
+                        db.exec(
+                            'INSERT INTO fts_trigram(rowid, content) SELECT id, content FROM memory_journal WHERE deleted_at IS NULL'
+                        )
+                    }
                 })
-                logger.info(`Deferred FTS5 rebuild completed (${rebuildReason})`, {
+                logger.info(`Deferred FTS5 rebuild completed (${plan.reason})`, {
                     module: 'NativeConnectionManager',
                     dbPath: this.dbPath,
                 })
@@ -263,7 +278,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
         const stmt = db.prepare<unknown[], Record<string, unknown>>(sql)
 
         if (isMutation || !stmt.reader) {
-            // It's a mutation, don't try to read rows back
             if (params && params.length > 0) {
                 stmt.run(...params)
             } else {
@@ -272,7 +286,6 @@ export class NativeConnectionManager implements IDatabaseConnection {
             return []
         }
 
-        // It's a SELECT/PRAGMA with a reader
         const rows = params && params.length > 0 ? stmt.all(...params) : stmt.all()
 
         const firstRow = rows[0]

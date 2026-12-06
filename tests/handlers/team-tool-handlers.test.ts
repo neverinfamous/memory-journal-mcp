@@ -5,9 +5,17 @@
  * and the share_with_team shorthand on create_entry.
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
+import type { AuthenticatedContext } from '../../src/auth/transport-agnostic.js'
+
+const TEST_AUTH_CONTEXT: AuthenticatedContext = {
+    authenticated: true,
+    claims: { sub: 'test-user', scopes: ['team', 'write', 'admin'], exp: 0, iat: 0, iss: '', aud: '' },
+    scopes: ['team', 'write', 'admin'],
+}
 
 const callTool = (
     name: any,
@@ -20,38 +28,29 @@ const callTool = (
     teamDb?: any,
     teamVector?: any
 ) =>
-    _callTool(
-        name,
-        params,
-        db,
-        vectorManager,
-        github,
-        config ??
-            ({
-                runtime: {
-                    maintenanceManager: {
-                        withActiveJob: (fn: any) => fn(),
-                        acquireMaintenanceLock: async () => {},
-                        releaseMaintenanceLock: () => {},
+    runWithAuthContext(TEST_AUTH_CONTEXT, () =>
+        _callTool(
+            name,
+            params,
+            db,
+            vectorManager,
+            github,
+            config ??
+                ({
+                    runtime: {
+                        maintenanceManager: {
+                            withActiveJob: (fn: any) => fn(),
+                            acquireMaintenanceLock: async () => {},
+                            releaseMaintenanceLock: () => {},
+                        },
                     },
-                },
-                io: { allowedRoots: [process.cwd()] },
-            } as any),
-        progress,
-        teamDb,
-        teamVector
+                    io: { allowedRoots: [process.cwd()] },
+                } as any),
+            progress,
+            teamDb,
+            teamVector
+        )
     )
-
-vi.mock('../../src/auth/auth-context.js', async (importOriginal: any) => {
-    const actual = await importOriginal()
-    return {
-        ...actual,
-        getAuthContext: () => ({
-            authenticated: true,
-            claims: { sub: 'test-user', scopes: ['team', 'write', 'admin'] },
-        }),
-    }
-})
 
 describe('Team Tool Handlers', () => {
     let personalDb: DatabaseAdapter

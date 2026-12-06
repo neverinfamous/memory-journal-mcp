@@ -180,10 +180,6 @@ export function normalizeNfkcIfNonAscii(value: string): string {
     return value
 }
 
-/**
- * Scans a quoted string literal starting just after the opening quote.
- * Returns the unescaped content and the index after the closing quote.
- */
 const MAX_SENSITIVE_SCAN_CHARS = 65
 
 interface BoundedLiteralState {
@@ -236,8 +232,37 @@ function appendBoundedLiteralChunk(state: BoundedLiteralState, ch: string): void
     state.pendingWsLen = trail.length
 }
 
+function feedPlainSpanToLiteralState(
+    code: string,
+    start: number,
+    end: number,
+    state: BoundedLiteralState
+): void {
+    if (state.tooLong || end <= start) return
+    if (end - start <= 256) {
+        appendBoundedLiteralChunk(state, code.slice(start, end))
+        return
+    }
+    let firstNonWs = start
+    while (firstNonWs < end && code.charCodeAt(firstNonWs) <= 0x20) firstNonWs++
+    if (firstNonWs === end) {
+        state.pendingWsLen += end - start
+        return
+    }
+    let lastNonWs = end
+    while (lastNonWs > firstNonWs && code.charCodeAt(lastNonWs - 1) <= 0x20) lastNonWs--
+    if (lastNonWs - firstNonWs > MAX_SENSITIVE_SCAN_CHARS) {
+        state.tooLong = true
+        state.body = ''
+        state.pendingWs = ''
+        return
+    }
+    appendBoundedLiteralChunk(state, code.slice(start, end))
+}
+
 /**
  * Scans a quoted string literal starting just after its opening `quote` character.
+ * Returns the unescaped content, the index after the closing quote, and sensitivity flag.
  */
 export function scanQuotedLiteral(
     code: string,
@@ -248,19 +273,21 @@ export function scanQuotedLiteral(
     let i = start
     const literalState: BoundedLiteralState = { body: '', pendingWs: '', pendingWsLen: 0, tooLong: false }
     while (i < len) {
-        const c = code[i] ?? ''
-        if (c === '\\') {
+        const bs = code.indexOf('\\', i)
+        const q = code.indexOf(quote, i)
+        const nextSpecial = bs === -1 ? q : q === -1 ? bs : bs < q ? bs : q
+        const spanEnd = nextSpecial === -1 ? len : nextSpecial
+        feedPlainSpanToLiteralState(code, i, spanEnd, literalState)
+        i = spanEnd
+        if (i >= len) break
+        if (code[i] === '\\') {
             const dec = decodeEscapeAt(code, i, !literalState.tooLong)
             appendBoundedLiteralChunk(literalState, dec.ch)
             i = dec.next
             continue
         }
-        if (c === quote) {
-            i++
-            break
-        }
-        appendBoundedLiteralChunk(literalState, c)
         i++
+        break
     }
     if (literalState.tooLong) {
         return { content: '', next: i, sensitive: false }
@@ -269,6 +296,13 @@ export function scanQuotedLiteral(
     const trimmed = rawTrimmed.length <= 64 ? normalizeNfkcIfNonAscii(rawTrimmed) : rawTrimmed
     const sensitive = trimmed.length <= 64 && SENSITIVE_STRING_CONTENT.test(trimmed)
     return { content: trimmed, next: i, sensitive }
+}
+
+function formatSensitiveTemplateSegment(literalState: BoundedLiteralState): string {
+    if (literalState.tooLong) return ''
+    const rawTrimmed = literalState.body
+    const trimmed = rawTrimmed.length <= 64 ? normalizeNfkcIfNonAscii(rawTrimmed) : rawTrimmed
+    return trimmed.length <= 64 && SENSITIVE_STRING_CONTENT.test(trimmed) ? trimmed : ''
 }
 
 /**
@@ -288,6 +322,15 @@ export function scanTemplateLiteral(
 
     const literalState: BoundedLiteralState = { body: '', pendingWs: '', pendingWsLen: 0, tooLong: false }
     while (i < len) {
+        const bs = code.indexOf('\\', i)
+        const bt = code.indexOf('`', i)
+        const interp = code.indexOf('${', i)
+        let nextSpecial = bs === -1 ? bt : bt === -1 ? bs : bs < bt ? bs : bt
+        if (interp !== -1 && (nextSpecial === -1 || interp < nextSpecial)) nextSpecial = interp
+        const spanEnd = nextSpecial === -1 ? len : nextSpecial
+        feedPlainSpanToLiteralState(code, i, spanEnd, literalState)
+        i = spanEnd
+        if (i >= len) break
         const c = code[i] ?? ''
         if (c === '\\') {
             const dec = decodeEscapeAt(code, i, !literalState.tooLong)
@@ -295,31 +338,17 @@ export function scanTemplateLiteral(
             i = dec.next
             continue
         }
-        if (c === '$' && code[i + 1] === '{') {
-            out += '`' + '+('
+        if (c === '$') {
+            out += `${formatSensitiveTemplateSegment(literalState)}\`+(`
             braceDepthStack.push(0)
             lastToken = '('
             i += 2
             break
         }
-        if (c === '`') {
-            if (literalState.tooLong) {
-                out += '`'
-            } else {
-                const rawTrimmed = literalState.body
-                const trimmed =
-                    rawTrimmed.length <= 64 ? normalizeNfkcIfNonAscii(rawTrimmed) : rawTrimmed
-                out +=
-                    trimmed.length <= 64 && SENSITIVE_STRING_CONTENT.test(trimmed)
-                        ? `${trimmed}\``
-                        : '`'
-            }
-            lastToken = '`'
-            i++
-            break
-        }
-        appendBoundedLiteralChunk(literalState, c)
+        out += `${formatSensitiveTemplateSegment(literalState)}\``
+        lastToken = '`'
         i++
+        break
     }
     return { out, next: i, lastToken }
 }

@@ -3,22 +3,31 @@
  * and Exec Command (src/cli/commands/exec.ts)
  */
 
-import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
 import { Command } from 'commander'
+import {
+    resetTransformersModuleLoader,
+    setTransformersModuleLoader,
+} from '../../src/vector/vector-search-manager/model-cache.js'
 
-const { deterministicEmbedder } = vi.hoisted(() => {
-    const embed = (): Promise<{ data: Float32Array }> =>
-        Promise.resolve({ data: new Float32Array(16).fill(0.25) })
-    return { deterministicEmbedder: embed }
+const deterministicEmbedder = (): Promise<{ data: Float32Array }> =>
+    Promise.resolve({ data: new Float32Array(16).fill(0.25) })
+
+beforeAll(() => {
+    setTransformersModuleLoader(() =>
+        Promise.resolve({
+            pipeline: vi.fn().mockResolvedValue(deterministicEmbedder),
+            env: { allowRemoteModels: false, localModelPath: '' },
+        })
+    )
 })
 
-vi.mock('@huggingface/transformers', () => ({
-    pipeline: vi.fn().mockResolvedValue(deterministicEmbedder),
-    env: { allowRemoteModels: false, localModelPath: '' },
-}))
+afterAll(() => {
+    resetTransformersModuleLoader()
+})
 
 import {
     buildEntryPayload,

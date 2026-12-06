@@ -20,9 +20,16 @@ import {
     extractBatchArgsScope,
     firstDefinedNonBlank,
     firstNonEmptyString,
+    iterAuditUriEntries,
 } from './audit-batch-scope.js'
-export { firstDefinedNonBlank, firstNonEmptyString } from './audit-batch-scope.js'
-import type { AuditCategory, AuditEntry } from './types.js'
+export {
+    AUDIT_URI_KEYS,
+    AUDIT_URI_KEY_PAIRS,
+    firstDefinedNonBlank,
+    firstNonEmptyString,
+    iterAuditUriEntries,
+} from './audit-batch-scope.js'
+import type { AuditCategory } from './types.js'
 
 export interface AuditScopeMetadata {
     workspaceId?: string | undefined
@@ -34,34 +41,6 @@ const SENSITIVE_AUDIT_URI_RE =
 const SCHEMELESS_SENSITIVE_PATH_RE =
     /^(?:team|audit)(?:[/?#]|$)|^(?:metrics|insights)[/?#]/i
 
-export const AUDIT_URI_KEYS = [
-    'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'url', 'Url', 'resource',
-    'Resource', 'path', 'Path', 'target', 'Target', 'name', 'Name', 'ServerName', 'server_name',
-    'target_file', 'targetFile', 'absolute_path', 'AbsolutePath', 'file', 'File',
-    'filename', 'fileName',
-] as const
-
-export const AUDIT_URI_KEY_PAIRS: readonly { key: string; baseKey: string }[] = (() => {
-    const pairs: { key: string; baseKey: string }[] = []
-    for (const baseKey of AUDIT_URI_KEYS) {
-        pairs.push({ key: baseKey, baseKey })
-        if (!baseKey.startsWith('_')) {
-            pairs.push({ key: `_${baseKey}`, baseKey })
-        }
-    }
-    return pairs
-})()
-
-/** Yield `(rawKey, canonicalKey, value)` pairs for `AUDIT_URI_KEYS` and leading-underscore variants. */
-export function* iterAuditUriEntries(
-    rec: Record<string, unknown>
-): Generator<{ key: string; baseKey: string; val: unknown }> {
-    for (const { key, baseKey } of AUDIT_URI_KEY_PAIRS) {
-        if (key in rec) {
-            yield { key, baseKey, val: rec[key] }
-        }
-    }
-}
 const PROMPT_TARGET_KEYS = ['name', 'prompt', 'prompt_name', 'Name', 'promptName'] as const
 
 function isNormalizedSensitiveUri(normalized: string): boolean {
@@ -92,63 +71,7 @@ function resolveSensitiveCategoryFromNormalized(normalized: string, rawOrName: s
     return 'read'
 }
 
-function normalizeAuditCategory(raw: unknown): AuditCategory {
-    if (raw === 'read' || raw === 'write' || raw === 'admin' || raw === 'team' || raw === 'audit') {
-        return raw
-    }
-    return 'read'
-}
-
-function filterStringArray(val: unknown): string[] {
-    if (!Array.isArray(val)) return []
-    const out: string[] = []
-    for (const item of val) {
-        if (typeof item === 'string') out.push(item)
-    }
-    return out
-}
-
-function buildParsedAuditEntry(rec: Record<string, unknown>): AuditEntry | null {
-    if (
-        typeof rec['tool'] !== 'string' ||
-        typeof rec['timestamp'] !== 'string' ||
-        typeof rec['success'] !== 'boolean'
-    ) {
-        return null
-    }
-    if (rec['user'] !== undefined && rec['user'] !== null && typeof rec['user'] !== 'string') return null
-    if (rec['category'] !== undefined && typeof rec['category'] !== 'string') return null
-    if (rec['workspaceId'] !== undefined && typeof rec['workspaceId'] !== 'string') return null
-    if (rec['projectNumber'] !== undefined && typeof rec['projectNumber'] !== 'number') return null
-    return {
-        timestamp: rec['timestamp'],
-        requestId: typeof rec['requestId'] === 'string' ? rec['requestId'] : '',
-        ...(typeof rec['sessionId'] === 'string' ? { sessionId: rec['sessionId'] } : {}),
-        tool: rec['tool'],
-        category: normalizeAuditCategory(rec['category']),
-        scope: typeof rec['scope'] === 'string' ? rec['scope'] : '',
-        user: typeof rec['user'] === 'string' ? rec['user'] : null,
-        scopes: filterStringArray(rec['scopes']),
-        durationMs: typeof rec['durationMs'] === 'number' ? rec['durationMs'] : 0,
-        success: rec['success'],
-        ...(typeof rec['error'] === 'string' ? { error: rec['error'] } : {}),
-        ...(isRecord(rec['args']) ? { args: rec['args'] } : {}),
-        ...(typeof rec['tokenEstimate'] === 'number' ? { tokenEstimate: rec['tokenEstimate'] } : {}),
-        ...(typeof rec['workspaceId'] === 'string' ? { workspaceId: rec['workspaceId'] } : {}),
-        ...(typeof rec['projectNumber'] === 'number' ? { projectNumber: rec['projectNumber'] } : {}),
-    }
-}
-
-/** Parse one JSONL audit line; returns null for empty, unparseable, or malformed lines. */
-export function parseAuditLine(line: string | undefined): AuditEntry | null {
-    if (!line || line.trim().length === 0) return null
-    try {
-        const parsed: unknown = JSON.parse(line)
-        return isRecord(parsed) ? buildParsedAuditEntry(parsed) : null
-    } catch {
-        return null
-    }
-}
+export { parseAuditLine } from './audit-line-parser.js'
 
 export {
     compileAuditSearchFilters,
@@ -224,6 +147,20 @@ export function extractSensitiveTargetFromArgs(toolName: string, args: unknown):
     return undefined
 }
 
+function mayBeSensitiveResourceUri(raw: string): boolean {
+    const lower = raw.toLowerCase()
+    return (
+        lower.includes('team') ||
+        lower.includes('audit') ||
+        lower.includes('metrics') ||
+        lower.includes('insights') ||
+        raw.includes('%') ||
+        raw.includes('..') ||
+        raw.includes('\\') ||
+        /[\t\r\n]/.test(raw)
+    )
+}
+
 /** Whether a resource URI, team/admin prompt, or capability flags require unconditional audit logging. */
 export function isSensitiveAuditTarget(
     uriOrName: string,
@@ -235,6 +172,9 @@ export function isSensitiveAuditTarget(
         capabilities?.requiresAdminScope === true
     ) {
         return true
+    }
+    if (!mayBeSensitiveResourceUri(uriOrName)) {
+        return isSensitivePromptName(uriOrName)
     }
     const normalized = normalizeAuditResourceUri(uriOrName)
     return isNormalizedSensitiveUri(normalized) || isSensitivePromptName(uriOrName)
@@ -306,18 +246,22 @@ export function extractAuditScopeFromArgs(
         if (parsedProject !== undefined) projectNumber = parsedProject
         else if (rawProj !== undefined) explicitZeroProject = true
 
-        if (
+        const needsBatchFallback =
             (workspaceId === undefined && !explicitWildcardWorkspace) ||
             (projectNumber === undefined && !explicitZeroProject)
-        ) {
-            const batchScope = extractBatchArgsScope(args)
+        const batchScope = needsBatchFallback ? extractBatchArgsScope(args) : undefined
+        if (batchScope !== undefined) {
             if (workspaceId === undefined && !explicitWildcardWorkspace) {
-                if (batchScope.explicitWildcardWorkspace) explicitWildcardWorkspace = true
-                else if (batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
+                explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
+                if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) {
+                    workspaceId = batchScope.workspaceId
+                }
             }
             if (projectNumber === undefined && !explicitZeroProject) {
-                if (batchScope.explicitZeroProject) explicitZeroProject = true
-                else if (batchScope.projectNumber !== undefined) projectNumber = batchScope.projectNumber
+                explicitZeroProject = batchScope.explicitZeroProject
+                if (!explicitZeroProject && batchScope.projectNumber !== undefined) {
+                    projectNumber = batchScope.projectNumber
+                }
             }
             suppressBatchFallback = batchScope.suppressFallback
         }
@@ -331,7 +275,7 @@ export function extractAuditScopeFromArgs(
     return applyActiveSessionScopeFallback(baseScope, reqCtx, explicitWildcardWorkspace, runtime, explicitZeroProject)
 }
 
-/** Extract optional workspace_id / project_number query params or URI path repo from a memory:// URI. */
+/** Extract the repository path segment from a scoped `memory://` resource URL. */
 function extractRepoPathFromResourceUrl(parsed: URL): string | undefined {
     const host = parsed.hostname.toLowerCase()
     const stripped = parsed.pathname.replace(/^\/+/, '').trim()
@@ -396,27 +340,47 @@ export interface UriAuditScopeDetails {
     scope: AuditScopeMetadata
     explicitWildcardWorkspace: boolean
     explicitInvalidProject: boolean
+    explicitBlankWorkspace?: boolean
+    explicitBlankProject?: boolean
+    explicitZeroProject?: boolean
+    rawProjectParam?: string
 }
 
+/** Extract optional workspace_id / project_number query params or URI path scope from a memory:// URI. */
 export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetails {
     let workspaceId: string | undefined
     let projectNumber: number | undefined
     let explicitWildcardWorkspace = false
     let explicitInvalidProject = false
+    let explicitBlankWorkspace = false
+    let explicitBlankProject = false
+    let explicitZeroProject = false
+    let rawProjectParam: string | undefined
 
     try {
         const parsed = new URL(uri)
         const wsParam = parsed.searchParams.get('workspace_id')
         if (wsParam !== null) {
             const trimmedWs = wsParam.trim()
-            if (trimmedWs === '*') explicitWildcardWorkspace = true
-            else if (trimmedWs.length > 0) workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
+            if (trimmedWs.length === 0) explicitBlankWorkspace = true
+            else if (trimmedWs === '*') explicitWildcardWorkspace = true
+            else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
         }
         const projParam = parsed.searchParams.get('project_number')
-        if (projParam !== null && projParam.trim() !== '') {
+        const trimmedProj = projParam?.trim()
+        if (trimmedProj === '0') {
+            explicitZeroProject = true
+            explicitInvalidProject = true
+        } else if (projParam !== null && trimmedProj !== '') {
             const n = parseCanonicalPositiveInt(projParam)
             if (n !== undefined) projectNumber = n
-            else explicitInvalidProject = true
+            else {
+                explicitInvalidProject = true
+                rawProjectParam = projParam
+            }
+        } else if (projParam !== null) {
+            explicitBlankProject = true
+            rawProjectParam = projParam
         }
         if (workspaceId === undefined && !explicitWildcardWorkspace) {
             const rawRepo = extractRepoPathFromResourceUrl(parsed)
@@ -445,6 +409,10 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         },
         explicitWildcardWorkspace,
         explicitInvalidProject,
+        ...(explicitBlankWorkspace ? { explicitBlankWorkspace } : {}),
+        ...(explicitBlankProject ? { explicitBlankProject } : {}),
+        ...(explicitZeroProject ? { explicitZeroProject } : {}),
+        ...(rawProjectParam !== undefined ? { rawProjectParam } : {}),
     }
 }
 

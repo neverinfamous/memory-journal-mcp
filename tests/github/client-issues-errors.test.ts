@@ -153,7 +153,7 @@ describe('IssuesManager — branch coverage', () => {
 
         it('should return cached issues', async () => {
             const cached = [{ number: 1, title: 'cached' }]
-            client.setCache('issues:o:r:open:20', cached)
+            client.setCache('issues:o:r:open', cached)
             client.octokit = {} as any // enable the octokit check
             const result = await issues.getIssues('o', 'r')
             expect(result).toEqual(cached)

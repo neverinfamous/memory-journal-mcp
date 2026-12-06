@@ -10,6 +10,11 @@ vi.mock('../../src/handlers/resources/core/briefing/github-section.js', () => ({
 }))
 
 import { dynamicBriefingResource } from '../../src/handlers/resources/core/briefing/index.js'
+import {
+    __resetVectorNoticeCacheForTests,
+    collectStaleVectorUpgradeNotice,
+} from '../../src/handlers/resources/core/briefing/vector-notice.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { buildGitHubSection } from '../../src/handlers/resources/core/briefing/github-section.js'
 import { buildTeamContext } from '../../src/handlers/resources/core/briefing/context-section.js'
 import { logger } from '../../src/utils/logger.js'
@@ -39,6 +44,7 @@ vi.mock('../../src/handlers/resources/core/briefing/user-message.js', () => ({
 describe('Briefing Resources', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        __resetVectorNoticeCacheForTests()
     })
 
     it('dynamicBriefingResource handles URI extraction', async () => {
@@ -84,7 +90,13 @@ describe('Briefing Resources', () => {
 
         expect((result as any).data).toBeDefined()
         expect(getGitHubIntegration).not.toHaveBeenCalled()
-        expect(buildGitHubSection).toHaveBeenCalledWith(undefined, expect.anything(), undefined)
+        expect(buildGitHubSection).toHaveBeenCalledWith(
+            undefined,
+            expect.anything(),
+            undefined,
+            undefined,
+            expect.any(Function)
+        )
     })
 
     it('skips team context when includeTeam is false and skips insights when insights is false', async () => {
@@ -196,5 +208,55 @@ describe('Briefing Resources', () => {
                 githubConfigured: true,
             })
         )
+    })
+
+    it('skips getStats when isFormatVersionStale is false, clears cache on upgrade, caches probed stats within TTL, and never caches probe-less managers', () => {
+        const getStats = vi.fn().mockReturnValue({
+            formatVersionStale: true,
+            rebuildInProgress: false,
+            itemCount: 12,
+        })
+        const vm = { getStats }
+        const first = collectStaleVectorUpgradeNotice(
+            { db: {} as never, vectorManager: vm as never },
+            DEFAULT_BRIEFING_CONFIG,
+            'ws'
+        )
+        const second = collectStaleVectorUpgradeNotice(
+            { db: {} as never, vectorManager: vm as never },
+            DEFAULT_BRIEFING_CONFIG,
+            'ws'
+        )
+        expect(first?.itemCount).toBe(12)
+        expect(second?.itemCount).toBe(12)
+        expect(getStats).toHaveBeenCalledTimes(2)
+
+        const fastGetStats = vi.fn().mockReturnValue({
+            formatVersionStale: true,
+            rebuildInProgress: false,
+            itemCount: 9,
+        })
+        let stale = true
+        const fastVm = { isFormatVersionStale: vi.fn(() => stale), getStats: fastGetStats }
+        for (let i = 0; i < 2; i++) {
+            expect(
+                collectStaleVectorUpgradeNotice(
+                    { db: {} as never, vectorManager: fastVm as never },
+                    DEFAULT_BRIEFING_CONFIG,
+                    'ws'
+                )?.itemCount
+            ).toBe(9)
+        }
+        expect(fastGetStats).toHaveBeenCalledTimes(1)
+
+        stale = false
+        expect(
+            collectStaleVectorUpgradeNotice(
+                { db: {} as never, vectorManager: fastVm as never },
+                DEFAULT_BRIEFING_CONFIG,
+                'ws'
+            )
+        ).toBeUndefined()
+        expect(fastGetStats).toHaveBeenCalledTimes(1)
     })
 })

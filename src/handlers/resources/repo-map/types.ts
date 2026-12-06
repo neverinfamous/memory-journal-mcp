@@ -81,5 +81,4 @@ export interface RepoMapRenderInput {
     options: RepoMapQueryOptions
     gitRecency: GitRecencyResult | null
     anchors: RepoMapAnchorSummary | null
-    repoHintPath?: string | undefined
 }

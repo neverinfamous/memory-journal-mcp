@@ -1,11 +1,12 @@
 /**
  * Observability Module Barrel
  *
- * Re-exports all observability sub-modules:
+ * Re-exports core observability sub-modules:
  *   - token-estimator: byte-length heuristic for token counting
- *   - metrics: in-memory Map-based accumulator + singleton
+ *   - metrics: in-memory Map-based accumulator
  *   - interceptor: metrics-collecting tool handler wrapper
  *   - latency-tracker: per-tool sliding-window percentile tracker
+ *   - prometheus-formatter: Prometheus text exposition formatter
  */
 
 export {

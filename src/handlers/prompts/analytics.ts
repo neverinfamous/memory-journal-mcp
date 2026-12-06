@@ -3,6 +3,7 @@ import { parseDigestSnapshot } from '../../database/sqlite-adapter/entries/diges
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import { resourceWorkspace, sliceUntrustedInline, type BriefingConfig } from '../resources/shared.js'
+import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 
 /**
  * Build a concise analytics signal string for injection into standup/retro prompts.
@@ -113,7 +114,7 @@ function buildGoalTrackerPrompt(): InternalPromptDef {
                 id: e.id,
                 type: e.entryType,
                 timestamp: e.timestamp,
-                content: sliceUntrustedInline(e.content, 250, '...'),
+                content: sliceUntrustedInline(extractPreview(e.content, 250), 251),
             }))
 
             return {

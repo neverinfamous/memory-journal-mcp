@@ -293,6 +293,8 @@ export function assembleBriefingGitHub(input: {
         localGitStatus: unpacked.localGitStatus,
         openIssues: input.openIssues,
         openPRs,
+        ...(unpacked.issuesAndPrs.issuesCapped === true ? { openIssuesCapped: true } : {}),
+        ...(unpacked.issuesAndPrs.prsCapped === true ? { openPRsCapped: true } : {}),
         milestones: unpacked.milestones,
         insights: unpacked.insights,
         openIssueList: input.openIssueList,

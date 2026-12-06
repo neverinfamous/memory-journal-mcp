@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { SYSTEM_WRAPPER_VALUE_FLAGS } from '../argv/tool-specs.js';
+import { SYSTEM_WRAPPER_VALUE_FLAGS, parseEnvSplitFlagArg } from '../argv/tool-specs.js';
 import { type ShellProgramIR, collectProgramSegmentsRecursive } from '../shell-ir/shell-parser.js';
 import {
   DB_CLIENT_BASE_NAMES, MYSQL_VALUE_FLAGS, PSQL_VALUE_FLAGS, REDIS_OPTION_WITH_ARG, SQLITE_TWO_ARG_FLAGS,
@@ -131,7 +131,7 @@ export function findUnwrappedBodyCmdIndexWithDepth(
       const wrapTok = isWslWrap ? tok.toLowerCase() : tok;
       if (
         (activeWrapper === 'su' && (tok === '--command' || tok === '--command=' || parseSuCommandShortFlag(tok)?.attached === '')) ||
-        (activeWrapper === 'env' && (tok === '--split-string' || tok === '--split-string=' || parseEnvSplitShortFlag(tok)?.attached === '')) ||
+        (activeWrapper === 'env' && parseEnvSplitFlagArg(tok)?.attached === '') ||
         (isWslWrap && (wrapTok === '-e' || wrapTok === '--exec')) ||
         tok === '--'
       ) {
@@ -272,7 +272,8 @@ export function appendSegmentChunk(
 }
 
 export function isEnvSplitCommandPrefix(tokens: readonly string[], lastTok: string | undefined): boolean {
-  if (lastTok === undefined || (lastTok !== '--split-string' && lastTok !== '--split-string=' && parseEnvSplitShortFlag(lastTok)?.attached !== '')) return false;
+  const splitOpt = lastTok !== undefined ? parseEnvSplitFlagArg(lastTok) : null;
+  if (splitOpt === null || splitOpt.attached.length > 0) return false;
   let fbDepth = 0;
   let hasEnv = false;
   for (let i = 0; i < tokens.length; i++) {
@@ -389,11 +390,11 @@ export function hasPipedDbPasswordPrompt(base: string, rest: readonly string[]):
 
 const SSH_BODY_FAST_RE = /\bssh(?:\.exe)?\b/i;
 
-export function extractSshBodiesFromShellBody(body: string, irOrProvider?: ShellProgramIR | (() => ShellProgramIR)): string[] {
+export function extractSshBodiesFromShellBody(body: string, irOrProvider?: ShellProgramIR | (() => ShellProgramIR), isPwsh = false): string[] {
   if (!SSH_BODY_FAST_RE.test(body)) return [];
   const out: string[] = [];
   const preIr = typeof irOrProvider === 'function' ? irOrProvider() : irOrProvider;
-  for (const seg of collectProgramSegmentsRecursive(body, 'posix', { lineContinuationsStripped: true, normalizeVariables: false }, preIr)) {
+  for (const seg of collectProgramSegmentsRecursive(body, isPwsh ? 'pwsh' : 'posix', { lineContinuationsStripped: true, normalizeVariables: false }, preIr)) {
     const rawTokens = expandAttachedWrapperTokens(seg.argv);
     const cmdIdx = findUnwrappedBodyCmdIndex(rawTokens);
     const cmdTok = rawTokens[cmdIdx];

@@ -37,22 +37,25 @@ async function indexUpdatedTeamBatchEntries(
     input: TeamBatchUpdateInput,
     entries: JournalEntry[]
 ): ReturnType<typeof indexBatchEntries> {
-    const vectorUpdatedIds = new Set(
-        input.updates
-            .filter(
-                (u) =>
-                    u.content !== undefined ||
-                    u.tags !== undefined ||
-                    u.entry_type !== undefined
-            )
-            .map((u) => u.entry_id)
-    )
+    const vectorUpdatedIds = new Set<number>()
+    for (const u of input.updates) {
+        if (
+            u.content !== undefined ||
+            u.tags !== undefined ||
+            u.entry_type !== undefined ||
+            u.anchors !== undefined
+        ) {
+            vectorUpdatedIds.add(u.entry_id)
+        }
+    }
+    const entryIds: number[] = []
+    for (const e of entries) entryIds.push(e.id)
     return indexBatchEntries({
         progress: context.progress,
         vectorManager: context.teamVectorManager,
         db: teamDb,
         autoIndex: input.auto_index,
-        entryIds: entries.map((e) => e.id),
+        entryIds,
         entries,
         errorPrefix: 'Team entry',
         doneMessage: 'Team batch update complete',
@@ -141,7 +144,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'team_batch_create_entries',
             title: 'Team Batch Create Entries',
-            description: 'Create multiple team journal entries at once. Max 50 per batch. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: You MUST use relationships (or related_to) to anchor entries to previous context.',
+            description: 'Create multiple team journal entries at once. Max 50 per batch. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: Pass relationships: [{ targetId, relationType }] per entry to link entries to previous context.',
             group: 'team',
             inputSchema: TeamBatchCreateEntriesSchemaMcp,
             outputSchema: TeamBatchCreateEntriesOutputSchema,

@@ -4,35 +4,43 @@ import {
   type PreHereCacheEntry,
   collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody, slicePreHereRawPrefix,
 } from './repl-herestring-parsers.js';
-import { PWSH_EXEC_FLAGS, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag } from '../argv/tool-specs.js';
+import { isKnownPwshBoolPrefix, parsePwshShellInvocation } from '../argv/shell-cli-parsers.js';
+import { PWSH_EXEC_FLAGS, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken } from '../argv/tool-specs.js';
 
 export { type PreHereCacheEntry, collectUnquotedHerestringBodies, extractPosixHerestringTail, extractPreCmdHerestringBody, slicePreHereRawPrefix };
 export { normalizePosixParamExpansions } from './repl-quote-decoder.js';
 
 const PWSH_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n])([^\r\n])/g;
+const PWSH_UNQUOTED_BACKTICK_ESC_RE = /`([^\r\n])/g;
 const PWSH_NON_DELIM_BACKTICK_ESC_RE = /`(?![0abefnrtv\r\n"'`;|&$])([^\r\n])/g;
 const CONTAINER_PWSH_UI_RE = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
 const PWSH_VER_NUM_RE = /^\d+(?:\.\d+)*$/;
 
-export function stripPwshBacktickEscapes(text: string): string { return text.includes('`') ? text.replace(PWSH_BACKTICK_ESC_RE, '$1') : text; }
+export function stripPwshBacktickEscapes(text: string, unquotedOnly = false): string {
+  if (!text.includes('`')) return text;
+  return text.replace(unquotedOnly ? PWSH_UNQUOTED_BACKTICK_ESC_RE : PWSH_BACKTICK_ESC_RE, '$1');
+}
 export function stripPwshNonDelimBacktickEscapes(text: string): string { return text.includes('`') ? text.replace(PWSH_NON_DELIM_BACKTICK_ESC_RE, '$1') : text; }
+
+const PWSH_HELP_SWITCHES: ReadonlySet<string> = new Set(['-h', '-help', '--help', '-?', '/?', '--version']);
 
 export function isContainerPwshNonInteractive(args: readonly string[], hasStdin = false): boolean {
   const { cmdIdx, boundary } = findPwshCommandIndex(args);
   let sawHelpOrBareV = false;
   for (let i = 0; i < boundary; i++) {
-    const a = (args[i] ?? '').toLowerCase();
+    const a = normalizePwshFlagToken((args[i] ?? '').toLowerCase());
     const colonIdx = a.indexOf(':');
     const head = colonIdx !== -1 ? a.slice(0, colonIdx) : a;
     const val = colonIdx !== -1 ? a.slice(colonIdx + 1) : '';
     if (head.length >= 4 && '-noexit'.startsWith(head) && val !== 'false' && val !== '$false' && val !== '0') return false;
-    if (a === '-h' || a === '--help' || a === '-?' || a === '--version') sawHelpOrBareV = true;
+    if (a === '-i' || a === '-interactive' || a === '--interactive') return false;
+    if (PWSH_HELP_SWITCHES.has(a)) sawHelpOrBareV = true;
     else if (a.length >= 2 && '-version'.startsWith(a)) {
       if (PWSH_VER_NUM_RE.test(args[i + 1] ?? '')) i++;
       else if (a === '-v' && i === boundary - 1) sawHelpOrBareV = true;
     } else if (isPwshValueFlag(a)) i++;
   }
-  const bLow = (args[boundary] ?? '').toLowerCase();
+  const bLow = normalizePwshFlagToken((args[boundary] ?? '').toLowerCase());
   const bHead = bLow.includes(':') ? bLow.slice(0, bLow.indexOf(':')) : bLow;
   if (cmdIdx === -1) return hasStdin || sawHelpOrBareV || isPwshFileFlag(bHead) || isPwshEncodedCommandFlag(bHead);
   const cmdTok = args[cmdIdx] ?? '';
@@ -99,11 +107,19 @@ const BUN_SUBCMD_SET: ReadonlySet<string> = new Set(['run', 'test', 'x', 'exec']
 
 export function findPwshCommandIndex(args: readonly string[]): { cmdIdx: number; boundary: number } {
   for (let i = 0; i < args.length; i++) {
-    const low = (args[i] ?? '').toLowerCase();
-    const head = low.includes(':') ? low.slice(0, low.indexOf(':')) : low;
+    const low = normalizePwshFlagToken((args[i] ?? '').toLowerCase());
+    const colonIdx = low.indexOf(':');
+    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
     if (head === '--' || isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) return { cmdIdx: -1, boundary: i };
     if (isPwshCommandFlag(head)) return { cmdIdx: i, boundary: i };
-    if (low.length >= 2 && '-version'.startsWith(low) ? PWSH_VER_NUM_RE.test(args[i + 1] ?? '') : isPwshValueFlag(low)) i++;
+    if (PWSH_HELP_SWITCHES.has(head)) continue;
+    if (head.length >= 2 && '-version'.startsWith(head)) {
+      if (colonIdx === -1 && PWSH_VER_NUM_RE.test(args[i + 1] ?? '')) i++;
+      continue;
+    }
+    if (colonIdx === -1 && isPwshValueFlag(head)) { i++; continue; }
+    if (isKnownPwshBoolPrefix(head) || low.startsWith('-')) continue;
+    return { cmdIdx: -1, boundary: i };
   }
   return { cmdIdx: -1, boundary: args.length };
 }
@@ -128,7 +144,7 @@ export function hasNodeDebuggerArg(args: readonly string[], allowInspectSubcmd =
     const eqIdx = arg.indexOf('=');
     const rawFlag = (eqIdx === -1 ? arg : arg.slice(0, eqIdx)).toLowerCase();
     const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
-    if (arg === '-e' || arg === '-p' || normFlag === '--eval' || normFlag === '--print' || isNodeShortEvalCluster(arg)) {
+    if (arg === '-e' || arg === '-p' || normFlag === '--eval' || normFlag === '--print' || isNodeShortEvalCluster(arg, mode === 'deno' || mode === 'bun')) {
       canInspectSubcmd = false;
       if (eqIdx === -1) i++;
       continue;
@@ -191,22 +207,10 @@ export function isWslNonInteractive(args: readonly string[]): boolean {
 
 export function isBodyWinShellOrWslInteractive(base: string, restArgs: readonly string[]): boolean {
   if (base === 'wsl') return !isWslNonInteractive(restArgs);
-  if (base === 'cmd') return hasCmdInteractiveKSwitch(restArgs) || (!restArgs.includes('/?') && !restArgs.some(a => /^(?:\/[^\s;|&/]+)*\/[cr]/i.test(a)));
+  if (base === 'cmd') return hasCmdInteractiveKSwitch(restArgs) || (!restArgs.includes('/?') && !restArgs.some(a => parseCmdExeSwitchArg(a)?.kind === 'c'));
   if (base !== 'pwsh' && base !== 'powershell') return false;
-  for (let i = 0; i < restArgs.length; i++) {
-    const low = (restArgs[i] ?? '').toLowerCase();
-    const cIdx = low.indexOf(':');
-    const head = cIdx === -1 ? low : low.slice(0, cIdx);
-    const val = cIdx === -1 ? '' : low.slice(cIdx + 1);
-    if (head.length >= 4 && '-noexit'.startsWith(head) && val !== 'false' && val !== '$false' && val !== '0') return true;
-    if (head === '-?' || head === '/?' || head === '-help' || head === '--help' || head === '-h') return false;
-    if (low === '-v' && i === restArgs.length - 1) return false;
-    if (isPwshFileFlag(head) || isPwshEncodedCommandFlag(head)) return false;
-    if (isPwshCommandFlag(head)) return val.length === 0 && i + 1 >= restArgs.length;
-    if (low.length >= 2 && '-version'.startsWith(low) ? PWSH_VER_NUM_RE.test(restArgs[i + 1] ?? '') : isPwshValueFlag(low)) { i++; continue; }
-    if (!low.startsWith('-')) return false;
-  }
-  return true;
+  const parsed = parsePwshShellInvocation(restArgs);
+  return parsed.kind === 'bare' || parsed.hasNoExit || (parsed.kind === 'inline-cmd' && !parsed.hasInlineOperand);
 }
 
 const PHP_VALUE_FLAGS: ReadonlySet<string> = new Set(['-c', '-d', '-z', '--php-ini', '--define', '--zend-extension']);
@@ -231,16 +235,45 @@ const RUBY_NON_EXEC_VALUE_CHARS: ReadonlySet<string> = new Set(['I', 'r', 'C', '
 const RUBY_EXEC_STOP_CHARS: ReadonlySet<string> = new Set(['e']);
 const PERL_SHORT_VALUE_CHARS: ReadonlySet<string> = new Set(['I', 'F', 'M', 'm', 'i', 'x', 'C', 'e', 'E']);
 const PERL_TRAILING_VAL_CHARS: ReadonlySet<string> = new Set(['I', 'F']);
-const NODE_SHORT_EVAL_ALPHA_RE = /^-[a-zA-Z]{2,}$/;
+export const JS_SHORT_STOP_VAL_CHARS: ReadonlySet<string> = new Set(['r', 'C', 'L', 'd', 'l', 'F', 'P']);
 
-export function isNodeShortEvalCluster(arg: string): boolean {
-  if (!NODE_SHORT_EVAL_ALPHA_RE.test(arg)) return false;
+export interface JsShortClusterInfo {
+  readonly hasInteractive: boolean;
+  readonly hasEval: boolean;
+  readonly consumesNext: boolean;
+}
+
+/**
+ * [INTENT]: Classify single-dash JS runtime short-flag clusters (`-ie`, `-pe`, `-ep`, `-ei`, `-ir`, `-ri`, `-ce`).
+ * Short flags before `'e'`/`'p'` can combine `-i`; once `'e'`/`'p'` or a stop-value flag (`-r`/`-C` or `bun -c`) is
+ * reached, trailing characters belong to attached operands so `'i'` after them (e.g., `-ei`, `-ri`) is not treated
+ * as interactive.
+ */
+export function inspectJsShortCluster(arg: string, isBunOrDeno = false): JsShortClusterInfo | null {
+  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 2 || arg.includes('=')) return null;
+  let hasInteractive = false;
+  let hasEval = false;
+  let consumesNext = false;
   for (let i = 1; i < arg.length; i++) {
-    const ch = arg[i] ?? '';
-    if (ch === 'e' || ch === 'p') return true;
-    if (ch === 'r' || ch === 'C') return false;
+    const ch = arg.charAt(i);
+    if (ch === 'e' || ch === 'p') {
+      hasEval = true;
+      consumesNext = true;
+      break;
+    }
+    if (JS_SHORT_STOP_VAL_CHARS.has(ch) || (isBunOrDeno && ch === 'c')) {
+      consumesNext = i === arg.length - 1;
+      break;
+    }
+    if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return null;
+    if (ch === 'i') hasInteractive = true;
   }
-  return false;
+  return { hasInteractive, hasEval, consumesNext };
+}
+
+export function isNodeShortEvalCluster(arg: string, isBunOrDeno = false): boolean {
+  if (arg.length < 3) return false;
+  return inspectJsShortCluster(arg, isBunOrDeno)?.hasEval === true;
 }
 
 function matchesTrailingShortChar(arg: string, endChars: ReadonlySet<string>, stopChars: ReadonlySet<string>): boolean {

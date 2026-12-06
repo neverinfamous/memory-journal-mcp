@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../../types/index.js'
 import { getSearchTools } from '../../search/index.js'
 import { findCachedOrFallbackTool } from './cached-tool-lookup.js'
-import { assertSafeDirectoryPath, assertSafeFilePath, PathTraversalError } from '../../../../utils/security-utils.js'
+import { assertSafeDirectoryPathAsync, assertSafeFilePathAsync, PathTraversalError } from '../../../../utils/security-utils.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import {
     DUMMY_GREP_SEARCH_TOOL_NAMES,
@@ -57,7 +57,7 @@ async function runFilesystemGrepSearch(
     } catch {
         stat = null
     }
-    // [INVARIANT] M5: an explicit-but-missing search_path is an error, not a silent reroute.
+    // [INVARIANT] An explicit-but-missing search_path is an error, not a silent reroute.
     if (stat === null) {
         return {
             success: false,
@@ -74,14 +74,14 @@ async function runFilesystemGrepSearch(
     try {
         let matches
         if (stat.isFile()) {
-            assertSafeFilePath(searchPath, allowedRoots)
+            await assertSafeFilePathAsync(searchPath, allowedRoots)
             matches = await searchSingleFileAsync(searchPath, query, {
                 filePattern,
                 caseInsensitive,
                 isRegex,
             })
         } else {
-            assertSafeDirectoryPath(searchPath, allowedRoots)
+            await assertSafeDirectoryPathAsync(searchPath, allowedRoots)
             matches = await searchDirectoryAsync(searchPath, query, {
                 filePattern,
                 caseInsensitive,
@@ -214,7 +214,7 @@ export async function handleGrepSearch(
 
     if (searchPath !== undefined) {
         try {
-            assertSafeDirectoryPath(searchPath, allowedRoots)
+            await assertSafeDirectoryPathAsync(searchPath, allowedRoots)
         } catch (err) {
             return {
                 success: false,
@@ -242,6 +242,11 @@ export async function handleGrepSearch(
 
     return {
         success: false,
+        error: `Directory '${searchPath}' was not found or yielded 0 matches for '${query}'.`,
+        code: 'RESOURCE_NOT_FOUND',
+        category: 'resource',
+        suggestion: "Provide a valid 'search_path' for codebase search or use 'search_entries' for journal search.",
+        recoverable: true,
         matches: [],
         totalMatches: 0,
         _healing_note: `🛠️ AUTONOMOUS HEALING: '${toolName}' was executed, but directory was not found or yielded 0 matches. For codebase search, provide a valid 'search_path'. For journal search, use 'search_entries'.`,
@@ -274,7 +279,7 @@ export async function handleViewFile(
     const resolved = path.resolve(targetPath.trim())
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     try {
-        assertSafeFilePath(resolved, allowedRoots)
+        await assertSafeFilePathAsync(resolved, allowedRoots)
     } catch (err) {
         return {
             success: false,
@@ -318,7 +323,7 @@ export async function handleListDir(
     const dirToRead = targetDir !== undefined ? path.resolve(targetDir.trim()) : process.cwd()
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     try {
-        assertSafeDirectoryPath(dirToRead, allowedRoots)
+        await assertSafeDirectoryPathAsync(dirToRead, allowedRoots)
     } catch (err) {
         return {
             success: false,

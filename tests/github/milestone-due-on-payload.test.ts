@@ -7,10 +7,6 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('../../src/utils/logger.js', () => ({
-    logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
-}))
-
 import { MilestonesManager } from '../../src/github/github-integration/milestones.js'
 
 const milestoneData = {

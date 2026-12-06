@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - Shared factory for `adversarial-audit-*` prompt definitions.
  * [INTENT] Every audit prompt shares argument parsing, target sanitization, the opt-in Copilot
- * step, and the prior-audit section; only the name, tag, Copilot command, and body differ (L1).
+ * step, and the prior-audit section; only the name, tag, Copilot command, and body differ.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -18,7 +18,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-03-audit-pass124'
+export const AUDIT_PROMPT_REVISION = '2026-12-06-audit-pass149'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -118,9 +118,17 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
 export function buildStandardAuditClosing(copilotInstruction: string, priorAuditSection: string): string {
     return `2. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 3. Present findings table (incorporating Copilot findings if applicable).
-4. Await approval before applying fixes. Diagnostic scans are part of the audit. Do not edit project files until the user approves the plan.
+4. Await approval before applying fixes. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes (run validation only after changes). Do not edit project files until the user approves the plan.
 5. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path. Do not add an audit plan file to the repository.
 **Rule**: If you don't make changes, do not commit.
 
 ${priorAuditSection}`
+}
+
+export function buildClosedLoopProposalGuidance(promptName: string): string {
+    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on concrete blind spots, false-positive traps, or workflow/diagnostic friction noticed during this run and include a concise **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or explicitly state \`None needed\` when clean) for portable refinements to \`${promptName}\` (strictly 100% repo-neutral JS/TS or general failure classes only — NEVER append repo-specific symbol names, internal filenames, or one-off fix histories; no machine-local paths or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). **Shift-Left Graduation First**: whenever a recurring defect class can be caught mechanically (ESLint AST rule, \`PreToolUse\` hook, schema/type check, or unit invariant test), propose graduating it into mechanical enforcement and pruning redundant prompt prose instead of lengthening the audit prompt. When invoked from a workspace starter prompt, companion skill, or scheduled automation, emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness-specific invariants to the target repository's \`AGENTS.md\` or invoking starter prompt.`
+}
+
+export function buildClosedLoopApplySentence(): string {
+    return 'At the end of the run, apply any user-approved `AP*`/`SP*` self-improvements to the canonical prompt (updating `AUDIT_PROMPT_REVISION` and prompt tests, then rebuilding/restarting the targeted MCP server if prompt handlers changed) and to any approved invoking starter prompt, companion skill, or automation.'
 }

@@ -15,16 +15,17 @@ import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
 import { MemoryJournalMcpError } from '../../types/errors.js'
 import type { MaintenanceManager } from '../../utils/maintenance-lock.js'
 import type { ServerOptions } from './types.js'
+import { schedulePostBootFormatUpgrade } from './vector-format-upgrade.js'
 
 /**
  * Helpers extracted from `initializeDependencies` (startup auto-prune, vector managers,
- * tool filter resolution, digest seeding). Behaviour is unchanged.
+ * tool filter resolution, digest seeding).
  */
 
 /**
  * Auto-prune low-importance old entries if any retention threshold is configured.
  * [INVARIANT] Must run after the `--config` file is loaded so the prune is scoped to the
- * effective default workspace/project (H3); `scope` carries those loaded values.
+ * effective default workspace/project; `scope` carries those loaded values.
  */
 export async function runStartupAutoPrune(
     db: IDatabaseAdapter,
@@ -198,7 +199,12 @@ function scheduleAutoRebuildVectorInits(
                 'primary-rebuild',
                 async () => {
                     if (isCancelled() || isManagerDisposed(primaryVectorManager)) return
-                    const rebuilt = await primaryVectorManager.rebuildIndex()
+                    // [INVARIANT] Startup auto-rebuild only backfills missing vectors; never
+                    // auto-force a full v1→v2 corpus re-embed during server startup (starves
+                    // stdio/HTTP readiness). Explicit `rebuild_vector_index` upgrades v1→v2.
+                    const rebuilt = await primaryVectorManager.rebuildIndex(undefined, {
+                        allowFormatUpgrade: false,
+                    })
                     const rebuildLog = {
                         module: 'McpServer',
                         entriesIndexed: rebuilt.indexed,
@@ -348,6 +354,19 @@ export function createVectorManagers(inputs: VectorManagerInputs): VectorManager
                 isCancelled
             )
 
+    const pendingVectorInit = Promise.allSettled(pendingInits).then(() => undefined)
+    const shouldCheckFormatUpgrade =
+        !eagerVectorInitDisabled || options.autoRebuildIndex === true || options.autoUpgradeVectors === true
+    const cancelFormatUpgradeTimer = shouldCheckFormatUpgrade
+        ? schedulePostBootFormatUpgrade(pendingVectorInit, {
+              primaryVectorManager,
+              primaryTeamVectorManager,
+              maintenanceManager,
+              autoUpgradeVectors: options.autoUpgradeVectors === true,
+              isCancelled,
+          })
+        : () => undefined
+
     const allManagers = [
         primaryVectorManager,
         testVectorManager,
@@ -356,9 +375,9 @@ export function createVectorManagers(inputs: VectorManagerInputs): VectorManager
     ].filter((m): m is VectorSearchManager => m !== undefined)
     const disposeVectorManagers = async (timeoutMs = 2_000): Promise<void> => {
         cancelled = true
+        cancelFormatUpgradeTimer()
         await Promise.allSettled(allManagers.map((m) => m.dispose(timeoutMs)))
     }
-    const pendingVectorInit = Promise.allSettled(pendingInits).then(() => undefined)
     return { vectorManager, teamVectorManager, pendingVectorInit, disposeVectorManagers }
 }
 

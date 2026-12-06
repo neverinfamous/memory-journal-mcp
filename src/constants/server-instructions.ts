@@ -9,24 +9,26 @@
 import type { ToolGroup } from '../types/index.js'
 import { getEnabledGroups, isToolGroup } from '../filtering/tool-filter.js'
 import { TOOL_GROUPS } from '../filtering/tool-constants.js'
-import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
-import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
+import {
+    sliceUntrustedInline,
+    sanitizeDisplayIdentifier,
+} from '../handlers/resources/fencing-helpers.js'
 import { extractPreview } from '../handlers/resources/core/briefing/preview-helpers.js'
 
-import { CORE_INSTRUCTIONS, CODE_MODE_INSTRUCTIONS } from './instructions/base.js';
-import { CORE_HELP } from './instructions/core.js';
-import { SEARCH_HELP } from './instructions/search.js';
-import { ANALYTICS_HELP } from './instructions/analytics.js';
-import { RELATIONSHIPS_HELP } from './instructions/relationships.js';
-import { IO_HELP } from './instructions/io.js';
-import { ADMIN_HELP } from './instructions/admin.js';
-import { CODEMODE_HELP } from './instructions/codemode.js';
-import { GIT_HELP } from './instructions/git.js';
-import { GITHUB_HELP } from './instructions/github.js';
-import { BACKUP_HELP } from './instructions/backup.js';
-import { GOTCHAS_HELP } from './instructions/gotchas.js';
-import { TEMPLATES_HELP } from './instructions/templates.js';
-import { TEAM_HELP } from './instructions/team.js';
+import { CORE_INSTRUCTIONS, CODE_MODE_INSTRUCTIONS } from './instructions/base.js'
+import { CORE_HELP } from './instructions/core.js'
+import { SEARCH_HELP } from './instructions/search.js'
+import { ANALYTICS_HELP } from './instructions/analytics.js'
+import { RELATIONSHIPS_HELP } from './instructions/relationships.js'
+import { IO_HELP } from './instructions/io.js'
+import { ADMIN_HELP } from './instructions/admin.js'
+import { CODEMODE_HELP } from './instructions/codemode.js'
+import { GIT_HELP } from './instructions/git.js'
+import { GITHUB_HELP } from './instructions/github.js'
+import { BACKUP_HELP } from './instructions/backup.js'
+import { GOTCHAS_HELP } from './instructions/gotchas.js'
+import { TEMPLATES_HELP } from './instructions/templates.js'
+import { TEAM_HELP } from './instructions/team.js'
 
 /**
  * Prompt definition for instruction generation
@@ -66,6 +68,20 @@ const HELP_GROUP_KEYS: readonly ToolGroup[] = [
     'team',
     'codemode',
 ]
+
+const LINE_BREAK_RE = /[\r\n\u2028\u2029]/
+
+/** Constrain SQLite timestamp metadata to single-line ISO-safe tokens before header interpolation. */
+function sanitizeEntryTimestamp(value: string): string {
+    const firstLine = value.split(LINE_BREAK_RE, 1)[0] ?? ''
+    return firstLine.replace(/[^0-9TtZz:.\-+ ]/g, '').trim().slice(0, 40)
+}
+
+/** Constrain SQLite entryType metadata to a single-line display identifier before header interpolation. */
+function sanitizeEntryType(value: string): string {
+    const firstLine = value.split(LINE_BREAK_RE, 1)[0] ?? ''
+    return sanitizeDisplayIdentifier(firstLine, 64)
+}
 
 /**
  * Build dynamic help pointers listing only the enabled groups.
@@ -112,10 +128,12 @@ function buildActiveGroupsSummary(enabledTools: Set<string>): string {
 // Public API
 // =============================================================================
 
+export type InstructionLevel = 'essential' | 'detailed' | 'full'
+
 /**
  * Generate dynamic instructions based on enabled tool groups and instruction level.
  *
- * Sections are conditionally included based on which tool groups are enabled:
+ * Sections are conditionally included based on which tool groups are enabled.
  *
  * @param enabledTools - Set of enabled tool names
  * @param prompts - Available prompt definitions
@@ -123,8 +141,6 @@ function buildActiveGroupsSummary(enabledTools: Set<string>): string {
  * @param enabledGroups - Optional pre-computed enabled groups; derived from enabledTools if omitted
  * @param config - Server configuration for context
  */
-export type InstructionLevel = 'essential' | 'detailed' | 'full'
-
 export function generateStandardInstructions(
     enabledTools: Set<string>,
     prompts: PromptDefinition[],
@@ -139,9 +155,12 @@ export function generateStandardInstructions(
     // Always start with core instructions (overview + behaviors)
     let instructions = CORE_INSTRUCTIONS
 
-    if (config?.defaultWorkspaceId) {
-        const safeWorkspace = sanitizeDisplayIdentifier(config.defaultWorkspaceId)
-        instructions += `\n\n### Multi-Tenancy\n**Active Workspace:** \`${safeWorkspace}\`\nAll entries and searches are isolated to this workspace by default. Prefer passing explicit \`workspace_id\` and \`project_number\` on writes (and \`workspace_id\` on reads/searches to override the active workspace). When omitted, \`workspace_id\` resolves from \`project_number\`, \`projectRegistry\`, or the active workspace.`
+    const rawWorkspace = config?.defaultWorkspaceId?.trim()
+    if (rawWorkspace !== undefined && rawWorkspace !== '' && rawWorkspace !== '*') {
+        const safeWorkspace = sanitizeDisplayIdentifier(rawWorkspace)
+        if (safeWorkspace.length > 0) {
+            instructions += `\n\n### Multi-Tenancy\n**Active Workspace:** \`${safeWorkspace}\`\nAll entries and searches are isolated to this workspace by default. Prefer passing explicit \`workspace_id\` and \`project_number\` on writes (and \`workspace_id\` on reads/searches to override the active workspace). When omitted, \`workspace_id\` resolves from \`project_number\`, \`projectRegistry\`, or the active workspace.`
+        }
     }
 
     // Code Mode snippet — only when codemode group is enabled
@@ -151,8 +170,10 @@ export function generateStandardInstructions(
 
     // Add latest entry snapshot for immediate context (compact format)
     if (level !== 'essential' && latestEntry) {
+        const safeTimestamp = sanitizeEntryTimestamp(latestEntry.timestamp)
+        const safeEntryType = sanitizeEntryType(latestEntry.entryType)
         const fencedPreview = sliceUntrustedInline(extractPreview(latestEntry.content, 120), 121)
-        instructions += `\n**Latest**: #${String(latestEntry.id)} (${latestEntry.timestamp}) ${latestEntry.entryType}\n> ${fencedPreview}\n`
+        instructions += `\n\n**Latest**: #${String(latestEntry.id)} (${safeTimestamp}) ${safeEntryType}\n> ${fencedPreview}`
     }
 
     // Always include help pointers, active groups summary, and prompts
@@ -166,13 +187,17 @@ export function generateStandardInstructions(
         instructions += `\n## Prompts (${String(prompts.length)})\n`
         instructions += 'Pre-built templates and guided workflows:\n'
         for (const prompt of prompts) {
-            instructions += `- \`${prompt.name}\` - ${prompt.description ?? ''}\n`
+            const safeName = prompt.name.replace(/[\r\n\u2028\u2029`]+/g, ' ').trim()
+            const safeDesc = prompt.description?.replace(/[\r\n\u2028\u2029]+/g, ' ').trim()
+            instructions +=
+                safeDesc !== undefined && safeDesc !== ''
+                    ? `- \`${safeName}\` - ${safeDesc}\n`
+                    : `- \`${safeName}\`\n`
         }
     }
 
     if (level === 'full') {
-        const gotchas = HELP_CONTENT.get('gotchas')
-        if (gotchas !== undefined) instructions += `\n\n${gotchas}`
+        instructions = `${instructions.trimEnd()}\n\n${GOTCHAS_HELP}`
     }
 
     return instructions
@@ -199,7 +224,7 @@ export function generateCodeModeInstructions(
     if (config?.instructionLevel === 'essential') {
         return standard
     }
-    return standard + '\n\n' + (HELP_CONTENT.get('codemode') ?? '')
+    return `${standard.trimEnd()}\n\n${CODEMODE_HELP}`
 }
 
 /**
@@ -208,17 +233,17 @@ export function generateCodeModeInstructions(
  * Other keys are feature-specific help (memory://help/{key}).
  */
 export const HELP_CONTENT: ReadonlyMap<string, string> = new Map([
-  ["core", CORE_HELP],
-  ["search", SEARCH_HELP],
-  ["analytics", ANALYTICS_HELP],
-  ["relationships", RELATIONSHIPS_HELP],
-  ["io", IO_HELP],
-  ["admin", ADMIN_HELP],
-  ["github", GITHUB_HELP],
-  ["git", GIT_HELP],
-  ["backup", BACKUP_HELP],
-  ["team", TEAM_HELP],
-  ["codemode", CODEMODE_HELP],
-  ["gotchas", GOTCHAS_HELP],
-  ["templates", TEMPLATES_HELP]
+    ['core', CORE_HELP],
+    ['search', SEARCH_HELP],
+    ['analytics', ANALYTICS_HELP],
+    ['relationships', RELATIONSHIPS_HELP],
+    ['io', IO_HELP],
+    ['admin', ADMIN_HELP],
+    ['github', GITHUB_HELP],
+    ['git', GIT_HELP],
+    ['backup', BACKUP_HELP],
+    ['team', TEAM_HELP],
+    ['codemode', CODEMODE_HELP],
+    ['gotchas', GOTCHAS_HELP],
+    ['templates', TEMPLATES_HELP],
 ])

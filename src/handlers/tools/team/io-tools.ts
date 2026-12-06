@@ -13,7 +13,6 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { AggregateMcpError } from '../../../types/errors.js'
 import { importMarkdownEntries, processImportBatch } from '../../../markdown/index.js'
-import { assertSafeDirectoryPath } from '../../../utils/security-utils.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { triggerTeamNotifications } from './helpers.js'
 import {
@@ -160,7 +159,6 @@ async function executeTeamImportMarkdown(
     if ('errorResponse' in authorCtx) {
         return authorCtx.errorResponse
     }
-    assertSafeDirectoryPath(input.source_dir, allowedRoots)
     await sendProgress(context.progress, 0, 2, 'Reading markdown files...')
     await sendProgress(context.progress, 1, 2, 'Importing team entries...')
     const result = await importMarkdownEntries(
@@ -192,10 +190,10 @@ async function executeTeamImportMarkdown(
         )
     }
 
+    await sendProgress(context.progress, 2, 2, 'Team import complete')
     if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
         triggerTeamNotifications(context)
     }
-    await sendProgress(context.progress, 2, 2, 'Team import complete')
     return result
 }
 
@@ -221,7 +219,6 @@ async function executeTeamImportExternal(
     }
 
     const allowedRoots = context.config?.allowedIoRoots ?? []
-    assertSafeDirectoryPath(input.source_dir, allowedRoots)
     const progress = context.progress
     await sendProgress(progress, 0, 3, 'Reading files...')
 
@@ -269,10 +266,10 @@ async function executeTeamImportExternal(
         )
     }
 
+    await sendProgress(progress, 3, 3, 'Team import complete')
     if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
         triggerTeamNotifications(context)
     }
-    await sendProgress(progress, 3, 3, 'Team import complete')
     return result
 }
 

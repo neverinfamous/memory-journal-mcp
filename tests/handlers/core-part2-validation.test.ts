@@ -48,7 +48,7 @@ describe('core-part2 strict validation & lifecycle coverage', () => {
     beforeEach(async () => {
         tmpDir = path.join(os.tmpdir(), `mj-core-p2-${crypto.randomUUID()}`)
         fs.mkdirSync(tmpDir, { recursive: true })
-        db = new DatabaseAdapter(path.join(tmpDir, 'test.db'))
+        db = new DatabaseAdapter(':memory:')
         await db.initialize()
         runtime = new ServerRuntime()
         config = {

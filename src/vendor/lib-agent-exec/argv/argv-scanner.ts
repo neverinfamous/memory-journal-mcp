@@ -46,13 +46,13 @@ export interface ShortClusterBreakdown {
   readonly attachedValue: string | undefined;
 }
 
+const EMPTY_SHORT_PREFIX_FLAGS: readonly string[] = [];
+
 /**
  * [INTENT]: Deterministically decompose a single-dash short option cluster (`-sSLo`, `-sSLonul`, `-Lf/mnt/c/x`)
  * without backtracking regexes. Returns `null` when `arg` is not a valid short option cluster or contains
  * disallowed boolean prefix characters when `allowedBoolChars` is provided.
  */
-const EMPTY_SHORT_PREFIX_FLAGS: readonly string[] = [];
-
 export function parseShortOptionCluster(
   arg: string,
   valueChars: ReadonlySet<string>,
@@ -159,7 +159,7 @@ function tryExpandSpaceBundledTokens(
   unwrapped: string,
   wasQuoted: boolean,
   spec: ToolArgvSpec,
-): { tokens: ParsedArgToken[]; outerConsumed: 1 | 2 } | null {
+): { tokens: ParsedArgToken[]; outerConsumed: 1 | 2 | 3 } | null {
   if (!unwrapped.startsWith('-') || (!unwrapped.includes(' ') && !unwrapped.includes('\t'))) return null;
   const parts = tokenizeArgs(unwrapped);
   const head = parts[0];
@@ -167,7 +167,7 @@ function tryExpandSpaceBundledTokens(
   if (parts.length === 1 && head === unwrapped) return null;
   const normHead = normalizeFlagKey(head, spec);
   let scanParts = parts;
-  let outerConsumed: 1 | 2 = 1;
+  let outerConsumed: 1 | 2 | 3 = 1;
   if (spec.twoValueFlags.has(normHead) && parts.length === 2) {
     if (wasQuoted || outerIdx + 1 >= args.length) return null;
     const nextVal = args[outerIdx + 1];
@@ -176,26 +176,47 @@ function tryExpandSpaceBundledTokens(
     outerConsumed = 2;
   }
   const inner = scanArgvInternal(scanParts, spec, true);
+  let consumedFromOuter: 1 | 2 | 3 = outerConsumed;
   const mapped: ParsedArgToken[] = inner.map((tok, idx): ParsedArgToken => {
     if (tok.kind === 'double-dash') return { kind: 'double-dash', rawIndex: outerIdx };
     if (tok.kind === 'env-assign') return { ...tok, rawIndex: outerIdx };
     if (tok.kind === 'positional') return { ...tok, rawIndex: outerIdx };
     const isLast = idx === inner.length - 1;
-    const trailingNeedsNext = outerConsumed === 1 && isLast && !wasQuoted && tok.value === undefined
+    const isTrailingTwoVal = !wasQuoted && isLast && spec.twoValueFlags.has(tok.canonicalKey);
+    let nextVal = tok.value;
+    let nextSecondVal = tok.secondValue;
+    let extraConsumed = 0;
+    if (isTrailingTwoVal && tok.value === undefined && outerIdx + 2 < args.length) {
+      nextVal = args[outerIdx + 1];
+      nextSecondVal = args[outerIdx + 2];
+      extraConsumed = 2;
+    } else if (isTrailingTwoVal && tok.value === undefined && outerIdx + 1 < args.length) {
+      nextVal = args[outerIdx + 1];
+      extraConsumed = 1;
+    } else if (isTrailingTwoVal && tok.value !== undefined && tok.secondValue === undefined && outerIdx + 1 < args.length) {
+      nextSecondVal = args[outerIdx + 1];
+      extraConsumed = 1;
+    } else if (
+      outerConsumed === 1 && isLast && !wasQuoted && tok.value === undefined
       && (spec.valueFlags.has(tok.canonicalKey) || (tok.canonicalKey.length === 2 && tok.canonicalKey.startsWith('-') && spec.shortValueChars.has(tok.canonicalKey.charAt(1))))
-      && outerIdx + 1 < args.length;
-    if (trailingNeedsNext) outerConsumed = 2;
+      && outerIdx + 1 < args.length
+    ) {
+      nextVal = args[outerIdx + 1];
+      extraConsumed = 1;
+    }
+    if (extraConsumed > 0) consumedFromOuter = outerConsumed + extraConsumed === 3 ? 3 : 2;
     return {
       ...tok,
       raw,
       rawIndex: outerIdx,
-      consumedCount: outerConsumed === 2 ? 2 : 1,
+      consumedCount: consumedFromOuter,
       isQuotedRaw: wasQuoted,
-      value: trailingNeedsNext ? args[outerIdx + 1] : tok.value,
-      valueSource: tok.valueSource === 'next-arg' || trailingNeedsNext ? 'space-bundled' : tok.valueSource,
+      value: nextVal,
+      secondValue: nextSecondVal,
+      valueSource: tok.valueSource === 'next-arg' || extraConsumed > 0 ? 'space-bundled' : tok.valueSource,
     };
   });
-  return { tokens: mapped, outerConsumed };
+  return { tokens: mapped, outerConsumed: consumedFromOuter };
 }
 
 function scanShortOrFallbackFlagToken(
@@ -280,17 +301,18 @@ function scanSingleFlagToken(
   }
 
   const norm = normalizeFlagKey(unwrapped, spec);
-  if (!wasQuoted && spec.twoValueFlags.has(norm) && i + 2 < args.length) {
+  if (!wasQuoted && spec.twoValueFlags.has(norm) && i + 1 < args.length) {
+    const hasSecond = i + 2 < args.length;
     return {
       kind: 'flag',
       raw,
       rawIndex: i,
-      consumedCount: 3,
+      consumedCount: hasSecond ? 3 : 2,
       canonicalKey: norm,
       isQuotedRaw: false,
       clusterChars: undefined,
       value: args[i + 1],
-      secondValue: args[i + 2],
+      secondValue: hasSecond ? args[i + 2] : undefined,
       valueSource: 'next-arg',
     };
   }

@@ -103,7 +103,7 @@ async function runLockedRestore(
             await db.validateRestoreTarget(filename)
         }
         await sendProgress(progress, 1, 3, 'Preparing restore...')
-        // [INVARIANT] C10: Create an automatic pre-restore backup inside the
+        // [INVARIANT] Create an automatic pre-restore backup inside the
         // maintenance lock before replacing database contents; abort if it fails.
         const preRestoreBackup = await db.exportToFile(`pre_restore_${String(Date.now())}`)
         await sendProgress(progress, 2, 3, 'Restoring database from backup...')

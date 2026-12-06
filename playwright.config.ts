@@ -32,7 +32,7 @@ const createWebServerConfig = (workerIndex: number) => {
             TEAM_DB_PATH: `./.test-output/e2e/test-e2e-team-worker-${workerIndex}.db`,
             TEAM_AUTHOR: 'Alice',
             DEFAULT_PROJECT_NUMBER: '1',
-            ALLOWED_IO_ROOTS: path.join(process.cwd(), '.test-output', 'e2e'),
+            ALLOWED_IO_ROOTS: process.cwd(),
             METRICS_EXPORT: 'prometheus',
             MEMORY_JOURNAL_CONFIG: path.join(process.cwd(), 'tests', 'e2e', 'empty-config.json'),
             // [INTENT] Staleness checks refuse a workspace that has no registered repository path.

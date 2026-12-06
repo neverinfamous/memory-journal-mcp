@@ -22,12 +22,20 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true })
     })
 
-    it('normalizes Windows slashes, leading ./, and #symbol suffixes while rejecting traversal', () => {
+    it('normalizes Windows slashes, leading ./, :line ranges, and #symbol suffixes while rejecting traversal, UNC, drives, ADS, and Win32 devices', () => {
         expect(normalizeAnchorFilePath('./src\\handlers\\repo.ts#buildMap')).toBe('src/handlers/repo.ts')
+        expect(normalizeAnchorFilePath('src/handlers/repo.ts:L10-L20')).toBe('src/handlers/repo.ts')
+        expect(normalizeAnchorFilePath('src/handlers/repo.ts:42')).toBe('src/handlers/repo.ts')
         expect(normalizeAnchorFilePath('/src/index.ts/')).toBe('src/index.ts')
         expect(normalizeAnchorFilePath('')).toBeNull()
         expect(normalizeAnchorFilePath('../secret.ts')).toBeNull()
         expect(normalizeAnchorFilePath('src/../escape.ts')).toBeNull()
+        expect(normalizeAnchorFilePath('\\\\server\\share\\a.ts')).toBeNull()
+        expect(normalizeAnchorFilePath('//server/share/a.ts')).toBeNull()
+        expect(normalizeAnchorFilePath('C:\\repo\\a.ts')).toBeNull()
+        expect(normalizeAnchorFilePath('src/a.ts:stream')).toBeNull()
+        expect(normalizeAnchorFilePath('src/CON')).toBeNull()
+        expect(normalizeAnchorFilePath('src/NUL.txt')).toBeNull()
     })
 
     it('aggregates active and stale anchors per file, rolls up ancestor directories, and enforces workspace/project isolation', () => {

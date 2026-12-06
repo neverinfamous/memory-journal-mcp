@@ -707,6 +707,46 @@ describe('buildGitHubSection', () => {
         expect(getWorkflowRuns).toHaveBeenCalledTimes(1)
     })
 
+    it('keeps the open PR list accurate when copilotReviews is on without prStatusBreakdown (open-only fetch + separate Copilot fetch)', async () => {
+        const getPullRequests = vi.fn().mockImplementation((_o: string, _r: string, state: string) => {
+            if (state === 'open') {
+                return Promise.resolve([
+                    { number: 3, title: 'Old open PR', url: 'https://github.com/org/repo/pull/3', state: 'OPEN' },
+                ])
+            }
+            return Promise.resolve(
+                Array.from({ length: 10 }, (_v, i) => ({
+                    number: 100 + i,
+                    title: `Merged PR ${String(i)}`,
+                    url: `https://github.com/org/repo/pull/${String(100 + i)}`,
+                    state: 'MERGED',
+                }))
+            )
+        })
+        const getCopilotReviewSummary = vi.fn().mockResolvedValue({
+            state: 'approved',
+            comments: [],
+        })
+        const github = createMockGitHub({
+            getPullRequests,
+            getCopilotReviewSummary,
+        })
+        const result = await buildGitHubSection(
+            github as never,
+            defaultConfig({
+                prCount: 2,
+                prStatusBreakdown: false,
+                copilotReviews: true,
+            }) as never
+        )
+
+        expect(getPullRequests).toHaveBeenCalledWith('neverinfamous', 'memory-journal-mcp', 'open', 2)
+        expect(getPullRequests).toHaveBeenCalledWith('neverinfamous', 'memory-journal-mcp', 'all', 10)
+        expect(result!.openPRs).toBe(1)
+        expect(result!.openPrList?.map((p) => p.number)).toEqual([3])
+        expect(result!.copilotReviews?.reviewed).toBeGreaterThan(0)
+    })
+
     // ========================================================================
     // Top-level error
     // ========================================================================

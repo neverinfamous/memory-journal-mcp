@@ -6,6 +6,7 @@
 
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { classifyUseTestDbKey } from '../../utils/use-test-db-key.js'
 import { wrapResult } from '../worker-result-proxy.js'
 import { wrapPromise } from '../proxy-helpers.js'
 import { IMMUTABLE_PROXY_TRAPS, isCallable } from './result-proxy-aliases.js'
@@ -83,7 +84,7 @@ export function createEntriesDomainProxy(target: Record<string, unknown>): unkno
         get(targetFn, p, receiver): unknown {
             if (p in targetFn) return Reflect.get(targetFn, p, receiver) as unknown
             if (typeof p === 'string') {
-                // [M7] Exact aliases are checked before the fuzzy group-namespace fallback.
+                // [INVARIANT] Exact aliases are checked before the fuzzy group-namespace fallback.
                 if (ENTRY_SEARCH_ALIASES.has(p) && typeof searchFn === 'function') return searchFn
                 if (ENTRY_CREATE_ALIASES.has(p) && typeof createFn === 'function') return createFn
                 if (ENTRY_GET_ALIASES.has(p) && typeof getFn === 'function') return getFn
@@ -334,10 +335,8 @@ const APPEND_META_FIELDS = [
     'autoContext',
     'is_personal',
     'isPersonal',
-    'project_id',
-    'projectId',
-    'project_name',
-    'projectName',
+    'project_id', 'projectId', 'project', 'projectNumber',
+    'project_name', 'projectName',
     'anchors',
     'relationships',
     'use_test_db',
@@ -373,7 +372,7 @@ function firstValidProjectNumber(record: Record<string, unknown>): number | stri
 
 function mergeUseTestDbKey(target: Record<string, unknown>, val: unknown): void {
     const existingKey = Object.keys(target).find(
-        (k) => k.replace(/_/g, '').toLowerCase() === 'usetestdb' && target[k] !== undefined
+        (k) => classifyUseTestDbKey(k) === 'match' && target[k] !== undefined
     )
     if (existingKey === undefined) {
         target['use_test_db'] = val
@@ -389,7 +388,7 @@ function mergeAppendMetadata(
     const merged: Record<string, unknown> = { ...first }
     for (const [key, val] of Object.entries(second)) {
         if (val === undefined) continue
-        if (key.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+        if (classifyUseTestDbKey(key) === 'match') {
             mergeUseTestDbKey(merged, val)
             continue
         }
@@ -431,12 +430,16 @@ export function createAppendInterceptor(
                 if (field === 'use_test_db' || field === 'useTestDb') continue
                 const val = metadata[field]
                 if (val === undefined || payload[field] !== undefined) continue
-                if ((field === 'workspace' || field === 'workspaceId') && typeof val === 'string' && val.trim() === '') continue
+                if ((field === 'workspace' || field === 'workspaceId' || field === 'project' || field === 'projectNumber') && typeof val === 'string' && val.trim() === '') continue
                 payload[field] = val
             }
             for (const [k, val] of Object.entries(metadata)) {
-                if (val !== undefined && k.replace(/_/g, '').toLowerCase() === 'usetestdb') {
+                if (val === undefined) continue
+                const testDbKind = classifyUseTestDbKey(k)
+                if (testDbKind === 'match') {
                     mergeUseTestDbKey(payload, val)
+                } else if (testDbKind === 'overpadded') {
+                    payload[k] = val
                 }
             }
         }

@@ -121,7 +121,7 @@ function buildEntryInsertTemplate(
     timestamp: string
 ): EntryTemplate {
     const { finalProjNum, finalWsId } = resolveInsertScope(context, input)
-    // [INVARIANT] M1 write guard: only canonical ENTRY_TYPES reach storage.
+    // [INVARIANT] Write guard: only canonical ENTRY_TYPES reach storage.
     const guarded = guardEntryTypeWrite(input.entryType ?? 'personal_reflection')
     const rawSig = input.significanceType
     return {

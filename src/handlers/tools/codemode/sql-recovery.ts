@@ -56,9 +56,13 @@ function unquoteSqlString(raw: string): string | null {
     return doubled.replace(/\\(['"\\])/g, '$1')
 }
 
+const SQL_RECOVERY_LEADING_PREFIX_RE =
+    /^(?:--|\/\*|\.(?:schema|tables)|\\d|\\dt|(?:SELECT|INSERT|UPDATE|DELETE|PRAGMA|SHOW|DESCRIBE|EXPLAIN|WITH|SCHEMA|TABLES)\b)/i
+
 function parseCleanRecoverableSql(code: string): string | null {
     if (!code || typeof code !== 'string') return null
     const trimmed = code.trim()
+    if (!SQL_RECOVERY_LEADING_PREFIX_RE.test(trimmed)) return null
     if (/\b(?:const|let|var|function|return|await|mj\.|import|export|\(\s*\)\s*=>)\b/.test(trimmed)) {
         return null
     }
@@ -196,6 +200,15 @@ function recoverSpecialTableSelect(
     return `return await mj.team.teamListAuthorAliases(${JSON.stringify(scopeFields)});`
 }
 
+function hasAggregateSelectHead(cleanSql: string): boolean {
+    const wherePos = findTopLevelSqlKeyword(cleanSql, 'WHERE')
+    const selectHead = (wherePos >= 0 ? cleanSql.slice(0, wherePos) : cleanSql).replace(
+        /'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"/g,
+        "''"
+    )
+    return /\b(?:COUNT|SUM|AVG|MIN|MAX)\s*\(/i.test(selectHead)
+}
+
 function recoverEntrySelect(
     cleanSql: string,
     tableName: string | undefined,
@@ -214,12 +227,7 @@ function recoverEntrySelect(
     ) {
         return null
     }
-    const wherePos = findTopLevelSqlKeyword(cleanSql, 'WHERE')
-    const selectHead = (wherePos >= 0 ? cleanSql.slice(0, wherePos) : cleanSql).replace(
-        /'(?:\\.|''|[^'\\])*'|"(?:\\.|""|[^"\\])*"/g,
-        "''"
-    )
-    if (/\b(?:COUNT|SUM|AVG|MIN|MAX)\s*\(/i.test(selectHead)) return null
+    if (hasAggregateSelectHead(cleanSql)) return null
     if (idVal !== undefined) {
         if (extractTopLevelWhereLikeQuery(whereClause) !== undefined) return null
         if (Object.keys(scopeFields).length === 0) {
@@ -339,10 +347,11 @@ export function extractAndRecoverSqlCode(code: string): string | null {
     const idVal = extractTopLevelWhereId(whereClause)
     const scopeFields = scopeFromSqlLiterals(cleanSql)
 
-    if (/^SELECT\b/i.test(cleanSql) && tableName !== undefined && SPECIAL_TABLES.has(tableName)) {
-        return recoverSpecialTableSelect(cleanSql, tableName, whereClause, idVal, limitVal, scopeFields)
-    }
     if (/^SELECT\b/i.test(cleanSql)) {
+        if (hasAggregateSelectHead(cleanSql)) return null
+        if (tableName !== undefined && SPECIAL_TABLES.has(tableName)) {
+            return recoverSpecialTableSelect(cleanSql, tableName, whereClause, idVal, limitVal, scopeFields)
+        }
         return recoverEntrySelect(cleanSql, tableName, whereClause, idVal, limitVal, scopeFields)
     }
     if (/^INSERT\s+INTO\b/i.test(cleanSql)) {

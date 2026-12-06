@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { ExecPayload } from './schema.js';
 import { getAgentExecReadmeUrl } from './resolver-flag.js';
 import { convertToWindowsPath } from './path-convert.js';
-import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { hasUnsafeWin32PathSyntax, isPathContained } from './path-safety.js';
 import type { ExecutionContext } from './interceptors/types.js';
 
 const CLI_SCRIPT_FILE_EXTS = new Set(['.ts', '.js', '.mjs', '.cjs', '.py', '.sh', '.bash', '.ps1', '.bat', '.cmd']);
@@ -76,16 +76,14 @@ const ALLOWED_PLUGIN_EXTS: ReadonlySet<string> = new Set(['.js', '.mjs', '.cjs',
 export function resolveContainedRealPath(candidatePath: string, rootPath: string): string | null {
   try {
     if (hasUnsafeWin32PathSyntax(candidatePath)) return null;
-    const realRootRaw = fs.realpathSync.native(path.resolve(rootPath));
+    const resolvedRoot = path.resolve(rootPath);
     const resolvedCandidate = path.resolve(candidatePath);
+    if (!isPathContained(resolvedCandidate, resolvedRoot)) return null;
     const lst = fs.lstatSync(resolvedCandidate, { throwIfNoEntry: false });
     if (lst === undefined || lst.isSymbolicLink() || !lst.isFile()) return null;
+    const realRootRaw = fs.realpathSync.native(resolvedRoot);
     const realCandidateRaw = fs.realpathSync.native(resolvedCandidate);
-    const realRoot = process.platform === 'win32' ? realRootRaw.toLowerCase() : realRootRaw;
-    const realCandidate = process.platform === 'win32' ? realCandidateRaw.toLowerCase() : realCandidateRaw;
-    const rel = path.relative(realRoot, realCandidate);
-    const contained = rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
-    return contained ? realCandidateRaw : null;
+    return isPathContained(realCandidateRaw, realRootRaw) ? realCandidateRaw : null;
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {
@@ -97,12 +95,12 @@ export function resolveContainedRealPath(candidatePath: string, rootPath: string
 
 export function isPathContainedInRoot(candidatePath: string, rootPath: string): boolean {
   try {
-    const realRootRaw = fs.realpathSync.native(path.resolve(rootPath));
-    const realCandidateRaw = fs.realpathSync.native(path.resolve(candidatePath));
-    const realRoot = process.platform === 'win32' ? realRootRaw.toLowerCase() : realRootRaw;
-    const realCandidate = process.platform === 'win32' ? realCandidateRaw.toLowerCase() : realCandidateRaw;
-    const rel = path.relative(realRoot, realCandidate);
-    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel));
+    const resolvedRoot = path.resolve(rootPath);
+    const resolvedCandidate = path.resolve(candidatePath);
+    if (!isPathContained(resolvedCandidate, resolvedRoot)) return false;
+    const realRootRaw = fs.realpathSync.native(resolvedRoot);
+    const realCandidateRaw = fs.realpathSync.native(resolvedCandidate);
+    return isPathContained(realCandidateRaw, realRootRaw);
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') {

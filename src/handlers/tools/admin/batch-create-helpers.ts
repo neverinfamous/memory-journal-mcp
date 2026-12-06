@@ -10,6 +10,7 @@ import { canonicalizeTeamAuthor, enforceTeamRbac } from '../team/rbac.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
 import { logger } from '../../../utils/logger.js'
 import { prefetchBatchCommitFiles, resolveEntryAnchors } from '../core/staleness-tools.js'
+import { inheritBatchProjectNumber } from './batch-vector-helpers.js'
 import type { BatchCreateEntriesSchema } from './schemas.js'
 
 type BatchEntryInput = z.infer<typeof BatchCreateEntriesSchema>['entries'][number]
@@ -30,7 +31,8 @@ function resolveBatchEntryScope(
     e: BatchEntryInput,
     rootProjectNumber: number | undefined,
     context: ToolContext,
-    rootWorkspaceId?: string
+    rootWorkspaceId?: string,
+    scopeCache?: Map<string, { wsId: string; pNumber: number }>
 ): ResolvedBatchScope {
     if (e.workspace_id?.trim() === '*' || rootWorkspaceId?.trim() === '*') {
         throw new ValidationError(
@@ -38,21 +40,29 @@ function resolveBatchEntryScope(
         )
     }
 
-    const itemNamesOtherWorkspace =
-        e.workspace_id !== undefined &&
-        rootWorkspaceId !== undefined &&
-        e.workspace_id.trim().toLowerCase() !== rootWorkspaceId.trim().toLowerCase()
-    const requestedProject =
-        e.project_number ?? (!itemNamesOtherWorkspace ? rootProjectNumber : undefined)
+    const inheritedProject = inheritBatchProjectNumber(
+        e.workspace_id,
+        e.project_number,
+        rootWorkspaceId,
+        rootProjectNumber
+    )
+    const requestedProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
+    const requestedWs = e.workspace_id ?? rootWorkspaceId
+    const cacheKey = `${requestedWs ?? '\x01'}\0${requestedProject ?? ''}`
+    const cached = scopeCache?.get(cacheKey)
+    if (cached !== undefined) {
+        return { e, wsId: cached.wsId, pNumber: cached.pNumber }
+    }
+
     const resolved = resolveProjectContext(
         {
-            workspace_id: e.workspace_id ?? rootWorkspaceId,
+            workspace_id: requestedWs,
             project_number: requestedProject,
         },
         context.config
     )
     const wsId = resolved.workspaceId
-    // [INVARIANT] C3: only fall back to the requested (root) project when the item did not
+    // [INVARIANT] Only fall back to the requested (root) project when the item did not
     // name its own workspace; never pair a foreign project with an explicit workspace/'default'.
     const pNumber =
         resolved.projectNumber ??
@@ -60,9 +70,10 @@ function resolveBatchEntryScope(
 
     if (pNumber === undefined || pNumber <= 0) {
         throw new ValidationError(
-            `project_number is required. Batch entry must be assigned to a valid project (failed to resolve project_number for workspace '${wsId}'). To find your project_number, read memory://agent-context/<repo> via read_resource, call mj.core.listProjects(), or check memory://briefing/<project-name>.`
+            `project_number is required. Batch entry must be assigned to a valid project (failed to resolve project_number for workspace '${wsId}'). To find your project_number, read memory://agent-context/{+repo} via read_resource, call mj.admin.listProjects(), or check memory://briefing/{+repo}.`
         )
     }
+    scopeCache?.set(cacheKey, { wsId, pNumber })
     return { e, wsId, pNumber }
 }
 
@@ -76,14 +87,10 @@ async function hydratePreparedBatchEntry(
     prefetchedCommitFiles?: ReadonlyMap<string, string[]>
 ): Promise<PreparedBatchEntry> {
     const { e, wsId, pNumber } = scoped
-    const issueUrl = await resolveIssueUrl(context, pNumber, e.issue_number, e.issue_url, wsId)
-    const resolvedAnchors = await resolveEntryAnchors(
-        e.anchors,
-        e.auto_context,
-        wsId,
-        context,
-        prefetchedCommitFiles
-    )
+    const [issueUrl, resolvedAnchors] = await Promise.all([
+        resolveIssueUrl(context, pNumber, e.issue_number, e.issue_url, wsId),
+        resolveEntryAnchors(e.anchors, e.auto_context, wsId, context, prefetchedCommitFiles),
+    ])
 
     return {
         shareWithTeam: e.share_with_team,
@@ -121,8 +128,9 @@ export async function prepareBatchCreateInputs(
     rootWorkspaceId?: string
 ): Promise<PreparedBatchEntry[]> {
     if (entries.length === 0) return []
+    const scopeCache = new Map<string, { wsId: string; pNumber: number }>()
     const scopedEntries = entries.map((e) =>
-        resolveBatchEntryScope(e, rootProjectNumber, context, rootWorkspaceId)
+        resolveBatchEntryScope(e, rootProjectNumber, context, rootWorkspaceId, scopeCache)
     )
     const prefetchedCommitFiles = await prefetchBatchCommitFiles(
         scopedEntries.map((item) => ({

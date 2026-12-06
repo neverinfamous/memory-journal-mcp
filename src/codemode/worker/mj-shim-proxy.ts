@@ -83,7 +83,13 @@ const DB_CONSTRUCTOR_PROPS = new Set<string>([
     'Database', 'Sqlite3', 'BetterSqlite3', 'better_sqlite3', 'betterSqlite3',
 ])
 
-const searchDomainCache = new WeakMap<object, unknown>()
+const CACHED_SHIM_PROPS = new Set<PropertyKey>([
+    'db', 'database', 'system', 'entries', 'entry', 'projects', 'project',
+    'schema', 'search', 'logger', 'fs', '__safeFs', 'safeFs', 'path', '__path',
+    'get', 'read', 'find', 'fetch',
+    'core', 'analytics', 'relationships', 'io', 'admin', 'github', 'git',
+    'backup', 'team', 'staleness', 'append',
+])
 
 function getGroupProp(target: Record<string, unknown>, group: string, prop: string): unknown {
     const g = target[group]
@@ -293,12 +299,8 @@ function resolveDomainAndDbMappingProp(
             })
     }
     if (prop === 'search' && 'search' in target) {
-        if (searchDomainCache.has(target)) return searchDomainCache.get(target)
         const searchDomain = createSearchDomainProxy(target)
-        if (searchDomain !== undefined) {
-            searchDomainCache.set(target, searchDomain)
-            return searchDomain
-        }
+        if (searchDomain !== undefined) return searchDomain
     }
     if (prop === 'append' && 'core' in target) {
         const appendFn = createAppendInterceptor(target)
@@ -352,27 +354,7 @@ export function createShimMjProxy(options: CreateShimMjOptions): Record<string, 
         get: (_fakeTarget: Record<string, unknown>, prop: string | symbol): unknown => {
             if (cachedShimProps.has(prop)) return cachedShimProps.get(prop)
             const resolved = resolveShimMjProp(prop, options, shimMj)
-            if (
-                prop === 'db' ||
-                prop === 'database' ||
-                prop === 'system' ||
-                prop === 'entries' ||
-                prop === 'entry' ||
-                prop === 'projects' ||
-                prop === 'project' ||
-                prop === 'schema' ||
-                prop === 'search' ||
-                prop === 'logger' ||
-                prop === 'fs' ||
-                prop === '__safeFs' ||
-                prop === 'safeFs' ||
-                prop === 'path' ||
-                prop === '__path' ||
-                prop === 'get' ||
-                prop === 'read' ||
-                prop === 'find' ||
-                prop === 'fetch'
-            ) {
+            if (CACHED_SHIM_PROPS.has(prop)) {
                 cachedShimProps.set(prop, resolved)
             }
             return resolved

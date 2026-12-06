@@ -82,13 +82,10 @@ function computeServerInstructions(
             [...enabledSet].every(
                 (t) => t === 'mj_execute_code' || t === 'update_configuration'
             ))
-    const mappedPrompts = prompts.map((p) => {
-        const prompt = p as { name: string; description?: string }
-        return {
-            name: prompt.name,
-            ...(prompt.description !== undefined ? { description: prompt.description } : {}),
-        }
-    })
+    const mappedPrompts = prompts.map((p) => ({
+        name: p.name,
+        ...(p.description !== undefined ? { description: p.description } : {}),
+    }))
 
     const instructionConfig = {
         ...(currentConfig.briefingConfig ?? {}),

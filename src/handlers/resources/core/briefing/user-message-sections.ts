@@ -51,18 +51,27 @@ export interface BriefingUserMessageOptions {
     includeTeam?: boolean | undefined
     teamConfigured?: boolean | undefined
     githubConfigured?: boolean | undefined
+    githubFeaturesEnabled?: boolean | undefined
     ioRootCount?: number | undefined
     hasLocalRepo?: boolean | undefined
     codeMapPath?: string | null | undefined
     deprecationWarnings?: string[] | undefined
+    vectorUpgradeNotice?:
+        | {
+              scope: 'personal' | 'team' | 'both'
+              itemCount: number
+              personalToolHint?: string | undefined
+              teamToolHint?: string | undefined
+          }
+        | undefined
     workspaceId?: string | undefined
 }
 
 /** [BOUNDARY] Only render workflow links that point at github.com without markdown/control chars. */
-const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"\p{Cc}]+$/u
+const SAFE_GITHUB_URL_RE = /^https:\/\/github\.com\/[^\s()<>[\]|\\'"\p{Cc}\p{Zl}\p{Zp}]+$/u
 
 /** Compute a short relative-age string (e.g. '3d ago', '5h ago') from an ISO timestamp */
-const relativeAge = (isoTimestamp: string): string | null => {
+export const relativeAge = (isoTimestamp: string): string | null => {
     try {
         const diffMs = Date.now() - new Date(isoTimestamp).getTime()
         if (!Number.isFinite(diffMs) || diffMs < 0) return null
@@ -193,12 +202,13 @@ export function buildTrackingParts(github: BriefingGitHub | null): string[] {
 }
 
 function appendIssueTracking(github: BriefingGitHub, trackingParts: string[]): void {
+    const count = `${String(github.openIssues)}${github.openIssuesCapped === true ? '+' : ''}`
     if (github.openIssueList && github.openIssueList.length > 0) {
         const titles = fenceUntrustedList(github.openIssueList.map((i) => `#${String(i.number)} ${i.title}`))
-        trackingParts.push(`Issues: ${String(github.openIssues)} open: ${escapeCell(titles)}`)
+        trackingParts.push(`Issues: ${count} open: ${escapeCell(titles)}`)
         return
     }
-    trackingParts.push(`Issues: ${String(github.openIssues)} open`)
+    trackingParts.push(`Issues: ${count} open`)
 }
 
 function formatActivePrLine(apr: NonNullable<BriefingGitHub['activePr']>): string {
@@ -226,12 +236,14 @@ function appendPullRequestTracking(github: BriefingGitHub, trackingParts: string
         trackingParts.push(formatActivePrLine(github.activePr))
     }
 
+    // [INVARIANT] Counts derived from a capped page are lower bounds: suffix `+`.
+    const capSuffix = github.openPRsCapped === true ? '+' : ''
     if (github.prStatusSummary) {
         const s = github.prStatusSummary
         const parts: string[] = []
-        if (s.open > 0) parts.push(`${String(s.open)} open`)
-        if (s.merged > 0) parts.push(`${String(s.merged)} merged`)
-        if (s.closed > 0) parts.push(`${String(s.closed)} closed`)
+        if (s.open > 0) parts.push(`${String(s.open)}${capSuffix} open`)
+        if (s.merged > 0) parts.push(`${String(s.merged)}${capSuffix} merged`)
+        if (s.closed > 0) parts.push(`${String(s.closed)}${capSuffix} closed`)
         const summaryText = parts.join(', ') || '0'
         if (github.openPrList && github.openPrList.length > 0) {
             const titles = fenceUntrustedList(github.openPrList.map((p) => `#${String(p.number)} ${p.title}`))
@@ -243,10 +255,10 @@ function appendPullRequestTracking(github: BriefingGitHub, trackingParts: string
     }
     if (github.openPrList && github.openPrList.length > 0) {
         const titles = fenceUntrustedList(github.openPrList.map((p) => `#${String(p.number)} ${p.title}`))
-        trackingParts.push(`PRs: ${String(github.openPRs)} open: ${escapeCell(titles)}`)
+        trackingParts.push(`PRs: ${String(github.openPRs)}${capSuffix} open: ${escapeCell(titles)}`)
         return
     }
-    trackingParts.push(`PRs: ${String(github.openPRs)} open`)
+    trackingParts.push(`PRs: ${String(github.openPRs)}${capSuffix} open`)
 }
 
 function appendMilestoneTracking(github: BriefingGitHub, trackingParts: string[]): void {
@@ -282,79 +294,20 @@ export function buildJournalParts(opts: BriefingUserMessageOptions): string[] {
         const summaryTool =
             opts.toolHints?.summary ??
             (opts.toolNaming === 'codemode' ? 'mj.core.getEntryById' : 'get_entry_by_id')
-        const summaryHint = opts.graphPivots !== undefined ? '' : ` (view: \`${summaryTool}\`)`
+        const summaryHint =
+            opts.graphPivots !== undefined || summaryTool === '' ? '' : ` (view: \`${summaryTool}\`)`
         journalParts.push(`Summary: ${escapeCell(fenceUntrustedList(summaryPreviews))}${summaryHint}`)
     }
     if (opts.teamLatestPreviews && opts.teamLatestPreviews.length > 0) {
         const teamTool =
             opts.toolHints?.team ??
             (opts.toolNaming === 'codemode' ? 'mj.team.teamGetEntryById' : 'team_get_entry_by_id')
+        const teamViewHint = teamTool !== '' ? ` (view: \`${teamTool}\`)` : ''
         journalParts.push(
-            `Team: ${escapeCell(fenceUntrustedList(opts.teamLatestPreviews))} (view: \`${teamTool}\`)`
+            `Team: ${escapeCell(fenceUntrustedList(opts.teamLatestPreviews))}${teamViewHint}`
         )
     }
     return journalParts
-}
-
-export function buildConfigLines(opts: BriefingUserMessageOptions): string[] {
-    const configLines: string[] = []
-    if (opts.isReadonly) configLines.push('mode: readonly')
-
-    const missing: string[] = []
-    if (opts.includeTeam === true && opts.teamConfigured === false) {
-        missing.push('team: no (TEAM_DB_PATH unset)')
-    }
-    if (opts.githubConfigured === false) {
-        missing.push('github: no (token unset)')
-    }
-    if (missing.length > 0) configLines.push(missing.join(' · '))
-
-    if (opts.ioRootCount !== undefined && opts.ioRootCount > 0) {
-        configLines.push(`IO: ${String(opts.ioRootCount)} root${opts.ioRootCount !== 1 ? 's' : ''}`)
-    }
-    return configLines
-}
-
-export function buildInsightsLines(opts: BriefingUserMessageOptions): string[] {
-    const insightsLines: string[] = []
-    appendRepoInsights(opts.github, insightsLines)
-    // [INTENT] With graph pivots on, density moves to the Graph row next to the other graph metrics.
-    appendAnalyticsInsights(opts.analyticsInsights, insightsLines, opts.graphPivots === undefined)
-    return insightsLines
-}
-
-function appendRepoInsights(github: BriefingGitHub | null, insightsLines: string[]): void {
-    if (github?.insights) {
-        const parts: string[] = []
-        if (github.insights.stars !== null) parts.push(`⭐ ${String(github.insights.stars)}`)
-        if (github.insights.forks !== null) parts.push(`🍴 ${String(github.insights.forks)}`)
-        if (github.insights.clones14d !== undefined) parts.push(`📦 ${String(github.insights.clones14d)}`)
-        if (github.insights.views14d !== undefined) parts.push(`👁️ ${String(github.insights.views14d)}`)
-        if (parts.length > 0) {
-            const trafficNote =
-                github.insights.clones14d !== undefined || github.insights.views14d !== undefined
-                    ? ' (14d)'
-                    : ''
-            insightsLines.push(`${parts.join(' · ')}${trafficNote}`)
-        }
-    }
-}
-
-function appendAnalyticsInsights(
-    analyticsInsights: BriefingInsights | undefined,
-    insightsLines: string[],
-    includeDensity = true,
-): void {
-    if (analyticsInsights === undefined) return
-    insightsLines.push(`📈 ${escapeCell(analyticsInsights.activityTrend)}`)
-    const metricParts: string[] = []
-    if (analyticsInsights.significanceSpike !== null)
-        metricParts.push(`🔥 ${escapeCell(analyticsInsights.significanceSpike)}`)
-    if (includeDensity && analyticsInsights.relationshipDensity !== undefined)
-        metricParts.push(`🔗 Density: ${escapeCell(String(analyticsInsights.relationshipDensity))}`)
-    if (metricParts.length > 0) insightsLines.push(metricParts.join(' · '))
-    if (analyticsInsights.staleProjects.length > 0)
-        insightsLines.push(`💤 ${String(analyticsInsights.staleProjects.length)} stale projects`)
 }
 
 export { buildGraphLines } from './graph-lines.js'

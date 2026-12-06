@@ -1,7 +1,6 @@
 /**
  * Top-level SQL trailing-clause validator for Code Mode SQL recovery and binding.
- * [INVARIANT] Extracted from `sql-literal-scope.ts` so `sql-literal-scope.ts` stays <= 450L
- * and worker-bundle imports stay strictly host-free.
+ * [BOUNDARY] Worker-thread safe: imports only `sql-literal-scope.ts` so worker-bundle imports stay strictly host-free.
  */
 
 import { advanceQuotedChar } from './sql-literal-scope.js'

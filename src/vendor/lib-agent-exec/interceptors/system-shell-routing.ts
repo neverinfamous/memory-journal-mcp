@@ -1,5 +1,6 @@
 // @ts-nocheck
 import path from 'node:path';
+import { normalizeToolBasename } from '../argv/tool-specs.js';
 import type { ExecPayload } from '../schema.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { classifyEvalCodeCached, getCachedEvalClassificationSpans, isJavaScriptOrTypeScriptCode, isPowerShellCode, isPythonCode } from '../eval-healer.js';
@@ -53,7 +54,7 @@ function stripLeadingComments(
     cursor = span.end;
   }
   if (hashChunks !== null) hashChunks.push(content.slice(cursor));
-  // Strip full-line `//` comments outside strings/heredocs while preserving URLs (`https://...`) and globs (`/tmp/*`).
+  // Strip full-line `//` comments outside quoted spans while preserving URLs (`https://...`) and globs (`/tmp/*`).
   const partiallyClean = hashChunks !== null ? hashChunks.join('') : content;
   if (!partiallyClean.includes('//')) return { commentFree: partiallyClean, spans };
   const lines = partiallyClean.split('\n');
@@ -417,7 +418,7 @@ const BODY_SCAN_SHELL_EXTS: ReadonlySet<string> = new Set(['.sh', '.bash', '.zsh
 export function resolvePayloadInterpAndExt(payload: ExecPayload): { baseInterp: string; scriptExt: string } {
   if (payload.type !== 'eval' && payload.type !== 'script') return { baseInterp: '', scriptExt: '' };
   return {
-    baseInterp: path.basename((payload.interpreter ?? '').toLowerCase()).replace(/\.(?:exe|cmd|bat)$/i, ''),
+    baseInterp: normalizeToolBasename(payload.interpreter ?? ''),
     scriptExt: payload.type === 'script' ? path.extname(payload.scriptPath).toLowerCase() : '',
   };
 }

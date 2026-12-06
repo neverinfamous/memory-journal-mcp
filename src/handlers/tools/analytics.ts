@@ -9,6 +9,7 @@ import type { ErrorResponse } from '../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { resolveWorkspaceId } from '../../utils/workspace-resolver.js'
 import { activeProjectRegistry, alignedProjectFilter } from '../../utils/write-scope.js'
 import {
@@ -21,7 +22,6 @@ import {
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 
-// Named constants (magic value extraction)
 const INACTIVE_THRESHOLD_DAYS = 7
 
 const PROJECT_NUMBER_ERROR =
@@ -94,10 +94,6 @@ function formatCrossProjectInsightsResponse(
         time_distribution: distribution,
     }
 }
-
-// ============================================================================
-// Output Schemas
-// ============================================================================
 
 const StatisticsOutputSchema = z
     .object({
@@ -205,10 +201,6 @@ const CrossProjectInsightsOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
-// Input Schemas
-// ============================================================================
-
 /** Strict schema — used inside handler for structured Zod errors */
 const GetStatisticsSchema = z.object({
     group_by: z.enum(['day', 'week', 'month']).optional().default('week'),
@@ -296,10 +288,14 @@ export function omitNonStrictCrossProjectKeys(params: unknown): unknown {
     if (typeof params !== 'object' || params === null || Array.isArray(params)) {
         return params
     }
+    if (!('query' in params) && !('limit' in params)) {
+        return params
+    }
     const cleaned: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(params)) {
+    for (const k in params) {
+        if (!Object.hasOwn(params, k)) continue
         if (k !== 'query' && k !== 'limit') {
-            cleaned[k] = v
+            cleaned[k] = Reflect.get(params, k)
         }
     }
     return cleaned
@@ -318,10 +314,6 @@ const CrossProjectInsightsInputSchemaMcp = z.object({
     query: z.unknown().optional().describe('Anti-Hallucination Hint: get_cross_project_insights does not take a query. It analyzes all entries.'),
     limit: z.unknown().optional().describe('Anti-Hallucination Hint: get_cross_project_insights does not take a limit.'),
 })
-
-// ============================================================================
-// Tool Definitions
-// ============================================================================
 
 function executeGetStatistics(
     params: unknown,
@@ -342,7 +334,7 @@ function executeGetStatistics(
             })
         }
         const resolvedProjectNumber = coerceAnalyticsProjectNumber(project_number)
-        // [INTENT] M1: project_breakdown spans all registered projects, so default the
+        // [INTENT] project_breakdown spans all registered projects, so default the
         // scope to '*' unless the caller named a workspace/project explicitly.
         const wsId =
             project_breakdown &&
@@ -363,7 +355,7 @@ function executeGetStatistics(
             wsId,
             ...(effectiveProjectFilter !== undefined ? [effectiveProjectFilter] : [])
         )
-        return { success: true, ...(stats as object), groupBy: group_by }
+        return { success: true, ...(isRecord(stats) ? stats : {}), groupBy: group_by }
     } catch (err) {
         return formatHandlerError(err)
     }
@@ -388,7 +380,7 @@ function executeGetCrossProjectInsights(
             )
         }
         const resolvedProjectNumber = coerceAnalyticsProjectNumber(input.project_number)
-        // [INTENT] M1: cross-project insights span all projects unless workspace_id or
+        // [INTENT] Cross-project insights span all projects unless workspace_id or
         // project_number is specified by the caller.
         const wsId =
             input.workspace_id === undefined && resolvedProjectNumber === undefined

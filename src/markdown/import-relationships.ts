@@ -36,7 +36,9 @@ export function linkImportedRelationships(
     projectNumber?: number,
     options?: LinkImportedOptions
 ): { linked: number; rejected: string[]; missingTargets: number[] } {
-    if (relationships === undefined) return { linked: 0, rejected: [], missingTargets: [] }
+    if (relationships === undefined || relationships.length === 0) {
+        return { linked: 0, rejected: [], missingTargets: [] }
+    }
     let linked = 0
     const missingTargetsSet = new Set<number>()
     const rejectedSet = new Set<string>()

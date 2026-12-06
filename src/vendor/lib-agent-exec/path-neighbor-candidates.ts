@@ -24,6 +24,9 @@ const MODIFIER_RE = /^(.+?)[._-](?:handlers?|controllers?|services?|routes?|rout
 const PREFIX_RE = /^(?:creates?|drops?|updates?|deletes?|gets?|lists?|reads?|writes?|adds?|removes?|finds?|search)[._-](.+?)\.(ts|js|tsx|jsx|mjs|cjs)$/i;
 const CODE_EXT_RE = /\.(ts|js|tsx|jsx|mjs|cjs)$/i;
 const TEST_FILE_RE = /\.(?:test|spec)\.(?:ts|js|tsx|jsx|mjs|cjs)$/i;
+const TOKEN_PERM_SPLIT_RE = /[-_.]+/;
+const WHITESPACE_RE = /\s/;
+const COMPOUND_SPLIT_RE = /[-_.]/;
 
 type ChildKindProbe = (name: string) => 'file' | 'dir' | null;
 
@@ -141,7 +144,7 @@ function stemOfName(name: string): string {
 
 function tokenPermutationKey(stem: string): string | null {
   if (!stem.includes('-') && !stem.includes('_') && !stem.includes('.')) return null;
-  const tokens = stem.toLowerCase().split(/[-_.]+/).filter(Boolean);
+  const tokens = stem.toLowerCase().split(TOKEN_PERM_SPLIT_RE).filter(Boolean);
   if (tokens.length < 2) return null;
   return tokens.sort().join('\0');
 }
@@ -157,8 +160,11 @@ interface DirNormIndex {
   byNormStem: Map<string, DirBucket>;
 }
 
+// [INVARIANT]: WeakMap index materialization is gated behind SEEN_NORM_ENTRIES/SEEN_PERM_ENTRIES WeakSet 2nd-visit checks so 1st-visit probes stay zero-allocation.
 const DIR_NORM_INDEX_CACHE = new WeakMap<readonly Dirent[], DirNormIndex>();
 const DIR_PERM_INDEX_CACHE = new WeakMap<readonly Dirent[], Map<string, DirBucket>>();
+const SEEN_NORM_ENTRIES = new WeakSet<readonly Dirent[]>();
+const SEEN_PERM_ENTRIES = new WeakSet<readonly Dirent[]>();
 
 function pushBucketEntry(map: Map<string, DirBucket>, key: string, entry: Dirent): void {
   let bucket = map.get(key);
@@ -210,65 +216,64 @@ function collectTokenPermutationCandidates(
   allowDirs: boolean,
   results: string[],
   getEntries: () => readonly Dirent[] | null,
-): string[] | null {
-  if (results.length > 0 || targetKey === null) return null;
+): void {
+  if (results.length > 0 || targetKey === null) return;
   const entries = getEntries();
-  if (entries === null) return null;
-  const byPermKey = getDirPermIndex(entries);
+  if (entries === null) return;
   const normBaseStemLen = normalizedEntryKey(baseStem).length;
-  const permBucket = byPermKey.get(targetKey);
-  if (permBucket !== undefined) {
-    if (allowDirs && baseExt.length === 0) {
-      for (const entry of permBucket.dirs) {
-        if (entry.name.length >= normBaseStemLen && normalizedEntryKey(entry.name).length === normBaseStemLen) {
+  if (!SEEN_PERM_ENTRIES.has(entries)) {
+    SEEN_PERM_ENTRIES.add(entries);
+    for (const entry of entries) {
+      if (isIgnoredEntryName(entry.name)) continue;
+      if (entry.isDirectory()) {
+        if (
+          allowDirs
+          && baseExt.length === 0
+          && entry.name.length >= normBaseStemLen
+          && normalizedEntryKey(entry.name).length === normBaseStemLen
+          && tokenPermutationKey(entry.name) === targetKey
+        ) {
+          results.push(path.join(dir, entry.name));
+        }
+      } else if (entry.isFile()) {
+        if (!extensionAccepted(entry.name, base, baseExt)) continue;
+        const stem = stemOfName(entry.name);
+        if (
+          stem.length >= normBaseStemLen
+          && normalizedEntryKey(stem).length === normBaseStemLen
+          && tokenPermutationKey(stem) === targetKey
+        ) {
           results.push(path.join(dir, entry.name));
         }
       }
     }
-    for (const entry of permBucket.files) {
-      if (!extensionAccepted(entry.name, base, baseExt)) continue;
-      const stem = stemOfName(entry.name);
-      if (stem.length >= normBaseStemLen && normalizedEntryKey(stem).length === normBaseStemLen) {
+    return;
+  }
+  const byPermKey = getDirPermIndex(entries);
+  const permBucket = byPermKey.get(targetKey);
+  if (permBucket === undefined) return;
+  if (allowDirs && baseExt.length === 0) {
+    for (const entry of permBucket.dirs) {
+      if (entry.name.length >= normBaseStemLen && normalizedEntryKey(entry.name).length === normBaseStemLen) {
         results.push(path.join(dir, entry.name));
       }
     }
   }
-  if (results.length > 0) return null;
-  const normIndex = getDirNormIndex(entries);
-  const normBase = normalizedEntryKey(base);
-  const fullBucket = normIndex.byNormFull.get(normBase);
-  const stemBucket = normIndex.byNormStem.get(normBase);
-  const normFallback: string[] = [];
-  if (allowDirs) {
-    const seenDirs = fullBucket !== undefined && stemBucket !== undefined ? new Set<Dirent>() : null;
-    if (fullBucket !== undefined) {
-      for (const entry of fullBucket.dirs) { seenDirs?.add(entry); normFallback.push(path.join(dir, entry.name)); }
-    }
-    if (stemBucket !== undefined) {
-      for (const entry of stemBucket.dirs) {
-        if (seenDirs !== null && seenDirs.has(entry)) continue;
-        normFallback.push(path.join(dir, entry.name));
-      }
+  for (const entry of permBucket.files) {
+    if (!extensionAccepted(entry.name, base, baseExt)) continue;
+    const stem = stemOfName(entry.name);
+    if (stem.length >= normBaseStemLen && normalizedEntryKey(stem).length === normBaseStemLen) {
+      results.push(path.join(dir, entry.name));
     }
   }
-  const fileBucket = baseExt.length > 0 ? fullBucket : stemBucket;
-  if (fileBucket !== undefined) {
-    for (const entry of fileBucket.files) {
-      if (extensionAccepted(entry.name, base, baseExt)) normFallback.push(path.join(dir, entry.name));
-    }
-    for (const entry of fileBucket.others) {
-      if (extensionAccepted(entry.name, base, baseExt)) normFallback.push(path.join(dir, entry.name));
-    }
-  }
-  return normFallback.length > 0 ? normFallback : null;
 }
 
 function collectCompoundCandidates(dir: string, base: string, allowDirs: boolean, results: string[], probeChild: ChildKindProbe, cache?: PathProbeCache): void {
-  if (results.length > 0 || /\s/.test(base) || TEST_FILE_RE.test(base)) return;
+  if (results.length > 0 || WHITESPACE_RE.test(base) || TEST_FILE_RE.test(base)) return;
   const extMatch = base.match(CODE_EXT_RE);
   const ext = extMatch?.[1];
   if (extMatch === null || ext === undefined) return;
-  const parts = base.slice(0, -extMatch[0].length).split(/[-_.]/);
+  const parts = base.slice(0, -extMatch[0].length).split(COMPOUND_SPLIT_RE);
   if (parts.length <= 1) return;
   for (const part of parts) pushCompoundPart(results, dir, part, ext, allowDirs, probeChild, cache);
 }
@@ -303,8 +308,26 @@ function collectNormalizedCandidates(dir: string, base: string, baseExt: string,
   if (results.length > 0) return;
   const entries = getEntries();
   if (entries === null) return;
-  const normIndex = getDirNormIndex(entries);
   const normBase = normalizedEntryKey(base);
+  if (!SEEN_NORM_ENTRIES.has(entries)) {
+    SEEN_NORM_ENTRIES.add(entries);
+    for (const entry of entries) {
+      if (isIgnoredEntryName(entry.name)) continue;
+      if (entry.isDirectory()) {
+        if (allowDirs && entry.name.length >= normBase.length && normalizedEntryKey(entry.name) === normBase) {
+          results.push(path.join(dir, entry.name));
+        }
+        continue;
+      }
+      if (!extensionAccepted(entry.name, base, baseExt)) continue;
+      const keyTarget = baseExt.length > 0 ? entry.name : stemOfName(entry.name);
+      if (keyTarget.length >= normBase.length && normalizedEntryKey(keyTarget) === normBase) {
+        results.push(path.join(dir, entry.name));
+      }
+    }
+    return;
+  }
+  const normIndex = getDirNormIndex(entries);
   const fullBucket = normIndex.byNormFull.get(normBase);
   const stemBucket = normIndex.byNormStem.get(normBase);
   if (allowDirs) {
@@ -366,7 +389,7 @@ function collectModularDirectory(dir: string, baseStem: string, baseExt: string,
   if (probeChild(baseStem) === 'dir') pushBarrelMatch(results, path.join(dir, baseStem), allowDirs, true, cache, true);
 }
 
-export function getFileCandidates(dir: string, base: string, allowDirs = false, allowCompoundParts = true, preReadEntries?: readonly Dirent[], dirConfirmed = false, cache?: PathProbeCache): string[] {
+export function getFileCandidates(dir: string, base: string, allowDirs = false, allowCompoundParts = true, preReadEntries?: readonly Dirent[], dirConfirmed = false, cache?: PathProbeCache, allowSynonyms = true): string[] {
   if (!dirConfirmed && !isDirectoryPath(dir, cache)) return [];
   const exact = path.join(dir, base);
   let cachedEntries: readonly Dirent[] | null | undefined = preReadEntries;
@@ -384,18 +407,17 @@ export function getFileCandidates(dir: string, base: string, allowDirs = false, 
   collectModifierCandidates(dir, base, allowDirs, results, probeChild, cache);
   collectPrefixCandidates(dir, base, results, probeChild);
   const targetKey = tokenPermutationKey(baseStem);
-  const deferredNorm = collectTokenPermutationCandidates(dir, base, baseStem, baseExt, targetKey, allowDirs, results, getEntries);
+  collectTokenPermutationCandidates(dir, base, baseStem, baseExt, targetKey, allowDirs, results, getEntries);
   if (allowCompoundParts) collectCompoundCandidates(dir, base, allowDirs, results, probeChild, cache);
   if (baseExt.length === 0) collectMissingExtensions(dir, base, results, probeChild);
   else collectSwappedExtensions(dir, baseStem, baseExt, results, probeChild);
   if (results.length === 0) {
-    if (deferredNorm !== null) results.push(...deferredNorm);
-    else if (deferredNorm === null && targetKey === null) {
-      collectNormalizedCandidates(dir, base, baseExt, allowDirs, results, getEntries);
-    }
+    collectNormalizedCandidates(dir, base, baseExt, allowDirs, results, getEntries);
   }
-  collectDirectorySynonyms(dir, base, allowDirs, results, probeChild);
-  collectStemSynonyms(dir, baseStem, baseExt, results, probeChild);
+  if (allowSynonyms) {
+    collectDirectorySynonyms(dir, base, allowDirs, results, probeChild);
+    collectStemSynonyms(dir, baseStem, baseExt, results, probeChild);
+  }
   collectModularDirectory(dir, baseStem, baseExt, allowDirs, results, probeChild, cache);
   return results.length <= 1 ? results : Array.from(new Set(results));
 }

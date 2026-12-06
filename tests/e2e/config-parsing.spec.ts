@@ -54,7 +54,7 @@ test.describe('Configuration File Parsing', () => {
         })
 
         const initial = await client.listTools(undefined, { cacheMode: 'refresh' })
-        expect(initial.tools).toHaveLength(109)
+        expect(initial.tools).toHaveLength(110)
 
         await client.callTool({
             name: 'update_configuration',

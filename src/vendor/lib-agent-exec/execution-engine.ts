@@ -86,7 +86,11 @@ async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken
     try {
       fs.mkdirSync(mutexPath, { mode: 0o700 }); // Atomic operation
       try {
-        fs.writeFileSync(`${mutexPath}.owner`, `${process.pid}:${ownerToken}`, { encoding: 'utf8', mode: 0o600 });
+        const ownerPath = `${mutexPath}.owner`;
+        try { fs.unlinkSync(ownerPath); } catch (unlinkErr: unknown) {
+          if (errorCodeOf(unlinkErr) !== 'ENOENT') throw unlinkErr;
+        }
+        fs.writeFileSync(ownerPath, `${process.pid}:${ownerToken}`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
       } catch (ownerErr: unknown) {
         console.error(`⚠️ WSL mutex owner write error: ${ownerErr instanceof Error ? ownerErr.message : String(ownerErr)}`);
       }
@@ -305,7 +309,7 @@ async function acquireExecutionLocks(
     const isWslPosixCwd = payload.target === 'wsl2' && rawPayloadCwd.length > 0
       && ((rawPayloadCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawPayloadCwd)) || rawPayloadCwd.startsWith('~'));
     const projectBaseCwd = isWslPosixCwd ? rawPayloadCwd : cwd;
-    const rawProjectDir = resolvePackageProjectDir(logicalArgs, projectBaseCwd);
+    const rawProjectDir = resolvePackageProjectDir(logicalArgs, projectBaseCwd, logicalCmd);
     const projectDir = process.platform === 'win32' && /^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawProjectDir)
       ? convertToWindowsPath(rawProjectDir)
       : rawProjectDir;

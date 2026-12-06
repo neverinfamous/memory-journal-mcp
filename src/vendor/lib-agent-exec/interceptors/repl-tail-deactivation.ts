@@ -1,17 +1,17 @@
 // @ts-nocheck
+import { parseShortOptionCluster } from '../argv/argv-scanner.js';
 import {
-  SYSTEM_WRAPPER_SHORT_VALUE_CHARS,
-  SYSTEM_WRAPPER_VALUE_FLAGS,
-  isPwshCommandFlag,
-  isPwshEncodedCommandFlag,
-  isPwshFileFlag,
-  isPwshValueFlag,
+  NPM_VALUE_FLAGS, PM_COMMON_VALUE_FLAGS, PM_DELEGATE_SUBCOMMANDS, PM_SHORT_BOOL_CHARS, PM_WRAPPER_BASES,
+  SYSTEM_WRAPPER_SHORT_VALUE_CHARS, SYSTEM_WRAPPER_VALUE_FLAGS, getPmShortValueChars, isPmCommonValueFlag,
+  isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken,
+  nullProtoRecord, shouldSkipPwshValueOperand,
 } from '../argv/tool-specs.js';
 import { DOCKER_GLOBAL_VALUE_FLAGS as BASE_DOCKER_GLOBAL_FLAGS, consumesNextDockerGlobalFlag } from './docker-lifecycle-guards.js';
 import { DOCKER_VALUE_FLAGS, absorbsNextDockerShortValue } from './docker-tty-repl-guard.js';
+import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { SSH_VALUE_FLAGS, collectSshPositionals } from './repl-db-ssh-parsers.js';
 import { findPwshCommandIndex } from './repl-runtime-parsers.js';
-import { SHELL_BODY_BARE_REDIR_RE, SHELL_BODY_REDIR_RE, isSshConsumingShortArg, isWrapperConsumingShortCluster } from './repl-shell-quote-utils.js';
+import { SHELL_BODY_BARE_REDIR_RE, SHELL_BODY_REDIR_RE, isSshConsumingShortArg, isWrapperConsumingShortCluster, parseEnvSplitFlagArg, parseSuCommandShortFlag } from './repl-shell-quote-utils.js';
 import { findPosixShellCAndBody } from './system-command-context.js';
 
 let dockerValueFlagSetCache: ReadonlySet<string> | undefined;
@@ -21,14 +21,18 @@ const getDeactivateDockerGlobalFlags = (): ReadonlySet<string> => (dockerGlobalF
   ...BASE_DOCKER_GLOBAL_FLAGS, '-f', '--file', '-p', '--project-name', '--project-directory',
   '--env-file', '--profile', '--progress', '--ansi', '--parallel', '--wait-timeout',
 ]));
-const DEACTIVATE_PM_VAL_FLAGS: ReadonlySet<string> = new Set([
-  '-C', '--dir', '--cwd', '--prefix', '--filter', '-F', '-p', '--package', '--userconfig', '-w', '--workspace',
-  '--registry', '--cache', '--loglevel', '--globalconfig', '--store-dir', '--reporter', '--mutex',
-  '--network-timeout', '--tag', '--access', '--otp', '--scope', '--auth-type', '--config',
-]);
-const DEACTIVATE_PM_PKG_SHORT_RE = /^-[a-bd-oq-zA-Z]*p$/;
-const DEACTIVATE_PM_SUBS: ReadonlySet<string> = new Set(['exec', 'x', 'dlx', 'run']);
-const DEACTIVATE_PM_BASES: ReadonlySet<string> = new Set(['npx', 'pnpx', 'bunx', 'yarn', 'pnpm', 'npm', 'bun']);
+const DEACTIVATE_PM_VAL_FLAGS: ReadonlySet<string> = PM_COMMON_VALUE_FLAGS;
+const DEACTIVATE_PM_SUBS: ReadonlySet<string> = PM_DELEGATE_SUBCOMMANDS;
+
+function classifyDeactivatePmShortArg(headBase: string, arg: string): 'call' | 'next' | 'attached' | 'none' {
+  if (arg.startsWith('--') || !arg.startsWith('-')) return 'none';
+  const shortChars = getPmShortValueChars(headBase);
+  const cluster = parseShortOptionCluster(arg, shortChars, PM_SHORT_BOOL_CHARS);
+  if (cluster === null || !shortChars.has(cluster.terminalChar)) return 'none';
+  if (cluster.terminalChar === 'c') return 'call';
+  return cluster.attachedValue === undefined ? 'next' : 'attached';
+}
+const DEACTIVATE_PM_BASES: ReadonlySet<string> = PM_WRAPPER_BASES;
 const DEACTIVATE_POSIX_SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'ash', 'dash']);
 const DEACTIVATE_NESTABLE_BASES: ReadonlySet<string> = new Set([
   'bash', 'sh', 'zsh', 'ash', 'dash', 'pwsh', 'powershell', 'cmd', 'ssh',
@@ -37,8 +41,6 @@ const DEACTIVATE_NESTABLE_BASES: ReadonlySet<string> = new Set([
   'env', 'eval', 'su', 'sudo', 'doas', 'timeout', 'nice', 'nohup', 'time', 'command', 'builtin', 'exec',
   'stdbuf', 'setsid', 'ionice', 'chrt', 'taskset', 'watch', 'xargs', 'find', 'parallel', 'wsl',
 ]);
-const DEACTIVATE_CMD_CR_RE = /^(?:\/[^\s;|&/]+)*\/[cr](?:[=:]|$)/i;
-
 const isDynamicTailTok = (t: string): boolean => (
   t === '__arg__' || t.includes('$') || t.includes('`') || (t.includes('\\') && !/^[A-Za-z]:\\/.test(t))
 );
@@ -57,7 +59,7 @@ function shouldDeactivatePosixShellTail(args: readonly string[]): boolean {
     t => !((t.startsWith('$(') && t.endsWith(')')) || (t.startsWith('`') && t.length >= 2 && t.endsWith('`'))),
   );
   const cur = findPosixShellCAndBody(filtered, true);
-  if (cur.bodyIdx !== -1) return true;
+  if (cur.bodyIdx !== -1 || cur.attachedBody !== undefined) return true;
   if (cur.flagIdx !== -1) return false;
   return findPosixShellCAndBody([...filtered, '-c', '__BODY__'], true).flagIdx === -1;
 }
@@ -66,7 +68,8 @@ function shouldDeactivateCmdTail(rem: readonly string[]): boolean {
   for (let j = 0; j < rem.length; j++) {
     const t = rem[j] ?? '';
     if (!t.startsWith('/')) return true;
-    if (j < rem.length - 1 && DEACTIVATE_CMD_CR_RE.test(t)) return true;
+    const sw = parseCmdExeSwitchArg(t);
+    if (j < rem.length - 1 && sw !== null && sw.kind === 'c') return true;
   }
   return false;
 }
@@ -207,7 +210,9 @@ function shouldDeactivatePmTail(headBase: string, tokens: readonly string[], cmd
     if (!afterDoubleDash) {
       if (a === '-c' || a === '--call' || a.startsWith('--call=') || a.startsWith('-c=')) return false;
       if (a === '--shell-mode' || a.startsWith('--shell-mode=')) continue;
-      if (DEACTIVATE_PM_VAL_FLAGS.has(a) || (!a.startsWith('--') && DEACTIVATE_PM_PKG_SHORT_RE.test(a))) { i++; continue; }
+      const shortKind = classifyDeactivatePmShortArg(headBase, a);
+      if (shortKind === 'call') return false;
+      if ((!a.includes('=') && isPmCommonValueFlag(headBase, a)) || shortKind === 'next') { i++; continue; }
       if (a.startsWith('-')) continue;
     }
     if (isDynamicTailTok(a)) return false;
@@ -220,7 +225,7 @@ function shouldDeactivatePmTail(headBase: string, tokens: readonly string[], cmd
     if (headBase === 'yarn' && !skippedYarnSub && DEACTIVATE_PM_SUBS.has(low)) { skippedYarnSub = true; continue; }
     if (low === 'test') return true;
     if (!DEACTIVATE_NESTABLE_BASES.has(low)) return true;
-    return depth < 2 ? shouldDeactivateShellOrSshTail(low, tokens, i, depth + 1) : false;
+    return depth < 2 ? shouldDeactivateNonSubshellTail(low, tokens, i, depth + 1) : false;
   }
   return false;
 }
@@ -243,15 +248,14 @@ export const hasCmdAttachedSwitchCandidate = (body: string): boolean => body.inc
 const DEACTIVATE_POSIX_VAL_FLAGS: ReadonlySet<string> = new Set(['--rcfile', '--init-file', '-o', '+o', '-O', '+O']);
 const DEACTIVATE_POSIX_BOOL_FLAGS: ReadonlySet<string> = new Set(['--norc', '--noprofile', '--login', '--posix', '--restricted']);
 const DEACTIVATE_PWSH_BOOL_FLAGS: ReadonlySet<string> = new Set(['-noprofile', '-nop', '-noninteractive', '-noni', '-nologo', '-nol', '-sta', '-mta', '-login', '-l']);
-const DEACTIVATE_PWSH_VER_RE = /^\d+(?:\.\d+)*$/;
 const DEACTIVATE_DOCKER_SAFE_BOOLS: ReadonlySet<string> = new Set(['-d', '--detach', '--rm', '--init', '-T', '--no-TTY', '--privileged', '--read-only']);
 const DEACTIVATE_PM_BOOL_FLAGS: ReadonlySet<string> = new Set(['-y', '--yes', '-s', '--silent', '-q', '--quiet', '--prefer-offline', '--no-install']);
 const DEACTIVATE_SSH_SAFE_BOOL_RE = /^-[nNf46AaCqv]+$/;
-const DEACTIVATE_WRAPPER_BOOLS: Readonly<Record<string, ReadonlySet<string>>> = {
+const DEACTIVATE_WRAPPER_BOOLS: Readonly<Record<string, ReadonlySet<string>>> = nullProtoRecord({
   env: new Set(['-i', '--ignore-environment', '-0', '--null']),
   sudo: new Set(['-n', '--non-interactive', '-E', '--preserve-env', '-H', '--set-home', '-k', '--reset-timestamp']),
   doas: new Set(['-n']),
-};
+});
 
 const matchesEqFlag = (tok: string, flags: ReadonlySet<string>): boolean => {
   const eq = tok.indexOf('=');
@@ -272,13 +276,22 @@ function compactPreCmdPrefix(tokens: string[], startIdx = 0): void {
     if (t === '--') break;
     const wRaw = stripTailCmdBase(t), wrapFlags = SYSTEM_WRAPPER_VALUE_FLAGS[wRaw];
     if (wrapFlags === undefined) continue;
+    if (w <= n - 3 && prev.startsWith('-') && prev !== '--' && !prev.includes('=')) {
+      if (
+        (wRaw === 'env' && parseEnvSplitFlagArg(prev)?.attached === '')
+        || (wRaw === 'su' && (prev === '-c' || prev === '--command' || parseSuCommandShortFlag(prev)?.attached === ''))
+      ) {
+        return;
+      }
+      if (wrapFlags.has(wRaw === 'wsl' ? prev.toLowerCase() : prev) || isWrapperConsumingShortCluster(wRaw, prev)) {
+        tokens.length -= 2;
+        return;
+      }
+    }
     if ((wRaw === 'sudo' || wRaw === 'env') && DEACTIVATE_ENV_ASSIGN_RE.test(last)) { tokens.pop(); return; }
     if (DEACTIVATE_WRAPPER_BOOLS[wRaw]?.has(last) === true || (last.startsWith('--') && matchesEqFlag(last, wrapFlags))) { tokens.pop(); return; }
     if (last.startsWith('-') && !last.startsWith('--') && last.length > 2 && SYSTEM_WRAPPER_SHORT_VALUE_CHARS[wRaw]?.has(last[1] ?? '') === true) {
       tokens.pop(); return;
-    }
-    if (w <= n - 3 && prev.startsWith('-') && prev !== '--' && !prev.includes('=')) {
-      if (wrapFlags.has(wRaw === 'wsl' ? prev.toLowerCase() : prev) || isWrapperConsumingShortCluster(wRaw, prev)) tokens.length -= 2;
     }
     return;
   }
@@ -301,15 +314,17 @@ function compactPwshTail(tokens: string[], cmdIdx: number): void {
   for (let i = cmdIdx + 1; i < n; i++) {
     const a = tokens[i] ?? '';
     if (a === '--') return;
-    if (!a.includes('=') && isPwshValueFlag(a)) {
-      if (i + 1 === n - 1 && (!a.toLowerCase().startsWith('-v') || DEACTIVATE_PWSH_VER_RE.test(tokens[i + 1] ?? ''))) tokens.length -= 2;
+    const normA = normalizePwshFlagToken(a.toLowerCase());
+    if (!normA.includes('=') && isPwshValueFlag(normA)) {
+      if (!shouldSkipPwshValueOperand(normA, normA.includes(':'), tokens[i + 1])) return;
+      if (i + 1 === n - 1) tokens.length -= 2;
       else if (i + 1 < n - 1) { i++; continue; }
       return;
     }
     if (i === n - 1) {
-      const low = a.toLowerCase(), colon = low.indexOf(':'), cKey = colon > 0 ? low.slice(0, colon) : '';
-      if (DEACTIVATE_PWSH_BOOL_FLAGS.has(low) || (cKey.length > 0 && isPwshValueFlag(cKey) && !isPwshCommandFlag(cKey) && !isPwshEncodedCommandFlag(cKey) && !isPwshFileFlag(cKey))
-        || (a.startsWith('-') && i > cmdIdx + 1 && a === tokens[i - 1])) {
+      const colon = normA.indexOf(':'), cKey = colon > 0 ? normA.slice(0, colon) : '';
+      if (DEACTIVATE_PWSH_BOOL_FLAGS.has(normA) || (cKey.length > 0 && isPwshValueFlag(cKey) && !isPwshCommandFlag(cKey) && !isPwshEncodedCommandFlag(cKey) && !isPwshFileFlag(cKey))
+        || ((a.startsWith('-') || a.startsWith('/')) && i > cmdIdx + 1 && normA === normalizePwshFlagToken((tokens[i - 1] ?? '').toLowerCase()))) {
         tokens.pop();
       }
     }
@@ -424,11 +439,14 @@ function compactPmTailPrefix(headBase: string, tokens: string[], cmdIdx: number,
     if (!pastDd && a === '--') { pastDd = true; continue; }
     if (!pastDd) {
       if (a === '-c' || a === '--call' || a.startsWith('--call=') || a.startsWith('-c=')) return;
-      if (!a.includes('=') && (DEACTIVATE_PM_VAL_FLAGS.has(a) || (!a.startsWith('--') && DEACTIVATE_PM_PKG_SHORT_RE.test(a)))) {
+      const shortKind = classifyDeactivatePmShortArg(headBase, a);
+      if (shortKind === 'call') return;
+      if ((!a.includes('=') && isPmCommonValueFlag(headBase, a)) || shortKind === 'next') {
         if (i + 1 === n - 1) tokens.length -= 2; else if (i + 1 < n - 1) { i++; continue; } return;
       }
       if (a.startsWith('-')) {
-        if (i === n - 1 && (DEACTIVATE_PM_BOOL_FLAGS.has(a) || matchesEqFlag(a, DEACTIVATE_PM_VAL_FLAGS) || (a.includes('=') && !a.startsWith('--') && DEACTIVATE_PM_PKG_SHORT_RE.test(a.slice(0, a.indexOf('=')))) || (i > cmdIdx + 1 && a === tokens[i - 1]))) {
+        const isNpmEq = headBase === 'npm' && matchesEqFlag(a, NPM_VALUE_FLAGS);
+        if (i === n - 1 && (DEACTIVATE_PM_BOOL_FLAGS.has(a) || matchesEqFlag(a, DEACTIVATE_PM_VAL_FLAGS) || isNpmEq || shortKind === 'attached' || (i > cmdIdx + 1 && a === tokens[i - 1]))) {
           tokens.pop(); return;
         }
         continue;

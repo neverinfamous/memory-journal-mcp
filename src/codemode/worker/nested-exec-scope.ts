@@ -5,15 +5,14 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type * as vm from 'node:vm'
-import { transformAutoReturn } from '../auto-return.js'
-import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
-import { validateSandboxCode } from '../security.js'
-import { DEFAULT_SECURITY_CONFIG } from '../types.js'
-import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from '../security-stripper.js'
-import { parseStringContextPayload } from '../shared-context-parsers.js'
+import { readProjectRegistryPayload } from './registry-state.js'
+import {
+    parseNestedStringContextPayload,
+    parseStringContextPayload,
+} from '../shared-context-parsers.js'
 import { runWithNestedRpcOverrides, type ScopedRpcOverrides } from './nested-exec-runner.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
-import { getOrCompileVmScript } from './script-and-metadata-cache.js'
+import { getOrCompileVmScript, validateAndWrapNestedCode } from './script-and-metadata-cache.js'
 import {
     dispatchSynthesizedNestedEntry,
     enforceNestedResultLimit,
@@ -84,7 +83,8 @@ function resolveNestedNarrowedScope(
     argRec: Record<string, unknown> | undefined,
     pinnedWorkspace: string | undefined,
     pinnedProjectNumber: number | undefined,
-    projectRegistryRaw: unknown
+    projectRegistryRaw: unknown,
+    preParsedContext?: Record<string, unknown>
 ): { workspaceId?: string; projectNumber?: number } {
     if (
         argRec === undefined ||
@@ -97,7 +97,7 @@ function resolveNestedNarrowedScope(
     const ctxRec = isPlainRecord(rawCtx)
         ? rawCtx
         : typeof rawCtx === 'string'
-          ? parseStringContextPayload(rawCtx)
+          ? (preParsedContext ?? parseStringContextPayload(rawCtx))
           : undefined
     const sources = ctxRec !== undefined ? [argRec, ctxRec] : [argRec]
     let workspaceId =
@@ -142,13 +142,14 @@ function buildIsolationOverrides(
     argRec: Record<string, unknown> | undefined,
     timeoutMs: number,
     outerMaxResultSize: number | undefined,
-    narrowed: { workspaceId?: string; projectNumber?: number }
+    narrowed: { workspaceId?: string; projectNumber?: number },
+    preParsedContext?: Record<string, unknown>
 ): NestedExecIsolationOverrides | undefined {
     const nestedTimeout = extractNestedTimeoutMs(argRec, timeoutMs)
-    const nestedContext = extractNestedContextRecord(argRec)
-    const sessionId = extractNestedSessionId(argRec)
+    const nestedContext = extractNestedContextRecord(argRec, preParsedContext)
+    const sessionId = extractNestedSessionId(argRec, preParsedContext)
     const autoVersion = extractNestedAutoVersion(argRec)
-    const maxResultSize = extractNestedMaxResultSize(argRec, outerMaxResultSize)
+    const maxResultSize = extractNestedMaxResultSize(argRec, outerMaxResultSize, preParsedContext)
     const res: NestedExecIsolationOverrides = {
         ...(nestedTimeout !== undefined ? { timeoutMs: nestedTimeout } : {}),
         ...(narrowed.workspaceId !== undefined ? { workspaceId: narrowed.workspaceId } : {}),
@@ -176,6 +177,7 @@ interface ShortcutDispatchInput {
     isolation: NestedExecIsolationOverrides | undefined
     healingEnabled?: boolean | undefined
     currentDepth: number
+    preParsedContext?: Record<string, unknown> | undefined
 }
 
 const MAX_NESTED_FASTPATH_DEPTH = 4
@@ -219,6 +221,7 @@ async function tryDispatchNestedShortcut(
     const {
         arg, argRec, rawNestedCode, narrowed, pinnedWorkspace, pinnedProjectNumber,
         effectiveReadonly, effectiveDryRun, effectiveUseTestDb, shimMj, healingEnabled,
+        preParsedContext,
     } = input
     if (healingEnabled === false) {
         const strictCode =
@@ -254,7 +257,9 @@ async function tryDispatchNestedShortcut(
     const codeToExec = rawNestedCode
     const dispatchEntry = (payload: unknown): unknown => dispatchNestedEntryPayload(payload, input)
     if (codeToExec === null) {
-        const scoped = mergeNestedSynthesizedScope(arg, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber)
+        const scoped = mergeNestedSynthesizedScope(
+            arg, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber, preParsedContext
+        )
         return {
             handled: true,
             value: await Promise.resolve(
@@ -268,7 +273,9 @@ async function tryDispatchNestedShortcut(
     if (!isQueryOnlyArg) {
         const natural = naturalLanguageEntry(codeToExec)
         if (natural !== undefined) {
-            const scoped = mergeNestedSynthesizedScope(natural, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber)
+            const scoped = mergeNestedSynthesizedScope(
+                natural, argRec, narrowed, pinnedWorkspace, pinnedProjectNumber, preParsedContext
+            )
             return {
                 handled: true,
                 value: await Promise.resolve(
@@ -278,33 +285,6 @@ async function tryDispatchNestedShortcut(
         }
     }
     return { handled: false, codeToExec, isQueryOnlyArg }
-}
-
-function validateAndWrapNestedCode(
-    codeToExec: string,
-    isQueryOnlyArg: boolean
-): { ok: true; wrapped: string } | { ok: false; errorResult: Record<string, unknown> } {
-    const transformedCode = transformAutoReturn(codeToExec)
-    const validation = validateSandboxCode(transformedCode, {
-        ...DEFAULT_SECURITY_CONFIG,
-        maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
-    })
-    if (!validation.valid) {
-        return { ok: false, errorResult: { success: false, error: validation.errors.join('; '), code: 'SECURITY_VIOLATION' } }
-    }
-    if (hasUnbalancedClosingDelimiter(validation.strippedCode ?? stripCommentsAndStrings(transformedCode))) {
-        return {
-            ok: false,
-            errorResult: { success: false, error: 'Security validation failed: unbalanced closing delimiter', code: 'SECURITY_VIOLATION' },
-        }
-    }
-    if (isQueryOnlyArg && !/^(?:return\s+|await\s+mj\.)/.test(codeToExec.trim())) {
-        return {
-            ok: false,
-            errorResult: { success: false, error: 'Nested executeCode query could not be executed as a read-only search.', code: 'VALIDATION_ERROR' },
-        }
-    }
-    return { ok: true, wrapped: `"use strict";\n(async () => {\n${transformedCode}\n})()` }
 }
 
 interface ExecuteValidatedNestedParams {
@@ -360,8 +340,14 @@ function buildFastPathRpcOverrides(
 }
 
 async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<unknown> {
+    const rawCtx = p.argRec?.['context']
+    const parsedCtx = typeof rawCtx === 'string' ? parseNestedStringContextPayload(rawCtx) : undefined
+    if (parsedCtx !== undefined && !parsedCtx.ok) {
+        return { success: false, error: parsedCtx.error, code: 'VALIDATION_ERROR' }
+    }
+    const preParsedContext = parsedCtx?.value
     const scopeErr = validateNestedExecScope(
-        p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw
+        p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
     )
     if (scopeErr !== null) return { success: false, error: scopeErr.error, code: 'VALIDATION_ERROR' }
 
@@ -383,8 +369,10 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
     if (p.rawNestedCode !== null && p.rawNestedCode !== '' && Buffer.byteLength(p.rawNestedCode, 'utf-8') > 50 * 1024) {
         return { success: false, error: 'Code exceeds maximum length of 51200 bytes', code: 'SECURITY_VIOLATION' }
     }
-    const narrowed = resolveNestedNarrowedScope(p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw)
-    const isolation = buildIsolationOverrides(p.argRec, p.timeoutMs, p.maxResultSize, narrowed)
+    const narrowed = resolveNestedNarrowedScope(
+        p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
+    )
+    const isolation = buildIsolationOverrides(p.argRec, p.timeoutMs, p.maxResultSize, narrowed, preParsedContext)
     const fastPathRpcOverrides = buildFastPathRpcOverrides(
         p, narrowed, effectiveReadonly, effectiveDryRun, effectiveUseTestDb, isolation
     )
@@ -398,7 +386,7 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
                 pinnedWorkspace: p.pinnedWorkspace, pinnedProjectNumber: p.pinnedProjectNumber,
                 effectiveReadonly, effectiveDryRun, effectiveUseTestDb, shimMj: p.shimMj,
                 runIsolatedNestedCode: p.runIsolatedNestedCode, isolation, healingEnabled: p.healingEnabled,
-                currentDepth: p.currentDepth,
+                currentDepth: p.currentDepth, preParsedContext,
             }),
             shortcutTimeoutMs,
             p.activeTimers

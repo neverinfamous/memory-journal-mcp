@@ -100,7 +100,14 @@ function applyExactMatchSearchInterception(
         const isFuzzy = obj['exact_match'] === false
         obj['fuzzy_match'] = isFuzzy
         if (methodName !== 'cross_team_search' && methodName !== 'crossTeamSearch') obj['auto_correct'] = isFuzzy
-        delete obj['exact_match']
+        if (
+            !(
+                (methodName === 'search_entries' || methodName === 'searchEntries') &&
+                obj['exact_match'] === true
+            )
+        ) {
+            delete obj['exact_match']
+        }
     } else {
         if ('exact_match' in obj) delete obj['exact_match']
         if (obj['fuzzy_match'] === true && obj['auto_correct'] === undefined) {
@@ -189,28 +196,78 @@ function normalizeTwoArgUpdateEntry(
     return { args }
 }
 
+function needsSearchQueryClone(methodName: string, obj: Record<string, unknown>): boolean {
+    if (
+        obj['is_archived'] !== undefined ||
+        obj['isArchived'] !== undefined ||
+        obj['archived'] !== undefined ||
+        obj['includeArchived'] !== undefined ||
+        obj['start'] !== undefined ||
+        obj['end'] !== undefined ||
+        typeof obj['limit'] === 'string'
+    ) {
+        return true
+    }
+    if ((methodName === 'team_search' || methodName === 'teamSearch') && (obj['mode'] === 'fts' || obj['mode'] === 'auto')) {
+        return true
+    }
+    return SEARCH_QUERY_ALIAS_KEYS.some((k) => obj[k] !== undefined)
+}
+
+function needsExactMatchClone(obj: Record<string, unknown>): boolean {
+    return (
+        'exact_match' in obj ||
+        (obj['fuzzy_match'] === true && obj['auto_correct'] === undefined) ||
+        typeof obj['start_date'] === 'string' ||
+        typeof obj['end_date'] === 'string'
+    )
+}
+
 export function applyEntryAndSearchInterceptions(
     methodName: string,
     args: unknown[],
     options?: { deferTeamProjectCheck?: boolean; alreadyCloned?: boolean }
 ): { args: unknown[] } | { error: Record<string, unknown> } {
-    const alreadyCloned = options?.alreadyCloned === true
+    let cloned = options?.alreadyCloned === true
     if (SEARCH_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const target = alreadyCloned ? args[0] : { ...args[0] }
-        const searchRes = applySearchQueryInterception(methodName, target)
-        if ('error' in searchRes) return searchRes
-        args[0] = searchRes.obj
+        const raw = args[0]
+        if (DATE_RANGE_METHODS.has(methodName) && DATE_RANGE_FORBIDDEN_KEYS.some((k) => raw[k] !== undefined)) {
+            return validationError(
+                `${methodName} does not support search queries. It only searches by date.`,
+                'Use team_search (or search_entries) if you want to search by text, or remove the text/query parameters.'
+            )
+        }
+        if (!SEARCH_MODE_METHODS.has(methodName) && raw['mode'] !== undefined) {
+            return validationError(
+                `${methodName} does not support the 'mode' parameter.`,
+                'Remove the mode parameter or use search_entries instead.'
+            )
+        }
+        if (cloned || needsSearchQueryClone(methodName, raw)) {
+            const target = cloned ? raw : { ...raw }
+            cloned = true
+            const searchRes = applySearchQueryInterception(methodName, target)
+            if ('error' in searchRes) return searchRes
+            args[0] = searchRes.obj
+        }
     }
 
     if (EXACT_MATCH_SEARCH_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const target = alreadyCloned ? args[0] : { ...args[0] }
-        const exactRes = applyExactMatchSearchInterception(methodName, target, options)
-        if ('error' in exactRes) return exactRes
-        args[0] = exactRes.obj
+        const raw = args[0]
+        if (cloned || needsExactMatchClone(raw)) {
+            const target = cloned ? raw : { ...raw }
+            cloned = true
+            const exactRes = applyExactMatchSearchInterception(methodName, target, options)
+            if ('error' in exactRes) return exactRes
+            args[0] = exactRes.obj
+        } else {
+            const exactCheck = applyExactMatchSearchInterception(methodName, raw, options)
+            if ('error' in exactCheck) return exactCheck
+        }
     }
 
     if (SINGLE_ID_METHODS.has(methodName)) {
-        const singleRes = applySingleIdInterception(methodName, args, alreadyCloned)
+        const singleRes = applySingleIdInterception(methodName, args, cloned)
         if ('error' in singleRes) return singleRes
         args = singleRes.args
     }
@@ -218,7 +275,7 @@ export function applyEntryAndSearchInterceptions(
     const twoArgRes = normalizeTwoArgUpdateEntry(methodName, args)
     if ('error' in twoArgRes) return twoArgRes
 
-    return applyBatchAndMutationInterceptions(methodName, twoArgRes.args, alreadyCloned)
+    return applyBatchAndMutationInterceptions(methodName, twoArgRes.args, cloned)
 }
 
 function interceptRecordSingleId(
@@ -314,10 +371,21 @@ function applySingleIdInterception(
         )
     }
     if (isRecord(args[0])) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        const recordErr = interceptRecordSingleId(methodName, obj)
+        const raw = args[0]
+        const needsClone =
+            alreadyCloned ||
+            typeof raw['entry_id'] === 'string' ||
+            typeof raw['entryId'] === 'string' ||
+            typeof raw['id'] === 'string' ||
+            (!UPDATE_ENTRY_METHODS.has(methodName) &&
+                raw['entry_id'] === undefined &&
+                raw['entryId'] === undefined &&
+                raw['id'] === undefined &&
+                (raw['path'] !== undefined || raw['keep'] !== undefined))
+        const target = needsClone && !alreadyCloned ? { ...raw } : raw
+        const recordErr = interceptRecordSingleId(methodName, target)
         if (recordErr !== undefined) return recordErr
+        if (target !== raw) args[0] = target
     } else if (typeof args[0] === 'number' || typeof args[0] === 'string') {
         const coerced = interceptPrimitiveSingleId(methodName, args[0])
         if ('error' in coerced) return coerced

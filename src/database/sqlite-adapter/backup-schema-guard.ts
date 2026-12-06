@@ -11,14 +11,6 @@ import {
 const SQLITE_HEADER_MAGIC = Buffer.from('SQLite format 3\0', 'ascii')
 const MIN_VALID_BACKUP_BYTES = 512
 
-const ALLOWED_FTS_TRIGGERS = new Set([
-    'fts_content_ai',
-    'fts_content_au',
-    'fts_content_ad',
-    'fts_content_soft_delete',
-    'fts_content_restore',
-])
-
 const CREATE_VIRTUAL_TABLE_RE = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i
 
 interface SqliteMasterRow {
@@ -57,15 +49,66 @@ export function assertBackupHeaderAndCipherFormat(backupPath: string, cipherRequ
     }
 }
 
-const CANONICAL_FTS_TRIGGER_RE =
-    /^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?["`[]?(?:fts_content_ai|fts_content_au|fts_content_ad|fts_content_soft_delete|fts_content_restore)["`\]]?\s+AFTER\s+(?:INSERT|DELETE|UPDATE\s+OF\s+(?:content|deleted_at))\s+ON\s+["`[]?memory_journal["`\]]?(?:\s+WHEN\s+(?:old\.deleted_at\s+IS\s+NULL(?:\s+AND\s+new\.deleted_at\s+IS\s+NULL)?|new\.deleted_at\s+IS\s+(?:NOT\s+)?NULL\s+AND\s+old\.deleted_at\s+IS\s+(?:NOT\s+)?NULL))?\s+BEGIN\s+(?:INSERT\s+INTO\s+["`[]?fts_content["`\]]?\s*\((?:fts_content,\s*)?rowid,\s*content\)\s*VALUES\s*\((?:'delete',\s*old\.id,\s*old\.content|new\.id,\s*new\.content)\)\s*;\s*){1,2}END\s*;?\s*$/i
+function buildFtsTriggerPatternsForTable(
+    table: 'fts_content' | 'fts_trigram',
+    requireAiWhenGuard: boolean
+): [string, RegExp][] {
+    const hdr = (triggerName: string): string =>
+        `^\\s*CREATE\\s+TRIGGER\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?["\`[]?${triggerName}["\`\\]]?\\s+`
+    const onMj = `\\s+ON\\s+["\`[]?memory_journal["\`\\]]?`
+    const ins = `INSERT\\s+INTO\\s+["\`[]?${table}["\`\\]]?\\s*\\(rowid,\\s*content\\)\\s*VALUES\\s*\\(new\\.id,\\s*new\\.content\\)\\s*;`
+    const del = `INSERT\\s+INTO\\s+["\`[]?${table}["\`\\]]?\\s*\\(${table},\\s*rowid,\\s*content\\)\\s*VALUES\\s*\\('delete',\\s*old\\.id,\\s*old\\.content\\)\\s*;`
+    const aiWhen = requireAiWhenGuard
+        ? `\\s+WHEN\\s+new\\.deleted_at\\s+IS\\s+NULL`
+        : `(?:\\s+WHEN\\s+new\\.deleted_at\\s+IS\\s+NULL)?`
+
+    return [
+        [
+            `${table}_ai`,
+            new RegExp(`${hdr(`${table}_ai`)}AFTER\\s+INSERT${onMj}${aiWhen}\\s+BEGIN\\s+${ins}\\s*END\\s*;?\\s*$`, 'i'),
+        ],
+        [
+            `${table}_au`,
+            new RegExp(
+                `${hdr(`${table}_au`)}AFTER\\s+UPDATE\\s+OF\\s+content${onMj}\\s+WHEN\\s+old\\.deleted_at\\s+IS\\s+NULL\\s+AND\\s+new\\.deleted_at\\s+IS\\s+NULL\\s+BEGIN\\s+${del}\\s*${ins}\\s*END\\s*;?\\s*$`,
+                'i'
+            ),
+        ],
+        [
+            `${table}_ad`,
+            new RegExp(
+                `${hdr(`${table}_ad`)}AFTER\\s+DELETE${onMj}\\s+WHEN\\s+old\\.deleted_at\\s+IS\\s+NULL\\s+BEGIN\\s+${del}\\s*END\\s*;?\\s*$`,
+                'i'
+            ),
+        ],
+        [
+            `${table}_soft_delete`,
+            new RegExp(
+                `${hdr(`${table}_soft_delete`)}AFTER\\s+UPDATE\\s+OF\\s+deleted_at${onMj}\\s+WHEN\\s+new\\.deleted_at\\s+IS\\s+NOT\\s+NULL\\s+AND\\s+old\\.deleted_at\\s+IS\\s+NULL\\s+BEGIN\\s+${del}\\s*END\\s*;?\\s*$`,
+                'i'
+            ),
+        ],
+        [
+            `${table}_restore`,
+            new RegExp(
+                `${hdr(`${table}_restore`)}AFTER\\s+UPDATE\\s+OF\\s+deleted_at${onMj}\\s+WHEN\\s+new\\.deleted_at\\s+IS\\s+NULL\\s+AND\\s+old\\.deleted_at\\s+IS\\s+NOT\\s+NULL\\s+BEGIN\\s+${ins}\\s*END\\s*;?\\s*$`,
+                'i'
+            ),
+        ],
+    ]
+}
+
+// [INVARIANT] Per-trigger allowlist binds exact trigger name, event, WHEN guard, and target FTS table
+// so a tampered trigger cannot cross-bind (e.g., fts_trigram_ai -> fts_content) or bypass soft-delete guards.
+const CANONICAL_FTS_TRIGGER_PATTERNS: ReadonlyMap<string, RegExp> = new Map([
+    ...buildFtsTriggerPatternsForTable('fts_content', false),
+    ...buildFtsTriggerPatternsForTable('fts_trigram', true),
+])
 
 function isAllowedTrigger(name: string, tblName: string, sql: string): boolean {
-    return (
-        tblName === 'memory_journal' &&
-        ALLOWED_FTS_TRIGGERS.has(name) &&
-        CANONICAL_FTS_TRIGGER_RE.test(stripSqlComments(sql))
-    )
+    if (tblName !== 'memory_journal') return false
+    const pattern = CANONICAL_FTS_TRIGGER_PATTERNS.get(name)
+    return pattern?.test(stripSqlComments(sql)) === true
 }
 
 /**

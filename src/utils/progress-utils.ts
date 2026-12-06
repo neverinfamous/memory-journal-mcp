@@ -57,8 +57,6 @@ export async function sendProgress(
     if (effectiveCtx.progressToken === undefined) return
 
     try {
-        // Use the underlying Protocol's notification method
-        // The server extends Protocol which has notification() method
         const notification = {
             method: 'notifications/progress' as const,
             params: {
@@ -69,8 +67,6 @@ export async function sendProgress(
             },
         }
 
-        // Access the notification sender through the server's protocol
-        // The Server class exposes notification() which we need to call directly
         await effectiveCtx.server.notification(notification)
     } catch {
         // Non-critical: progress notifications are best-effort

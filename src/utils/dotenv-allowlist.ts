@@ -1,7 +1,7 @@
 /**
  * Fail-closed allowlist for `.env` / `secrets.env` keys loaded by `ConfigResolver`.
  * [INTENT] Prevents untrusted working-directory `.env` files from injecting dangerous
- * subprocess, git, TLS, proxy, linker, or shell control variables into `process.env` (H1).
+ * subprocess, git, TLS, proxy, linker, or shell control variables into `process.env`.
  */
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -32,6 +32,7 @@ const ALLOWED_DOTENV_KEYS = new Set([
     'ADDITIONAL_TEAM_DBS',
     'ARCHIVE_OLDER_THAN_DAYS',
     'AUTO_REBUILD_INDEX',
+    'AUTO_UPGRADE_VECTORS',
     'CORS_ORIGIN',
     'DEBUG',
     'DEFAULT_PROJECT_NUMBER',

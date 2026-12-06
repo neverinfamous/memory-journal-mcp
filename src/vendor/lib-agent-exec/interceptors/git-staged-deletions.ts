@@ -102,6 +102,7 @@ export function findAlreadyStagedGitDeletions(
   if (missingTargets === undefined) return stagedDeletions;
   const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCase() : s);
   const specPrefix = process.platform === 'win32' ? ':(icase,literal)' : ':(literal)';
+  // [INVARIANT]: Strip PATHSPEC_MODE_FLAGS and PATHSPEC_MODE_ENV_SET before probing with :(literal)/(icase,literal) magic, which Git otherwise rejects.
   const safeOverrideFlags = gitOverrideFlags.filter(f => !PATHSPEC_MODE_FLAGS.has(f));
   const isWin = process.platform === 'win32';
   const probeEnv = Object.fromEntries(

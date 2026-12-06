@@ -19,7 +19,7 @@ import {
 } from './sanitize-value-helpers.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 
-type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical'
+export type LogLevel = 'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical'
 
 interface LogContext {
     module?: string
@@ -78,22 +78,28 @@ function sanitizeLogValue(
         if (jsonRes.resolved) {
             return sanitizeLogValue(jsonRes.value, seen, depth + 1, budget)
         }
-        const entries = isRecord(value) ? Object.entries(value) : []
         const out = createNullProtoRecord()
-        const limit = Math.min(entries.length, MAX_LOG_SCRUB_OBJECT_KEYS)
-        for (let i = 0; i < limit; i++) {
-            const pair = entries[i]
-            if (pair === undefined) continue
-            const [k, v] = pair
-            if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') continue
-            const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
-            out[safeKey] =
-                SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
-                    ? '[REDACTED]'
-                    : sanitizeLogValue(v, seen, depth + 1, budget)
-        }
-        if (entries.length > MAX_LOG_SCRUB_OBJECT_KEYS) {
-            out['_truncatedKeys'] = entries.length - MAX_LOG_SCRUB_OBJECT_KEYS
+        if (isRecord(value)) {
+            let count = 0
+            let extra = 0
+            for (const k in value) {
+                if (!Object.hasOwn(value, k)) continue
+                const v = value[k]
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') continue
+                if (count >= MAX_LOG_SCRUB_OBJECT_KEYS) {
+                    extra++
+                    continue
+                }
+                count++
+                const safeKey = sanitizeErrorForLogging(sliceForLogScrub(k)).replace(/[\r\n]+/g, ' ')
+                out[safeKey] =
+                    SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== ''
+                        ? '[REDACTED]'
+                        : sanitizeLogValue(v, seen, depth + 1, budget)
+            }
+            if (extra > 0) {
+                out['_truncatedKeys'] = extra
+            }
         }
         return out
     } finally {
@@ -106,6 +112,10 @@ class Logger {
 
     constructor(level: LogLevel = 'info') {
         this.minLevel = LOG_LEVELS[level]
+    }
+
+    isLevelEnabled(level: LogLevel): boolean {
+        return LOG_LEVELS[level] <= this.minLevel
     }
 
     private shouldLog(level: LogLevel): boolean {
@@ -136,7 +146,9 @@ class Logger {
             let rootSeen: WeakSet<object> | undefined
             const budget: ScrubBudget = { count: 0 }
             let keyCount = 0
-            for (const [k, v] of Object.entries(context)) {
+            for (const k in context) {
+                if (!Object.hasOwn(context, k)) continue
+                const v = context[k]
                 if (
                     k === 'module' ||
                     k === 'operation' ||
@@ -176,7 +188,7 @@ class Logger {
         }
 
         // Always write to stderr (stdout is reserved for MCP protocol)
-        // codeql[js/clear-text-logging] False positive: Logging public oauth issuer URL, not sensitive secrets
+        // codeql[js/clear-text-logging] False positive: Logger scrubs secrets, tokens, and control chars before writing stderr
         console.error(line)
     }
 

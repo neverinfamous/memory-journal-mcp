@@ -2,7 +2,7 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-12-03 on node:26.13.1-alpine3.23
+# - Last Docker Scout scan: 2026-12-06 on node:26.13.1-alpine3.23
 #   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high.
 #   Previously recorded Alpine OS findings had no fixed package (accepted until fixed;
 #   re-check with `docker scout cves` on each base image or Alpine package update):
@@ -13,11 +13,10 @@
 # - Runtime vs bundled: the production stage contains only the app (dist/), production node_modules
 #   (`pnpm install --prod`), git/curl/ca-certificates and the Alpine libs upgraded below.
 #   npm and npx are removed from the runtime image; pnpm exists only in the
-#   builder stage (pinned to pnpm@12.25.1 to match pnpm-lock.yaml / pnpm-workspace.yaml).
+#   builder stage (pinned to pnpm@12.26.0 to match pnpm-lock.yaml / pnpm-workspace.yaml).
 # - Dependency pins live in pnpm-workspace.yaml `overrides` (mirrored in package.json) and .pnpmfile.cjs;
 #   .pnpmfile.cjs MUST be copied into every install stage or `--frozen-lockfile` fails the pnpmfile checksum.
-# - Production `pnpm install --prod` has no npm advisory findings. The dev tree still has
-#   picomatch 4.0.7 (GHSA-fc5q-39xc-vjpf); no patched release exists, and it is not in the runtime image.
+# - Both production (`pnpm install --prod`) and dev (`pnpm audit`) trees have 0 npm advisory findings.
 #   There are no `npm pack` patched packages in this Dockerfile.
 FROM node:26.13.1-alpine3.23 AS builder
 
@@ -30,7 +29,7 @@ RUN apk add --no-cache python3 make g++ gettext 'git>=2.52.1-r0' 'busybox>=1.37.
     apk upgrade --no-cache
 
 # Install pnpm to ensure reproducible builds across the ecosystem
-RUN npm install -g pnpm@12.25.1 && npm cache clean --force
+RUN npm install -g pnpm@12.26.0 && npm cache clean --force
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs ./

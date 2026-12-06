@@ -2,7 +2,7 @@
  * [BOUNDARY] Active session project state (sticky workspace/project set by briefing or
  * agent-context reads). Re-exported from `workspace-resolver.ts`.
  * [INVARIANT] Session context is a read-time hint only; callers must never persist it onto
- * shared, long-lived config objects (see C1 in the pass-20 audit).
+ * shared, long-lived config objects.
  */
 
 import { getRequestContext, type RequestContext } from './request-context.js'

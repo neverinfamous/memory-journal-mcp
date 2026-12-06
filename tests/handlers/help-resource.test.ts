@@ -11,7 +11,7 @@ describe('Help Resource Handlers', () => {
     let db: DatabaseAdapter
 
     beforeAll(async () => {
-        // Pre-warm lazy 109-tool module graph outside individual it() timeout budgets
+        // Pre-warm lazy 110-tool module graph outside individual it() timeout budgets
         await import('../../src/handlers/tools/index.js')
         db = new DatabaseAdapter(':memory:')
         await db.initialize()
@@ -30,7 +30,7 @@ describe('Help Resource Handlers', () => {
 
         const result = (await rootHelp!.handler('memory://help', getContext())) as any
         expect(result.data.totalGroups).toBeGreaterThan(0)
-        expect(result.data.totalTools).toBe(109)
+        expect(result.data.totalTools).toBe(110)
         expect(result.data.staticTopics).toEqual(['gotchas', 'templates'])
         expect(result.data.groups.some((g: any) => g.name === 'core')).toBe(true)
         expect(result.data.groups.some((g: any) => g.name === 'search')).toBe(true)

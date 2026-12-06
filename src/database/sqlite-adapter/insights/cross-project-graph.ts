@@ -186,16 +186,16 @@ function queryTaggedGraphEntries(
         .prepare<unknown[], GraphEntryRow>(
             `
         WITH top_ids AS MATERIALIZED (
-            SELECT mj.id
+            SELECT mj.id, mj.timestamp
             FROM memory_journal mj
             WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${f.tagSubquery}${relPeerFilter}
-            ORDER BY mj.id DESC
+            ORDER BY mj.timestamp DESC, mj.id DESC
             LIMIT ?
         )
         SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
         FROM top_ids top
         CROSS JOIN memory_journal mj ON mj.id = top.id
-        ORDER BY top.id DESC
+        ORDER BY top.timestamp DESC, top.id DESC
     `
         )
         .all(...f.wsParam, ...f.projParam, ...f.tagParams, ...relPeerParams, limit)
@@ -211,17 +211,17 @@ function queryAllLinkedGraphEntries(
         .prepare<unknown[], GraphEntryRow>(
             `
         WITH top_ids AS MATERIALIZED (
-            SELECT mj.id
+            SELECT mj.id, mj.timestamp
             FROM memory_journal mj
             WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}
               AND ${buildRelExistsClause(f)}
-            ORDER BY mj.id DESC
+            ORDER BY mj.timestamp DESC, mj.id DESC
             LIMIT ?
         )
         SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
         FROM top_ids top
         CROSS JOIN memory_journal mj ON mj.id = top.id
-        ORDER BY top.id DESC
+        ORDER BY top.timestamp DESC, top.id DESC
     `
         )
         .all(

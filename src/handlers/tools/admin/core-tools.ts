@@ -4,9 +4,12 @@ import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
+import { getRequestContext } from '../../../utils/request-context.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import {
     coerceSignificanceAlias,
     healExistingSessionSummaryUpdateContent,
+    normalizeSignificanceValue,
     shouldLookupEntryForSessionSummaryHealing,
 } from '../schemas.js'
 import {
@@ -48,28 +51,20 @@ function resolveHealedUpdateContent(
     })
 }
 
-async function executeUpdateEntry(
-    params: unknown,
-    context: ToolContext
-): Promise<Record<string, unknown>> {
-    const { db, vectorManager } = context
-    coerceSignificanceAlias(params)
-    const input = UpdateEntrySchema.parse(params)
-    const targetWorkspaceId = canonicalTargetWorkspace(input.target_workspace_id, context.config)
-    const scope = resolveUpdateScope(input, targetWorkspaceId, db, context.config)
-    if ('errorResponse' in scope) {
-        return scope.errorResponse
-    }
-
-    const content = resolveHealedUpdateContent(input, scope.existing, scope.wsId, db)
-
-    const entry = db.updateEntry(input.entry_id, {
+function buildUpdateEntryPayload(
+    input: UpdateEntryParsed,
+    content: string | undefined,
+    wsId: string,
+    projectNumberForUpdate: number | null | undefined,
+    targetWorkspaceId: string | undefined
+): Parameters<ToolContext['db']['updateEntry']>[1] {
+    return {
         content,
         entryType: input.entry_type,
         isPersonal: input.is_personal,
         tags: input.tags,
         significanceType: input.significance_type,
-        projectNumber: scope.projectNumberForUpdate,
+        projectNumber: projectNumberForUpdate,
         projectOwner: input.project_owner,
         issueNumber: input.issue_number,
         issueUrl: input.issue_url,
@@ -82,13 +77,58 @@ async function executeUpdateEntry(
         isArchived: input.is_archived,
         expectedVersion: input.expected_version,
         autoContext: input.auto_context,
-        workspaceId: scope.wsId,
+        workspaceId: wsId,
         targetWorkspaceId,
         impactScore: input.impact_score,
         trustScore: input.trust_score,
         validationStatus: input.validation_status,
         sessionId: input.session_id,
-    })
+        ...(input.anchors !== undefined
+            ? {
+                  anchors: input.anchors.map((a) => ({
+                      anchorPath: a.anchor_path,
+                      anchorType: a.anchor_type,
+                      status: a.status,
+                  })),
+              }
+            : {}),
+    }
+}
+
+async function executeUpdateEntry(
+    params: unknown,
+    context: ToolContext
+): Promise<Record<string, unknown>> {
+    const { db, vectorManager } = context
+    let paramsToParse: unknown = params
+    if (
+        getRequestContext()?.agentHealing !== false &&
+        isRecord(params) &&
+        typeof params['significance_type'] === 'string' &&
+        normalizeSignificanceValue(params['significance_type']) !== params['significance_type']
+    ) {
+        const cloned = { ...params }
+        coerceSignificanceAlias(cloned)
+        paramsToParse = cloned
+    }
+    const input = UpdateEntrySchema.parse(paramsToParse)
+    const targetWorkspaceId = canonicalTargetWorkspace(input.target_workspace_id, context.config)
+    const scope = resolveUpdateScope(input, targetWorkspaceId, db, context.config)
+    if ('errorResponse' in scope) {
+        return scope.errorResponse
+    }
+
+    const content = resolveHealedUpdateContent(input, scope.existing, scope.wsId, db)
+    const entry = db.updateEntry(
+        input.entry_id,
+        buildUpdateEntryPayload(
+            input,
+            content,
+            scope.wsId,
+            scope.projectNumberForUpdate,
+            targetWorkspaceId
+        )
+    )
     if (!entry) {
         return {
             success: false,
@@ -100,14 +140,15 @@ async function executeUpdateEntry(
         }
     }
 
-    // Re-index if content, metadata, or workspace moved so vector search reflects new metadata
+    // Re-index if content, metadata, anchors, or workspace moved so vector search reflects new metadata
     let indexStatus: string | undefined
     let warning: string | undefined
     if (
         input.content !== undefined ||
         targetWorkspaceId !== undefined ||
         input.tags !== undefined ||
-        input.entry_type !== undefined
+        input.entry_type !== undefined ||
+        input.anchors !== undefined
     ) {
         indexStatus = await autoIndexEntry(vectorManager, db, entry, entry.workspaceId ?? scope.wsId)
         if (indexStatus === 'failed') {

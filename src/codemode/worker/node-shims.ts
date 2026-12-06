@@ -130,7 +130,7 @@ function guardPathCall<T>(fn: () => T): T {
     try {
         return fn()
     } catch (err) {
-        // [H5] Never let outer-realm internal NodeError instances (or .cause) leak across the VM boundary.
+        // [BOUNDARY] Never let outer-realm internal NodeError instances (or .cause) leak across the VM boundary.
         errorMessage = err instanceof Error ? err.message : String(err)
     }
     throw new TypeError(errorMessage)

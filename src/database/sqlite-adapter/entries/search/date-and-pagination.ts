@@ -13,42 +13,12 @@ import {
     normalizeDateRangeStart,
     normalizeDateRangeEnd,
 } from '../../../workspace-scope.js'
-import { appendDateRangeFilters, decodeDateRangeCursor } from './date-range-filters.js'
-import { chunkedInPredicate } from '../../row-helpers.js'
-import { expandTagFilterValues } from '../../tags.js'
 import {
-    excludesCommitNarrative,
-    legacyCommitExclusionSql,
-} from '../../../../utils/legacy-commit-narrative.js'
-
-function buildRecentExcludeTagsFilter(
-    excludeTags: string[] | undefined,
-    tableAlias: string
-): { sql: string; params: unknown[] } {
-    if (excludeTags === undefined || excludeTags.length === 0) {
-        return { sql: '', params: [] }
-    }
-    const expandedExcluded = expandTagFilterValues(excludeTags)
-    const parts: string[] = []
-    const params: unknown[] = []
-    if (expandedExcluded.length > 0) {
-        const membership = chunkedInPredicate(
-            expandedExcluded,
-            (placeholders) =>
-                `NOT EXISTS (SELECT 1 FROM entry_tags et_ex JOIN tags t_ex ON et_ex.tag_id = t_ex.id WHERE et_ex.entry_id = ${tableAlias}.id AND LOWER(t_ex.name) IN (${placeholders}))`,
-            'AND'
-        )
-        parts.push(membership.sql)
-        params.push(...membership.params)
-    }
-    if (excludesCommitNarrative(expandedExcluded)) {
-        parts.push(legacyCommitExclusionSql(tableAlias))
-    }
-    return {
-        sql: parts.length > 0 ? ` AND ${parts.join(' AND ')}` : '',
-        params,
-    }
-}
+    appendDateRangeFilters,
+    appendExcludedTagFilters,
+    buildImportanceSeedExtras,
+    decodeDateRangeCursor,
+} from './date-range-filters.js'
 
 /** Importance-ranked page of recent entries (offset-paginated). */
 function getRecentEntriesByImportance(
@@ -80,34 +50,38 @@ function getRecentEntriesByImportance(
     const importanceExpr = buildImportanceSqlExpression()
     const scoped = workspaceId !== '*'
     const hasProject = projectNumber !== undefined
+    const extraConds: string[] = []
+    const extraParams: unknown[] = []
+    appendExcludedTagFilters(extraConds, extraParams, excludeTags, 240, 'memory_journal')
+    const hasWsCte = scoped || hasProject || !includeArchived || extraConds.length > 0
     const cte = buildImportanceCte(scoped, {
         projectNumber: hasProject,
         includeArchived,
+        extraConds,
     })
-    const excludeFilter = buildRecentExcludeTagsFilter(excludeTags, 'e')
 
     const params: unknown[] = []
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
-    if (scoped) params.push(workspaceId)
-    if (hasProject) params.push(projectNumber)
-    params.push(...excludeFilter.params)
-    params.push(limit, actualOffset)
+    params.push(...extraParams, limit, actualOffset)
+
+    const topFromClause = hasWsCte
+        ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
+        : `FROM memory_journal e LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
+    const topWhereSql = hasWsCte ? '' : 'WHERE e.deleted_at IS NULL'
 
     const stmt = db.prepare(`
             WITH ${cte},
             top_ids AS MATERIALIZED (
                 SELECT e.id, ${importanceExpr} AS importanceScore
-                FROM memory_journal e
-                LEFT JOIN rel_stats rs ON e.id = rs.entry_id
-                LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-                WHERE e.deleted_at IS NULL ${!includeArchived ? 'AND e.is_archived = 0' : ''} ${scoped ? 'AND e.workspace_id = ?' : ''} ${hasProject ? 'AND e.project_number = ?' : ''}${excludeFilter.sql}
+                ${topFromClause}
+                ${topWhereSql}
                 ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC
                 LIMIT ? OFFSET ?
             )
             SELECT ${ALIASED_ENTRY_COLUMNS}, top.importanceScore
             FROM top_ids top
-            JOIN memory_journal e ON e.id = top.id
+            CROSS JOIN memory_journal e ON e.id = top.id
             ORDER BY top.importanceScore DESC, e.timestamp DESC, e.id DESC
         `)
     const rows = stmt.all(params)
@@ -155,7 +129,7 @@ export function getRecentEntries(
     const { db, tagsMgr } = context
     const scopeId = effectiveWorkspace(workspaceId)
 
-    if (sortBy === 'importance') {
+    if (sortBy === 'importance' || sortBy === 'blended') {
         return getRecentEntriesByImportance(
             context,
             limit,
@@ -185,13 +159,14 @@ export function getRecentEntries(
     )
     params.push(...cursorParams)
 
-    const excludeFilter = buildRecentExcludeTagsFilter(excludeTags, 'memory_journal')
-    params.push(...excludeFilter.params)
+    const excludeConds: string[] = []
+    appendExcludedTagFilters(excludeConds, params, excludeTags, 240, 'memory_journal')
+    const excludeSql = excludeConds.length > 0 ? ` AND ${excludeConds.join(' AND ')}` : ''
 
     const offsetClause = cursorCondition === '' && effectiveOffset > 0 ? ' OFFSET ?' : ''
     const stmt = db.prepare(`
         SELECT ${ENTRY_COLUMNS} FROM memory_journal 
-        WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeFilter.sql}
+        WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeSql}
         ORDER BY timestamp DESC, id DESC LIMIT ?${offsetClause}
     `)
     params.push(limit)
@@ -269,55 +244,76 @@ function buildDateRangeQuery(
     endDate: string,
     options: DateRangeQueryOptions | undefined
 ): { sql: string; params: unknown[]; useImportance: boolean; offset: number; limit: number } {
-    const conditions = ['e.deleted_at IS NULL']
-    const params: unknown[] = []
-
-    if (startDate.length > 0) {
-        conditions.push('e.timestamp >= ?')
-        params.push(normalizeDateRangeStart(startDate))
-    }
-
     const targetWs = effectiveWorkspace(options?.workspaceId)
-    if (targetWs !== '*') {
-        conditions.push('e.workspace_id = ?')
-        params.push(targetWs)
-    }
-    if (options?.includeArchived !== true) {
-        conditions.push('e.is_archived = 0')
-    }
-    if (endDate.length > 0) {
-        conditions.push('e.timestamp <= ?')
-        params.push(normalizeDateRangeEnd(endDate))
-    }
-
     const useImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const { offset, hasKeyset, keysetT, keysetId } = decodeDateRangeCursor(options?.cursor)
+
+    if (hasKeyset && useImportance) {
+        throw new ValidationError(
+            'Timestamp keyset cursor cannot be used with importance sorting; omit cursor or re-run from page 1.'
+        )
+    }
 
     const scopedCte = targetWs !== '*'
     const hasProject = options?.projectNumber !== undefined
     const includeArchived = options?.includeArchived === true
+    let cteExtraConds: string[] = []
+    const conditions: string[] = []
+    const params: unknown[] = []
+    let hasWsCte = false
+
     if (useImportance) {
-        const cteParams: unknown[] = []
-        if (scopedCte) cteParams.push(targetWs)
-        if (hasProject) cteParams.push(options.projectNumber)
-        params.unshift(...cteParams)
+        if (scopedCte) params.push(targetWs)
+        if (hasProject) params.push(options.projectNumber)
+        const extras = buildImportanceSeedExtras(
+            { ...options, startDate, endDate },
+            false,
+            'memory_journal'
+        )
+        cteExtraConds = extras.conds
+        params.push(...extras.params)
+        hasWsCte = scopedCte || hasProject || !includeArchived || cteExtraConds.length > 0
     }
 
-    appendDateRangeFilters(conditions, params, options)
-
-    if (hasKeyset) {
-        if (useImportance) {
-            throw new ValidationError(
-                'Timestamp keyset cursor cannot be used with importance sorting; omit cursor or re-run from page 1.'
-            )
+    if (!hasWsCte) {
+        conditions.push('e.deleted_at IS NULL')
+        if (startDate.length > 0) {
+            conditions.push('e.timestamp >= ?')
+            params.push(normalizeDateRangeStart(startDate))
         }
-        conditions.push(`(e.timestamp < ? OR (e.timestamp = ? AND e.id < ?))`)
-        params.push(keysetT, keysetT, keysetId)
+        if (targetWs !== '*') {
+            conditions.push('e.workspace_id = ?')
+            params.push(targetWs)
+        }
+        if (!includeArchived) conditions.push('e.is_archived = 0')
+        if (endDate.length > 0) {
+            conditions.push('e.timestamp <= ?')
+            params.push(normalizeDateRangeEnd(endDate))
+        }
+        appendDateRangeFilters(conditions, params, options)
+        if (hasKeyset) {
+            conditions.push(`(e.timestamp < ? OR (e.timestamp = ? AND e.id < ?))`)
+            params.push(keysetT, keysetT, keysetId)
+        }
     }
 
+    const unscopedEntitySeek =
+        targetWs === '*' &&
+        (options?.issueNumber !== undefined ||
+            options?.prNumber !== undefined ||
+            options?.workflowRunId !== undefined)
     const limit = options?.limit ?? 500
     params.push(limit, offset)
-    const sql = formatDateRangeSql(conditions, useImportance, scopedCte, hasProject, includeArchived)
+    const sql = formatDateRangeSql(
+        conditions,
+        useImportance,
+        scopedCte,
+        hasProject,
+        includeArchived,
+        cteExtraConds,
+        hasWsCte,
+        unscopedEntitySeek
+    )
     return { sql, params, useImportance, offset, limit }
 }
 
@@ -326,29 +322,55 @@ function formatDateRangeSql(
     useImportance: boolean,
     scopedCte: boolean,
     hasProject: boolean,
-    includeArchived: boolean
+    includeArchived: boolean,
+    extraConds: readonly string[],
+    hasWsCte: boolean,
+    unscopedEntitySeek: boolean
 ): string {
     if (!useImportance) {
+        if (unscopedEntitySeek) {
+            // [INVARIANT] Unary `+` stops SQLite from preferring timestamp index over selective entity index on `*` queries.
+            return `
+                WITH top_ids AS MATERIALIZED (
+                    SELECT e.id FROM memory_journal e
+                    WHERE ${conditions.join(' AND ')}
+                    ORDER BY +e.timestamp DESC, +e.id DESC
+                    LIMIT ? OFFSET ?
+                )
+                SELECT ${ALIASED_ENTRY_COLUMNS}
+                FROM top_ids top
+                CROSS JOIN memory_journal e ON e.id = top.id
+                ORDER BY e.timestamp DESC, e.id DESC
+            `
+        }
         return `
             SELECT ${ALIASED_ENTRY_COLUMNS} FROM memory_journal e
             WHERE ${conditions.join(' AND ')} ORDER BY e.timestamp DESC, e.id DESC LIMIT ? OFFSET ?
         `
     }
-    const cte = buildImportanceCte(scopedCte, { projectNumber: hasProject, includeArchived })
+    const cte = buildImportanceCte(scopedCte, {
+        projectNumber: hasProject,
+        includeArchived,
+        extraConds,
+    })
+    const fromClause = hasWsCte
+        ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id`
+        : `FROM memory_journal e`
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     return `
         WITH ${cte},
         top_ids AS MATERIALIZED (
             SELECT e.id, ${buildImportanceSqlExpression()} AS importanceScore
-            FROM memory_journal e
+            ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-            WHERE ${conditions.join(' AND ')}
+            ${whereSql}
             ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC
             LIMIT ? OFFSET ?
         )
         SELECT ${ALIASED_ENTRY_COLUMNS}, top.importanceScore
         FROM top_ids top
-        JOIN memory_journal e ON e.id = top.id
+        CROSS JOIN memory_journal e ON e.id = top.id
         ORDER BY top.importanceScore DESC, e.timestamp DESC, e.id DESC
     `
 }

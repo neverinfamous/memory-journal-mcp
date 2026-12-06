@@ -260,6 +260,22 @@ export interface IDatabaseVectorAndAdminAdapter {
         workspaceId?: string,
         projectNumber?: number
     ): { entryId: number; entryType: string; content: string; sharedAnchors: number }[]
+    getEntriesSharingAnchorsBatch?(
+        entryIds: readonly number[],
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number
+    ): Map<
+        number,
+        {
+            entryId: number
+            entryType: string
+            content: string
+            sharedAnchors: number
+            projectNumber?: number | null | undefined
+        }[]
+    >
     getOpenBlockers?(limit: number, workspaceId?: string): OpenBlockerEdge[]
     getStaleAnchorSummary?(limit: number, workspaceId?: string): StaleAnchorSummary
     getAnchoredEntriesForPaths?(

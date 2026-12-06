@@ -238,17 +238,24 @@ export function resolveWrappedAliasProp(
     return resolveCollectionAndGraphAliasProp(targetRecord, prop, wrapResultFn)
 }
 
-function deepFreezeContextValue(value: unknown, seen: WeakMap<object, unknown>): unknown {
+const MAX_CONTEXT_FREEZE_DEPTH = 64
+
+function deepFreezeContextValue(
+    value: unknown,
+    seen: WeakMap<object, unknown>,
+    depth: number
+): unknown {
     if (typeof value === 'function' || typeof value === 'symbol') return undefined
     if (value === null || typeof value !== 'object') return value
+    if (depth > MAX_CONTEXT_FREEZE_DEPTH) return '[MaxDepthExceeded]'
     if (seen.has(value)) return seen.get(value)
     if (Array.isArray(value)) {
         const clone: unknown[] = []
         seen.set(value, clone)
-        for (const item of value) clone.push(deepFreezeContextValue(item, seen))
+        for (const item of value) clone.push(deepFreezeContextValue(item, seen, depth + 1))
         return Object.freeze(clone)
     }
-    return deepFreezeContextRecord(value, seen)
+    return deepFreezeContextRecord(value, seen, depth)
 }
 
 const INTERNAL_MJ_CONTEXT_KEYS = new Set([
@@ -259,22 +266,24 @@ const INTERNAL_MJ_CONTEXT_KEYS = new Set([
 
 function deepFreezeContextRecord(
     value: object,
-    seen: WeakMap<object, unknown>
+    seen: WeakMap<object, unknown>,
+    depth: number
 ): Record<string, unknown> {
+    if (depth > MAX_CONTEXT_FREEZE_DEPTH) return Object.freeze(createNullProtoRecord())
     const clone = createNullProtoRecord()
     seen.set(value, clone)
     for (const k of Object.keys(value)) {
         if (INTERNAL_MJ_CONTEXT_KEYS.has(k)) continue
         const raw: unknown = Reflect.get(value, k)
         if (typeof raw === 'function' || typeof raw === 'symbol') continue
-        clone[k] = deepFreezeContextValue(raw, seen)
+        clone[k] = deepFreezeContextValue(raw, seen, depth + 1)
     }
     return Object.freeze(clone)
 }
 
 /** Deep-clone and freeze plain objects/arrays with cycle memoization so context bags cannot mutate across calls. */
 export function deepFreezeContextClone(value: Record<string, unknown>): Record<string, unknown> {
-    return deepFreezeContextRecord(value, new WeakMap<object, unknown>())
+    return deepFreezeContextRecord(value, new WeakMap<object, unknown>(), 0)
 }
 
 export function isDictLike(obj: Record<string, unknown>): boolean {

@@ -15,6 +15,7 @@ import {
 } from './helpers.js'
 import { decodeCursor, encodeCursor } from '../../../database/sqlite-adapter/entries/search/cursor.js'
 import { progressiveSearchVectorResults } from './semantic-candidate-hydration.js'
+import { prefetchAnchorsForChunk } from './team-search-helpers.js'
 import { MAX_QUERY_LIMIT } from '../schemas.js'
 import type { SearchEntriesSchema } from './schemas.js'
 
@@ -32,7 +33,12 @@ function hasSemanticPostFilters(input: SearchInput): boolean {
         input.issue_number !== undefined ||
         input.pr_number !== undefined ||
         input.pr_status !== undefined ||
-        input.workflow_run_id !== undefined
+        input.workflow_run_id !== undefined ||
+        input.anchor_path !== undefined ||
+        input.exclude_invalidated_anchors ||
+        input.min_trust_score !== undefined ||
+        input.validation_status !== undefined ||
+        input.session_id !== undefined
     )
 }
 
@@ -138,7 +144,9 @@ export function rankByImportance(
         const aId = typeof a['id'] === 'number' ? a['id'] : -1
         const bId = typeof b['id'] === 'number' ? b['id'] : -1
         if (bId !== aId) return bId - aId
-        return (a.source ?? 'personal').localeCompare(b.source ?? 'personal')
+        const aSrc = a.source ?? 'personal'
+        const bSrc = b.source ?? 'personal'
+        return aSrc === bSrc ? 0 : aSrc < bSrc ? -1 : 1
     })
     return scored
 }
@@ -164,7 +172,9 @@ export function rankByBlendedScore(
         const diff = bRel * (1.0 + 0.35 * bImp) - aRel * (1.0 + 0.35 * aImp)
         if (diff !== 0) return diff
         if (bId !== aId) return bId - aId
-        return (a.source ?? 'personal').localeCompare(b.source ?? 'personal')
+        const aSrc = a.source ?? 'personal'
+        const bSrc = b.source ?? 'personal'
+        return aSrc === bSrc ? 0 : aSrc < bSrc ? -1 : 1
     })
     return scored
 }
@@ -174,7 +184,8 @@ function hydratePersonalSemanticEntries(
     db: ToolContext['db'],
     input: SearchInput,
     wsId: string,
-    searchOptions: SearchOptions
+    searchOptions: SearchOptions,
+    alreadyFiltered: boolean
 ): { entries: EntryWithSource[]; relevanceMap: Map<string, number> } {
     const relevanceMap = new Map<string, number>()
     const missingIds: number[] = []
@@ -196,7 +207,7 @@ function hydratePersonalSemanticEntries(
     const hasTagFilters =
         (input.tags !== undefined && input.tags.length > 0) ||
         (input.exclude_tags !== undefined && input.exclude_tags.length > 0)
-    if (hasTagFilters) {
+    if (hasTagFilters && !alreadyFiltered) {
         const missingTagIds: number[] = []
         for (const entry of resolvedById.values()) {
             if (!Array.isArray(entry.tags)) {
@@ -211,10 +222,18 @@ function hydratePersonalSemanticEntries(
             }
         }
     }
+    const prefetchedAnchors = alreadyFiltered
+        ? undefined
+        : prefetchAnchorsForChunk(db, Array.from(resolvedById.keys()), wsId, searchOptions)
     const entries: EntryWithSource[] = []
     for (const result of semanticResults) {
         const entry = resolvedById.get(result.entryId)
-        if (entry === undefined || !passMetadataFilters(entry, searchOptions, db)) continue
+        if (
+            entry === undefined ||
+            (!alreadyFiltered && !passMetadataFilters(entry, searchOptions, db, prefetchedAnchors))
+        ) {
+            continue
+        }
         entries.push({
             ...entry,
             content: entry.content,
@@ -236,7 +255,7 @@ async function fetchPersonalVectorResults(options: {
     searchOptions: SemanticSearchParams['searchOptions']
     hasTagFilters: boolean
     postFiltersActive: boolean
-}): Promise<SemanticSearchResult[]> {
+}): Promise<{ results: SemanticSearchResult[]; alreadyFiltered: boolean }> {
     const progressive = await progressiveSearchVectorResults({
         db: options.db,
         vectorManager: options.vectorManager,
@@ -250,14 +269,15 @@ async function fetchPersonalVectorResults(options: {
         hasTagFilters: options.hasTagFilters,
         hasPostFilters: options.postFiltersActive,
     })
-    if (progressive !== null) return progressive
-    return options.vectorManager.search(
+    if (progressive !== null) return { results: progressive, alreadyFiltered: true }
+    const results = await options.vectorManager.search(
         options.query,
         options.candidateLimit,
         0.25,
         options.wsId,
         options.searchOptions.projectNumber
     )
+    return { results, alreadyFiltered: false }
 }
 
 /** Run the vector search, apply metadata filters, merge team results and page the output. */
@@ -283,7 +303,7 @@ export async function runSemanticSearch(
         searchOptions.includeTeam === true && input.is_personal !== true && isTeamDbReady(teamDb)
     const teamDiagnostics: { teamVectorFailed?: boolean } = {}
 
-    const [semanticResults, teamEntries] = await Promise.all([
+    const [personalFetch, teamEntries] = await Promise.all([
         fetchPersonalVectorResults({
             db, vectorManager, query, candidateLimit: internalLimit,
             targetCount, wsId, searchOptions, hasTagFilters, postFiltersActive,
@@ -300,7 +320,14 @@ export async function runSemanticSearch(
         (canQueryTeam && teamVectorManager === undefined) ||
         teamDiagnostics.teamVectorFailed === true
 
-    const { entries, relevanceMap } = hydratePersonalSemanticEntries(semanticResults, db, input, wsId, searchOptions)
+    const { entries, relevanceMap } = hydratePersonalSemanticEntries(
+        personalFetch.results,
+        db,
+        input,
+        wsId,
+        searchOptions,
+        personalFetch.alreadyFiltered
+    )
     let ranked = entries
     if (canQueryTeam) {
         for (const teamEntry of teamEntries) {

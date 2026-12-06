@@ -36,22 +36,18 @@ describe('Pass 34 Performance Audit Fixes & Prompt Revision', () => {
     })
 
     it('bumps AUDIT_PROMPT_REVISION to current pass and renders AP1-AP7 guidance cleanly', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const def = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(def.handler({ target: 'memory-journal-mcp' }, db))
         const text = rendered.messages.map((m) => m.content.text).join('\n')
 
-        expect(text).toContain('Prompt revision: 2026-12-03-audit-pass124')
-        expect(text).toContain('BigInt')
-        expect(text).toContain('CROSS JOIN')
+        expect(text).toContain('Prompt revision: 2026-12-06-audit-pass149')
         expect(text).toContain('<= 500')
         expect(text).toContain('db.inTransaction')
         expect(text).toContain('JSON.parse')
         expect(text).toContain('mtimeMs')
         expect(text).toContain('WeakMap')
-        expect(text).toContain('.partial().loose()')
         expect(text).toContain('ONNX')
-        expect(text).toContain('os.tmpdir()')
     })
 
     it('chunks SQLite IN params with bucketInParams and DUAL_IN_PARAM_BUCKETS', () => {

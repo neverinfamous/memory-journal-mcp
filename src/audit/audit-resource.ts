@@ -10,9 +10,9 @@
  * When telemetry logging is not configured, returns a brief informational
  * message with a setup hint.
  *
- * Uses the AuditLogger.recent() streaming tail-read (64KB window)
- * instead of loading the entire file — O(1) memory regardless of
- * telemetry log size.
+ * Uses backward 64KB chunked reads via `AuditLogger.recent()` (unscoped)
+ * and `AuditLogger.search()` across active and rotated logs (scoped),
+ * avoiding loading entire telemetry logs into memory.
  */
 
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../handlers/resources/shared.js'
@@ -22,10 +22,14 @@ import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
 import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from '../utils/sanitize-value-helpers.js'
 import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
-import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
-import { compileAuditSearchFilters, extractAuditScopeFromUri, matchesAuditFilters } from './audit-query-helpers.js'
+import {
+    applyActiveSessionScopeFallback,
+    compileAuditSearchFilters,
+    extractAuditScopeFromUriDetails,
+    matchesAuditFilters,
+} from './audit-query-helpers.js'
 
 function parseAuditResourceQueryScope(
     uri: string,
@@ -34,31 +38,28 @@ function parseAuditResourceQueryScope(
     workspaceId?: string
     projectNumber?: number
 } {
-    const scopeFilter = extractAuditScopeFromUri(uri, undefined, runtime)
-    let explicitZeroProject = false
-    try {
-        const parsed = new URL(uri)
-        const rawWs = parsed.searchParams.get('workspace_id')
-        if (rawWs !== null && rawWs.trim().length === 0) {
-            throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
-        }
-        const rawProj = parsed.searchParams.get('project_number')
-        if (rawProj !== null) {
-            const trimmed = rawProj.trim()
-            if (trimmed === '0') {
-                explicitZeroProject = true
-            } else if (parseCanonicalPositiveInt(trimmed) === undefined) {
-                throw new ValidationError(
-                    `Invalid project_number query parameter '${rawProj}': expected canonical non-negative integer.`
-                )
-            }
-        }
-    } catch (err) {
-        if (err instanceof ValidationError) throw err
+    const details = extractAuditScopeFromUriDetails(uri)
+    if (details.explicitBlankWorkspace === true) {
+        throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
     }
+    if (
+        (details.explicitInvalidProject && details.explicitZeroProject !== true) ||
+        details.explicitBlankProject === true
+    ) {
+        throw new ValidationError(
+            `Invalid project_number query parameter '${details.rawProjectParam ?? ''}': expected canonical non-negative integer.`
+        )
+    }
+    const scopeFilter = applyActiveSessionScopeFallback(
+        details.scope,
+        undefined,
+        details.explicitWildcardWorkspace,
+        runtime,
+        details.explicitInvalidProject
+    )
     return {
         ...(scopeFilter.workspaceId !== undefined ? { workspaceId: scopeFilter.workspaceId } : {}),
-        ...(explicitZeroProject
+        ...(details.explicitZeroProject === true
             ? { projectNumber: 0 }
             : scopeFilter.projectNumber !== undefined
               ? { projectNumber: scopeFilter.projectNumber }
@@ -95,26 +96,6 @@ async function fetchAuditEntries(
     return (await auditLogger.recent(50)).filter((entry) =>
         matchesAuditFilters(entry, compiledFilter)
     )
-}
-
-function computeSessionSummary(entries: AuditEntry[]): {
-    totalTokens: number
-    errorCount: number
-    totalDuration: number
-} {
-    let totalTokens = 0
-    let errorCount = 0
-    let totalDuration = 0
-    for (const e of entries) {
-        if (typeof e.tokenEstimate === 'number' && Number.isFinite(e.tokenEstimate)) {
-            totalTokens += e.tokenEstimate
-        }
-        if (typeof e.durationMs === 'number' && Number.isFinite(e.durationMs)) {
-            totalDuration += e.durationMs
-        }
-        if (!e.success) errorCount++
-    }
-    return { totalTokens, errorCount, totalDuration }
 }
 
 const CANONICAL_AUDIT_ID_RE =
@@ -232,8 +213,11 @@ function sanitizeAuditArgNode(
             return sanitizeAuditMapNode(value, depth, seen, budget)
         }
         if (Array.isArray(value)) {
-            const sliced = value.slice(0, MAX_AUDIT_EGRESS_ARRAY_ITEMS)
-            const out = sliced.map((item) => sanitizeAuditArgNode(item, depth + 1, seen, budget))
+            const limit = Math.min(value.length, MAX_AUDIT_EGRESS_ARRAY_ITEMS)
+            const out: unknown[] = []
+            for (let i = 0; i < limit; i++) {
+                out.push(sanitizeAuditArgNode(value[i], depth + 1, seen, budget))
+            }
             if (value.length > MAX_AUDIT_EGRESS_ARRAY_ITEMS) {
                 out.push(`...[+${String(value.length - MAX_AUDIT_EGRESS_ARRAY_ITEMS)} more]`)
             }
@@ -243,24 +227,28 @@ function sanitizeAuditArgNode(
         if (jsonRes.resolved) {
             return sanitizeAuditArgNode(jsonRes.value, depth + 1, seen, budget)
         }
-        const entries = isRecord(value) ? Object.entries(value) : []
         const out = createNullProtoRecord()
-        const limit = Math.min(entries.length, MAX_AUDIT_EGRESS_OBJECT_KEYS)
-        for (let i = 0; i < limit; i++) {
-            const pair = entries[i]
-            if (pair === undefined) continue
-            const [k, v] = pair
-            if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
-                continue
+        if (isRecord(value)) {
+            let processed = 0
+            let totalOwnKeys = 0
+            for (const k in value) {
+                if (!Object.hasOwn(value, k)) continue
+                totalOwnKeys++
+                if (processed >= MAX_AUDIT_EGRESS_OBJECT_KEYS) continue
+                processed++
+                const v = value[k]
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON' || typeof v === 'function') {
+                    continue
+                }
+                const safeKey = fenceNonCanonicalAuditId(k)
+                out[safeKey] =
+                    SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
+                        ? '[REDACTED]'
+                        : sanitizeAuditArgNode(v, depth + 1, seen, budget)
             }
-            const safeKey = fenceNonCanonicalAuditId(k)
-            out[safeKey] =
-                SENSITIVE_KEY_RE.test(k) || (safeKey !== k && SENSITIVE_KEY_RE.test(safeKey))
-                    ? '[REDACTED]'
-                    : sanitizeAuditArgNode(v, depth + 1, seen, budget)
-        }
-        if (entries.length > MAX_AUDIT_EGRESS_OBJECT_KEYS) {
-            out['_truncatedKeys'] = entries.length - MAX_AUDIT_EGRESS_OBJECT_KEYS
+            if (totalOwnKeys > MAX_AUDIT_EGRESS_OBJECT_KEYS) {
+                out['_truncatedKeys'] = totalOwnKeys - MAX_AUDIT_EGRESS_OBJECT_KEYS
+            }
         }
         return out
     } finally {
@@ -288,6 +276,15 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
                 ? e.timestamp
                 : fenceNonCanonicalAuditId(e.timestamp)
             : ''
+    const sanitizedScopes: string[] = []
+    if (Array.isArray(e.scopes)) {
+        for (let i = 0; i < e.scopes.length && sanitizedScopes.length < MAX_AUDIT_EGRESS_SCOPES; i++) {
+            const s: unknown = e.scopes[i]
+            if (typeof s === 'string') {
+                sanitizedScopes.push(fenceNonCanonicalAuditId(s))
+            }
+        }
+    }
     const base: AuditEntry = {
         timestamp: safeTimestamp,
         requestId: typeof e.requestId === 'string' ? fenceNonCanonicalAuditId(e.requestId) : '',
@@ -295,12 +292,7 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
         category: sanitizeAuditCategory(e.category),
         scope: typeof e.scope === 'string' ? fenceNonCanonicalAuditId(e.scope) : '',
         user: typeof e.user === 'string' ? fenceNonCanonicalAuditId(e.user) : null,
-        scopes: Array.isArray(e.scopes)
-            ? e.scopes
-                  .filter((s): s is string => typeof s === 'string')
-                  .slice(0, MAX_AUDIT_EGRESS_SCOPES)
-                  .map(fenceNonCanonicalAuditId)
-            : [],
+        scopes: sanitizedScopes,
         durationMs:
             typeof e.durationMs === 'number' && Number.isFinite(e.durationMs) ? e.durationMs : 0,
         tokenEstimate:
@@ -384,9 +376,17 @@ async function handleAuditResourceRead(
         }
     }
 
-    const sanitizedEntries = entries.map(sanitizeAuditEntryForEgress)
-    const { totalTokens, errorCount, totalDuration } = computeSessionSummary(sanitizedEntries)
-    const formattedEntries = sanitizedEntries.map((entry) => formatAuditEntryYaml(entry, true)).join('\n')
+    let totalTokens = 0
+    let errorCount = 0
+    let totalDuration = 0
+    const formattedEntries: string[] = []
+    for (const rawEntry of entries) {
+        const safe = sanitizeAuditEntryForEgress(rawEntry)
+        totalDuration += safe.durationMs
+        if (!safe.success) errorCount++
+        if (safe.tokenEstimate !== undefined) totalTokens += safe.tokenEstimate
+        formattedEntries.push(formatAuditEntryYaml(safe, true))
+    }
     const text =
         `audit_log: ${auditLogger.config.logPath}\n` +
         `entries_shown: ${String(entries.length)}\n` +
@@ -397,7 +397,7 @@ async function handleAuditResourceRead(
         `  error_count: ${String(errorCount)}\n` +
         `  dropped_count: ${String(auditLogger.droppedCount)}\n` +
         `  redact_mode: ${String(auditLogger.config.redact)}\n\n` +
-        formattedEntries
+        formattedEntries.join('\n')
 
     return {
         data: text,

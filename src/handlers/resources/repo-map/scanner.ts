@@ -15,9 +15,9 @@ import {
     type RepoMapNode,
 } from './types.js'
 
-const NAME_COLLATOR = new Intl.Collator('en')
+export const NAME_COLLATOR = new Intl.Collator('en')
 
-const IGNORED_DIR_NAMES = new Set([
+export const IGNORED_DIR_NAMES = new Set([
     '.git',
     'node_modules',
     'dist',
@@ -94,12 +94,12 @@ export function isSecretFileName(fileName: string): boolean {
     return false
 }
 
-function isIgnoredRelPath(relPosix: string): boolean {
+export function isIgnoredRelPath(relPosix: string): boolean {
     const lower = relPosix.toLowerCase()
     return lower === '.agents/scratch' || lower.endsWith('/.agents/scratch')
 }
 
-function isPathContained(canonicalRoot: string, candidatePath: string): boolean {
+export function isPathContained(canonicalRoot: string, candidatePath: string): boolean {
     const rootCmp = process.platform === 'win32' ? canonicalRoot.toLowerCase() : canonicalRoot
     const candCmp = process.platform === 'win32' ? candidatePath.toLowerCase() : candidatePath
     if (candCmp === rootCmp) return true
@@ -107,7 +107,7 @@ function isPathContained(canonicalRoot: string, candidatePath: string): boolean 
     return candCmp.startsWith(prefix)
 }
 
-function hasRestrictedSegments(segments: readonly string[]): boolean {
+export function hasRestrictedSegments(segments: readonly string[]): boolean {
     let accPrefix = ''
     for (const seg of segments) {
         if (seg === '' || seg === '.' || seg === '..') return true
@@ -205,23 +205,45 @@ export function readSmallRegularFileSync(
     }
 }
 
+export function parseCodeMapSummaryContent(relPath: string, content: string): CodeMapSummary {
+    const updatedMatch = CODE_MAP_UPDATED_RE.exec(content)
+    const lastUpdated = updatedMatch?.[1]?.trim() ?? null
+    const sections: string[] = []
+    CODE_MAP_H2_RE.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = CODE_MAP_H2_RE.exec(content)) !== null) {
+        const heading = (match[1] ?? '').trim()
+        if (heading !== '' && sections.length < 6) {
+            sections.push(heading)
+        }
+    }
+    return { relPath, lastUpdated, sections }
+}
+
+function verifyPrefixSegmentsSync(startPath: string, segments: readonly string[]): boolean {
+    let currentPath = startPath
+    for (const seg of segments) {
+        currentPath = path.join(currentPath, seg)
+        try {
+            const segStat = fs.lstatSync(currentPath)
+            if (segStat.isSymbolicLink() || !segStat.isDirectory()) return false
+        } catch {
+            return false
+        }
+    }
+    return true
+}
+
 export function detectCodeMapSummary(canonicalRoot: string): CodeMapSummary | null {
     for (const relPath of CODE_MAP_CANDIDATES) {
-        const fullPath = path.join(canonicalRoot, ...relPath.split('/'))
+        const segments = relPath.split('/')
+        if (segments.length > 1 && !verifyPrefixSegmentsSync(canonicalRoot, segments.slice(0, -1))) {
+            continue
+        }
+        const fullPath = path.join(canonicalRoot, ...segments)
         const content = readSmallRegularFileSync(canonicalRoot, fullPath, 65_536)
         if (content === null) continue
-        const updatedMatch = CODE_MAP_UPDATED_RE.exec(content)
-        const lastUpdated = updatedMatch?.[1]?.trim() ?? null
-        const sections: string[] = []
-        CODE_MAP_H2_RE.lastIndex = 0
-        let match: RegExpExecArray | null
-        while ((match = CODE_MAP_H2_RE.exec(content)) !== null) {
-            const heading = (match[1] ?? '').trim()
-            if (heading !== '' && sections.length < 6) {
-                sections.push(heading)
-            }
-        }
-        return { relPath, lastUpdated, sections }
+        return parseCodeMapSummaryContent(relPath, content)
     }
     return null
 }

@@ -205,6 +205,11 @@ export function cachedReaddirSync(dirPath: string, cache?: PathProbeCache): read
   if (cache !== undefined) {
     const cached = cache.dirents.get(dirPath);
     if (cached !== undefined) return cached;
+    const knownKind = cache.kinds.get(dirPath);
+    if (knownKind === null || knownKind === 'file') {
+      cache.dirents.set(dirPath, null);
+      return null;
+    }
   }
   if (hasUnsafeWin32PathSyntax(dirPath)) return null;
   let entries: readonly fs.Dirent[] | null = null;

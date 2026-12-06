@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 
 import type { Command } from 'commander'
-import type { z } from 'zod'
 import {
     createProgram,
     addAgentInstructions,
@@ -18,17 +17,7 @@ import {
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 import { formatCliError } from './commands/cli-output.js'
-import {
-    serverOptionsSchema,
-    execOptionsSchema,
-    searchOptionsSchema,
-    visualizeOptionsSchema,
-    analyticsOptionsSchema,
-    ioExportJsonOptionsSchema,
-    ioExportMarkdownOptionsSchema,
-    ioImportMarkdownOptionsSchema,
-    ioImportExternalOptionsSchema,
-} from './schemas.js'
+import type * as cliSchemas from './schemas.js'
 import { registerAdminCommands, registerProjectCommands } from './register-admin-commands.js'
 import { registerEntryCommands } from './register-entry-commands.js'
 const program = createProgram()
@@ -42,7 +31,7 @@ const serveCmd = program
     .description('Start the Memory Journal MCP Server')
 
 addServerOptions(serveCmd)
-serveCmd.action(withValidation(serverOptionsSchema, async (argsArray: string[], options: z.infer<typeof serverOptionsSchema>, cmd: Command) => {
+serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.serverOptionsSchema), async (argsArray: string[], options: ReturnType<typeof cliSchemas.serverOptionsSchema.parse>, cmd: Command) => {
     if (Array.isArray(argsArray) && argsArray.length > 0 && typeof argsArray[0] === 'string') {
         process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'serve' command does not take arguments. You passed: ${argsArray.join(' ')}. If you are trying to search or run prompts, use the MCP client or the 'search' CLI command.\n`);
         process.exit(1);
@@ -85,7 +74,7 @@ addAgentInstructions(execCmd,
 - ALWAYS provide the path to a valid script file. Scripts execute within the same execution environment as Code Mode tools.
 - Do NOT use this command to start the server. Use \`serve\` instead.`
 )
-execCmd.action(withValidation(execOptionsSchema, lazyAction(async () => (await import('./commands/exec.js')).execAction)))
+execCmd.action(withValidation(() => import('./schemas.js').then((m) => m.execOptionsSchema), lazyAction(async () => (await import('./commands/exec.js')).execAction)))
 
 registerAdminCommands(program)
 registerEntryCommands(program)
@@ -112,7 +101,7 @@ addAgentInstructions(searchCmd,
 🤖 AI AGENT INSTRUCTIONS:
 - Search output defaults to a JSON representation since it is optimized for agents. No need to parse a table.`
 )
-searchCmd.action(withValidation(searchOptionsSchema, lazyAction(async () => (await import('./commands/search.js')).searchAction)))
+searchCmd.action(withValidation(() => import('./schemas.js').then((m) => m.searchOptionsSchema), lazyAction(async () => (await import('./commands/search.js')).searchAction)))
 
 // Setup 'io' command group
 const ioCmd = program
@@ -127,7 +116,7 @@ addCoreOptions(exportJsonCmd)
 addDatabaseOptions(exportJsonCmd)
 addWorkspaceScopeOptions(exportJsonCmd)
 addOutputOptions(exportJsonCmd)
-exportJsonCmd.action(withValidation(ioExportJsonOptionsSchema, lazyAction(async () => (await import('./commands/io.js')).exportJsonAction)))
+exportJsonCmd.action(withValidation(() => import('./schemas.js').then((m) => m.ioExportJsonOptionsSchema), lazyAction(async () => (await import('./commands/io.js')).exportJsonAction)))
 
 const exportMarkdownCmd = ioCmd.command('export-markdown').description('Export entries to a directory of markdown files')
 withGroup(exportMarkdownCmd, 'Command Options', (cmd: Command) => {
@@ -137,7 +126,7 @@ addCoreOptions(exportMarkdownCmd)
 addDatabaseOptions(exportMarkdownCmd)
 addWorkspaceScopeOptions(exportMarkdownCmd)
 addOutputOptions(exportMarkdownCmd)
-exportMarkdownCmd.action(withValidation(ioExportMarkdownOptionsSchema, lazyAction(async () => (await import('./commands/io.js')).exportMarkdownAction)))
+exportMarkdownCmd.action(withValidation(() => import('./schemas.js').then((m) => m.ioExportMarkdownOptionsSchema), lazyAction(async () => (await import('./commands/io.js')).exportMarkdownAction)))
 
 const importMarkdownCmd = ioCmd.command('import-markdown').description('Import entries from a directory of markdown files')
 withGroup(importMarkdownCmd, 'Command Options', (cmd: Command) => {
@@ -147,7 +136,7 @@ addCoreOptions(importMarkdownCmd)
 addDatabaseOptions(importMarkdownCmd)
 addWorkspaceScopeOptions(importMarkdownCmd)
 addOutputOptions(importMarkdownCmd)
-importMarkdownCmd.action(withValidation(ioImportMarkdownOptionsSchema, lazyAction(async () => (await import('./commands/io.js')).importMarkdownAction)))
+importMarkdownCmd.action(withValidation(() => import('./schemas.js').then((m) => m.ioImportMarkdownOptionsSchema), lazyAction(async () => (await import('./commands/io.js')).importMarkdownAction)))
 
 const importExternalCmd = ioCmd.command('import-external').description('Import entries from external knowledge bases')
 withGroup(importExternalCmd, 'Command Options', (cmd: Command) => {
@@ -160,7 +149,7 @@ addCoreOptions(importExternalCmd)
 addDatabaseOptions(importExternalCmd)
 addWorkspaceScopeOptions(importExternalCmd)
 addOutputOptions(importExternalCmd)
-importExternalCmd.action(withValidation(ioImportExternalOptionsSchema, lazyAction(async () => (await import('./commands/io.js')).importExternalAction)))
+importExternalCmd.action(withValidation(() => import('./schemas.js').then((m) => m.ioImportExternalOptionsSchema), lazyAction(async () => (await import('./commands/io.js')).importExternalAction)))
 
 // Setup 'visualize' command
 const visualizeCmd = program
@@ -180,7 +169,7 @@ addAgentInstructions(visualizeCmd,
 🤖 AI AGENT INSTRUCTIONS:
 - ALWAYS use \`--out\` to write massive Mermaid diagrams to a file instead of raw stdout.`
 )
-visualizeCmd.action(withValidation(visualizeOptionsSchema, lazyAction(async () => (await import('./commands/visualize.js')).visualizeAction)))
+visualizeCmd.action(withValidation(() => import('./schemas.js').then((m) => m.visualizeOptionsSchema), lazyAction(async () => (await import('./commands/visualize.js')).visualizeAction)))
 
 // Setup 'analytics' command group
 const analyticsCmd = program
@@ -200,7 +189,7 @@ addOutputOptions(analyticsStatsCmd)
 addCoreOptions(analyticsStatsCmd)
 addDatabaseOptions(analyticsStatsCmd)
 addWorkspaceScopeOptions(analyticsStatsCmd)
-analyticsStatsCmd.action(withValidation(analyticsOptionsSchema, lazyAction(async () => (await import('./commands/analytics.js')).analyticsStatsAction)))
+analyticsStatsCmd.action(withValidation(() => import('./schemas.js').then((m) => m.analyticsOptionsSchema), lazyAction(async () => (await import('./commands/analytics.js')).analyticsStatsAction)))
 
 const analyticsInsightsCmd = analyticsCmd.command('insights').description('Get cross-project insights')
 withGroup(analyticsInsightsCmd, 'Command Options', (cmd: Command) => {
@@ -210,7 +199,7 @@ addOutputOptions(analyticsInsightsCmd)
 addCoreOptions(analyticsInsightsCmd)
 addDatabaseOptions(analyticsInsightsCmd)
 addWorkspaceScopeOptions(analyticsInsightsCmd)
-analyticsInsightsCmd.action(withValidation(analyticsOptionsSchema, lazyAction(async () => (await import('./commands/analytics.js')).analyticsInsightsAction)))
+analyticsInsightsCmd.action(withValidation(() => import('./schemas.js').then((m) => m.analyticsOptionsSchema), lazyAction(async () => (await import('./commands/analytics.js')).analyticsInsightsAction)))
 
 // Setup alias for 'session' to 'search'
 const sessionCmd = program
@@ -234,7 +223,7 @@ addAgentInstructions(sessionCmd,
 🤖 AI AGENT INSTRUCTIONS:
 - This is a convenience alias. It behaves exactly like the 'search' command, but prepends 'session ' to your query if arguments are provided, or defaults to 'session summary'.`
 )
-sessionCmd.action(withValidation(searchOptionsSchema, async (args: string[], options: ReturnType<typeof searchOptionsSchema.parse>, command: Command) => {
+sessionCmd.action(withValidation(() => import('./schemas.js').then((m) => m.searchOptionsSchema), async (args: string[], options: ReturnType<typeof cliSchemas.searchOptionsSchema.parse>, command: Command) => {
     const { query: optQuery, term, keyword, ...rest } = options;
     const extra = optQuery ?? term ?? keyword;
     const terms = [...args, ...(extra !== undefined && extra !== '' ? [extra] : [])];

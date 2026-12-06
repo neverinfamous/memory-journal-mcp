@@ -6,8 +6,7 @@
  * relationship linking, and dry-run mode.
  */
 
-import { opendir } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import type { VectorSearchManager } from '../vector/vector-search-manager/index.js'
 import type { JournalEntry, ToolHandlerConfig } from '../types/index.js'
@@ -19,9 +18,15 @@ import {
 import { type FrontmatterAnchor } from './frontmatter.js'
 import { readAndParseMarkdownFile } from './import-file-reader.js'
 import {
-    assertSafeDirectoryPath,
+    assertSafeDirectoryPathAsync,
     sanitizeAuthor,
 } from '../utils/security-utils.js'
+import {
+    applyBatchImportUpdates,
+    mapImportedAnchors,
+    tryQueueBatchImportUpdate,
+    type PendingImportBatchUpdate,
+} from './importer-batch-helpers.js'
 import {
     createImportBatchAuthorCache,
     indexImportedEntries,
@@ -102,14 +107,14 @@ export async function importMarkdownEntries(
 ): Promise<ImportResult> {
     const { dry_run = false, limit = 100 } = options
 
-    assertSafeDirectoryPath(sourceDir, allowedRoots)
-    const pinnedSourceDir = realpathSync.native(sourceDir)
-    assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
+    await assertSafeDirectoryPathAsync(sourceDir, allowedRoots)
+    const pinnedSourceDir = await fsPromises.realpath(sourceDir)
+    await assertSafeDirectoryPathAsync(pinnedSourceDir, allowedRoots)
 
     const allMdFiles: string[] = []
     const MAX_IMPORT_DIR_ENTRIES = 10_000
     let scannedEntries = 0
-    const dir = await opendir(pinnedSourceDir)
+    const dir = await fsPromises.opendir(pinnedSourceDir)
     try {
         for await (const dirent of dir) {
             if (++scannedEntries > MAX_IMPORT_DIR_ENTRIES) break
@@ -137,9 +142,8 @@ export async function importMarkdownEntries(
         dry_run,
     }
 
-    const verifyPinnedSourceDir = (): void => {
-        assertSafeDirectoryPath(pinnedSourceDir, allowedRoots)
-        if (realpathSync.native(pinnedSourceDir) !== pinnedSourceDir) {
+    const verifyPinnedSourceDir = async (): Promise<void> => {
+        if ((await fsPromises.realpath(pinnedSourceDir)) !== pinnedSourceDir) {
             throw new Error(`Import directory symlink changed during batch: ${pinnedSourceDir}`)
         }
     }
@@ -170,8 +174,6 @@ export async function importMarkdownEntries(
 
     return result
 }
-
-/* Author ownership, validation, and prefetched lookup helpers imported from ./importer-scope.ts */
 
 function runDryRunImportValidation(
     files: ParsedFile[],
@@ -218,36 +220,19 @@ function runDryRunImportValidation(
     validateDryRunRelationships(db, pendingLinks, inBatchScopes, result)
 }
 
-function mapImportedAnchors(
-    anchors: FrontmatterAnchor[] | undefined
-): { anchorPath: string; anchorType: string; status?: string }[] | undefined {
-    return anchors?.map((anchor) => {
-        if (typeof anchor === 'string') {
-            return {
-                anchorPath: anchor,
-                anchorType: anchor.includes('#') ? 'symbol' : 'file',
-            }
-        }
-        return {
-            anchorPath: anchor.anchor_path,
-            anchorType: anchor.anchor_type ?? (anchor.anchor_path.includes('#') ? 'symbol' : 'file'),
-            ...(anchor.status !== undefined ? { status: anchor.status } : {}),
-        }
-    })
-}
-
 function upsertParsedFile(
     file: ParsedFile,
     db: IDatabaseAdapter,
     options: ImportOptions,
     result: ImportResult,
     prefetchedById?: ReturnType<typeof prefetchImportedEntriesById>,
-    batchAuthorCache?: ImportBatchAuthorCache
+    batchAuthorCache?: ImportBatchAuthorCache,
+    preValidated?: ReturnType<typeof validateImportedFileEntry>
 ): { entry: JournalEntry; entryId: number; workspaceId: string | undefined; projectNumber: number | undefined } {
     const { body, metadata } = file
     const { author } = options
     const { effectiveWsId, effectiveProjNum, rawEntryType, significanceType, existing } =
-        validateImportedFileEntry(file, db, options, prefetchedById, batchAuthorCache)
+        preValidated ?? validateImportedFileEntry(file, db, options, prefetchedById, batchAuthorCache)
     const mappedAnchors = mapImportedAnchors(metadata.anchors)
 
     if (existing && metadata.mj_id !== undefined) {
@@ -307,6 +292,75 @@ function upsertParsedFile(
     }
 }
 
+function runImportWriteTransaction(
+    files: ParsedFile[],
+    db: IDatabaseAdapter,
+    options: ImportOptions,
+    prefetchedById: ReturnType<typeof prefetchImportedEntriesById>,
+    batchAuthorCache: ImportBatchAuthorCache,
+    vectorQueue: ImportedVectorItem[],
+    result: ImportResult
+): void {
+    const idRemap = new Map<number, number>()
+    const pendingLinks: PendingRelationshipLink[] = []
+    const pendingBatchUpdates: PendingImportBatchUpdate[] = []
+    const canBatchUpdates = typeof db.updateEntries === 'function'
+
+    for (const file of files) {
+        const { filename, metadata } = file
+        let preValidated: ReturnType<typeof validateImportedFileEntry> | undefined
+        if (canBatchUpdates) {
+            const queueResult = tryQueueBatchImportUpdate(
+                file,
+                db,
+                options,
+                prefetchedById,
+                batchAuthorCache,
+                pendingBatchUpdates
+            )
+            if (queueResult.queued) continue
+            preValidated = queueResult.validated
+        }
+        const outcome = upsertParsedFile(
+            file,
+            db,
+            options,
+            result,
+            prefetchedById,
+            batchAuthorCache,
+            preValidated
+        )
+        if (metadata.mj_id !== undefined) {
+            idRemap.set(metadata.mj_id, outcome.entryId)
+        }
+        pendingLinks.push({
+            entryId: outcome.entryId,
+            filename,
+            relationships: metadata.relationships,
+            workspaceId: outcome.workspaceId,
+            projectNumber: outcome.projectNumber,
+        })
+        vectorQueue.push({
+            entryId: outcome.entryId,
+            filename,
+            workspaceId: outcome.workspaceId,
+            entry: outcome.entry,
+        })
+    }
+
+    applyBatchImportUpdates(
+        db,
+        pendingBatchUpdates,
+        result,
+        idRemap,
+        pendingLinks,
+        vectorQueue,
+        (file, preValidated) =>
+            upsertParsedFile(file, db, options, result, prefetchedById, batchAuthorCache, preValidated)
+    )
+    applyImportedRelationshipBatch(db, pendingLinks, idRemap, result)
+}
+
 /**
  * Process a batch of parsed markdown files and upsert them into the database.
  */
@@ -340,39 +394,15 @@ export async function processImportBatch(
             runDryRunImportValidation(files, db, options, prefetchedById, batchAuthorCache, result)
             return
         }
-
-        const idRemap = new Map<number, number>()
-        const pendingLinks: PendingRelationshipLink[] = []
-
-        for (const file of files) {
-            const { filename, metadata } = file
-            const {
-                entry,
-                entryId,
-                workspaceId: entryWsId,
-                projectNumber: entryProjNum,
-            } = upsertParsedFile(
-                file,
-                db,
-                options,
-                result,
-                prefetchedById,
-                batchAuthorCache
-            )
-            if (metadata.mj_id !== undefined) {
-                idRemap.set(metadata.mj_id, entryId)
-            }
-            pendingLinks.push({
-                entryId,
-                filename,
-                relationships: metadata.relationships,
-                workspaceId: entryWsId,
-                projectNumber: entryProjNum,
-            })
-            vectorQueue.push({ entryId, filename, workspaceId: entryWsId, entry })
-        }
-
-        applyImportedRelationshipBatch(db, pendingLinks, idRemap, result)
+        runImportWriteTransaction(
+            files,
+            db,
+            options,
+            prefetchedById,
+            batchAuthorCache,
+            vectorQueue,
+            result
+        )
     })
 
     if (!dry_run && vectorManager) {

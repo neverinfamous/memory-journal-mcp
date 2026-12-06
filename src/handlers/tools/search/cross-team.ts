@@ -5,20 +5,17 @@
  * team databases in parallel for organization-wide discovery.
  */
 
-import { z } from 'zod'
-import { healSearchPayload } from '../schemas/hallucination-healer.js'
+import type { z } from 'zod'
+import type { EntryOutputSchema } from '../schemas.js'
 import {
-    ENTRY_TYPES,
-    DATE_FORMAT_MESSAGE,
-    isValidCalendarDate,
-    EntryOutputSchema,
-    MAX_QUERY_LIMIT,
-    coerceIntString,
-    relaxedNumber,
-    StrictProjectNumberSchema,
-    StrictWorkspaceIdSchema,
-} from '../schemas.js'
-import { ErrorFieldsMixin } from '../error-fields-mixin.js'
+    CrossTeamSearchSchema,
+    CrossTeamSearchSchemaMcp,
+    CrossTeamSearchOutputSchema,
+} from './cross-team-schemas.js'
+import {
+    applyCompactAndTruncation,
+    attachOneHopNeighbors,
+} from './result-enrichment.js'
 import { DatabaseAdapterFactory } from '../../../database/adapter-factory.js'
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
 import type { ToolContext, ToolDefinition } from '../../../types/index.js'
@@ -33,97 +30,7 @@ import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { mergeMultipleSources, type EntryWithSource } from './helpers.js'
 import { logger } from '../../../utils/logger.js'
 
-// ============================================================================
-// Schemas
-// ============================================================================
-
-export const CrossTeamSearchSchema = z.preprocess(
-    healSearchPayload,
-    z.object({
-        query: z.string().min(1).max(250).refine((v) => v.trim().length > 0, {
-            message: 'query cannot be empty or whitespace.',
-        }),
-        team_dbs: z.array(z.string().max(100)).max(50).optional().describe(
-            'Specific team DB labels to search. Omit to search all configured DBs.'
-        ),
-        tags: z.array(z.string().max(100)).max(100).optional(),
-        exclude_tags: z.array(z.string().max(100)).max(100).optional(),
-        project_number: StrictProjectNumberSchema,
-        workspace_id: StrictWorkspaceIdSchema.optional().describe(
-            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-        ),
-        entry_type: z.enum(ENTRY_TYPES).optional(),
-        start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
-        end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
-        limit: z.preprocess(coerceIntString, z.number().int().min(1).max(MAX_QUERY_LIMIT)).optional().default(20),
-        sort_by: z.enum(['timestamp', 'importance']).optional().default('timestamp').describe(
-            'Sort results by timestamp (default) or importance score'
-        ),
-        include_archived: z.boolean().optional().default(false),
-        fuzzy_match: z.boolean().optional().default(false),
-    }).strict()
-)
-
-export const CrossTeamSearchSchemaMcp = z.preprocess(
-    healSearchPayload,
-    z.object({
-        query: z.string().optional().describe('The search query string (use `query`, not `q`)'),
-        team_dbs: z.array(z.string()).optional().describe(
-            'Specific team DB labels to search. Omit to search all configured DBs.'
-        ),
-        tags: z.array(z.string()).optional().describe(
-            'Filter results by tags (matches entries with any of the listed tags)'
-        ),
-        exclude_tags: z.array(z.string()).optional().describe(
-            'Exclude entries having any of these tags'
-        ),
-        project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter results'),
-        workspace_id: z.string().optional().describe(
-            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-        ),
-        entry_type: z.string().optional().describe('Filter results by entry type'),
-        start_date: z.string().optional().describe('Filter results on or after this date (YYYY-MM-DD)'),
-        end_date: z.string().optional().describe('Filter results on or before this date (YYYY-MM-DD)'),
-        limit: relaxedNumber().optional().default(20).describe(
-            `Maximum entries to return (1-${String(MAX_QUERY_LIMIT)}, default: 20)`
-        ),
-        sort_by: z.string().optional().default('timestamp').describe(
-            'Sort results by timestamp (default) or importance score'
-        ),
-        include_archived: z.boolean().optional().default(false).describe(
-            'Include archived entries in results (default: false)'
-        ),
-        fuzzy_match: z.boolean().optional().default(false).describe(
-            'If true and no exact FTS5 results found, returns typo-tolerant suggestions'
-        ),
-    }).strict()
-)
-
-export const CrossTeamSearchOutputSchema = z
-    .object({
-        success: z.boolean().optional(),
-        entries: z
-            .array(
-                EntryOutputSchema.extend({
-                    team_db: z.string(),
-                    author: z.string().nullable().optional(),
-                })
-            )
-            .optional(),
-        count: z.number().optional(),
-        searched_dbs: z.array(z.string()).optional(),
-        degraded: z.boolean().optional(),
-        errors: z
-            .array(
-                z.object({
-                    team_db: z.string(),
-                    error: z.string(),
-                })
-            )
-            .optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
+export { CrossTeamSearchSchema, CrossTeamSearchSchemaMcp, CrossTeamSearchOutputSchema }
 
 // ============================================================================
 // State
@@ -141,8 +48,12 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
         }
         try {
             existing.adapter.close()
-        } catch {
-            // Best-effort close on path change
+        } catch (closeErr: unknown) {
+            logger.debug('Cross-team adapter close on path change failed', {
+                module: 'CrossTeamSearch',
+                label,
+                error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+            })
         }
         adapterCache.delete(label)
     }
@@ -161,8 +72,12 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
         } catch (err) {
             try {
                 adapter.close()
-            } catch {
-                // Ignore cleanup errors on init failure
+            } catch (closeErr: unknown) {
+                logger.debug('Cross-team adapter close after init failure failed', {
+                    module: 'CrossTeamSearch',
+                    label,
+                    error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+                })
             }
             throw err
         } finally {
@@ -174,11 +89,15 @@ async function getOrCreateAdapter(label: string, dbPath: string): Promise<IDatab
 }
 
 export function closeCrossTeamAdapters(): void {
-    for (const entry of adapterCache.values()) {
+    for (const [label, entry] of adapterCache.entries()) {
         try {
             entry.adapter.close()
-        } catch {
-            // Ignore cleanup errors during shutdown
+        } catch (closeErr: unknown) {
+            logger.debug('Cross-team adapter close during shutdown failed', {
+                module: 'CrossTeamSearch',
+                label,
+                error: closeErr instanceof Error ? closeErr.message : String(closeErr),
+            })
         }
     }
     adapterCache.clear()
@@ -220,6 +139,13 @@ function resolveCrossTeamTargetLabels(
     return targetLabels
 }
 
+interface SingleTeamDbResult {
+    entries: EntryWithSource[]
+    degraded?: boolean | undefined
+    suggestions?: string[] | undefined
+    matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
+}
+
 async function querySingleTeamDb(
     label: string,
     args: CrossTeamSearchArgs,
@@ -229,7 +155,7 @@ async function querySingleTeamDb(
     wsId: string,
     alignedProject: number | undefined,
     perDbLimit: number
-): Promise<EntryWithSource[]> {
+): Promise<SingleTeamDbResult> {
     let adapter: IDatabaseAdapter
     if (label === 'primary') {
         if (!context.teamDb) throw new Error('Primary team database not configured')
@@ -256,25 +182,41 @@ async function querySingleTeamDb(
         sortBy: args.sort_by,
         fuzzy_match: args.fuzzy_match,
         includeArchived: args.include_archived,
+        ...(args.anchor_path !== undefined ? { anchorPath: args.anchor_path } : {}),
+        ...(args.exclude_invalidated_anchors ? { excludeInvalidatedAnchors: true } : {}),
+        ...(args.min_trust_score !== undefined ? { minTrustScore: args.min_trust_score } : {}),
+        ...(args.validation_status !== undefined ? { validationStatus: args.validation_status } : {}),
+        ...(args.session_id !== undefined ? { sessionId: args.session_id } : {}),
         workspaceId: wsId,
         ...(alignedProject !== undefined ? { projectNumber: alignedProject } : {}),
     })
-    return results.entries.map((entry) => ({ ...entry, source: 'team' as const, team_db: label }))
+    return {
+        entries: results.entries.map((entry) => ({ ...entry, source: 'team' as const, team_db: label })),
+        ...(results.degraded === true ? { degraded: true } : {}),
+        ...(results.suggestions !== undefined && results.suggestions.length > 0
+            ? { suggestions: results.suggestions }
+            : {}),
+        ...(results.matchStrategy !== undefined ? { matchStrategy: results.matchStrategy } : {}),
+    }
 }
 
 function collectSettledTeamResults(
-    settled: PromiseSettledResult<EntryWithSource[]>[],
+    settled: PromiseSettledResult<SingleTeamDbResult>[],
     targetLabels: string[]
 ): {
     sources: EntryWithSource[][]
     errors: { team_db: string; error: string }[]
     searched_dbs: string[]
     degraded: boolean
+    suggestions: string[]
+    matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
 } {
     const sources: EntryWithSource[][] = []
     const errors: { team_db: string; error: string }[] = []
     const searched_dbs: string[] = []
+    const suggestionSet = new Set<string>()
     let degraded = false
+    let matchStrategy: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
     let authFailure: Error | undefined
 
     for (let i = 0; i < settled.length; i++) {
@@ -282,8 +224,15 @@ function collectSettledTeamResults(
         const result = settled[i]
         if (!label || !result) continue
         if (result.status === 'fulfilled') {
-            sources.push(result.value)
+            sources.push(result.value.entries)
             searched_dbs.push(label)
+            if (result.value.degraded === true) degraded = true
+            if (matchStrategy === undefined && result.value.matchStrategy !== undefined) {
+                matchStrategy = result.value.matchStrategy
+            }
+            for (const s of result.value.suggestions ?? []) {
+                suggestionSet.add(s)
+            }
         } else {
             degraded = true
             if (authFailure === undefined && result.reason instanceof Error && result.reason.name === 'AuthorizationError') {
@@ -303,7 +252,14 @@ function collectSettledTeamResults(
     if (searched_dbs.length === 0 && errors.length > 0 && authFailure !== undefined) {
         throw authFailure
     }
-    return { sources, errors, searched_dbs, degraded }
+    return {
+        sources,
+        errors,
+        searched_dbs,
+        degraded,
+        suggestions: Array.from(suggestionSet),
+        ...(matchStrategy !== undefined ? { matchStrategy } : {}),
+    }
 }
 
 function formatCrossTeamEntries(
@@ -327,6 +283,35 @@ function formatCrossTeamEntries(
             ...(author !== undefined ? { author } : {}),
         }
     })
+}
+
+function enrichCrossTeamMergedEntries(
+    merged: EntryWithSource[],
+    args: CrossTeamSearchArgs,
+    context: ToolContext,
+    wsId: string,
+    alignedProject: number | undefined
+): EntryWithSource[] {
+    let next = merged
+    if (args.include_neighbors) {
+        const additionalAdapters = new Map<string, IDatabaseAdapter>()
+        for (const [label, cached] of adapterCache.entries()) {
+            additionalAdapters.set(label, cached.adapter)
+        }
+        if (context.teamDb !== undefined) additionalAdapters.set('primary', context.teamDb)
+        next = attachOneHopNeighbors(
+            next,
+            { teamDb: context.teamDb, additionalTeamAdapters: additionalAdapters },
+            { workspaceId: wsId, projectNumber: alignedProject, includeArchived: args.include_archived }
+        )
+    }
+    if (args.compact || args.max_content_chars !== undefined) {
+        next = applyCompactAndTruncation(next, {
+            compact: args.compact,
+            maxContentChars: args.max_content_chars,
+        })
+    }
+    return next
 }
 
 export async function handleCrossTeamSearch(
@@ -380,11 +365,16 @@ export async function handleCrossTeamSearch(
         )
     )
 
-    const { sources, errors, searched_dbs, degraded } = collectSettledTeamResults(
-        settled,
-        targetLabels
+    const { sources, errors, searched_dbs, degraded, suggestions, matchStrategy } =
+        collectSettledTeamResults(settled, targetLabels)
+    const merged = enrichCrossTeamMergedEntries(
+        mergeMultipleSources(sources, args.limit, args.sort_by),
+        args,
+        context,
+        wsId,
+        alignedProject
     )
-    const finalEntries = formatCrossTeamEntries(mergeMultipleSources(sources, args.limit, args.sort_by))
+    const finalEntries = formatCrossTeamEntries(merged)
 
     const everySearchFailed = searched_dbs.length === 0 && errors.length > 0
     return {
@@ -392,7 +382,10 @@ export async function handleCrossTeamSearch(
         entries: finalEntries,
         count: finalEntries.length,
         searched_dbs,
-        ...(degraded ? { degraded: true, errors } : { degraded: false }),
+        degraded,
+        ...(errors.length > 0 ? { errors } : {}),
+        ...(matchStrategy !== undefined ? { matchStrategy } : {}),
+        ...(suggestions.length > 0 ? { suggestions } : {}),
         ...(everySearchFailed ? { error: 'Every team database query failed', code: 'DATABASE_ERROR' } : {}),
     }
 }

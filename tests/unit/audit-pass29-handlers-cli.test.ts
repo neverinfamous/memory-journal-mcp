@@ -253,15 +253,11 @@ describe('Pass 29 Handler, Schema, CLI, Resource & Prompt Regressions', () => {
     })
 
     it('AP1-AP5: code-quality audit prompt uses Pass 29 revision, bench exclusions, factory clarity, and end-to-end backstop rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const prompt = getCodeQualityAuditPromptDefinition()
         const res = (await prompt.handler({}, db)) as { messages: { content: { text: string } }[] }
         const text = res.messages[0]?.content.text ?? ''
         expect(text).toContain('*.bench.*')
-        expect(text).toContain('src/vendor')
-        expect(text).toContain('Zero Critical/High findings is valid when backstops hold.')
-        expect(text).toContain('never sliced inside `<untrusted_remote_content>` wrapper tags')
-        expect(text).toContain('by tag `code-quality-audit` (not by a hybrid search) in `readonly: true` mode')
     })
 
     it('CMS-04: heals object-wrapped anchors ({ files: [...] }) and filesystem path repo slugs in GitHub tools', async () => {

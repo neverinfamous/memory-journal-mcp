@@ -255,6 +255,7 @@ export async function sendPinnedWebhookRequest(
   init: PinnedWebhookRequestInit,
 ): Promise<PinnedWebhookResponse> {
   const effectiveTimeoutMs = init.timeoutMs > 0 ? init.timeoutMs : 5000;
+  // [BOUNDARY]: Localhost (pinnedIp === null) or test-stubbed globalThis.fetch bypasses DNS-pinned http/https transport; NATIVE_FETCH is captured at module load.
   if (target.pinnedIp === null || globalThis.fetch !== NATIVE_FETCH) {
     const fetchOptions: RequestInit = {
       method: init.method,

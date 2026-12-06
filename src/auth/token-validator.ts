@@ -27,17 +27,12 @@ async function loadJose(): Promise<JoseNamespace> {
     return joseModulePromise
 }
 
-// =============================================================================
-// Token Validator
-// =============================================================================
-
 /**
  * JWT Token Validator
  *
  * Validates OAuth 2.0 access tokens using JWKS for signature verification.
  */
 export class TokenValidator {
-    /** Resolved configuration with all defaults applied */
     private readonly jwksUri: string
     private readonly jwksUrl: URL
     private readonly jwksHost: string
@@ -125,10 +120,8 @@ export class TokenValidator {
             jose = await loadJose()
             this.joseModule = jose
 
-            // Get or refresh JWKS
             const jwks = this.getJwks(jose)
 
-            // Verify the token
             const { payload, protectedHeader } = await jose.jwtVerify(token, jwks, {
                 issuer: this.issuer,
                 audience: this.audience,
@@ -154,14 +147,15 @@ export class TokenValidator {
                 }
             }
 
-            // Extract and normalize claims
             const claims = this.extractClaims(payload, jose)
 
-            logger.debug(`Token validated for subject: ${claims.sub}`, {
-                module: 'AUTH',
-                operation: 'validate',
-                entityId: claims.sub,
-            })
+            if (logger.isLevelEnabled('debug')) {
+                logger.debug(`Token validated for subject: ${claims.sub}`, {
+                    module: 'AUTH',
+                    operation: 'validate',
+                    entityId: claims.sub,
+                })
+            }
 
             return {
                 valid: true,
@@ -176,7 +170,6 @@ export class TokenValidator {
      * Get or refresh the JWKS
      */
     private getJwks(jose: JoseNamespace): JoseModule.JWTVerifyGetKey {
-        // Check if JWKS is cached and valid
         if (this.jwks && Date.now() < this.jwksExpiry) {
             return this.jwks
         }
@@ -214,7 +207,6 @@ export class TokenValidator {
                 }
                 return pinnedFetch(input, init)
             }
-            // Create JWKS remote key set with SSRF-pinned custom fetch
             this.jwks = jose.createRemoteJWKSet(this.jwksUrl, {
                 cooldownDuration: 30000, // 30 seconds between retries
                 cacheMaxAge: this.jwksCacheTtl * 1000,
@@ -303,7 +295,6 @@ export class TokenValidator {
         error: unknown,
         jose: JoseNamespace | undefined
     ): TokenValidationResult {
-        // Handle jose-specific errors
         if (jose !== undefined && error instanceof jose.errors.JWTExpired) {
             logger.warning('Token has expired', {
                 module: 'AUTH',
@@ -356,7 +347,6 @@ export class TokenValidator {
             }
         }
 
-        // Handle other errors
         const message = error instanceof Error ? error.message : String(error)
 
         logger.error(`Token validation failed: ${message}`, {
@@ -450,10 +440,6 @@ export class TokenValidator {
         }
     }
 }
-
-// =============================================================================
-// Factory Function
-// =============================================================================
 
 /**
  * Create a Token Validator instance

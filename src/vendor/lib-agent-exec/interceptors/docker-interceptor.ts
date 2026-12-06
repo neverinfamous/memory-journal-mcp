@@ -371,7 +371,6 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   }
 }
 
-const SLASH_PREFIX_RE = /^.*[/\\]/;
 const WIN_EXEC_EXT_RE = /\.(?:exe|cmd|bat)$/;
 const BODY_CONTAINER_FAST_RE = /\b(?:docker|docker-compose|podman|podman-compose|kubectl)\b/i;
 const BODY_CONTAINER_OBFUSCATED_RE_G = /['"\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-Za-z0-9_]*)?/g;
@@ -379,7 +378,8 @@ const BODY_CONTAINER_PWSH_OBFUSCATED_RE_G = /['"`\\]+|\$(?:[@*!1-9]|[A-Za-z_][A-
 
 function normalizeContainerCmdBase(tok: string): string {
   const norm = normalizeShellCmdToken(tok);
-  const slashed = (norm.includes('/') || norm.includes('\\') ? norm.replace(SLASH_PREFIX_RE, '') : norm).toLowerCase();
+  const lastSep = Math.max(norm.lastIndexOf('/'), norm.lastIndexOf('\\'));
+  const slashed = (lastSep !== -1 ? norm.slice(lastSep + 1) : norm).toLowerCase();
   return slashed.endsWith('.exe') || slashed.endsWith('.cmd') || slashed.endsWith('.bat') ? slashed.replace(WIN_EXEC_EXT_RE, '') : slashed;
 }
 

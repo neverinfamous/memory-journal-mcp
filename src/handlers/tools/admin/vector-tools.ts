@@ -80,6 +80,12 @@ export const RebuildVectorIndexSchemaMcp = z
             .max(255)
             .optional()
             .describe('Optional agent session ID for diagnostic logging'),
+        background: z
+            .boolean()
+            .optional()
+            .describe(
+                'When true, start the vector rebuild asynchronously in the background and return immediately (recommended for large >1,000 entry corpora inside Code Mode). Monitor progress via get_vector_index_stats or memory://health.'
+            ),
     })
     .strict()
 
@@ -88,8 +94,43 @@ export const RebuildVectorIndexStrictSchema = z
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
         session_id: z.string().max(255).optional(),
+        background: z.boolean().optional(),
     })
     .strict()
+
+function startVectorBackgroundRebuildResponse(
+    vectorManager: NonNullable<ToolContext['vectorManager']>,
+    context: ToolContext,
+    rebuildOpts: { projectNumber?: number; workspaceId?: string },
+    sessionId: string | undefined
+): Record<string, unknown> {
+    const maintenanceManager = context.config?.runtime?.maintenanceManager
+    // [INVARIANT] Fail closed before launching async work so background: true never
+    // reports { success: true, started: true } while maintenance mode rejects the job.
+    if (typeof maintenanceManager?.assertNotInMaintenanceMode === 'function') {
+        maintenanceManager.assertNotInMaintenanceMode()
+    }
+    const wrapJob =
+        typeof maintenanceManager?.withActiveJob === 'function'
+            ? (fn: () => Promise<void>): Promise<void> => maintenanceManager.withActiveJob(fn)
+            : undefined
+    const bg = vectorManager.startBackgroundRebuild(
+        {
+            ...rebuildOpts,
+            ...(sessionId !== undefined ? { sessionId } : {}),
+        },
+        wrapJob
+    )
+    return {
+        success: true,
+        started: bg.started,
+        alreadyRunning: bg.alreadyRunning,
+        totalEntries: bg.totalEntries,
+        entriesIndexed: bg.progress?.indexed ?? 0,
+        rebuildInProgress: true,
+        ...(bg.progress !== null ? { rebuildProgress: bg.progress } : {}),
+    }
+}
 
 async function executeRebuildVectorIndex(
     params: unknown,
@@ -120,6 +161,14 @@ async function executeRebuildVectorIndex(
             workspaceId: wsId,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
         }
+        if (parsed.background === true) {
+            return startVectorBackgroundRebuildResponse(
+                vectorManager,
+                context,
+                rebuildOpts,
+                parsed.session_id
+            )
+        }
         const { success, indexed, failed, firstError } = await vectorManager.rebuildIndex(
             context.progress,
             rebuildOpts
@@ -146,7 +195,14 @@ async function executeRebuildVectorIndex(
             ...(isPartial ? { partial: true, warning: warningMsg } : {}),
             ...(failed > 0 ? { failedEntries: failed } : {}),
             ...(!success
-                ? { error: safeFirstError ?? 'All entries failed to generate embeddings' }
+                ? {
+                      error: safeFirstError ?? 'All entries failed to generate embeddings',
+                      code: 'VECTOR_INDEX_ERROR',
+                      category: 'internal',
+                      suggestion:
+                          'Check vector index configuration and retry rebuilding the index.',
+                      recoverable: true,
+                  }
                 : {}),
         }
     } catch (err) {
@@ -207,8 +263,12 @@ async function executeAddToVectorIndex(
                 success: false,
                 entryId: entry_id,
                 error: sanitizeErrorMessageForResponse(
-                err instanceof Error ? err.message : 'Failed to generate or store embedding'
-            ),
+                    err instanceof Error ? err.message : 'Failed to generate or store embedding'
+                ),
+                code: 'VECTOR_INDEX_ERROR',
+                category: 'internal',
+                suggestion: 'Check vector index configuration and retry adding the entry.',
+                recoverable: true,
             }
         }
     } catch (err) {

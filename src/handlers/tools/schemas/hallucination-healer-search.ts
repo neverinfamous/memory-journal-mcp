@@ -1,18 +1,23 @@
 /**
- * Search-payload healing helpers extracted from hallucination-healer.ts (Appendix A split).
+ * Search-payload healing helpers extracted from hallucination-healer.ts.
  */
 
 import { healSortByField, healIncludeArchivedField } from './hallucination-healer-fields.js'
 import { normalizeProjectFields } from './hallucination-healer-scope.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { getRequestContext } from '../../../utils/request-context.js'
-import { isRecord } from '../../../utils/type-guards.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registration/healed-args-marker.js'
+import { isRecord, isUnknownArray } from '../../../utils/type-guards.js'
+import { getActiveProjectRegistry } from '../../../codemode/worker/registry-state.js'
+import { ENTRY_TYPES } from '../../../types/entities.js'
 import {
     SESSION_SUMMARY_TAG_ALIASES,
     TECHNICAL_NOTE_ALIASES,
     BUG_FIX_ALIASES,
     isValidCalendarDate,
 } from './constants-and-primitives.js'
+
+const SEARCH_ENTRY_TYPE_SET = new Set<string>(ENTRY_TYPES)
 
 export function healTagListField(obj: Record<string, unknown>, fieldKey: string): boolean {
     let modified = false
@@ -169,7 +174,27 @@ const SEARCH_KEY_ALIAS_MAP: Record<string, string> = {
     exclude_tag: 'exclude_tags',
     excludedTags: 'exclude_tags',
     excluded_tags: 'exclude_tags',
+    anchorPath: 'anchor_path',
+    excludeInvalidatedAnchors: 'exclude_invalidated_anchors',
+    minTrustScore: 'min_trust_score',
+    validationStatus: 'validation_status',
+    sessionId: 'session_id',
+    maxContentChars: 'max_content_chars',
+    includeNeighbors: 'include_neighbors',
 }
+
+const VALIDATION_STATUS_HEAL_MAP: ReadonlyMap<string, 'passed' | 'none' | 'failed'> = new Map([
+    ['pass', 'passed'],
+    ['passed', 'passed'],
+    ['ok', 'passed'],
+    ['verified', 'passed'],
+    ['fail', 'failed'],
+    ['failed', 'failed'],
+    ['error', 'failed'],
+    ['none', 'none'],
+    ['unverified', 'none'],
+    ['pending', 'none'],
+])
 
 function searchAliasValuesEquivalent(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true
@@ -214,18 +239,109 @@ function normalizeIsoDateField(obj: Record<string, unknown>, key: 'start_date' |
     return true
 }
 
+const NO_REGISTRY_SENTINEL = Symbol('no-registry')
+const UNMODIFIED_SEARCH_HEAL_CACHE = new WeakMap<object, unknown>()
+const CANONICAL_SEARCH_KEYS = new Set([
+    'query',
+    'limit',
+    'offset',
+    'workspace_id',
+    'project_number',
+    'entry_type',
+    'tags',
+    'exclude_tags',
+    'is_personal',
+    'sort_by',
+    'include_archived',
+    'start_date',
+    'end_date',
+    'issue_number',
+    'pr_number',
+    'pr_status',
+    'workflow_run_id',
+    'session_id',
+    'min_trust_score',
+    'validation_status',
+    'anchor_path',
+    'exclude_invalidated_anchors',
+    'mode',
+    'exact_match',
+    'compact',
+    'max_content_chars',
+    'include_neighbors',
+    'include_highlights',
+    'include_facets',
+    'skip_like_fallback',
+    'semantic_weight',
+    'fts_weight',
+    'threshold',
+])
+
+function hasAliasableTags(val: unknown): boolean {
+    if (typeof val === 'string') return true
+    if (!isUnknownArray(val)) return false
+    for (const item of val) {
+        if (typeof item !== 'string') continue
+        const lower = item.toLowerCase().trim()
+        if (
+            (SESSION_SUMMARY_TAG_ALIASES.has(lower) && item !== 'session-summary') ||
+            lower === 'commit narrative' ||
+            lower === 'commit_narrative'
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
+function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
+    for (const k in obj) {
+        if (!Object.hasOwn(obj, k)) continue
+        if (!CANONICAL_SEARCH_KEYS.has(k)) return false
+    }
+    const et = obj['entry_type']
+    if (et !== undefined && (typeof et !== 'string' || !SEARCH_ENTRY_TYPE_SET.has(et))) return false
+    const sortBy = obj['sort_by']
+    if (sortBy !== undefined && sortBy !== 'timestamp' && sortBy !== 'importance' && sortBy !== 'blended') {
+        return false
+    }
+    const vs = obj['validation_status']
+    if (vs !== undefined && vs !== 'none' && vs !== 'passed' && vs !== 'failed') return false
+    const arch = obj['include_archived']
+    if (arch !== undefined && typeof arch !== 'boolean') return false
+    if (typeof obj['project_number'] === 'string' || typeof obj['entry_id'] === 'string') return false
+    const startDate = obj['start_date']
+    if (typeof startDate === 'string' && (startDate.includes('T') || startDate.includes('t'))) {
+        return false
+    }
+    const endDate = obj['end_date']
+    if (typeof endDate === 'string' && (endDate.includes('T') || endDate.includes('t'))) {
+        return false
+    }
+    if (hasAliasableTags(obj['tags']) || hasAliasableTags(obj['exclude_tags'])) return false
+    return true
+}
+
 /** Read-safe preprocessor for search schemas: normalizes search filters without synthesizing `content` or write `tags`. */
 export function healSearchPayload(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
+
+    const activeReg = getActiveProjectRegistry() ?? NO_REGISTRY_SENTINEL
+    if (UNMODIFIED_SEARCH_HEAL_CACHE.get(val) === activeReg) return val
+    if (isCanonicalDirectSearchRecord(val)) {
+        UNMODIFIED_SEARCH_HEAL_CACHE.set(val, activeReg)
+        return val
+    }
 
     const obj: Record<string, unknown> = { ...val }
     let modified = false
 
     if (unpackFilterContainers(obj)) modified = true
 
-    for (const badKey of Object.keys(obj)) {
-        if (!Object.hasOwn(SEARCH_KEY_ALIAS_MAP, badKey)) continue
+    for (const badKey in obj) {
+        if (!Object.hasOwn(obj, badKey) || !Object.hasOwn(SEARCH_KEY_ALIAS_MAP, badKey)) continue
         const goodKey = SEARCH_KEY_ALIAS_MAP[badKey]
         if (goodKey === undefined) continue
         if (
@@ -247,9 +363,19 @@ export function healSearchPayload(val: unknown): unknown {
     if (normalizeIsoDateField(obj, 'end_date')) modified = true
 
     if ('entry_type' in obj && typeof obj['entry_type'] === 'string') {
-        const mapped = mapKnownEntryTypeAlias(obj['entry_type'].toLowerCase())
-        if (mapped !== undefined && obj['entry_type'] !== mapped.entryType) {
-            obj['entry_type'] = mapped.entryType
+        const rawEntryType = obj['entry_type']
+        if (!SEARCH_ENTRY_TYPE_SET.has(rawEntryType)) {
+            const mapped = mapKnownEntryTypeAlias(rawEntryType.toLowerCase())
+            if (mapped !== undefined && rawEntryType !== mapped.entryType) {
+                obj['entry_type'] = mapped.entryType
+                modified = true
+            }
+        }
+    }
+    if ('validation_status' in obj && typeof obj['validation_status'] === 'string') {
+        const healedStatus = VALIDATION_STATUS_HEAL_MAP.get(obj['validation_status'].trim().toLowerCase())
+        if (healedStatus !== undefined && obj['validation_status'] !== healedStatus) {
+            obj['validation_status'] = healedStatus
             modified = true
         }
     }
@@ -263,5 +389,9 @@ export function healSearchPayload(val: unknown): unknown {
     if (normalizeProjectFields(obj)) modified = true
     if (healIncludeArchivedField(obj)) modified = true
 
-    return modified ? obj : val
+    if (!modified) {
+        UNMODIFIED_SEARCH_HEAL_CACHE.set(val, activeReg)
+        return val
+    }
+    return obj
 }

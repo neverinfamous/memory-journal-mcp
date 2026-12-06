@@ -1,17 +1,27 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vitest'
+import {
+    resetTransformersModuleLoader,
+    setTransformersModuleLoader,
+} from '../../src/vector/vector-search-manager/model-cache.js'
 
-const { mockEmbedderFn, mockGet, mockPrepare, mockRun, mockAll } = vi.hoisted(() => ({
-    mockEmbedderFn: vi.fn(),
-    mockGet: vi.fn(),
-    mockPrepare: vi.fn(),
-    mockRun: vi.fn(),
-    mockAll: vi.fn(),
-}))
+const mockEmbedderFn = vi.fn()
+const mockGet = vi.fn()
+const mockPrepare = vi.fn()
+const mockRun = vi.fn()
+const mockAll = vi.fn()
 
-vi.mock('@huggingface/transformers', () => ({
-    pipeline: vi.fn().mockResolvedValue(mockEmbedderFn),
-    env: { allowRemoteModels: false, localModelPath: '' },
-}))
+beforeAll(() => {
+    setTransformersModuleLoader(() =>
+        Promise.resolve({
+            pipeline: vi.fn().mockResolvedValue(mockEmbedderFn),
+            env: { allowRemoteModels: false, localModelPath: '' },
+        })
+    )
+})
+
+afterAll(() => {
+    resetTransformersModuleLoader()
+})
 
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'

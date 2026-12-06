@@ -53,7 +53,7 @@ export interface LocalGitStatus {
     isClean: boolean
     ahead?: number
     behind?: number
-    /** Up to 10 normalized relative paths of modified/staged tracked files (for anchor matching). */
+    /** Up to 20 normalized relative paths of modified/created/deleted/staged/conflicted/renamed files (for anchor matching). */
     dirtyPaths?: string[]
     resolvedIssues?: number[]
     error?: string

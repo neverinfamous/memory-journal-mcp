@@ -12,6 +12,7 @@ import { effectiveWorkspace } from '../../workspace-scope.js'
 import { logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { extractPreview } from '../../../handlers/resources/core/briefing/preview-helpers.js'
+import { normalizeSqliteUtcTimestamp } from '../../../handlers/tools/git-staleness-noise.js'
 
 // ============================================================================
 // Types
@@ -269,22 +270,26 @@ function computeRelationshipDensity(
 function computeTopImportance(db: Database, s: DigestScope): TopImportanceEntry[] {
     const importanceExpr = buildImportanceSqlExpression()
     const importanceCte = buildImportanceCte(s.isScoped)
+    const fromClause = s.isScoped
+        ? 'FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id'
+        : 'FROM memory_journal e'
+    const whereClause = s.isScoped ? '' : `WHERE e.deleted_at IS NULL${s.filterE}`
     const topRows = db
         .prepare<unknown[], TopImportanceRow>(
             `WITH ${importanceCte},
         top_ids AS MATERIALIZED (
             SELECT e.id, ${importanceExpr} AS importance_score
-            FROM memory_journal e
+            ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-            WHERE e.deleted_at IS NULL${s.filterE}
+            ${whereClause}
             ORDER BY importance_score DESC, e.id DESC LIMIT ?
         )
         SELECT top.id, top.importance_score, SUBSTR(e.content, 1, ?) AS preview
         FROM top_ids top CROSS JOIN memory_journal e ON e.id = top.id
         ORDER BY top.importance_score DESC, top.id DESC`
         )
-        .all(...s.params, ...s.params, TOP_IMPORTANCE_COUNT, PREVIEW_SQL_LENGTH)
+        .all(...s.params, TOP_IMPORTANCE_COUNT, PREVIEW_SQL_LENGTH)
     return topRows.map((r) => ({
         id: r.id,
         score: Math.round(r.importance_score * 100) / 100,
@@ -362,8 +367,14 @@ export function saveAnalyticsSnapshot(
     data: object,
     workspaceId?: string
 ): number {
-    const stmt = db.prepare(`INSERT INTO analytics_snapshots (snapshot_type, data) VALUES (?, ?)`)
-    const result = stmt.run(workspaceSnapshotType(type, workspaceId), JSON.stringify(data))
+    const stmt = db.prepare(
+        `INSERT INTO analytics_snapshots (snapshot_type, data, created_at) VALUES (?, ?, ?)`
+    )
+    const result = stmt.run(
+        workspaceSnapshotType(type, workspaceId),
+        JSON.stringify(data),
+        new Date().toISOString()
+    )
     return Number(result.lastInsertRowid)
 }
 
@@ -397,22 +408,32 @@ export function getLatestAnalyticsSnapshot(
     type: string,
     workspaceId?: string
 ): { id: number; createdAt: string; data: Record<string, unknown> } | null {
-    const row = db
+    const rows = db
         .prepare<unknown[], SnapshotRow>(
             `SELECT id, created_at, data FROM analytics_snapshots
          WHERE snapshot_type = ?
          ORDER BY created_at DESC, id DESC
-         LIMIT 1`
+         LIMIT 5`
         )
-        .get(workspaceSnapshotType(type, workspaceId))
-    if (!row) return null
-    const data = parseSnapshotData(row.data, row.id)
-    if (data === null) return null
-    return {
-        id: row.id,
-        createdAt: row.created_at,
-        data,
+        .all(workspaceSnapshotType(type, workspaceId))
+    const candidates: { id: number; createdAt: string; data: Record<string, unknown> }[] = []
+    for (const row of rows) {
+        const data = parseSnapshotData(row.data, row.id)
+        if (data !== null) {
+            candidates.push({
+                id: row.id,
+                createdAt: normalizeSqliteUtcTimestamp(row.created_at),
+                data,
+            })
+        }
     }
+    candidates.sort((a, b) => {
+        const aMs = Date.parse(a.createdAt)
+        const bMs = Date.parse(b.createdAt)
+        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
+        return b.id - a.id
+    })
+    return candidates[0] ?? null
 }
 
 /**
@@ -438,9 +459,15 @@ export function getAnalyticsSnapshots(
         if (data === null) continue
         snapshots.push({
             id: r.id,
-            createdAt: r.created_at,
+            createdAt: normalizeSqliteUtcTimestamp(r.created_at),
             data,
         })
     }
+    snapshots.sort((a, b) => {
+        const aMs = Date.parse(a.createdAt)
+        const bMs = Date.parse(b.createdAt)
+        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
+        return b.id - a.id
+    })
     return snapshots
 }

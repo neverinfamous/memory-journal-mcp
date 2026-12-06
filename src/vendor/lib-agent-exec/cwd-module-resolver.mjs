@@ -13,7 +13,11 @@ function isSafeLocalInlineCwd(dir) {
   try {
     const st = fs.lstatSync(dir, { throwIfNoEntry: false });
     return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
-  } catch {
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
+      console.error(`⚠️ Inline cwd probe error (${dir}): ${err instanceof Error ? err.message : String(err)}`);
+    }
     return false;
   }
 }
@@ -24,7 +28,12 @@ function buildTmpPrefixes() {
   try {
     const real = fs.realpathSync(raw);
     if (real !== raw) candidates.push(real);
-  } catch { /* fallback to raw tmpdir */ }
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') {
+      console.error(`⚠️ Tmpdir realpath fallback (${raw}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   return candidates.map((dir) => {
     const bare = pathToFileURL(dir).href.replace(/\/+$/, '').toLowerCase();
     return { bare, slash: `${bare}/` };

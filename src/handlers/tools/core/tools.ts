@@ -34,6 +34,7 @@ import {
     ListTagsSchema,
     ListTagsSchemaMcp,
 } from './schemas.js'
+import { normalizeSignificanceValue } from '../schemas/entry-constants.js'
 import { coerceSignificanceAlias } from '../schemas.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
 import { resolveEntryAnchors } from './staleness-tools.js'
@@ -67,7 +68,7 @@ function resolveCreateEntryScope(
                 error: 'Missing or unresolvable project_number. Entry creation blocked because no valid project could be determined for this entry.',
                 code: 'VALIDATION_ERROR',
                 category: 'validation',
-                suggestion: 'To find your project_number, call list_projects (or mj.admin.listProjects()), read memory://agent-context/<repo-name> via read_resource (e.g. read_resource("memory-journal-mcp", "memory://agent-context/memory-journal-mcp")), or inspect memory://briefing/<project-name>. Avoid bare memory://agent-id in multi-project setups. Then pass project_number explicitly in your request.',
+                suggestion: 'To find your project_number, call list_projects (or mj.admin.listProjects()), read memory://agent-context/{+repo} via read_resource (e.g. read_resource("memory-journal-mcp", "memory://agent-context/memory-journal-mcp")), or inspect memory://briefing/{+repo}. Avoid bare memory://agent-id in multi-project setups. Then pass project_number explicitly in your request.',
                 recoverable: true,
             },
         }
@@ -89,11 +90,18 @@ async function executeCreateEntry(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     const { db, progress } = context
-    const paramsCopy: unknown = isRecord(params) ? { ...params } : params
-    if (getRequestContext()?.agentHealing !== false) {
-        coerceSignificanceAlias(paramsCopy)
+    let paramsToParse: unknown = params
+    if (
+        getRequestContext()?.agentHealing !== false &&
+        isRecord(params) &&
+        typeof params['significance_type'] === 'string' &&
+        normalizeSignificanceValue(params['significance_type']) !== params['significance_type']
+    ) {
+        const cloned = { ...params }
+        coerceSignificanceAlias(cloned)
+        paramsToParse = cloned
     }
-    const input = CreateEntrySchema.parse(paramsCopy)
+    const input = CreateEntrySchema.parse(paramsToParse)
     const scope = resolveCreateEntryScope(input, context.config)
     if ('errorResponse' in scope) return scope.errorResponse
     if ((input.relationships !== undefined && input.relationships.length > 0) || input.auto_link === true) {
@@ -123,9 +131,8 @@ async function executeCreateEntry(
         projectNumber
     )
     const vectorWarning = await indexCreatedEntry(context, progress, createdEntry)
-    notifyRecentEntriesSubscription(context)
 
-    // [INVARIANT] M2: stamp the team mirror with its personal origin (team-only column, migration 020).
+    // [INVARIANT] Stamp the team mirror with its personal origin (team-only column, migration 020).
     const teamShare = input.share_with_team
         ? await recordTeamShareOutcome(
               context,
@@ -137,6 +144,7 @@ async function executeCreateEntry(
     const suggestedLinks = await resolveAndApplyCreateLinks({
         context, createdEntry, input, wsId, projectNumber, hasAnchors, relationshipWarnings,
     })
+    notifyRecentEntriesSubscription(context)
     const allWarnings = [
         ...(vectorWarning !== undefined ? [vectorWarning] : []),
         ...relationshipWarnings,

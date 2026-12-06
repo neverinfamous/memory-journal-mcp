@@ -4,23 +4,28 @@ import {
     ICON_STAR,
     ICON_BRIEFING,
 } from '../../../constants/icons.js'
-// removed ENTRY_COLUMNS
 import {
+    withCacheHints,
     withPriority,
     ASSISTANT_FOCUSED,
 } from '../../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
-import { resourceWorkspace, withResourceTokenMeta } from '../shared.js'
+import {
+    resourceProjectNumber,
+    resourceWorkspace,
+    withResourceTokenMeta,
+} from '../shared.js'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
-import { assertSafeFilePath } from '../../../utils/security-utils.js'
+import { assertSafeFilePathAsync } from '../../../utils/security-utils.js'
 import { logger } from '../../../utils/logger.js'
+import { normalizeSqliteUtcTimestamp } from '../../tools/git-staleness-noise.js'
 import {
-    assertOperatorPathNotSymlinkEscape,
+    assertOperatorPathNotSymlinkEscapeAsync,
     READ_NOFOLLOW_FLAGS,
     skillsResource,
 } from './utilities-skills.js'
@@ -34,9 +39,19 @@ export const recentResource: InternalResourceDef = {
     description: '10 most recent journal entries',
     mimeType: 'application/json',
     icons: [ICON_CLOCK],
-    annotations: withPriority(0.8, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.8, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
-        const { entries } = context.db.getRecentEntries(10, undefined, 'timestamp', undefined, false, resourceWorkspace(context))
+        const wsId = resourceWorkspace(context)
+        const projNum = resourceProjectNumber(context, wsId)
+        const { entries } = context.db.getRecentEntries(
+            10,
+            undefined,
+            'timestamp',
+            undefined,
+            false,
+            wsId,
+            projNum
+        )
         const lastModified = entries[0]?.timestamp ?? new Date().toISOString()
         const payloadData = { entries, count: entries.length }
         return {
@@ -55,11 +70,12 @@ export const significantResource: InternalResourceDef = {
     description: 'Significant milestones and breakthroughs',
     mimeType: 'application/json',
     icons: [ICON_STAR],
-    annotations: withPriority(0.7, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext) => {
         // Importance weights mirror importance.ts constants (significance 0.3, relationships 0.35, causal 0.2, recency 0.15)
         const wsId = resourceWorkspace(context)
-        const entries = context.db.getSignificantEntries(100, undefined, wsId)
+        const projNum = resourceProjectNumber(context, wsId)
+        const entries = context.db.getSignificantEntries(100, projNum, wsId)
 
         const now = Date.now()
         const MS_PER_DAY = 86_400_000
@@ -77,7 +93,7 @@ export const significantResource: InternalResourceDef = {
                 CAUSAL_REL_TYPES.has(r.relationshipType)
             ).length
 
-            const rawTimestampMs = new Date(entry.timestamp).getTime()
+            const rawTimestampMs = Date.parse(normalizeSqliteUtcTimestamp(entry.timestamp))
             const hasValidTimestamp = Number.isFinite(rawTimestampMs)
             const timestampMs = hasValidTimestamp ? rawTimestampMs : 0
             const daysSince = hasValidTimestamp ? Math.floor((now - timestampMs) / MS_PER_DAY) : RECENCY_WINDOW_DAYS
@@ -184,7 +200,7 @@ export const rulesResource: InternalResourceDef = {
     description: 'Contents of the configured RULES_FILE_PATH (agent rules / GEMINI.md)',
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.7, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
     handler: async (_uri: string, context: ResourceContext): Promise<ResourceResult> => {
         const rawRulesPath = context.briefingConfig?.rulesFilePath ?? process.env['RULES_FILE_PATH']
         const rulesPath = rawRulesPath?.trim()
@@ -196,11 +212,14 @@ export const rulesResource: InternalResourceDef = {
         }
         try {
             const allowedRoots = context.briefingConfig?.allowedIoRoots ?? []
-            const safeRoots = hasUncOrWinDevicePrefix(rulesPath, allowedRoots)
+            const enforceAllowedRoots = context.runtime?.networkTransport === true
+            const safeRoots = enforceAllowedRoots
                 ? [...allowedRoots]
-                : [...allowedRoots, path.dirname(rulesPath)]
-            assertSafeFilePath(rulesPath, safeRoots)
-            assertOperatorPathNotSymlinkEscape(rulesPath, allowedRoots, false)
+                : hasUncOrWinDevicePrefix(rulesPath, allowedRoots)
+                  ? [...allowedRoots]
+                  : [...allowedRoots, path.dirname(rulesPath)]
+            await assertSafeFilePathAsync(rulesPath, safeRoots)
+            await assertOperatorPathNotSymlinkEscapeAsync(rulesPath, allowedRoots, false)
         } catch (err) {
             logger.warning('Configured RULES_FILE_PATH failed path safety validation', {
                 module: 'UtilitiesResource',
@@ -232,7 +251,7 @@ export const workflowsResource: InternalResourceDef = {
         'Configured agent workflow summary string (from --workflow-summary, workflowSummary, or MEMORY_JOURNAL_WORKFLOW_SUMMARY)',
     mimeType: 'application/json',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
         // Prefer briefingConfig.workflowSummary (set via CLI --workflow-summary or
         // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in cli.ts). Fall back to env var

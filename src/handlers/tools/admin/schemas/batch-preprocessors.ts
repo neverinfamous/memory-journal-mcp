@@ -2,7 +2,7 @@
  * Shared Zod preprocessors for batch create, update, and delete tool schemas.
  */
 
-import { isRecord } from '../../../../utils/type-guards.js'
+import { isRecord, isUnknownArray } from '../../../../utils/type-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 
@@ -127,32 +127,151 @@ export function inheritRootBatchScope(
     }
 }
 
+function hasRootBatchAliases(obj: Record<string, unknown>): boolean {
+    for (const k of ROOT_WORKSPACE_PROMOTE_KEYS) {
+        if (typeof obj[k] === 'string' && obj[k].trim() !== '') return true
+    }
+    for (const k of ROOT_NUMERIC_PROJECT_KEYS) {
+        if (obj[k] !== undefined) return true
+    }
+    for (const k of ROOT_NAMED_PROJECT_KEYS) {
+        const raw = obj[k]
+        if (typeof raw === 'number') return true
+        if (typeof raw === 'string' && raw.trim() !== '' && raw.trim() !== '*') return true
+    }
+    return false
+}
+
+function resolveBatchItemInheritance(
+    itemObj: Record<string, unknown>,
+    rootWs: { key: string; value: unknown } | undefined,
+    rootProj: { key: string; value: unknown } | undefined,
+    inheritProject: boolean,
+    inheritWorkspaceOnItemProject = false
+): Record<string, unknown> {
+    const itemWs = firstDefinedEntry(itemObj, WORKSPACE_ALIAS_KEYS)
+    const itemTargetWs = firstDefinedEntry(itemObj, ['target_workspace_id', 'targetWorkspaceId'])
+    const itemProj = firstDefinedEntry(itemObj, PROJECT_ALIAS_KEYS)
+    const differsFromRoot = (entry: { value: unknown } | undefined): boolean =>
+        entry !== undefined &&
+        (rootWs === undefined ||
+            (typeof entry.value === 'string' && typeof rootWs.value === 'string'
+                ? entry.value.trim().toLowerCase() !== rootWs.value.trim().toLowerCase()
+                : entry.value !== rootWs.value))
+    const hasConcreteTargetWs =
+        itemTargetWs !== undefined &&
+        (typeof itemTargetWs.value !== 'string' || itemTargetWs.value.trim() !== '')
+    const itemIsDefaultWs =
+        itemWs !== undefined &&
+        typeof itemWs.value === 'string' &&
+        itemWs.value.trim().toLowerCase() === 'default'
+    const namesOtherWorkspace =
+        differsFromRoot(itemWs) || (hasConcreteTargetWs && differsFromRoot(itemTargetWs))
+    const shouldAddProj =
+        inheritProject &&
+        itemProj === undefined &&
+        rootProj !== undefined &&
+        !namesOtherWorkspace &&
+        !itemIsDefaultWs
+    const shouldAddWs =
+        itemWs === undefined &&
+        (inheritWorkspaceOnItemProject || itemProj === undefined) &&
+        rootWs !== undefined
+    if (!shouldAddProj && !shouldAddWs) return itemObj
+    const cloned: Record<string, unknown> = { ...itemObj }
+    if (shouldAddProj && rootProj !== undefined) {
+        cloned[rootProj.key] = rootProj.value
+    }
+    if (shouldAddWs && rootWs !== undefined) {
+        cloned[rootWs.key] = rootWs.value
+    }
+    return cloned
+}
+
+function extractValidEnvelopeSessionId(
+    obj: Record<string, unknown>
+): { key: 'session_id' | 'sessionId'; value: string } | undefined {
+    for (const key of ['session_id', 'sessionId'] as const) {
+        const raw = obj[key]
+        if (typeof raw === 'string') {
+            const trimmed = raw.trim()
+            if (trimmed.length > 0 && trimmed.length <= 255) {
+                return { key, value: trimmed }
+            }
+        }
+    }
+    return undefined
+}
+
+function applyEnvelopeSessionId(
+    original: Record<string, unknown>,
+    current: Record<string, unknown>,
+    sessionValue: string
+): Record<string, unknown> {
+    if (current['session_id'] !== undefined || current['sessionId'] !== undefined) {
+        return current
+    }
+    if (current === original) {
+        return { ...original, session_id: sessionValue }
+    }
+    current['session_id'] = sessionValue
+    return current
+}
+
 export function preprocessBatchCreateEntries(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (Array.isArray(val)) {
         return { entries: val as unknown[] }
     }
-    if (isRecord(val)) {
-        const obj: Record<string, unknown> = { ...val }
-        normalizeRootBatchAliases(obj)
-        if (obj['entries'] === undefined && Array.isArray(obj['items'])) {
-            obj['entries'] = obj['items']
-            Reflect.deleteProperty(obj, 'items')
-        }
-        if (Array.isArray(obj['entries'])) {
-            obj['entries'] = obj['entries'].map((e: unknown) => {
-                if (isRecord(e)) {
-                    const eObj: Record<string, unknown> = { ...e }
-                    inheritRootBatchScope(eObj, obj, true, true)
-                    return eObj
+    if (!isRecord(val)) return val
+
+    const needRootAlias = hasRootBatchAliases(val)
+    const needEntriesAlias = val['entries'] === undefined && Array.isArray(val['items'])
+    const envelopeSession = extractValidEnvelopeSessionId(val)
+    const rawEntries = needEntriesAlias ? val['items'] : val['entries']
+    let rootClone: Record<string, unknown> | undefined
+    const getRoot = (): Record<string, unknown> => (rootClone ??= { ...val })
+
+    if (needRootAlias) {
+        normalizeRootBatchAliases(getRoot())
+    }
+    if (needEntriesAlias) {
+        const obj = getRoot()
+        obj['entries'] = obj['items']
+        Reflect.deleteProperty(obj, 'items')
+    }
+    if (envelopeSession !== undefined) {
+        Reflect.deleteProperty(getRoot(), envelopeSession.key)
+    }
+    const activeRoot = rootClone ?? val
+    if (Array.isArray(rawEntries)) {
+        const rootWs = firstDefinedEntry(activeRoot, WORKSPACE_ALIAS_KEYS)
+        const rootProj = firstDefinedEntry(activeRoot, PROJECT_ALIAS_KEYS)
+        let mapped: unknown[] | undefined
+        for (let i = 0; i < rawEntries.length; i++) {
+            const e: unknown = rawEntries[i]
+            let updated: unknown = e
+            if (isRecord(e)) {
+                let nextItem = resolveBatchItemInheritance(e, rootWs, rootProj, true, true)
+                if (envelopeSession !== undefined) {
+                    nextItem = applyEnvelopeSessionId(e, nextItem, envelopeSession.value)
                 }
-                return e
-            })
+                updated = nextItem
+                if (updated !== e && mapped === undefined) {
+                    mapped = rawEntries.slice(0, i)
+                }
+            }
+            if (mapped !== undefined) {
+                mapped.push(updated)
+            }
+        }
+        if (mapped !== undefined || rootClone !== undefined) {
+            const obj = getRoot()
+            obj['entries'] = mapped ?? rawEntries
             return obj
         }
-        return obj
     }
-    return val
+    return rootClone ?? val
 }
 
 export function preprocessBatchUpdates(val: unknown, propagateRootProject = true): unknown {
@@ -160,38 +279,67 @@ export function preprocessBatchUpdates(val: unknown, propagateRootProject = true
     if (!Array.isArray(val) && !isRecord(val)) {
         return val
     }
-    const obj: Record<string, unknown> = Array.isArray(val)
-        ? { updates: val as unknown[] }
-        : { ...val }
+    let rootClone: Record<string, unknown> | undefined
+    const getRoot = (): Record<string, unknown> =>
+        (rootClone ??= Array.isArray(val) ? { updates: val as unknown[] } : { ...val })
 
-    normalizeRootBatchAliases(obj)
-    let updatesArr = obj['updates']
-    if (updatesArr === undefined && Array.isArray(obj['items'])) {
-        updatesArr = obj['items']
-        obj['updates'] = updatesArr
-        Reflect.deleteProperty(obj, 'items')
+    const srcObj: Record<string, unknown> | undefined = Array.isArray(val) ? undefined : val
+    if (srcObj !== undefined) {
+        if (hasRootBatchAliases(srcObj)) {
+            normalizeRootBatchAliases(getRoot())
+        }
+        const envelopeSession = extractValidEnvelopeSessionId(srcObj)
+        if (envelopeSession !== undefined) {
+            // [INVARIANT] Strip caller thread `session_id` from batch update envelopes without
+            // overwriting individual entries' historical `session_id` ownership.
+            Reflect.deleteProperty(getRoot(), envelopeSession.key)
+        }
+        if (srcObj['updates'] === undefined && Array.isArray(srcObj['items'])) {
+            const obj = getRoot()
+            obj['updates'] = srcObj['items']
+            Reflect.deleteProperty(obj, 'items')
+        } else if (srcObj['updates'] === undefined && Array.isArray(srcObj['entries'])) {
+            const obj = getRoot()
+            obj['updates'] = srcObj['entries']
+            Reflect.deleteProperty(obj, 'entries')
+        }
     }
-    if (updatesArr === undefined && Array.isArray(obj['entries'])) {
-        updatesArr = obj['entries']
-        obj['updates'] = updatesArr
-        Reflect.deleteProperty(obj, 'entries')
-    }
+    const activeRoot = rootClone ?? (Array.isArray(val) ? getRoot() : val)
+    const updatesArr = activeRoot['updates']
     if (Array.isArray(updatesArr)) {
-        const newUpdates = updatesArr.map((u: unknown) => {
+        const rootWs = firstDefinedEntry(activeRoot, WORKSPACE_ALIAS_KEYS)
+        const rootProj = firstDefinedEntry(activeRoot, PROJECT_ALIAS_KEYS)
+        let newUpdates: unknown[] | undefined
+        for (let i = 0; i < updatesArr.length; i++) {
+            const u: unknown = updatesArr[i]
+            let nextItem: unknown = u
             if (isRecord(u)) {
-                const uObj: Record<string, unknown> = { ...u }
-                if (uObj['id'] !== undefined && uObj['entry_id'] === undefined) {
-                    uObj['entry_id'] = uObj['id']
-                    Reflect.deleteProperty(uObj, 'id')
+                const needsId = u['id'] !== undefined && u['entry_id'] === undefined
+                let uObj = needsId ? { ...u, entry_id: u['id'] } : u
+                if (needsId) Reflect.deleteProperty(uObj, 'id')
+                const inherited = resolveBatchItemInheritance(
+                    uObj,
+                    rootWs,
+                    rootProj,
+                    propagateRootProject
+                )
+                if (inherited !== uObj) uObj = inherited
+                if (uObj !== u && newUpdates === undefined) {
+                    newUpdates = updatesArr.slice(0, i)
                 }
-                inheritRootBatchScope(uObj, obj, propagateRootProject)
-                return uObj
+                nextItem = uObj
             }
-            return u
-        })
-        return { ...obj, updates: newUpdates }
+            if (newUpdates !== undefined) {
+                newUpdates.push(nextItem)
+            }
+        }
+        if (newUpdates !== undefined || rootClone !== undefined) {
+            const obj = getRoot()
+            obj['updates'] = newUpdates ?? updatesArr
+            return obj
+        }
     }
-    return obj
+    return rootClone ?? val
 }
 
 function parseBatchIdItem(item: unknown): unknown {
@@ -209,24 +357,50 @@ function parseBatchIdItem(item: unknown): unknown {
 
 export function preprocessBatchDeleteIds(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
-    if (Array.isArray(val)) {
-        return { entry_ids: (val as unknown[]).map(parseBatchIdItem) }
+    if (isUnknownArray(val)) {
+        return { entry_ids: val.map(parseBatchIdItem) }
     }
-    if (isRecord(val)) {
-        const obj: Record<string, unknown> = { ...val }
-        normalizeRootBatchAliases(obj)
+    if (!isRecord(val)) return val
+
+    const needRootAlias = hasRootBatchAliases(val)
+    let aliasFound: string | undefined
+    if (val['entry_ids'] === undefined) {
         for (const aliasKey of ['entryIds', 'ids', 'entry_id', 'entryId', 'id', 'items', 'entries'] as const) {
-            if (obj[aliasKey] !== undefined && obj['entry_ids'] === undefined) {
-                const raw = obj[aliasKey]
-                obj['entry_ids'] = Array.isArray(raw) ? raw : [raw]
-                Reflect.deleteProperty(obj, aliasKey)
+            if (val[aliasKey] !== undefined) {
+                aliasFound = aliasKey
                 break
             }
         }
-        if (Array.isArray(obj['entry_ids'])) {
-            obj['entry_ids'] = obj['entry_ids'].map(parseBatchIdItem)
-        }
-        return obj
     }
-    return val
+    const rawIds = aliasFound !== undefined ? val[aliasFound] : val['entry_ids']
+    let rootClone: Record<string, unknown> | undefined
+    const getRoot = (): Record<string, unknown> => (rootClone ??= { ...val })
+
+    if (needRootAlias) {
+        normalizeRootBatchAliases(getRoot())
+    }
+    if (aliasFound !== undefined) {
+        const obj = getRoot()
+        obj['entry_ids'] = isUnknownArray(rawIds) ? rawIds : [rawIds]
+        Reflect.deleteProperty(obj, aliasFound)
+    }
+    const currentIds = (rootClone ?? val)['entry_ids']
+    if (isUnknownArray(currentIds)) {
+        let nextIds: unknown[] | undefined
+        for (let i = 0; i < currentIds.length; i++) {
+            const item = currentIds[i]
+            const parsed = parseBatchIdItem(item)
+            if (parsed !== item) {
+                nextIds ??= currentIds.slice(0, i)
+                nextIds.push(parsed)
+            } else if (nextIds !== undefined) {
+                nextIds.push(item)
+            }
+        }
+        if (nextIds !== undefined) {
+            const obj = getRoot()
+            obj['entry_ids'] = nextIds
+        }
+    }
+    return rootClone ?? val
 }

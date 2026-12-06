@@ -59,6 +59,11 @@ const RESULT_LIST_ALIASES: ReadonlySet<string> = new Set([
     'data', 'items', 'entries', 'results', 'rows', 'dataArray', 'projects', 'list', 'records',
 ])
 
+/** Secondary metadata arrays on single-item responses that must not trigger array-forwarding. */
+const NON_PRIMARY_ARRAY_KEYS: ReadonlySet<string> = new Set([
+    'suggested_links',
+])
+
 const DIGITS_RE = /^\d+$/
 
 const isObject = (val: unknown): val is Record<string, unknown> =>
@@ -73,6 +78,7 @@ function findPrimaryArrayKey(
     for (const k of Object.keys(targetRecord)) {
         if (!Array.isArray(targetRecord[k])) continue
         if (keysToCheck.has(k)) return k
+        if (NON_PRIMARY_ARRAY_KEYS.has(k)) continue
         soleArrayKey = k
         arrayCount++
     }
@@ -131,7 +137,7 @@ function createFailedResultProxy(result: object): object {
             if (prop === 'error' && typeof errVal === 'string' && typeof codeVal === 'string') {
                 return `[${codeVal}] ${errVal}`
             }
-            // [H7] Collection properties on failed results must throw before `prop in target`
+            // [INVARIANT] Collection properties on failed results must throw before `prop in target`
             // so `{ success: false, entries: [] }` cannot read as an empty success.
             if (
                 prop === Symbol.iterator ||

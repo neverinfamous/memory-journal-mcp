@@ -1,6 +1,7 @@
 import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import type { ToolFilterConfig } from '../filtering/tool-filter.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
+import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
 import { logger } from './logger.js'
 import { isForbiddenProjectKey } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
@@ -8,6 +9,8 @@ import {
     buildFallbackCliEnvBaseline,
     buildFileCliEnvBaseline,
     collectBriefingBaselines,
+    extractInitialFileNonBriefingValues,
+    parseFileDefaultProjectNumber,
     readBriefingConfigEntry,
 } from './config-manager-baselines.js'
 export {
@@ -15,7 +18,7 @@ export {
     type ReloadedBriefingScopeResult,
 } from './config-manager-reload.js'
 
-export { readBriefingConfigEntry }
+export { parseFileDefaultProjectNumber, readBriefingConfigEntry }
 
 export interface DynamicConfig {
     rawToolFilter: string | undefined
@@ -79,6 +82,14 @@ export const BRIEFING_CONFIG_KEY_MAP: Readonly<
     briefingInsights: { target: 'insights', kind: 'boolean' },
 }
 
+export interface LastFileScopeAndFilterValues {
+    toolFilter: string | undefined
+    defaultWorkspaceId: string | undefined
+    defaultProjectNumber: number | undefined
+    projectRegistryJson: string | undefined
+    projectRegistryFromFile: boolean
+}
+
 export interface InitialBaselinesResult {
     cliEnvBaseline: ConfigCliEnvBaseline
     toolFilterFromFile: boolean
@@ -86,6 +97,7 @@ export interface InitialBaselinesResult {
     initialBriefingBaseline: BriefingBaselineMap
     briefingKeysFromFile: Set<BriefingConfigurableKey>
     lastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>
+    lastFileNonBriefing: LastFileScopeAndFilterValues
     codemodeFromFile: boolean
     defaultWorkspaceIdFromFile: boolean
     defaultProjectNumberFromFile: boolean
@@ -103,7 +115,6 @@ export interface UpdateConfigOptions {
     mutatedFields?: MutatedConfigFields
 }
 
-const MAX_BRIEFING_CONFIG_COUNT = 100
 const INT_STR_RE = /^(?:0|[1-9]\d*)$/
 const UNIT_FLOAT_STR_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
 
@@ -137,7 +148,7 @@ export function parseBriefingConfigValue(
         return undefined
     }
     if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_CONFIG_COUNT
+        return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_COUNT
             ? Object.is(value, -0)
                 ? 0
                 : value
@@ -147,27 +158,11 @@ export function parseBriefingConfigValue(
         const raw = value.trim()
         if (raw === '' || !INT_STR_RE.test(raw)) return undefined
         const parsed = Number(raw)
-        return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_BRIEFING_CONFIG_COUNT
+        return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_BRIEFING_COUNT
             ? parsed
             : undefined
     }
     return undefined
-}
-
-export function isValidBriefingConfigValue(
-    value: unknown,
-    kind: BriefingValueKind
-): value is number | boolean {
-    if (kind === 'boolean') return typeof value === 'boolean'
-    if (kind === 'unit') {
-        return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
-    }
-    return (
-        typeof value === 'number' &&
-        Number.isSafeInteger(value) &&
-        value >= 0 &&
-        value <= MAX_BRIEFING_CONFIG_COUNT
-    )
 }
 
 /**
@@ -209,10 +204,7 @@ export function seedInitialBriefingScopeFromFile(
             ? rawFileWs.trim()
             : undefined
     const rawFileProj = initialFile['defaultProjectNumber']
-    const fileProj =
-        typeof rawFileProj === 'number' && Number.isSafeInteger(rawFileProj) && rawFileProj > 0
-            ? rawFileProj
-            : undefined
+    const fileProj = parseFileDefaultProjectNumber(rawFileProj)
 
     if (bc.defaultWorkspaceId === undefined && fileWs !== undefined) {
         try {
@@ -300,16 +292,18 @@ export function buildInitialBaselines(
             fileWsId.toLowerCase()
 
     const fileProjNum =
-        initialFile !== null &&
-        typeof initialFile['defaultProjectNumber'] === 'number' &&
-        Number.isSafeInteger(initialFile['defaultProjectNumber']) &&
-        initialFile['defaultProjectNumber'] > 0
-            ? initialFile['defaultProjectNumber']
+        initialFile !== null
+            ? parseFileDefaultProjectNumber(initialFile['defaultProjectNumber'])
             : undefined
     const defaultProjectNumberFromFile =
         fileProjNum !== undefined &&
         cliEnvBaseline.defaultProjectNumber === undefined &&
         initialConfig.briefingConfig.defaultProjectNumber === fileProjNum
+    const lastFileNonBriefing = extractInitialFileNonBriefingValues(
+        initialFile,
+        initialConfig,
+        cliEnvBaseline
+    )
 
     return {
         cliEnvBaseline,
@@ -318,6 +312,7 @@ export function buildInitialBaselines(
         initialBriefingBaseline,
         briefingKeysFromFile,
         lastFileBriefingValues,
+        lastFileNonBriefing,
         codemodeFromFile,
         defaultWorkspaceIdFromFile,
         defaultProjectNumberFromFile,

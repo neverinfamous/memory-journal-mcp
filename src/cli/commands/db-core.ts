@@ -16,14 +16,14 @@ export class CliExitError extends Error {
     }
 }
 
-export async function getCliCommandDb(
+export function resolveCliServerOptions(
     options: Record<string, unknown> & {
         config?: string | undefined
         team?: boolean | undefined
     },
     command: CliCommandLike,
     opts?: { throwOnExit?: boolean | undefined }
-): Promise<{ db: IDatabaseAdapter; serverOptions: ServerOptions }> {
+): { serverOptions: ServerOptions; teamDb: string | undefined } {
     const failExit = (code: number): never => {
         if (opts?.throwOnExit === true) {
             throw new CliExitError(code)
@@ -52,7 +52,27 @@ export async function getCliCommandDb(
         failExit(1)
     }
 
-    // [INVARIANT] `--dump-config` is answered before any database is opened (H13).
+    return { serverOptions, teamDb }
+}
+
+export async function getCliCommandDb(
+    options: Record<string, unknown> & {
+        config?: string | undefined
+        team?: boolean | undefined
+    },
+    command: CliCommandLike,
+    opts?: { throwOnExit?: boolean | undefined }
+): Promise<{ db: IDatabaseAdapter; serverOptions: ServerOptions }> {
+    const failExit = (code: number): never => {
+        if (opts?.throwOnExit === true) {
+            throw new CliExitError(code)
+        }
+        process.exit(code)
+    }
+
+    const { serverOptions, teamDb } = resolveCliServerOptions(options, command, opts)
+
+    // [INVARIANT] `--dump-config` is answered before any database is opened.
     if (options['dumpConfig'] === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
         dumpConfigAndExit(serverOptions, { exit: failExit })

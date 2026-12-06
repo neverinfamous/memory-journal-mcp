@@ -388,7 +388,7 @@ describe('Pass 32 Quality, Transport, SQLite, Schema & Prompt Regressions (M2-M1
         })) as Record<string, unknown>
         expect(dryRes['simulated']).toBe(true)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const cqText = (
             getCodeQualityAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },
@@ -399,6 +399,5 @@ describe('Pass 32 Quality, Transport, SQLite, Schema & Prompt Regressions (M2-M1
             ).messages[0]?.content as { text: string }
         ).text
         expect(cqText).toContain("$canon = @(@('src'")
-        expect(cqText).toContain("createRequire(path.join(process.cwd(), 'package.json'))('typescript')")
     }, 30000)
 })

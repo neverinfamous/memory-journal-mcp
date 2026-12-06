@@ -8,6 +8,11 @@ export {
     assertSafeDirectoryPath,
     assertSafeFilePath,
 } from './path-safety.js'
+export {
+    assertSafeChildFileAsync,
+    assertSafeDirectoryPathAsync,
+    assertSafeFilePathAsync,
+} from './path-safety-async.js'
 
 // ============================================================================
 // Typed Security Errors
@@ -41,7 +46,7 @@ const ALLOWED_DATE_FORMATS: Record<string, string> = {
 /**
  * Validates and returns a safe strftime format pattern.
  *
- * @param groupBy - The grouping period ('day', 'week', or 'month')
+ * @param groupBy - The grouping period ('day', 'week', 'month', or 'year')
  * @returns The validated strftime format pattern
  * @throws InvalidDateFormatError if the groupBy value is invalid
  *
@@ -104,13 +109,13 @@ export function assertNoPathTraversal(filename: string): void {
 // Error Message Sanitization
 // ============================================================================
 
+export const SENSITIVE_KEY_RE =
+    /(?:token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|encryption[-_]?key|webhook(?:[-_]?(?:auth|url))?|private[-_]?key|client[-_]?secret|credential|cookie|bearer|^key$)/i
+
 /**
  * Patterns that may contain sensitive tokens in error messages.
  * Used to scrub error output before logging.
  */
-export const SENSITIVE_KEY_RE =
-    /(?:token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|encryption[-_]?key|webhook(?:[-_]?(?:auth|url))?|private[-_]?key|client[-_]?secret|credential|cookie|bearer|^key$)/i
-
 const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     // GitHub personal access tokens (classic and fine-grained)
     { pattern: /gh[pousr]_[A-Za-z0-9_]{36,}/g, replacement: '[REDACTED]' },
@@ -122,7 +127,7 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     // AWS API Keys
     { pattern: /(?:AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}/g, replacement: '[REDACTED]' },
     // Authorization headers & Bearer/Basic tokens BEFORE CLI secret-flag pattern
-    { pattern: /Authorization:(?:\s+(?:token|Bearer|Basic))?\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
+    { pattern: /Authorization:(?:\s+(?:token|Bearer|Basic))?\s+(?!(?:token|Bearer|Basic)\s+\[REDACTED\])["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     { pattern: /Bearer\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     { pattern: /Basic\s+["']?[A-Za-z0-9._~+/#=-]+["']?/gi, replacement: '[REDACTED]' },
     // CLI secret flags (--auth-token, --github-token, --oauth-client-secret, --token, --secret, --password, --passphrase, --api-key, --webhook-auth, --encryption-key, --key)
@@ -144,7 +149,7 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
 ] as const
 
 const POTENTIAL_SECRET_RE =
-    /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:|Bearer\s|Basic\s|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s)|pragma\s+(?:re)?key\s*=|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:[^/\s@]+@)/i
+    /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:\s+(?!\s*(?:(?:Bearer|Basic|token)\s+)?\[REDACTED\])|Bearer\s+(?!\s*\[REDACTED\])|Basic\s+(?!\s*\[REDACTED\])|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s+)(?!\s*["']?\[REDACTED\])|pragma\s+(?:re)?key\s*=(?!\s*["']?\[REDACTED\])|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:(?!\[REDACTED\]@)[^/\s@]+@)/i
 
 const DEFAULT_PLACEHOLDER_AUTH_TOKEN = 'change_this_to_a_secure_token_for_production'
 
@@ -346,18 +351,25 @@ export function markUntrustedContentInline(content: string | undefined | null): 
  * @returns Sanitized string with control characters removed and length capped at 100
  */
 export function sanitizeAuthor(raw: string): string {
-    return raw.replace(/[\p{Cc}\u2028\u2029]/gu, '').slice(0, 100)
+    for (let i = 0; i < raw.length; i++) {
+        const code = raw.charCodeAt(i)
+        if (
+            code < 0x20 ||
+            code === 0x7f ||
+            (code >= 0x80 && code <= 0x9f) ||
+            code === 0x2028 ||
+            code === 0x2029
+        ) {
+            return raw.replace(/[\p{Cc}\u2028\u2029]/gu, '').slice(0, 100)
+        }
+    }
+    return raw.length <= 100 ? raw : raw.slice(0, 100)
 }
 
 // ============================================================================
 // Author Resolution
 // ============================================================================
 
-/**
- * Resolve the author name strictly from the authenticated context.
- * Prioritizes authenticated claims over TEAM_AUTHOR environment variables.
- * Uses sanitizeAuthor() to strip control characters and cap length.
- */
 export function nonEmptyAuthClaim(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined
     const trimmed = value.trim()
@@ -368,6 +380,11 @@ export function resolveExplicitTeamAuthor(): string | undefined {
     return sanitizeValidAuthor(process.env['TEAM_AUTHOR']?.trim().replace(/"/g, ''))
 }
 
+/**
+ * Resolve the author name strictly from the authenticated context.
+ * Prioritizes authenticated claims over TEAM_AUTHOR environment variables.
+ * Uses sanitizeAuthor() to strip control characters and cap length.
+ */
 export function resolveAuthenticatedAuthor(): string {
     const authCtx = getAuthContext()
     if (authCtx?.authenticated) {

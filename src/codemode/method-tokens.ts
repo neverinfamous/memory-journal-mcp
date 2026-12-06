@@ -1,8 +1,3 @@
-/**
- * Split a tool or method name into whole tokens.
- * `update_project` is `update` and `project`, not a match for `pr`.
- * `deleteAll` is `delete` and `all`, not a match for a list handler.
- */
 const CAMEL_BOUNDARY_RE = /([a-z0-9])([A-Z])/g
 const NON_ALNUM_RE = /[^A-Za-z0-9]+/g
 const METHOD_TOKENS_CACHE = new Map<string, readonly string[]>()

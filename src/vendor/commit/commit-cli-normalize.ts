@@ -1,4 +1,6 @@
 // @ts-nocheck
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { match } from 'ts-pattern';
 import {
@@ -7,7 +9,7 @@ import {
   getErrorMessage,
   normalizeLineEndings,
 } from './commit-cli-help.js';
-import { hasDisallowedControlChars } from './commit-security.js';
+import { assertSafeCliPath, hasDisallowedControlChars, isGlobTarget, readBoundedAddFile } from './commit-security.js';
 
 export const CANONICAL_RELATION_TYPES = [
   'evolves_from', 'references', 'implements', 'clarifies',
@@ -39,6 +41,7 @@ export const CLI_OPTIONS = {
   category: { type: 'string' },
   cwd: { type: 'string' },
   add: { type: 'string', multiple: true },
+  'add-file': { type: 'string' },
   journal: { type: 'boolean' },
   'journal-project': { type: 'string' },
   'session-id': { type: 'string' },
@@ -83,7 +86,67 @@ const BULLET_PREFIX_RE = /^-\s/;
 
 export const MAX_MSG_BYTES = 32_768;
 export const MAX_HISTORY_BYTES = 65_536;
+export const MAX_ADD_FILE_BYTES = 262_144;
+export const MAX_ADD_FILE_PATHS = 2000;
+export const MAX_ADD_PATH_LENGTH = 4096;
 export const MAX_ARRAY_ITEMS = 500;
+
+export function parseAddFilePaths(content: string): string[] {
+  const normalized = normalizeLineEndings(content.replace(/^\uFEFF/, ''));
+  if (hasDisallowedControlChars(normalized)) {
+    fatalError('Add file contains disallowed control characters or NUL bytes.');
+  }
+  const paths: string[] = [];
+  for (const rawLine of normalized.split('\n')) {
+    const line = rawLine.trim();
+    if (line.length === 0) continue;
+    if (line.length > MAX_ADD_PATH_LENGTH) {
+      fatalError(`Path in --add-file exceeds maximum length of ${String(MAX_ADD_PATH_LENGTH)} characters.`);
+    }
+    if (paths.length >= MAX_ADD_FILE_PATHS) {
+      fatalError(`Too many paths in --add-file (max ${String(MAX_ADD_FILE_PATHS)}).`);
+    }
+    paths.push(line);
+  }
+  if (paths.length === 0) {
+    fatalError('File list for --add-file cannot be empty.');
+  }
+  return paths;
+}
+
+export function resolveAddFilePaths(addFile: string, cwd: string, repoRoot?: string): string[] {
+  assertSafeCliPath(addFile, '--add-file');
+  const candidateCwd = path.resolve(cwd, addFile);
+  const candidateStat = fs.lstatSync(candidateCwd, { throwIfNoEntry: false });
+  const fallback = path.resolve(addFile);
+  const fallbackStat = candidateStat === undefined && fallback !== candidateCwd
+    ? fs.lstatSync(fallback, { throwIfNoEntry: false })
+    : undefined;
+  const resolvedStat = candidateStat ?? fallbackStat;
+  if (resolvedStat === undefined) {
+    fatalError(`Add file not found: ${addFile}`);
+  }
+  const targetPath = candidateStat !== undefined ? candidateCwd : fallback;
+  let raw: string;
+  try {
+    raw = readBoundedAddFile(targetPath, MAX_ADD_FILE_BYTES, resolvedStat);
+  } catch (e) {
+    fatalError(`Error reading add file: ${getErrorMessage(e)}`);
+  }
+  const paths = parseAddFilePaths(raw);
+  const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCase() : s);
+  const foldedCwd = fold(path.resolve(cwd));
+  const foldedRoot = repoRoot !== undefined ? fold(path.resolve(repoRoot)) : null;
+  for (const p of paths) {
+    const absTarget = fold(path.resolve(cwd, p));
+    const relCwd = path.relative(foldedCwd, absTarget);
+    const relRoot = foldedRoot !== null ? path.relative(foldedRoot, absTarget) : null;
+    if (relCwd === '' || relCwd === '.' || relRoot === '' || relRoot === '.' || isGlobTarget(p)) {
+      fatalError(`Refusing wildcard or root target '${p}' in --add-file. List explicit file paths only.`);
+    }
+  }
+  return paths;
+}
 
 function matchKeywordPrefix(firstLine: string): string {
   for (const rule of KEYWORD_RULES) {

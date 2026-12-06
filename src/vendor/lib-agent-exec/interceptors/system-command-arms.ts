@@ -5,6 +5,10 @@ import {
   SHORT_VALUE_CHAR_SET_BY_TOOL,
   WGET_SHORT_BOOL_CHARS,
   charSetFrom,
+  isPwshNoProfileFlag,
+  isPwshNonInteractiveFlag,
+  normalizePwshFlagToken,
+  shouldSkipPwshValueOperand,
 } from '../argv/tool-specs.js';
 import { FLAGS_WITH_ARG_SET_BY_TOOL, convertToWindowsPath, convertToWslPath, getPositionalArgs, inspectCombinedShortFlag } from '../command-utils.js';
 import { collectWslPathExemptIndices } from '../wsl-command-wrapper.js';
@@ -158,34 +162,35 @@ function handleGrepArm(
   derived.grepValidated = true;
 }
 
+const NUL_SUFFIX_RE = /nul$/i;
+const SED_WS_RE = /\s/;
+
 function isSeparateOutputFlag(arg: string, isWget: boolean): boolean {
+  if (!arg.startsWith('-')) return false;
   if (isWget) {
     if (arg === '-O' || arg === '--output-document' || arg === '-o' || arg === '--output-file') return true;
-    const cluster = parseShortOptionCluster(arg, WGET_OUT_SHORT_VAL_SET, WGET_SHORT_BOOL_CHARS);
-    return cluster !== null && WGET_OUT_SHORT_VAL_SET.has(cluster.terminalChar) && cluster.attachedValue === undefined;
+    if (arg.startsWith('--') || (!arg.includes('o') && !arg.includes('O'))) return false;
+    const c = parseShortOptionCluster(arg, WGET_OUT_SHORT_VAL_SET, WGET_SHORT_BOOL_CHARS);
+    return c !== null && WGET_OUT_SHORT_VAL_SET.has(c.terminalChar) && c.attachedValue === undefined;
   }
   if (arg === '-o' || arg === '--output') return true;
-  const cluster = parseShortOptionCluster(arg, CURL_OUT_SHORT_VAL_SET, CURL_SHORT_BOOL_CHARS);
-  return cluster !== null && cluster.terminalChar === 'o' && cluster.attachedValue === undefined;
+  if (arg.startsWith('--') || !arg.includes('o')) return false;
+  const c = parseShortOptionCluster(arg, CURL_OUT_SHORT_VAL_SET, CURL_SHORT_BOOL_CHARS);
+  return c !== null && c.terminalChar === 'o' && c.attachedValue === undefined;
 }
 
 function rewriteAttachedNullOutputFlag(arg: string, isWget: boolean): string | null {
+  if (arg.length < 5 || !arg.startsWith('-') || !NUL_SUFFIX_RE.test(arg)) return null;
   const low = arg.toLowerCase();
   if (isWget) {
     if (low === '--output-document=nul') return '--output-document=/dev/null';
     if (low === '--output-file=nul') return '--output-file=/dev/null';
-    const cluster = parseShortOptionCluster(arg, WGET_OUT_SHORT_VAL_SET, WGET_SHORT_BOOL_CHARS);
-    if (cluster !== null && WGET_OUT_SHORT_VAL_SET.has(cluster.terminalChar) && cluster.attachedValue?.toLowerCase() === 'nul') {
-      return `-${cluster.prefixFlags.join('')}${cluster.terminalChar}/dev/null`;
-    }
-    return null;
+    const c = parseShortOptionCluster(arg, WGET_OUT_SHORT_VAL_SET, WGET_SHORT_BOOL_CHARS);
+    return c !== null && WGET_OUT_SHORT_VAL_SET.has(c.terminalChar) && c.attachedValue?.toLowerCase() === 'nul' ? `-${c.prefixFlags.join('')}${c.terminalChar}/dev/null` : null;
   }
   if (low === '--output=nul') return '--output=/dev/null';
-  const cluster = parseShortOptionCluster(arg, CURL_OUT_SHORT_VAL_SET, CURL_SHORT_BOOL_CHARS);
-  if (cluster !== null && cluster.terminalChar === 'o' && cluster.attachedValue?.toLowerCase() === 'nul') {
-    return `-${cluster.prefixFlags.join('')}${cluster.terminalChar}/dev/null`;
-  }
-  return null;
+  const c = parseShortOptionCluster(arg, CURL_OUT_SHORT_VAL_SET, CURL_SHORT_BOOL_CHARS);
+  return c !== null && c.terminalChar === 'o' && c.attachedValue?.toLowerCase() === 'nul' ? `-${c.prefixFlags.join('')}${c.terminalChar}/dev/null` : null;
 }
 
 function normalizeCurlAndWslArgs(ctx: ExecutionContext, isWget: boolean): void {
@@ -410,6 +415,7 @@ function inspectSedFlagArg(
 }
 
 function healSedPowerShellRangeArgs(ctx: ExecutionContext): void {
+  if (!ctx.args.some((a) => SED_WS_RE.test(a))) return;
   const sedValueFlags = FLAGS_WITH_ARG_SET_BY_TOOL['sed'];
   let out: string[] | null = null;
   let hasExplicitScriptFlag = false;
@@ -468,14 +474,21 @@ function handlePwshArm(ctx: ExecutionContext, cmdBasename: string, matchedArgs: 
   if (ctx.payload.target === 'wsl2') return;
   let needsNonInteractive = true;
   let needsNoProfile = true;
-  for (const arg of matchedArgs) {
-    const low = arg.toLowerCase();
-    const colonIdx = low.indexOf(':');
-    const head = colonIdx !== -1 ? low.slice(0, colonIdx) : low;
-    if (head === '/c' || isPwshInlineStopFlag(head) || isPwshFileFlag(head)) break;
-    if (head === '-noninteractive') needsNonInteractive = false;
-    else if (head === '-noprofile') needsNoProfile = false;
+  for (let i = 0; i < matchedArgs.length; i++) {
+    const arg = matchedArgs[i] ?? '';
+    const slashNorm = normalizePwshFlagToken(arg.toLowerCase());
+    const colonIdx = slashNorm.indexOf(':');
+    const head = colonIdx !== -1 ? slashNorm.slice(0, colonIdx) : slashNorm;
+    if (head === '--' || isPwshInlineStopFlag(head) || isPwshFileFlag(head)) break;
+    if (isPwshNonInteractiveFlag(head)) needsNonInteractive = false;
+    else if (isPwshNoProfileFlag(head)) needsNoProfile = false;
     if (!needsNonInteractive && !needsNoProfile) return;
+    if (head.length >= 2 && '-version'.startsWith(head)) {
+      if (colonIdx === -1 && /^\d+(?:\.\d+)*$/.test(matchedArgs[i + 1] ?? '')) i++;
+      continue;
+    }
+    if (shouldSkipPwshValueOperand(head, colonIdx !== -1, matchedArgs[i + 1])) { i++; continue; }
+    if (!slashNorm.startsWith('-')) break;
   }
   if (needsNonInteractive) ctx.args.unshift('-NonInteractive');
   if (needsNoProfile) ctx.args.unshift('-NoProfile');

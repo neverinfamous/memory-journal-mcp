@@ -133,6 +133,8 @@ function withInjectedGithubContext(context: ToolContext, injectedGithub: NonNull
     }
     let derived = byGithub.get(injectedGithub)
     if (derived === undefined) {
+        // [INVARIANT] Preserve dynamic `progress` and `auth` AsyncLocalStorage getters from
+        // `createCachedToolContext`; object spread would freeze stale values onto cached context.
         const descriptors = Object.getOwnPropertyDescriptors(context)
         descriptors.github = { value: injectedGithub, enumerable: true, writable: true, configurable: true }
         const baseTarget: ToolContext = {
@@ -152,11 +154,16 @@ async function injectRepoGithub(
     effectiveRegistry: ProjectRegistry
 ): Promise<ToolContext | { errorResponse: Record<string, unknown> }> {
     if (repo === undefined || repo === '') return context
-    if (context.config?.codemodeInternalFullAccess !== true) {
+    const registryEntry = lookupRegistryEntry(effectiveRegistry, repo)
+    const isSameAsCwd =
+        registryEntry?.path !== undefined &&
+        registryEntry.path !== '' &&
+        cwdMatchesRegistryPath(registryEntry.path, process.cwd())
+    if (context.config?.codemodeInternalFullAccess !== true && !isSameAsCwd) {
         return githubInjectError('Repo switching is restricted to internal administrative access.')
     }
-    const registryEntry = lookupRegistryEntry(effectiveRegistry, repo)
     if (registryEntry?.path === undefined || registryEntry.path === '') return context
+    if (isSameAsCwd && context.github !== undefined) return context
     try {
         const injectedGithub = getGitHubIntegration(
             registryEntry.path,
@@ -202,7 +209,7 @@ function injectProjectGithub(
     if (registryEntry?.path === undefined || registryEntry.path === '') return sessionContext
     const isSameAsCwd = cwdMatchesRegistryPath(registryEntry.path, process.cwd())
     if (!fullAccess && !isSameAsCwd) return sessionContext
-    // [M11] Keep the context identity when the CWD GitHub integration already applies, so the
+    // [INTENT] Keep the context identity when the CWD GitHub integration already applies, so the
     // per-context tool cache in singleton-state is not thrashed on every execution.
     if (isSameAsCwd && sessionContext.github !== undefined) return sessionContext
     try {
@@ -389,7 +396,7 @@ function resolveSessionWorkspaceAndProjectPair(
 
     const isWildcardWorkspace = validated.rawWsTrimmed === '*'
     let numericProjectId = typeof projectId === 'number' ? projectId : undefined
-    // [C3] Session scope is never guessed from keywords inside the submitted code.
+    // [INVARIANT] Session scope is never guessed from keywords inside the submitted code.
     const fallbackRepoWs =
         validated.repoRegistryKey ??
         (validated.repoLeaf !== undefined && validated.repoLeaf !== '' ? validated.repoLeaf : undefined)

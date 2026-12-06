@@ -2,15 +2,20 @@
  * Worker Script & Metadata Cache — caches compiled `vm.Script` instances and
  * retains unchanged method/schema metadata across warm worker reuse.
  *
- * [BOUNDARY] Imports `node:vm` ONLY so `dist/worker-script.js` stays free of external deps.
+ * [BOUNDARY] Imports only Node built-ins (`node:vm`, `node:crypto`, `node:worker_threads`, and transitively
+ * `node:v8` via `security.ts`) and worker-safe helpers so `dist/worker-script.js` stays free of external deps.
  */
 
 import * as vm from 'node:vm'
+import { createHash } from 'node:crypto'
 import type { MessagePort } from 'node:worker_threads'
+import { transformAutoReturn } from '../auto-return.js'
+import { validateSandboxCode } from '../security.js'
+import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from '../security-stripper.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import { readProjectRegistryPayload } from '../normalizers/project-alias-helpers.js'
-import type { SandboxResult } from '../types.js'
+import { readProjectRegistryPayload } from './registry-state.js'
+import { DEFAULT_SECURITY_CONFIG, type SandboxResult } from '../types.js'
 import { isCallable } from './result-proxy-aliases.js'
 
 const rawNativeErrorIsError: unknown = Reflect.get(Error, 'isError')
@@ -272,4 +277,64 @@ export function resolveWorkerMetadata(msg: WorkerExecuteMetadataMsg): {
         schemaList: cachedSchemaList,
         projectRegistry: cachedProjectRegistry,
     }
+}
+
+const MAX_NESTED_VALIDATION_CACHE = 128
+const MAX_NESTED_CACHE_SOURCE_CHARS = 50_000
+const DIRECT_NESTED_CACHE_KEY_LIMIT = 16_384
+type NestedValidationResult =
+    | { ok: true; wrapped: string }
+    | { ok: false; errorResult: Record<string, unknown> }
+const validatedNestedCodeCache = new Map<string, NestedValidationResult>()
+
+function getNestedValidationCacheKey(codeToExec: string, isQueryOnlyArg: boolean): string {
+    const prefix = isQueryOnlyArg ? '1:' : '0:'
+    if (codeToExec.length <= DIRECT_NESTED_CACHE_KEY_LIMIT) return `${prefix}${codeToExec}`
+    return `${prefix}sha256:${createHash('sha256').update(codeToExec).digest('hex')}`
+}
+
+/** Validate and wrap nested `executeCode` source with bounded LRU+hash memoization. */
+export function validateAndWrapNestedCode(
+    codeToExec: string,
+    isQueryOnlyArg: boolean
+): NestedValidationResult {
+    const cacheable = codeToExec.length <= MAX_NESTED_CACHE_SOURCE_CHARS
+    const cacheKey = cacheable ? getNestedValidationCacheKey(codeToExec, isQueryOnlyArg) : ''
+    if (cacheable) {
+        const cached = validatedNestedCodeCache.get(cacheKey)
+        if (cached !== undefined) {
+            validatedNestedCodeCache.delete(cacheKey)
+            validatedNestedCodeCache.set(cacheKey, cached)
+            return cached.ok ? cached : { ok: false, errorResult: { ...cached.errorResult } }
+        }
+    }
+    const transformedCode = transformAutoReturn(codeToExec)
+    const validation = validateSandboxCode(transformedCode, {
+        ...DEFAULT_SECURITY_CONFIG,
+        maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
+    })
+    let outcome: NestedValidationResult
+    if (!validation.valid) {
+        outcome = { ok: false, errorResult: { success: false, error: validation.errors.join('; '), code: 'SECURITY_VIOLATION' } }
+    } else if (hasUnbalancedClosingDelimiter(validation.strippedCode ?? stripCommentsAndStrings(transformedCode))) {
+        outcome = {
+            ok: false,
+            errorResult: { success: false, error: 'Security validation failed: unbalanced closing delimiter', code: 'SECURITY_VIOLATION' },
+        }
+    } else if (isQueryOnlyArg && !/^(?:return\s+|await\s+mj\.)/.test(codeToExec.trim())) {
+        outcome = {
+            ok: false,
+            errorResult: { success: false, error: 'Nested executeCode query could not be executed as a read-only search.', code: 'VALIDATION_ERROR' },
+        }
+    } else {
+        outcome = { ok: true, wrapped: `"use strict";\n(async () => {\n${transformedCode}\n})()` }
+    }
+    if (cacheable) {
+        if (validatedNestedCodeCache.size >= MAX_NESTED_VALIDATION_CACHE) {
+            const oldestKey = validatedNestedCodeCache.keys().next().value
+            if (oldestKey !== undefined) validatedNestedCodeCache.delete(oldestKey)
+        }
+        validatedNestedCodeCache.set(cacheKey, outcome)
+    }
+    return outcome.ok ? outcome : { ok: false, errorResult: { ...outcome.errorResult } }
 }

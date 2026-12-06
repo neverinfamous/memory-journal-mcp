@@ -1,11 +1,12 @@
 /**
  * Quote-aware SQL statement boundary, placeholder scanning, and named/positional
- * record-bind resolution helpers for `sql-positional-binder.ts` (H3 & M10).
+ * record-bind resolution helpers for `sql-positional-binder.ts`.
  *
  * [BOUNDARY] Worker-thread safe: pure TypeScript/JS helpers with zero host imports.
  */
 
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
+import { toSnakeCaseKey } from './api/key-normalizer-postprocess.js'
 import { advanceQuotedChar, findTopLevelSqlKeyword } from './sql-literal-scope.js'
 
 export interface Placeholder {
@@ -115,6 +116,11 @@ const COLUMN_SYNONYMS: Record<string, readonly string[]> = createNullProtoRecord
     type: ['type', 'entry_type'],
 })
 
+function stripLeadingSqlPrefix(key: string): string {
+    const c = key.charCodeAt(0)
+    return c === 64 || c === 58 || c === 36 ? key.slice(1) : key
+}
+
 export function createSqlRecordBindIndex(args: unknown[]): SqlRecordBindIndex {
     const entries: RecordEntry[] = []
     const byExact = createNullProtoRecord<RecordEntry>()
@@ -124,10 +130,12 @@ export function createSqlRecordBindIndex(args: unknown[]): SqlRecordBindIndex {
 
     for (const arg of args) {
         if (!isRecord(arg)) continue
-        for (const [key, value] of Object.entries(arg)) {
+        for (const key in arg) {
+            if (!Object.hasOwn(arg, key)) continue
             if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
-            const stripped = key.replace(/^[@:$]/, '')
-            const snakeCol = stripped.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`).toLowerCase()
+            const value = arg[key]
+            const stripped = stripLeadingSqlPrefix(key)
+            const snakeCol = toSnakeCaseKey(stripped).toLowerCase()
             const entry: RecordEntry = { id: entries.length, key, snakeCol, value }
             entries.push(entry)
             byExact[key] = entry
@@ -146,7 +154,7 @@ export function createSqlRecordBindIndex(args: unknown[]): SqlRecordBindIndex {
             if (Object.hasOwn(byStripped, stripped)) return byStripped[stripped]
             const lower = stripped.toLowerCase()
             if (Object.hasOwn(byLower, lower)) return byLower[lower]
-            const snake = stripped.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`).toLowerCase()
+            const snake = toSnakeCaseKey(stripped).toLowerCase()
             return Object.hasOwn(bySnake, snake) ? bySnake[snake] : undefined
         },
         resolveColumn(column: string): RecordEntry | undefined {

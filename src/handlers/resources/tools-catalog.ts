@@ -1,6 +1,6 @@
 import type { InternalResourceDef, ResourceContext } from './shared.js'
-import { getTools } from '../tools/index.js'
-import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
+import type { getTools } from '../tools/index.js'
+import type { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
 import { getAllToolNames, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import { ICON_TOOLS_CATALOG } from '../../constants/icons.js'
@@ -15,6 +15,23 @@ const TOOL_GROUP_BY_NAME: ReadonlyMap<string, string> = (() => {
     return map
 })()
 
+let cachedToolsCatalogDeps: Promise<
+    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
+> | null = null
+
+function loadToolsCatalogDeps(): Promise<
+    [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
+> {
+    cachedToolsCatalogDeps ??= Promise.all([
+        import('../tools/index.js'),
+        import('../tools/tool-cache-helpers.js'),
+    ]).catch((err: unknown) => {
+        cachedToolsCatalogDeps = null
+        throw err
+    })
+    return cachedToolsCatalogDeps
+}
+
 export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
     return [
         {
@@ -25,7 +42,8 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
             mimeType: 'text/markdown',
             icons: [ICON_TOOLS_CATALOG],
             annotations: withCacheHints(300_000, 'session', withPriority(0.8, ASSISTANT_FOCUSED)),
-            handler: (_uri: string, context: ResourceContext) => {
+            handler: async (_uri: string, context: ResourceContext) => {
+                const [{ getTools }, { getRuntimeWrapperConfig }] = await loadToolsCatalogDeps()
                 const { db, vectorManager, github, teamDb, filterConfig } = context
 
                 // Pass null for filterConfig to get ALL tools regardless of active filter.
@@ -42,7 +60,7 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
 
                 const activeFilterRaw = filterConfig?.raw ?? 'full'
                 
-                // [INTENT] Group by the canonical TOOL_GROUPS membership (M8); icon titles are
+                // [INTENT] Group by the canonical TOOL_GROUPS membership; icon titles are
                 // display metadata and drift from group names.
                 const toolsByGroup = new Map<string, typeof allTools>()
                 for (const tool of allTools) {

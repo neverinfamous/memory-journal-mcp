@@ -11,11 +11,12 @@ Portable, self-hosted observability templates for monitoring `memory-journal-mcp
 | [`docker-compose.monitoring.yml`](./docker-compose.monitoring.yml) | Runs `memory-journal-mcp` (`:3000` + `:9465`), Prometheus (`v3.16.0` on `:9090`), Loki (`3.7.11` on `:3100`), Grafana Alloy (`v1.22.0`), and Grafana (`13.3.2` on `:3001`). |
 | [`prometheus.yml`](./prometheus.yml) | Scrapes `memory-journal-mcp:9465/metrics` every 15s using Bearer token authentication from `/etc/prometheus/metrics.token`. |
 | [`alloy-config.alloy`](./alloy-config.alloy) | Tails JSONL audit events from `/var/log/memory-journal/mcp-audit.jsonl`, promotes structured labels (`tool`, `category`, `scope`, `success`), and ships logs to Loki. |
-| [`datadog-labels.yml`](./datadog-labels.yml) | Docker Compose overlay adding Datadog OpenMetrics Autodiscovery v2 labels (`max_returned_metrics: 10000`, `send_monotonic_counter: true`) and log collection metadata. |
+| [`datadog-labels.yml`](./datadog-labels.yml) | Docker Compose overlay adding Datadog OpenMetrics Autodiscovery v2 labels (`max_returned_metrics: 10000`) and log collection metadata. |
 | [`grafana/dashboards/`](./grafana/dashboards/) | Pre-provisioned Grafana dashboards (`Memory-Journal-MCP Token & Tool Metrics`, `AI Efficiency`, and `Logs (Loki)`). |
 | [`grafana/provisioning/`](./grafana/provisioning/) | Grafana Prometheus + Loki datasource and dashboard auto-provisioning manifests. |
 | [`datadog-dashboard.json`](./datadog-dashboard.json) | Portable Datadog overview dashboard for tool calls, token volume, latency percentiles, resource reads, and audit/error logs. |
 | [`datadog-ai-dashboard.json`](./datadog-ai-dashboard.json) | Portable Datadog AI efficiency dashboard for token-to-call ratios, error rates, and cost estimation. |
+| [`.env.example`](./.env.example) | Sample environment variables (`MCP_AUTH_TOKEN`, `GF_ADMIN_PASSWORD`, `DD_REPORTED_HOSTNAME`) used by `docker-compose.monitoring.yml` and `datadog-labels.yml`. |
 
 ---
 

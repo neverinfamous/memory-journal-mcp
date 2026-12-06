@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { MemoryJournalMcpError } from '../types/errors.js'
+import { getErrnoCode } from './type-guards.js'
 
 /**
  * Base class for security-related errors.
@@ -30,8 +31,7 @@ export class PathTraversalError extends SecurityError {
  * Reject encoded separators/dots/nulls and `..` segments, returning the decoded directory path.
  * @throws PathTraversalError on any traversal indicator
  */
-function decodeSafeDirPath(dirPath: string, skipRawDotCheck = false): string {
-    // 1. Reject encoded path separators/dots/nulls and raw null bytes before decoding
+export function decodeSafeDirPath(dirPath: string, skipRawDotCheck = false): string {
     if (/%2f|%5c|%2e|%00/i.test(dirPath) || dirPath.includes('\0')) {
         throw new PathTraversalError(dirPath)
     }
@@ -54,7 +54,7 @@ function decodeSafeDirPath(dirPath: string, skipRawDotCheck = false): string {
     return decodedDir
 }
 
-function selectPathModule(targetInput: string): typeof path {
+export function selectPathModule(targetInput: string): typeof path {
     return WIN_DRIVE_PATH_RE.test(targetInput) ? path.win32 : path
 }
 
@@ -67,8 +67,6 @@ function resolveRealTargetPath(targetInput: string): string {
     const normalizedInput = pathMod === path.win32 ? targetInput.replace(/\//g, '\\') : targetInput
     const resolved = pathMod.resolve(normalizedInput)
 
-    // 2. Resolve realpath iteratively by stepping up the tree until an existing directory is found.
-    // This prevents symlink traversal bypasses where the final node does not exist but a parent is a symlink pointing outside.
     const root = pathMod.parse(resolved).root
     let currentDir = resolved
     let existingRealPath = ''
@@ -91,11 +89,7 @@ function resolveRealTargetPath(targetInput: string): string {
                 )
             }
             if (stat !== undefined) {
-                const code =
-                    typeof err === 'object' && err !== null && 'code' in err
-                        ? (err as { code?: unknown }).code
-                        : undefined
-                if (code !== 'ENOENT') throw err
+                if (getErrnoCode(err) !== 'ENOENT') throw err
             }
         }
         currentDir = pathMod.dirname(currentDir)
@@ -118,48 +112,24 @@ const ALLOWED_ROOTS_CACHE_TTL_MS = 2_000
 const ALLOWED_ROOTS_CACHE_MAX = 128
 const allowedRootsCache = new Map<string, { expiresAt: number; roots: string[] }>()
 
-/** Resolve configured IO roots to real paths (cached 2s per rawRoots tuple; falls back on missing). */
-function resolveAllowedRoots(rawRoots: string[]): string[] {
-    // 3. Define safe boundaries
-    if (rawRoots.length === 0) {
-        throw new PathTraversalError(
-            'No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths (e.g. C:\\my\\path) to enable filesystem operations.'
-        )
-    }
+export function buildAllowedRootsCacheKey(rawRoots: readonly string[]): string {
     const hasRelative = rawRoots.some((r) => !selectPathModule(r).isAbsolute(r))
-    const cacheKey = hasRelative ? `${process.cwd()}\0${rawRoots.join('\0')}` : rawRoots.join('\0')
-    const now = Date.now()
-    const cached = allowedRootsCache.get(cacheKey)
-    if (cached !== undefined) {
-        if (cached.expiresAt > now) {
-            allowedRootsCache.delete(cacheKey)
-            allowedRootsCache.set(cacheKey, cached)
-            return cached.roots
-        }
-        allowedRootsCache.delete(cacheKey)
-    }
+    return hasRelative ? `${process.cwd()}\0${rawRoots.join('\0')}` : rawRoots.join('\0')
+}
 
-    const allowedRoots: string[] = []
-    for (const root of rawRoots) {
-        const pathMod = selectPathModule(root)
-        const normalizedRoot = pathMod === path.win32 ? root.replace(/\//g, '\\') : root
-        const resolvedRoot = pathMod.resolve(normalizedRoot)
-        try {
-            allowedRoots.push(fs.realpathSync.native(resolvedRoot))
-        } catch (err: unknown) {
-            const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
-            if (code === 'ENOENT') {
-                allowedRoots.push(resolveRealTargetPath(resolvedRoot))
-                continue
-            }
-            // Skip inaccessible/broken-symlink roots so other valid roots still resolve; fail closed below if none remain.
-        }
+export function getCachedAllowedRoots(cacheKey: string, now = Date.now()): string[] | undefined {
+    const cached = allowedRootsCache.get(cacheKey)
+    if (cached === undefined) return undefined
+    if (cached.expiresAt > now) {
+        allowedRootsCache.delete(cacheKey)
+        allowedRootsCache.set(cacheKey, cached)
+        return cached.roots
     }
-    if (allowedRoots.length === 0) {
-        throw new PathTraversalError(
-            'None of the configured allowed input/output roots could be resolved safely.'
-        )
-    }
+    allowedRootsCache.delete(cacheKey)
+    return undefined
+}
+
+export function setCachedAllowedRoots(cacheKey: string, roots: string[], now = Date.now()): void {
     allowedRootsCache.delete(cacheKey)
     if (allowedRootsCache.size >= ALLOWED_ROOTS_CACHE_MAX) {
         for (const [k, v] of allowedRootsCache) {
@@ -171,11 +141,46 @@ function resolveAllowedRoots(rawRoots: string[]): string[] {
             allowedRootsCache.delete(oldestKey)
         }
     }
-    allowedRootsCache.set(cacheKey, { expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS, roots: allowedRoots })
+    allowedRootsCache.set(cacheKey, { expiresAt: now + ALLOWED_ROOTS_CACHE_TTL_MS, roots })
+}
+
+/** Resolve configured IO roots to real paths (cached 2s per rawRoots tuple; fails closed if empty or unresolvable). */
+function resolveAllowedRoots(rawRoots: string[]): string[] {
+    if (rawRoots.length === 0) {
+        throw new PathTraversalError(
+            'No allowed input/output roots configured for sandbox boundary. Please configure ALLOWED_IO_ROOTS env variable or pass --allowed-io-roots with absolute paths (e.g. C:\\my\\path) to enable filesystem operations.'
+        )
+    }
+    const cacheKey = buildAllowedRootsCacheKey(rawRoots)
+    const now = Date.now()
+    const cached = getCachedAllowedRoots(cacheKey, now)
+    if (cached !== undefined) return cached
+
+    const allowedRoots: string[] = []
+    for (const root of rawRoots) {
+        const pathMod = selectPathModule(root)
+        const normalizedRoot = pathMod === path.win32 ? root.replace(/\//g, '\\') : root
+        const resolvedRoot = pathMod.resolve(normalizedRoot)
+        try {
+            allowedRoots.push(fs.realpathSync.native(resolvedRoot))
+        } catch (err: unknown) {
+            if (getErrnoCode(err) === 'ENOENT') {
+                allowedRoots.push(resolveRealTargetPath(resolvedRoot))
+                continue
+            }
+            // Skip inaccessible/broken-symlink roots so other valid roots still resolve; fail closed below if none remain.
+        }
+    }
+    if (allowedRoots.length === 0) {
+        throw new PathTraversalError(
+            'None of the configured allowed input/output roots could be resolved safely.'
+        )
+    }
+    setCachedAllowedRoots(cacheKey, allowedRoots, now)
     return allowedRoots
 }
 
-const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
+export const WIN_DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/
 
 function pathIsInsideRoot(root: string, targetPath: string): boolean {
     const winSyntax = WIN_DRIVE_PATH_RE.test(root) || WIN_DRIVE_PATH_RE.test(targetPath)
@@ -190,13 +195,13 @@ function pathIsInsideRoot(root: string, targetPath: string): boolean {
 }
 
 /** Returns true when `targetPath` resolves structurally inside at least one root in `allowedRoots`. */
-function isWithinAllowedRoots(targetPath: string, allowedRoots: string[]): boolean {
+export function isWithinAllowedRoots(targetPath: string, allowedRoots: string[]): boolean {
     return allowedRoots.some((root) => pathIsInsideRoot(root, targetPath))
 }
 
-const WIN_RESERVED_DEVICE_RE =
+export const WIN_RESERVED_DEVICE_RE =
     /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
-const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+export const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
 
 export function hasUnsafeAdsColon(dirPath: string): boolean {
     return WIN_DRIVE_RELATIVE_RE.test(dirPath.trimStart()) || dirPath.replace(/^[A-Za-z]:(?=[\\/])/, '').includes(':')
@@ -213,7 +218,7 @@ export function hasTrailingDotOrSpaceSegment(targetPath: string): boolean {
     return false
 }
 
-function hasUnsafeRawPathSegments(targetPath: string, checkDots: boolean): boolean {
+export function hasUnsafeRawPathSegments(targetPath: string, checkDots: boolean): boolean {
     const segments = targetPath.split(/[\\/]/)
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i]
@@ -228,7 +233,7 @@ function hasUnsafeRawPathSegments(targetPath: string, checkDots: boolean): boole
     return false
 }
 
-function stripWinTrailingDotsAndSpaces(targetPath: string): string {
+export function stripWinTrailingDotsAndSpaces(targetPath: string): string {
     if (!/[. ](?:$|[\\/])/.test(targetPath)) return targetPath
     return targetPath
         .split(/([\\/])/)
@@ -257,16 +262,6 @@ export function hasWinReservedDeviceSegment(targetPath: string): boolean {
     return false
 }
 
-/**
- * Validates that a directory path is strictly bounded within the active memory journal context.
- *
- * This enforces strict file-system isolation. The target path MUST reside within:
- * 1. The current working directory (where the server was started)
- * 2. OR any explicitly configured path inside the PROJECT_REGISTRY map.
- *
- * @param dirPath - The directory path to validate
- * @throws PathTraversalError if the path escapes the sandboxed boundaries
- */
 const UNC_OR_WIN_DEVICE_PREFIX_RE = /^[\\/]{2}/
 
 function extractUncShareRoot(rawPath: string): { hostShare: string; segments: string[] } | null {
@@ -310,6 +305,14 @@ export function hasUncOrWinDevicePrefix(targetPath: string, providedRoots: reado
     return !isWithinLogicalUncRoot(trimmed, providedRoots)
 }
 
+/**
+ * Validates that a directory path is structurally safe and resolves within `providedRoots`.
+ * Fails closed if `providedRoots` is empty or cannot be resolved.
+ *
+ * @param dirPath - The directory path to validate
+ * @param providedRoots - Explicit allowed IO root paths
+ * @throws PathTraversalError if the path escapes the sandboxed boundaries
+ */
 export function assertSafeDirectoryPath(dirPath: string, providedRoots: string[]): void {
     if (
         dirPath.trim() === '' ||
@@ -331,7 +334,7 @@ export function assertSafeDirectoryPath(dirPath: string, providedRoots: string[]
     }
     const allowedRoots = resolveAllowedRoots(providedRoots)
 
-    // 4. Verify BOTH raw and decoded paths are structurally inside at least one allowed root
+    // [BOUNDARY] Verify BOTH raw and decoded paths are structurally inside at least one allowed root
     // (blocks symlink escapes via literal percent-encoded names like `%41` that decode differently).
     const rawTarget = resolveRealTargetPath(dirPath)
     if (!isWithinAllowedRoots(rawTarget, allowedRoots)) {

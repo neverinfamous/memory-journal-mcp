@@ -4,7 +4,7 @@
  * Normalizes Logseq markdown exports.
  * Features:
  * - Parses YAML frontmatter
- * - Flattens block hierarchy (`- ` bullets) to paragraph-style with indent context
+ * - Preserves block hierarchy (`- ` bullets) while stripping property lines
  * - Strips `[[page refs]]` to plain text
  * - Extracts `#tags` and `key:: value` inline properties
  * - Normalizes task markers (`TODO`, `DONE`)
@@ -52,28 +52,34 @@ function transformLogseqLine(
     mergedTags: Set<string>
 ): { line: string | null; hasTask: boolean; hasDoneTask: boolean } {
     let line = rawLine
-    if (applyLogseqPropertyLine(line, mjMeta, mergedTags)) {
+    if (line.includes('::') && applyLogseqPropertyLine(line, mjMeta, mergedTags)) {
         return { line: null, hasTask: false, hasDoneTask: false }
     }
 
     let hasTask = false
     let hasDoneTask = false
-    if (/^\s*-\s+(?:TODO|LATER)\b/.test(line)) {
-        line = line.replace(/^(\s*-\s+)(?:TODO|LATER)\s+/, '$1[ ] ')
-        hasTask = true
-    } else if (/^\s*-\s+(?:DONE|NOW)\b/.test(line)) {
-        line = line.replace(/^(\s*-\s+)(?:DONE|NOW)\s+/, '$1[x] ')
-        hasDoneTask = true
+    if (line.includes('-')) {
+        if (/^\s*-\s+(?:TODO|LATER)\b/.test(line)) {
+            line = line.replace(/^(\s*-\s+)(?:TODO|LATER)\s+/, '$1[ ] ')
+            hasTask = true
+        } else if (/^\s*-\s+(?:DONE|NOW)\b/.test(line)) {
+            line = line.replace(/^(\s*-\s+)(?:DONE|NOW)\s+/, '$1[x] ')
+            hasDoneTask = true
+        }
     }
 
-    for (const match of line.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)) {
-        if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
+    if (line.includes('#')) {
+        for (const match of line.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)) {
+            if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
+        }
     }
 
-    line = line.replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
-        const parts = inner.split('|')
-        return (parts.length > 1 ? parts[1] : parts[0]) ?? ''
-    })
+    if (line.includes('[[')) {
+        line = line.replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
+            const parts = inner.split('|')
+            return (parts.length > 1 ? parts[1] : parts[0]) ?? ''
+        })
+    }
 
     return { line: line.trim() === '-' ? null : line, hasTask, hasDoneTask }
 }
@@ -123,6 +129,7 @@ export function convertLogseq(
 
     const cleanBody = body.charCodeAt(0) === 0xfeff ? body.slice(1) : body
     const normalizedBody = cleanBody.includes('\r') ? cleanBody.replace(/\r\n?/g, '\n') : cleanBody
+    const mayHaveFence = normalizedBody.includes('```') || normalizedBody.includes('~~~')
     let openFence: { marker: string; minLen: number } | undefined
     for (const rawLine of normalizedBody.split('\n')) {
         const line = rawLine ?? ''
@@ -134,12 +141,15 @@ export function convertLogseq(
             processedLines.push(line)
             continue
         }
-        const fenceMatch = /^(?:(`{3,})[^`]*$|(~{3,}))/.exec(trimmedLine)
-        const marker = fenceMatch?.[1] ?? fenceMatch?.[2]
-        if (marker !== undefined) {
-            openFence = { marker: marker[0] ?? '`', minLen: marker.length }
-            processedLines.push(line)
-            continue
+        const firstCh = trimmedLine.charCodeAt(0)
+        if (mayHaveFence && (firstCh === 0x60 || firstCh === 0x7e)) {
+            const fenceMatch = /^(?:(`{3,})[^`]*$|(~{3,}))/.exec(trimmedLine)
+            const marker = fenceMatch?.[1] ?? fenceMatch?.[2]
+            if (marker !== undefined) {
+                openFence = { marker: marker[0] ?? '`', minLen: marker.length }
+                processedLines.push(line)
+                continue
+            }
         }
         const outcome = transformLogseqLine(line, mjMeta, mergedTags)
         if (outcome.hasTask) hasTasks = true

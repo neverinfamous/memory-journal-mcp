@@ -74,6 +74,22 @@ export function rejectConflictingCursorOffset(
 export const relaxedNumber = (): z.ZodUnion<[z.ZodNumber, z.ZodString]> =>
     z.union([z.number(), z.string()])
 
+/**
+ * Relaxed boolean schema for MCP SDK inputSchema registration.
+ */
+export const relaxedBoolean = (): z.ZodUnion<[z.ZodBoolean, z.ZodString]> =>
+    z.union([z.boolean(), z.string()])
+
+/** Non-throwing boolean string preprocessor for strict boolean handler schemas (parity with `parseBriefingConfigValue`). */
+export function coerceBoolString(val: unknown): unknown {
+    if (typeof val === 'boolean') return val
+    if (typeof val !== 'string') return val
+    const trimmed = val.trim().toLowerCase()
+    if (trimmed === 'true' || trimmed === '1') return true
+    if (trimmed === 'false' || trimmed === '0') return false
+    return val
+}
+
 /** Non-throwing numeric string preprocessor for strict float/finite handler schemas. */
 export function coerceFiniteNumberString(val: unknown): unknown {
     if (typeof val === 'number') return Object.is(val, -0) ? 0 : val

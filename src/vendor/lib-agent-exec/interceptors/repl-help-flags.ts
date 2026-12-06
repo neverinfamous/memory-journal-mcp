@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { normalizePwshFlagToken } from '../argv/tool-specs.js';
+import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { SQLITE_TWO_ARG_FLAGS, SSH_VALUE_FLAGS, getDbHelpValueFlags, inspectDbShortCluster } from './repl-db-ssh-parsers.js';
 import { NODE_VALUE_FLAGS, isNodeShortEvalCluster, isPerlExecShortCluster, isPerlValueShortCluster, isPwshValueFlag, isPythonValueShortCluster, isRubyValueShortCluster } from './repl-runtime-parsers.js';
 import { isSshConsumingShortArg } from './repl-shell-quote-utils.js';
@@ -55,7 +57,6 @@ function resolveHelpValueFlags(lowerCmd: string): ReadonlySet<string> {
 }
 
 export const POSIX_O_CLUSTER_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
-const CMD_SLASH_CK_RE = /^(?:\/(?:[daquse]|f:(?:on|off)|e:(?:on|off)|v:(?:on|off)|t:[0-9a-f]{2}))*\/[ckr]/;
 const PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
 export const SHORT_TI_FLAGS_RE = /[ti]/;
 export const SHORT_TI_FLAGS_GLOBAL_RE = /[ti]/g;
@@ -88,9 +89,10 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined || arg === '--') break;
-    const lower = arg.toLowerCase();
+    const rawLower = arg.toLowerCase();
+    const lower = isPwshCmd ? normalizePwshFlagToken(rawLower) : rawLower;
     if (isCmdShell) {
-      if (CMD_SLASH_CK_RE.test(lower)) break;
+      if (parseCmdExeSwitchArg(arg) !== null) break;
       if (lower === '/?') return true;
       continue;
     }
@@ -99,7 +101,7 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
       if (lower === '-v' && (lowerCmd === 'pwsh' || lowerCmd === 'pwsh.exe') && i === args.length - 1) return true;
     }
     if (HELP_LOWER_FLAG_SET.has(lower) || (!isPosixShell && (arg === '-V' || arg === '-VV'))) return true;
-    if (arg === '-h' && !isDb && !isPosixShell) return true;
+    if ((arg === '-h' || (isPwshCmd && lower === '-h')) && !isDb && !isPosixShell) return true;
     if (lower === '-v' && vMeansVersion) return true;
     if (isSqlite && SQLITE_TWO_ARG_FLAGS.has(arg.startsWith('--') ? arg.slice(1) : arg)) { i += 2; continue; }
     if (dbClusterMode !== null && !arg.startsWith('--') && arg.startsWith('-') && arg.length > 1) {
@@ -118,7 +120,7 @@ export function isHelpOrVersion(cmdBasename: string, args: readonly string[]): b
       isShellOptionWithArg(lowerCmd, arg) ||
       (isDb && arg === '-h') ||
       (dbClusterMode === 'psql' && arg === '-v') ||
-      (JS_RUNTIME_CLI_SET.has(lowerCmd) && isNodeShortEvalCluster(arg)) ||
+      (JS_RUNTIME_CLI_SET.has(lowerCmd) && isNodeShortEvalCluster(arg, lowerCmd.startsWith('bun') || lowerCmd.startsWith('deno'))) ||
       (lowerCmd.startsWith('perl') && (isPerlExecShortCluster(arg) || isPerlValueShortCluster(arg))) ||
       (lowerCmd.startsWith('ruby') && isRubyValueShortCluster(arg)) ||
       (lowerCmd.startsWith('python') && isPythonValueShortCluster(arg)) ||

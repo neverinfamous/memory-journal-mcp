@@ -290,7 +290,7 @@ export function performUpdateEntry(
         assertUpdateAllowed(id, existing, callerWorkspace, isRegisteredCaller, input)
 
         const scopedInput = resolveUpdateScope(id, existing, input, registry)
-        // [INVARIANT] M1 write guard: only canonical ENTRY_TYPES reach storage.
+        // [INVARIANT] Write guard: only canonical ENTRY_TYPES reach storage.
         const writeInput: UpdateEntryInput =
             scopedInput.entryType !== undefined
                 ? { ...scopedInput, entryType: guardEntryTypeWrite(scopedInput.entryType).entryType }
@@ -302,6 +302,7 @@ export function performUpdateEntry(
             writeInput,
             registry
         )
+        // [INVARIANT] Enforce CAS against `existing.version` even when `expectedVersion` is omitted so revision/tag/anchor side effects never run on 0 changes.
         const expectedVersion = input.expectedVersion ?? existing.version
         const query = `UPDATE memory_journal SET ${updates.join(', ')} WHERE id = ? AND deleted_at IS NULL AND version = ?${scopeUpdate ? ` AND workspace_id = ?${collateSql}` : ''}`
         const stmt = db.prepare(query)

@@ -166,8 +166,19 @@ try {
   if (typeof values['payload'] === 'string' && values['payload'].trim().length === 0) {
     fatalError('Invalid --payload value: must not be empty.');
   }
-  const { agentExecCliArgsSchema } = await import('./schema.js');
-  const parsedArgs = agentExecCliArgsSchema.parse(values);
+  const hasCliFlags = Object.keys(values).length > 0;
+  let parsedArgs: {
+    json?: boolean | undefined;
+    base64?: string | undefined;
+    payload?: string | undefined;
+    payloadPath?: string | undefined;
+    interceptors?: string | string[] | undefined;
+    plugin?: string | undefined;
+  } = {};
+  if (hasCliFlags) {
+    const { agentExecCliArgsSchema } = await import('./schema.js');
+    parsedArgs = agentExecCliArgsSchema.parse(values);
+  }
   if (parsedArgs.json === true) isJson = true;
   const rawBase64 = typeof parsedArgs.base64 === 'string' ? `base64:${parsedArgs.base64}` : undefined;
   const firstPos = (positionals[0] ?? '').trim();

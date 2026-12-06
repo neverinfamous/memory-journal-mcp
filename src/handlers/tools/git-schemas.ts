@@ -3,6 +3,8 @@ import { ValidationError } from '../../types/errors.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from './schemas.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import { isRecord } from '../../utils/type-guards.js'
+import { sameWorkspaceScope, type RegistryEntry } from '../../utils/workspace-registry-match.js'
 
 function coerceRelaxed(v: number | string | undefined): number | undefined {
     if (v === undefined) return undefined
@@ -53,16 +55,104 @@ function checkMaxCountConflicts(
     d: { maxCount?: number | string | undefined; max_count?: number | string | undefined; limit?: number | string | undefined },
     ctx: z.RefinementCtx
 ): void {
-    const defined = [d.maxCount, d.max_count, d.limit]
-        .filter((v): v is number | string => v !== undefined)
-        .map((v) => coerceRelaxed(v))
-    if (defined.length > 1 && defined.some((v) => !Object.is(v, defined[0]))) {
+    const definedCount =
+        (d.maxCount !== undefined ? 1 : 0) +
+        (d.max_count !== undefined ? 1 : 0) +
+        (d.limit !== undefined ? 1 : 0)
+    if (definedCount < 2) return
+    const defined: (number | undefined)[] = []
+    if (d.maxCount !== undefined) defined.push(coerceRelaxed(d.maxCount))
+    if (d.max_count !== undefined) defined.push(coerceRelaxed(d.max_count))
+    if (d.limit !== undefined) defined.push(coerceRelaxed(d.limit))
+    if (defined.some((v) => !Object.is(v, defined[0]))) {
         ctx.addIssue({
             code: 'custom',
             path: ['maxCount'],
             message: "Conflicting values provided for 'maxCount', 'max_count', or 'limit'.",
         })
     }
+}
+
+function coerceGitCountValue(val: unknown): unknown {
+    if (typeof val === 'number' || typeof val === 'string') return coerceRelaxed(val)
+    return val
+}
+
+function normalizeGitHistoryOrSearchInput(raw: unknown): unknown {
+    if (!isRecord(raw)) return raw
+    const rawMaxCount = raw['maxCount']
+    const rawMaxUnderscore = raw['max_count']
+    const rawLimit = raw['limit']
+    const countFields =
+        (rawMaxCount !== undefined ? 1 : 0) +
+        (rawMaxUnderscore !== undefined ? 1 : 0) +
+        (rawLimit !== undefined ? 1 : 0)
+    if (countFields >= 2) {
+        const coerced: unknown[] = []
+        if (rawMaxCount !== undefined) coerced.push(coerceGitCountValue(rawMaxCount))
+        if (rawMaxUnderscore !== undefined) coerced.push(coerceGitCountValue(rawMaxUnderscore))
+        if (rawLimit !== undefined) coerced.push(coerceGitCountValue(rawLimit))
+        if (coerced.some((v) => !Object.is(v, coerced[0]))) {
+            throw new ValidationError("Conflicting values provided for 'maxCount', 'max_count', or 'limit'.")
+        }
+    }
+    if (raw['sortBy'] !== undefined && raw['sort_by'] !== undefined && raw['sortBy'] !== raw['sort_by']) {
+        throw new ValidationError("Conflicting values provided for 'sortBy' and 'sort_by'.")
+    }
+    if (
+        raw['techDebtAudit'] !== undefined &&
+        raw['tech_debt_audit'] !== undefined &&
+        raw['techDebtAudit'] !== raw['tech_debt_audit']
+    ) {
+        throw new ValidationError("Conflicting values provided for 'techDebtAudit' and 'tech_debt_audit'.")
+    }
+
+    const needsMaxCountCoerce = typeof rawMaxCount === 'string'
+    const needsProjCoerce = typeof raw['project_number'] === 'string'
+    if (
+        rawMaxUnderscore === undefined &&
+        rawLimit === undefined &&
+        raw['sort_by'] === undefined &&
+        raw['tech_debt_audit'] === undefined &&
+        !needsMaxCountCoerce &&
+        !needsProjCoerce
+    ) {
+        return raw
+    }
+
+    const out: Record<string, unknown> = { ...raw }
+    const effectiveMax = rawMaxCount ?? rawMaxUnderscore ?? rawLimit
+    if (rawMaxUnderscore !== undefined) Reflect.deleteProperty(out, 'max_count')
+    if (rawLimit !== undefined) Reflect.deleteProperty(out, 'limit')
+    if (effectiveMax !== undefined && (needsMaxCountCoerce || rawMaxCount === undefined)) {
+        out['maxCount'] = coerceGitCountValue(effectiveMax)
+    }
+    if (raw['sort_by'] !== undefined) {
+        out['sortBy'] ??= raw['sort_by']
+        Reflect.deleteProperty(out, 'sort_by')
+    }
+    if (raw['tech_debt_audit'] !== undefined) {
+        out['techDebtAudit'] ??= raw['tech_debt_audit']
+        Reflect.deleteProperty(out, 'tech_debt_audit')
+    }
+    if (typeof raw['project_number'] === 'string') {
+        out['project_number'] = coerceCanonicalProject(raw['project_number'])
+    }
+    return out
+}
+
+export function normalizeGitHistoryInput(raw: unknown): unknown {
+    return normalizeGitHistoryOrSearchInput(raw)
+}
+
+export function normalizeGitSearchInput(raw: unknown): unknown {
+    return normalizeGitHistoryOrSearchInput(raw)
+}
+
+export function normalizeGitReleaseInfoInput(raw: unknown): unknown {
+    if (!isRecord(raw)) return raw
+    if (typeof raw['project_number'] !== 'string') return raw
+    return { ...raw, project_number: coerceCanonicalProject(raw['project_number']) }
 }
 
 function checkHistoryAndSearchConflicts(
@@ -288,7 +378,7 @@ export const CheckEntryStalenessInputSchemaMcp = z.object({
     projectNumber: relaxedNumber().optional().describe('Numeric project identifier alias'),
     limit: relaxedNumber()
         .optional()
-        .describe('Maximum recent entries per workspace to scan when entry_id is omitted (1-50; capped at 20 single-workspace, 8 multi-workspace).'),
+        .describe('Maximum anchored entries per workspace to scan when entry_id is omitted (1-50; defaults to 20 single-workspace, 8 multi-workspace, capped at 20 per workspace on wildcard "*" scans).'),
     session_id: z
         .string()
         .optional()
@@ -323,7 +413,10 @@ export const CheckEntryStalenessParseSchema = z
     })
     .strict()
 
-export function assertNoStalenessAliasConflicts(parsed: z.infer<typeof CheckEntryStalenessParseSchema>): void {
+export function assertNoStalenessAliasConflicts(
+    parsed: z.infer<typeof CheckEntryStalenessParseSchema>,
+    registry?: Record<string, RegistryEntry | undefined>
+): void {
     if (parsed.entry_id !== undefined && parsed.entryId !== undefined && parsed.entry_id !== parsed.entryId) {
         throw new ValidationError("Conflicting values provided for 'entry_id' and 'entryId'.")
     }
@@ -343,7 +436,12 @@ export function assertNoStalenessAliasConflicts(parsed: z.infer<typeof CheckEntr
     }
     const wsA = parsed.workspace_id?.trim()
     const wsB = parsed.workspaceId?.trim()
-    if (wsA !== undefined && wsB !== undefined && wsA.toLowerCase() !== wsB.toLowerCase()) {
+    if (
+        wsA !== undefined &&
+        wsB !== undefined &&
+        !(wsA === '*' && wsB === '*') &&
+        (wsA === '*' || wsB === '*' || !sameWorkspaceScope(wsA, wsB, registry))
+    ) {
         throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
     }
 }

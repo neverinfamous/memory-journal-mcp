@@ -28,7 +28,7 @@ import { TeamGetEntryByIdSchema } from './schemas.js'
 export const TEAM_DB_NOT_CONFIGURED =
     'Team database not configured. Set TEAM_DB_PATH environment variable to enable team collaboration.'
 
-/** Structured error response for unconfigured team DB — reused by all 20 team tools. */
+/** Structured error response for unconfigured team DB — reused across team tools when TEAM_DB_PATH is unset. */
 export const TEAM_DB_ERROR_RESPONSE = {
     success: false as const,
     error: TEAM_DB_NOT_CONFIGURED,
@@ -40,7 +40,7 @@ export const TEAM_DB_ERROR_RESPONSE = {
 }
 
 /**
- * Enforce active `--tool-filter` rules before delegating a canonical fallback tool (M14).
+ * Enforce active `--tool-filter` rules before delegating a canonical fallback tool.
  */
 export function assertCanonicalFallbackToolAllowed(
     toolName: string,
@@ -257,6 +257,12 @@ export function executeTeamGetEntryById(
     }
     if (include_relationships) {
         result['relationships'] = filterScopedTeamRelationships(teamDb, entry_id, entry, effectiveWsId)
+    }
+    if (typeof teamDb.getAnchorsByEntryId === 'function') {
+        const anchors = teamDb.getAnchorsByEntryId(entry_id, effectiveWsId)
+        if (anchors.length > 0) {
+            result['anchors'] = anchors
+        }
     }
     const importance = teamDb.calculateImportance(entry_id, effectiveWsId)
     if (importance !== null) result['importance'] = importance

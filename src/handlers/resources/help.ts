@@ -14,6 +14,7 @@ import { HELP_CONTENT } from '../../constants/server-instructions.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../../utils/resource-annotations.js'
 import { logger } from '../../utils/logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { getAllToolNames, getToolGroup, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
 import {
@@ -77,6 +78,8 @@ function filterVisibleHelpTools(
     })
 }
 
+const HELP_GROUP_COLLATOR = new Intl.Collator('en')
+
 async function handleHelpRootResource(
     _uri: string,
     context: ResourceContext
@@ -98,7 +101,7 @@ async function handleHelpRootResource(
     }
 
     const groupList = Array.from(groups.entries())
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => HELP_GROUP_COLLATOR.compare(a, b))
         .map(([name, info]) => ({
             name,
             description: GROUP_DESCRIPTIONS[name] ?? name,
@@ -286,11 +289,11 @@ interface MinimalToolDef {
     }
 }
 
+import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
+
 /**
  * Cached reference to handlers/tools/index.js to avoid per-import overhead.
  */
-import { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
-
 let toolIndexModule: { getTools: typeof getTools } | null = null
 
 /** Detect stale hashed ESM chunk import failures after an out-of-process dist/ rebuild. */
@@ -333,14 +336,15 @@ async function getAllToolDefinitionsAsync(context: ResourceContext): Promise<Min
         return tools
             .filter((t) => CANONICAL_TOOL_NAMES.has(t.name))
             .map((t) => {
-                const regWithGroup = t as typeof t & { group?: string }
+                const tObj: unknown = t
+                const rawGroup = isRecord(tObj) ? tObj['group'] : undefined
                 return {
                     name: t.name,
                     title: t.title ?? t.name,
                     description: t.description,
                     group:
-                        typeof regWithGroup.group === 'string' && regWithGroup.group.length > 0
-                            ? regWithGroup.group
+                        typeof rawGroup === 'string' && rawGroup.length > 0
+                            ? rawGroup
                             : inferGroupFromName(t.name),
                     inputSchema: t.inputSchema,
                     outputSchema: t.outputSchema,

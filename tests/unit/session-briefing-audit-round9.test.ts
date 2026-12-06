@@ -1,0 +1,51 @@
+import { describe, it, expect } from 'vitest'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
+
+function collectNonVendorSrcFiles(dir: string, out: string[] = []): string[] {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = path.join(dir, entry.name)
+        const rel = path.relative(path.join(REPO_ROOT, 'src'), fullPath).replace(/\\/g, '/')
+        if (
+            rel === 'vendor' ||
+            rel.startsWith('vendor/') ||
+            rel === 'database/migrations' ||
+            rel.startsWith('database/migrations/')
+        ) {
+            continue
+        }
+        if (entry.isDirectory()) {
+            collectNonVendorSrcFiles(fullPath, out)
+        } else if (/\.(ts|js)$/.test(entry.name) && !entry.name.endsWith('.d.ts')) {
+            out.push(rel)
+        }
+    }
+    return out
+}
+
+describe('Session Briefing Audit Round 9 — Doc & Code-Map Parity', () => {
+    it('P2-3: test-server/code-map.md Directory Tree covers every non-vendor/non-migration src/ file', () => {
+        const codeMap = fs.readFileSync(path.join(REPO_ROOT, 'test-server/code-map.md'), 'utf8')
+        const treeSection = codeMap.split('## Handler')[0] ?? codeMap
+        const files = collectNonVendorSrcFiles(path.join(REPO_ROOT, 'src'))
+        const missing = files.filter((f) => !treeSection.includes(path.basename(f)))
+        expect(missing).toEqual([])
+    })
+
+    it('P2-4: README.md and test-server/tool-reference.md document -write/+write and export legacy alias', () => {
+        for (const relPath of ['README.md', 'test-server/tool-reference.md']) {
+            const content = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8')
+            expect(content).toContain('-write')
+            expect(content).toContain('+write')
+            expect(content).toContain('legacy alias: `export`')
+        }
+    })
+
+    it('P2-5: README.md documents TEST_DB_PATH and TEST_TEAM_DB_PATH', () => {
+        const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8')
+        expect(readme).toContain('`TEST_DB_PATH`')
+        expect(readme).toContain('`TEST_TEAM_DB_PATH`')
+    })
+})

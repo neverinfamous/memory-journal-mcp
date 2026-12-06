@@ -23,18 +23,49 @@ export interface StaleAnchorSummary {
 
 const MAX_DIRTY_PATH_LOOKUP = 20
 
+/** Recency window (days) applied to `MAX(m.timestamp, COALESCE(ea.reviewed_at, ''))` in `Stale anchors:`. */
+export const STALE_ANCHOR_WINDOW_DAYS = 14
+
+/**
+ * [INVARIANT] Shared case-insensitive tag exclusion predicate (`tagName` must be a compile-time lowercase literal).
+ */
+function notTaggedSql(alias: string, tagName: string): string {
+    return `NOT EXISTS (
+                    SELECT 1 FROM entry_tags et
+                    CROSS JOIN tags t ON t.id = et.tag_id
+                    WHERE et.entry_id = ${alias}.id AND LOWER(t.name) = '${tagName}'
+                )`
+}
+
+/**
+ * [INVARIANT] Shared `commit-narrative` exclusion predicate used by the stale-anchor summary,
+ * dirty-path pivot, and active-threads hub/peer filtering so automated commit narratives never
+ * drown out high-signal notes/decisions.
+ */
+export function notCommitNarrativeSql(alias: string): string {
+    return notTaggedSql(alias, 'commit-narrative')
+}
+
+/**
+ * [INVARIANT] Shared `session-summary` exclusion predicate used by the stale-anchor summary and
+ * active-threads hub filter so older session recaps (already represented by the `Summary:` row)
+ * never crowd out decision/implementation hubs while still counting as peers.
+ */
+export function notSessionSummarySql(alias: string): string {
+    return notTaggedSql(alias, 'session-summary')
+}
+
 /**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.
- * Commit-narrative entries are auto-anchored to hot files and flip to `stale` after any later commit,
- * so they are excluded as noise.
+ * Automated `commit-narrative` entries, routine `maintenance` logs, and `session-summary` recaps
+ * (auto-anchored via `auto_context.commits` and already surfaced in `Summary:`) are excluded as noise.
  */
 const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
-const NOT_COMMIT_NARRATIVE_SQL = `NOT EXISTS (
-                    SELECT 1 FROM entry_tags et
-                    CROSS JOIN tags t ON t.id = et.tag_id
-                    WHERE et.entry_id = m.id AND LOWER(t.name) = 'commit-narrative'
-                )`
+const NOT_BRIEFING_NOISE_TAGS_SQL = `NOT EXISTS (SELECT 1 FROM entry_tags et CROSS JOIN tags t ON t.id = et.tag_id WHERE et.entry_id = m.id AND LOWER(t.name) IN ('commit-narrative', 'session-summary'))`
+const HIGH_SIGNAL_BRIEFING_ENTRY_SQL = `m.entry_type != 'maintenance'
+                   AND ${HIGH_SIGNAL_ENTRY_SQL}
+                   AND ${NOT_BRIEFING_NOISE_TAGS_SQL}`
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
@@ -61,8 +92,8 @@ export function queryOpenBlockers(
         .prepare<unknown[], { blocked_id: number; blocker_id: number }>(
             `SELECT r.from_entry_id AS blocked_id, r.to_entry_id AS blocker_id
              FROM relationships r
-             CROSS JOIN memory_journal f ON f.id = r.from_entry_id AND f.deleted_at IS NULL${fromWs}
-             CROSS JOIN memory_journal t ON t.id = r.to_entry_id AND t.deleted_at IS NULL${toWs}
+             CROSS JOIN memory_journal f ON f.id = r.from_entry_id AND f.deleted_at IS NULL AND f.is_archived = 0${fromWs}
+             CROSS JOIN memory_journal t ON t.id = r.to_entry_id AND t.deleted_at IS NULL AND t.is_archived = 0${toWs}
              WHERE r.relationship_type = 'blocked_by'
                AND r.from_entry_id != r.to_entry_id
                AND NOT EXISTS (
@@ -99,28 +130,34 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
                  SELECT DISTINCT ea.entry_id AS entry_id,
                         CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
                  FROM entry_anchors ea
-                 CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL${wsClause}
+                 CROSS JOIN memory_journal m ON m.id = ea.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
                  WHERE ea.status = 'stale'
-                   AND ${HIGH_SIGNAL_ENTRY_SQL}
-                   AND ${NOT_COMMIT_NARRATIVE_SQL}
+                   AND MAX(m.timestamp, COALESCE(ea.reviewed_at, '')) >= ?
+                   AND MAX(julianday(m.timestamp), COALESCE(julianday(ea.reviewed_at), -1.0)) >= julianday(?)
+                   AND ${HIGH_SIGNAL_BRIEFING_ENTRY_SQL}
              ) sub
              ORDER BY sub.prio ASC, sub.entry_id DESC
              LIMIT ?`
 }
 
 /**
- * Count distinct live in-scope high-signal entries (non-`commit-narrative`) carrying persisted
- * `status = 'stale'` anchors via partial index `idx_entry_anchors_stale`. `project_decision` rows
- * sort first, with a deterministic `id DESC` tie-breaker.
+ * Count distinct live in-scope high-signal entries (non-`commit-narrative`) created or reviewed
+ * (`MAX(m.timestamp, COALESCE(ea.reviewed_at, ''))`) within the last {@link STALE_ANCHOR_WINDOW_DAYS}
+ * days that carry persisted `status = 'stale'` anchors via partial index `idx_entry_anchors_stale`.
+ * `project_decision` rows sort first, with a deterministic `id DESC` tie-breaker. [INTENT] Windowing
+ * keeps the signal actionable: anchors on older entries stay stale in storage (and in `memory://repo-map`)
+ * but no longer ratchet the briefing count upward forever.
  */
 export function queryStaleAnchorSummary(
     db: Database,
     limit: number,
-    workspaceId?: string
+    workspaceId?: string,
+    nowMs: number = Date.now()
 ): StaleAnchorSummary {
     if (limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const params: unknown[] = [...(scoped ? [ws] : []), limit]
+    const sinceIso = new Date(nowMs - STALE_ANCHOR_WINDOW_DAYS * 86_400_000).toISOString()
+    const params: unknown[] = [...(scoped ? [ws] : []), sinceIso.slice(0, 10), sinceIso, limit]
     const rows = db
         .prepare<unknown[], { entry_id: number; total_cnt: number }>(buildStaleAnchorSummarySql(scoped))
         .all(...params)
@@ -136,9 +173,39 @@ function normalizeDirtyPath(raw: string): string {
 }
 
 /**
+ * SQL for {@link queryAnchoredEntriesForPaths}; exported so query-plan tests verify index probes.
+ */
+export function buildAnchoredEntriesForPathsSql(scoped: boolean): string {
+    const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
+    return `WITH paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
+             matched_entries(entry_id) AS (
+                 SELECT ea.entry_id
+                 FROM paths
+                 CROSS JOIN entry_anchors ea ON ea.anchor_path = paths.p
+                 UNION ALL
+                 SELECT ea.entry_id
+                 FROM paths
+                 CROSS JOIN entry_anchors ea
+                   ON ea.anchor_path >= paths.p || '#' AND ea.anchor_path < paths.p || '$'
+                 UNION ALL
+                 SELECT ea.entry_id
+                 FROM paths
+                 CROSS JOIN entry_anchors ea
+                   ON ea.anchor_path >= paths.p || ':' AND ea.anchor_path < paths.p || ';'
+             )
+             SELECT DISTINCT m.id AS entry_id,
+                    CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
+             FROM matched_entries me
+             CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
+             WHERE ${HIGH_SIGNAL_BRIEFING_ENTRY_SQL}
+             ORDER BY prio ASC, m.id DESC
+             LIMIT ?`
+}
+
+/**
  * Indexed lookup of high-signal entries (`project_decision`, significant, or high-impact;
- * excluding case-insensitive `commit-narrative`) anchored to any of `dirtyPaths` (matching both
- * exact file anchors `path` and SARGable symbol anchors `path#symbol`).
+ * excluding `maintenance`, `session-summary`, and `commit-narrative`) anchored to any of
+ * `dirtyPaths` (matching exact file `path`, `#symbol`, and `:line` anchors).
  */
 export function queryAnchoredEntriesForPaths(
     db: Database,
@@ -154,30 +221,9 @@ export function queryAnchoredEntriesForPaths(
     if (normalized.length === 0) return []
 
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
     const params: unknown[] = [JSON.stringify(normalized), ...(scoped ? [ws] : []), limit]
     const rows = db
-        .prepare<unknown[], { entry_id: number }>(
-            `WITH paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
-             matched_entries(entry_id) AS (
-                 SELECT ea.entry_id
-                 FROM paths
-                 CROSS JOIN entry_anchors ea ON ea.anchor_path = paths.p
-                 UNION ALL
-                 SELECT ea.entry_id
-                 FROM paths
-                 CROSS JOIN entry_anchors ea
-                   ON ea.anchor_path >= paths.p || '#' AND ea.anchor_path < paths.p || '$'
-             )
-             SELECT DISTINCT m.id AS entry_id,
-                    CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
-             FROM matched_entries me
-             CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL${wsClause}
-             WHERE ${HIGH_SIGNAL_ENTRY_SQL}
-                AND ${NOT_COMMIT_NARRATIVE_SQL}
-             ORDER BY prio ASC, m.id DESC
-             LIMIT ?`
-        )
+        .prepare<unknown[], { entry_id: number }>(buildAnchoredEntriesForPathsSql(scoped))
         .all(...params)
     return rows.map((r) => r.entry_id)
 }

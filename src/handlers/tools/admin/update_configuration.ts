@@ -14,82 +14,16 @@ import {
 import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../../utils/write-scope.js'
 import { ValidationError } from '../../../types/errors.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
-import { coerceFiniteNumberString, coerceIntString, relaxedNumber } from '../schemas.js'
+import {
+    coerceBoolString,
+    coerceFiniteNumberString,
+    coerceIntString,
+    relaxedBoolean,
+    relaxedNumber,
+} from '../schemas.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
-import { getRequestContext } from '../../../utils/request-context.js'
-
-function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
-    const raw = obj['project_number']
-    if (typeof raw !== 'string') return
-    const pMatch = /^(?:#|p-?)?([1-9]\d*)$/i.exec(raw.trim())
-    if (pMatch?.[1] === undefined) return
-    const parsed = Number(pMatch[1])
-    if (Number.isSafeInteger(parsed)) {
-        obj['project_number'] = parsed
-    }
-}
-
-function preprocessUpdateConfig(val: unknown): unknown {
-    if (getRequestContext()?.agentHealing === false) return val
-    if (isRecord(val)) {
-        let obj: Record<string, unknown> = { ...val }
-        if (isRecord(obj['config'])) {
-            const nested = obj['config']
-            delete obj['config']
-            const merged: Record<string, unknown> = { ...nested }
-            for (const [k, v] of Object.entries(obj)) {
-                if (v !== undefined) merged[k] = v
-            }
-            obj = merged
-        }
-
-        if ('filter' in obj) {
-            if (obj['tool_filter'] === undefined) {
-                obj['tool_filter'] = obj['filter']
-                delete obj['filter']
-            } else if (obj['filter'] === undefined || obj['tool_filter'] === obj['filter']) {
-                delete obj['filter']
-            }
-        }
-
-        if ('project_number' in obj) {
-            normalizeConfigProjectNumber(obj)
-        }
-
-        for (const key of [
-            'mcp_servers',
-            'mcpServers',
-            'servers',
-            'session_id',
-            'update_notes',
-            'notes',
-            'title',
-            'content',
-            'tags',
-            'description',
-            'target',
-            'scope',
-            'action',
-            'mode',
-            'type',
-            'name',
-            'target_user',
-            'params',
-            'input',
-            'args',
-            'entry_type',
-            'entryType',
-            'category',
-            'metadata',
-        ]) {
-            if (key in obj) {
-                Reflect.deleteProperty(obj, key)
-            }
-        }
-        return obj
-    }
-    return val
-}
+import { MAX_BRIEFING_COUNT } from '../../../handlers/resources/briefing-config.js'
+import { preprocessUpdateConfig } from './update-configuration-preprocess.js'
 
 export const updateConfigurationSchema = z.preprocess(
     preprocessUpdateConfig,
@@ -102,26 +36,26 @@ export const updateConfigurationSchema = z.preprocess(
                 .describe(
                     'A comma-separated list of tool groups to enable, or a preset ("full", "starter", "essential", "readonly", "codemode")'
                 ),
-            briefing_entries: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_commits: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
+            briefing_entries: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_commits: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
             briefing_importance_threshold: z
                 .preprocess(coerceFiniteNumberString, z.number().min(0).max(1))
                 .optional(),
             briefing_insights: z
-                .boolean()
+                .preprocess(coerceBoolString, z.boolean())
                 .optional()
                 .describe('Show the Insights row (GitHub repo stats/traffic + analytics digest); false skips those calls'),
-            briefing_summaries: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_include_team: z.boolean().optional(),
-            briefing_issues: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_prs: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_pr_status: z.boolean().optional(),
-            briefing_milestones: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_workflows: z.preprocess(coerceIntString, z.number().int().min(0).max(100)).optional(),
-            briefing_workflow_status: z.boolean().optional(),
-            briefing_copilot: z.boolean().optional(),
+            briefing_summaries: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_include_team: z.preprocess(coerceBoolString, z.boolean()).optional(),
+            briefing_issues: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_prs: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_pr_status: z.preprocess(coerceBoolString, z.boolean()).optional(),
+            briefing_milestones: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_workflows: z.preprocess(coerceIntString, z.number().int().min(0).max(MAX_BRIEFING_COUNT)).optional(),
+            briefing_workflow_status: z.preprocess(coerceBoolString, z.boolean()).optional(),
+            briefing_copilot: z.preprocess(coerceBoolString, z.boolean()).optional(),
             briefing_graph: z
-                .boolean()
+                .preprocess(coerceBoolString, z.boolean())
                 .optional()
                 .describe('Show graph/git pivots (entry link degree, commit→entry refs, active threads) in the briefing'),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
@@ -146,21 +80,19 @@ export const updateConfigurationSchemaMcp = z.preprocess(
             briefing_entries: relaxedNumber().optional(),
             briefing_commits: relaxedNumber().optional(),
             briefing_importance_threshold: relaxedNumber().optional(),
-            briefing_insights: z
-                .boolean()
+            briefing_insights: relaxedBoolean()
                 .optional()
                 .describe('Show the Insights row (GitHub repo stats/traffic + analytics digest); false skips those calls'),
             briefing_summaries: relaxedNumber().optional(),
-            briefing_include_team: z.boolean().optional(),
+            briefing_include_team: relaxedBoolean().optional(),
             briefing_issues: relaxedNumber().optional(),
             briefing_prs: relaxedNumber().optional(),
-            briefing_pr_status: z.boolean().optional(),
+            briefing_pr_status: relaxedBoolean().optional(),
             briefing_milestones: relaxedNumber().optional(),
             briefing_workflows: relaxedNumber().optional(),
-            briefing_workflow_status: z.boolean().optional(),
-            briefing_copilot: z.boolean().optional(),
-            briefing_graph: z
-                .boolean()
+            briefing_workflow_status: relaxedBoolean().optional(),
+            briefing_copilot: relaxedBoolean().optional(),
+            briefing_graph: relaxedBoolean()
                 .optional()
                 .describe('Show graph/git pivots (entry link degree, commit→entry refs, active threads) in the briefing'),
             project_number: relaxedNumber().optional(),
@@ -269,7 +201,7 @@ function resolveScopeWorkspaceAndProject(
                 : (exactRegistryKey(canonical, activeProjectRegistry(registry)) ?? canonical)
         nextWorkspaceId = exactKey
         if (args.project_number === undefined) {
-            // [INVARIANT] H3: switching to an unnumbered workspace must clear the stale default
+            // [INVARIANT] Switching to an unnumbered workspace must clear the stale default
             // project so later writes are not paired with the previous project's number.
             nextProjectNumber = registry?.[exactKey]?.project_number
         }

@@ -72,10 +72,12 @@ export function unbundleSearchCommandArgs(ctx: ExecutionContext): boolean {
     if (tokens !== undefined) {
       unpackedArgs.push(...tokens);
       unbundledFlags = true;
-      if (!tokens.includes('--')) {
-        const lastTok = tokens[tokens.length - 1] ?? '';
-        expectValue = inspectCombinedShortFlag(shortBase, lastTok, baseFlags).takesSeparateValue;
+      if (tokens.includes('--')) {
+        unpackedArgs.push(...ctx.args.slice(i + 1));
+        break;
       }
+      const lastTok = tokens[tokens.length - 1] ?? '';
+      expectValue = inspectCombinedShortFlag(shortBase, lastTok, baseFlags).takesSeparateValue;
       continue;
     }
     if (inspectCombinedShortFlag(shortBase, arg, baseFlags).takesSeparateValue) expectValue = true;

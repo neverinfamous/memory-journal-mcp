@@ -29,7 +29,7 @@ export function isDbMaintenanceCall(name: string): boolean {
     return SCHEMA_OPS_NOT_RUN.has(name) || DB_MAINTENANCE_CALLS.has(name)
 }
 
-/** [L3] The call name is passed explicitly; no module-global state is shared between calls. */
+/** [INVARIANT] The call name is passed explicitly; no module-global state is shared between calls. */
 export function createMaintenanceUnavailableFn(name: string): () => Promise<{
     success: false
     error: string

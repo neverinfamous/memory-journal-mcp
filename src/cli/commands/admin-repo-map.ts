@@ -8,7 +8,8 @@ import type { z } from 'zod'
 
 import {
     generateRepoMapMarkdown,
-} from '../../handlers/resources/repo-map/index.js'
+} from '../../handlers/resources/repo-map/generator.js'
+import { resolveOwnedDefaultProjectNumber } from '../../utils/write-scope.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -25,21 +26,70 @@ import {
 } from '../../utils/write-scope.js'
 import type { adminRepoMapOptionsSchema } from '../schemas.js'
 import { formatCliError } from './cli-output.js'
-import { getCliCommandDb as getDb } from './db-helper.js'
+import { getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
 
 type RepoMapCliOptions = z.infer<typeof adminRepoMapOptionsSchema>
+
+function resolveDefaultCliRepoTarget(
+    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
+): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
+    const registry = serverOptions.projectRegistry
+    const explicitDefaultWs = serverOptions.defaultWorkspaceId?.trim()
+    const defaultProj = serverOptions.defaultProjectNumber
+    if ((explicitDefaultWs === undefined || explicitDefaultWs === '') && defaultProj !== undefined) {
+        const uniqueWs = uniqueWorkspaceForProject(defaultProj, registry)
+        if (uniqueWs !== undefined && registry !== undefined) {
+            const entry = registry[uniqueWs]
+            if (entry?.path === undefined || entry.path.trim() === '') {
+                throw new Error(`Registered project '${uniqueWs}' has no local 'path' configured.`)
+            }
+            return { workspaceId: uniqueWs, projectNumber: defaultProj, repoPath: entry.path }
+        }
+    }
+
+    const defaultWs = explicitDefaultWs || 'default'
+    if (defaultWs === '*' || isForbiddenProjectKey(defaultWs)) {
+        throw new Error(`Invalid default workspace '${defaultWs}' for admin repo-map.`)
+    }
+    const matchedDefault = exactRegistryKey(defaultWs, registry)
+    if (matchedDefault !== undefined && registry !== undefined) {
+        const entry = registry[matchedDefault]
+        if (entry?.path === undefined || entry.path.trim() === '') {
+            throw new Error(`Registered project '${matchedDefault}' has no local 'path' configured.`)
+        }
+        const projectNumber =
+            entry.project_number ??
+            resolveOwnedDefaultProjectNumber(serverOptions, matchedDefault, registry)
+        return {
+            workspaceId: matchedDefault,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            repoPath: entry.path,
+        }
+    }
+    const ownedDefaultProj = resolveOwnedDefaultProjectNumber(serverOptions, defaultWs, registry)
+    return {
+        workspaceId: defaultWs,
+        ...(ownedDefaultProj !== undefined ? { projectNumber: ownedDefaultProj } : {}),
+        repoPath: process.cwd(),
+    }
+}
 
 export function resolveCliRepoTarget(
     options: RepoMapCliOptions,
     serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
 ): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
-    if (options.repo?.trim() === '') {
+    const repoArg = options.repo?.trim()
+    const wsArg = options.workspace?.trim()
+    if (repoArg === '') {
         throw new Error("Invalid --repo '': expected a non-empty repository name.")
     }
-    if (options.workspace?.trim() === '') {
+    if (wsArg === '') {
         throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
     }
-    const requested = options.repo?.trim() ?? options.workspace?.trim()
+    if (repoArg !== undefined && wsArg !== undefined && repoArg.toLowerCase() !== wsArg.toLowerCase()) {
+        throw new Error(`Conflicting --repo '${repoArg}' and --workspace '${wsArg}' options.`)
+    }
+    const requested = repoArg ?? wsArg
     if (requested === '*' || (requested !== undefined && isForbiddenProjectKey(requested))) {
         throw new Error(
             requested === '*'
@@ -61,44 +111,35 @@ export function resolveCliRepoTarget(
             if (entry?.path === undefined || entry.path.trim() === '') {
                 throw new Error(`Registered project '${matched}' has no local 'path' configured.`)
             }
+            const projectNumber =
+                entry.project_number ??
+                resolveOwnedDefaultProjectNumber(serverOptions, matched, registry)
             return {
                 workspaceId: matched,
-                ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
+                ...(projectNumber !== undefined ? { projectNumber } : {}),
                 repoPath: entry.path,
             }
         }
         if (requested.toLowerCase() === 'default') {
-            return { workspaceId: 'default', repoPath: process.cwd() }
+            const projectNumber = resolveOwnedDefaultProjectNumber(serverOptions, 'default', registry)
+            return {
+                workspaceId: 'default',
+                ...(projectNumber !== undefined ? { projectNumber } : {}),
+                repoPath: process.cwd(),
+            }
         }
         if (registry !== undefined && Object.keys(registry).length > 0) {
             throw new Error(`Project '${requested}' is not registered in projectRegistry.`)
         }
-        return { workspaceId: requested, repoPath: process.cwd() }
+        const projectNumber = resolveOwnedDefaultProjectNumber(serverOptions, requested, registry)
+        return {
+            workspaceId: requested,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            repoPath: process.cwd(),
+        }
     }
 
-    const defaultWs = serverOptions.defaultWorkspaceId?.trim() || 'default'
-    if (defaultWs === '*' || isForbiddenProjectKey(defaultWs)) {
-        throw new Error(`Invalid default workspace '${defaultWs}' for admin repo-map.`)
-    }
-    const matchedDefault = exactRegistryKey(defaultWs, registry)
-    if (matchedDefault !== undefined && registry !== undefined) {
-        const entry = registry[matchedDefault]
-        if (entry?.path === undefined || entry.path.trim() === '') {
-            throw new Error(`Registered project '${matchedDefault}' has no local 'path' configured.`)
-        }
-        return {
-            workspaceId: matchedDefault,
-            ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
-            repoPath: entry.path,
-        }
-    }
-    return {
-        workspaceId: defaultWs,
-        ...(serverOptions.defaultProjectNumber !== undefined
-            ? { projectNumber: serverOptions.defaultProjectNumber }
-            : {}),
-        repoPath: process.cwd(),
-    }
+    return resolveDefaultCliRepoTarget(serverOptions)
 }
 
 export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
@@ -121,14 +162,22 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         process.exit(1)
     }
 
-    const { db, serverOptions } = await getDb(options, command)
+    const includeGit = options.git !== false
+    const includeAnchors = options.anchors !== false
+    let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
+    let serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
+    if (includeAnchors) {
+        const opened = await getDb(options, command)
+        db = opened.db
+        serverOptions = opened.serverOptions
+    } else {
+        serverOptions = resolveCliServerOptions(options, command).serverOptions
+    }
     let exitCode = 0
     try {
         const target = resolveCliRepoTarget(options, serverOptions)
-        const includeGit = options.git !== false
-        const includeAnchors = options.anchors !== false
         const anchors =
-            includeAnchors && typeof db.getRepoMapAnchors === 'function'
+            includeAnchors && db !== undefined && typeof db.getRepoMapAnchors === 'function'
                 ? db.getRepoMapAnchors(target.workspaceId, target.projectNumber)
                 : null
 
@@ -144,6 +193,9 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
             },
             anchors,
             skipCache: true,
+            ...(serverOptions.allowedIoRoots !== undefined
+                ? { allowedIoRoots: serverOptions.allowedIoRoots }
+                : {}),
         })
 
         if (options.json === true) {
@@ -160,7 +212,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         process.stderr.write(`Repo map failed: ${formatCliError(e)}\n`)
         exitCode = 1
     } finally {
-        db.close()
+        db?.close()
     }
     if (exitCode !== 0) {
         process.exit(exitCode)

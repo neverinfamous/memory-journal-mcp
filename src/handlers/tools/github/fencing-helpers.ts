@@ -15,8 +15,12 @@ export function fenceKanbanStatus(status: string): string {
 
 /** Undo egress fencing when a cached title is written back into a journal entry. */
 export function unwrapFencedRemoteText(value: string): string {
-    const stripped = value.replace(/<\/?untrusted_remote_content[^>]*>/gi, '')
-    return stripped.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&')
+    const stripped = value.includes('<')
+        ? value.replace(/<\/?untrusted_remote_content[^>]*>/gi, '')
+        : value
+    return stripped.includes('&')
+        ? stripped.replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&')
+        : stripped
 }
 
 /** Idempotently fence a single-line remote GitHub string. */

@@ -1,12 +1,81 @@
+import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../handlers/resources/shared.js'
 import { isForbiddenProjectKey } from './project-registry-guards.js'
+import { parsePositiveProjectNumber } from './safe-positive-int.js'
 import type {
     BriefingBaselineMap,
     BriefingConfigurableKey,
     BriefingValueKind,
     ConfigCliEnvBaseline,
     DynamicConfig,
+    LastFileScopeAndFilterValues,
 } from './config-manager-helpers.js'
+
+/** Parse canonical positive project numbers from config files (accepting both numeric `5` and `"5"` / `"p5"`). */
+export function parseFileDefaultProjectNumber(raw: unknown): number | undefined {
+    if (typeof raw === 'number') {
+        return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined
+    }
+    if (typeof raw === 'string') {
+        const trimmed = raw.trim()
+        if (!/^p?[1-9]\d*$/i.test(trimmed)) return undefined
+        return parsePositiveProjectNumber(trimmed.replace(/^p/i, ''))
+    }
+    return undefined
+}
+
+export function extractInitialFileNonBriefingValues(
+    initialFile: Record<string, unknown> | null,
+    initialConfig: DynamicConfig,
+    cliEnvBaseline: ConfigCliEnvBaseline
+): LastFileScopeAndFilterValues {
+    if (initialFile === null) {
+        return {
+            toolFilter: undefined,
+            defaultWorkspaceId: undefined,
+            defaultProjectNumber: undefined,
+            projectRegistryJson: undefined,
+            projectRegistryFromFile: false,
+        }
+    }
+    const toolFilter =
+        typeof initialFile['toolFilter'] === 'string' && initialFile['toolFilter'].trim() !== ''
+            ? initialFile['toolFilter']
+            : undefined
+    const defaultWorkspaceId =
+        typeof initialFile['defaultWorkspaceId'] === 'string' &&
+        !isForbiddenProjectKey(initialFile['defaultWorkspaceId']) &&
+        initialFile['defaultWorkspaceId'].trim() !== ''
+            ? initialFile['defaultWorkspaceId'].trim()
+            : undefined
+    const defaultProjectNumber = parseFileDefaultProjectNumber(initialFile['defaultProjectNumber'])
+    let projectRegistryJson: string | undefined
+    if (
+        'projectRegistry' in initialFile &&
+        initialFile['projectRegistry'] !== undefined &&
+        initialFile['projectRegistry'] !== null
+    ) {
+        try {
+            const validated = validateProjectRegistryObject(initialFile['projectRegistry'])
+            if (validated !== undefined) {
+                projectRegistryJson = JSON.stringify(validated)
+            }
+        } catch {
+            // Invalid startup file registry is already logged during seedInitialBriefingScopeFromFile
+        }
+    }
+    const projectRegistryFromFile =
+        projectRegistryJson !== undefined &&
+        cliEnvBaseline.projectRegistry === undefined &&
+        JSON.stringify(initialConfig.briefingConfig.projectRegistry) === projectRegistryJson
+    return {
+        toolFilter,
+        defaultWorkspaceId,
+        defaultProjectNumber,
+        projectRegistryJson,
+        projectRegistryFromFile,
+    }
+}
 
 /** Look up a briefing config entry by primary file key (`briefingPrs`) before legacy aliases (`briefingPrCount`). */
 export function readBriefingConfigEntry(
@@ -116,10 +185,7 @@ export function buildFileCliEnvBaseline(
             : undefined
     const toolFilterFromFile =
         fileToolFilter !== undefined && initialConfig.rawToolFilter === fileToolFilter
-    const fileProjNum =
-        typeof initialFile['defaultProjectNumber'] === 'number'
-            ? initialFile['defaultProjectNumber']
-            : undefined
+    const fileProjNum = parseFileDefaultProjectNumber(initialFile['defaultProjectNumber'])
     const fileWsId =
         typeof initialFile['defaultWorkspaceId'] === 'string' &&
         !isForbiddenProjectKey(initialFile['defaultWorkspaceId'])

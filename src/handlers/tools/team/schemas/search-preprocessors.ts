@@ -4,10 +4,15 @@
  * schema modules well under the 500-line ceiling.
  */
 
-import { healSortByField, healIncludeArchivedField } from '../../schemas/hallucination-healer-fields.js'
+import {
+    healSortByField,
+    healIncludeArchivedField,
+    healCursorOffsetField,
+} from '../../schemas/hallucination-healer-fields.js'
 import { healSearchPayload } from '../../schemas.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../../server/mcp-server/tool-registration/healed-args-marker.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 
 const TEAM_SEARCH_QUERY_ALIASES = ['q', 'text', 'message', 'description', 'content'] as const
@@ -16,89 +21,75 @@ const TEAM_SEMANTIC_QUERY_ALIASES = ['q', 'text', 'message', 'description'] as c
 /** Preprocessor for team_get_recent: normalizes `sort_by` and `include_archived` aliases. */
 export function preprocessTeamSortByOnly(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
-    if (typeof val !== 'object' || val === null || Array.isArray(val)) return val
-    const obj: Record<string, unknown> = Object.fromEntries(Object.entries(val))
+    if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
+    const rawSortBy = val['sort_by']
+    const needsSortHeal =
+        val['sort'] !== undefined ||
+        val['order'] !== undefined ||
+        val['order_by'] !== undefined ||
+        (rawSortBy !== undefined && rawSortBy !== 'timestamp' && rawSortBy !== 'importance') ||
+        val['archived'] !== undefined ||
+        val['is_archived'] !== undefined ||
+        val['isArchived'] !== undefined ||
+        val['includeArchived'] !== undefined ||
+        (val['include_archived'] !== undefined && typeof val['include_archived'] !== 'boolean') ||
+        typeof val['cursor'] === 'string'
+    if (!needsSortHeal) return val
+    const obj: Record<string, unknown> = { ...val }
     let modified = false
     if (healSortByField(obj)) modified = true
     if (healIncludeArchivedField(obj)) modified = true
-    if (typeof obj['cursor'] === 'string') {
-        const trimmed = obj['cursor'].trim()
-        if (/^(?:0|[1-9]\d*)$/.test(trimmed)) {
-            const parsed = Number(trimmed)
-            if (Number.isSafeInteger(parsed) && String(parsed) === trimmed) {
-                const existingOffset = obj['offset']
-                const offsetStr =
-                    typeof existingOffset === 'string' || typeof existingOffset === 'number'
-                        ? String(existingOffset).trim()
-                        : undefined
-                if (existingOffset === undefined) {
-                    obj['offset'] = parsed
-                    Reflect.deleteProperty(obj, 'cursor')
-                    modified = true
-                } else if (offsetStr === trimmed) {
-                    Reflect.deleteProperty(obj, 'cursor')
-                    modified = true
-                }
-            }
+    if (healCursorOffsetField(obj)) modified = true
+    return modified ? obj : val
+}
+
+function foldFirstQueryAlias(
+    healed: unknown,
+    aliases: readonly string[]
+): unknown {
+    if (!isRecord(healed)) return healed
+    if (healed['query'] !== undefined) return healed
+    for (const key of aliases) {
+        if (healed[key] !== undefined) {
+            const obj: Record<string, unknown> = { ...healed, query: healed[key] }
+            Reflect.deleteProperty(obj, key)
+            return obj
         }
     }
-    return modified ? obj : val
+    return healed
 }
 
 /** Preprocessor for team_search: delegates search filter healing and folds query aliases without 'keep'/'path'/'mode'. */
 export function preprocessTeamSearchQuery(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
-    const healed = healSearchPayload(val)
-    if (typeof healed !== 'object' || healed === null || Array.isArray(healed)) return healed
-    const obj: Record<string, unknown> = Object.fromEntries(Object.entries(healed))
-    let modified = false
-    for (const key of TEAM_SEARCH_QUERY_ALIASES) {
-        if (obj[key] !== undefined && obj['query'] === undefined) {
-            obj['query'] = obj[key]
-            Reflect.deleteProperty(obj, key)
-            modified = true
-            break
-        }
-    }
-    return modified ? obj : healed
+    return foldFirstQueryAlias(healSearchPayload(val), TEAM_SEARCH_QUERY_ALIASES)
 }
 
 /** Preprocessor for team_search_by_date_range: delegates search filter healing and maps start/end aliases. */
 export function preprocessDateRange(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     const healed = healSearchPayload(val)
-    if (typeof healed !== 'object' || healed === null || Array.isArray(healed)) return healed
-    const obj: Record<string, unknown> = Object.fromEntries(Object.entries(healed))
-    let modified = false
-    if (obj['start'] !== undefined && obj['start_date'] === undefined) {
+    if (!isRecord(healed)) return healed
+    const needStart = healed['start'] !== undefined && healed['start_date'] === undefined
+    const needEnd = healed['end'] !== undefined && healed['end_date'] === undefined
+    if (!needStart && !needEnd) return healed
+    const obj: Record<string, unknown> = { ...healed }
+    if (needStart) {
         obj['start_date'] = obj['start']
         Reflect.deleteProperty(obj, 'start')
-        modified = true
     }
-    if (obj['end'] !== undefined && obj['end_date'] === undefined) {
+    if (needEnd) {
         obj['end_date'] = obj['end']
         Reflect.deleteProperty(obj, 'end')
-        modified = true
     }
-    return modified ? obj : healed
+    return obj
 }
 
 /** Preprocessor for team_semantic_search: delegates search filter healing and folds query aliases. */
 export function preprocessSemanticSearchQuery(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
-    const healed = healSearchPayload(val)
-    if (typeof healed !== 'object' || healed === null || Array.isArray(healed)) return healed
-    const obj: Record<string, unknown> = Object.fromEntries(Object.entries(healed))
-    let modified = false
-    for (const key of TEAM_SEMANTIC_QUERY_ALIASES) {
-        if (obj[key] !== undefined && obj['query'] === undefined) {
-            obj['query'] = obj[key]
-            Reflect.deleteProperty(obj, key)
-            modified = true
-            break
-        }
-    }
-    return modified ? obj : healed
+    return foldFirstQueryAlias(healSearchPayload(val), TEAM_SEMANTIC_QUERY_ALIASES)
 }
 
 /** Map legacy relationship aliases used in team_link_entries to canonical relationship types. */
@@ -119,38 +110,56 @@ function coerceLinkEndpointId(val: unknown): unknown {
 }
 
 function normalizeAliasGroup(
-    normalized: Record<string, unknown>,
+    source: Record<string, unknown>,
+    getTarget: () => Record<string, unknown>,
     canonicalKey: string,
     aliasKeys: readonly string[],
     transformVal: (val: unknown) => unknown
 ): void {
-    const allKeys = [canonicalKey, ...aliasKeys]
-    const definedPairs = allKeys
-        .filter((k) => normalized[k] !== undefined)
-        .map((k) => ({ key: k, val: transformVal(normalized[k]) }))
-    if (definedPairs.length === 0) return
+    let hasFirst = false
+    let firstVal: unknown
+    let hasAnyAlias = false
+    let canonicalModified = false
 
-    const first = definedPairs[0]
-    if (first === undefined) return
-    const hasConflict = definedPairs.some((pair) => !Object.is(pair.val, first.val))
-    if (hasConflict) return
+    const rawCanon = source[canonicalKey]
+    if (rawCanon !== undefined) {
+        firstVal = transformVal(rawCanon)
+        hasFirst = true
+        canonicalModified = !Object.is(firstVal, rawCanon)
+    }
 
     for (const alias of aliasKeys) {
-        Reflect.deleteProperty(normalized, alias)
+        const rawAlias = source[alias]
+        if (rawAlias === undefined) continue
+        hasAnyAlias = true
+        const transformed = transformVal(rawAlias)
+        if (!hasFirst) {
+            firstVal = transformed
+            hasFirst = true
+        } else if (!Object.is(transformed, firstVal)) {
+            return
+        }
     }
-    normalized[canonicalKey] = first.val
+
+    if (!hasFirst || (!hasAnyAlias && !canonicalModified)) return
+    const target = getTarget()
+    for (const alias of aliasKeys) {
+        Reflect.deleteProperty(target, alias)
+    }
+    target[canonicalKey] = firstVal
 }
 
 /** Preprocessor for TeamLinkEntriesSchema & TeamLinkEntriesSchemaMcp: normalizes aliases while preserving conflicting or unknown keys for .strict(). */
 export function preprocessTeamLinkEntries(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
-    const normalized: Record<string, unknown> = { ...val }
-    normalizeAliasGroup(normalized, 'from_entry_id', ['from_id', 'from', 'source_id'], coerceLinkEndpointId)
-    normalizeAliasGroup(normalized, 'to_entry_id', ['to_id', 'to', 'target_id'], coerceLinkEndpointId)
-    normalizeAliasGroup(normalized, 'relationship_type', ['type', 'rel'], normalizeTeamLinkRelationshipType)
-    normalizeAliasGroup(normalized, 'description', ['message', 'text'], (v) => v)
-    return normalized
+    let cloned: Record<string, unknown> | undefined
+    const getTarget = (): Record<string, unknown> => (cloned ??= { ...val })
+    normalizeAliasGroup(val, getTarget, 'from_entry_id', ['from_id', 'from', 'source_id'], coerceLinkEndpointId)
+    normalizeAliasGroup(val, getTarget, 'to_entry_id', ['to_id', 'to', 'target_id'], coerceLinkEndpointId)
+    normalizeAliasGroup(val, getTarget, 'relationship_type', ['type', 'rel'], normalizeTeamLinkRelationshipType)
+    normalizeAliasGroup(val, getTarget, 'description', ['message', 'text'], (v) => v)
+    return cloned ?? val
 }
 
 /** Preprocessor for TeamVisualizeRelationshipsSchema: coerces and clamps `limit` (1-500) while preserving unknown keys for `.strict()`. */

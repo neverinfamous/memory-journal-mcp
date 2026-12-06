@@ -10,6 +10,7 @@ import {
     MAX_CONTENT_LENGTH,
     BatchResultOutputSchema,
     StrictProjectNumberSchema,
+    StrictTagNameSchema,
     StrictWorkspaceIdSchema,
     healAgentHallucinations,
 } from '../../schemas.js'
@@ -32,21 +33,21 @@ function preprocessUpdateEntry(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     const healedVal = healAgentHallucinations(val)
     if (isRecord(healedVal)) {
+        const needsId = healedVal['id'] !== undefined && healedVal['entry_id'] === undefined
+        const needsText = healedVal['text'] !== undefined && healedVal['content'] === undefined
+        if (!needsId && !needsText) return healedVal
         const obj: Record<string, unknown> = { ...healedVal }
-        let modified = false
-        if (obj['id'] !== undefined && obj['entry_id'] === undefined) {
+        if (needsId) {
             obj['entry_id'] = obj['id']
             delete obj['id']
-            modified = true
         }
-        if (obj['text'] !== undefined && obj['content'] === undefined) {
+        if (needsText) {
             obj['content'] = obj['text']
             delete obj['text']
-            modified = true
         }
-        // [AGENT-HINT] L7/H8: title/heading/subject/name are folded (or dropped on updates) by
+        // [AGENT-HINT] title/heading/subject/name are folded (or dropped on updates) by
         // healAgentHallucinations → healTitleField; no duplicate handling here.
-        return modified ? obj : healedVal
+        return obj
     }
     return healedVal
 }
@@ -61,13 +62,16 @@ export const UpdateEntrySchema = z.preprocess(
                 .string()
                 .min(1)
                 .max(MAX_CONTENT_LENGTH)
+                .refine((val) => val.trim().length > 0, {
+                    message: 'content cannot be empty or whitespace.',
+                })
                 .optional()
                 .refine(
                     (val) => {
                         if (val === undefined) return true
                         const trimmed = val.trim()
                         const startsWithSection =
-                            /^##\s+(Context for Next Session|Unfinished \/ Blocked|Accomplished)/i.test(
+                            /^##\s+(Context for Next Session|Unfinished \/ Blocked|Accomplished|Commits)/i.test(
                                 trimmed
                             )
                         const hasAccomplished = /#+\s+Accomplished/i.test(val)
@@ -80,7 +84,7 @@ export const UpdateEntrySchema = z.preprocess(
                 ),
             entry_type: z.enum(ENTRY_TYPES).optional(),
             is_personal: z.boolean().optional(),
-            tags: z.array(z.string().max(100)).max(100).optional(),
+            tags: z.array(StrictTagNameSchema).max(100).optional(),
             significance_type: z.enum(SIGNIFICANCE_TYPES).nullable().optional(),
             project_number: z.preprocess(coerceIntString, z.number().int().positive()).nullable().optional(),
             project_owner: z.string().max(255).nullable().optional(),
@@ -105,6 +109,21 @@ export const UpdateEntrySchema = z.preprocess(
             trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional(),
             validation_status: z.enum(['passed', 'none', 'failed']).optional(),
             session_id: z.string().max(255).nullable().optional(),
+            anchors: z
+                .array(
+                    z
+                        .object({
+                            anchor_path: z.string().max(500),
+                            anchor_type: z.string().max(64),
+                            status: z
+                                .enum(['pending', 'valid', 'stale', 'invalidated', 'unresolvable'])
+                                .optional()
+                                .default('pending'),
+                        })
+                        .strict()
+                )
+                .max(100)
+                .optional(),
         })
         .strict()
         .refine(
@@ -130,7 +149,8 @@ export const UpdateEntrySchema = z.preprocess(
                 data.impact_score !== undefined ||
                 data.trust_score !== undefined ||
                 data.validation_status !== undefined ||
-                data.session_id !== undefined,
+                data.session_id !== undefined ||
+                data.anchors !== undefined,
             {
                 message: 'At least one mutable field must be provided for update_entry',
             }
@@ -189,6 +209,16 @@ export const UpdateEntrySchemaMcp = z.preprocess(
                 .optional()
                 .describe('Current validation status of the entry (passed, none, failed).'),
             session_id: z.string().max(255).nullable().optional().describe('Agent session ID for thread isolation.'),
+            anchors: z
+                .array(
+                    z.object({
+                        anchor_path: z.string(),
+                        anchor_type: z.string(),
+                        status: z.string().optional(),
+                    })
+                )
+                .optional()
+                .describe('Replace entry code anchors (triggers vector re-embedding).'),
         })
         .strict()
 )
@@ -328,6 +358,7 @@ export const BatchDeleteEntriesSchemaMcp = z.preprocess(
 export const BatchCreateEntriesOutputSchema = BatchResultOutputSchema.extend({
     entries: z.array(EntryOutputSchema).optional(),
     indexStatuses: z.array(z.string()).optional(),
+    sharedWithTeamCount: z.number().optional(),
     relationshipWarnings: z.array(z.string()).optional(),
     warning: z.string().optional(),
 })

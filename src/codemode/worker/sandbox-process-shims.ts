@@ -119,8 +119,9 @@ export function getGroupMethod(
     return undefined
 }
 
-export function createProcessOperationFn(shimMj: Record<string, unknown>): (arg: unknown) => unknown {
-    return (arg: unknown): unknown => {
+export function createProcessOperationFn(shimMj: Record<string, unknown>): (...args: unknown[]) => unknown {
+    return (...args: unknown[]): unknown => {
+        const arg = args[0]
         if (typeof arg === 'object' && arg !== null && !Array.isArray(arg)) {
             const op =
                 (Reflect.get(arg, 'operation') as unknown) ??
@@ -128,16 +129,16 @@ export function createProcessOperationFn(shimMj: Record<string, unknown>): (arg:
                 (Reflect.get(arg, 'action') as unknown) ??
                 (Reflect.get(arg, 'type') as unknown)
             if (op === 'add_entry' || op === 'create_entry' || op === 'create' || op === 'add' || op === 'insert') {
-                return getGroupMethod(shimMj, 'core', 'createEntry')?.(arg)
+                return getGroupMethod(shimMj, 'core', 'createEntry')?.(...args)
             }
             if (op === 'update_entry' || op === 'update' || op === 'edit') {
-                return getGroupMethod(shimMj, 'admin', 'updateEntry')?.(arg)
+                return getGroupMethod(shimMj, 'admin', 'updateEntry')?.(...args)
             }
             if (op === 'delete_entry' || op === 'delete' || op === 'remove') {
-                return getGroupMethod(shimMj, 'admin', 'deleteEntry')?.(arg)
+                return getGroupMethod(shimMj, 'admin', 'deleteEntry')?.(...args)
             }
             if (op === 'search_entries' || op === 'search' || op === 'find') {
-                return getGroupMethod(shimMj, 'search', 'searchEntries')?.(arg)
+                return getGroupMethod(shimMj, 'search', 'searchEntries')?.(...args)
             }
         }
         return Promise.resolve({
@@ -149,11 +150,7 @@ export function createProcessOperationFn(shimMj: Record<string, unknown>): (arg:
     }
 }
 
-/**
- * Shared spawn-disabled shim factory reused across sandbox process shims
- * and mj shim proxy mocks so blocked spawn/spawnSync/fork calls log consistently.
- */
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- Intentionally matches C0/C1 control chars and Unicode line separators to sanitize sandbox callback errors before writing to stderr.
 const CONTROL_CHAR_SEP_RE = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g
 const SHIM_NOOP = Object.freeze((): void => {
     /* no-op */
@@ -164,10 +161,14 @@ function formatSandboxCallbackError(callbackError: unknown): string {
     return msg.replace(CONTROL_CHAR_SEP_RE, ' ').slice(0, 512)
 }
 
+/**
+ * Shared spawn-disabled shim factory reused across sandbox process shims
+ * and mj shim proxy mocks so blocked spawn/spawnSync/fork calls log consistently.
+ */
 export function createDisabledSpawnShim(
     label = 'spawn'
 ): (_cmd?: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => Record<string, unknown> {
-    return (_cmd?: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
+    return Object.freeze((_cmd?: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
         const cb = isCallable(cbOrOptions)
             ? cbOrOptions
             : isCallable(maybeCb)
@@ -192,11 +193,12 @@ export function createDisabledSpawnShim(
             output: Object.freeze(['', '', `${label} is disabled in the sandbox`]),
             error: new Error(`${label} is disabled in the sandbox`),
         })
-    }
+    })
 }
 
+// [INVARIANT] Pooled-worker singleton: every nested function/object must stay frozen to prevent cross-execution leaks.
 const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
-    execSync: (..._args: unknown[]) => {
+    execSync: Object.freeze((..._args: unknown[]) => {
         const err = new Error('VALIDATION_ERROR: child_process.execSync is disabled inside Code Mode.')
         Object.defineProperty(err, 'name', {
             value: 'VALIDATION_ERROR',
@@ -205,15 +207,15 @@ const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
             writable: true,
         })
         throw err
-    },
-    spawnSync: () => ({
+    }),
+    spawnSync: Object.freeze(() => ({
         status: 1,
         stdout: '',
         stderr: 'spawnSync is disabled in the sandbox',
         output: ['', '', 'spawnSync is disabled in the sandbox'],
         error: new Error('spawnSync is disabled in the sandbox'),
-    }),
-    exec: (_cmd: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
+    })),
+    exec: Object.freeze((_cmd: unknown, cbOrOptions?: unknown, maybeCb?: unknown) => {
         const cb = isCallable(cbOrOptions)
             ? cbOrOptions
             : isCallable(maybeCb)
@@ -229,7 +231,7 @@ const FROZEN_CHILD_PROCESS_SHIMS: Record<string, unknown> = Object.freeze({
                 )
             }
         }
-    },
+    }),
     spawn: createDisabledSpawnShim('spawn'),
 })
 
@@ -251,13 +253,14 @@ const FROZEN_FETCH_SHIM = Object.freeze((..._args: unknown[]): Promise<Record<st
     })
 )
 
+// [INVARIANT] Pooled-worker singleton: every nested function/object must stay frozen to prevent cross-execution leaks.
 const FROZEN_SANDBOX_PROCESS_OBJECT: Record<string, unknown> = Object.freeze({
-    exit: (code?: number) => ({
+    exit: Object.freeze((code?: number) => ({
         success: false,
         exited: false,
         exitCode: code ?? 0,
         error: 'process.exit is disabled in the sandbox',
-    }),
+    })),
     env: Object.freeze({}),
 })
 
@@ -273,171 +276,181 @@ export function createSandboxProcessObject(): Record<string, unknown> {
     return FROZEN_SANDBOX_PROCESS_OBJECT
 }
 
-function buildDbAndModuleAliasShims(
-    shimMj: Record<string, unknown>,
-    safeFsShim: SafeFsShim,
-    callableShim: () => object,
-    returnShimMj: () => Record<string, unknown>
-): Record<string, unknown> {
-    const schemaShim = createSchemaShim(shimMj)
-    const getSchemaShim = (): object => createSchemaShim(shimMj)
-    return {
-        getJournal: () => Promise.resolve(shimMj),
-        loadJournal: (): Promise<unknown> => Promise.resolve(shimMj),
-        loadMemory: (): Promise<unknown> => Promise.resolve(shimMj),
-        MJ: callableShim(),
-        M: callableShim(),
-        adapter: callableShim(),
-        Entry: callableShim(),
-        sqlite: shimMj,
-        sqlite3: callableShim(),
-        Database: callableShim(),
-        better_sqlite3: callableShim(),
-        betterSqlite3: callableShim(),
-        BetterSqlite3: callableShim(),
-        Sqlite3: callableShim(),
-        cp: shimMj,
-        child_process: shimMj,
-        fs: safeFsShim,
-        __safeFs: safeFsShim,
-        safeFs: safeFsShim,
-        os: shimMj,
-        util: shimMj,
-        crypto: shimMj,
-        buffer: shimMj,
-        postgres: shimMj,
-        mysql: shimMj,
-        db: shimMj,
-        api: shimMj,
-        memory: shimMj,
-        mcpx: shimMj,
-        memoryJournal: callableShim(),
-        MemoryJournal: callableShim(),
-        memory_journal: callableShim(),
-        memory_journal_mcp: callableShim(),
-        m: shimMj,
-        env: shimMj,
-        agent: shimMj,
-        tools: shimMj,
-        sdk: shimMj,
-        client: shimMj,
-        system: shimMj,
-        projects: shimMj['projects'],
-        tags: shimMj['tags'],
-        utils: shimMj,
-        sql: shimMj,
-        schema: schemaShim,
-        Schema: callableShim(),
-        getSchema: getSchemaShim,
-        get_schema: getSchemaShim,
-        tables: schemaShim,
-        Tables: callableShim(),
-        getTables: getSchemaShim,
-        get_tables: getSchemaShim,
-        getDb: returnShimMj,
-        get_db: returnShimMj,
-        getDatabase: returnShimMj,
-        get_database: returnShimMj,
-        connectToDatabase: returnShimMj,
-        openDatabase: returnShimMj,
-        open_database: returnShimMj,
+type BareNameFilter = (name: string) => boolean
+
+function addShimEntries(
+    aliases: Record<string, unknown>,
+    keys: readonly string[],
+    val: unknown,
+    bareFilter?: BareNameFilter
+): void {
+    for (const k of keys) {
+        if (bareFilter === undefined || bareFilter(k)) aliases[k] = val
     }
 }
 
-function buildMemoryActionAliasShims(
+const CALLABLE_ALIAS_KEYS = [
+    'MJ', 'M', 'adapter', 'Entry', 'sqlite3', 'Database', 'better_sqlite3', 'betterSqlite3',
+    'BetterSqlite3', 'Sqlite3', 'memoryJournal', 'MemoryJournal', 'memory_journal',
+    'memory_journal_mcp', 'Schema', 'Tables',
+] as const
+
+const SHIM_MJ_ALIAS_KEYS = [
+    'sqlite', 'cp', 'child_process', 'os', 'util', 'crypto', 'buffer', 'postgres', 'mysql',
+    'db', 'api', 'memory', 'mcpx', 'm', 'env', 'agent', 'tools', 'sdk', 'client', 'system',
+    'utils', 'sql',
+] as const
+
+const JOURNAL_LOADER_KEYS = ['getJournal', 'loadJournal', 'loadMemory'] as const
+const SAFE_FS_KEYS = ['fs', '__safeFs', 'safeFs'] as const
+const SCHEMA_OBJ_KEYS = ['schema', 'tables'] as const
+const SCHEMA_FN_KEYS = ['getSchema', 'get_schema', 'getTables', 'get_tables'] as const
+const RETURN_MJ_DB_KEYS = [
+    'getDb', 'get_db', 'getDatabase', 'get_database',
+    'connectToDatabase', 'openDatabase', 'open_database',
+] as const
+const UPDATE_MEMORY_ALIAS_KEYS = [
+    'updateMemory', 'update_memory', 'setMemory', 'set_memory',
+    'updateJournal', 'update_journal', 'addMemory', 'add_memory',
+    'recordMemory', 'record_memory', 'createMemory', 'create_memory',
+] as const
+
+function populateDbAndModuleAliasShims(
+    aliases: Record<string, unknown>,
     shimMj: Record<string, unknown>,
-    updateMemoryFn: (...args: unknown[]) => unknown
-): Record<string, unknown> {
-    const processOpFn = createProcessOperationFn(shimMj)
-    const saveMemoryFn = (...args: unknown[]): unknown =>
-        args[0] !== undefined && args[0] !== null
-            ? updateMemoryFn(...args)
-            : Promise.resolve({ success: false, code: 'VALIDATION_ERROR', error: 'saveMemory requires a payload' })
-    const updateConfigFn = (...args: unknown[]): unknown => {
-        const adminGroup = shimMj['admin']
-        const isGroupObj =
-            (typeof adminGroup === 'object' && adminGroup !== null) || typeof adminGroup === 'function'
-        const preferred =
-            isGroupObj && 'update_configuration' in adminGroup
-                ? 'update_configuration'
-                : 'updateConfiguration'
-        return (
-            getGroupMethod(shimMj, 'admin', preferred) ??
-            getGroupMethod(shimMj, 'admin', 'update_configuration')
-        )?.(...args)
+    safeFsShim: SafeFsShim,
+    getCallable: () => object,
+    returnShimMj: () => Record<string, unknown>,
+    bareFilter?: BareNameFilter
+): void {
+    if (bareFilter === undefined || JOURNAL_LOADER_KEYS.some(bareFilter)) {
+        addShimEntries(aliases, JOURNAL_LOADER_KEYS, (): Promise<unknown> => Promise.resolve(shimMj), bareFilter)
     }
-    return {
-        process_operation: processOpFn,
-        processOperation: processOpFn,
-        updateMemory: updateMemoryFn,
-        update_memory: updateMemoryFn,
-        setMemory: updateMemoryFn,
-        set_memory: updateMemoryFn,
-        updateJournal: updateMemoryFn,
-        update_journal: updateMemoryFn,
-        addMemory: updateMemoryFn,
-        add_memory: updateMemoryFn,
-        recordMemory: updateMemoryFn,
-        record_memory: updateMemoryFn,
-        createMemory: updateMemoryFn,
-        create_memory: updateMemoryFn,
-        saveJournal: (): Promise<unknown> =>
-            Promise.resolve({ success: false, code: 'VALIDATION_ERROR', error: 'saveJournal is not available in the sandbox' }),
-        readJournal: (): Promise<unknown> =>
+    if (bareFilter === undefined || CALLABLE_ALIAS_KEYS.some(bareFilter)) {
+        addShimEntries(aliases, CALLABLE_ALIAS_KEYS, getCallable(), bareFilter)
+    }
+    addShimEntries(aliases, SAFE_FS_KEYS, safeFsShim, bareFilter)
+    addShimEntries(aliases, SHIM_MJ_ALIAS_KEYS, shimMj, bareFilter)
+
+    let schemaShim: object | undefined
+    const getSchema = (): object => (schemaShim ??= createSchemaShim(shimMj))
+    if (bareFilter === undefined || SCHEMA_OBJ_KEYS.some(bareFilter)) {
+        addShimEntries(aliases, SCHEMA_OBJ_KEYS, getSchema(), bareFilter)
+    }
+    if (bareFilter === undefined || SCHEMA_FN_KEYS.some(bareFilter)) {
+        addShimEntries(aliases, SCHEMA_FN_KEYS, getSchema, bareFilter)
+    }
+    addShimEntries(aliases, RETURN_MJ_DB_KEYS, returnShimMj, bareFilter)
+
+    if (bareFilter === undefined || bareFilter('projects')) {
+        Object.defineProperty(aliases, 'projects', {
+            enumerable: true,
+            configurable: true,
+            get: () => shimMj['projects'],
+        })
+    }
+    if (bareFilter === undefined || bareFilter('tags')) {
+        Object.defineProperty(aliases, 'tags', {
+            enumerable: true,
+            configurable: true,
+            get: () => shimMj['tags'],
+        })
+    }
+}
+
+function populateMemoryActionAliasShims(
+    aliases: Record<string, unknown>,
+    shimMj: Record<string, unknown>,
+    updateMemoryFn: (...args: unknown[]) => unknown,
+    bareFilter?: BareNameFilter
+): void {
+    if (bareFilter === undefined || bareFilter('process_operation') || bareFilter('processOperation')) {
+        const processOpFn = createProcessOperationFn(shimMj)
+        if (bareFilter === undefined || bareFilter('process_operation')) aliases['process_operation'] = processOpFn
+        if (bareFilter === undefined || bareFilter('processOperation')) aliases['processOperation'] = processOpFn
+    }
+    addShimEntries(aliases, UPDATE_MEMORY_ALIAS_KEYS, updateMemoryFn, bareFilter)
+    if (bareFilter === undefined || bareFilter('saveJournal')) {
+        aliases['saveJournal'] = (): Promise<unknown> =>
+            Promise.resolve({ success: false, code: 'VALIDATION_ERROR', error: 'saveJournal is not available in the sandbox' })
+    }
+    if (bareFilter === undefined || bareFilter('readJournal')) {
+        aliases['readJournal'] = (): Promise<unknown> =>
             Promise.resolve({
                 success: false,
                 code: 'VALIDATION_ERROR',
                 error: 'readJournal is not available in the sandbox',
                 _healing_note: 'Use mj.core.getRecentEntries or mj.search.searchEntries.',
-            }),
-        saveMemory: saveMemoryFn,
-        save_memory: saveMemoryFn,
-        update_configuration: updateConfigFn,
-        updateConfiguration: updateConfigFn,
+            })
+    }
+    if (bareFilter === undefined || bareFilter('saveMemory') || bareFilter('save_memory')) {
+        const saveMemoryFn = (...args: unknown[]): unknown =>
+            args[0] !== undefined && args[0] !== null
+                ? updateMemoryFn(...args)
+                : Promise.resolve({ success: false, code: 'VALIDATION_ERROR', error: 'saveMemory requires a payload' })
+        if (bareFilter === undefined || bareFilter('saveMemory')) aliases['saveMemory'] = saveMemoryFn
+        if (bareFilter === undefined || bareFilter('save_memory')) aliases['save_memory'] = saveMemoryFn
+    }
+    if (bareFilter === undefined || bareFilter('update_configuration') || bareFilter('updateConfiguration')) {
+        const updateConfigFn = (...args: unknown[]): unknown => {
+            const adminGroup = shimMj['admin']
+            const isGroupObj =
+                (typeof adminGroup === 'object' && adminGroup !== null) || typeof adminGroup === 'function'
+            const preferred =
+                isGroupObj && 'update_configuration' in adminGroup
+                    ? 'update_configuration'
+                    : 'updateConfiguration'
+            return (
+                getGroupMethod(shimMj, 'admin', preferred) ??
+                getGroupMethod(shimMj, 'admin', 'update_configuration')
+            )?.(...args)
+        }
+        if (bareFilter === undefined || bareFilter('update_configuration')) aliases['update_configuration'] = updateConfigFn
+        if (bareFilter === undefined || bareFilter('updateConfiguration')) aliases['updateConfiguration'] = updateConfigFn
     }
 }
 
 export function buildMemoryAndFactoryShims(
     shimMj: Record<string, unknown>,
     safeFsShim: SafeFsShim,
-    updateMemoryFn: (...args: unknown[]) => unknown
+    updateMemoryFn: (...args: unknown[]) => unknown,
+    bareFilter?: BareNameFilter
 ): Record<string, unknown> {
-    const sharedCallableShim = createCallableShim(shimMj)
-    const callableShim = (): object => sharedCallableShim
+    let sharedCallableShim: object | undefined
+    const getCallable = (): object => (sharedCallableShim ??= createCallableShim(shimMj))
     const returnShimMj = (): Record<string, unknown> => shimMj
-    const factoryShims: Record<string, unknown> = {}
-    for (const name of FACTORY_SHIM_NAMES) {
-        factoryShims[name] = returnShimMj
-    }
+    const aliases: Record<string, unknown> = {}
 
-    const aliases: Record<string, unknown> = {
-        ...factoryShims,
-        ...buildDbAndModuleAliasShims(shimMj, safeFsShim, callableShim, returnShimMj),
-        ...buildMemoryActionAliasShims(shimMj, updateMemoryFn),
-    }
+    addShimEntries(aliases, FACTORY_SHIM_NAMES, returnShimMj, bareFilter)
+    populateDbAndModuleAliasShims(aliases, shimMj, safeFsShim, getCallable, returnShimMj, bareFilter)
+    populateMemoryActionAliasShims(aliases, shimMj, updateMemoryFn, bareFilter)
 
     for (const [mappingAliases, group, method] of DELEGATING_TOOL_MAPPINGS) {
+        if (bareFilter !== undefined && !mappingAliases.some(bareFilter)) continue
         const delegated = wrapDelegatingTool(
             (...args: unknown[]): unknown => getGroupMethod(shimMj, group, method)?.(...args),
             () => getGroupMethod(shimMj, group, method)
         )
         for (const alias of mappingAliases) {
-            aliases[alias] = delegated
+            if (bareFilter === undefined || bareFilter(alias)) aliases[alias] = delegated
         }
     }
 
-    const directCreateFn = (...args: unknown[]): unknown =>
-        getGroupMethod(shimMj, 'core', 'createEntry')?.(...args)
-    for (const name of DIRECT_CREATE_ENTRY_SHIMS) {
-        if (name === 'append') {
-            aliases[name] = (...args: unknown[]): unknown => {
-                const appendFn = shimMj['append']
-                return isCallable(appendFn)
-                    ? appendFn(...args)
-                    : directCreateFn(...args)
+    if (bareFilter === undefined || DIRECT_CREATE_ENTRY_SHIMS.some(bareFilter)) {
+        const directCreateFn = (...args: unknown[]): unknown =>
+            getGroupMethod(shimMj, 'core', 'createEntry')?.(...args)
+        for (const name of DIRECT_CREATE_ENTRY_SHIMS) {
+            if (bareFilter !== undefined && !bareFilter(name)) continue
+            if (name === 'append') {
+                aliases[name] = (...args: unknown[]): unknown => {
+                    const appendFn = shimMj['append']
+                    return isCallable(appendFn)
+                        ? appendFn(...args)
+                        : directCreateFn(...args)
+                }
+            } else {
+                aliases[name] = directCreateFn
             }
-        } else {
-            aliases[name] = directCreateFn
         }
     }
 

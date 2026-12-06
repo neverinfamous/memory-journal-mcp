@@ -1,9 +1,10 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_CLOCK, ICON_TEAM } from '../../constants/icons.js'
 import {
+    withCacheHints,
     withPriority,
     ASSISTANT_FOCUSED,
-    } from '../../utils/resource-annotations.js'
+} from '../../utils/resource-annotations.js'
 import type {
     InternalResourceDef,
     ResourceContext,
@@ -211,7 +212,7 @@ export function getTeamResourceDefinitions(): InternalResourceDef[] {
                 'Recent entries from the team database. Requires TEAM_DB_PATH configuration.',
             mimeType: 'application/json',
             icons: [ICON_CLOCK],
-            annotations: withPriority(0.7, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
             handler: handleTeamRecentResource,
         },
         {
@@ -221,7 +222,7 @@ export function getTeamResourceDefinitions(): InternalResourceDef[] {
             description: 'Entry counts, types, and contributor breakdown for the team database.',
             mimeType: 'application/json',
             icons: [ICON_TEAM],
-            annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
             handler: handleTeamStatisticsResource,
         },
     ]

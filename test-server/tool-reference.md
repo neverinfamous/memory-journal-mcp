@@ -6,7 +6,7 @@ Complete reference of all tools organized by logical tool groups. Each group aut
 >
 > Use [Tool Filtering](#-tool-filtering) to select the groups you need. See [Code Mode](#-recommended-code-mode-maximum-token-savings) for the `mj.*` API that exposes every tool below through sandboxed JavaScript.
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
+> **Note**: When updating schemas or validation logic, follow Zod 4 Standard Schema and safe parsing best practices.
 
 ---
 
@@ -42,14 +42,14 @@ Entry lifecycle — create, retrieve, tags, and test.
 | Tool                   | Description                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------- |
 | `create_entry`         | Create a new journal entry with context and tags. Supports `workspace_id` for multi-tenancy, `auto_link: true` for deterministic same-session/shared-anchor linking, and returns `suggested_links` when `relationships` is omitted. |
-| `get_entry_by_id`      | Get a specific journal entry by ID with full details (`source: "team"` queries Team DB). |
+| `get_entry_by_id`      | Get a specific journal entry by ID with full details, relationships, and persisted `anchors` (`source: "team"` queries Team DB; supports `compact`/`max_content_chars`). |
 | `get_recent_entries`   | Get recent journal entries. Supports `sort_by` (timestamp or importance), cursor pagination, and `workspace_id`.          |
 | `get_entry_history`    | Get the revision history of a specific journal entry (capped at 10 revisions).     |
 | `test_simple`          | Simple test tool that just returns a message.                                      |
 | `test_error_handling`  | Test tool for validating error handler responses.                                  |
 | `trigger_progress`     | Test tool to trigger an MCP progress notification sequence.                        |
 | `list_tags`            | List all available tags.                                                           |
-| `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors.                       |
+| `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors (setting status to `valid` stamps `reviewed_at` as the baseline for future staleness checks). |
 
 ---
 
@@ -59,12 +59,12 @@ Full-text, date-range, and semantic/vector search.
 
 | Tool                     | Description                                                                                                                                                                                              |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Supports `workspace_id`, filters, `sort_by`, cursor pagination, facets, and highlights. |
-| `search_by_date_range`   | Search journal entries within a date range with optional filters, `workspace_id`, `sort_by`, and cursor pagination.                                                                                                |
-| `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings.                                                                                                                                   |
-| `get_vector_index_stats` | Get statistics about the semantic search vector index.                                                                                                                                                   |
+| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
+| `search_by_date_range`   | Search journal entries within a date range with optional filters, `workspace_id`, `sort_by`, `compact`/`max_content_chars`, and cursor pagination.                                                                                                |
+| `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings (chunk-pooled with anchor paths).                                                                                                              |
+| `get_vector_index_stats` | Get statistics about the semantic search vector index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`).                                                                                   |
 | `list_deleted_entries`   | List recently soft-deleted entries that can be restored.                                                                                                                                                 |
-| `cross_team_search`      | Search across multiple configured team databases simultaneously. Returns results with team_db labels. Read-only and degrades gracefully. |
+| `cross_team_search`      | Search across multiple configured team databases simultaneously (supports structural filters, `compact`, `max_content_chars`, `include_neighbors`, `matchStrategy`). Returns results with `team_db` labels. Read-only and degrades gracefully. |
 
 ---
 
@@ -99,7 +99,7 @@ Export and import journal data in multiple formats, including Markdown roundtrip
 | `export_entries`  | Export journal entries to JSON or Markdown format.                         |
 | `export_markdown` | Export the entire journal to a structured directory of Markdown files.     |
 | `import_markdown` | Import a structured directory of Markdown files into the journal database. |
-| `import_external` | Import knowledge management exports (Notion, Obsidian, Logseq) into the journal. normalizes wikilinks, YAML frontmatter, and block hierarchies. |
+| `import_external` | Import knowledge management exports (Notion, Obsidian, Logseq) into the journal. Normalizes wikilinks, YAML frontmatter, and block hierarchies. |
 
 ---
 
@@ -115,14 +115,14 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | `delete_project`       | Remove a project from the global registry.                                                                                                                             |
 | `get_project`          | Get details of a specific registered project.                                                                                                                          |
 | `list_projects`        | List all registered projects.                                                                                                                                          |
-| `update_entry`         | Update an existing journal entry (content, type, tags, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup while `target_workspace_id` with `workspace_id: '*'` migrates workspace). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
+| `update_entry`         | Update an existing journal entry (content, type, tags, `anchors` replacement with vector re-indexing, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup while `target_workspace_id` with `workspace_id: '*'` migrates workspace). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `delete_entry`         | Delete a journal entry (soft delete with timestamp).                                                                                                                   |
 | `restore_entry`        | Restore a soft-deleted journal entry.                                                                                                                                  |
 | `merge_tags`           | Merge one tag into another to consolidate similar tags (e.g., merge "phase-2" into "phase2"). The source tag is deleted after merge.                                   |
-| `rebuild_vector_index` | Rebuild the semantic search vector index from all existing entries.                                                                                                    |
+| `rebuild_vector_index` | Rebuild the semantic search vector index from all existing entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds).        |
 | `add_to_vector_index`  | Add a specific entry to the semantic search vector index.                                                                                                              |
 | `batch_create_entries` | Create multiple journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
-| `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch). Pass `expected_version` per entry for optimistic locking.                                                                                    |
+| `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing). Pass `expected_version` per entry for optimistic locking. |
 | `batch_delete_entries` | Delete multiple existing journal entries in a single transaction (Max 50 per batch).                                                                                    |
 | `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). |
 | `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM`. |
@@ -145,6 +145,7 @@ GitHub integration — Issues, PRs, context, Kanban boards, Milestones, Insights
 | `move_kanban_item`               | Move a Kanban item to a different status column. Requires the project board to have a Status field.                                       |
 | `add_kanban_item`                | Attach an existing GitHub issue to a GitHub Project v2 Kanban board as an item.                                                           |
 | `delete_kanban_item`             | Remove an item from a GitHub Project v2 Kanban board without deleting the underlying issue.                                               |
+| `create_github_project`          | Create a new GitHub Project v2 (Kanban board) under a user or organization, optionally copying a template project (`template_project_number`) and linking to a repository. |
 | `create_github_issue_with_entry` | Create a GitHub issue AND automatically create a linked journal entry documenting the issue creation.                                     |
 | `close_github_issue_with_entry`  | Close a GitHub issue AND create a journal entry documenting the resolution.                                                               |
 | `get_github_milestones`          | List GitHub milestones for the repository with completion percentages and due dates.                                                      |
@@ -168,7 +169,7 @@ Commit history mining, release tracking, and commit analytics using vendored `li
 | `get_release_info`        | Get the latest 10 commits at a git reference (branch, tag, or commit; defaults to HEAD).                                                   |
 | `get_unreleased_commits`  | Track commits since the latest reachable SemVer tag (default 100, max 5000; falls back to recent commits when untagged).                  |
 | `analyze_commit_patterns` | Analyze commit history for type, author, breaking-change, line-delta, impact, and category breakdowns (default `maxCount`: 50, max 10000). |
-| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history (requires a registered `projectRegistry` path for the target workspace).       |
+| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history since `max(entry timestamp, reviewed_at)` (`500`-commit fail-closed scan, ignoring `docs`/`style`/`chore(docs\|badges)` commits and reverting `stale` → `valid` when 0 semantic commits remain). |
 
 ---
 
@@ -194,7 +195,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | Tool                   | Description                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
 | `team_create_entry`    | Create an entry in the team database for sharing with collaborators.                            |
-| `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships and importance score. |
+| `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships, importance score, and persisted `anchors`. |
 | `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (`timestamp`, `importance`, or `blended`) and cursor pagination.        |
 | `team_list_tags`       | List all tags used in the team database with usage counts.                                      |
 
@@ -202,7 +203,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                        | Description                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `team_search`               | Search team entries using FTS5 full-text search or tag filtering (semantic search uses `team_semantic_search`). Supports `sort_by` (`timestamp`, `importance`, or `blended`), cursor pagination, `include_archived`, `fuzzy_match` (typo tolerance), and `auto_correct`. |
+| `team_search`               | Search team entries using FTS5 + trigram/relaxed cascade (`matchStrategy`) or structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`, `compact`, `max_content_chars`, `include_neighbors`). Supports `sort_by` (`timestamp`, `importance`, or `blended`), cursor pagination, `include_archived`, `fuzzy_match`, and `auto_correct`. |
 | `team_search_by_date_range` | Search team entries within a date range with optional filters, `sort_by` (`timestamp`, `importance`, or `blended`), and cursor pagination. |
 | `team_list_deleted_entries` | List recently soft-deleted team entries that can be restored. Requires TEAM_DB_PATH. |
 
@@ -210,12 +211,12 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                | Description                                                                                                                                               |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `team_update_entry` | Update a team entry (content, type, tags, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup and is immutable). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
+| `team_update_entry` | Update a team entry (content, type, tags, `anchors` replacement with vector re-indexing, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup and is immutable). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
 | `team_delete_entry` | Soft-delete a team entry (marks as deleted, preservable).                                                                                                 |
 | `team_restore_entry`| Restore a soft-deleted team entry. Requires TEAM_DB_PATH.                                                                                                 |
 | `team_merge_tags`   | Merge a source tag into a target tag in the team database.                                                                                                |
 | `team_batch_create_entries` | Create multiple team journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
-| `team_batch_update_entries` | Update multiple existing team journal entries in a single transaction (Max 50 per batch). Pass `expected_version` per entry for optimistic locking.                                                                                    |
+| `team_batch_update_entries` | Update multiple existing team journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing). Pass `expected_version` per entry for optimistic locking. |
 | `team_batch_delete_entries` | Delete multiple existing team journal entries in a single transaction (Max 50 per batch).                                                                                    |
 
 ### Analytics
@@ -254,8 +255,8 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | Tool                          | Description                                                                                               |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `team_semantic_search`        | Perform semantic/vector search on team entries using AI embeddings. Requires TEAM_DB_PATH.                |
-| `team_get_vector_index_stats` | Get statistics about the team vector search index (item count, model, dimensions). Requires TEAM_DB_PATH. |
-| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries. Requires TEAM_DB_PATH.      |
+| `team_get_vector_index_stats` | Get statistics about the team vector search index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`). Requires TEAM_DB_PATH. |
+| `team_rebuild_vector_index`   | Rebuild the team semantic search vector index from all existing team entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds). Requires TEAM_DB_PATH. |
 | `team_add_to_vector_index`    | Add a specific team entry to the semantic search vector index. Requires TEAM_DB_PATH.                     |
 
 
@@ -292,14 +293,15 @@ Control which tools are exposed via `MEMORY_JOURNAL_MCP_TOOL_FILTER` (or CLI: `-
 | `starter`            | Core + search + codemode         |
 | `essential`          | Minimal footprint                |
 | `readonly`           | `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode` filtered to `readOnlyHint: true` (plus `update_configuration` & `mj_execute_code`) |
+| `-write` / `+write`  | Exclude or re-enable all mutating tools (`readOnlyHint: false`) |
 | `-github`            | Exclude a group                  |
 | `-github,-analytics` | Exclude multiple groups          |
 
-**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
+**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-write`/`+write` (disable/re-enable mutating tools) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
 
 **Custom Selection:** List individual tool names to create your own whitelist: `--tool-filter "create_entry,search_entries,semantic_search"`
 
-**Groups:** `core`, `search`, `analytics`, `relationships`, `io`, `admin`, `github`, `git`, `backup`, `team`, `codemode`
+**Groups:** `core`, `search`, `analytics`, `relationships`, `io` (legacy alias: `export`), `admin`, `github`, `git`, `backup`, `team`, `codemode`
 
 > **Note**: Both `update_configuration` and `mj_execute_code` are **always enabled** regardless of your filter to ensure you can never lock yourself out of the configuration system or Code Mode.
 

@@ -14,10 +14,8 @@ const hostSetImmediate = setImmediate
 import type { ProjectRegistryEntry } from '../types/index.js'
 import type { SandboxResult, ExecutionMetrics } from './types.js'
 import { transformAutoReturn } from './auto-return.js'
-import { validateSandboxCode } from './security.js'
-import { DEFAULT_SECURITY_CONFIG } from './types.js'
-import { readProjectRegistryPayload, setActiveProjectRegistry } from './normalizers/generic-field-aliases.js'
-import { buildApiProxy } from './worker-api-proxy.js'
+import { readProjectRegistryPayload, setActiveProjectRegistry } from './worker/registry-state.js'
+import { buildWorkerApiProxyCore } from './worker/worker-api-proxy-core.js'
 import { hardenOuterFunctionPrototypes } from './worker/prototype-hardening.js'
 import { schedulePrewarmContext, takePrewarmedContext } from './worker/prewarmed-context.js'
 import { createExecutionRpcBridge, type ExecutionRpcBridge } from './worker/execution-rpc-bridge.js'
@@ -43,7 +41,7 @@ import {
 } from './worker/script-and-metadata-cache.js'
 import { hasUnbalancedClosingDelimiter, stripCommentsAndStrings } from './security-stripper.js'
 
-// [L4] Hardening failures are fatal: refuse to execute any user code in a half-hardened realm.
+// [INVARIANT] Hardening failures are fatal: refuse to execute any user code in a half-hardened realm.
 const hardeningFailures = hardenOuterFunctionPrototypes()
 const hardeningError =
     hardeningFailures.length > 0
@@ -66,7 +64,7 @@ function postExecutionFailure(reason: unknown): void {
         metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
         ...(formatted.stack !== undefined ? { stack: formatted.stack } : {}),
     }
-    // [H1] Mark async-error failures fatal so WorkerSandbox evicts any still-running background timers/microtasks.
+    // [INVARIANT] Mark async-error failures fatal so WorkerSandbox evicts any still-running background timers/microtasks.
     try {
         parentPort?.postMessage({ type: 'RESULT', id, result, fatal: true })
     } catch {
@@ -89,8 +87,15 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
     } = options
     const frozenContextObj =
         contextObj !== undefined ? deepFreezeContextClone(contextObj) : undefined
-    const mjApi = buildApiProxy(rpcFn, methodList, schemaList, readonlyMode, frozenContextObj, true, healingEnabled)
-    Object.freeze(mjApi)
+    const mjApi = buildWorkerApiProxyCore(
+        rpcFn,
+        methodList,
+        schemaList,
+        readonlyMode,
+        frozenContextObj,
+        true,
+        healingEnabled
+    )
 
     const safeFsShim = createSafeFsShim(frozenContextObj)
     const executeCodeFnRef: { current?: (...args: unknown[]) => Promise<unknown> } = {}
@@ -136,6 +141,7 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
             activeTimers,
             ...(healingEnabled !== undefined ? { healingEnabled } : {}),
             ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
+            ...(options.bareGlobalCode !== undefined ? { bareGlobalCode: options.bareGlobalCode } : {}),
         },
         sandbox
     )
@@ -185,18 +191,7 @@ function makeZeroMetricError(error: string): SandboxResult {
 
 function prepareTransformedSandboxCode(code: string): { transformed: string } | { error: string } {
     const transformed = transformAutoReturn(code)
-    let strippedForBalance: string | undefined
-    if (transformed !== code) {
-        const postValidation = validateSandboxCode(transformed, {
-            ...DEFAULT_SECURITY_CONFIG,
-            maxCodeLength: DEFAULT_SECURITY_CONFIG.maxCodeLength + 32,
-        })
-        if (!postValidation.valid) {
-            return { error: postValidation.errors.join('; ') }
-        }
-        strippedForBalance = postValidation.strippedCode
-    }
-    if (hasUnbalancedClosingDelimiter(strippedForBalance ?? stripCommentsAndStrings(transformed))) {
+    if (hasUnbalancedClosingDelimiter(stripCommentsAndStrings(transformed))) {
         return { error: 'Syntax error in Code Mode execution: unbalanced closing delimiter' }
     }
     return { transformed }
@@ -271,6 +266,7 @@ async function executeCode(
             projectRegistryRaw: parsedRegistry,
             activeTimers,
             ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
+            bareGlobalCode: code,
         })
         const rawExecution: unknown = rawCached.script.runInContext(context, { timeout: vmTimeoutMs })
         const result: unknown = await Promise.resolve(rawExecution)
@@ -283,7 +279,7 @@ async function executeCode(
         }
         return { success: true, result, metrics }
     } catch (err) {
-        // [L2] Close lifecycle, timers, and RPC bridge BEFORE formatVmErrorResult invokes
+        // [INVARIANT] Close lifecycle, timers, and RPC bridge BEFORE formatVmErrorResult invokes
         // untrusted [Symbol.toPrimitive]/toString() hooks on thrown sandbox values.
         teardownSandboxExecution(executionLifecycle, activeTimers)
         bridge.closeBridge('Sandbox execution failed')
@@ -391,7 +387,7 @@ async function handleExecuteMessage(msg: ExecuteWorkerMessage): Promise<void> {
                 healingEnabled: msg.healingEnabled,
             }
         )
-        // [M11] Close the RPC bridge strictly BEFORE serializeAndEnforceEgress invokes
+        // [INVARIANT] Close the RPC bridge strictly BEFORE serializeAndEnforceEgress invokes
         // untrusted toJSON()/getters so egress hooks cannot dispatch live Host RPCs.
         teardownExecutionLifecycle(executionLifecycle, activeTimers, bridge, 'Sandbox execution ended')
         // Serialize and run toJSON()/getters BEFORE draining V8 microtasks via hostSetImmediate

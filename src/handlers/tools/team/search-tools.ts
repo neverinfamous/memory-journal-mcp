@@ -1,7 +1,7 @@
 /**
- * Team Search Tools - 2 tools
+ * Team Search Tools - 3 tools
  *
- * Tools: team_search, team_search_by_date_range
+ * Tools: team_search, team_search_by_date_range, team_list_deleted_entries
  */
 
 import type { JournalEntry, ToolDefinition, ToolContext } from '../../../types/index.js'
@@ -9,6 +9,11 @@ import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { TEAM_DB_ERROR_RESPONSE, batchFetchAuthors, resolveTeamProjectNumber } from './helpers.js'
+import {
+    applyCompactAndTruncation,
+    attachOneHopNeighbors,
+} from '../search/result-enrichment.js'
+import type { EntryWithSource } from '../search/helpers.js'
 import {
     TeamSearchSchema,
     TeamSearchSchemaMcp,
@@ -35,7 +40,7 @@ function missingSearchProjectError(): Record<string, unknown> {
 function enrichSearchResultsWithAuthors(
     teamDb: TeamDbInstance,
     entries: JournalEntry[]
-): (JournalEntry & { author: string | null; source: 'team' })[] {
+): EntryWithSource[] {
     const authorMap = batchFetchAuthors(
         teamDb,
         entries.map((e) => e.id)
@@ -76,13 +81,32 @@ function executeTeamSearch(
             ? { excludeTags: input.exclude_tags }
             : {}),
         ...(input.entry_type !== undefined ? { entryType: input.entry_type } : {}),
+        ...(input.anchor_path !== undefined ? { anchorPath: input.anchor_path } : {}),
+        ...(input.exclude_invalidated_anchors ? { excludeInvalidatedAnchors: true } : {}),
+        ...(input.min_trust_score !== undefined ? { minTrustScore: input.min_trust_score } : {}),
+        ...(input.validation_status !== undefined ? { validationStatus: input.validation_status } : {}),
+        ...(input.session_id !== undefined ? { sessionId: input.session_id } : {}),
     })
-    const enriched = enrichSearchResultsWithAuthors(teamDb, result.entries)
+    let enriched: EntryWithSource[] = enrichSearchResultsWithAuthors(teamDb, result.entries)
+    if (input.include_neighbors) {
+        enriched = attachOneHopNeighbors(
+            enriched,
+            { teamDb },
+            { workspaceId: wsId, projectNumber, includeArchived: input.include_archived }
+        )
+    }
+    if (input.compact || input.max_content_chars !== undefined) {
+        enriched = applyCompactAndTruncation(enriched, {
+            compact: input.compact,
+            maxContentChars: input.max_content_chars,
+        })
+    }
     return {
         success: true,
         entries: enriched,
         count: enriched.length,
         degraded: result.degraded ?? false,
+        ...(result.matchStrategy !== undefined ? { matchStrategy: result.matchStrategy } : {}),
         next_cursor: result.nextCursor,
         suggestions: result.suggestions,
         correctedQuery: result.correctedQuery,

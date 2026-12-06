@@ -7,11 +7,21 @@ import { getRequestContext } from '../../../../utils/request-context.js'
 function preprocessSearchAuditLog(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
+    const needsDateRange =
+        val['date_range'] === undefined &&
+        (val['start_date'] !== undefined || val['end_date'] !== undefined)
+    const needsToolName =
+        val['tool_name'] === undefined &&
+        (typeof val['action'] === 'string' ||
+            typeof val['query'] === 'string' ||
+            typeof val['q'] === 'string' ||
+            typeof val['tool'] === 'string')
+    const needsStatus = typeof val['success'] === 'boolean' && val['status'] === undefined
+    const needsUser = typeof val['target_user'] === 'string' && val['user'] === undefined
+    if (!needsDateRange && !needsToolName && !needsStatus && !needsUser) return val
+
     const obj: Record<string, unknown> = { ...val }
-    if (
-        obj['date_range'] === undefined &&
-        (obj['start_date'] !== undefined || obj['end_date'] !== undefined)
-    ) {
+    if (needsDateRange) {
         obj['date_range'] = {
             start: obj['start_date'],
             end: obj['end_date'],
@@ -35,11 +45,11 @@ function preprocessSearchAuditLog(val: unknown): unknown {
         obj['tool_name'] = obj['tool']
         delete obj['tool']
     }
-    if (typeof obj['success'] === 'boolean' && obj['status'] === undefined) {
+    if (needsStatus) {
         obj['status'] = obj['success']
         delete obj['success']
     }
-    if (typeof obj['target_user'] === 'string' && obj['user'] === undefined) {
+    if (needsUser) {
         obj['user'] = obj['target_user']
         delete obj['target_user']
     }
@@ -244,12 +254,26 @@ export const OptimizeDatabaseOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
+const VectorRebuildProgressOutputSchema = z.object({
+    inProgress: z.boolean(),
+    processed: z.number(),
+    total: z.number(),
+    indexed: z.number(),
+    failed: z.number(),
+    startedAt: z.string(),
+})
+
 export const RebuildVectorIndexOutputSchema = z
     .object({
         success: z.boolean().optional(),
         partial: z.boolean().optional(),
+        started: z.boolean().optional(),
+        alreadyRunning: z.boolean().optional(),
+        totalEntries: z.number().optional(),
         entriesIndexed: z.number().optional(),
         failedEntries: z.number().optional(),
+        rebuildInProgress: z.boolean().optional(),
+        rebuildProgress: VectorRebuildProgressOutputSchema.optional(),
         warning: z.string().optional(),
         error: z.string().optional(),
     })
@@ -327,6 +351,15 @@ export const GetProjectSchemaMcp = z.preprocess(
     (val: unknown) => {
         if (getRequestContext()?.agentHealing === false) return val
         if (typeof val === 'object' && val !== null) {
+            if (
+                !Array.isArray(val) &&
+                typeof Reflect.get(val, 'name') === 'string' &&
+                !Object.hasOwn(val, 'project_name') &&
+                !Object.hasOwn(val, 'project') &&
+                !Object.hasOwn(val, 'id')
+            ) {
+                return val
+            }
             const obj: Record<string, unknown> = { ...val }
             if (obj['name'] === undefined) {
                 if ('project_name' in obj && typeof obj['project_name'] === 'string') {

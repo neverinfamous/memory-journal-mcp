@@ -158,6 +158,7 @@ export class WorkerSandboxPool {
         const nextWaiter = this.waitQueue.shift()
         if (nextWaiter === undefined) return
         clearTimeout(nextWaiter.timer)
+        // [INVARIANT] Reserve sandbox before resolving waiter so concurrent execute() calls cannot steal it before microtask resume.
         this.reservedSandboxes.add(sandbox)
         nextWaiter.resolve(sandbox)
     }

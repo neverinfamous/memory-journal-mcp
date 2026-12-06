@@ -31,7 +31,7 @@ export interface BadgeMetrics {
 const CoverageSummarySchema = z.object({
     total: z.object({
         lines: z.object({
-            pct: z.number().finite().min(0).max(100),
+            pct: z.number().min(0).max(100),
         }),
     }),
 })

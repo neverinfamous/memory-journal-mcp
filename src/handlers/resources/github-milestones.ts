@@ -1,6 +1,6 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_MILESTONE } from '../../constants/icons.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
@@ -108,7 +108,7 @@ async function handleGitHubMilestoneDetailResource(
     }
 }
 
-/** Build milestone resource definitions (extracted from `resources/github.ts`, Appendix A). */
+/** Build milestone resource definitions (extracted from `resources/github.ts`). */
 export function createGitHubMilestoneResources(resourceMilestoneLimit: number): InternalResourceDef[] {
     return [
         {
@@ -119,7 +119,7 @@ export function createGitHubMilestoneResources(resourceMilestoneLimit: number): 
                 'Open GitHub milestones with completion percentages, due dates, and issue counts',
             mimeType: 'application/json',
             icons: [ICON_MILESTONE],
-            annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
             handler: (uri: string, context: ResourceContext) =>
                 handleGitHubMilestonesListResource(uri, context, resourceMilestoneLimit),
         },
@@ -131,7 +131,7 @@ export function createGitHubMilestoneResources(resourceMilestoneLimit: number): 
                 'Detailed view of a single GitHub milestone with completion progress and issue counts. Use get_github_issues with the milestone filter for individual issue details.',
             mimeType: 'application/json',
             icons: [ICON_MILESTONE],
-            annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
             handler: handleGitHubMilestoneDetailResource,
         },
     ]

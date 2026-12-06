@@ -1,6 +1,6 @@
 import type { RepoInfo, IssueDetails, PullRequestDetails, LocalGitStatus, RateLimitSnapshot, GitHubRateLimitResponse } from './types.js'
 import { GitHubClient } from './client.js'
-import { IssuesManager } from './issues.js'
+import { IssuesManager, type IssueOrPrSummary } from './issues.js'
 import { PullRequestsManager } from './pull-requests.js'
 import { ProjectsManager } from './projects.js'
 import { MilestonesManager } from './milestones.js'
@@ -20,26 +20,26 @@ import type {
     CopilotReviewSummary,
     ProjectContext,
     KanbanBoard,
+    CreateGitHubProjectOptions,
     RepoStats,
     TrafficData,
     TrafficReferrer,
     PopularPath,
 } from '../../types/index.js'
+import type { CreateProjectResult } from './project-create.js'
 
 export type { RepoInfo, IssueDetails, PullRequestDetails }
 
-// Removed global cache pool
-
-/**
- * Factory method for creating a GitHubIntegration instance.
- * Pools instances by working directory on the ServerRuntime to prevent state bleed
- * and cross-project coupling, as identified in the Copilot Security Audit.
- */
 import { createHash } from 'node:crypto'
 import * as path from 'node:path'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { logger } from '../../utils/logger.js'
 
+/**
+ * Factory method for creating a GitHubIntegration instance.
+ * Pools instances by normalized working directory and a 12-char SHA-256 prefix
+ * of `effectiveToken` on ServerRuntime to prevent state bleed and cross-project coupling.
+ */
 export function getGitHubIntegration(
     workingDir = '.',
     runtime?: ServerRuntime,
@@ -145,6 +145,14 @@ export class GitHubIntegration {
 
     async getIssue(owner: string, repo: string, issueNumber: number): Promise<IssueDetails | null> {
         return this.issuesManager.getIssue(owner, repo, issueNumber)
+    }
+
+    async getIssueOrPrSummary(
+        owner: string,
+        repo: string,
+        issueNumber: number
+    ): Promise<IssueOrPrSummary | null> {
+        return this.issuesManager.getIssueOrPrSummary(owner, repo, issueNumber)
     }
 
     async getIssueComments(
@@ -273,7 +281,7 @@ export class GitHubIntegration {
             target === undefined ||
             ((detected.owner?.toLowerCase() ?? '') === target.owner.toLowerCase() &&
                 (detected.repo?.toLowerCase() ?? '') === target.repo.toLowerCase())
-        // [INVARIANT] H24: When an explicit target differs from CWD's detected repo, never leak
+        // [INVARIANT] When an explicit target differs from CWD's detected repo, never leak
         // CWD branch, remoteUrl, or HEAD commit onto the target repo context.
         const repoInfo =
             target !== undefined
@@ -345,6 +353,14 @@ export class GitHubIntegration {
         return this.projectsManager.getProjectKanban(owner, projectNumber, repo, abortSignal)
     }
 
+    async getProjectId(
+        owner: string,
+        projectNumber: number,
+        repo?: string
+    ): Promise<string | null> {
+        return this.projectsManager.getProjectId(owner, projectNumber, repo)
+    }
+
     async moveProjectItem(
         projectId: string,
         itemId: string,
@@ -371,6 +387,10 @@ export class GitHubIntegration {
         itemId: string
     ): Promise<{ success: boolean; error?: string }> {
         return this.projectsManager.deleteProjectItem(projectId, itemId)
+    }
+
+    async createProject(options: CreateGitHubProjectOptions): Promise<CreateProjectResult> {
+        return this.projectsManager.createProject(options)
     }
 
     async getMilestones(

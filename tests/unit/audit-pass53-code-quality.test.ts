@@ -188,12 +188,17 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
         const when = new Date('2026-11-20T00:00:00.000Z')
         const link = new URL('https://example.com/path')
 
-        logger.info('pass53 test', {
-            when,
-            link,
-            a: shared,
-            b: shared,
-        })
+        logger.setLevel('info')
+        try {
+            logger.info('pass53 test', {
+                when,
+                link,
+                a: shared,
+                b: shared,
+            })
+        } finally {
+            logger.setLevel('error')
+        }
 
         const output = writes.join('')
         expect(output).toContain('2026-11-20T00:00:00.000Z')
@@ -202,6 +207,7 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
 
         const sent: unknown[] = []
         const mcpLogger = new McpLogger()
+        mcpLogger.setLevel('info')
         mcpLogger.setServer({
             sendLoggingMessage: (params) => {
                 sent.push(params)
@@ -228,7 +234,7 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass53 and includes Pass 53 guidance', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = def.handler({ target: 'memory-journal-mcp' }, {
             searchByDateRange: () => [],
@@ -236,9 +242,6 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
             searchEntries: () => [],
         } as never) as { messages: { content: { text: string } }[] }
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-03-audit-pass124')
-        expect(text).toContain('node:async_hooks')
-        expect(text).toContain('process.exit(exitCode)')
-        expect(text).toContain('standalone DB encryption/migration scripts')
+        expect(text).toContain('Prompt revision: 2026-12-06-audit-pass149')
     })
 })

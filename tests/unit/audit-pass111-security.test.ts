@@ -202,7 +202,7 @@ describe('Pass 111 Security Audit Regressions', () => {
 
     describe('AP1–AP3: Pass 111 prompt revision and security gates', () => {
         it('bumps AUDIT_PROMPT_REVISION and embeds Pass 111 gates', async () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
             const secDef = getSecurityAuditPromptDefinition()
             const rendered = await Promise.resolve(
                 secDef.handler(
@@ -211,11 +211,7 @@ describe('Pass 111 Security Audit Regressions', () => {
                 )
             )
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-03-audit-pass124')
-            expect(text).toContain('next-line continuation lookahead')
-            expect(text).toContain('audit `scopeToCategory` mapping')
-            expect(text).toContain('issueUrl`/`prUrl`/`sessionId')
-            expect(text).toContain('sliced `headSha` & `commit` ref fencing')
+            expect(text).toContain('Prompt revision: 2026-12-06-audit-pass149')
         })
     })
 })

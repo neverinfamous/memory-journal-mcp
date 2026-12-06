@@ -28,15 +28,36 @@ const PROJECT_SCOPE_KEYS = [
 const NESTED_CONTAINER_KEYS = ['filters', 'filter', 'entry', 'metadata', 'context'] as const
 const BATCH_LIST_KEYS = ['updates', 'entries', 'items'] as const
 const REPO_ALIAS_KEYS = new Set(['repo', 'repo_name', 'repoName', 'repository'])
+const PROJECT_ALIAS_KEYS = [
+    'workspaceId',
+    'workspace',
+    'projectNumber',
+    'project_id',
+    'projectId',
+    'project_name',
+    'projectName',
+    'project',
+] as const
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
     return typeof val === 'object' && val !== null && !Array.isArray(val)
+}
+
+function needsScopeContainerNormalization(container: Record<string, unknown>): boolean {
+    if (typeof container['project_number'] === 'string') return true
+    for (const key of PROJECT_ALIAS_KEYS) {
+        if (container[key] !== undefined) return true
+    }
+    return false
 }
 
 function cloneAndNormalizeContainer(
     container: Record<string, unknown>,
     config: ToolContext['config']
 ): Record<string, unknown> {
+    if (!needsScopeContainerNormalization(container)) {
+        return container
+    }
     const cloned: Record<string, unknown> = { ...container }
     normalizeProjectFields(cloned, config?.projectRegistry)
     return cloned
@@ -148,13 +169,55 @@ function collectUnmergedAliasWorkspaces(
     }
 }
 
+function tryFastItemCanonicalWorkspace(
+    item: Record<string, unknown>,
+    config: ToolContext['config'],
+    resolvedCache: Map<string, string | undefined>,
+    addCandidate: (ws: string | undefined) => void
+): boolean {
+    if (needsScopeContainerNormalization(item)) return false
+    for (const key of REPO_ALIAS_KEYS) {
+        if (item[key] !== undefined) return false
+    }
+    for (const nestedKey of NESTED_CONTAINER_KEYS) {
+        if (isPlainRecord(item[nestedKey])) return false
+    }
+    if (item['source_dir'] !== undefined || item['output_dir'] !== undefined || item['sourceDir'] !== undefined || item['outputDir'] !== undefined) {
+        return false
+    }
+    const rawWs = typeof item['workspace_id'] === 'string' ? item['workspace_id'].trim() : undefined
+    if (rawWs === '*') {
+        addCandidate('*')
+        collectUnmergedAliasWorkspaces([item], config, addCandidate)
+        return true
+    }
+    const numProj = parsePositiveProjectNumber(item['project_number'])
+    const cacheKey = `${rawWs ?? ''}\0${numProj !== undefined ? String(numProj) : ''}`
+    if (resolvedCache.has(cacheKey)) {
+        addCandidate(resolvedCache.get(cacheKey))
+    } else {
+        let resolved: string | undefined
+        try {
+            resolved = resolveWorkspaceId(rawWs !== '' ? rawWs : undefined, numProj, config)
+        } catch {
+            resolved = rawWs !== undefined && rawWs !== '' ? rawWs : undefined
+        }
+        resolvedCache.set(cacheKey, resolved)
+        addCandidate(resolved)
+    }
+    collectUnmergedAliasWorkspaces([item], config, addCandidate)
+    return true
+}
+
 function appendArrayItemWorkspaces(
     items: readonly unknown[],
     config: ToolContext['config'],
     addCandidate: (ws: string | undefined) => void
 ): void {
+    const resolvedCache = new Map<string, string | undefined>()
     for (const item of items) {
         if (!isPlainRecord(item)) continue
+        if (tryFastItemCanonicalWorkspace(item, config, resolvedCache, addCandidate)) continue
         const itemContainers = collectScopeContainers(item, config)
         addCandidate(resolveWorkspaceFromContainers(itemContainers, config))
         for (const nestedItem of itemContainers.slice(1)) {
@@ -165,8 +228,8 @@ function appendArrayItemWorkspaces(
 }
 
 /**
- * Extracts the primary target workspace ID for RBAC evaluation across shallow-cloned
- * and project-normalized root and nested containers (`filters`, `filter`, `entry`, `metadata`, `context`).
+ * Collect extra, nested, and batch-item workspace candidates into `out` (deduplicated via `seen`)
+ * across project-normalized root and nested containers (`filters`, `filter`, `entry`, `metadata`, `context`).
  */
 function appendExtraWorkspaces(
     params: Record<string, unknown>,

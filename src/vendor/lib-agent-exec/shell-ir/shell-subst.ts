@@ -1,8 +1,7 @@
 // @ts-nocheck
 /**
- * [INTENT]: Pure, zero-dependency shell escape decoders, balanced substitution scanners,
- * single-pass comment/continuation strippers, and POSIX parameter-expansion normalizers
- * shared across `src/shell-ir/` and interceptor scanners.
+ * [INTENT]: Pure, zero-dependency shell escape decoders, PowerShell comment-boundary helpers,
+ * and balanced substitution scanners shared across `src/shell-ir/` and interceptor scanners.
  */
 
 export type ShellDialect = 'posix' | 'pwsh' | 'cmd';
@@ -34,21 +33,27 @@ export function findPwshBlockCommentEnd(source: string, startIdx: number): numbe
   return close === -1 ? source.length : close + 2;
 }
 
+const PWSH_SIMPLE_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['0', '\0'], ['a', '\x07'], ['b', '\b'], ['e', '\x1b'], ['f', '\f'], ['n', '\n'], ['r', '\r'], ['t', '\t'], ['v', '\v'],
+]);
+
 export function decodePwshDoubleQuotedInner(raw: string): string {
   if (!raw.includes('`') && !raw.includes('""')) return raw;
   let out = '';
   for (let i = 0; i < raw.length; i++) {
     const ch = raw.charAt(i);
-    if (ch === '`' && i + 1 < raw.length) { out += raw.charAt(i + 1); i++; continue; }
+    if (ch === '`' && i + 1 < raw.length) {
+      const esc = raw.charAt(i + 1);
+      if (esc === '\r' && raw[i + 2] === '\n') { i += 2; continue; }
+      if (esc === '\n') { i++; continue; }
+      out += PWSH_SIMPLE_ESCAPES.get(esc) ?? esc;
+      i++;
+      continue;
+    }
     if (ch === '"' && raw[i + 1] === '"') { out += '"'; i++; continue; }
     out += ch;
   }
   return out;
-}
-
-interface CaseFrame {
-  readonly depth: number;
-  state: 'header-init' | 'header-sub' | 'pattern' | 'body';
 }
 
 /** [INTENT]: Decode POSIX ANSI-C ($'...') escape sequences into normalized command text. */
@@ -143,7 +148,7 @@ export function findPwshDoubleQuotedParenSubstEnd(inner: string, contentStart: n
       i = findPwshBlockCommentEnd(inner, i) - 1;
       continue;
     }
-    if (ch === '#' && (i === contentStart || COMMENT_BOUNDARY_PREV_RE.test(inner[i - 1] ?? ''))) {
+    if (ch === '#' && (i === contentStart || isPwshCommentBoundaryChar(inner[i - 1]))) {
       const nl = inner.indexOf('\n', i + 1);
       if (nl === -1) return inner.length;
       i = nl;
@@ -153,6 +158,76 @@ export function findPwshDoubleQuotedParenSubstEnd(inner: string, contentStart: n
     else if (ch === ')') { depth--; if (depth === 0) return i; }
   }
   return inner.length;
+}
+
+export interface CaseFrame {
+  depth: number;
+  state: 'header-init' | 'header-sub' | 'pattern' | 'body';
+}
+
+export interface SubstCaseState {
+  parenDepth: number;
+  atCmdStart: boolean;
+  caseStack: CaseFrame[] | null;
+}
+
+/**
+ * [INTENT]: Advance POSIX case/subshell paren tracking across one unquoted plain character inside `$(...)`,
+ * preventing `case $x in pat)` right-parens from closing the enclosing command substitution.
+ */
+export function stepSubstCaseChar(
+  text: string,
+  contentStart: number,
+  i: number,
+  state: SubstCaseState,
+): { action: 'close' | 'handled' | 'none'; nextIdx?: number } {
+  const ch = text.charAt(i);
+  const topCase = state.caseStack !== null ? state.caseStack[state.caseStack.length - 1] : undefined;
+  const atTopCase = topCase !== undefined && topCase.depth === state.parenDepth + 1;
+  if (ch === ' ' || ch === '\t' || ch === '\r') return { action: 'handled' };
+  if (atTopCase && ch === ';' && topCase.state === 'body' && (text[i + 1] === ';' || text[i + 1] === '&')) {
+    topCase.state = 'pattern';
+    state.atCmdStart = true;
+    return { action: 'handled', nextIdx: i + (text[i + 1] === ';' && text[i + 2] === '&' ? 2 : 1) };
+  }
+  if (isSubstWordCharCode(text.charCodeAt(i))) {
+    if (state.caseStack !== null) {
+      const step = stepCaseWord(text, contentStart, i, state.parenDepth + 1, state.caseStack, state.atCmdStart);
+      state.atCmdStart = step.nextAtCmdStart;
+      return { action: 'handled', nextIdx: step.nextIdx };
+    }
+    let wordEnd = i + 1;
+    while (wordEnd < text.length && isSubstWordCharCode(text.charCodeAt(wordEnd))) wordEnd++;
+    const word = text.slice(i, wordEnd);
+    const hasWordBounds = wordEnd - i <= 5
+      && (i === contentStart || POSIX_SUBST_WORD_DELIM_RE.test(text[i - 1] ?? ''))
+      && (wordEnd === text.length || POSIX_SUBST_WORD_DELIM_RE.test(text[wordEnd] ?? ''));
+    if (state.atCmdStart && hasWordBounds) {
+      if (word === 'case') { state.caseStack = [{ depth: state.parenDepth + 1, state: 'header-init' }]; state.atCmdStart = false; }
+      else state.atCmdStart = CASE_CMD_START_KW.has(word);
+    } else {
+      state.atCmdStart = false;
+    }
+    return { action: 'handled', nextIdx: wordEnd - 1 };
+  }
+  if (ch === '(') {
+    if (atTopCase && topCase.state === 'pattern' && state.atCmdStart) { state.atCmdStart = false; return { action: 'handled' }; }
+    state.parenDepth++;
+    state.atCmdStart = true;
+    return { action: 'handled' };
+  }
+  if (ch === ')') {
+    if (atTopCase && topCase.state === 'pattern') { topCase.state = 'body'; state.atCmdStart = true; return { action: 'handled' }; }
+    if (state.parenDepth === 0) return { action: 'close' };
+    state.parenDepth--;
+    state.atCmdStart = false;
+    return { action: 'handled' };
+  }
+  if (ch === '!' && state.atCmdStart && (i + 1 === text.length || POSIX_SUBST_WORD_DELIM_RE.test(text[i + 1] ?? ''))) return { action: 'handled' };
+  if (CASE_CMD_DELIM_RE.test(ch)) { state.atCmdStart = !(ch === '|' && atTopCase && topCase.state === 'pattern'); return { action: 'handled' }; }
+  if (atTopCase && topCase.state === 'header-init') topCase.state = 'header-sub';
+  state.atCmdStart = false;
+  return { action: 'none' };
 }
 
 function stepCaseWord(
@@ -298,11 +373,16 @@ export function findDoubleQuotedParenSubstEnd(
 
 export function findDoubleQuotedEndWithSubst(body: string, openQuoteIdx: number, isPwsh: boolean): number {
   const nextQuote = body.indexOf('"', openQuoteIdx + 1);
-  if (nextQuote !== -1 && (!isPwsh || body[nextQuote + 1] !== '"')) {
-    const seg = body.slice(openQuoteIdx + 1, nextQuote);
-    if (!seg.includes('$') && (isPwsh ? !seg.includes('`') : !seg.includes('\\') && !seg.includes('`'))) {
-      return nextQuote + 1;
+  if (nextQuote !== -1 && (!isPwsh || body.charCodeAt(nextQuote + 1) !== 34)) {
+    let specialIdx = -1;
+    for (let k = openQuoteIdx + 1; k < nextQuote; k++) {
+      const code = body.charCodeAt(k);
+      if (code === 36 || code === 96 || (!isPwsh && code === 92)) {
+        specialIdx = k;
+        break;
+      }
     }
+    if (specialIdx === -1) return nextQuote + 1;
   }
   for (let i = openQuoteIdx + 1; i < body.length; i++) {
     const ch = body.charAt(i);

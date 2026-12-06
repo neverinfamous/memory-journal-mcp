@@ -10,6 +10,10 @@ import { isMissingTableError } from '../../database/sqlite-adapter/schema-errors
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { formatEntryForEmbedding, runPipelineBatchEmbeddingsSettled, embedTextsSequentiallySettled, upsertEntryChunksSequentially } from './candidate-search.js'
 import {
+    EMBEDDING_FORMAT_VERSION,
+    embedFormattedEntryWithChunkPooling,
+} from './chunk-pooling.js'
+import {
     invokeSingleEmbeddingPipeline,
     isModelCachedOnDisk,
     isTransientFileLockError,
@@ -26,6 +30,7 @@ import {
     flushPendingVectorRemovals,
     generateValidatedSingleEmbedding,
     isEntryLiveForVectorUpsert,
+    resolveEntryAnchorPathsSafely,
     validateEmbeddingVector,
 } from './live-entry-helpers.js'
 
@@ -69,7 +74,10 @@ export async function loadPipelineWithRetry(
     } catch (pipelineErr) {
         if (attempt < maxAttempts && isTransientFileLockError(pipelineErr)) {
             transformersModule.env['allowRemoteModels'] = true
-            await new Promise((r) => setTimeout(r, MODEL_LOAD_RETRY_DELAY_MS * attempt))
+            await new Promise<void>((r) => {
+                const timer = setTimeout(r, MODEL_LOAD_RETRY_DELAY_MS * attempt)
+                timer.unref()
+            })
             return loadPipelineWithRetry(
                 transformersModule,
                 modelName,
@@ -109,20 +117,90 @@ export async function loadDefaultEmbeddingSession(
     return testVec.length
 }
 
-/** Upsert a single entry embedding with post-await disposal and tombstone guards. */
+/** Batch-prefetch unique anchor paths per entry ID (zero N+1) for anchor-enriched embeddings. */
+export function prefetchAnchorPathsMap(
+    dbAdapter: IDatabaseAdapter,
+    entryIds: readonly number[],
+    wsScope = '*'
+): Map<number, string[]> {
+    const out = new Map<number, string[]>()
+    if (entryIds.length === 0) return out
+    if (typeof dbAdapter.getAnchorsByEntryIds === 'function') {
+        try {
+            const rawMap = dbAdapter.getAnchorsByEntryIds([...entryIds], wsScope)
+            for (const [id, anchors] of rawMap.entries()) {
+                const paths = Array.from(new Set(anchors.map((a) => a.anchorPath)))
+                if (paths.length > 0) out.set(id, paths)
+            }
+            return out
+        } catch (err: unknown) {
+            logger.debug('Batch anchor prefetch for embeddings failed; continuing without anchors', {
+                module: 'VectorSearchManager',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
+    }
+    return out
+}
+
+/** True when persisted vectors exist under an older embedding format version (non-destructive upgrade signal). */
+export function isEmbeddingFormatVersionStale(
+    dbAdapter: IDatabaseAdapter,
+    knownVectorCount?: number
+): boolean {
+    try {
+        if (typeof dbAdapter.getVectorMetadata !== 'function') return false
+        if (knownVectorCount !== undefined) {
+            if (knownVectorCount === 0) return false
+        } else if (typeof dbAdapter.hasVectors === 'function') {
+            if (!dbAdapter.hasVectors()) return false
+        } else {
+            const count = typeof dbAdapter.getVectorCount === 'function' ? dbAdapter.getVectorCount() : 0
+            if (count === 0) return false
+        }
+        return dbAdapter.getVectorMetadata('embedding_format_version') !== EMBEDDING_FORMAT_VERSION
+    } catch (err: unknown) {
+        logger.debug('Embedding format version check skipped', {
+            module: 'VectorSearchManager',
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return false
+    }
+}
+
+/** Upsert a single entry embedding with anchor enrichment, chunk-pooling, and disposal/tombstone guards. */
 export async function runAddSingleVectorEntry(opts: {
     entry: JournalEntry
-    dbAdapter: IDatabaseAdapter
+    dbAdapter: IDatabaseAdapter | null
     pendingRemovedIds: ReadonlySet<number>
     isDisposed: () => boolean
     initialize: () => Promise<void>
     generateEmbedding: (text: string) => Promise<Float32Array>
+    embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
 }): Promise<void> {
+    if (
+        opts.isDisposed() ||
+        (opts.dbAdapter !== null &&
+            !isEntryLiveForVectorUpsert(opts.dbAdapter, opts.entry.id, opts.pendingRemovedIds))
+    ) {
+        return
+    }
     await opts.initialize()
     try {
-        const embedding = await opts.generateEmbedding(formatEntryForEmbedding(opts.entry))
+        const anchorPaths = resolveEntryAnchorPathsSafely(
+            opts.dbAdapter,
+            opts.entry.id,
+            opts.entry.workspaceId
+        )
+        const formatted = formatEntryForEmbedding(opts.entry, anchorPaths)
+        const embedding = await embedFormattedEntryWithChunkPooling(
+            formatted,
+            opts.generateEmbedding,
+            opts.embedBatch
+        )
         if (
             opts.isDisposed() ||
+            opts.dbAdapter === null ||
             !isEntryLiveForVectorUpsert(opts.dbAdapter, opts.entry.id, opts.pendingRemovedIds)
         ) {
             return
@@ -136,7 +214,7 @@ export async function runAddSingleVectorEntry(opts: {
     }
 }
 
-/** Batch-embed and upsert entries in bounded chunks with disposal/tombstone guards. */
+/** Batch-embed and upsert entries in bounded chunks with batch anchor prefetch and disposal/tombstone guards. */
 export async function runAddBatchVectorEntries(opts: {
     entries: readonly JournalEntry[]
     dbAdapter: IDatabaseAdapter
@@ -145,7 +223,15 @@ export async function runAddBatchVectorEntries(opts: {
     initialize: () => Promise<void>
     generateEmbeddingsSettled: (texts: readonly string[]) => Promise<PromiseSettledResult<Float32Array>[]>
 }): Promise<void> {
+    if (opts.isDisposed() || opts.entries.length === 0) {
+        return
+    }
     await opts.initialize()
+    const anchorsByEntryId = prefetchAnchorPathsMap(
+        opts.dbAdapter,
+        opts.entries.map((e) => e.id),
+        '*'
+    )
     await upsertEntryChunksSequentially(
         opts.entries,
         REBUILD_BATCH_SIZE,
@@ -171,7 +257,8 @@ export async function runAddBatchVectorEntries(opts: {
                 opts.dbAdapter.upsertVector(entryId, embedding)
             }
         },
-        opts.isDisposed
+        opts.isDisposed,
+        anchorsByEntryId
     )
 }
 
@@ -235,12 +322,13 @@ export async function drainVectorPendingState(
 /** Generate settled per-item embeddings for a batch of texts, using tensor batching when available. */
 export async function generateValidatedBatchEmbeddingsSettled(opts: {
     texts: readonly string[]
-    hasCustomGenerator: boolean
+    hasCustomGenerator: boolean | (() => boolean)
     initialize: () => Promise<void>
     getDimensions: () => number | null
     getPipeline: () => unknown
     isDisposed: () => boolean
     generateSingle: (text: string) => Promise<Float32Array>
+    preSplit?: boolean | undefined
 }): Promise<PromiseSettledResult<Float32Array>[]> {
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(DISPOSED_MANAGER_ERROR)
@@ -248,10 +336,20 @@ export async function generateValidatedBatchEmbeddingsSettled(opts: {
     if (dims === null) {
         throw new Error('Vector search not initialized properly. Cannot rebuild index.')
     }
-    if (opts.hasCustomGenerator) {
+    const hasCustom =
+        typeof opts.hasCustomGenerator === 'function'
+            ? opts.hasCustomGenerator()
+            : opts.hasCustomGenerator
+    if (hasCustom) {
         return embedTextsSequentiallySettled(opts.texts, 0, opts.generateSingle)
     }
-    return runPipelineBatchEmbeddingsSettled(opts.getPipeline(), opts.texts, dims, opts.generateSingle)
+    return runPipelineBatchEmbeddingsSettled(
+        opts.getPipeline(),
+        opts.texts,
+        dims,
+        opts.generateSingle,
+        opts.preSplit === true
+    )
 }
 
 /** Track an active read/embedding promise synchronously for graceful `dispose()` draining. */
@@ -295,7 +393,7 @@ export async function disposePipelineHandle(pipeline: unknown): Promise<void> {
 }
 
 /**
- * Verify `vec_journal_entries` exists and matches model dimensions; recreate on mismatch.
+ * Verify `vec_embeddings` exists and matches model dimensions; recreate on mismatch.
  */
 export function verifyVecTableSchema(
     dbAdapter: IDatabaseAdapter,
@@ -346,8 +444,9 @@ export function verifyVecTableSchema(
                 dbAdapter.createVecTable(dimensions)
                 dbAdapter.setVectorMetadata('model_name', modelName)
                 dbAdapter.setVectorMetadata('dimensions', dimensions.toString())
+                dbAdapter.setVectorMetadata('embedding_format_version', EMBEDDING_FORMAT_VERSION)
             })
-            logger.info(`Created new vec_journal_entries table with ${dimensions} dimensions`)
+            logger.info(`Created new vec_embeddings table with ${dimensions} dimensions`)
         } catch (err) {
             logger.error('Failed to recreate vector table', { error: err })
             throw err

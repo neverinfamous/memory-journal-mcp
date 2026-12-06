@@ -48,6 +48,7 @@ function resolveDefaultBriefingScope(
 > {
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const trimmedDefaultWs = config.defaultWorkspaceId?.trim()
+    const isNetworkTransport = context.runtime?.networkTransport === true
     const runtimeProp = context.runtime !== undefined ? { runtime: context.runtime } : {}
     if (activeWorkspaceId !== 'default' && activeWorkspaceId !== '*') {
         const canonicalKey = findCanonicalRegistryKey(activeWorkspaceId, registry) ?? activeWorkspaceId
@@ -83,7 +84,7 @@ function resolveDefaultBriefingScope(
             activeRepoPath: hasDefaultPath ? defaultPath : undefined,
             activeGithub: hasDefaultPath
                 ? getGitHubIntegration(defaultPath, context.runtime)
-                : hasRegistry || defaultWsIsDefault
+                : hasRegistry || defaultWsIsDefault || isNetworkTransport
                   ? undefined
                   : context.github,
             activeProjectNumber: resourceProjectNumber(
@@ -97,7 +98,7 @@ function resolveDefaultBriefingScope(
         activeWorkspaceId,
         activeProjectNumber: undefined,
         activeRepoPath: undefined,
-        activeGithub: context.github,
+        activeGithub: isNetworkTransport ? undefined : context.github,
     }
 }
 

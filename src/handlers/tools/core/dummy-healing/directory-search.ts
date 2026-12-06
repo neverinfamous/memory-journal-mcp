@@ -186,6 +186,29 @@ async function readAndScanFileAsync(
     }
 }
 
+async function flushFileScanBatch(
+    batchPaths: readonly string[],
+    matcher: RegExp,
+    results: GrepMatch[],
+    maxResults: number,
+    isRegex: boolean
+): Promise<void> {
+    const settled = await Promise.allSettled(
+        batchPaths.map(async (fullPath) => {
+            const local: GrepMatch[] = []
+            await readAndScanFileAsync(fullPath, matcher, local, maxResults, isRegex)
+            return local
+        })
+    )
+    for (const outcome of settled) {
+        if (outcome.status !== 'fulfilled') continue
+        for (const match of outcome.value) {
+            if (results.length >= maxResults) return
+            results.push(match)
+        }
+    }
+}
+
 export async function searchDirectoryAsync(
     dir: string,
     query: string,
@@ -219,6 +242,7 @@ export async function searchDirectoryAsync(
             return
         }
         const subdirs: string[] = []
+        const dirFiles: string[] = []
         try {
             for await (const entry of dirHandle) {
                 if (
@@ -234,13 +258,18 @@ export async function searchDirectoryAsync(
                     if (!IGNORED_DIRS.has(entry.name)) subdirs.push(fullPath)
                 } else if (entry.isFile() && (fileMatcher === null || fileMatcher(entry.name))) {
                     if (++state.files > MAX_SEARCH_FILES) break
-                    await readAndScanFileAsync(fullPath, matcher, results, maxResults, isRegex)
+                    dirFiles.push(fullPath)
                 }
             }
         } finally {
             await dirHandle.close().catch(() => {
                 // Directory stream may already be closed after iteration.
             })
+        }
+        for (let offset = 0; offset < dirFiles.length && results.length < maxResults; offset += 16) {
+            const batch = dirFiles.slice(offset, offset + 16)
+            // eslint-disable-next-line no-await-in-loop -- bounded concurrent I/O per chunk stops cleanly at maxResults
+            await flushFileScanBatch(batch, matcher, results, maxResults, isRegex)
         }
         await subdirs.reduce(async (prev, sub) => {
             await prev

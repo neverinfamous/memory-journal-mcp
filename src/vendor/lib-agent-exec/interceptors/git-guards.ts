@@ -2,8 +2,11 @@
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import type { ExecutionContext } from './types.js';
 import { rewriteGitCommit } from './git-commit-rewrite.js';
+import { applyEditorGitHeals, hasFlagBeforeDoubleDash, isInteractiveRebaseFlag } from './git-editor-guards.js';
 import { rewriteGitInspection } from './git-history-rewrite.js';
 import { assertValidGitConfigVal, extractCloneInlineConfig } from './git-interceptor.js';
+
+export { applyEditorGitHeals };
 
 interface GitSubcmdFlagScan {
   dangerousArg?: string;
@@ -24,7 +27,7 @@ interface GitScope {
 }
 
 const EDITOR_CAPABLE_GIT_SUBCMDS: ReadonlySet<string> = new Set([
-  'add', 'stage', 'commit', 'merge', 'tag', 'notes', 'config', 'rebase', 'cherry-pick', 'revert',
+  'add', 'stage', 'commit', 'merge', 'pull', 'tag', 'notes', 'config', 'rebase', 'cherry-pick', 'revert',
 ]);
 const EDITOR_CAPABLE_SHORT_E_SUBCMDS: ReadonlySet<string> = new Set([
   'add', 'stage', 'commit', 'merge', 'tag', 'config', 'cherry-pick', 'revert',
@@ -32,7 +35,6 @@ const EDITOR_CAPABLE_SHORT_E_SUBCMDS: ReadonlySet<string> = new Set([
 const STASH_VALUE_FLAGS: ReadonlySet<string> = new Set(['-m', '--message', '-c']);
 const GIT_INSPECT_CMDS: ReadonlySet<string> = new Set(['log', 'shortlog', 'show', 'diff', 'status']);
 const PATCH_MODE_CMDS: ReadonlySet<string> = new Set(['add', 'stage', 'checkout', 'reset', 'stash', 'restore']);
-const NO_EDIT_BYPASS_FLAGS: ReadonlySet<string> = new Set(['--no-edit', '--no-commit', '-n', '--abort', '--continue', '--quit', '--skip']);
 
 const GIT_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix',
@@ -360,94 +362,6 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
     process.exit(1);
   }
   return false;
-}
-
-function parseGitRebaseFlag(arg: string): { isRebase: boolean; value: string | undefined } {
-  if (arg === '-r' || arg === '--rebase') return { isRebase: true, value: undefined };
-  if (arg.startsWith('--') && arg.includes('=')) {
-    const eqIdx = arg.indexOf('=');
-    const flag = arg.slice(0, eqIdx);
-    if (flag.length >= 5 && '--rebase'.startsWith(flag)) return { isRebase: true, value: arg.slice(eqIdx + 1) };
-  }
-  return { isRebase: false, value: undefined };
-}
-
-function isInteractiveRebaseFlag(arg: string): boolean {
-  const { isRebase, value } = parseGitRebaseFlag(arg);
-  return isRebase && value !== undefined && value.startsWith('i') && 'interactive'.startsWith(value);
-}
-
-function hasFlagBeforeDoubleDash(args: readonly string[], pred: (arg: string) => boolean, startIdx = 0): boolean {
-  for (let i = startIdx; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined || arg === '--') break;
-    if (pred(arg)) return true;
-  }
-  return false;
-}
-
-function insertNoEditFlag(args: string[], startIdx = 0): void {
-  const ddIdx = args.indexOf('--', startIdx);
-  if (ddIdx !== -1) args.splice(ddIdx, 0, '--no-edit');
-  else args.push('--no-edit');
-}
-
-function analyzeMergeOrPullArgs(args: readonly string[], isPull: boolean, startIdx = 0): { needsNoEdit: boolean; ddIdx: number } {
-  let ddIdx = -1;
-  let skipNoEdit = false;
-  let usesRebase = false;
-  for (let i = startIdx; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    if (arg === '--') { ddIdx = i; break; }
-    if (arg === '-m' || arg === '--message' || arg === '-F' || arg === '--file') {
-      skipNoEdit = true;
-      i++;
-      continue;
-    }
-    if (arg === '-s' || arg === '--strategy' || arg === '-X' || arg === '--strategy-option') {
-      i++;
-      continue;
-    }
-    if (
-      arg === '--no-edit' || arg === '--abort' || arg === '--continue' || arg === '--quit' ||
-      arg.startsWith('-m') || arg.startsWith('--message=')
-    ) {
-      skipNoEdit = true;
-    }
-    if (isPull) {
-      const parsedRebase = parseGitRebaseFlag(arg);
-      if (parsedRebase.isRebase && parsedRebase.value !== 'false') usesRebase = true;
-    }
-  }
-  return { needsNoEdit: !skipNoEdit && !usesRebase, ddIdx };
-}
-
-const EDIT_DESC_FLAG_LIST: readonly string[] = ['--edit-description'];
-
-export function applyEditorGitHeals(scope: GitScope): void {
-  const { cmd, subcmdIdx, args, ctx } = scope;
-  const flagScanStart = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
-  const syncArgs = (): void => { if (ctx.payload.type === 'command') ctx.payload.args = args; };
-  if (cmd === 'merge' || cmd === 'pull') {
-    const { needsNoEdit, ddIdx } = analyzeMergeOrPullArgs(args, cmd === 'pull', flagScanStart);
-    if (!needsNoEdit) return;
-    if (ddIdx !== -1) args.splice(ddIdx, 0, '--no-edit');
-    else args.push('--no-edit');
-    syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)`);
-    return;
-  }
-  if ((cmd === 'cherry-pick' || cmd === 'revert') && !hasFlagBeforeDoubleDash(args, (arg) => NO_EDIT_BYPASS_FLAGS.has(arg), flagScanStart)) {
-    insertNoEditFlag(args, flagScanStart);
-    syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git ${cmd}' may open an interactive editor. Automatically injecting '--no-edit'.... (Frictionless Recovery)`);
-    return;
-  }
-  if (cmd === 'branch' && hasFlagBeforeDoubleDash(args, (arg) => matchesLongFlagOrPrefix(arg, EDIT_DESC_FLAG_LIST, 3), flagScanStart)) {
-    console.error(`\n   💡 AGENT HINT: 'git branch --edit-description' opens an interactive editor. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
-    process.exit(1);
-  }
 }
 
 export type { GitScope };

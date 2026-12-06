@@ -1,19 +1,15 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseShortOptionCluster } from '../argv/argv-scanner.js';
+import { PM_RUNNER_DIR_FLAGS, PM_SHORT_BOOL_CHARS, getPmShortValueChars, normalizeToolBasename } from '../argv/tool-specs.js';
 import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { lookupCachedPackageScript } from '../command-env-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
-import { isPreSubcmdShortCallCluster, scanPkgPositionals } from './utils.js';
+import { isPmArgConsumingNext, scanPkgPositionals } from './utils.js';
 
-const LOCKFILE_DIR_FLAGS = new Set(['--dir', '-C', '--cwd', '--prefix']);
-const NON_DIR_PKG_VALUE_FLAGS = new Set([
-  '--filter', '-F', '--config', '-c',
-  '--registry', '--userconfig', '--globalconfig', '--cache', '--store-dir',
-  '--loglevel', '--reporter', '--mutex', '--network-timeout', '-w', '--workspace',
-  '--tag', '--access', '--otp', '--scope', '--auth-type', '--call', '--package',
-]);
+const LOCKFILE_DIR_FLAGS = PM_RUNNER_DIR_FLAGS;
 const LOCKFILE_DIR_EQ_RE = /^(?:--dir|--cwd|--prefix|-C)=(.+)$/;
 const INTERACTIVE_STRIP_SUBCMDS = new Set([
   'update', 'up', 'upgrade', 'outdated', 'init',
@@ -34,7 +30,9 @@ function resolveTargetProjectDir(baseDir: string, nextDir: string): string {
 
 export const pmExecRewrittenToBunPayloads = new WeakSet<object>();
 
-export function resolvePackageProjectDir(args: readonly string[], defaultDir: string): string {
+export function resolvePackageProjectDir(args: readonly string[], defaultDir: string, cmdOrBase = 'pnpm'): string {
+  const pmBase = normalizeToolBasename(cmdOrBase);
+  const shortChars = getPmShortValueChars(pmBase);
   let resolvedDir = defaultDir;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -44,10 +42,10 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
       const eqMatch = a.match(LOCKFILE_DIR_EQ_RE);
       if (eqMatch?.[1] !== undefined) {
         resolvedDir = resolveTargetProjectDir(resolvedDir, eqMatch[1]);
-        continue;
       }
+      continue;
     }
-    if (a.startsWith('-C') && a.length > 2 && a[2] !== '=') {
+    if (a.startsWith('-C') && a.length > 2) {
       resolvedDir = resolveTargetProjectDir(resolvedDir, a.slice(2));
       continue;
     }
@@ -59,7 +57,13 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
       }
       continue;
     }
-    if (NON_DIR_PKG_VALUE_FLAGS.has(a) || isPreSubcmdShortCallCluster(a)) {
+    const cluster = !a.startsWith('--') ? parseShortOptionCluster(a, shortChars, PM_SHORT_BOOL_CHARS) : null;
+    if (cluster !== null && cluster.terminalChar === 'C') {
+      const nextDir = cluster.attachedValue ?? (i + 1 < args.length ? args[++i] : undefined);
+      if (nextDir !== undefined && nextDir.length > 0) resolvedDir = resolveTargetProjectDir(resolvedDir, nextDir);
+      continue;
+    }
+    if (isPmArgConsumingNext(pmBase, a, { allowShortCall: true, excludeDirFlags: true, allowBareC: true })) {
       i++;
       continue;
     }
@@ -94,7 +98,7 @@ function translateToBunArgs(args: string[], subCmd: string | undefined, firstPos
 
 function platformPmBinary(base: 'pnpm' | 'bun', target: ExecutionContext['payload']['target']): string {
   if (process.platform === 'win32' && target !== 'wsl2') {
-    return base === 'bun' ? 'bun.exe' : 'pnpm.cmd';
+    return base === 'bun' ? 'bun.exe' : 'pnpm';
   }
   return base;
 }
@@ -213,8 +217,8 @@ export function rewriteJsPackageManager(
   preResolvedHostDir?: string,
   preNonFlagArgs?: readonly string[],
   preFirstPosIdx?: number,
-): { cmdBasename: string; isYarn: boolean; isPnpm: boolean; hostEffectiveDir: string; nonFlagArgs: readonly string[]; firstPosIdx: number } {
-  const hostEffectiveDir = preResolvedHostDir ?? toHostFsPath(resolvePackageProjectDir(args, projectDir));
+): { cmdBasename: string; isYarn: boolean; isPnpm: boolean; hostEffectiveDir: string; nonFlagArgs: readonly string[]; firstPosIdx: number; argsMutated: boolean } {
+  const hostEffectiveDir = preResolvedHostDir ?? toHostFsPath(resolvePackageProjectDir(args, projectDir, cmdBasename));
   const isNpm = cmdBasename.startsWith('npm');
   const isYarn = cmdBasename.startsWith('yarn');
   const isPnpm = cmdBasename.startsWith('pnpm');
@@ -226,6 +230,7 @@ export function rewriteJsPackageManager(
       hostEffectiveDir,
       nonFlagArgs: preNonFlagArgs ?? [],
       firstPosIdx: preFirstPosIdx ?? -1,
+      argsMutated: false,
     };
   }
   const isBunProject = isBunLockProject(hostEffectiveDir);
@@ -233,12 +238,14 @@ export function rewriteJsPackageManager(
   let nextCmd = cmdBasename;
   const scanned = (preNonFlagArgs !== undefined && preFirstPosIdx !== undefined)
     ? { nonFlagArgs: preNonFlagArgs, firstPosIdx: preFirstPosIdx }
-    : scanPkgPositionals(args);
+    : scanPkgPositionals(args, false, cmdBasename);
   const { nonFlagArgs, firstPosIdx } = scanned;
   const subCmd = nonFlagArgs[0];
 
+  let argsMutated = false;
   if (!isBunProject && (isNpm || isYarn)) {
     if (applyNpmOrYarnToPnpm(args, nonFlagArgs, firstPosIdx, isNpm, isYarn)) {
+      argsMutated = true;
       nextCmd = platformPmBinary('pnpm', ctx.payload.target);
       ctx.cmdBasename = nextCmd;
       if ('command' in ctx.payload) {
@@ -254,6 +261,7 @@ export function rewriteJsPackageManager(
     && shouldRewritePmToBun(subCmd, isYarn, args.length, hostEffectiveDir)
   ) {
     translateToBunArgs(args, subCmd, firstPosIdx, isNpm, isYarn);
+    argsMutated = true;
     if (subCmd === 'exec' || subCmd === 'x' || subCmd === 'dlx') {
       pmExecRewrittenToBunPayloads.add(ctx.payload);
     }
@@ -266,7 +274,7 @@ export function rewriteJsPackageManager(
     console.error(`\n   🛠️ AUTONOMOUS HEALING: Bun project detected. Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to bun... (Frictionless Recovery)`);
   }
 
-  return { cmdBasename: nextCmd, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs, firstPosIdx };
+  return { cmdBasename: nextCmd, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs, firstPosIdx, argsMutated };
 }
 
 const PKG_SHORT_VALUE_CHARS = new Set(['C', 'F', 'c', 'w']);
@@ -299,7 +307,7 @@ export function stripScopedInteractiveFlags(
   ctx?: ExecutionContext,
   preNonFlagArgs?: readonly string[],
 ): void {
-  const nonFlagArgs = preNonFlagArgs ?? scanPkgPositionals(args).nonFlagArgs;
+  const nonFlagArgs = preNonFlagArgs ?? scanPkgPositionals(args, false, cmdBasename).nonFlagArgs;
   const subCmd = nonFlagArgs[0]?.toLowerCase() ?? '';
   if (!INTERACTIVE_STRIP_SUBCMDS.has(subCmd)) return;
 

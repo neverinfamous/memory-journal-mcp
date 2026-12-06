@@ -1,15 +1,11 @@
 // @ts-nocheck
-/**
- * [INTENT]: Pure typed command-safety evaluators replacing the 17 nested string mega-regexes
- * formerly in `repl-tui-rules.ts`. Uses discriminated-union rule dispatch (`ShellBodyRuleId`)
- * and `Map`/table lookups over `BodyInvocation` tuples.
- */
+/** [INTENT]: Pure typed command-safety evaluators using `ShellBodyRuleId` switch dispatch and `ReadonlySet` lookups over `BodyInvocation` objects. */
 import { type PmDelegationResult, inspectPmWrapperTokens } from '../argv/wrapper-unwrapper.js';
-import { PM_WRAPPER_BASES, charSetFrom } from '../argv/tool-specs.js';
+import { PM2_VALUE_FLAGS, PM_WRAPPER_BASES, charSetFrom } from '../argv/tool-specs.js';
 import { parseShortOptionCluster } from '../argv/argv-scanner.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { DB_CLIENT_BASE_NAMES } from './repl-db-ssh-parsers.js';
-import { NODE_VALUE_FLAGS, PY_VALUE_FLAGS, isNodeShortEvalCluster } from './repl-runtime-parsers.js';
+import { NODE_VALUE_FLAGS, PY_VALUE_FLAGS, inspectJsShortCluster, isNodeShortEvalCluster } from './repl-runtime-parsers.js';
 import {
   type BodyInvocation,
   collectBodyInvocations,
@@ -55,18 +51,10 @@ const NODE_WATCH_BASES: ReadonlySet<string> = new Set([
 ]);
 const BUN_DENO_SUBCMDS: ReadonlySet<string> = new Set(['run', 'test', 'bench', 'serve', 'task', 'eval', 'x', 'exec']);
 const PM2_INTERACTIVE_SUBCMDS: ReadonlySet<string> = new Set(['logs', 'monit', 'dash']);
-const PM2_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '-n', '--name', '-i', '--instances', '-u', '--user', '--uid', '--gid', '--cwd',
-  '-l', '--log', '-o', '--output', '-e', '--error', '--pid', '-p', '--port',
-  '--lines', '--namespace', '--max-memory-restart', '--interpreter', '--interpreter-args',
-  '--node-args', '--log-type', '--log-date-format', '--cron', '--cron-restart',
-  '--watch-delay', '--restart-delay', '--max-restarts', '--min-uptime', '--kill-timeout', '--listen-timeout',
-]);
 const PWSH_UI_CMDLETS_LOWER: ReadonlySet<string> = new Set([
   'get-credential', 'show-command', 'out-gridview', 'read-host', 'promptforchoice',
 ]);
 const PWSH_UI_TOKEN_RE = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
-const NODE_SHORT_VAL_STOP_CHARS: ReadonlySet<string> = charSetFrom('eprC');
 
 function normalizeLongFlag(rawKey: string): string {
   const low = rawKey.toLowerCase();
@@ -138,20 +126,11 @@ function checkPythonInteractiveFlags(args: readonly string[]): boolean {
   return false;
 }
 
-function hasNodeShortInteractiveFlag(arg: string): boolean {
-  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 2) return false;
-  for (let k = 1; k < arg.length; k++) {
-    const ch = arg.charAt(k);
-    if (ch === 'i') return true;
-    if (NODE_SHORT_VAL_STOP_CHARS.has(ch)) return false;
-  }
-  return false;
-}
-
 function checkJsOrReplInspectorFlags(base: string, args: readonly string[], replBaseSet: ReadonlySet<string>): boolean {
   const isNode = base === 'node';
   const isBunOrDeno = base === 'bun' || base === 'deno';
-  if (!isNode && !isBunOrDeno && !replBaseSet.has(base)) return false;
+  const isJs = isNode || isBunOrDeno || base === 'tsx' || base === 'ts-node';
+  if (!isJs && !replBaseSet.has(base)) return false;
 
   let skippedSubcmd = !isBunOrDeno;
   for (let i = 0; i < args.length; i++) {
@@ -161,8 +140,9 @@ function checkJsOrReplInspectorFlags(base: string, args: readonly string[], repl
     const rawKey = eq === -1 ? a : a.slice(0, eq);
     const normKey = normalizeLongFlag(rawKey);
     if (isInspectorLongFlag(normKey)) return true;
-    if (isNode && (normKey === '--interactive' || hasNodeShortInteractiveFlag(rawKey))) return true;
-    if (rawKey === '-e' || rawKey === '-p' || normKey === '--eval' || normKey === '--print' || (isNode && isNodeShortEvalCluster(rawKey))) {
+    const jsShort = isJs && eq === -1 ? inspectJsShortCluster(rawKey, isBunOrDeno) : null;
+    if (isJs && (normKey === '--interactive' || jsShort?.hasInteractive === true)) return true;
+    if (rawKey === '-e' || rawKey === '-p' || normKey === '--eval' || normKey === '--print' || jsShort?.consumesNext === true) {
       if (eq === -1) i += 1;
       continue;
     }
@@ -181,10 +161,7 @@ function checkJsOrReplInspectorFlags(base: string, args: readonly string[], repl
   return false;
 }
 
-/**
- * [INTENT]: Match interactive flags (`-i`, `--interactive`, `--inspect*`, `--debug-port`, `python -m pdb`)
- * across parsed invocations in `body` (replacing `INTERACTIVE_FLAG_REGEX` + `BUN_DENO_SUBCMD_INSPECT_RE`).
- */
+/** [INTENT]: Match interactive/inspector flags (`-i`, `--interactive`, `--inspect*`, `--debug-port`, `python -m pdb`) across parsed `BodyInvocation`s. */
 export function findInteractiveFlagInInvocations(
   invocations: readonly BodyInvocation[],
   replBaseSet: ReadonlySet<string>,
@@ -454,7 +431,7 @@ export function createInteractiveMatcher(replBaseSet: ReadonlySet<string>): Shel
   };
 }
 
-const INTERACTIVE_SHORT_I_FAST_RE = /(?:^|[\s;|&(])-[a-zA-Z]*i/;
+const INTERACTIVE_SHORT_I_FAST_RE = /(?:^|[\s;|&(])-[a-hj-zA-Z]*i/;
 const INTERACTIVE_LONG_FAST_RE = /--(?:interactive|inspect|debug[_-]port)|(?:-[a-zA-Z]*m|\b)pdb\b/i;
 const NODE_INSPECT_FAST_RE = /\binspect\b/i;
 const INVOCATION_PM_CACHE = new WeakMap<BodyInvocation, PmDelegationResult | null>();

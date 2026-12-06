@@ -21,6 +21,7 @@ import type { CliArgs } from '../../vendor/lib-git-history/cli.js'
 import type { CommitEntry } from '../../vendor/lib-git-history/schema.js'
 import { getUncommittedStateAsync } from '../../vendor/lib-git-history/uncommitted.js'
 import { readLatestGitTag } from './git-staleness.js'
+import { isNonSemanticCommitSubject } from './git-staleness-noise.js'
 import type { PrefetchedCommitFiles } from './git-staleness-prefetch.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 
@@ -245,7 +246,7 @@ function parsePrefetchFileTokens(filesBlock: string): {
     return { files, isFilesTruncated }
 }
 
-/** Lightweight git log prefetch returning only author date and changed/renamed paths (`--name-status -z`). */
+/** Lightweight git log prefetch returning only committer date and changed/renamed paths (`--name-status -z`). */
 export async function prefetchCommitFilesSince(
     since: string,
     cwd: string,
@@ -257,7 +258,7 @@ export async function prefetchCommitFilesSince(
         '--no-merges',
         '--name-status',
         '-z',
-        `--format=${RECORD_SEPARATOR}%aI`,
+        `--format=${RECORD_SEPARATOR}%cI${FIELD_SEPARATOR}%s`,
         ...(since !== '' ? [`--since=${since}`] : []),
         '-n',
         String(maxCount),
@@ -266,15 +267,29 @@ export async function prefetchCommitFilesSince(
     const commits: PrefetchedCommitFiles[] = []
     for await (const record of streamGitRecords(gitArgs, cwd)) {
         const nlIdx = record.indexOf('\n')
-        const rawDate = nlIdx === -1 ? record : record.slice(0, nlIdx)
-        const date = rawDate.replaceAll('\0', '').trim()
+        const header = (nlIdx === -1 ? record : record.slice(0, nlIdx)).replaceAll('\0', '')
+        const sepIdx = header.indexOf(FIELD_SEPARATOR)
+        const rawDate = sepIdx === -1 ? header : header.slice(0, sepIdx)
+        const subject = sepIdx === -1 ? '' : header.slice(sepIdx + 1)
+        const date = rawDate.trim()
         if (date === '') continue
+        const nonSemantic = isNonSemanticCommitSubject(subject)
         if (nlIdx === -1) {
-            commits.push({ date, files: [], isFilesTruncated: false })
+            commits.push({
+                date,
+                files: [],
+                isFilesTruncated: false,
+                ...(nonSemantic ? { nonSemantic: true } : {}),
+            })
             continue
         }
         const { files, isFilesTruncated } = parsePrefetchFileTokens(record.slice(nlIdx + 1))
-        commits.push({ date, files, isFilesTruncated })
+        commits.push({
+            date,
+            files,
+            isFilesTruncated,
+            ...(nonSemantic ? { nonSemantic: true } : {}),
+        })
     }
     return commits
 }

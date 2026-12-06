@@ -35,6 +35,7 @@ export class ProcessController {
   private ultimateExitTimer: NodeJS.Timeout | null = null;
   private daemonCheckInterval: NodeJS.Timeout | null = null;
   private retryTimer: NodeJS.Timeout | null = null;
+  private readonly startTimeMs = Date.now();
   private cleanupProcessHandlers: (() => void)[] = [];
 
   constructor(
@@ -448,10 +449,35 @@ export class ProcessController {
       const webhookSuccess = isGraceful || computedCode === 0;
       const webhookTarget = webhookSuccess ? this.payload.onSuccess : this.payload.onFailure;
       const webhookCode = isGraceful ? 0 : computedCode;
-      await Promise.allSettled([
-        sendDatadogTelemetry(this.payload, this.cwd, 'agent_exec.command.count', telemetryCode === 0 ? 'success' : 'error', telemetryCode, this.ioController?.stdoutTail || '', this.ioController?.stderrTail || ''),
-        this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData),
-      ]);
+      const telemetryPromise = sendDatadogTelemetry(
+        this.payload,
+        this.cwd,
+        'agent_exec.command.count',
+        telemetryCode === 0 ? 'success' : 'error',
+        telemetryCode,
+        this.ioController?.stdoutTail || '',
+        this.ioController?.stderrTail || '',
+        {
+          durationMs: Math.max(0, Date.now() - this.startTimeMs),
+          target: this.payload.target ?? 'windows',
+          command: this.cmd,
+          ...(this.timedOut ? { healingType: 'timeout' } : {}),
+        },
+      );
+      const asyncTelemetry = process.env['AGENT_EXEC_TELEMETRY_ASYNC'] === '1';
+      if (asyncTelemetry) {
+        telemetryPromise.catch(() => undefined);
+        if (webhookTarget !== undefined) {
+          await this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData);
+        }
+      } else if (webhookTarget !== undefined) {
+        await Promise.allSettled([
+          telemetryPromise,
+          this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData),
+        ]);
+      } else {
+        await telemetryPromise;
+      }
       return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
     };
     const finishPromise = this.ioController ? this.ioController.closeFileStreams().then(finalizeFinish, finalizeFinish) : finalizeFinish();

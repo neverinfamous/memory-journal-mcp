@@ -1,5 +1,8 @@
 import { healIncludeArchivedField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
+import { unwrapAndNormalizeConfigLayers } from '../../handlers/tools/admin/update-configuration-preprocess.js'
+import { normalizeProjectAliases } from './project-alias-helpers.js'
 import { isRecord } from './shared-utils.js'
+import { applyStalenessRepoInterception } from './staleness-repo-interceptions.js'
 import { applyGithubAndBackupInterceptions } from './github-and-backup-interceptions.js'
 import { applyAnalyticsInterceptions } from './analytics-interceptions.js'
 import {
@@ -45,8 +48,14 @@ function hasAnyKey(obj: Record<string, unknown>, keys: readonly string[]): boole
 function applyConfigInterceptions(
     rawObj: Record<string, unknown>
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    const obj = isRecord(rawObj['config']) ? { ...rawObj, ...rawObj['config'] } : rawObj
-    if (obj !== rawObj) delete obj['config']
+    let inputObj = rawObj
+    if (isRecord(rawObj['config'])) {
+        const nestedClone = { ...rawObj['config'] }
+        const nestedProjErr = normalizeProjectAliases(nestedClone, false)
+        if (nestedProjErr !== undefined) return nestedProjErr
+        inputObj = { ...rawObj, config: nestedClone }
+    }
+    const obj = unwrapAndNormalizeConfigLayers(inputObj)
 
     if (
         obj['update_notes'] !== undefined ||
@@ -67,24 +76,6 @@ function applyConfigInterceptions(
         )
     }
     return { obj }
-}
-
-function normalizeStalenessRepoKey(obj: Record<string, unknown>): void {
-    const rawRepo = obj['repo'] ?? obj['repo_name']
-    if (typeof rawRepo !== 'string') return
-    const trimmedRepo = rawRepo.trim()
-    if (trimmedRepo === '') return
-    const existingWsRaw = obj['workspace_id'] ?? obj['workspaceId']
-    if (existingWsRaw === undefined) {
-        obj['workspace_id'] = trimmedRepo
-        Reflect.deleteProperty(obj, 'repo')
-        Reflect.deleteProperty(obj, 'repo_name')
-        return
-    }
-    if (typeof existingWsRaw === 'string' && existingWsRaw.trim().toLowerCase() === trimmedRepo.toLowerCase()) {
-        Reflect.deleteProperty(obj, 'repo')
-        Reflect.deleteProperty(obj, 'repo_name')
-    }
 }
 
 export function applyDomainToolInterceptions(
@@ -108,9 +99,7 @@ export function applyDomainToolInterceptions(
     }
 
     if (singleObj !== undefined && VECTOR_STATS_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? singleObj : { ...singleObj }
-        args[0] = obj
-        if (hasAnyKey(obj, ['q', 'query', 'search', 'text', 'message', 'description', 'path'])) {
+        if (hasAnyKey(singleObj, ['q', 'query', 'search', 'text', 'message', 'description', 'path'])) {
             return validationErr(`${methodName} does not support search queries. It returns overall index statistics.`, 'Remove the search query parameter.')
         }
     }
@@ -133,15 +122,17 @@ export function applyDomainToolInterceptions(
     }
 
     if (singleObj !== undefined && LIST_DELETED_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? singleObj : { ...singleObj }
-        args[0] = obj
-        if (hasAnyKey(obj, ['q', 'query', 'search', 'text', 'message', 'description', 'path', 'mode'])) {
+        if (hasAnyKey(singleObj, ['q', 'query', 'search', 'text', 'message', 'description', 'path', 'mode'])) {
             return validationErr(`${methodName} does not support search queries, path, or mode. It returns all deleted entries.`, 'Remove these parameters.')
         }
-        remapKeys(obj, ['keep'], 'limit')
-        if (obj['project_id'] !== undefined) {
-            obj['project_number'] ??= obj['project_id']
-            delete obj['project_id']
+        if (hasAnyKey(singleObj, ['keep', 'project_id'])) {
+            const obj = alreadyCloned ? singleObj : { ...singleObj }
+            args[0] = obj
+            remapKeys(obj, ['keep'], 'limit')
+            if (obj['project_id'] !== undefined) {
+                obj['project_number'] ??= obj['project_id']
+                delete obj['project_id']
+            }
         }
     }
 
@@ -151,14 +142,8 @@ export function applyDomainToolInterceptions(
         args[0] = analyticsRes.obj
     }
 
-    if (
-        singleObj !== undefined &&
-        (methodName === 'check_entry_staleness' || methodName === 'checkEntryStaleness')
-    ) {
-        const obj = alreadyCloned ? singleObj : { ...singleObj }
-        normalizeStalenessRepoKey(obj)
-        args[0] = obj
-    }
+    const stalenessErr = applyStalenessRepoInterception(methodName, args, alreadyCloned)
+    if (stalenessErr !== undefined) return stalenessErr
 
     const ghBkRes = applyGithubAndBackupInterceptions(methodName, args, alreadyCloned)
     if ('error' in ghBkRes) return ghBkRes
@@ -257,33 +242,79 @@ function applyEntryLinkRecentTagInterceptions(
     alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     if (args.length !== 1 || !isRecord(args[0])) return { args }
+    const raw = args[0]
     if (LINK_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        remapKeys(obj, ['source', 'from', 'source_id', 'from_id'], 'from_entry_id')
-        remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'dest'], 'to_entry_id')
-        remapKeys(obj, ['type', 'rel'], 'relationship_type')
-        remapKeys(obj, ['notes', 'message', 'text'], 'description')
+        if (hasAnyKey(raw, ['source', 'from', 'source_id', 'from_id', 'target', 'to', 'target_id', 'to_id', 'dest', 'type', 'rel', 'notes', 'message', 'text'])) {
+            const obj = alreadyCloned ? raw : { ...raw }
+            args[0] = obj
+            remapKeys(obj, ['source', 'from', 'source_id', 'from_id'], 'from_entry_id')
+            remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'dest'], 'to_entry_id')
+            remapKeys(obj, ['type', 'rel'], 'relationship_type')
+            remapKeys(obj, ['notes', 'message', 'text'], 'description')
+        }
     } else if (RECENT_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        healIncludeArchivedField(obj)
-        coerceRecentCursorToOffset(obj)
-        if (hasAnyKey(obj, ['q', 'query', 'search'])) {
+        if (hasAnyKey(raw, ['q', 'query', 'search'])) {
             return validationErr(
                 `${methodName} does not support search queries. It only returns the most recent entries.`,
                 'To search for specific text, use team_search (or search_entries) instead.'
             )
         }
-        remapKeys(obj, ['keep'], 'limit')
+        if (hasAnyKey(raw, ['include_archived', 'includeArchived', 'is_archived', 'isArchived', 'archived', 'cursor', 'keep'])) {
+            const obj = alreadyCloned ? raw : { ...raw }
+            args[0] = obj
+            healIncludeArchivedField(obj)
+            coerceRecentCursorToOffset(obj)
+            remapKeys(obj, ['keep'], 'limit')
+        }
     } else if (TAG_LIST_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        if (hasAnyKey(obj, ['q', 'query', 'search', 'path', 'mode', 'keep'])) {
+        if (hasAnyKey(raw, ['q', 'query', 'search', 'path', 'mode', 'keep'])) {
             return validationErr(`${methodName} does not support search queries, path, mode, or keep. It returns all tags.`, 'Remove these parameters.')
         }
     }
     return { args }
+}
+
+function applyMergeTagInterception(
+    raw: Record<string, unknown>,
+    args: unknown[],
+    alreadyCloned: boolean
+): { error: Record<string, unknown> } | undefined {
+    if (
+        typeof raw['source_tag'] === 'string' &&
+        raw['source_tag'].includes(',') &&
+        !hasAnyKey(raw, ['source_tags', 'old_tag', 'from', 'new_tag', 'to'])
+    ) {
+        return validationErr(
+            'merge_tags only accepts a single source_tag string, not a comma-separated list.',
+            'Provide a single tag string for source_tag. To merge multiple tags, call this tool multiple times.'
+        )
+    }
+    if (!hasAnyKey(raw, ['source_tags', 'old_tag', 'from', 'new_tag', 'to'])) return undefined
+    const obj = alreadyCloned ? raw : { ...raw }
+    args[0] = obj
+    if (obj['source_tags'] !== undefined && obj['source_tag'] === undefined) {
+        if (Array.isArray(obj['source_tags'])) {
+            if (obj['source_tags'].length > 1) {
+                return validationErr(
+                    'merge_tags only accepts a single source_tag, not multiple source_tags.',
+                    'Provide a single tag string for source_tag. To merge multiple tags, call this tool multiple times.'
+                )
+            }
+            obj['source_tag'] = obj['source_tags'][0]
+        } else {
+            obj['source_tag'] = obj['source_tags']
+        }
+        delete obj['source_tags']
+    }
+    remapKeys(obj, ['old_tag', 'from'], 'source_tag')
+    remapKeys(obj, ['new_tag', 'to'], 'target_tag')
+    if (typeof obj['source_tag'] === 'string' && obj['source_tag'].includes(',')) {
+        return validationErr(
+            'merge_tags only accepts a single source_tag string, not a comma-separated list.',
+            'Provide a single tag string for source_tag. To merge multiple tags, call this tool multiple times.'
+        )
+    }
+    return undefined
 }
 
 function applyAuditMergeTestGetByIdInterceptions(
@@ -292,63 +323,47 @@ function applyAuditMergeTestGetByIdInterceptions(
     alreadyCloned = false
 ): { args: unknown[] } | { error: Record<string, unknown> } {
     if (args.length !== 1 || !isRecord(args[0])) return { args }
+    const raw = args[0]
     if (TEST_TOOL_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        remapKeys(obj, ['text', 'description'], 'message')
-        if (methodName === 'test_error_handling' || methodName === 'testErrorHandling') {
-            remapKeys(obj, ['type'], 'error_type')
-        }
-    } else if (MERGE_TAG_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        if (obj['source_tags'] !== undefined && obj['source_tag'] === undefined) {
-            if (Array.isArray(obj['source_tags'])) {
-                if (obj['source_tags'].length > 1) {
-                    return validationErr(
-                        'merge_tags only accepts a single source_tag, not multiple source_tags.',
-                        'Provide a single tag string for source_tag. To merge multiple tags, call this tool multiple times.'
-                    )
-                }
-                obj['source_tag'] = obj['source_tags'][0]
-            } else {
-                obj['source_tag'] = obj['source_tags']
+        if (hasAnyKey(raw, ['text', 'description', 'type'])) {
+            const obj = alreadyCloned ? raw : { ...raw }
+            args[0] = obj
+            remapKeys(obj, ['text', 'description'], 'message')
+            if (methodName === 'test_error_handling' || methodName === 'testErrorHandling') {
+                remapKeys(obj, ['type'], 'error_type')
             }
-            delete obj['source_tags']
         }
-        remapKeys(obj, ['old_tag', 'from'], 'source_tag')
-        remapKeys(obj, ['new_tag', 'to'], 'target_tag')
-        if (typeof obj['source_tag'] === 'string' && obj['source_tag'].includes(',')) {
-            return validationErr(
-                'merge_tags only accepts a single source_tag string, not a comma-separated list.',
-                'Provide a single tag string for source_tag. To merge multiple tags, call this tool multiple times.'
-            )
-        }
-    } else if (methodName === 'search_audit_log' || methodName === 'searchAuditLog') {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        remapKeys(obj, ['keep'], 'limit')
-        remapKeys(obj, ['tool', 'action'], 'tool_name')
-        remapKeys(obj, ['success'], 'status')
-        remapKeys(obj, ['target_user'], 'user')
-        if (typeof obj['limit'] === 'string') {
-            const trimmed = obj['limit'].trim()
-            if (/^[1-9]\d*$/.test(trimmed)) {
-                const parsed = Number(trimmed)
+        return { args }
+    }
+    if (MERGE_TAG_METHODS.has(methodName)) {
+        const mergeErr = applyMergeTagInterception(raw, args, alreadyCloned)
+        return mergeErr ?? { args }
+    }
+    if (methodName === 'search_audit_log' || methodName === 'searchAuditLog') {
+        if (hasAnyKey(raw, ['keep', 'tool', 'action', 'success', 'target_user']) || typeof raw['limit'] === 'string') {
+            const obj = alreadyCloned ? raw : { ...raw }
+            args[0] = obj
+            remapKeys(obj, ['keep'], 'limit')
+            remapKeys(obj, ['tool', 'action'], 'tool_name')
+            remapKeys(obj, ['success'], 'status')
+            remapKeys(obj, ['target_user'], 'user')
+            if (typeof obj['limit'] === 'string') {
+                const trimmed = obj['limit'].trim()
+                const parsed = /^[1-9]\d*$/.test(trimmed) ? Number(trimmed) : NaN
                 if (Number.isSafeInteger(parsed) && String(parsed) === trimmed) obj['limit'] = parsed
             }
         }
-    } else if (GET_ENTRY_BY_ID_METHODS.has(methodName)) {
-        const obj = alreadyCloned ? args[0] : { ...args[0] }
-        args[0] = obj
-        if (obj['entry_id'] === undefined && obj['entryId'] === undefined && obj['id'] === undefined && typeof obj['uri'] === 'string') {
-            const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(obj['uri'].trim())
-            if (match?.[1] !== undefined) {
-                const parsed = Number(match[1])
-                if (Number.isSafeInteger(parsed) && String(parsed) === match[1]) {
-                    obj['entry_id'] = parsed
-                    delete obj['uri']
-                }
+        return { args }
+    }
+    if (GET_ENTRY_BY_ID_METHODS.has(methodName) && raw['entry_id'] === undefined && raw['entryId'] === undefined && raw['id'] === undefined && typeof raw['uri'] === 'string') {
+        const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(raw['uri'].trim())
+        if (match?.[1] !== undefined) {
+            const parsed = Number(match[1])
+            if (Number.isSafeInteger(parsed) && String(parsed) === match[1]) {
+                const obj = alreadyCloned ? raw : { ...raw }
+                args[0] = obj
+                obj['entry_id'] = parsed
+                delete obj['uri']
             }
         }
     }

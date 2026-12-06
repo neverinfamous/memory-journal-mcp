@@ -220,7 +220,7 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
             30
         )
         expect((out.match(/`/g) ?? []).length % 2).toBe(0)
-        expect(out.endsWith('…')).toBe(true)
+        expect(out.endsWith('…`')).toBe(true)
 
         expect(extractPreview('Short `unclosed', 80)).toBe('Short')
         expect(extractPreview('Use ``a ` b`` cleanly', 80)).toBe('Use ``a ` b`` cleanly')
@@ -273,5 +273,72 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
         expect(fenced).toContain('runs/1')
         expect(fenced).toContain('❌ [CodeQL](https://github.com/o/r/actions/runs/2)')
         expect(fenced).toContain('runs/3')
+    })
+
+    it('skips spaced HRs, setext underlines, GFM table rows/separators, and HTML comment lines (P2-2)', () => {
+        expect(extractPreview('Title\n- - -\n* * *\n_ _ _\nBody content here', 120)).toBe(
+            'Title; Body content here'
+        )
+        expect(
+            extractPreview('Release Notes\n=============\nActual summary line.', 120, {
+                firstLineOnly: true,
+            })
+        ).toBe('Release Notes — Actual summary line.')
+        expect(
+            extractPreview(
+                'Findings\n| ID | Sev |\n|---|---|\n| P1 | high |\nKey takeaway line.',
+                120
+            )
+        ).toBe('Findings; Key takeaway line.')
+        expect(extractPreview('<!-- auto-generated -->\nReal content', 120)).toBe('Real content')
+    })
+
+    it('skips standalone GFM alert markers, strips inline alert tags, handles CR line endings, and supports skipHeadings (P1-1)', () => {
+        expect(
+            extractPreview(
+                '> [!NOTE]\n> **SSoT Discipline**: Never hand-edit `CHANGELOG.md`.',
+                120,
+                { firstLineOnly: true }
+            )
+        ).toBe('SSoT Discipline: Never hand-edit `CHANGELOG.md`.')
+        expect(
+            extractPreview('> [!CAUTION] **CRITICAL**: Confirm before deploy.', 120)
+        ).toBe('CRITICAL: Confirm before deploy.')
+        expect(extractPreview('# Heading\r> [!WARNING]\rActual CR summary', 120, { skipHeadings: true })).toBe(
+            'Actual CR summary'
+        )
+        expect(extractPreview('#123 issue ref stays visible', 120, { skipHeadings: true })).toBe(
+            '#123 issue ref stays visible'
+        )
+    })
+
+    it('unwraps inline Markdown links outside backticks without touching code spans, identifier calls, or non-URL prose parens, and skips YAML frontmatter (Round 18 P1-2)', () => {
+        expect(
+            extractPreview(
+                'Guide for authoring, auditing, and trigger-tuning portable, token-efficient agent skills aligned with the 2026 [Agent Skills Specification](https://agentskills.io/specification).',
+                160,
+                { firstLineOnly: true, skipHeadings: true }
+            )
+        ).toBe(
+            'Guide for authoring, auditing, and trigger-tuning portable, token-efficient agent skills aligned with the 2026 Agent Skills Specification.'
+        )
+        expect(
+            extractPreview(
+                'See [`quick-reference.md`](references/quick-reference.md) and [Foo (bar)](https://en.wikipedia.org/wiki/Foo_(bar) "Title") while keeping `[literal](https://example.com)`, `fn[k](x)`, fn[k](x), \\[escaped](https://example.com), and [note](see section above).',
+                260
+            )
+        ).toBe(
+            'See `quick-reference.md` and Foo (bar) while keeping `[literal](https://example.com)`, `fn[k](x)`, fn[k](x), \\[escaped](https://example.com), and [note](see section above).'
+        )
+        expect(
+            extractPreview(
+                '---\ntype: "retrospective"\ntags: ["session-summary", "audit"]\nimpact: 0.8\n---\n## Accomplished\n- Fixed frontmatter leak in previews.',
+                120,
+                { firstLineOnly: true }
+            )
+        ).toBe('Fixed frontmatter leak in previews.')
+        expect(extractPreview('---\nCallout between two horizontal rules\n---', 120)).toBe(
+            'Callout between two horizontal rules'
+        )
     })
 })

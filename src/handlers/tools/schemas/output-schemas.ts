@@ -71,6 +71,22 @@ export const EntryOutputSchema = z
         validationStatus: z.string().optional(),
         version: z.number().optional(),
         sessionId: z.string().nullable().optional(),
+        similarity: z.number().optional(),
+        contentLength: z.number().optional(),
+        truncated: z.boolean().optional(),
+        neighbors: z
+            .array(
+                z.object({
+                    id: z.number(),
+                    direction: z.enum(['outgoing', 'incoming']),
+                    relationshipType: z.string(),
+                    entryType: z.string(),
+                    preview: z.string(),
+                    timestamp: z.string(),
+                    author: z.string().nullable().optional(),
+                })
+            )
+            .optional(),
     })
     .extend(ErrorFieldsMixin.shape)
 
@@ -83,6 +99,7 @@ export const EntriesListOutputSchema = z
         entries: z.array(EntryOutputSchema).optional(),
         count: z.number().optional(),
         searchMode: z.string().optional(),
+        matchStrategy: z.enum(['fts', 'trigram', 'fts_relaxed', 'like']).optional(),
         degraded: z
             .boolean()
             .optional()
@@ -91,13 +108,20 @@ export const EntriesListOutputSchema = z
             ),
         next_cursor: z.string().optional().describe('Cursor for the next page of results'),
         highlights: z
-            .array(z.object({ id: z.number(), snippet: z.string() }))
+            .array(
+                z.object({
+                    id: z.number(),
+                    snippet: z.string(),
+                    source: z.enum(['personal', 'team']).optional(),
+                })
+            )
             .optional()
-            .describe('FTS5 search snippets when include_highlights is true'),
+            .describe('Search highlight snippets when include_highlights is true'),
         facets: z
             .object({
                 tags: z.array(z.object({ name: z.string(), count: z.number() })),
                 entryTypes: z.array(z.object({ name: z.string(), count: z.number() })),
+                degraded: z.boolean().optional(),
             })
             .optional()
             .describe('Distribution counts when include_facets is true'),
@@ -141,6 +165,19 @@ export const RelationshipOutputSchema = z
         createdAt: z.string(),
     })
     .extend(ErrorFieldsMixin.shape)
+
+/**
+ * Schema for a persisted entry code/file anchor.
+ */
+export const AnchorOutputSchema = z.object({
+    id: z.number().optional(),
+    entryId: z.number(),
+    anchorPath: z.string(),
+    anchorType: z.string(),
+    status: z.string(),
+    lastCheckedAt: z.string().nullable().optional(),
+    reviewedAt: z.string().nullable().optional(),
+})
 
 /**
  * Importance score breakdown schema.

@@ -59,6 +59,7 @@ function createMinimalToolSet(): ToolDefinition[] {
         createMockTool('update_entry', 'admin'),
         createMockTool('delete_entry', 'admin'),
         createMockTool('get_github_issues', 'github'),
+        createMockTool('create_github_project', 'github'),
         createMockTool('backup_journal', 'backup'),
         createMockTool('team_create_entry', 'team'),
     ]
@@ -498,6 +499,59 @@ describe('createGroupApi structured error propagation', () => {
             code: 'TypeError',
             category: 'internal',
             recoverable: false,
+        })
+    })
+
+    it('exposes createGithubProject with aliases and positional title support', async () => {
+        const createProjectTool = createMockTool('create_github_project', 'github')
+        const group = createGroupApi('github', [createProjectTool])
+
+        expect(typeof group['createGithubProject']).toBe('function')
+        expect(typeof group['createKanbanBoard']).toBe('function')
+        expect(typeof group['createProject']).toBe('function')
+
+        const posRes = (await group['createGithubProject']!('Q3 Board')) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(posRes.success).toBe(true)
+        expect(posRes.params).toEqual({ title: 'Q3 Board' })
+
+        const aliasRes = (await group['createKanbanBoard']!({ name: 'Alias Board' })) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(aliasRes.success).toBe(true)
+        expect(aliasRes.params).toEqual({ title: 'Alias Board' })
+
+        const descRes = (await group['createGithubProject']!({
+            title: 'Board With Description',
+            description: 'Project description should not become body',
+        })) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(descRes.success).toBe(true)
+        expect(descRes.params).toEqual({
+            title: 'Board With Description',
+            description: 'Project description should not become body',
+        })
+
+        const shortDescRes = (await group['createProject']!({
+            name: 'Alias Board With Description',
+            description: 'Description preserved on createProject alias',
+            template_project_number: 5,
+            link_repo: false,
+        })) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(shortDescRes.success).toBe(true)
+        expect(shortDescRes.params).toEqual({
+            title: 'Alias Board With Description',
+            description: 'Description preserved on createProject alias',
+            template_project_number: 5,
+            link_repo: false,
         })
     })
 })

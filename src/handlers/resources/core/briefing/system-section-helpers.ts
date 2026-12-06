@@ -19,10 +19,20 @@ import { isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
 import { getSanitizedGitEnv } from '../../../tools/git-workdir.js'
 import { clipPreview } from './preview-helpers.js'
+import { isPathContained } from '../../repo-map/scanner.js'
 import { CODE_MAP_CANDIDATES } from '../../repo-map/types.js'
 import type { GitHistorySummary } from './system-section.js'
 
 const MAX_COMMIT_SUBJECT_LEN = 120
+const BADGE_NOISE_FETCH_BUFFER = 5
+const CHORE_BADGES_SUBJECT_RE = /^chore\(badges\):/i
+const CHORE_DOCS_BADGES_SUBJECT_RE = /^chore\(docs\):\s*(?:update|bump)\b.*\bbadges\b/i
+
+/** True for automated badge-refresh chores (`chore(badges): …` or `chore(docs): update … badges`) that crowd out signal in Recent. */
+export function isBadgeNoiseCommitSubject(subject: string): boolean {
+    const trimmed = subject.trim()
+    return CHORE_BADGES_SUBJECT_RE.test(trimmed) || CHORE_DOCS_BADGES_SUBJECT_RE.test(trimmed)
+}
 
 /** Walk upward from `startDir` looking for a directory containing `package.json`. */
 function findPackageJsonRoot(startDir: string): string | undefined {
@@ -39,7 +49,7 @@ function findPackageJsonRoot(startDir: string): string | undefined {
 /**
  * Resolve project root via package.json location.
  *
- * [INVARIANT] H29: Inspect `startPath` / `process.cwd()` before falling back to
+ * [INVARIANT] Inspect `startPath` / `process.cwd()` before falling back to
  * `import.meta.url` so cross-repo runs inspect the active workspace rather than
  * `memory-journal-mcp`'s own install directory.
  */
@@ -51,6 +61,33 @@ export function resolveProjectRoot(startPath?: string): string {
         findPackageJsonRoot(path.dirname(fileURLToPath(import.meta.url))) ??
         process.cwd()
     )
+}
+
+async function findPackageJsonRootAsync(startDir: string): Promise<string | undefined> {
+    let current = path.resolve(startDir)
+    while (current !== path.dirname(current)) {
+        // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk terminates at first package.json
+        const exists = await fsPromises.access(path.join(current, 'package.json')).then(
+            () => true,
+            () => false
+        )
+        if (exists) return current
+        current = path.dirname(current)
+    }
+    return undefined
+}
+
+/**
+ * Async non-blocking variant of `resolveProjectRoot` for briefing reads.
+ *
+ * [BOUNDARY] Unlike the sync variant, never falls back to the server's own install directory:
+ * an unregistered cwd without a `package.json` ancestor must not render memory-journal-mcp's own
+ * Git History / Code map. Falls back to the resolved cwd itself (non-Node repos still get `git log`).
+ */
+export async function resolveProjectRootAsync(startPath?: string): Promise<string> {
+    const cwdTarget =
+        startPath !== undefined && startPath !== '' ? startPath : process.cwd()
+    return (await findPackageJsonRootAsync(cwdTarget)) ?? path.resolve(cwdTarget)
 }
 
 function parseCommitImpactTrailer(raw: string | undefined): number | undefined {
@@ -67,10 +104,14 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         .map((l) => l.trim())
         .filter(Boolean)
 
+    const cap = Math.max(1, commitCount)
+    const velocityWindow = Math.min(lines.length, cap)
     let highImpact = 0
     let lowImpact = 0
 
-    const commits: GitHistorySummary['commits'] = lines.map((line) => {
+    const filteredCommits: GitHistorySummary['commits'] = []
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i] ?? ''
         const usesUs = line.includes('\x1f')
         const parts = usesUs ? line.split('\x1f') : line.split('|')
         const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
@@ -89,34 +130,38 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         const typeMatch = /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:/i.exec(subject)
         const commitType = typeMatch?.[1]?.toLowerCase()
         const isBreaking = Boolean(typeMatch?.[2])
-        const isHigh =
-            impactTrailer !== undefined
-                ? impactTrailer >= 0.7 || isBreaking
-                : commitType === 'feat' || commitType === 'fix' || isBreaking
-        if (isHigh) {
-            highImpact++
-        } else {
-            lowImpact++
+        if (i < velocityWindow) {
+            const isHigh =
+                impactTrailer !== undefined
+                    ? impactTrailer >= 0.7 || isBreaking
+                    : commitType === 'feat' || commitType === 'fix' || isBreaking
+            if (isHigh) {
+                highImpact++
+            } else {
+                lowImpact++
+            }
         }
-        return {
-            hash,
-            ...(commitType !== undefined ? { type: commitType } : {}),
-            isBreaking,
-            message: sliceUntrustedInline(
-                clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
-                MAX_COMMIT_SUBJECT_LEN + 1
-            ),
+        if (filteredCommits.length < cap && !isBadgeNoiseCommitSubject(subject)) {
+            filteredCommits.push({
+                hash,
+                ...(commitType !== undefined ? { type: commitType } : {}),
+                isBreaking,
+                message: sliceUntrustedInline(
+                    clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
+                    MAX_COMMIT_SUBJECT_LEN + 1
+                ),
+            })
         }
-    })
+    }
 
     return {
         stats: {
-            total: commits.length,
+            total: velocityWindow,
             highImpact,
             lowImpact,
             avgConfidence: 1.0,
         },
-        commits: commits.slice(0, Math.max(1, commitCount)),
+        commits: filteredCommits,
     }
 }
 
@@ -150,7 +195,7 @@ export async function fetchGitHistoryFromRepoAsync(
     root: string,
     commitCount: number
 ): Promise<GitHistorySummary> {
-    const fetchLimit = Math.max(1, commitCount)
+    const fetchLimit = Math.max(1, commitCount) + BADGE_NOISE_FETCH_BUFFER
     const { stdout } = await execFileAsync(
         'git',
         [
@@ -171,15 +216,37 @@ export async function fetchGitHistoryFromRepoAsync(
     return parseGitCommitLines(stdout, commitCount)
 }
 
+async function isSafeCodeMapCandidateAsync(
+    canonicalRoot: string,
+    relPath: string
+): Promise<string | null> {
+    const segments = relPath.split('/')
+    let currentPath = canonicalRoot
+    try {
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i]
+            if (seg === undefined) return null
+            currentPath = path.join(currentPath, seg)
+            // eslint-disable-next-line no-await-in-loop -- sequential prefix walk rejects intermediate symlinked dirs before leaf check
+            const stat = await fsPromises.lstat(currentPath)
+            if (stat.isSymbolicLink()) return null
+            const isLeaf = i === segments.length - 1
+            if (isLeaf ? !stat.isFile() : !stat.isDirectory()) return null
+        }
+        const realCandidate = await fsPromises.realpath(currentPath)
+        return isPathContained(canonicalRoot, realCandidate) ? relPath : null
+    } catch {
+        return null
+    }
+}
+
 /** Probe standard code-map locations under `root`, returning the first matching relative POSIX path. */
 export async function readCodeMapPathAsync(root: string | null): Promise<string | null> {
     if (root === null) return null
+    const canonicalRoot = await fsPromises.realpath(root).catch(() => null)
+    if (canonicalRoot === null) return null
     const checks = await Promise.all(
-        CODE_MAP_CANDIDATES.map((relPath) =>
-            fsPromises
-                .lstat(path.join(root, ...relPath.split('/')))
-                .then((stat) => (!stat.isSymbolicLink() && stat.isFile() ? relPath : null), () => null)
-        )
+        CODE_MAP_CANDIDATES.map((relPath) => isSafeCodeMapCandidateAsync(canonicalRoot, relPath))
     )
     return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null
 }

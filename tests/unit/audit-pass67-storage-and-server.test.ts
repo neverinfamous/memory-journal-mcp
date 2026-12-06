@@ -359,26 +359,18 @@ describe('Pass 67 Audit — Storage, Locks, Scrubbers, Search, Interceptors, Scr
             expect(seeded.briefingConfig.defaultWorkspaceId).toBeUndefined()
 
             // AP1..AP4: Pass 67 prompt revision and embedded detector rules
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
             const cqText =
                 getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db)
                     .messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-03-audit-pass124')
-            expect(cqText).toContain('explore')
-            expect(cqText).toContain('generalPurpose')
+            expect(cqText).toContain('Prompt revision: 2026-12-06-audit-pass149')
             expect(cqText).toContain('code-quality-audit')
-            expect(cqText).toContain('param-normalizer.ts')
             expect(cqText).toContain('SCAN_OK scanned=')
-            expect(cqText).toContain('Present the plan as markdown in the chat.')
             expect(cqText).toContain('Do not add an audit plan file to the repository.')
             expect(cqText).not.toContain('docs/audits/')
             expect(cqText).not.toContain('Cursor canvas')
             expect(cqText).not.toContain('invoke_subagent')
             expect(cqText).not.toContain('bun path/to/commit.ts')
-            expect(cqText).toContain('json-entry-recovery.ts')
-            expect(cqText).toContain('collapseTeamMirrors')
-            expect(cqText).toContain('toValidationFailureResponse')
-            expect(cqText).toContain('listBackups')
         } finally {
             cfgManager.close()
             db.close()

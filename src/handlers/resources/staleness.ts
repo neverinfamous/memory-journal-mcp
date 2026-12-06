@@ -1,7 +1,7 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { ICON_CLOCK } from '../../constants/icons.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type {
     InternalResourceDef,
     ResourceContext,
@@ -48,12 +48,25 @@ interface StalenessEnv {
     STALENESS_STALE_DAYS: number
 }
 
+let cachedEnvKey: string | undefined
+let cachedEnvConfig: StalenessEnv | undefined
+
 function getEnvConfig(): StalenessEnv {
-    return EnvConfig.parse({
-        STALENESS_ACTIVE_HOURS: process.env['STALENESS_ACTIVE_HOURS'],
-        STALENESS_RECENT_DAYS: process.env['STALENESS_RECENT_DAYS'],
-        STALENESS_STALE_DAYS: process.env['STALENESS_STALE_DAYS'],
+    const a = process.env['STALENESS_ACTIVE_HOURS']
+    const r = process.env['STALENESS_RECENT_DAYS']
+    const s = process.env['STALENESS_STALE_DAYS']
+    const envKey = `${a ?? ''}\0${r ?? ''}\0${s ?? ''}`
+    if (cachedEnvConfig !== undefined && cachedEnvKey === envKey) {
+        return cachedEnvConfig
+    }
+    const parsed = EnvConfig.parse({
+        STALENESS_ACTIVE_HOURS: a,
+        STALENESS_RECENT_DAYS: r,
+        STALENESS_STALE_DAYS: s,
     })
+    cachedEnvKey = envKey
+    cachedEnvConfig = parsed
+    return parsed
 }
 
 function calculateStaleness(
@@ -62,8 +75,14 @@ function calculateStaleness(
     now: number = Date.now()
 ): 'active' | 'recent' | 'stale' | 'inactive' {
     if (!lastEntryDateStr) return 'inactive'
-    
-    const lastDate = new Date(lastEntryDateStr).getTime()
+
+    const normalizedDateStr = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(
+        lastEntryDateStr.trim()
+    )
+        ? `${lastEntryDateStr.trim().replace(' ', 'T')}Z`
+        : lastEntryDateStr
+    const lastDate = new Date(normalizedDateStr).getTime()
+    if (!Number.isFinite(lastDate)) return 'inactive'
     const diffHours = (now - lastDate) / (1000 * 60 * 60)
     const diffDays = diffHours / 24
 
@@ -81,14 +100,28 @@ interface StalenessProject {
     last_entry_type: string | null
 }
 
+function buildLowerLatestByProjectMap(
+    latestByProject: Map<string, { id: number; timestamp: string; entryType: string }> | undefined
+): Map<string, { id: number; timestamp: string; entryType: string }> | undefined {
+    if (latestByProject === undefined) return undefined
+    const lowerMap = new Map<string, { id: number; timestamp: string; entryType: string }>()
+    for (const [k, v] of latestByProject) {
+        const lower = k.toLowerCase()
+        if (!lowerMap.has(lower)) lowerMap.set(lower, v)
+    }
+    return lowerMap
+}
+
 function findLatestByProjectCaseInsensitive(
     latestByProject: Map<string, { id: number; timestamp: string; entryType: string }>,
+    lowerByProject: Map<string, { id: number; timestamp: string; entryType: string }> | undefined,
     name: string,
     projectNumber: number
 ): { id: number; timestamp: string; entryType: string } | undefined {
     const exact = latestByProject.get(`${name}:${String(projectNumber)}`)
     if (exact !== undefined) return exact
     const targetLower = `${name.toLowerCase()}:${String(projectNumber)}`
+    if (lowerByProject !== undefined) return lowerByProject.get(targetLower)
     for (const [k, v] of latestByProject) {
         if (k.toLowerCase() === targetLower) return v
     }
@@ -112,18 +145,25 @@ function handleStalenessOverviewResource(_uri: string, context: ResourceContext)
             typeof context.db.getLatestEntryPerProject === 'function'
                 ? context.db.getLatestEntryPerProject()
                 : undefined
+        const lowerByProject = buildLowerLatestByProjectMap(latestByProject)
         for (const [name, entry] of Object.entries(registry)) {
             if (entry.project_number === undefined || entry.project_number === null) {
                 continue
             }
             const latestEntry =
                 latestByProject !== undefined
-                    ? findLatestByProjectCaseInsensitive(latestByProject, name, entry.project_number)
+                    ? findLatestByProjectCaseInsensitive(
+                          latestByProject,
+                          lowerByProject,
+                          name,
+                          entry.project_number
+                      )
                     : context.db.searchEntries('', {
                           projectNumber: entry.project_number,
                           workspaceId: name,
                           limit: 1,
                           sortBy: 'timestamp',
+                          skipImportanceAttachment: true,
                       }).entries[0]
             const status = calculateStaleness(latestEntry?.timestamp, thresholds, now)
             const list = result[status] ?? []
@@ -178,12 +218,14 @@ function countRecentWeekEntries(
     workspaceId: string
 ): number {
     const now = new Date()
-    const oneWeekAgoIso = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString()
+    const oneWeekAgoFloor = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .slice(0, 10)
     const nowIso = now.toISOString()
     if (typeof db.getStatistics === 'function') {
         const stats = db.getStatistics(
             'week',
-            oneWeekAgoIso,
+            oneWeekAgoFloor,
             nowIso,
             false,
             workspaceId,
@@ -196,7 +238,7 @@ function countRecentWeekEntries(
     let total = 0
     let cursor: string | undefined
     for (let pageIndex = 0; pageIndex < 200; pageIndex++) {
-        const page = db.searchByDateRange(oneWeekAgoIso, nowIso, {
+        const page = db.searchByDateRange(oneWeekAgoFloor, nowIso, {
             projectNumber,
             workspaceId,
             limit: 500,
@@ -249,6 +291,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
             workspaceId: resolvedWorkspace,
             limit: 5,
             sortBy: 'timestamp',
+            skipImportanceAttachment: true,
         })
         const facets = context.db.getSearchFacets('', {
             projectNumber,
@@ -266,7 +309,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
             projectNumber,
             resolvedWorkspace
         )
-        const status = calculateStaleness(searchResult.entries[0]?.timestamp)
+        const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
         const responseData = {
             project_number: projectNumber,
             status,
@@ -296,7 +339,7 @@ export function getStalenessResourceDefinitions(): InternalResourceDef[] {
             description: 'Overview of project staleness based on recent journal entries.',
             mimeType: 'application/json',
             icons: [ICON_CLOCK],
-            annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
             handler: handleStalenessOverviewResource,
         },
         {
@@ -306,7 +349,7 @@ export function getStalenessResourceDefinitions(): InternalResourceDef[] {
             description: 'Detailed staleness breakdown for a single project.',
             mimeType: 'application/json',
             icons: [ICON_CLOCK],
-            annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
             handler: handleProjectStalenessResource,
         },
     ]

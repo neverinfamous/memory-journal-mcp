@@ -3,13 +3,23 @@ import { ValidationError } from '../../../../types/errors.js'
 import { type EntriesSharedContext, rowsToEntries } from '../shared.js'
 import { attachImportanceScoresToEntries } from '../importance.js'
 import { buildVocabulary, expandFuzzyQuery } from '../fuzzy-matcher.js'
-import { encodeCursor } from './cursor.js'
-import { isFts5QueryError, sanitizeFtsQuery } from './fts-sanitizer.js'
+import { encodeCursor, type MatchStrategy } from './cursor.js'
+import {
+    buildRelaxedFtsQuery,
+    buildTrigramQuery,
+    isFts5QueryError,
+    isPlainProseMultiWord,
+    sanitizeFtsQuery,
+} from './fts-sanitizer.js'
+import { isMissingTableError } from '../../schema-errors.js'
 import { effectiveWorkspace } from '../../../workspace-scope.js'
-import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from '../../row-helpers.js'
+import { bucketInParams, chunkedInPredicate, SCOPED_IN_PARAM_BUCKETS } from '../../row-helpers.js'
+import { expandTagFilterValues } from '../../tags.js'
 import {
     buildSearchQuery,
     readSearchPosition,
+    type FtsTable,
+    type SearchPosition,
     type SearchQueryOptions,
 } from './fts-query-builder.js'
 
@@ -22,21 +32,31 @@ interface SearchPage {
     entries: JournalEntry[]
     nextCursor?: string | undefined
     highlights?: { id: number; snippet: string }[] | undefined
+    matchStrategy?: MatchStrategy | undefined
+}
+
+export interface SearchEntriesResult extends SearchPage {
+    degraded?: boolean | undefined
+    suggestions?: string[] | undefined
+    correctedQuery?: string | undefined
 }
 
 function fetchPostLimitSnippets(
     db: EntriesSharedContext['db'],
+    ftsTable: FtsTable,
     sanitizedFts: string,
     entryIds: number[]
 ): Map<number, string> {
     const snippetMap = new Map<number, string>()
-    if (entryIds.length === 0 || sanitizedFts === '') return snippetMap
+    // [INVARIANT] `fts_trigram` uses `detail=none`, where SQLite rejects `snippet(...)` with
+    // `detail!=full`; trigram highlights are hydrated in JS by `buildUniversalHighlights`.
+    if (ftsTable === 'fts_trigram' || entryIds.length === 0 || sanitizedFts === '') return snippetMap
     for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
         const rows = db
             .prepare<unknown[], { id: number; highlight_snippet: string }>(
-                `SELECT rowid AS id, snippet(fts_content, 0, '«', '»', '…', 64) AS highlight_snippet
-                 FROM fts_content
-                 WHERE fts_content MATCH ? AND rowid IN (${placeholders})`
+                `SELECT rowid AS id, snippet(${ftsTable}, 0, '«', '»', '…', 64) AS highlight_snippet
+                 FROM ${ftsTable}
+                 WHERE ${ftsTable} MATCH ? AND rowid IN (${placeholders})`
             )
             .all(sanitizedFts, ...params)
         for (const row of rows) {
@@ -46,59 +66,113 @@ function fetchPostLimitSnippets(
     return snippetMap
 }
 
-function executeSearchQuery(
-    context: EntriesSharedContext,
-    queryStr: string,
-    options: SearchQueryOptions | undefined,
+interface ExecuteQueryArgs {
+    context: EntriesSharedContext
+    queryStr: string
+    options: SearchQueryOptions | undefined
+    useFts: boolean
+    position: SearchPosition
+    strategy?: MatchStrategy | undefined
+    preSanitizedFts?: string | undefined
+    ftsTable?: FtsTable | undefined
+    verifyTokens?: readonly string[] | undefined
+    ftsHitsLimit?: number | undefined
+}
+
+function isSelectiveTagFilter(db: EntriesSharedContext['db'], tags: string[] | undefined): boolean {
+    if (tags === undefined || tags.length === 0) return false
+    const expanded = expandTagFilterValues(tags)
+    if (expanded.length === 0) return false
+    const pred = chunkedInPredicate(expanded, (placeholders) => `LOWER(name) IN (${placeholders})`, 'OR')
+    const row = db
+        .prepare<unknown[], { total: number }>(
+            `SELECT COALESCE(SUM(usage_count), 0) AS total FROM tags WHERE ${pred.sql}`
+        )
+        .get(...pred.params)
+    return (row?.total ?? 0) < 256
+}
+
+function computeNextSearchCursor(
+    entries: JournalEntry[],
+    limit: number,
     useFts: boolean,
+    needsImportance: boolean,
+    queryStr: string,
     offset: number,
-    hasKeyset: boolean,
-    keysetT: string,
-    keysetId: number,
-    preSanitizedFts?: string
-): SearchPage {
+    strategy: MatchStrategy | undefined
+): string | undefined {
+    if (entries.length !== limit || limit <= 0) return undefined
+    if (!useFts && !needsImportance && queryStr.length === 0) {
+        const last = entries[entries.length - 1]
+        return last !== undefined ? encodeCursor({ t: last.timestamp, id: last.id }) : undefined
+    }
+    return encodeCursor({
+        offset: offset + limit,
+        ...(!useFts && queryStr.length > 0 ? { degraded: true as const } : {}),
+        ...(strategy !== undefined ? { strategy } : {}),
+    })
+}
+
+function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
+    const {
+        context,
+        queryStr,
+        options,
+        useFts,
+        position,
+        strategy,
+        preSanitizedFts,
+        ftsTable = 'fts_content',
+        verifyTokens,
+        ftsHitsLimit,
+    } = args
     const { db, tagsMgr } = context
+    const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
+    const hasAnchorPath = options?.anchorPath !== undefined && options.anchorPath.trim() !== ''
+    const useSelectiveTagSeed =
+        !useFts && !needsImportance && !hasAnchorPath && isSelectiveTagFilter(db, options?.tags)
     const { sql, params } = buildSearchQuery(
         queryStr,
         options,
         useFts,
-        offset,
-        hasKeyset,
-        keysetT,
-        keysetId,
-        preSanitizedFts
+        position.offset,
+        position.hasKeyset,
+        position.keysetT,
+        position.keysetId,
+        preSanitizedFts,
+        ftsTable,
+        verifyTokens,
+        ftsHitsLimit,
+        useSelectiveTagSeed
     )
     const rows = db.prepare(sql).all(params)
     const entries = rowsToEntries(tagsMgr, rows)
-    const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
-    if (!needsImportance && entries.length > 0) {
+    if (!needsImportance && options?.skipImportanceAttachment !== true && entries.length > 0) {
         attachImportanceScoresToEntries(context, entries, options?.workspaceId)
     }
-    let nextCursor: string | undefined
-    const limit = options?.limit ?? 10
-    if (entries.length === limit && limit > 0) {
-        if (!useFts && !needsImportance && queryStr.length === 0 && entries.length > 0) {
-            const last = entries[entries.length - 1]
-            if (last !== undefined) {
-                nextCursor = encodeCursor({ t: last.timestamp, id: last.id })
-            }
-        } else {
-            nextCursor = encodeCursor({
-                offset: offset + limit,
-                ...(!useFts && queryStr.length > 0 ? { degraded: true as const } : {}),
-            })
-        }
-    }
+    const nextCursor = computeNextSearchCursor(
+        entries,
+        options?.limit ?? 10,
+        useFts,
+        needsImportance,
+        queryStr,
+        position.offset,
+        strategy
+    )
 
-    const result: SearchPage = { entries }
+    const result: SearchPage = {
+        entries,
+        ...(strategy !== undefined ? { matchStrategy: strategy } : {}),
+    }
     if (nextCursor !== undefined) {
         result.nextCursor = nextCursor
     }
-    if (useFts && options?.includeHighlights === true) {
+    if (useFts && ftsTable !== 'fts_trigram' && options?.includeHighlights === true) {
         if (entries.length > 0) {
             const sanitized = preSanitizedFts ?? sanitizeFtsQuery(queryStr)
             const snippetMap = fetchPostLimitSnippets(
                 db,
+                ftsTable,
                 sanitized,
                 entries.map((e) => e.id)
             )
@@ -113,17 +187,7 @@ function executeSearchQuery(
     return result
 }
 
-export function extractSnippet(row: unknown): { id: number; snippet: string } {
-    if (typeof row === 'object' && row !== null && 'id' in row && 'highlight_snippet' in row) {
-        return {
-            id: Number(row.id),
-            snippet: String(row.highlight_snippet),
-        }
-    }
-    return { id: 0, snippet: '' }
-}
-
-interface SearchCallOptions extends SearchQueryOptions {
+export interface SearchCallOptions extends SearchQueryOptions {
     cursor?: string | undefined
     fuzzy_match?: boolean | undefined
     auto_correct?: boolean | undefined
@@ -136,13 +200,7 @@ function applyFuzzyFallback(
     queryStr: string,
     options: SearchCallOptions | undefined,
     result: SearchPage
-):
-    | (SearchPage & {
-          degraded?: boolean | undefined
-          suggestions?: string[] | undefined
-          correctedQuery?: string | undefined
-      })
-    | undefined {
+): SearchEntriesResult | undefined {
     if (result.entries.length !== 0 || options?.fuzzy_match !== true) return undefined
     const vocab = buildVocabulary(db, effectiveWorkspace(options.workspaceId), options.projectNumber)
     const fuzzyRes = expandFuzzyQuery(queryStr, vocab, options.auto_correct)
@@ -160,76 +218,198 @@ function applyFuzzyFallback(
     return undefined
 }
 
+function computeRelaxedHitsLimit(limit: number | undefined): number {
+    return Math.min(Math.max((limit ?? 10) * 20, 250), 500)
+}
+
+function runLikePage(
+    context: EntriesSharedContext,
+    queryStr: string,
+    options: SearchCallOptions | undefined,
+    position: SearchPosition
+): SearchEntriesResult {
+    const res = executeSearchQuery({
+        context,
+        queryStr,
+        options,
+        useFts: false,
+        position,
+        strategy: 'like',
+    })
+    return { ...res, degraded: true, matchStrategy: 'like' }
+}
+
+function tryTrigramPage(
+    context: EntriesSharedContext,
+    queryStr: string,
+    options: SearchCallOptions | undefined,
+    position: SearchPosition,
+    trigramPlan: ReturnType<typeof buildTrigramQuery>
+): { ran: boolean; page: SearchPage | null } {
+    if (trigramPlan === null) return { ran: false, page: null }
+    try {
+        const page = executeSearchQuery({
+            context,
+            queryStr,
+            options,
+            useFts: true,
+            position,
+            strategy: 'trigram',
+            preSanitizedFts: trigramPlan.probeLikePattern,
+            ftsTable: 'fts_trigram',
+            verifyTokens: trigramPlan.verifyTokens,
+        })
+        return { ran: true, page }
+    } catch (err) {
+        if (!isMissingTableError(err) && !isFts5QueryError(err)) throw err
+        return { ran: false, page: null }
+    }
+}
+
+function tryRelaxedFtsPage(
+    context: EntriesSharedContext,
+    queryStr: string,
+    options: SearchCallOptions | undefined,
+    position: SearchPosition
+): SearchPage | null {
+    const relaxedExpr = buildRelaxedFtsQuery(queryStr, options?.exactMatch)
+    if (relaxedExpr === '') return null
+    try {
+        return executeSearchQuery({
+            context,
+            queryStr,
+            options,
+            useFts: true,
+            position,
+            strategy: 'fts_relaxed',
+            preSanitizedFts: relaxedExpr,
+            ftsTable: 'fts_content',
+            ftsHitsLimit: computeRelaxedHitsLimit(options?.limit),
+        })
+    } catch (err) {
+        if (!isFts5QueryError(err)) throw err
+        return null
+    }
+}
+
+function runDirectStrategy(
+    context: EntriesSharedContext,
+    queryStr: string,
+    options: SearchCallOptions | undefined,
+    position: SearchPosition,
+    strategy: MatchStrategy,
+    preSanitizedFts: string
+): SearchEntriesResult {
+    if (strategy === 'like') return runLikePage(context, queryStr, options, position)
+    if (strategy === 'trigram') {
+        const { page } = tryTrigramPage(context, queryStr, options, position, buildTrigramQuery(queryStr))
+        return page ?? runLikePage(context, queryStr, options, position)
+    }
+    if (strategy === 'fts_relaxed') {
+        const page = tryRelaxedFtsPage(context, queryStr, options, position)
+        if (page !== null) return page
+    }
+    if (preSanitizedFts === '') return runLikePage(context, queryStr, options, position)
+    return executeSearchQuery({
+        context,
+        queryStr,
+        options,
+        useFts: true,
+        position,
+        strategy: 'fts',
+        preSanitizedFts,
+        ftsTable: 'fts_content',
+    })
+}
+
+function runPageOneTextCascade(
+    context: EntriesSharedContext,
+    queryStr: string,
+    options: SearchCallOptions | undefined,
+    position: SearchPosition,
+    preSanitizedFts: string
+): SearchEntriesResult {
+    const { db } = context
+    let ftsSyntaxFailed = false
+    let emptyResult: SearchPage = { entries: [] }
+
+    if (preSanitizedFts !== '') {
+        try {
+            const ftsRes = executeSearchQuery({
+                context,
+                queryStr,
+                options,
+                useFts: true,
+                position,
+                strategy: 'fts',
+                preSanitizedFts,
+                ftsTable: 'fts_content',
+            })
+            if (ftsRes.entries.length > 0 || position.offset > 0 || position.hasKeyset) return ftsRes
+            emptyResult = ftsRes
+        } catch (err) {
+            if (!isFts5QueryError(err)) throw err
+            ftsSyntaxFailed = true
+        }
+    }
+
+    const trigramPlan = buildTrigramQuery(queryStr)
+    const trigramAttempt = isPlainProseMultiWord(queryStr)
+        ? { ran: false, page: null }
+        : tryTrigramPage(context, queryStr, options, position, trigramPlan)
+    if (trigramAttempt.page !== null && trigramAttempt.page.entries.length > 0) {
+        return trigramAttempt.page
+    }
+
+    const relaxedRes = tryRelaxedFtsPage(context, queryStr, options, position)
+    if (relaxedRes !== null && relaxedRes.entries.length > 0) return relaxedRes
+
+    const exhaustiveTrigramMiss =
+        trigramAttempt.ran && trigramPlan !== null && !trigramPlan.truncated
+    const allowFuzzy = position.offset === 0 && !position.hasKeyset
+    if (options?.skipLikeFallback !== true && !exhaustiveTrigramMiss) {
+        const likeFallback = runLikePage(context, queryStr, options, position)
+        if (likeFallback.entries.length > 0) return likeFallback
+        if (allowFuzzy && (preSanitizedFts === '' || ftsSyntaxFailed)) {
+            const fuzzy = applyFuzzyFallback(context, db, queryStr, options, likeFallback)
+            return fuzzy ? { ...fuzzy, degraded: true } : likeFallback
+        }
+    }
+
+    const fuzzy = allowFuzzy ? applyFuzzyFallback(context, db, queryStr, options, emptyResult) : undefined
+    if (fuzzy !== undefined) return fuzzy
+    return preSanitizedFts === '' || ftsSyntaxFailed
+        ? { ...emptyResult, degraded: true, matchStrategy: 'like' }
+        : emptyResult
+}
+
 export function searchEntries(
     context: EntriesSharedContext,
     queryStr: string,
     options?: SearchCallOptions
-): {
-    entries: JournalEntry[]
-    nextCursor?: string | undefined
-    degraded?: boolean | undefined
-    highlights?: { id: number; snippet: string }[] | undefined
-    suggestions?: string[] | undefined
-    correctedQuery?: string | undefined
-} {
-    const { db } = context
-
+): SearchEntriesResult {
     if (queryStr.length > 500) {
         throw new ValidationError(
             'Search query exceeds maximum length of 500 characters. Please refine your search.'
         )
     }
 
-    const { offset, hasKeyset, keysetT, keysetId, degradedCursor } = readSearchPosition(options)
-    const preSanitizedFts = queryStr.length > 0 ? sanitizeFtsQuery(queryStr) : ''
-
-    const runQuery = (useFts: boolean): SearchPage =>
-        executeSearchQuery(
+    const position = readSearchPosition(options)
+    if (queryStr.length === 0) {
+        return executeSearchQuery({
             context,
             queryStr,
             options,
-            useFts,
-            offset,
-            hasKeyset,
-            keysetT,
-            keysetId,
-            useFts ? preSanitizedFts : undefined
-        )
-
-    // Try FTS5 first for relevance-ranked results, fall back to LIKE on empty/syntax error or 0 hits
-    if (queryStr.length > 0) {
-        if (preSanitizedFts === '') {
-            const likeFallback = runQuery(false)
-            if (likeFallback.entries.length > 0 || offset > 0 || hasKeyset) {
-                return { ...likeFallback, degraded: true }
-            }
-            const fuzzy = applyFuzzyFallback(context, db, queryStr, options, likeFallback)
-            return fuzzy ? { ...fuzzy, degraded: true } : { ...likeFallback, degraded: true }
-        }
-        if (degradedCursor) {
-            const degradedPage = runQuery(false)
-            return { ...degradedPage, degraded: true }
-        }
-        try {
-            const result = runQuery(true)
-            if (result.entries.length > 0 || offset > 0 || hasKeyset) {
-                return result
-            }
-            const likeFallback = runQuery(false)
-            if (likeFallback.entries.length > 0) {
-                return { ...likeFallback, degraded: true }
-            }
-            const fuzzy = applyFuzzyFallback(context, db, queryStr, options, result)
-            return fuzzy ?? result
-        } catch (error) {
-            if (!isFts5QueryError(error)) {
-                throw error
-            }
-
-            const result = runQuery(false)
-            return { ...result, degraded: true }
-        }
+            useFts: false,
+            position,
+        })
     }
 
-    return runQuery(false)
+    const preSanitizedFts = sanitizeFtsQuery(queryStr)
+    if (position.offset > 0 && (position.strategy !== undefined || position.degradedCursor)) {
+        const persistedStrategy: MatchStrategy = position.strategy ?? 'like'
+        return runDirectStrategy(context, queryStr, options, position, persistedStrategy, preSanitizedFts)
+    }
+
+    return runPageOneTextCascade(context, queryStr, options, position, preSanitizedFts)
 }

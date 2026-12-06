@@ -1,7 +1,7 @@
 /**
  * Team Batch Update Validation Helpers
  *
- * Extracted from `batch-delete-helpers.ts` (Appendix A & B) to keep file
+ * Extracted from `batch-delete-helpers.ts` to keep file
  * and function line counts within project modularization budgets.
  */
 
@@ -75,6 +75,15 @@ function buildSingleTeamUpdateItem(
             projectNumber,
             context.config
         ),
+        ...(u.anchors !== undefined
+            ? {
+                  anchors: u.anchors.map((a) => ({
+                      anchorPath: a.anchor_path,
+                      anchorType: a.anchor_type,
+                      status: a.status,
+                  })),
+              }
+            : {}),
     }
 }
 
@@ -105,30 +114,28 @@ function isBatchUpdateProjectMismatched(
     )
 }
 
+interface ResolvedBatchUpdateItem {
+    explicitWs: string | undefined
+    explicitPn: number | undefined
+    wsId: string
+    existing: JournalEntry | null
+    effectiveWs: string
+    role: TeamRole | null
+}
+
 function validateSingleTeamBatchUpdate(
     u: TeamBatchUpdateInput,
-    shared: BatchUpdateSharedCtx
+    shared: BatchUpdateSharedCtx,
+    resolved: ResolvedBatchUpdateItem
 ):
     | { status: 'ok'; item: Parameters<TeamDbInstance['updateEntries']>[0][number] }
     | { status: 'not_found'; entryId: number }
     | { status: 'error'; errorResponse: Record<string, unknown> } {
-    const { teamDb, rootWorkspaceId, rootProjectNumber, context, currentUser, preFetchedAuthors, prefetchedEntries, resolveRole, rbacActive } = shared
-    const explicitWs = u.workspace_id ?? rootWorkspaceId
-    const explicitPn =
-        inheritBatchProjectNumber(
-            u.workspace_id,
-            u.project_number,
-            rootWorkspaceId,
-            rootProjectNumber
-        ) ?? undefined
+    const { teamDb, context, currentUser, preFetchedAuthors, prefetchedEntries, resolveRole, rbacActive } = shared
+    const { explicitWs, explicitPn, wsId } = resolved
     // [INVARIANT] Never infer an existing entry's workspace from content/tags; explicit 'default' is preserved and '*' rejected.
-    const wsId = resolveWriteWorkspaceId(explicitWs, explicitPn, context.config)
-    const rawExisting =
-        prefetchedEntries !== null
-            ? (prefetchedEntries.get(u.entry_id) ?? null)
-            : teamDb.getEntryById(u.entry_id, wsId)
     const existing =
-        prefetchedEntries !== null ? validateTeamEntryWorkspaceScope(rawExisting, wsId) : rawExisting
+        prefetchedEntries !== null ? resolved.existing : teamDb.getEntryById(u.entry_id, wsId)
     if (isBatchUpdateProjectMismatched(context, wsId, explicitPn, existing)) {
         return { status: 'not_found', entryId: u.entry_id }
     }
@@ -151,12 +158,13 @@ function validateSingleTeamBatchUpdate(
     }
 
     const effectiveWs = existing.workspaceId ?? wsId
+    const role = effectiveWs === resolved.effectiveWs ? resolved.role : resolveRole(effectiveWs)
     const author = preFetchedAuthors ? (preFetchedAuthors.get(u.entry_id) ?? null) : fetchAuthor(teamDb, u.entry_id)
     try {
         enforceEntryOwnership(
             currentUser,
             author,
-            resolveRole(effectiveWs),
+            role,
             teamDb,
             effectiveWs,
             rbacActive,
@@ -207,6 +215,7 @@ export function buildValidatedTeamBatchUpdates(
     )
     const resolveRole = createScopedTeamRoleLookup(teamDb, currentUser, defaultRole, rbacActive)
     const authorPairs: { author: string | null | undefined; workspaceId?: string }[] = []
+    const preResolved: ResolvedBatchUpdateItem[] = []
     for (const u of rawUpdates) {
         const explicitWs = u.workspace_id ?? rootWorkspaceId
         const explicitPn =
@@ -221,7 +230,9 @@ export function buildValidatedTeamBatchUpdates(
         const existing =
             prefetchedEntries !== null ? validateTeamEntryWorkspaceScope(rawExisting, wsId) : null
         const effectiveWs = existing?.workspaceId ?? wsId
-        if (resolveRole(effectiveWs) === 'admin') continue
+        const role = resolveRole(effectiveWs)
+        preResolved.push({ explicitWs, explicitPn, wsId, existing, effectiveWs, role })
+        if (role === 'admin') continue
         authorPairs.push({ author: currentUser, workspaceId: effectiveWs })
         authorPairs.push({
             author: preFetchedAuthors ? preFetchedAuthors.get(u.entry_id) : undefined,
@@ -242,8 +253,11 @@ export function buildValidatedTeamBatchUpdates(
         rbacActive,
     }
 
-    for (const u of rawUpdates) {
-        const res = validateSingleTeamBatchUpdate(u, shared)
+    for (let i = 0; i < rawUpdates.length; i++) {
+        const u = rawUpdates[i]
+        const resolved = preResolved[i]
+        if (u === undefined || resolved === undefined) continue
+        const res = validateSingleTeamBatchUpdate(u, shared, resolved)
         if (res.status === 'error') return { errorResponse: res.errorResponse }
         if (res.status === 'not_found') {
             notFound.push(res.entryId)

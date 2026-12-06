@@ -39,6 +39,7 @@ export type StandardScope = (typeof SCOPES)[keyof typeof SCOPES]
  * Base scopes supported by the server
  */
 export const BASE_SCOPES = ['read', 'write', 'admin', 'full', 'team', 'audit'] as const
+const BASE_SCOPE_SET = new Set<string>(BASE_SCOPES)
 
 /**
  * All supported scope patterns for metadata
@@ -63,7 +64,7 @@ export const TOOL_GROUP_SCOPES: Record<ToolGroup, StandardScope> = {
     github: SCOPES.WRITE,
     git: SCOPES.READ,
     backup: SCOPES.ADMIN,
-    // SEC-1.3: Team tools require the dedicated `team` scope, not generic `write`.
+    // [BOUNDARY] Team tools require the dedicated `team` scope, not generic `write`.
     // This aligns tool-level enforcement with the resource-level boundary at memory://team/*.
     // Tokens with `admin` or `full` scope still implicitly include `team` via hasScope().
     team: SCOPES.TEAM,
@@ -239,7 +240,7 @@ export function resolveEnvAuthScopes(
  * Check if a scope is valid (matches known scopes)
  */
 export function isValidScope(scope: string): boolean {
-    return (BASE_SCOPES as readonly string[]).includes(scope)
+    return BASE_SCOPE_SET.has(scope)
 }
 
 /**

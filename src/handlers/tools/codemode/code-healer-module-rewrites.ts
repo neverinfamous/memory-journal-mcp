@@ -104,55 +104,90 @@ function hasExecutableCodeOutsideComments(src: string): boolean {
  * [INVARIANT] Only strip unassigned side-effect package imports on standalone lines when other
  * executable code remains; never strip `fs`/`path` or standalone calls into empty comments.
  */
-function stripBarePackageStatement(src: string, pattern: RegExp, comment: string): string {
-    const candidate = replaceOutsideNonCode(src, pattern, () => comment)
+function stripBarePackageStatement(
+    src: string,
+    pattern: RegExp,
+    comment: string,
+    spans?: readonly NonCodeSpan[] | (() => readonly NonCodeSpan[])
+): string {
+    const candidate = replaceOutsideNonCode(src, pattern, () => comment, spans)
     return candidate !== src && hasExecutableCodeOutsideComments(candidate) ? candidate : src
 }
 
 /** Rewrite top-level ESM/CommonJS module statements outside string literals and comments into `mj` bindings. */
 export function rewriteModuleImportsAndExports(src: string): string {
     let executionCode = src
+    let spans: readonly NonCodeSpan[] | undefined
+    const getSpans = (): readonly NonCodeSpan[] => {
+        spans ??= buildNonCodeSpans(executionCode)
+        return spans
+    }
+    const applyStep = (next: string): void => {
+        if (next !== executionCode) {
+            executionCode = next
+            spans = undefined
+        }
+    }
     if (/\bexport\s+default\b/.test(executionCode)) {
-        const spans = buildNonCodeSpans(executionCode)
+        const curSpans = getSpans()
         let exportDefaultCount = 0
         for (const m of executionCode.matchAll(/\bexport\s+default\b/g)) {
-            if (!isOffsetInNonCodeSpan(spans, m.index)) exportDefaultCount++
+            if (!isOffsetInNonCodeSpan(curSpans, m.index)) exportDefaultCount++
         }
         if (exportDefaultCount === 1 && executionCode.includes('{') && executionCode.includes('}')) {
-            executionCode = rewriteDefaultExportFunction(executionCode, spans)
+            applyStep(rewriteDefaultExportFunction(executionCode, curSpans))
         }
-        executionCode = replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '')
+        applyStep(replaceOutsideNonCode(executionCode, /export\s+default\s+/g, () => '', getSpans))
     }
     if (executionCode.includes('tools.')) {
-        executionCode = replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.')
+        applyStep(replaceOutsideNonCode(executionCode, /(?<![.\w$])tools\./g, () => 'mj.', getSpans))
     }
     if (executionCode.includes('import')) {
-        executionCode = replaceOutsideNonCode(
-            executionCode,
-            /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-            (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import')
-        )
-        executionCode = stripBarePackageStatement(
-            executionCode,
-            BARE_PACKAGE_DYNAMIC_IMPORT_RE,
-            '/* auto-healed dynamic import */'
-        )
-        executionCode = replaceOutsideNonCode(
-            executionCode,
-            /import\s+(\{[^}\n]{0,300}\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"]([^'"\n]{1,300})['"]\s*;?/g,
-            (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import')
-        )
+        if (executionCode.includes('import(') || /\bimport\s*\(/.test(executionCode)) {
+            applyStep(
+                replaceOutsideNonCode(
+                    executionCode,
+                    /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
+                    (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'dynamic import'),
+                    getSpans
+                )
+            )
+            applyStep(
+                stripBarePackageStatement(
+                    executionCode,
+                    BARE_PACKAGE_DYNAMIC_IMPORT_RE,
+                    '/* auto-healed dynamic import */',
+                    getSpans
+                )
+            )
+        }
+        if (executionCode.includes('from')) {
+            applyStep(
+                replaceOutsideNonCode(
+                    executionCode,
+                    /import\s+(\{[^}\n]{0,300}\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s+['"]([^'"\n]{1,300})['"]\s*;?/g,
+                    (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'import'),
+                    getSpans
+                )
+            )
+        }
     }
-    if (executionCode.includes('require')) {
-        executionCode = replaceOutsideNonCode(
-            executionCode,
-            /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
-            (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require')
+    if (executionCode.includes('require(') || /\brequire\s*\(/.test(executionCode)) {
+        applyStep(
+            replaceOutsideNonCode(
+                executionCode,
+                /(?:const|let|var)\s+(\{[^}\n]{0,300}\}|[\w$]+)\s*=\s*require\s*\(\s*['"]([^'"\n]{1,300})['"]\s*\);?/g,
+                (_m: string, v: string, mod: string): string => mapModuleBindingReplacement(v, mod, 'require'),
+                getSpans
+            )
         )
-        executionCode = stripBarePackageStatement(
-            executionCode,
-            BARE_PACKAGE_REQUIRE_RE,
-            '/* auto-healed require */'
+        applyStep(
+            stripBarePackageStatement(
+                executionCode,
+                BARE_PACKAGE_REQUIRE_RE,
+                '/* auto-healed require */',
+                getSpans
+            )
         )
     }
     return executionCode

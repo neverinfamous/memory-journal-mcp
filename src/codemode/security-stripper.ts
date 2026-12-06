@@ -59,10 +59,19 @@ const canStartRegex = canStartRegexLiteral
 const newDelimiterState = createDelimiterState
 const markLineTerm = markLineTerminator
 const scanQuoted = scanQuotedLiteral
+const scanNumericLit = scanJsNumericLiteral
+const scanTemplateLit = scanTemplateLiteral
+const skipComment = skipLineOrBlockComment
 const skipRegex = skipRegexLiteralBody
 const trackIdent = trackIdentifierToken
 const trackPunct = trackPunctuationToken
 const trackTwoCharOp = trackTwoCharOperatorToken
+const flushArrowOnNonBrace = flushPendingArrowOnNonBrace
+const onQuotedAsync = onQuotedLiteralAsync
+const pruneArrows = pruneConciseArrows
+const resetAsyncFlags = resetPendingAsyncFlags
+const nextContinuesExpr = nextTokenContinuesExpression
+const decodeEscAt = decodeEscapeAt
 
 function isAsciiIdentCode(cc: number): boolean {
     return (
@@ -74,14 +83,17 @@ function isAsciiIdentCode(cc: number): boolean {
     )
 }
 
-function scanIdentifierWord(code: string, start: number): { word: string; next: number } {
+function scanIdentifierWord(
+    code: string,
+    start: number
+): { word: string; next: number; changed: boolean } {
     let fastEnd = start
     while (fastEnd < code.length && isAsciiIdentCode(code.charCodeAt(fastEnd))) {
         fastEnd++
     }
     const stopCode = fastEnd < code.length ? code.charCodeAt(fastEnd) : 0
     if (stopCode !== 0x5c && stopCode <= 0x7f) {
-        return { word: code.slice(start, fastEnd), next: fastEnd }
+        return { word: code.slice(start, fastEnd), next: fastEnd, changed: false }
     }
     let word = code.slice(start, fastEnd)
     let j = fastEnd
@@ -93,7 +105,7 @@ function scanIdentifierWord(code: string, start: number): { word: string; next: 
             continue
         }
         if (cc === 0x5c && code[j + 1] === 'u') {
-            const dec = decodeEscapeAt(code, j, false)
+            const dec = decodeEscAt(code, j, false)
             word += dec.ch
             j = dec.next
             continue
@@ -106,16 +118,12 @@ function scanIdentifierWord(code: string, start: number): { word: string; next: 
         word += ch
         j += ch.length
     }
-    return { word: normalizeNfkcIfNonAscii(word), next: j }
+    const normalized = normalizeNfkcIfNonAscii(word)
+    return { word: normalized, next: j, changed: normalized !== code.slice(start, j) }
 }
 
 export { scanIdentifierWord }
 
-/**
- * Single-pass lexical scanner that strips JS comments and string literal contents
- * in a single left-to-right pass while preserving `${...}` interpolations,
- * sensitive prototype property strings, and regex literal boundaries.
- */
 function isTwoCharStripperOperator(code: string, i: number, ch: string, next: string): boolean {
     return (
         (ch === '+' && next === '+') ||
@@ -144,10 +152,10 @@ function stepStripperTemplate(
     const closingInterp =
         ch === '}' && state.templateBraces.length > 0 && state.templateBraces.at(-1) === 0
     if (ch !== '`' && !closingInterp) return null
-    resetPendingAsyncFlags(state.asyncTracker)
+    resetAsyncFlags(state.asyncTracker)
     if (ch === '}') {
         state.templateBraces.pop()
-        pruneConciseArrows(
+        pruneArrows(
             '}tpl',
             state.asyncTracker,
             state.braceStack.length,
@@ -155,7 +163,7 @@ function stepStripperTemplate(
             state.templateBraces.length
         )
     }
-    const scanned = scanTemplateLiteral(code, i + 1, ch === '}', state.templateBraces)
+    const scanned = scanTemplateLit(code, i + 1, ch === '}', state.templateBraces)
     state.canAsiRegex = false
     return {
         out: scanned.out,
@@ -180,7 +188,7 @@ function maybeSkipComment(
     allowHtmlClose: boolean
 ): ReturnType<typeof skipLineOrBlockComment> {
     return ch === '/' || ch === '<' || ch === '-'
-        ? skipLineOrBlockComment(code, i, allowHtmlClose)
+        ? skipComment(code, i, allowHtmlClose)
         : null
 }
 
@@ -198,29 +206,33 @@ function scanLiteralOrTemplateToken(
     state: DelimiterState
 ): { out: string; next: number; lastToken: string } | null {
     if (ch === '/' && next !== '/' && next !== '*' && canStartRegex(lastNonWsToken, state)) {
-        flushPendingArrowOnNonBrace(
-            state.asyncTracker,
-            state.braceStack.length,
-            state.parenKind.length,
-            state.templateBraces.length
-        )
+        if (state.asyncTracker.pendingArrowBodyAsync !== null) {
+            flushArrowOnNonBrace(
+                state.asyncTracker,
+                state.braceStack.length,
+                state.parenKind.length,
+                state.templateBraces.length
+            )
+        }
         state.canAsiRegex = false
         return { out: '/ /', next: skipRegex(code, i + 1), lastToken: '/' }
     }
     if (ch === '"' || ch === "'") {
-        flushPendingArrowOnNonBrace(
-            state.asyncTracker,
-            state.braceStack.length,
-            state.parenKind.length,
-            state.templateBraces.length
-        )
-        onQuotedLiteralAsync(lastNonWsToken, state.asyncTracker)
+        if (state.asyncTracker.pendingArrowBodyAsync !== null) {
+            flushArrowOnNonBrace(
+                state.asyncTracker,
+                state.braceStack.length,
+                state.parenKind.length,
+                state.templateBraces.length
+            )
+        }
+        onQuotedAsync(lastNonWsToken, state.asyncTracker)
         const scanned = scanQuoted(code, i + 1, ch)
         state.canAsiRegex = false
         return { out: scanned.sensitive ? `${ch}${scanned.content}${ch}` : `${ch}${ch}`, next: scanned.next, lastToken: ch }
     }
-    if (ch === '`') {
-        flushPendingArrowOnNonBrace(
+    if (ch === '`' && state.asyncTracker.pendingArrowBodyAsync !== null) {
+        flushArrowOnNonBrace(
             state.asyncTracker,
             state.braceStack.length,
             state.parenKind.length,
@@ -234,9 +246,53 @@ function scanLiteralOrTemplateToken(
     return null
 }
 
+function advanceNonLiteralToken(
+    code: string,
+    i: number,
+    ch: string,
+    next: string,
+    lastNonWsToken: string,
+    state: ReturnType<typeof newDelimiterState>
+): { next: number; lastToken: string; lineReset: boolean; identWord?: string } {
+    const multiOp = matchMultiCharStripperOperator(code, i, ch, next)
+    if (multiOp !== null) {
+        const lastToken =
+            multiOp === '...'
+                ? trackPunct('...', lastNonWsToken, state)
+                : trackTwoCharOp(multiOp, lastNonWsToken, state)
+        return { next: i + multiOp.length, lastToken, lineReset: false }
+    }
+    const chCode = code.charCodeAt(i)
+    if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
+        const num = scanNumericLit(code, i)
+        if (num !== null) {
+            return { next: num.next, lastToken: trackIdent(num.word, lastNonWsToken, state), lineReset: false }
+        }
+    }
+    if (isStripperIdentStart(code, i, ch, next)) {
+        const ident = scanIdentifierWord(code, i)
+        const lastToken = trackIdent(ident.word, lastNonWsToken, state)
+        return ident.changed
+            ? { next: ident.next, lastToken, lineReset: false, identWord: ident.word }
+            : { next: ident.next, lastToken, lineReset: false }
+    }
+    if (isLineBreakChar(ch)) {
+        markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, i + 1))
+        return { next: i + 1, lastToken: lastNonWsToken, lineReset: true }
+    }
+    const lastToken = isInlineWhitespace(code, i, ch) ? lastNonWsToken : trackPunct(ch, lastNonWsToken, state)
+    return { next: i + 1, lastToken, lineReset: false }
+}
+
+/**
+ * Single-pass lexical scanner that strips JS comments and string literal contents
+ * in a single left-to-right pass while preserving `${...}` interpolations,
+ * sensitive prototype property strings, and regex literal boundaries.
+ */
 export function stripCommentsAndStrings(code: string): string {
     const len = code.length
     let out = ''
+    let sliceStart = 0
     let i = 0
     let lastNonWsToken = ''
     let lineOnlyWsOrComments = true
@@ -248,60 +304,39 @@ export function stripCommentsAndStrings(code: string): string {
 
         const comment = maybeSkipComment(code, i, ch, lineOnlyWsOrComments)
         if (comment !== null) {
+            if (sliceStart < i) out += code.slice(sliceStart, i)
             out += comment.out
             if (comment.hasNewline === true) {
                 lineOnlyWsOrComments = true
-                markLineTerm(state, lastNonWsToken, nextTokenContinuesExpression(code, comment.next))
+                markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, comment.next))
             }
             i = comment.next
+            sliceStart = i
             continue
         }
         const lit = scanLiteralOrTemplateToken(code, i, ch, next, lastNonWsToken, state)
         if (lit !== null) {
+            if (sliceStart < i) out += code.slice(sliceStart, i)
             out += lit.out
             i = lit.next
+            sliceStart = i
             lastNonWsToken = lit.lastToken
             state.lastToken = lit.lastToken
             lineOnlyWsOrComments = false
             continue
         }
-        const multiOp = matchMultiCharStripperOperator(code, i, ch, next)
-        if (multiOp !== null) {
-            lastNonWsToken =
-                multiOp === '...'
-                    ? trackPunct('...', lastNonWsToken, state)
-                    : trackTwoCharOp(multiOp, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-            out += multiOp
-            i += multiOp.length
-            continue
+        const step = advanceNonLiteralToken(code, i, ch, next, lastNonWsToken, state)
+        if (step.identWord !== undefined) {
+            if (sliceStart < i) out += code.slice(sliceStart, i)
+            out += step.identWord
+            sliceStart = step.next
         }
-        const num = scanJsNumericLiteral(code, i)
-        if (num !== null) {
-            lastNonWsToken = trackIdent(num.word, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-            out += num.word
-            i = num.next
-            continue
-        }
-        if (isStripperIdentStart(code, i, ch, next)) {
-            const ident = scanIdentifierWord(code, i)
-            lastNonWsToken = trackIdent(ident.word, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-            out += ident.word
-            i = ident.next
-            continue
-        }
-        if (isLineBreakChar(ch)) {
-            lineOnlyWsOrComments = true
-            markLineTerm(state, lastNonWsToken, nextTokenContinuesExpression(code, i + 1))
-        } else if (!isInlineWhitespace(code, i, ch)) {
-            lastNonWsToken = trackPunct(ch, lastNonWsToken, state)
-            lineOnlyWsOrComments = false
-        }
-        out += ch
-        i++
+        lastNonWsToken = step.lastToken
+        if (step.lineReset) lineOnlyWsOrComments = true
+        else if (step.lastToken !== '' && !isInlineWhitespace(code, i, ch)) lineOnlyWsOrComments = false
+        i = step.next
     }
 
-    return out
+    if (sliceStart === 0) return code
+    return sliceStart < len ? `${out}${code.slice(sliceStart)}` : out
 }

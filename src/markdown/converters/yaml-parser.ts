@@ -20,19 +20,6 @@ export interface YamlParseResult {
     body: string
 }
 
-/**
- * Extract and minimally parse YAML frontmatter from a markdown string.
- *
- * Handles:
- * - key: value
- * - key: [item1, item2]
- * - key:
- *     - item1
- *     - item2
- *
- * @param content Full markdown content
- * @returns Parsed frontmatter and remaining body text
- */
 const FORBIDDEN_FRONTMATTER_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const MAX_FRONTMATTER_LINES = 500
 export const MAX_FRONTMATTER_CONTENT_LENGTH = 512 * 1024
@@ -52,30 +39,54 @@ function assignFrontmatterKey(
     })
 }
 
+function findNextLineBreak(
+    content: string,
+    pos: number
+): { breakIdx: number; nextLineStart: number } | null {
+    const nl = content.indexOf('\n', pos)
+    const cr = content.indexOf('\r', pos)
+    const breakIdx = nl === -1 ? cr : cr === -1 ? nl : Math.min(nl, cr)
+    if (breakIdx === -1) return null
+    const nextLineStart =
+        content.charCodeAt(breakIdx) === 0x0d && content.charCodeAt(breakIdx + 1) === 0x0a
+            ? breakIdx + 2
+            : breakIdx + 1
+    return { breakIdx, nextLineStart }
+}
+
 function extractFrontmatterHeaderBounds(
     content: string
 ): { fmLines: string[]; body: string } | null {
-    const normalized = content.includes('\r') ? content.replace(/\r\n?/g, '\n') : content
-    const firstNl = normalized.indexOf('\n')
-    if (firstNl === -1) return null
-    const firstLine = normalized.slice(0, firstNl).trim()
-    if (firstLine !== '---') return null
+    const firstBreak = findNextLineBreak(content, 0)
+    if (firstBreak === null) return null
+    if (content.slice(0, firstBreak.breakIdx).trim() !== '---') return null
 
     const fmLines: string[] = []
-    let pos = firstNl + 1
-    while (pos < normalized.length && fmLines.length < MAX_FRONTMATTER_LINES && pos <= MAX_FRONTMATTER_CONTENT_LENGTH) {
-        const nextNl = normalized.indexOf('\n', pos)
-        const cleanLine = nextNl === -1 ? normalized.slice(pos) : normalized.slice(pos, nextNl)
-        if (cleanLine.trim() === '---') {
-            const bodyStart = nextNl === -1 ? normalized.length : nextNl + 1
+    let pos = firstBreak.nextLineStart
+    const maxPos = Math.min(content.length, pos + MAX_FRONTMATTER_CONTENT_LENGTH)
+    while (pos < maxPos && fmLines.length < MAX_FRONTMATTER_LINES) {
+        const nextBreak = findNextLineBreak(content, pos)
+        const line =
+            nextBreak === null ? content.slice(pos) : content.slice(pos, nextBreak.breakIdx)
+        if (line.trim() === '---') {
+            let bodyStart = nextBreak === null ? content.length : nextBreak.nextLineStart
+            if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0d) {
+                bodyStart++
+                if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0a) {
+                    bodyStart++
+                }
+            } else if (bodyStart < content.length && content.charCodeAt(bodyStart) === 0x0a) {
+                bodyStart++
+            }
+            const rawBody = content.slice(bodyStart)
             return {
                 fmLines,
-                body: normalized.slice(bodyStart).replace(/^\n/, ''),
+                body: rawBody.includes('\r') ? rawBody.replace(/\r\n?/g, '\n') : rawBody,
             }
         }
-        fmLines.push(cleanLine)
-        if (nextNl === -1) break
-        pos = nextNl + 1
+        fmLines.push(line)
+        if (nextBreak === null) break
+        pos = nextBreak.nextLineStart
     }
     return null
 }
@@ -132,9 +143,22 @@ function parseYamlFrontmatterLines(fmLines: string[]): FrontmatterData {
     return metadata
 }
 
+/**
+ * Extract and minimally parse YAML frontmatter from a markdown string.
+ *
+ * Handles:
+ * - key: value
+ * - key: [item1, item2]
+ * - key:
+ *     - item1
+ *     - item2
+ *
+ * @param content Full markdown content
+ * @returns Parsed frontmatter and remaining body text
+ */
 export function parseYamlFrontmatter(content: string): YamlParseResult {
     const clean = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
-    if (clean.length > MAX_FRONTMATTER_CONTENT_LENGTH) {
+    if (clean.length > MAX_FRONTMATTER_CONTENT_LENGTH || !clean.startsWith('---')) {
         return { metadata: createNullProtoRecord<string | string[]>(), body: clean }
     }
     const extracted = extractFrontmatterHeaderBounds(clean)

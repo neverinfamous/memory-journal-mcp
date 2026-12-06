@@ -32,6 +32,43 @@ import {
     skipLineOrBlockComment,
 } from './security-stripper.js'
 
+// Hot-loop local bindings avoid ESM live export namespace lookup overhead on character scans
+const _isJsLineTerminator = isJsLineTerminator
+const _findNextJsLineTerminator = findNextJsLineTerminator
+const _skipRegexLiteralBody = skipRegexLiteralBody
+const _canStartRegexLiteral = canStartRegexLiteral
+const _markLineTerminator = markLineTerminator
+const _nextTokenContinuesExpression = nextTokenContinuesExpression
+const _onQuotedLiteralAsync = onQuotedLiteralAsync
+const _pruneConciseArrows = pruneConciseArrows
+const _resetPendingAsyncFlags = resetPendingAsyncFlags
+const _flushPendingArrowOnNonBrace = flushPendingArrowOnNonBrace
+const _scanIdentifierWord = scanIdentifierWord
+const _scanJsNumericLiteral = scanJsNumericLiteral
+const _trackIdentifierToken = trackIdentifierToken
+const _trackPunctuationToken = trackPunctuationToken
+const _trackTwoCharOperatorToken = trackTwoCharOperatorToken
+const _createDelimiterState = createDelimiterState
+const _skipLineOrBlockComment = skipLineOrBlockComment
+
+function isAsciiDigit(code: number): boolean {
+    return code >= 0x30 && code <= 0x39
+}
+
+function isAsciiIdentChar(code: number): boolean {
+    return (
+        (code >= 0x41 && code <= 0x5a) ||
+        (code >= 0x61 && code <= 0x7a) ||
+        (code >= 0x30 && code <= 0x39) ||
+        code === 0x5f ||
+        code === 0x24
+    )
+}
+
+function isBoundaryWsChar(code: number, ch: string): boolean {
+    return code === 0x20 || code === 0x09 || code === 0x0b || code === 0x0c || (code > 0x7f && /\s/.test(ch))
+}
+
 // Statements that must NOT be prefixed with `return`
 const NON_RETURNABLE =
     /^\s*(?:return\b|throw\b|const\b|let\b|var\b|if\b|else\b|for\b|while\b|do\b|switch\b|try\b|catch\b|finally\b|class\b|function\b|\/\/|\/\*|\{|\}|[A-Za-z_$][A-Za-z0-9_$]*[ \t]*:)/
@@ -47,16 +84,6 @@ const STMT_START_PREV_TOKENS = new Set([
     '', ';', ':label', '{', '}block', ')ctrl', 'else', 'do', 'try', 'finally', 'export', 'break', 'continue', 'debugger',
 ])
 
-/**
- * Transform user code so the last expression statement gets an
- * implicit `return`, enabling the IIFE wrapper to propagate the value.
- *
- * Examples:
- *   `mj.help()`                       → `return mj.help()`
- *   `const r = await foo(); r`        → `const r = await foo(); return r`
- *   `return 42`                       → `return 42`          (no change)
- *   `for (const x of xs) { ... }`    → unchanged             (control flow)
- */
 function scanStringStep(
     trimmed: string,
     i: number,
@@ -83,12 +110,14 @@ function isTwoCharBoundaryOperator(trimmed: string, i: number, ch: string): bool
         (ch === '-' && next === '-') ||
         (ch === '=' && next === '>') ||
         (ch === '?' && next === '?') ||
-        (ch === '?' && next === '.' && !/[0-9]/.test(trimmed[i + 2] ?? ''))
+        (ch === '?' && next === '.' && !isAsciiDigit(trimmed.charCodeAt(i + 2)))
     )
 }
 
 function isBoundaryIdentStart(trimmed: string, i: number, ch: string): boolean {
-    if (/[A-Za-z0-9_$]/.test(ch) || (ch === '\\' && trimmed[i + 1] === 'u')) return true
+    const code = trimmed.charCodeAt(i)
+    if (isAsciiIdentChar(code) || (ch === '\\' && trimmed[i + 1] === 'u')) return true
+    if (code <= 0x7f) return false
     const cp = trimmed.codePointAt(i) ?? 0
     return cp > 0x7f && /[\p{ID_Start}\p{ID_Continue}$_]/u.test(String.fromCodePoint(cp))
 }
@@ -113,14 +142,14 @@ function stepBoundaryPunctuationOrWs(
         ch === '}' && s.delim.templateBraces.length > 0 && s.delim.templateBraces.at(-1) === 0
     if (closingInterp) {
         s.delim.templateBraces.pop()
-        pruneConciseArrows(
+        _pruneConciseArrows(
             '}tpl',
             s.delim.asyncTracker,
             s.delim.braceStack.length,
             s.delim.parenKind.length,
             s.delim.templateBraces.length
         )
-        resetPendingAsyncFlags(s.delim.asyncTracker)
+        _resetPendingAsyncFlags(s.delim.asyncTracker)
         s.inString = '`'
         s.isEscaped = false
         s.lineOnlyWsOrComments = false
@@ -132,38 +161,38 @@ function stepBoundaryPunctuationOrWs(
         const allowCallOrIndex = !STMT_START_PREV_TOKENS.has(s.prevToken) && !s.delim.canAsiRegex
         if (
             ch === ';' ||
-            (isJsLineTerminator(ch) &&
+            (_isJsLineTerminator(ch) &&
                 !CONTINUATION_PREV_TOKENS.has(s.prevToken) &&
-                !nextTokenContinuesExpression(trimmed, i + 1, allowCallOrIndex))
+                !_nextTokenContinuesExpression(trimmed, i + 1, allowCallOrIndex))
         ) {
             s.lastBoundary = i
         }
     }
-    if (isJsLineTerminator(ch)) {
+    if (_isJsLineTerminator(ch)) {
         s.lineOnlyWsOrComments = true
-        markLineTerminator(s.delim, undefined, nextTokenContinuesExpression(trimmed, i + 1))
-    } else if (!/\s/.test(ch)) {
-        s.prevToken = trackPunctuationToken(ch, s.prevToken, s.delim)
+        _markLineTerminator(s.delim, undefined, _nextTokenContinuesExpression(trimmed, i + 1))
+    } else if (!isBoundaryWsChar(trimmed.charCodeAt(i), ch)) {
+        s.prevToken = _trackPunctuationToken(ch, s.prevToken, s.delim)
         s.lineOnlyWsOrComments = false
     }
 }
 
 function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: BoundaryScanState): number {
     if (ch === "'" || ch === '"' || ch === '`') {
-        flushPendingArrowOnNonBrace(
+        _flushPendingArrowOnNonBrace(
             s.delim.asyncTracker,
             s.delim.braceStack.length,
             s.delim.parenKind.length,
             s.delim.templateBraces.length
         )
-        if (ch === "'" || ch === '"') onQuotedLiteralAsync(s.prevToken, s.delim.asyncTracker)
-        else resetPendingAsyncFlags(s.delim.asyncTracker)
+        if (ch === "'" || ch === '"') _onQuotedLiteralAsync(s.prevToken, s.delim.asyncTracker)
+        else _resetPendingAsyncFlags(s.delim.asyncTracker)
         s.inString = ch
         s.lineOnlyWsOrComments = false
         return i
     }
-    if (ch === '/' && trimmed[i + 1] !== '/' && trimmed[i + 1] !== '*' && canStartRegexLiteral(s.prevToken, s.delim)) {
-        flushPendingArrowOnNonBrace(
+    if (ch === '/' && trimmed[i + 1] !== '/' && trimmed[i + 1] !== '*' && _canStartRegexLiteral(s.prevToken, s.delim)) {
+        _flushPendingArrowOnNonBrace(
             s.delim.asyncTracker,
             s.delim.braceStack.length,
             s.delim.parenKind.length,
@@ -172,32 +201,46 @@ function stepBoundaryCodeChar(trimmed: string, i: number, ch: string, s: Boundar
         s.prevToken = '/'
         s.delim.canAsiRegex = false
         s.lineOnlyWsOrComments = false
-        return skipRegexLiteralBody(trimmed, i + 1) - 1
+        return _skipRegexLiteralBody(trimmed, i + 1) - 1
     }
     if (ch === '.' && trimmed[i + 1] === '.' && trimmed[i + 2] === '.') {
-        s.prevToken = trackPunctuationToken('...', s.prevToken, s.delim)
+        s.prevToken = _trackPunctuationToken('...', s.prevToken, s.delim)
         s.lineOnlyWsOrComments = false
         return i + 2
     }
     if (isTwoCharBoundaryOperator(trimmed, i, ch)) {
-        s.prevToken = trackTwoCharOperatorToken(ch + (trimmed[i + 1] ?? ''), s.prevToken, s.delim)
+        s.prevToken = _trackTwoCharOperatorToken(ch + (trimmed[i + 1] ?? ''), s.prevToken, s.delim)
         s.lineOnlyWsOrComments = false
         return i + 1
     }
-    const num = scanJsNumericLiteral(trimmed, i)
-    if (num !== null) {
-        s.prevToken = trackIdentifierToken(num.word, s.prevToken, s.delim)
-        s.lineOnlyWsOrComments = false
-        return num.next - 1
+    const chCode = trimmed.charCodeAt(i)
+    if (isAsciiDigit(chCode) || chCode === 0x2e) {
+        const num = _scanJsNumericLiteral(trimmed, i)
+        if (num !== null) {
+            s.prevToken = _trackIdentifierToken(num.word, s.prevToken, s.delim)
+            s.lineOnlyWsOrComments = false
+            return num.next - 1
+        }
     }
     if (isBoundaryIdentStart(trimmed, i, ch)) {
-        const ident = scanIdentifierWord(trimmed, i)
-        s.prevToken = trackIdentifierToken(ident.word, s.prevToken, s.delim)
+        const ident = _scanIdentifierWord(trimmed, i)
+        s.prevToken = _trackIdentifierToken(ident.word, s.prevToken, s.delim)
         s.lineOnlyWsOrComments = false
         return ident.next - 1
     }
     stepBoundaryPunctuationOrWs(trimmed, i, ch, s)
     return i
+}
+
+function findNextStringSpecial(trimmed: string, i: number, inString: string): number {
+    const bs = trimmed.indexOf('\\', i)
+    const endQ = trimmed.indexOf(inString, i)
+    let min = bs === -1 ? endQ : endQ === -1 ? bs : bs < endQ ? bs : endQ
+    if (inString === '`') {
+        const interp = trimmed.indexOf('${', i)
+        if (interp !== -1 && (min === -1 || interp < min)) min = interp
+    }
+    return min
 }
 
 function findLastStatementBoundary(trimmed: string): number {
@@ -208,12 +251,17 @@ function findLastStatementBoundary(trimmed: string): number {
         depth: 0,
         prevToken: '',
         lineOnlyWsOrComments: true,
-        delim: createDelimiterState(),
+        delim: _createDelimiterState(),
     }
 
     for (let i = 0; i < trimmed.length; i++) {
         const ch = trimmed[i] ?? ''
         if (s.inString !== null) {
+            if (!s.isEscaped) {
+                const jump = findNextStringSpecial(trimmed, i, s.inString)
+                if (jump === -1) break
+                i = jump
+            }
             const step = scanStringStep(trimmed, i, s.inString, s.isEscaped, s.delim)
             s.inString = step.inString
             s.isEscaped = step.isEscaped
@@ -225,7 +273,7 @@ function findLastStatementBoundary(trimmed: string): number {
             i = step.next - 1
             continue
         }
-        const comment = skipLineOrBlockComment(trimmed, i, s.lineOnlyWsOrComments)
+        const comment = _skipLineOrBlockComment(trimmed, i, s.lineOnlyWsOrComments)
         if (comment !== null) {
             if (comment.hasNewline === true) {
                 const allowCallOrIndex = !STMT_START_PREV_TOKENS.has(s.prevToken) && !s.delim.canAsiRegex
@@ -234,14 +282,14 @@ function findLastStatementBoundary(trimmed: string): number {
                     s.depth === 0 &&
                     s.delim.templateBraces.length === 0 &&
                     !CONTINUATION_PREV_TOKENS.has(s.prevToken) &&
-                    !nextTokenContinuesExpression(trimmed, comment.next, allowCallOrIndex)
+                    !_nextTokenContinuesExpression(trimmed, comment.next, allowCallOrIndex)
                 ) {
                     s.lastBoundary = comment.next - 1
                 }
                 s.lineOnlyWsOrComments = true
-                markLineTerminator(s.delim, undefined, nextTokenContinuesExpression(trimmed, comment.next))
+                _markLineTerminator(s.delim, undefined, _nextTokenContinuesExpression(trimmed, comment.next))
             }
-            if (comment.next === trimmed.length && findNextJsLineTerminator(trimmed, i) === -1) break
+            if (comment.next === trimmed.length && _findNextJsLineTerminator(trimmed, i) === -1) break
             i = comment.next - 1
             continue
         }
@@ -250,6 +298,16 @@ function findLastStatementBoundary(trimmed: string): number {
     return s.lastBoundary
 }
 
+/**
+ * Transform user code so the last expression statement gets an
+ * implicit `return`, enabling the IIFE wrapper to propagate the value.
+ *
+ * Examples:
+ *   `mj.help()`                       → `return mj.help()`
+ *   `const r = await foo(); r`        → `const r = await foo(); return r`
+ *   `return 42`                       → `return 42`          (no change)
+ *   `for (const x of xs) { ... }`    → unchanged             (control flow)
+ */
 export function transformAutoReturn(code: string): string {
     let trimmed = code.trimEnd()
     if (!trimmed) return code

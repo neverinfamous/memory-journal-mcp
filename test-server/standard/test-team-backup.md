@@ -18,7 +18,7 @@
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
-5. Provide a very brief final summary.
+5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
 
@@ -37,3 +37,10 @@
 | Strict & boundary limits   | Pass `workspace_id: ""` / `"   "`, `project_number: 0` / `"01"` / `"abc"`, `unknown_key_xyz: 123`, `name: "foo\nbar"` / `>255` chars / `"../escape"` / `"CON"` / `"%2e%2e"`, and `team_list_backups` `limit: 5` / `q: "x"` | Returns structured `VALIDATION_ERROR` or `PATH_TRAVERSAL` (`category: "validation"`; never `BACKUP_FAILED` or raw `-32602`), and `team_list_backups` names `team_list_backups` in interception errors |
 
 ---
+
+## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- `team_backup` creates named and auto-named backups in `testDb` (`use_test_db: true`) and rejects traversal/reserved names (`PATH_TRAVERSAL` / `VALIDATION_ERROR`).
+- `team_list_backups` returns backup metadata with `total` and `backupsDirectory`, and both tools emit `scopeNote` when workspace/project scope hints are passed.

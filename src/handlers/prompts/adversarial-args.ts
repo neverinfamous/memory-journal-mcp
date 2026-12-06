@@ -216,7 +216,7 @@ function resolveUniqueProjectWorkspace(
 
 /**
  * Pair-validate `(workspace_id, project_number)` for adversarial prompts without rejecting
- * unmatched `workspace_id` values when `project_number` is omitted (preserving C13 fallback tests).
+ * unmatched `workspace_id` values when `project_number` is omitted (preserving unmatched-workspace fallback tests).
  */
 export function validateAdversarialPromptScope(
     workspaceId?: string,

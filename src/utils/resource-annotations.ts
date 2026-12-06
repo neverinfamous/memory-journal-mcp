@@ -25,25 +25,25 @@ interface ResourceAnnotation {
 // Standard Presets
 // =============================================================================
 
-/** Critical state resources (health, schema, activity) — priority 0.9 */
+/** Critical state resources (briefing, health, agent-context) — priority 0.9 */
 export const HIGH_PRIORITY: ResourceAnnotation = {
     priority: 0.9,
     audience: ['user', 'assistant'],
 }
 
-/** Analysis/monitoring resources (stats, indexes) — priority 0.6 */
+/** Analysis/monitoring resources (statistics, graph, insights) — priority 0.6 */
 export const MEDIUM_PRIORITY: ResourceAnnotation = {
     priority: 0.6,
     audience: ['user', 'assistant'],
 }
 
-/** Supplementary resources (pool stats, extension status) — priority 0.4 */
+/** Supplementary resources (actions, staleness, milestones) — priority 0.4 */
 export const LOW_PRIORITY: ResourceAnnotation = {
     priority: 0.4,
     audience: ['user', 'assistant'],
 }
 
-/** Agent-only resources (capabilities, settings, instructions) — priority 0.5 */
+/** Agent-only resources (instructions, skills, help, repo-map) — priority 0.5 */
 export const ASSISTANT_FOCUSED: ResourceAnnotation = {
     priority: 0.5,
     audience: ['assistant'],

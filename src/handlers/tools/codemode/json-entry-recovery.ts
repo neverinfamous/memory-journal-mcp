@@ -129,7 +129,7 @@ function extractRecoveredEntryContentAndTitle(
     const extractedContent = extractContentField(code)
     if (extractedContent === null || extractedContent.content === '') return null
 
-    // [C4] Field regexes scan the code with content and title match spans removed by exact index,
+    // [INVARIANT] Field regexes scan the code with content and title match spans removed by exact index,
     // so `content: 'default', workspace_id: 'default'` never erases `workspace_id`.
     const scanWithTitle = removeSpan(code, extractedContent.span)
     const titleCandidates = scanWithTitle.match(/\btitle\s*:/gi)
@@ -332,15 +332,18 @@ function populateRecoveredIdsAndScope(payload: Record<string, unknown>, topLevel
     } else if (projectMatch?.[3] !== undefined && projectMatch[3].trim() !== '') {
         payload['project_number'] = projectMatch[3].trim()
     }
-    if (workspaceMatch?.[2] !== undefined) payload['workspace_id'] = workspaceMatch[2]
-    else if (repoMatch?.[2] !== undefined) {
-        const resolvedRepoWs = resolveRepoWorkspace(repoMatch[2])
+    if (workspaceMatch?.[2] !== undefined && workspaceMatch[2].trim() !== '') {
+        payload['workspace_id'] = workspaceMatch[2].trim()
+    } else if (repoMatch?.[2] !== undefined) {
+        const resolvedRepoWs = resolveRepoWorkspace(repoMatch[2].trim())
         if (resolvedRepoWs !== undefined) payload['workspace_id'] = resolvedRepoWs
     }
     if (targetWorkspaceMatch?.[2] !== undefined && targetWorkspaceMatch[2].trim() !== '') {
         payload['target_workspace_id'] = targetWorkspaceMatch[2].trim()
     }
-    if (sessionMatch?.[2] !== undefined) payload['session_id'] = sessionMatch[2]
+    if (sessionMatch?.[2] !== undefined && sessionMatch[2].trim() !== '') {
+        payload['session_id'] = sessionMatch[2].trim()
+    }
 }
 
 const FUZZY_CONTROL_FLAG_SPECS = [
@@ -380,9 +383,11 @@ export function extractFuzzyEntryControlFlags(
     for (const [prop, re, conflictMsg] of FUZZY_CONTROL_FLAG_SPECS) {
         re.lastIndex = 0
         for (const m of topLevelScanCode.matchAll(re)) {
+            const rawKey = m[1] ?? ''
+            if (rawKey.length > 64) throw new ValidationError(`Invalid over-padded control flag key '${rawKey.slice(0, 32)}…'.`)
             const rawTok = (m[2] ?? '').trim().toLowerCase()
             if (rawTok !== 'true' && rawTok !== 'false') {
-                throw new ValidationError(`Invalid value for '${m[1] ?? prop}': must be a boolean.`)
+                throw new ValidationError(`Invalid value for '${rawKey !== '' ? rawKey : prop}': must be a boolean.`)
             }
             const parsedBool = rawTok === 'true'
             if (out[prop] !== undefined && out[prop] !== parsedBool) {
@@ -409,9 +414,11 @@ function populateRecoveredScoresAndStatuses(
     const shareTeamMatch = /\b(?:share_with_team|shareWithTeam)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
     let useTestDbSeen: boolean | undefined
     for (const m of stripNonKeyStringLiterals(topLevelScanCode).matchAll(/(?:^|[\s,{])['"]?(_*u_*s_*e_*t_*e_*s_*t_*d_*b_*)['"]?\s*:\s*([^,\s});]+)/gi)) {
+        const rawKey = m[1] ?? ''
+        if (rawKey.length > 64) throw new ValidationError(`Invalid over-padded control flag key '${rawKey.slice(0, 32)}…'.`)
         const rawTok = (m[2] ?? '').trim().toLowerCase()
         if (rawTok !== 'true' && rawTok !== 'false') {
-            throw new ValidationError(`Invalid value for '${m[1] ?? 'use_test_db'}': must be a boolean.`)
+            throw new ValidationError(`Invalid value for '${rawKey !== '' ? rawKey : 'use_test_db'}': must be a boolean.`)
         }
         const parsedBool = rawTok === 'true'
         if (useTestDbSeen !== undefined && useTestDbSeen !== parsedBool) {

@@ -96,8 +96,8 @@ export async function generateValidatedSingleEmbedding(opts: {
     text: string
     modelName: string
     bypassQueryCache: boolean
-    hasCustomGenerator: boolean
-    hasTransformers: boolean
+    hasCustomGenerator: boolean | (() => boolean)
+    hasTransformers: boolean | (() => boolean)
     initialize: () => Promise<void>
     getDimensions: () => number | null
     getPipeline: () => unknown
@@ -109,10 +109,16 @@ export async function generateValidatedSingleEmbedding(opts: {
     if (dims === null || dims <= 0) {
         throw new Error('Vector search not initialized properly. Cannot rebuild index.')
     }
+    const hasCustom =
+        typeof opts.hasCustomGenerator === 'function'
+            ? opts.hasCustomGenerator()
+            : opts.hasCustomGenerator
+    const hasTransformers =
+        typeof opts.hasTransformers === 'function' ? opts.hasTransformers() : opts.hasTransformers
     const canCache =
         !opts.bypassQueryCache &&
-        !opts.hasCustomGenerator &&
-        opts.hasTransformers &&
+        !hasCustom &&
+        hasTransformers &&
         opts.text.length <= QUERY_EMBEDDING_CACHE_MAX_CHARS
     const raw = await getOrComputeCachedEmbedding(opts.modelName, opts.text, canCache, async () => {
         const pipeline = opts.getPipeline()
@@ -125,4 +131,23 @@ export async function generateValidatedSingleEmbedding(opts: {
         )
     }
     return raw
+}
+
+/** Best-effort anchor path lookup for single-entry embedding enrichment. */
+export function resolveEntryAnchorPathsSafely(
+    dbAdapter: IDatabaseAdapter | null,
+    entryId: number,
+    workspaceId?: string
+): string[] | undefined {
+    if (dbAdapter === null || typeof dbAdapter.getAnchorsByEntryId !== 'function') return undefined
+    try {
+        const anchors = dbAdapter.getAnchorsByEntryId(entryId, workspaceId ?? '*')
+        return anchors.length > 0 ? Array.from(new Set(anchors.map((a) => a.anchorPath))) : undefined
+    } catch (anchorErr: unknown) {
+        logger.debug('Single-entry anchor lookup skipped during embedding', {
+            entryId,
+            error: anchorErr instanceof Error ? anchorErr.message : String(anchorErr),
+        })
+        return undefined
+    }
 }

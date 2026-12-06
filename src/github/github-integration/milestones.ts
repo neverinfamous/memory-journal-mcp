@@ -3,6 +3,7 @@ import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubMilestone } from '../../types/index.js'
 import {
+    extractCachedLimitedSlice,
     isCachedGitHubMilestoneOrNull,
     isCachedGitHubMilestones,
 } from './cache-helpers.js'
@@ -52,9 +53,13 @@ export class MilestonesManager {
         }
 
         const cappedLimit = Math.min(Math.max(1, limit), 100)
-        const cacheKey = `milestones:${owner}:${repo}:${state}:${String(cappedLimit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedGitHubMilestones(cached)) return cached
+        const cacheKey = `milestones:${owner}:${repo}:${state}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            cappedLimit,
+            isCachedGitHubMilestones
+        )
+        if (cached !== null) return cached
 
         try {
             const response = await this.client.octokit.issues.listMilestones({
@@ -69,7 +74,11 @@ export class MilestonesManager {
 
             const result = response.data.map((ms) => mapGitHubMilestone(ms))
 
-            this.client.setCache(cacheKey, result)
+            this.client.setCache(cacheKey, {
+                requestedLimit: cappedLimit,
+                items: result,
+                exhaustive: response.data.length < cappedLimit,
+            })
             return result
         } catch (error) {
             logger.error('Failed to get milestones', {

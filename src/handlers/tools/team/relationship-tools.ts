@@ -78,7 +78,7 @@ function resolveValidatedTeamLinkTargets(
             "Wildcard workspace_id '*' is not supported for team_link_entries. Specify a concrete workspace_id."
         )
     }
-    let wsId = resolveWriteWorkspaceId(workspace_id, project_number, context.config)
+    const wsId = resolveWriteWorkspaceId(workspace_id, project_number, context.config)
     if (from_entry_id === to_entry_id) {
         return {
             errorResponse: teamRelError(
@@ -90,7 +90,14 @@ function resolveValidatedTeamLinkTargets(
         }
     }
 
-    const fromEntry = teamDb.getEntryById(from_entry_id, wsId)
+    const prefetched =
+        typeof teamDb.getEntriesByIds === 'function'
+            ? teamDb.getEntriesByIds([from_entry_id, to_entry_id], wsId)
+            : undefined
+    const fromEntry =
+        prefetched !== undefined
+            ? (prefetched.get(from_entry_id) ?? null)
+            : teamDb.getEntryById(from_entry_id, wsId)
     const projectNumber = resolveTeamMutationProjectNumber(
         context,
         wsId,
@@ -99,12 +106,27 @@ function resolveValidatedTeamLinkTargets(
         fromEntry?.projectNumber
     )
     if (projectNumber === undefined) return { errorResponse: missingTeamProjectNumberError() }
-    wsId = resolveWriteWorkspaceId(workspace_id ?? wsId, projectNumber, context.config)
+    const resolvedWsId = resolveWriteWorkspaceId(workspace_id ?? wsId, projectNumber, context.config)
 
-    const fromErr = validateTeamEntryProjectMembership(context, wsId, from_entry_id, fromEntry, projectNumber)
+    const fromErr = validateTeamEntryProjectMembership(
+        context,
+        resolvedWsId,
+        from_entry_id,
+        fromEntry,
+        projectNumber
+    )
     if (fromErr !== undefined) return { errorResponse: fromErr }
-    const toEntry = teamDb.getEntryById(to_entry_id, wsId)
-    const toErr = validateTeamEntryProjectMembership(context, wsId, to_entry_id, toEntry, projectNumber)
+    const toEntry =
+        prefetched !== undefined && resolvedWsId === wsId
+            ? (prefetched.get(to_entry_id) ?? null)
+            : teamDb.getEntryById(to_entry_id, resolvedWsId)
+    const toErr = validateTeamEntryProjectMembership(
+        context,
+        resolvedWsId,
+        to_entry_id,
+        toEntry,
+        projectNumber
+    )
     if (toErr !== undefined) return { errorResponse: toErr }
 
     if (fromEntry?.workspaceId !== toEntry?.workspaceId) {
@@ -117,7 +139,7 @@ function resolveValidatedTeamLinkTargets(
             ),
         }
     }
-    return { wsId }
+    return { wsId: resolvedWsId }
 }
 
 function executeTeamLinkEntries(
@@ -292,10 +314,6 @@ export function executeTeamVisualizeRelationships(
         edges,
     }
 }
-
-// ============================================================================
-// Helpers
-// ============================================================================
 
 function isInScopedGraphPartition(
     entry: { workspaceId?: string; projectNumber?: number | null } | null | undefined,

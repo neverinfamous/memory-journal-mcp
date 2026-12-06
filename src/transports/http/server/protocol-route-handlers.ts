@@ -274,25 +274,35 @@ export function createPostHandler(
             } else if (acceptsSse && !config.stateless) {
                 createSessionAndHandle(req, res, next, randomUUID(), false)
             } else {
-                logger.debug('Routing to statelessMcpHandler', {
-                    method: req.method,
-                    path: req.path,
-                })
+                if (logger.isLevelEnabled('debug')) {
+                    logger.debug('Routing to statelessMcpHandler', {
+                        method: req.method,
+                        path: req.path,
+                    })
+                }
                 const prevCtx = getRequestContext()
-                requestContextStorage.run(
-                    {
-                        ...(prevCtx?.ip !== undefined ? { ip: prevCtx.ip } : {}),
-                        ...(prevCtx?.useTestDb !== undefined ? { useTestDb: prevCtx.useTestDb } : {}),
-                        ...(prevCtx?.progress !== undefined ? { progress: prevCtx.progress } : {}),
-                        ...(prevCtx?.hasProjectRegistry !== undefined ? { hasProjectRegistry: prevCtx.hasProjectRegistry } : {}),
-                        ...(prevCtx?.projectRegistry !== undefined ? { projectRegistry: prevCtx.projectRegistry } : {}),
-                        ephemeralSessionProject: {},
-                    },
-                    () => {
+                if (prevCtx?.ephemeralSessionProject !== undefined) {
                     statelessMcpHandler(req, res, req.body).catch((err: unknown) => {
                         next(err)
                     })
-                })
+                } else {
+                    requestContextStorage.run(
+                        {
+                            ...(prevCtx?.ip !== undefined ? { ip: prevCtx.ip } : {}),
+                            ...(prevCtx?.agentHealing !== undefined ? { agentHealing: prevCtx.agentHealing } : {}),
+                            ...(prevCtx?.useTestDb !== undefined ? { useTestDb: prevCtx.useTestDb } : {}),
+                            ...(prevCtx?.progress !== undefined ? { progress: prevCtx.progress } : {}),
+                            ...(prevCtx?.hasProjectRegistry !== undefined ? { hasProjectRegistry: prevCtx.hasProjectRegistry } : {}),
+                            ...(prevCtx?.projectRegistry !== undefined ? { projectRegistry: prevCtx.projectRegistry } : {}),
+                            ephemeralSessionProject: {},
+                        },
+                        () => {
+                            statelessMcpHandler(req, res, req.body).catch((err: unknown) => {
+                                next(err)
+                            })
+                        }
+                    )
+                }
             }
         }
     }

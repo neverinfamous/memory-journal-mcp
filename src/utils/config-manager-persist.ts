@@ -68,7 +68,7 @@ export function serializeConfigObject(
     isYaml: boolean
 ): string {
     if (!isYaml) return JSON.stringify(parsed, null, 2)
-    return (stringifyYaml as (value: unknown) => string)(parsed)
+    return stringifyYaml(parsed)
 }
 
 export interface RawConfigFileReadResult {
@@ -88,7 +88,7 @@ export function parseRawConfigFileWithContent(
         }
         const content = loaded.content
         const raw: unknown = isYaml
-            ? (parseYaml as (text: string) => unknown)(content)
+            ? parseYaml(content)
             : JSON.parse(content)
         if (!isRecord(raw)) {
             return { parsed: null, rawContent: content, missing: false }
@@ -146,7 +146,7 @@ export function persistDynamicConfigToFile(
         throw new Error('Configuration file not found')
     }
     const rawParsed: unknown = isYaml
-        ? (parseYaml as (text: string) => unknown)(loaded.content)
+        ? parseYaml(loaded.content)
         : JSON.parse(loaded.content)
     if (!isRecord(rawParsed)) {
         throw new Error('Configuration file root must be a JSON/YAML object')

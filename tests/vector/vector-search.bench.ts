@@ -1,7 +1,11 @@
 import { test, beforeAll, afterAll } from 'vitest'
+import {
+    meanPoolAndNormalize,
+    splitIntoEmbeddingChunks,
+} from '../../src/vector/vector-search-manager/chunk-pooling.js'
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { logger, type LogLevel } from '../../src/utils/logger.js'
+import { logger } from '../../src/utils/logger.js'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -71,13 +75,13 @@ beforeAll(async () => {
     const writeItems: { entryId: number; embedding: Float32Array }[] = []
     readDb.executeInTransaction(() => {
         for (let i = 0; i < 1000; i++) {
-            const ws = i >= 800 ? 'bench-ws' : 'default'
+            const ws = i >= 980 ? 'small-ws' : i >= 800 ? 'bench-ws' : 'default'
             const entry = readDb.createEntry({
                 workspaceId: ws,
                 projectNumber: 1,
                 content: `Vector benchmark entry ${i} content`,
             })
-            const vecSeed = i === 900 ? 42 : i
+            const vecSeed = i === 900 || i === 990 ? 42 : i
             readItems.push({ entryId: entry.id, embedding: makeUnitVec(vecSeed) })
         }
     })
@@ -121,6 +125,11 @@ beforeAll(async () => {
         timestamp: new Date().toISOString(),
         isPersonal: true,
         tags: [],
+        significanceType: null,
+        autoContext: null,
+        deletedAt: null,
+        isArchived: false,
+        version: 1,
     })
 })
 
@@ -135,35 +144,84 @@ afterAll(async () => {
     if (savedDbEncKey !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDbEncKey
     if (savedLogLevel !== undefined) process.env['LOG_LEVEL'] = savedLogLevel
     else delete process.env['LOG_LEVEL']
-    logger.setLevel((savedLogLevel ?? 'info') as LogLevel)
+    logger.setLevel(savedLogLevel === 'debug' || savedLogLevel === 'info' || savedLogLevel === 'warning' || savedLogLevel === 'error' ? savedLogLevel : 'info')
 })
+
+let vectorBenchSink = 0
+const PRECOMPUTED_ADD_IDS = Array.from({ length: 256 }, (_, idx) => ((idx * 37) % 1000) + 1)
+let addCursor = 0
 
 test('search', async ({ bench }) => {
     await bench('search', async () => {
-        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1)
-        if (hits.length === 0) throw new Error('Vector search bench returned 0 hits')
+        for (let i = 0; i < 20; i++) {
+            const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1)
+            if (hits.length === 0) throw new Error('Vector search bench returned 0 hits')
+            vectorBenchSink ^= hits.length
+        }
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('search (scoped workspace + project)', async ({ bench }) => {
     await bench('search (scoped workspace + project)', async () => {
-        const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'bench-ws', 1)
-        if (hits.length === 0) throw new Error('Scoped vector search bench returned 0 hits')
+        for (let i = 0; i < 20; i++) {
+            const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'bench-ws', 1)
+            if (hits.length === 0) throw new Error('Scoped vector search bench returned 0 hits')
+            vectorBenchSink ^= hits.length
+        }
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
+})
+
+test('search (2% selectivity small-ws proportional KNN jump)', async ({ bench }) => {
+    await bench('search (2% selectivity small-ws proportional KNN jump)', async () => {
+        for (let i = 0; i < 20; i++) {
+            const hits = await readVm.search('Vector benchmark entry 42', 10, 0.1, 'small-ws', 1)
+            if (hits.length === 0) throw new Error('Small-ws vector search bench returned 0 hits')
+            vectorBenchSink ^= hits.length
+        }
+    }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('addEntry', async ({ bench }) => {
     await bench('addEntry', async () => {
-        const id = Math.floor(Math.random() * 1000) + 1
-        await writeVm.addEntry({
-            id,
-            workspaceId: 'default',
-            projectNumber: 1,
-            content: `New content for adding id ${id}`,
-            entryType: 'personal_reflection',
-            timestamp: new Date().toISOString(),
-            isPersonal: true,
-            tags: [],
-        })
+        for (let i = 0; i < 20; i++) {
+            const id = PRECOMPUTED_ADD_IDS[addCursor++ & 255] ?? 1
+            await writeVm.addEntry({
+                id,
+                workspaceId: 'default',
+                projectNumber: 1,
+                content: `New content for adding id ${id}`,
+                entryType: 'personal_reflection',
+                timestamp: new Date().toISOString(),
+                isPersonal: true,
+                tags: [],
+                significanceType: null,
+                autoContext: null,
+                deletedAt: null,
+                isArchived: false,
+                version: 1,
+            })
+            vectorBenchSink ^= id
+        }
     }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
+})
+
+const LONG_CHUNK_TEXT = Array.from(
+    { length: 24 },
+    (_, i) => `Sentence ${i} documents chunk pooling, SQLite WAL checkpoints, and anchor paths.`
+).join(' ')
+const SAMPLE_CHUNK_VECS = [makeUnitVec(1), makeUnitVec(2), makeUnitVec(3), makeUnitVec(4)]
+
+test('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', async ({ bench }) => {
+    await bench('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', () => {
+        for (let iter = 0; iter < 200; iter++) {
+            const chunks = splitIntoEmbeddingChunks(LONG_CHUNK_TEXT)
+            if (chunks.length < 2) throw new Error('Expected multi-chunk split')
+            vectorBenchSink ^= Math.round((meanPoolAndNormalize(SAMPLE_CHUNK_VECS, 384)[0] ?? 0) * 1000)
+        }
+    }).run()
+    if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })

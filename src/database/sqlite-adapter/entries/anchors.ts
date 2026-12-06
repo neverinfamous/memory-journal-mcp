@@ -17,7 +17,8 @@ export function getAnchorsByEntryIds(
     for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
         const stmt = db.prepare<unknown[], Anchor>(
             `SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath,
-                    ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt
+                    ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt,
+                    ea.reviewed_at as reviewedAt
              FROM entry_anchors ea
              INNER JOIN memory_journal mj ON mj.id = ea.entry_id
              WHERE ea.entry_id IN (${placeholders}) AND mj.deleted_at IS NULL${wsClause}`
@@ -69,7 +70,7 @@ export function getAnchorsByEntryId(
     const scopeId = effectiveWorkspace(workspaceId)
     if (scopeId !== '*') {
         const stmt = db.prepare<unknown[], Anchor>(`
-            SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt
+            SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt, ea.reviewed_at as reviewedAt
             FROM entry_anchors ea
             INNER JOIN memory_journal mj ON mj.id = ea.entry_id
             WHERE ea.entry_id = ? AND mj.workspace_id = ? AND mj.deleted_at IS NULL
@@ -77,12 +78,86 @@ export function getAnchorsByEntryId(
         return stmt.all(entryId, scopeId)
     }
     const stmt = db.prepare<unknown[], Anchor>(`
-        SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt
+        SELECT ea.id, ea.entry_id as entryId, ea.anchor_path as anchorPath, ea.anchor_type as anchorType, ea.status, ea.last_checked_at as lastCheckedAt, ea.reviewed_at as reviewedAt
         FROM entry_anchors ea
         INNER JOIN memory_journal mj ON mj.id = ea.entry_id
         WHERE ea.entry_id = ? AND mj.deleted_at IS NULL
     `)
     return stmt.all(entryId)
+}
+
+/**
+ * Select anchored live non-archived entries for batch staleness sweeps so unanchored and
+ * `commit-narrative` floods do not push persisted `stale` or high-signal anchored entries out of scope.
+ */
+export function getRecentAnchoredEntries(
+    context: EntriesSharedContext,
+    limit: number,
+    workspaceId?: string,
+    projectNumber?: number,
+    sessionId?: string
+): { id: number; timestamp: string }[] {
+    if (limit <= 0) return []
+    const { db } = context
+    const scopeId = effectiveWorkspace(workspaceId)
+    const clauses = [
+        'm.deleted_at IS NULL',
+        'm.is_archived = 0',
+        'EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id)',
+    ]
+    const params: unknown[] = []
+    if (scopeId !== '*') {
+        clauses.push('m.workspace_id = ?')
+        params.push(scopeId)
+    }
+    if (projectNumber !== undefined) {
+        clauses.push('m.project_number = ?')
+        params.push(projectNumber)
+    }
+    const trimmedSession = sessionId !== undefined && sessionId.trim() !== '' ? sessionId.trim() : undefined
+    if (trimmedSession !== undefined) {
+        clauses.push('m.session_id = ?')
+        params.push(trimmedSession)
+        params.push(limit)
+        return db
+            .prepare<unknown[], { id: number; timestamp: string }>(
+                `SELECT m.id AS id, m.timestamp AS timestamp
+                 FROM memory_journal m
+                 WHERE ${clauses.join(' AND ')}
+                 ORDER BY m.timestamp DESC, m.id DESC
+                 LIMIT ?`
+            )
+            .all(...params)
+    }
+
+    // [INTENT] Drive unscoped/workspace-scoped anchor sweeps from covering index `idx_entry_anchors_entry_status_path`
+    // so sparse-anchor journals do O(A) PK lookups instead of scanning all live `memory_journal` rows with dual EXISTS probes.
+    const joinedClauses = clauses.filter(
+        (c) => c !== 'EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id)'
+    )
+    params.push(limit)
+    return db
+        .prepare<unknown[], { id: number; timestamp: string }>(
+            `WITH anchored AS (
+                 SELECT entry_id, MAX(CASE WHEN status = 'stale' THEN 1 ELSE 0 END) AS has_stale
+                 FROM entry_anchors
+                 GROUP BY entry_id
+             )
+             SELECT m.id AS id, m.timestamp AS timestamp
+             FROM anchored a
+             CROSS JOIN memory_journal m ON m.id = a.entry_id
+             WHERE ${joinedClauses.join(' AND ')}
+             ORDER BY
+                 CASE
+                     WHEN a.has_stale = 1 THEN 0
+                     WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 1
+                     ELSE 2
+                 END ASC,
+                 m.timestamp DESC,
+                 m.id DESC
+             LIMIT ?`
+        )
+        .all(...params)
 }
 
 /**
@@ -112,11 +187,15 @@ export function updateAnchorStatus(
         conditions.push('project_number = ?')
         params.push(projectNumber)
     }
+    // [INVARIANT] Only a `valid` transition stamps the ISO review baseline; other statuses leave it untouched
+    // so a later staleness check counts commits since the last explicit/implicit review.
+    const reviewStamp =
+        status === 'valid' ? ", reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')" : ''
     const result = db
         .prepare(
             `
         UPDATE entry_anchors
-        SET status = ?, last_checked_at = CURRENT_TIMESTAMP
+        SET status = ?, last_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')${reviewStamp}
         WHERE id = ?
           AND EXISTS (
               SELECT 1 FROM memory_journal mj

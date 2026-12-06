@@ -8,6 +8,7 @@ import {
     computeBreakdownScore,
     loadImportanceStats,
 } from './importance-stats-helpers.js'
+import { normalizeSqliteUtcTimestamp } from '../../../handlers/tools/git-staleness-noise.js'
 
 export const IMPORTANCE_WEIGHTS = {
     significance: 0.3,
@@ -79,15 +80,17 @@ export function buildStatsCteBody(
  */
 export function buildImportanceCte(
     scopedToWorkspace = false,
-    options?: { projectNumber?: boolean; includeArchived?: boolean }
+    options?: { projectNumber?: boolean; includeArchived?: boolean; extraConds?: readonly string[] }
 ): string {
     const hasProject = options?.projectNumber === true
     const excludeArchived = options?.includeArchived === false
-    if (scopedToWorkspace || hasProject || excludeArchived) {
+    const extraConds = options?.extraConds ?? []
+    if (scopedToWorkspace || hasProject || excludeArchived || extraConds.length > 0) {
         const conds = ['deleted_at IS NULL']
         if (excludeArchived) conds.push('is_archived = 0')
         if (scopedToWorkspace) conds.push('workspace_id = ?')
         if (hasProject) conds.push('project_number = ?')
+        for (const c of extraConds) conds.push(c)
         return `
         ws_entries AS MATERIALIZED (
             SELECT id, workspace_id FROM memory_journal WHERE ${conds.join(' AND ')}
@@ -98,28 +101,50 @@ export function buildImportanceCte(
 }
 
 /**
- * Build a materialized FTS-scoped importance CTE so `fts_content MATCH ?` runs once
- * and `rel_stats`/`anchor_stats` only probe workspace-scoped matching entries.
+ * Build a materialized FTS-scoped importance CTE so `${ftsTable} MATCH ?` (or unescaped
+ * `fts.content LIKE ?` for `fts_trigram` `detail=none`) runs once and `rel_stats`/`anchor_stats`
+ * only probe workspace/project-scoped matching entries.
  */
-export function buildScopedFtsImportanceCte(scopedWorkspace = false): string {
-    const wsFilter = scopedWorkspace ? ' AND mj.workspace_id = ?' : ''
+export function buildScopedFtsImportanceCte(
+    scopedWorkspace = false,
+    options?: {
+        ftsTable?: 'fts_content' | 'fts_trigram'
+        includeArchived?: boolean
+        projectNumber?: boolean
+        maxHits?: number
+        extraConds?: readonly string[]
+    }
+): string {
+    const ftsTable = options?.ftsTable ?? 'fts_content'
+    const ftsPred = ftsTable === 'fts_trigram' ? 'fts.content LIKE ?' : `${ftsTable} MATCH ?`
+    const conds = [ftsPred, 'mj.deleted_at IS NULL']
+    if (options?.includeArchived !== true) conds.push('mj.is_archived = 0')
+    if (scopedWorkspace) conds.push('mj.workspace_id = ?')
+    if (options?.projectNumber === true) conds.push('mj.project_number = ?')
+    if (options?.extraConds !== undefined) {
+        for (const c of options.extraConds) conds.push(c)
+    }
+    const limitClause = options?.maxHits !== undefined ? '\n            ORDER BY fts.rank LIMIT ?' : ''
     return `
         fts_hits AS MATERIALIZED (
             SELECT fts.rowid AS entry_id, fts.rank AS fts_rank, mj.workspace_id AS workspace_id
-            FROM fts_content fts
+            FROM ${ftsTable} fts
             CROSS JOIN memory_journal mj ON mj.id = fts.rowid
-            WHERE fts_content MATCH ? AND mj.deleted_at IS NULL${wsFilter}
+            WHERE ${conds.join(' AND ')}${limitClause}
         ),${buildStatsCteBody({ name: 'fts_hits', col: 'entry_id' }, scopedWorkspace)}
     `
 }
 
 /**
  * Build an inline SQL expression that computes importance score per row.
- * Expects the entry table aliased as `e` and a LEFT JOIN on `rel_stats` aliased as `rs`.
+ * Expects the entry table aliased as `e`, a LEFT JOIN on `rel_stats` aliased as `rs`,
+ * and a LEFT JOIN on `anchor_stats` aliased as `ans`.
  */
 export function buildImportanceSqlExpression(): string {
     const w = IMPORTANCE_WEIGHTS
-    return `(
+    // [INVARIANT] Round to 2 decimals in SQL so `ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC`
+    // matches `rowsToEntries` / `mergeMultipleSources` JS rounding and never duplicates/skips rows across OFFSET pages.
+    return `ROUND((
     (
         MAX(COALESCE(e.impact_score, 0.0), CASE WHEN e.significance_type IS NOT NULL THEN ${String(SIGNIFICANCE_TYPE_BASELINE)} ELSE 0.0 END) * ${String(w.significance)}
         + MIN(COALESCE(rs.rel_count, 0) * 1.0 / ${String(MAX_RELATIONSHIP_SCORE_AT)}, 1.0) * ${String(w.relationships)}
@@ -128,7 +153,7 @@ export function buildImportanceSqlExpression(): string {
     ) 
     * CASE COALESCE(ans.worst_status_rank, 3) WHEN 1 THEN 0.1 WHEN 2 THEN 0.8 ELSE 1.0 END
     * (0.5 + COALESCE(e.trust_score, 0.5) + CASE e.validation_status WHEN 'passed' THEN 0.5 WHEN 'failed' THEN -0.4 ELSE 0.0 END)
-  )`
+  ), 2)`
 }
 
 function computeImportanceBreakdownAndScore(params: {
@@ -150,7 +175,7 @@ function computeImportanceBreakdownAndScore(params: {
     const relationshipsRaw = Math.min(params.relCount / MAX_RELATIONSHIP_SCORE_AT, 1.0)
     const causalRaw = Math.min(params.causalCount / MAX_CAUSAL_SCORE_AT, 1.0)
 
-    const entryMs = new Date(params.timestamp).getTime()
+    const entryMs = Date.parse(normalizeSqliteUtcTimestamp(params.timestamp))
     const daysSince = Number.isFinite(entryMs)
         ? Math.max(0, (params.nowMs - entryMs) / 86_400_000)
         : RECENCY_WINDOW_DAYS

@@ -113,9 +113,11 @@ function matchesCsiDecModeAt(tail: string, modeStart: number): { matched: boolea
   return { matched: false, nextIdx: tail.length };
 }
 
+const CSI_DEC_PREFIXES = [CSI_DEC_ESC_PREFIX, CSI_DEC_C1_PREFIX] as const;
+
 export function hasAnsiTuiSequence(tail: string): boolean {
   if (!tail.includes(CSI_DEC_ESC_PREFIX) && !tail.includes(CSI_DEC_C1_PREFIX)) return false;
-  for (const prefix of [CSI_DEC_ESC_PREFIX, CSI_DEC_C1_PREFIX]) {
+  for (const prefix of CSI_DEC_PREFIXES) {
     let idx = tail.indexOf(prefix);
     while (idx !== -1) {
       const scan = matchesCsiDecModeAt(tail, idx + prefix.length);

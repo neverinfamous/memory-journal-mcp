@@ -2,12 +2,15 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { logger } from '../../utils/logger.js'
+import { isRecord } from '../../utils/type-guards.js'
 
 const activeInProcessLocks = new Map<string, string>()
 
 function normalizeLockDirKey(lockDir: string): string {
     const resolved = path.resolve(lockDir)
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    return process.platform === 'win32' || process.platform === 'darwin'
+        ? resolved.toLowerCase()
+        : resolved
 }
 
 /** Read pid/nonce metadata from an OS restore lock file on disk, or null if absent/invalid. */
@@ -18,11 +21,10 @@ export function readDiskRestoreLockInfo(
         const raw = fs.readFileSync(lockFile, 'utf-8').trim()
         if (!raw) return null
         const parsed: unknown = JSON.parse(raw)
-        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-            const record = parsed as { pid?: unknown; nonce?: unknown }
+        if (isRecord(parsed)) {
             return {
-                pid: typeof record.pid === 'number' ? record.pid : undefined,
-                nonce: typeof record.nonce === 'string' ? record.nonce : undefined,
+                pid: typeof parsed['pid'] === 'number' ? parsed['pid'] : undefined,
+                nonce: typeof parsed['nonce'] === 'string' ? parsed['nonce'] : undefined,
             }
         }
         return null
@@ -45,6 +47,7 @@ export function clearActiveInProcessRestoreLock(lockDir: string, expectedToken?:
 function writeLockFile(lockFile: string, nonce: string): void {
     fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, timestamp: Date.now(), nonce }), {
         flag: 'wx',
+        mode: 0o600,
     })
 }
 
@@ -67,12 +70,11 @@ function parseLockContent(lockContent: string): {
         if (typeof parsed === 'number') {
             return { holdingPid: toValidPid(parsed), lockTimestamp: undefined }
         }
-        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-            const record = parsed as { pid?: unknown; timestamp?: unknown; nonce?: unknown }
+        if (isRecord(parsed)) {
             return {
-                holdingPid: toValidPid(record.pid),
-                lockTimestamp: typeof record.timestamp === 'number' ? record.timestamp : undefined,
-                ...(typeof record.nonce === 'string' ? { nonce: record.nonce } : {}),
+                holdingPid: toValidPid(parsed['pid']),
+                lockTimestamp: typeof parsed['timestamp'] === 'number' ? parsed['timestamp'] : undefined,
+                ...(typeof parsed['nonce'] === 'string' ? { nonce: parsed['nonce'] } : {}),
             }
         }
         return { holdingPid: undefined, lockTimestamp: undefined }
@@ -300,7 +302,7 @@ function reclaimAndRetryLockDir(
     // [INVARIANT] Retry with a non-recursive mkdir so a concurrent reclaimer loses with EEXIST
     // instead of both processes believing they own the lock.
     try {
-        fs.mkdirSync(lockDir)
+        fs.mkdirSync(lockDir, { mode: 0o700 })
     } catch (retryError: unknown) {
         if (hasErrorCode(retryError, 'EEXIST')) {
             throwContendedLockError(lockDir, retryError)
@@ -313,9 +315,9 @@ function reclaimAndRetryLockDir(
 /** Acquire the OS lock directory for restore, reclaiming it if the existing lock is stale. */
 export function acquireRestoreLock(lockDir: string, lockFile: string, runtime: unknown): string {
     const nonce = randomUUID()
-    fs.mkdirSync(path.dirname(lockDir), { recursive: true })
+    fs.mkdirSync(path.dirname(lockDir), { recursive: true, mode: 0o700 })
     try {
-        fs.mkdirSync(lockDir)
+        fs.mkdirSync(lockDir, { mode: 0o700 })
         writeLockFileGuarded(lockDir, lockFile, nonce)
     } catch (lockError: unknown) {
         if (!hasErrorCode(lockError, 'EEXIST')) {

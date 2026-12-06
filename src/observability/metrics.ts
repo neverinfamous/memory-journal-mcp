@@ -2,8 +2,7 @@
  * Metrics Accumulator
  *
  * In-memory, Map-based accumulator for tool call telemetry.
- * No external dependencies. Exposes a singleton `globalMetrics` instance
- * that the interceptor and resource handlers share.
+ * Managed per server instance via `ServerRuntime.metrics`.
  *
  * Per-tool data collected:
  *   - callCount      — total invocations
@@ -46,10 +45,6 @@ const MetricsStateSchema = z
     })
     .loose()
 
-// ============================================================================
-// Types
-// ============================================================================
-
 export interface ToolMetrics {
     callCount: number
     errorCount: number
@@ -85,10 +80,6 @@ export interface SystemMetrics {
     platform: string
 }
 
-// ============================================================================
-// Accumulator
-// ============================================================================
-
 const MAX_METRIC_KEYS = 1000
 const MAX_DEPRECATION_WARNINGS = 500
 
@@ -113,9 +104,7 @@ export class MetricsAccumulator {
         this.latencyTracker = new LatencyTracker(maxLatencySamplesPerTool)
     }
 
-    /**
-     * Record a deprecation warning to be surfaced in the briefing.
-     */
+    /** Record a deprecation warning to be surfaced in the briefing. */
     recordDeprecationWarning(warning: string): void {
         if (
             this.deprecationWarnings.size >= MAX_DEPRECATION_WARNINGS &&
@@ -126,9 +115,7 @@ export class MetricsAccumulator {
         this.deprecationWarnings.add(warning)
     }
 
-    /**
-     * Retrieve active deprecation warnings.
-     */
+    /** Retrieve active deprecation warnings. */
     getDeprecationWarnings(): string[] {
         return Array.from(this.deprecationWarnings)
     }
@@ -143,6 +130,7 @@ export class MetricsAccumulator {
         outputTokens: number
         isError: boolean
     }): void {
+        if (FORBIDDEN_KEYS.has(opts.toolName)) return
         let metricKey = opts.toolName
         let m = this.toolData.get(metricKey)
         if (m === undefined) {
@@ -170,13 +158,10 @@ export class MetricsAccumulator {
         if (opts.isError) m.errorCount++
         m.lastCalledAt = new Date().toISOString()
 
-        // Feed latency tracker for percentile computation
         this.latencyTracker.record(metricKey, opts.durationMs)
     }
 
-    /**
-     * Record a single resource read.
-     */
+    /** Record a single resource read. */
     recordResourceRead(uri: string, isError = false): void {
         const normalizedUri = normalizeResourceUri(uri)
         if (FORBIDDEN_KEYS.has(normalizedUri)) return
@@ -202,17 +187,18 @@ export class MetricsAccumulator {
         m.lastReadAt = new Date().toISOString()
     }
 
-    /**
-     * Aggregate summary across all recorded tools and resources.
-     */
-    getSummary(): MetricsSummary {
+    getAggregateTotals(): {
+        totalCalls: number
+        totalErrors: number
+        totalDurationMs: number
+        totalInputTokens: number
+        totalOutputTokens: number
+    } {
         let totalCalls = 0
         let totalErrors = 0
         let totalDurationMs = 0
         let totalInputTokens = 0
         let totalOutputTokens = 0
-        let totalResourceReads = 0
-
         for (const m of this.toolData.values()) {
             totalCalls += m.callCount
             totalErrors += m.errorCount
@@ -220,17 +206,38 @@ export class MetricsAccumulator {
             totalInputTokens += m.totalInputTokens
             totalOutputTokens += m.totalOutputTokens
         }
-
-        for (const m of this.resourceData.values()) {
-            totalResourceReads += m.readCount
-        }
-
         return {
             totalCalls,
             totalErrors,
             totalDurationMs,
             totalInputTokens,
             totalOutputTokens,
+        }
+    }
+
+    forEachToolMetric(cb: (toolName: string, data: ToolMetrics) => void): void {
+        this.toolData.forEach((data, toolName) => cb(toolName, data))
+    }
+
+    forEachResourceMetric(cb: (uri: string, data: ResourceMetrics) => void): void {
+        this.resourceData.forEach((data, uri) => cb(uri, data))
+    }
+
+    forEachUserCount(cb: (user: string, count: number) => void): void {
+        this.userCounts.forEach((count, user) => cb(user, count))
+    }
+
+    /** Aggregate summary across all recorded tools and resources. */
+    getSummary(): MetricsSummary {
+        const totals = this.getAggregateTotals()
+        let totalResourceReads = 0
+
+        for (const m of this.resourceData.values()) {
+            totalResourceReads += m.readCount
+        }
+
+        return {
+            ...totals,
             totalResourceReads,
             upSince: this.upSince,
             toolBreakdown: Object.fromEntries(this.toolData),
@@ -280,7 +287,7 @@ export class MetricsAccumulator {
     }
 
     /**
-     * Per-user call counts, sourced from a user tag injected by the interceptor.
+     * Per-user call counts, recorded by the observability interceptor from `getAuthContext()?.claims?.sub`.
      * When no user tracking is configured this returns an empty breakdown.
      */
     getUserBreakdown(): Record<string, number> {
@@ -297,6 +304,7 @@ export class MetricsAccumulator {
     }
 
     recordUser(user: string): void {
+        if (FORBIDDEN_KEYS.has(user)) return
         if (this.userCounts.size >= 10000 && !this.userCounts.has(user)) {
             const bucket = 'other'
             this.userCounts.set(bucket, (this.userCounts.get(bucket) ?? 0) + 1)
@@ -305,9 +313,7 @@ export class MetricsAccumulator {
         this.userCounts.set(user, (this.userCounts.get(user) ?? 0) + 1)
     }
 
-    /**
-     * System-level metrics snapshot.
-     */
+    /** System-level metrics snapshot. */
     getSystemMetrics(): SystemMetrics {
         const mem = process.memoryUsage()
         return {
@@ -330,9 +336,7 @@ export class MetricsAccumulator {
         this.latencyTracker.reset()
     }
 
-    /**
-     * Export the current metrics state as a JSON string.
-     */
+    /** Export the current metrics state as a JSON string. */
     exportState(): string {
         return JSON.stringify({
             toolData: Array.from(this.toolData.entries()),
@@ -386,9 +390,7 @@ export class MetricsAccumulator {
         }
     }
 
-    /**
-     * Import metrics state from a JSON string, merging with current state.
-     */
+    /** Import metrics state from a JSON string, merging with current state. */
     importState(jsonState: string): void {
         try {
             const rawParsed: unknown = JSON.parse(jsonState)
@@ -420,9 +422,7 @@ export class MetricsAccumulator {
         }
     }
 
-    /**
-     * Load metrics from a file asynchronously.
-     */
+    /** Load metrics from a file asynchronously. */
     async loadFromFile(path: string): Promise<void> {
         try {
             const data = await readMetricsSnapshotFile(path)
@@ -438,9 +438,3 @@ export class MetricsAccumulator {
         }
     }
 }
-
-// ============================================================================
-// Singleton
-// ============================================================================
-
-// REMOVED: globalMetrics singleton. Use ServerRuntime.metrics instead.

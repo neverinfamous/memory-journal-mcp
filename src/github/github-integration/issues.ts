@@ -1,12 +1,33 @@
 import { logger } from '../../utils/logger.js'
+import { isRecord } from '../../utils/type-guards.js'
 import type { GitHubClient } from './client.js'
 import type { GitHubIssue } from '../../types/index.js'
 import type { IssueDetails } from './types.js'
 import {
+    extractCachedLimitedSlice,
     isCachedGitHubIssues,
     isCachedIssueComments,
     isCachedIssueDetailsOrNull,
 } from './cache-helpers.js'
+
+export interface IssueOrPrSummary {
+    kind: 'issue' | 'pull_request'
+    title: string
+    state: 'OPEN' | 'CLOSED' | 'MERGED'
+    milestone?: { number: number; title: string } | undefined
+}
+
+function isCachedIssueOrPrSummaryOrNull(
+    value: unknown
+): value is IssueOrPrSummary | null {
+    if (value === null) return true
+    if (!isRecord(value)) return false
+    return (
+        (value['kind'] === 'issue' || value['kind'] === 'pull_request') &&
+        typeof value['title'] === 'string' &&
+        (value['state'] === 'OPEN' || value['state'] === 'CLOSED' || value['state'] === 'MERGED')
+    )
+}
 
 export class IssuesManager {
     constructor(private client: GitHubClient) {}
@@ -22,16 +43,22 @@ export class IssuesManager {
             throw new Error('GitHub API not available')
         }
 
-        const cacheKey = `issues:${owner}:${repo}:${state}:${String(limit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedGitHubIssues(cached)) return cached
+        const cappedLimit = Math.min(Math.max(1, limit), 100)
+        const cacheKey = `issues:${owner}:${repo}:${state}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            cappedLimit,
+            isCachedGitHubIssues
+        )
+        if (cached !== null) return cached
 
         try {
+            const perPage = Math.min(cappedLimit + 5, 100)
             const response = await this.client.octokit.issues.listForRepo({
                 owner,
                 repo,
                 state,
-                per_page: Math.min(limit + 5, 100),
+                per_page: perPage,
                 sort: 'updated',
                 direction: 'desc',
                 request: { signal: abortSignal },
@@ -39,7 +66,7 @@ export class IssuesManager {
 
             const result = response.data
                 .filter((issue) => !issue.pull_request)
-                .slice(0, limit)
+                .slice(0, cappedLimit)
                 .map((issue) => ({
                     number: issue.number,
                     title: issue.title,
@@ -53,7 +80,11 @@ export class IssuesManager {
                         : null,
                 }))
 
-            this.client.setCache(cacheKey, result)
+            this.client.setCache(cacheKey, {
+                requestedLimit: cappedLimit,
+                items: result,
+                exhaustive: response.data.length < perPage,
+            })
             return result
         } catch (error) {
             logger.error('Failed to get issues', {
@@ -121,6 +152,63 @@ export class IssuesManager {
         }
     }
 
+    async getIssueOrPrSummary(
+        owner: string,
+        repo: string,
+        issueNumber: number
+    ): Promise<IssueOrPrSummary | null> {
+        if (!this.client.octokit) {
+            throw new Error('GitHub API not available')
+        }
+
+        const cacheKey = `issue_or_pr:${owner}:${repo}:${String(issueNumber)}`
+        const cached = this.client.getCached(cacheKey)
+        if (isCachedIssueOrPrSummaryOrNull(cached)) return cached
+
+        try {
+            const response = await this.client.octokit.issues.get({
+                owner,
+                repo,
+                issue_number: issueNumber,
+            })
+
+            const issue = response.data
+            const isPr = Boolean(issue.pull_request)
+            const hasMergedAt =
+                isPr &&
+                isRecord(issue.pull_request) &&
+                typeof issue.pull_request['merged_at'] === 'string' &&
+                issue.pull_request['merged_at'].length > 0
+            const state: IssueOrPrSummary['state'] = hasMergedAt
+                ? 'MERGED'
+                : issue.state === 'open'
+                  ? 'OPEN'
+                  : 'CLOSED'
+            const milestone = issue.milestone
+                ? { number: issue.milestone.number, title: issue.milestone.title }
+                : undefined
+            const summary: IssueOrPrSummary = {
+                kind: isPr ? 'pull_request' : 'issue',
+                title: issue.title,
+                state,
+                ...(milestone !== undefined ? { milestone } : {}),
+            }
+            this.client.setCache(cacheKey, summary)
+            return summary
+        } catch (error) {
+            if (error instanceof Error && 'status' in error && error.status === 404) {
+                this.client.setCache(cacheKey, null)
+                return null
+            }
+            logger.error('Failed to get issue/PR summary', {
+                module: 'GitHub',
+                entityId: issueNumber,
+                error: error instanceof Error ? error.message : String(error),
+            })
+            throw error
+        }
+    }
+
     async getIssueComments(
         owner: string,
         repo: string,
@@ -133,27 +221,36 @@ export class IssuesManager {
             throw new Error('GitHub API not available')
         }
 
-        const cacheKey = `issue-comments:${owner}:${repo}:${String(issueNumber)}:${String(_limit)}`
-        const cached = this.client.getCached(cacheKey)
-        if (isCachedIssueComments(cached)) return cached
+        const cacheKey = `issue-comments:${owner}:${repo}:${String(issueNumber)}`
+        const cached = extractCachedLimitedSlice(
+            this.client.getCached(cacheKey),
+            _limit,
+            isCachedIssueComments
+        )
+        if (cached !== null) return cached
 
         try {
+            const perPage = Math.min(Math.max(1, _limit), 100)
             const response = await this.client.octokit.issues.listComments({
                 owner,
                 repo,
                 issue_number: issueNumber,
-                per_page: _limit,
+                per_page: perPage,
                 sort: 'created',
                 direction: 'asc',
             })
 
-            const comments = response.data.slice(0, _limit).map((comment) => ({
+            const comments = response.data.slice(0, perPage).map((comment) => ({
                 author: comment.user?.login ?? 'unknown',
                 body: comment.body ?? '',
                 createdAt: comment.created_at,
             }))
 
-            this.client.setCache(cacheKey, comments)
+            this.client.setCache(cacheKey, {
+                requestedLimit: perPage,
+                items: comments,
+                exhaustive: response.data.length < perPage,
+            })
             return comments
         } catch (error) {
             logger.error('Failed to get issue comments', {
@@ -267,8 +364,9 @@ export class IssuesManager {
         } finally {
             this.client.invalidateCache(`issues:${owner}:${repo}`)
             this.client.invalidateCache(`issue:${owner}:${repo}:${String(issueNumber)}`)
+            this.client.invalidateCache(`issue_or_pr:${owner}:${repo}:${String(issueNumber)}`)
             this.client.invalidateCache(
-                `issue-comments:${owner}:${repo}:${String(issueNumber)}:`
+                `issue-comments:${owner}:${repo}:${String(issueNumber)}`
             )
             this.client.invalidateCache(`milestones:${owner}:${repo}`)
             this.client.invalidateCache(`milestone:${owner}:${repo}`)

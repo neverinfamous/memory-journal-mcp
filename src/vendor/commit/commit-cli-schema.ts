@@ -112,6 +112,7 @@ export const cliSchema = z.object({
       message: 'File path for --add cannot be empty.',
     })
   ).max(MAX_ARRAY_ITEMS, `Too many --add paths (max ${String(MAX_ARRAY_ITEMS)}).`).optional(),
+  'add-file': z.string().trim().min(1, 'File path for --add-file cannot be empty.').max(4096).optional(),
   journal: z.boolean().default(false),
   'journal-project': z.preprocess(
     parseCanonicalPositiveInt,

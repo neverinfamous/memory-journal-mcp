@@ -19,20 +19,22 @@ export function applyArgInterceptions(
     if (gitIntercept) return gitIntercept
 
     // 1. Generic parameter aliases, metadata extraction, ID coercion, and entry mutation field synthesis
+    const origFirst = args.length === 1 && isRecord(args[0]) ? args[0] : undefined
     const genericRes = applyGenericInterceptions(methodName, args)
     if ('error' in genericRes) return genericRes
     let currentArgs = genericRes.args
-    const alreadyCloned = currentArgs.length === 1 && isRecord(currentArgs[0])
+    let cloned = currentArgs.length === 1 && isRecord(currentArgs[0]) && currentArgs[0] !== origFirst
 
     // 2. Domain-specific tool hallucinations (update_configuration, IO, vector, deleted, analytics, GitHub, backup, etc.)
-    const domainRes = applyDomainToolInterceptions(methodName, currentArgs, { alreadyCloned })
+    const domainRes = applyDomainToolInterceptions(methodName, currentArgs, { alreadyCloned: cloned })
     if ('error' in domainRes) return domainRes
     currentArgs = domainRes.args
+    cloned = currentArgs.length === 1 && isRecord(currentArgs[0]) && currentArgs[0] !== origFirst
 
     // 3. Entry creation/update, single-ID, batch, search, and session-summary healing
     const entrySearchRes = applyEntryAndSearchInterceptions(methodName, currentArgs, {
         ...options,
-        alreadyCloned: alreadyCloned && currentArgs.length === 1 && isRecord(currentArgs[0]),
+        alreadyCloned: cloned,
     })
     if ('error' in entrySearchRes) return entrySearchRes
 

@@ -1,4 +1,7 @@
 import type { Database } from 'better-sqlite3'
+export type { NeighborSummary, NeighborSummaryOptions } from '../sqlite-adapter/relationships.js'
+import type { NeighborSummary, NeighborSummaryOptions } from '../sqlite-adapter/relationships.js'
+import type { SortBy } from '../sqlite-adapter/entries/search/cursor.js'
 import type {
     JournalEntry,
     Tag,
@@ -96,7 +99,7 @@ export interface IDatabaseConnection {
 
     /**
      * Execute a PRAGMA command.
-     * Wraps the driver-specific pragma call so callers don't need getRawDb().
+     * Wraps the driver-specific pragma call so callers don't need getNativeDb().
      */
     pragma(command: string): void
 
@@ -126,6 +129,12 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
     getEntryByIdIncludeDeleted(id: number, workspaceId?: string): JournalEntry | null
     getEntriesByIdsIncludeDeleted?(ids: number[], workspaceId?: string): Map<number, JournalEntry>
     getAnchorsByEntryIds?(entryIds: number[], workspaceId?: string): Map<number, Anchor[]>
+    getRecentAnchoredEntries?(
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number,
+        sessionId?: string
+    ): { id: number; timestamp: string }[]
     getImportanceScoresByIds?(entryIds: number[], workspaceId?: string): Map<number, ImportanceResult>
     getEntryHistory(id: number, workspaceId?: string): EntryRevision[]
     getEntriesByIds(ids: number[], workspaceId?: string): Map<number, JournalEntry>
@@ -137,7 +146,7 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
     getRecentEntries(
         limit?: number,
         isPersonal?: boolean,
-        sortBy?: 'timestamp' | 'importance',
+        sortBy?: SortBy,
         cursor?: string,
         includeArchived?: boolean,
         workspaceId?: string,
@@ -274,10 +283,26 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
             includeHighlights?: boolean | undefined
             fuzzy_match?: boolean | undefined
             auto_correct?: boolean | undefined
+            exactMatch?: boolean | undefined
+            anchorPath?: string | undefined
+            excludeInvalidatedAnchors?: boolean | undefined
+            minTrustScore?: number | undefined
+            validationStatus?: 'passed' | 'none' | 'failed' | undefined
+            sessionId?: string | undefined
+            skipImportanceAttachment?: boolean | undefined
+            skipLikeFallback?: boolean | undefined
             workspaceId?: string | undefined
             offset?: number | undefined
         }
-    ): { entries: JournalEntry[]; nextCursor?: string | undefined; degraded?: boolean | undefined; highlights?: { id: number; snippet: string }[] | undefined; suggestions?: string[] | undefined; correctedQuery?: string | undefined }
+    ): {
+        entries: JournalEntry[]
+        nextCursor?: string | undefined
+        degraded?: boolean | undefined
+        matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
+        highlights?: { id: number; snippet: string }[] | undefined
+        suggestions?: string[] | undefined
+        correctedQuery?: string | undefined
+    }
     getSearchFacets(
         query: string,
         options?: {
@@ -293,6 +318,12 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
             startDate?: string | undefined
             endDate?: string | undefined
             includeArchived?: boolean | undefined
+            exactMatch?: boolean | undefined
+            anchorPath?: string | undefined
+            excludeInvalidatedAnchors?: boolean | undefined
+            minTrustScore?: number | undefined
+            validationStatus?: 'passed' | 'none' | 'failed' | undefined
+            sessionId?: string | undefined
             workspaceId?: string | undefined
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean }
@@ -360,4 +391,8 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
         entryIds: number[],
         workspaceId?: string
     ): Map<number, Relationship[]>
+    getNeighborSummariesForEntries?(
+        entryIds: number[],
+        opts?: NeighborSummaryOptions
+    ): Map<number, NeighborSummary[]>
 }

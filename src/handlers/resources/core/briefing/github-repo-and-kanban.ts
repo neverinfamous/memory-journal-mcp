@@ -180,6 +180,10 @@ export interface IssuesAndPrsResult {
           }[]
         | undefined
     degraded?: boolean | undefined
+    /** [INVARIANT] `openIssues` is a lower bound when the open-issue page hit `issueCount`. */
+    issuesCapped?: boolean | undefined
+    /** [INVARIANT] `openPRs` is a lower bound when the PR page hit its fetch limit. */
+    prsCapped?: boolean | undefined
 }
 
 export async function fetchIssuesAndPrs(
@@ -194,7 +198,8 @@ export async function fetchIssuesAndPrs(
         return { openIssues: 0, openPRs: 0 }
     }
     try {
-        const prState = config.prStatusBreakdown ? ('all' as const) : ('open' as const)
+        const fetchAllPrs = config.prStatusBreakdown
+        const prState = fetchAllPrs ? ('all' as const) : ('open' as const)
         const prLimit = config.prStatusBreakdown
             ? Math.max(20, config.prCount)
             : config.prCount
@@ -241,6 +246,8 @@ export async function fetchIssuesAndPrs(
             openPrList,
             ...(prsSettled.status === 'fulfilled' ? { allPrs: prs } : {}),
             ...(partialFailure ? { degraded: true } : {}),
+            ...(includeIssues && issues.length >= config.issueCount ? { issuesCapped: true } : {}),
+            ...(includePrs && prLimit > 0 && prs.length >= prLimit ? { prsCapped: true } : {}),
         }
     } catch (error) {
         logger.debug('Failed to fetch issues and PRs', {

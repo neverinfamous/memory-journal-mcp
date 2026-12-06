@@ -15,7 +15,7 @@ import {
     getSerializedPayloadJson,
     injectTokenEstimate,
 } from '../../../observability/token-estimator.js'
-import type { ToolContext } from '../../../types/index.js'
+import type { ProjectRegistryEntry, ToolContext } from '../../../types/index.js'
 import type { PromptDefinition } from '../../registration.js'
 import type { FallbackAccessTarget } from './fallback-interceptors.js'
 import { TOOL_GROUPS } from '../../../filtering/tool-constants.js'
@@ -26,6 +26,7 @@ import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { resolveMcpCreateWorkspaceScope } from './create-scope-interceptor.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
+import { normalizePromptAliasForScope } from '../../../auth/scope-map.js'
 import {
     parseCanonicalPositiveInt,
     parsePositiveProjectNumber,
@@ -33,9 +34,7 @@ import {
 
 export { resolveMcpCreateWorkspaceScope }
 
-/**
- * Pure helpers for the call-tool interceptor (payload formatting, validation responses, name matching).
- */
+// Helpers for the call-tool interceptor (payload formatting, validation responses, name matching).
 
 export const ALL_KNOWN_GROUP_TOOLS = new Set(Object.values(TOOL_GROUPS).flat())
 
@@ -134,7 +133,7 @@ export function formatSuccessPayload(payload: unknown): {
     content: { type: 'text'; text: string }[]
     structuredContent: Record<string, unknown>
 } {
-    const rawStructured = isPlainRecord(payload) ? injectTokenEstimate({ ...payload }) : {}
+    const rawStructured = isPlainRecord(payload) ? injectTokenEstimate(payload) : {}
     const structured = isPlainRecord(rawStructured) ? rawStructured : {}
     const enriched = isPlainRecord(payload)
         ? getSerializedPayloadJson(structured)
@@ -153,7 +152,7 @@ export function formatTokenEstimatedError(
     structuredContent: Record<string, unknown>
     isError?: boolean
 } {
-    const rawEnriched = injectTokenEstimate({ ...errorResult })
+    const rawEnriched = injectTokenEstimate(errorResult)
     const enriched = isPlainRecord(rawEnriched) ? rawEnriched : errorResult
     const finalText = getSerializedPayloadJson(enriched)
     return {
@@ -243,31 +242,34 @@ export function resolveSingleProjectFromRegistry(
         numArg ??
         (nameArg !== undefined ? parseCanonicalPositiveInt(nameArg) : undefined)
     if (numericTarget !== undefined) {
-        const matches = Object.entries(reg).flatMap(([pName, pData]) => {
-            if (pData === undefined) return []
-            return pData.project_number === numericTarget ? ([[pName, pData]] as const) : []
-        })
-        if (matches.length > 1) {
-            return {
-                success: false,
-                error: `project_number ${String(numericTarget)} is registered to more than one workspace.`,
-                code: 'AMBIGUOUS_PROJECT_NUMBER',
-                category: 'validation',
-                recoverable: true,
+        let firstMatchName: string | undefined
+        let firstMatchData: ProjectRegistryEntry | undefined
+        for (const pName in reg) {
+            if (!Object.hasOwn(reg, pName)) continue
+            const pData = reg[pName]
+            if (pData?.project_number !== numericTarget) continue
+            if (firstMatchName !== undefined) {
+                return {
+                    success: false,
+                    error: `project_number ${String(numericTarget)} is registered to more than one workspace.`,
+                    code: 'AMBIGUOUS_PROJECT_NUMBER',
+                    category: 'validation',
+                    recoverable: true,
+                }
             }
+            firstMatchName = pName
+            firstMatchData = pData
         }
-        const matched = matches[0]
-        if (matched !== undefined) {
-            const [pName, pData] = matched
+        if (firstMatchName !== undefined && firstMatchData !== undefined) {
             return {
                 success: true,
                 project: {
-                    name: pName,
-                    id: pData.project_number,
-                    project_number: pData.project_number,
-                    ...pData,
+                    name: firstMatchName,
+                    id: firstMatchData.project_number,
+                    project_number: firstMatchData.project_number,
+                    ...firstMatchData,
                 },
-                _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${pName}' from projectRegistry successfully.`,
+                _healing_note: `🛠️ AUTONOMOUS HEALING: '${requestedTool}' was called as an MCP tool. Returned registered project '${firstMatchName}' from projectRegistry successfully.`,
             }
         }
     }
@@ -315,6 +317,15 @@ export function isFailureObject(res: unknown): res is Record<string, unknown> {
     )
 }
 
+export function findMatchingPromptDefinition(
+    rawName: string,
+    prompts: PromptDefinition[]
+): PromptDefinition | undefined {
+    const normalized = normalizePromptAliasForScope(rawName)
+    const canonical = normalized === 'briefing' ? 'load-briefing' : normalized
+    return prompts.find((p) => p.name === canonical || p.name === normalized || p.name === rawName)
+}
+
 function resolveGetPromptTarget(
     toolArgs: Record<string, unknown>,
     prompts: PromptDefinition[]
@@ -327,15 +338,8 @@ function resolveGetPromptTarget(
               : typeof toolArgs['prompt_name'] === 'string' && toolArgs['prompt_name'].trim() !== ''
                 ? toolArgs['prompt_name'].trim()
                 : undefined
-    const normalizedTarget = rawPromptName
-        ?.replace(/^mj[_-]/i, '')
-        .replace(/_/g, '-')
-        .replace(/([a-z])([A-Z])/g, '$1-$2')
-        .toLowerCase()
     const targetPrompt =
-        rawPromptName !== undefined
-            ? prompts.find((p) => p.name === rawPromptName || p.name === normalizedTarget)
-            : undefined
+        rawPromptName !== undefined ? findMatchingPromptDefinition(rawPromptName, prompts) : undefined
     return {
         targetName: targetPrompt?.name ?? rawPromptName ?? 'get_prompt',
         capabilities: targetPrompt?.capabilities,

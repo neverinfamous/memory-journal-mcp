@@ -101,6 +101,7 @@ describe('ConfigResolver', () => {
     it('parses YAML config files correctly', () => {
         mockCommand.getOptionValueSource.mockReturnValue('default')
         cliOptions['logLevel'] = 'info'
+        delete process.env['LOG_LEVEL']
 
         vi.mocked(fs.existsSync).mockImplementation((p: fs.PathLike) => String(p).endsWith('memory-journal.config.yaml'))
         vi.mocked(fs.readFileSync).mockReturnValue('logLevel: debug\n')

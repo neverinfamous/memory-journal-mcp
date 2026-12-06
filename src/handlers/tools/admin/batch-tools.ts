@@ -3,7 +3,11 @@ import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { collectIndexWorkspaces, indexBatchEntries } from '../batch-indexing.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
-import { applyDeterministicAutoLinksForEntry } from '../core/create-entry-helpers.js'
+import {
+    applyDeterministicAutoLinksForEntry,
+    prefetchBatchAutoLinkAnchorPeers,
+    prefetchBatchAutoLinkSessions,
+} from '../core/create-entry-helpers.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
 import { prepareBatchCreateInputs, shareBatchEntriesWithTeam } from './batch-create-helpers.js'
 import { executeBatchUpdateEntries } from './batch-update-helpers.js'
@@ -27,6 +31,43 @@ function applyBatchAutoLinks(
     createdIndexes: number[],
     relationshipWarnings: string[]
 ): void {
+    const prefetchRequests: { wsId: string; sessionId: string | undefined }[] = []
+    const anchorPrefetchRequests: {
+        entryId: number
+        wsId: string
+        projectNumber: number | undefined
+        sessionId: string | undefined
+    }[] = []
+    for (let i = 0; i < results.length; i++) {
+        const createdEntry = results[i]
+        const sourceIndex = createdIndexes[i]
+        if (createdEntry === undefined || sourceIndex === undefined) continue
+        const rawEntry = input.entries[sourceIndex]
+        if (
+            rawEntry?.auto_link !== true ||
+            (rawEntry.relationships !== undefined && rawEntry.relationships.length > 0) ||
+            rawEntry.tags?.includes('commit-narrative') === true
+        ) {
+            continue
+        }
+        const prep = prepared[sourceIndex]?.input
+        const wsId = prep?.workspaceId ?? 'default'
+        prefetchRequests.push({ wsId, sessionId: rawEntry.session_id })
+        if (prep?.anchors !== undefined && prep.anchors.length > 0) {
+            anchorPrefetchRequests.push({
+                entryId: createdEntry.id,
+                wsId,
+                projectNumber: prep.projectNumber,
+                sessionId: rawEntry.session_id,
+            })
+        }
+    }
+    const prefetchedSessionEntries = prefetchBatchAutoLinkSessions(context.db, prefetchRequests)
+    const prefetchedAnchorPeers = prefetchBatchAutoLinkAnchorPeers(
+        context.db,
+        anchorPrefetchRequests,
+        prefetchedSessionEntries
+    )
     for (let i = 0; i < results.length; i++) {
         const createdEntry = results[i]
         const sourceIndex = createdIndexes[i]
@@ -46,6 +87,8 @@ function applyBatchAutoLinks(
             hasExplicitRelationships:
                 rawEntry.relationships !== undefined && rawEntry.relationships.length > 0,
             hasAnchors: prep?.anchors !== undefined && prep.anchors.length > 0,
+            prefetchedSessionEntries,
+            prefetchedAnchorPeers,
         })
     }
 }
@@ -56,18 +99,21 @@ async function linkBatchEntries(
     prepared: Awaited<ReturnType<typeof prepareBatchCreateInputs>>,
     results: ReturnType<ToolContext['db']['createEntries']>['created'],
     createdIndexes: number[]
-): Promise<string[]> {
+): Promise<{ warnings: string[]; sharedCount: number }> {
     const { db } = context
-    // [INVARIANT] M2: map prepared index -> created personal ID so team mirrors carry origin_personal_id.
+    // [INVARIANT] Map prepared index -> created personal ID so team mirrors carry origin_personal_id.
     const personalIdsByIndex = new Map<number, number>()
     results.forEach((created, i) => {
         const sourceIndex = createdIndexes[i]
         if (sourceIndex !== undefined) personalIdsByIndex.set(sourceIndex, created.id)
     })
-    const relationshipWarnings = [
-        ...(await shareBatchEntriesWithTeam(context, prepared, createdIndexes, personalIdsByIndex))
-            .warnings,
-    ]
+    const teamShare = await shareBatchEntriesWithTeam(
+        context,
+        prepared,
+        createdIndexes,
+        personalIdsByIndex
+    )
+    const relationshipWarnings = [...teamShare.warnings]
 
     const idsByWs = new Map<string | undefined, Set<number>>()
     for (let i = 0; i < results.length; i++) {
@@ -98,7 +144,7 @@ async function linkBatchEntries(
     const runLinkLoop = (): void => {
         for (let i = 0; i < results.length; i++) {
             const createdEntry = results[i]
-            // [INVARIANT] H8: results are compacted (failed items omitted), so map back
+            // [INVARIANT] Results are compacted (failed items omitted), so map back
             // through createdIndexes to the originating input/prepared index.
             const sourceIndex = createdIndexes[i]
             if (createdEntry && sourceIndex !== undefined) {
@@ -122,7 +168,7 @@ async function linkBatchEntries(
     } else {
         runLinkLoop()
     }
-    return relationshipWarnings
+    return { warnings: relationshipWarnings, sharedCount: teamShare.sharedCount }
 }
 
 async function executeBatchCreateEntries(
@@ -149,15 +195,14 @@ async function executeBatchCreateEntries(
     await sendProgress(progress, 0, 2, 'Creating entries...')
     const { created: results, errors } = db.createEntries(prepared.map((p) => p.input))
 
-    const failedIndexes = new Set(errors.map((e) => e.index))
-    const createdIndexes = input.entries.map((_, i) => i).filter((i) => !failedIndexes.has(i))
-    const relationshipWarnings = await linkBatchEntries(
-        context,
-        input,
-        prepared,
-        results,
-        createdIndexes
-    )
+    const failedIndexes = new Set<number>()
+    for (const err of errors) failedIndexes.add(err.index)
+    const createdIndexes: number[] = []
+    for (let i = 0; i < input.entries.length; i++) {
+        if (!failedIndexes.has(i)) createdIndexes.push(i)
+    }
+    const { warnings: relationshipWarnings, sharedCount: sharedWithTeamCount } =
+        await linkBatchEntries(context, input, prepared, results, createdIndexes)
 
     await sendProgress(progress, 1, 2, `Created ${String(results.length)} entries...`)
 
@@ -196,6 +241,7 @@ async function executeBatchCreateEntries(
         count: results.length,
         entries: results,
         indexStatuses,
+        ...(sharedWithTeamCount > 0 ? { sharedWithTeamCount } : {}),
         ...(relationshipWarnings.length > 0 ? { relationshipWarnings } : {}),
         ...(topWarnings.length > 0 ? { warning: topWarnings.join('; ') } : {}),
     }
@@ -207,7 +253,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_create_entries',
             title: 'Batch Create Entries',
-            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/<repo>. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: You MUST use relationships (or related_to) to anchor entries to previous context.',
+            description: 'Create multiple journal entries at once. Max 50 per batch. Use this for imports or bulk creation. Select the most accurate entry_type for each. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/{+repo}. REQUIRED: You MUST include impact_score, trust_score, and validation_status. REQUIRED: Pass relationships: [{ targetId, relationType }] per entry to link entries to previous context.',
             group: 'admin',
             inputSchema: BatchCreateEntriesSchemaMcp,
             outputSchema: BatchCreateEntriesOutputSchema,
@@ -228,7 +274,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
         {
             name: 'batch_update_entries',
             title: 'Batch Update Entries',
-            description: 'Update multiple existing journal entries in a single transaction. Max 50 per batch. REQUIRED: You MUST include project_number. Extract this by querying memory://agent-context/<repo>.',
+            description: 'Update multiple existing journal entries in a single transaction. Max 50 per batch. Pass expected_version per item for optimistic locking; project_number is optional (extract via memory://agent-context/{+repo} when scoping to a project, or omit with workspace_id: "*" for cross-project batches).',
             group: 'admin',
             inputSchema: BatchUpdateEntriesSchemaMcp,
             outputSchema: BatchUpdateEntriesOutputSchema,

@@ -21,6 +21,7 @@ export const MISSING_PROJECT_NUMBER_ERROR = {
     error: 'project_number is required and could not be resolved from registry. Please supply it explicitly.',
     code: 'VALIDATION_ERROR',
     category: 'validation',
+    suggestion: 'Pass project_number explicitly or register the workspace in projectRegistry.',
     recoverable: true,
 }
 
@@ -68,7 +69,7 @@ function kanbanBoardNotFoundResponse(projectNum: number, owner: string): Record<
         success: false,
         error: `Project #${String(projectNum)} not found or Status field not configured`,
         projectNumber: projectNum,
-        owner,
+        owner: fenceUntrustedHandle(owner),
         hint: 'Projects can be at user, repository, or organization level.',
         code: 'RESOURCE_NOT_FOUND',
         category: 'resource',
@@ -219,6 +220,60 @@ async function resolveKanbanBoardForOwner(
     return { board, projectNum, github: resolved.github }
 }
 
+async function resolveProjectIdForOwner(
+    context: ToolContext,
+    input: {
+        owner?: string | undefined
+        project_number?: number | undefined
+        repo?: string | undefined
+        workspace_id?: string | undefined
+    }
+): Promise<
+    | { projectId: string; projectNum: number; github: NonNullable<ToolContext['github']> }
+    | { errorResponse: Record<string, unknown> }
+> {
+    const resolved = await resolveOwner(
+        context,
+        input.owner,
+        input.repo,
+        undefined,
+        input.project_number,
+        input.workspace_id
+    )
+    if ('error' in resolved) return { errorResponse: resolved.response }
+
+    const effectiveRepo = resolved.repo ?? input.repo
+    const projectNum = resolveProjectNumber(
+        context,
+        effectiveRepo,
+        input.project_number,
+        resolved.owner,
+        resolved.detectedOwner
+    )
+    if (projectNum === undefined) {
+        return { errorResponse: MISSING_PROJECT_NUMBER_ERROR }
+    }
+
+    const projectId =
+        typeof resolved.github.getProjectId === 'function'
+            ? await resolved.github.getProjectId(resolved.owner, projectNum, effectiveRepo)
+            : (await resolved.github.getProjectKanban(resolved.owner, projectNum, effectiveRepo))?.projectId ?? null
+    if (projectId === null || projectId === '') {
+        return {
+            errorResponse: {
+                success: false,
+                error: `Project #${String(projectNum)} not found`,
+                code: 'RESOURCE_NOT_FOUND',
+                category: 'resource',
+                suggestion: 'Verify the project number and owner.',
+                recoverable: true,
+            },
+        }
+    }
+
+    return { projectId, projectNum, github: resolved.github }
+}
+
 export async function handleGetKanbanBoard(
     context: ToolContext,
     params: unknown
@@ -314,9 +369,13 @@ export async function handleAddKanbanItem(
         )
         if (projectNum === undefined) return MISSING_PROJECT_NUMBER_ERROR
 
-        const [issueDetails, board] = await Promise.all([
+        const [issueDetails, projectId] = await Promise.all([
             resolved.github.getIssue(resolved.owner, resolved.repo, input.issue_number),
-            resolved.github.getProjectKanban(resolved.owner, projectNum, resolved.repo),
+            typeof resolved.github.getProjectId === 'function'
+                ? resolved.github.getProjectId(resolved.owner, projectNum, resolved.repo)
+                : resolved.github
+                      .getProjectKanban(resolved.owner, projectNum, resolved.repo)
+                      .then((b) => b?.projectId ?? null),
         ])
         let nodeId = issueDetails?.nodeId
         if (!nodeId) {
@@ -333,21 +392,23 @@ export async function handleAddKanbanItem(
                 error: `Issue or PR #${String(input.issue_number)} not found or lacks a nodeId`,
                 code: 'RESOURCE_NOT_FOUND',
                 category: 'resource',
+                suggestion: 'Verify the issue or PR number exists in the target repository and retry.',
                 recoverable: true,
             }
         }
 
-        if (!board) {
+        if (projectId === null || projectId === '') {
             return {
                 success: false,
                 error: `Project #${String(projectNum)} not found`,
                 code: 'RESOURCE_NOT_FOUND',
                 category: 'resource',
+                suggestion: 'Verify the GitHub Project v2 number and owner, then retry.',
                 recoverable: true,
             }
         }
 
-        const result = await resolved.github.addProjectItem(board.projectId, nodeId)
+        const result = await resolved.github.addProjectItem(projectId, nodeId)
         if (!result.success) {
             return kanbanMutationError(
                 result.error ??
@@ -375,11 +436,11 @@ export async function handleDeleteKanbanItem(
         const wildcardErr = rejectWildcardWorkspaceWrite(input.workspace_id, 'delete Kanban items')
         if (wildcardErr !== undefined) return wildcardErr
 
-        const scoped = await resolveKanbanBoardForOwner(context, input)
+        const scoped = await resolveProjectIdForOwner(context, input)
         if ('errorResponse' in scoped) return scoped.errorResponse
-        const { board, projectNum, github } = scoped
+        const { projectId, projectNum, github } = scoped
 
-        const result = await github.deleteProjectItem(board.projectId, input.item_id)
+        const result = await github.deleteProjectItem(projectId, input.item_id)
         if (!result.success) {
             return kanbanMutationError(
                 result.error ??

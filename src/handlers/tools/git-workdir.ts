@@ -9,6 +9,7 @@ import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
+import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
 
 export interface GitWorkingDirInput {
     cwd?: string | undefined
@@ -31,7 +32,7 @@ function hasGitAncestor(dir: string): boolean {
     return false
 }
 
-function buildAllowedGitRoots(
+export function buildAllowedGitRoots(
     config: ToolHandlerConfig | undefined,
     registry: ToolHandlerConfig['projectRegistry']
 ): string[] {
@@ -43,7 +44,7 @@ function buildAllowedGitRoots(
     ]
 }
 
-function formatRegisteredReposHint(registry: ToolHandlerConfig['projectRegistry']): string {
+export function formatRegisteredReposHint(registry: ToolHandlerConfig['projectRegistry']): string {
     const keys = Object.keys(registry ?? {})
     return keys.length > 0
         ? `Registered repositories: ${keys.join(', ')}.`
@@ -121,7 +122,7 @@ export function assertConsistentGitScope(
 
 const PATH_LIKE_GIT_TARGET_RE = /[/\\:%~]|^\s|\s$|^\.|\.$|\.\./
 
-function isPathLikeGitTarget(target: string): boolean {
+export function isPathLikeGitTarget(target: string): boolean {
     return target.includes('\0') || PATH_LIKE_GIT_TARGET_RE.test(target)
 }
 
@@ -144,7 +145,7 @@ function assertSafeGitTargetDirectory(target: string, allowedRoots: string[]): b
     }
 }
 
-function findRegistryRootForPath(
+export function findRegistryRootForPath(
     registry: ToolHandlerConfig['projectRegistry'],
     target: string
 ): string | undefined {
@@ -272,30 +273,44 @@ function normalizeGitTargetIdentity(
         const slugMatched = findCanonicalRegistryKey(slug, registry)
         if (slugMatched !== undefined) return slugMatched.toLowerCase()
     }
-    return slug.toLowerCase()
+    return slug
 }
 
-function assertNoConflictingGitTargets(
+export function assertNoConflictingGitTargets(
     input: GitWorkingDirInput,
     registry: ToolHandlerConfig['projectRegistry']
 ): void {
     const repoVal = input.repo?.trim()
     const repoNameVal = input.repo_name?.trim()
-    if (repoVal !== undefined && repoNameVal !== undefined && repoVal.toLowerCase() !== repoNameVal.toLowerCase()) {
+    if (
+        repoVal !== undefined &&
+        repoNameVal !== undefined &&
+        normalizeGitTargetIdentity(repoVal, registry) !==
+            normalizeGitTargetIdentity(repoNameVal, registry)
+    ) {
         throw new ValidationError("Conflicting values provided for 'repo' and 'repo_name'.")
     }
     const wsVal = input.workspace_id?.trim()
     const wsAliasVal = input.workspaceId?.trim()
-    if (wsVal !== undefined && wsAliasVal !== undefined && wsVal.toLowerCase() !== wsAliasVal.toLowerCase()) {
+    if (
+        wsVal !== undefined &&
+        wsAliasVal !== undefined &&
+        !(wsVal === '*' && wsAliasVal === '*') &&
+        (wsVal === '*' || wsAliasVal === '*' || !sameWorkspaceScope(wsVal, wsAliasVal, registry))
+    ) {
         throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
     }
-    const concreteIdentities = [input.repo, input.repo_name, input.workspace_id, input.workspaceId]
-        .filter((v): v is string => typeof v === 'string')
-        .map((v) => v.trim())
-        .filter((v) => v !== '' && v !== '*' && v.toLowerCase() !== 'default')
-        .map((v) => normalizeGitTargetIdentity(v, registry))
-    if (concreteIdentities.length > 1 && concreteIdentities.some((id) => id !== concreteIdentities[0])) {
-        throw new ValidationError('Conflicting repository/workspace target aliases were provided.')
+    let firstIdentity: string | undefined
+    for (const rawTarget of [input.repo, input.repo_name, input.workspace_id, input.workspaceId]) {
+        if (typeof rawTarget !== 'string') continue
+        const trimmed = rawTarget.trim()
+        if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
+        const normalized = normalizeGitTargetIdentity(trimmed, registry)
+        if (firstIdentity === undefined) {
+            firstIdentity = normalized
+        } else if (normalized !== firstIdentity) {
+            throw new ValidationError('Conflicting repository/workspace target aliases were provided.')
+        }
     }
 }
 
@@ -365,7 +380,7 @@ function validateExplicitGitCwd(
     return cwdPath
 }
 
-function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
+export function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
     for (const [key, val] of [
         ['repo', input.repo],
         ['repo_name', input.repo_name],

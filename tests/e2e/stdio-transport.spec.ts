@@ -143,10 +143,10 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
         rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
-    test('stdio initialize instructions expose canonical Active Tools (109)', () => {
+    test('stdio initialize instructions expose canonical Active Tools (110)', () => {
         const instructions = client.getInstructions() ?? ''
         expect(instructions).toContain('Essential Behaviors')
-        expect(instructions).toContain('## Active Tools (109)')
+        expect(instructions).toContain('## Active Tools (110)')
     })
 
     test('stdio pipe framing accepts 50,000-char create_entry and rejects 50,001 / 100,001 chars cleanly', async () => {
@@ -509,18 +509,18 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             ['team_get_member', { author: '' }],
             ['team_get_member', { author: '   ' }],
             ['team_get_member', { author: 'bad\nauthor' }],
-            ['team_get_member', { author: 'chris', unknown_key_xyz: 123 }],
+            ['team_get_member', { author: 'alice', unknown_key_xyz: 123 }],
             ['team_resolve_author', {}],
             ['team_resolve_author', { author: 123, workspace_id: 'test-ws', project_number: 999 }],
             ['team_resolve_author', { author: '   ', workspace_id: 'test-ws', project_number: 999 }],
-            ['team_resolve_author', { author: 'chris', workspace_id: '*', project_number: 999 }],
-            ['team_resolve_author', { author: 'chris', workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+            ['team_resolve_author', { author: 'alice', workspace_id: '*', project_number: 999 }],
+            ['team_resolve_author', { author: 'alice', workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
             ['team_consolidate_authors', {}],
             ['team_consolidate_authors', { canonical_author: 123, workspace_id: 'test-ws', project_number: 999 }],
             ['team_consolidate_authors', { canonical_author: '   ', workspace_id: 'test-ws', project_number: 999 }],
-            ['team_consolidate_authors', { canonical_author: 'chris', aliases: ['   '], workspace_id: 'test-ws', project_number: 999 }],
-            ['team_consolidate_authors', { canonical_author: 'chris', workspace_id: '*', project_number: 999 }],
-            ['team_consolidate_authors', { canonical_author: 'chris', workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
+            ['team_consolidate_authors', { canonical_author: 'alice', aliases: ['   '], workspace_id: 'test-ws', project_number: 999 }],
+            ['team_consolidate_authors', { canonical_author: 'alice', workspace_id: '*', project_number: 999 }],
+            ['team_consolidate_authors', { canonical_author: 'alice', workspace_id: 'test-ws', project_number: 999, unknown_key_xyz: 123 }],
             ['team_export_markdown', {}],
             ['team_export_markdown', { output_dir: 123, workspace_id: 'test-ws', project_number: 999 }],
             ['team_export_markdown', { output_dir: '   ', workspace_id: 'test-ws', project_number: 999 }],

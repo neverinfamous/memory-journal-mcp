@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { WRAPPER_OR_PM_CHAIN_SET } from './argv/tool-specs.js';
+import { WRAPPER_OR_PM_CHAIN_SET, parseEnvSplitFlagArg } from './argv/tool-specs.js';
 import { convertToWslPath } from './command-utils.js';
 import {
   type ExecutionContext,
@@ -19,7 +19,6 @@ export const customInterceptors: Array<(ctx: ExecutionContext) => void> = [];
 const SHELL_RUNNER_SET = new Set(['pwsh', 'powershell', 'sh', 'bash', 'cmd', 'wsl']);
 export const CMD_EXT_STRIP_RE = /\.(exe|cmd|bat|com|ps1)$/i;
 const OUTER_DIR_FLAG_RE = /(?:^|[\s=])-(?:[a-zA-Z0-9]*[CDR]|-(?:dir|cwd|prefix|chdir|chroot|[cC][dD])(?:=|\s|$))/;
-const INLINE_ENV_S_FLAG_RE = /^-[i0v]*S$/;
 const INLINE_PM_C_FLAG_RE = /^-[a-bd-oq-zA-Z]*c$/;
 
 function dispatchSingleCommandInterceptors(ctx: ExecutionContext, runSystem: boolean): void {
@@ -48,10 +47,11 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
   const isWslWrapper = origBase === 'wsl' || origBase === 'wsl.exe' || unwrapped.viaWsl;
   const prevFlag = innerOffset >= 2 ? (ctx.args[innerOffset - 2] ?? '') : '';
   const innerMatchesSlice = innerOffset >= 1
-    && (ctx.args[innerOffset - 1] ?? '').replace(/^.*[/\\]/, '').toLowerCase() === unwrapped.cmdBasename
+    && (ctx.args[innerOffset - 1] ?? '').replace(/^.*[/\\]/, '').toLowerCase().replace(CMD_EXT_STRIP_RE, '')
+      === unwrapped.cmdBasename.replace(CMD_EXT_STRIP_RE, '')
     && unwrapped.args.every((a, i) => ctx.args[innerOffset + i] === a)
-    && prevFlag !== '-c' && prevFlag !== '--call' && prevFlag !== '-S' && prevFlag !== '--split-string'
-    && !INLINE_ENV_S_FLAG_RE.test(prevFlag) && !INLINE_PM_C_FLAG_RE.test(prevFlag);
+    && prevFlag !== '-c' && prevFlag !== '--call' && parseEnvSplitFlagArg(prevFlag) === null
+    && !INLINE_PM_C_FLAG_RE.test(prevFlag);
   const shadowPayload: Extract<ExecPayload, { type: 'command' }> = {
     ...ctx.payload, type: 'command', command: unwrapped.cmdBasename, args: [...unwrapped.args], ...(isWslWrapper ? { target: 'wsl2' } : {}),
   };

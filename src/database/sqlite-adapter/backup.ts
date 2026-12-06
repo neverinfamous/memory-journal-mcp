@@ -37,6 +37,7 @@ interface BackupEntry {
 export class BackupManager {
     private cachedBackupsDir: string | null = null
     private cachedBackupsDirMtimeNs = -1n
+    private cachedBackupsDirCtimeNs = -1n
     private cachedBackupsEntryNamesKey = ''
     private cachedBackups: BackupEntry[] | null = null
 
@@ -45,6 +46,7 @@ export class BackupManager {
     private invalidateBackupsCache(): void {
         this.cachedBackups = null
         this.cachedBackupsDirMtimeNs = -1n
+        this.cachedBackupsDirCtimeNs = -1n
         this.cachedBackupsEntryNamesKey = ''
     }
 
@@ -68,9 +70,7 @@ export class BackupManager {
             }
         }
 
-        if (!fs.existsSync(backupsDir)) {
-            await fs.promises.mkdir(backupsDir, { recursive: true, mode: 0o700 })
-        }
+        await fs.promises.mkdir(backupsDir, { recursive: true, mode: 0o700 })
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-')
         const rawSanitized = backupName
@@ -103,6 +103,41 @@ export class BackupManager {
         return { filename, path: backupPath, sizeBytes: stats.size }
     }
 
+    private readBackupEntriesFromDisk(backupsDir: string, dbNames: string[]): BackupEntry[] {
+        const backups: BackupEntry[] = []
+        for (const filename of dbNames) {
+            const filePath = path.join(backupsDir, filename)
+            try {
+                const stats = fs.lstatSync(filePath)
+                if (stats.isFile() && !stats.isSymbolicLink()) {
+                    const effectiveCreatedMs =
+                        stats.birthtimeMs > 0
+                            ? Math.min(stats.birthtimeMs, stats.mtimeMs)
+                            : stats.mtimeMs
+                    backups.push({
+                        filename,
+                        path: filePath,
+                        sizeBytes: stats.size,
+                        createdAt: new Date(effectiveCreatedMs).toISOString(),
+                    })
+                }
+            } catch (error: unknown) {
+                logger.warning('Failed to read backup file stats', {
+                    module: 'SqliteAdapter',
+                    operation: 'listBackups',
+                    filename,
+                    error: error instanceof Error ? error.message : 'Unknown error',
+                })
+            }
+        }
+        backups.sort(
+            (a, b) =>
+                (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0) ||
+                (b.filename > a.filename ? 1 : b.filename < a.filename ? -1 : 0)
+        )
+        return backups
+    }
+
     listBackups(): BackupEntry[] {
         if (this.ctx.getDbPath?.() === ':memory:') {
             return []
@@ -112,6 +147,20 @@ export class BackupManager {
         if (dirStats === undefined) {
             this.invalidateBackupsCache()
             return []
+        }
+
+        // [INVARIANT] Guard the zero-readdirSync stat fast-path against coarse-timer racy-stat
+        // windows (e.g. NTFS ~15.6ms clock quantum where unlinkSync/writeFileSync can share the
+        // same dir mtimeNs/ctimeNs); fall through to readdirSync when dir mtime is within 50ms.
+        const dirMtimeMs = Number(dirStats.mtimeNs / 1_000_000n)
+        if (
+            this.cachedBackups !== null &&
+            this.cachedBackupsDir === backupsDir &&
+            this.cachedBackupsDirMtimeNs === dirStats.mtimeNs &&
+            this.cachedBackupsDirCtimeNs === dirStats.ctimeNs &&
+            Date.now() - dirMtimeMs >= 50
+        ) {
+            return this.cachedBackups.slice()
         }
 
         const dirents = fs.readdirSync(backupsDir, { withFileTypes: true })
@@ -137,42 +186,10 @@ export class BackupManager {
             return this.cachedBackups.slice()
         }
 
-        const backups: BackupEntry[] = []
-
-        for (const filename of dbNames) {
-
-            const filePath = path.join(backupsDir, filename)
-            try {
-                const stats = fs.lstatSync(filePath)
-                if (stats.isFile() && !stats.isSymbolicLink()) {
-                    const effectiveCreatedMs =
-                        stats.birthtimeMs > 0
-                            ? Math.min(stats.birthtimeMs, stats.mtimeMs)
-                            : stats.mtimeMs
-                    backups.push({
-                        filename,
-                        path: filePath,
-                        sizeBytes: stats.size,
-                        createdAt: new Date(effectiveCreatedMs).toISOString(),
-                    })
-                }
-            } catch (error: unknown) {
-                logger.warning('Failed to read backup file stats', {
-                    module: 'SqliteAdapter',
-                    operation: 'listBackups',
-                    filename,
-                    error: error instanceof Error ? error.message : 'Unknown error',
-                })
-            }
-        }
-
-        backups.sort(
-            (a, b) =>
-                (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0) ||
-                (b.filename > a.filename ? 1 : b.filename < a.filename ? -1 : 0)
-        )
+        const backups = this.readBackupEntriesFromDisk(backupsDir, dbNames)
         this.cachedBackupsDir = backupsDir
         this.cachedBackupsDirMtimeNs = dirStats.mtimeNs
+        this.cachedBackupsDirCtimeNs = dirStats.ctimeNs
         this.cachedBackupsEntryNamesKey = entryNamesKey
         this.cachedBackups = backups
         return backups.slice()
@@ -294,7 +311,7 @@ export class BackupManager {
 
         const stagedTempPath = `${this.ctx.getDbPath()}.restore_tmp_${randomUUID()}`
         try {
-            // [TOCTOU] Copy with O_NOFOLLOW inside the restore lock and validate the staged
+            // [INVARIANT] Copy with O_NOFOLLOW inside the restore lock and validate the staged
             // copy directly before closing or touching the live database.
             await copyRegularFileNoFollow(backupPath, stagedTempPath)
             await assertIncomingBackupIntact(stagedTempPath)

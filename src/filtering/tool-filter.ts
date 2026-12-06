@@ -14,7 +14,6 @@ import { logger } from '../utils/logger.js'
 /** Maximum allowed raw length for `--tool-filter` / `update_configuration.tool_filter`. */
 export const MAX_TOOL_FILTER_LENGTH = 2048
 
-// Re-export ToolFilterConfig from types
 export type { ToolFilterConfig } from '../types/index.js'
 
 export { TOOL_GROUPS, META_GROUPS }
@@ -40,16 +39,12 @@ for (const group of Object.keys(TOOL_GROUPS)) {
     }
 }
 
-/**
- * Get all tool names across all groups
- */
+/** Get all tool names across all groups. */
 export function getAllToolNames(): string[] {
     return ALL_TOOL_NAMES.slice()
 }
 
-/**
- * Get the group for a specific tool
- */
+/** Get the group for a specific tool. */
 export function getToolGroup(toolName: string): ToolGroup | undefined {
     return TOOL_TO_GROUP.get(toolName)
 }
@@ -94,9 +89,7 @@ function isGroup(name: string): boolean {
     return resolveToolGroup(name) !== undefined
 }
 
-/**
- * Check if a string is a valid meta-group name
- */
+/** Check if a string is a valid meta-group name. */
 function isMetaGroup(name: string): name is MetaGroup {
     return Object.hasOwn(META_GROUPS, name)
 }
@@ -157,16 +150,6 @@ function applyExclude(enabledTools: Set<string>, name: string): void {
     }
 }
 
-/**
- * Parse a tool filter string into configuration
- *
- * Syntax:
- * - `starter` - Use starter preset (whitelist mode)
- * - `core,search` - Enable specific groups (whitelist mode)
- * - `full,-admin` - All tools except admin group
- * - `starter,-delete_entry` - Starter without specific tool
- * - `+semantic_search` - Add specific tool to current set
- */
 function warnUnknownFilterTokens(unknownTokens: readonly string[]): void {
     if (unknownTokens.length === 1) {
         logger.warning(`Tool filter references unknown tool or group '${unknownTokens[0] ?? ''}'`, {
@@ -183,6 +166,16 @@ function warnUnknownFilterTokens(unknownTokens: readonly string[]): void {
     }
 }
 
+/**
+ * Parse a tool filter string into configuration
+ *
+ * Syntax:
+ * - `starter` - Use starter preset (whitelist mode)
+ * - `core,search` - Enable specific groups (whitelist mode)
+ * - `full,-admin` - All tools except admin group
+ * - `starter,-delete_entry` - Starter without specific tool
+ * - `+semantic_search` - Add specific tool to current set
+ */
 export function parseToolFilter(filterString: string): ToolFilterConfig {
     if (filterString.length > MAX_TOOL_FILTER_LENGTH) {
         throw new ValidationError(
@@ -196,8 +189,7 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
         .map((p) => p.trim())
         .filter(Boolean)
 
-    // Determine if we're in whitelist or blacklist mode
-    // If first item has no prefix and is a group/metagroup, we're in whitelist mode
+    // Any unprefixed first token enters whitelist mode; '+' / '-' prefixes start from all tools
     let enabledTools = new Set<string>()
     if (parts[0]?.startsWith('+') === true || parts[0]?.startsWith('-') === true) {
         enabledTools = new Set(getAllToolNames())
@@ -212,7 +204,6 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
         const name = isAdd || isRemove ? part.slice(1) : part
 
         if (i === 0 && !isAdd && !isRemove) {
-            // First item without prefix - whitelist mode
             applyInclude(enabledTools, name, unknownTokens)
 
             rules.push({
@@ -221,7 +212,6 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
                 isGroup: isGroup(name) || isMetaGroup(name) || name === 'write',
             })
         } else if (isRemove) {
-            // Remove meta-group, group, write meta-set, or tool
             applyExclude(enabledTools, name)
 
             rules.push({
@@ -230,7 +220,6 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
                 isGroup: isGroup(name) || isMetaGroup(name) || name === 'write',
             })
         } else {
-            // Add group, write meta-set, or tool (with or without + prefix)
             applyInclude(enabledTools, name, unknownTokens)
 
             rules.push({
@@ -255,16 +244,12 @@ export function parseToolFilter(filterString: string): ToolFilterConfig {
     }
 }
 
-/**
- * Check if a tool is enabled based on filter string
- */
+/** Check if a tool is enabled in the parsed filter configuration. */
 export function isToolEnabled(toolName: string, filterConfig: ToolFilterConfig): boolean {
     return filterConfig.enabledTools.has(toolName)
 }
 
-/**
- * Filter tools array based on filter configuration
- */
+/** Filter tools array based on filter configuration. */
 export function filterTools<T extends { name: string }>(
     tools: T[],
     filterConfig: ToolFilterConfig
@@ -272,9 +257,7 @@ export function filterTools<T extends { name: string }>(
     return tools.filter((tool) => isToolEnabled(tool.name, filterConfig))
 }
 
-/**
- * Get tool filter from environment variable
- */
+/** Get tool filter from environment variable. */
 export function getToolFilterFromEnv(): ToolFilterConfig | null {
     const filterString = process.env['MEMORY_JOURNAL_MCP_TOOL_FILTER']
     if (filterString === undefined || filterString === '') {
@@ -283,9 +266,7 @@ export function getToolFilterFromEnv(): ToolFilterConfig | null {
     return parseToolFilter(filterString)
 }
 
-/**
- * Calculate token savings from filtering
- */
+/** Calculate token savings from filtering. */
 export function calculateTokenSavings(
     totalTools: number,
     enabledTools: number,
@@ -296,9 +277,7 @@ export function calculateTokenSavings(
     return { reduction, savedTokens }
 }
 
-/**
- * Get human-readable filter summary
- */
+/** Get human-readable filter summary. */
 export function getFilterSummary(filterConfig: ToolFilterConfig): string {
     const total = getAllToolNames().length
     const enabled = filterConfig.enabledTools.size
@@ -351,6 +330,8 @@ const READONLY_ADMIN_TOOLS = new Set<string>([
     'search_audit_log',
 ])
 
+// [INVARIANT] Must stay in sync with every `readOnlyHint: false` tool (excluding `ALWAYS_ENABLED_TOOLS`),
+// or `readonly`/`-write` filters and `isFilterEffectivelyReadOnly` silently permit mutating tools.
 const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     ...TOOL_GROUPS.admin.filter((t) => !READONLY_ADMIN_TOOLS.has(t)),
     'create_entry',
@@ -364,6 +345,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'cleanup_backups',
     'create_github_issue_with_entry',
     'close_github_issue_with_entry',
+    'create_github_project',
     'move_kanban_item',
     'add_kanban_item',
     'delete_kanban_item',
@@ -394,19 +376,43 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'team_consolidate_authors',
 ])
 
+const EFFECTIVE_READONLY_CACHE = new WeakMap<
+    ToolFilterConfig,
+    { raw: string; rules: ToolFilterConfig['rules']; enabledSize: number; result: boolean }
+>()
+
 /**
  * Returns true when a parsed `--tool-filter` configuration permits zero mutating operations,
  * accounting for `readonly`, `-write`, and read-only groups even though `ALWAYS_ENABLED_TOOLS`
  * automatically keeps `mj_execute_code` and `update_configuration` in `enabledTools`.
  */
 export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boolean {
+    const cached = EFFECTIVE_READONLY_CACHE.get(filterConfig)
+    if (cached !== undefined) {
+        if (
+            cached.raw === filterConfig.raw &&
+            cached.rules === filterConfig.rules &&
+            cached.enabledSize === filterConfig.enabledTools.size
+        ) {
+            return cached.result
+        }
+    }
+    const cacheAndReturn = (result: boolean): boolean => {
+        EFFECTIVE_READONLY_CACHE.set(filterConfig, {
+            raw: filterConfig.raw,
+            rules: filterConfig.rules,
+            enabledSize: filterConfig.enabledTools.size,
+            result,
+        })
+        return result
+    }
     const readonlyState = getCachedReadonlyFilterState(filterConfig.raw, READONLY_FILTER_OPS)
     if (readonlyState.active) {
         const postIncluded = readonlyState.postIncluded
         for (const t of filterConfig.enabledTools) {
-            if (MUTATING_NON_EXEMPT_TOOLS.has(t) && postIncluded.has(t)) return false
+            if (MUTATING_NON_EXEMPT_TOOLS.has(t) && postIncluded.has(t)) return cacheAndReturn(false)
         }
-        return true
+        return cacheAndReturn(true)
     }
 
     let explicitCodemode = false
@@ -431,10 +437,10 @@ export function isFilterEffectivelyReadOnly(filterConfig: ToolFilterConfig): boo
             explicitCodemode = false
         }
     }
-    if (explicitCodemode) return false
+    if (explicitCodemode) return cacheAndReturn(false)
 
     for (const t of filterConfig.enabledTools) {
-        if (MUTATING_NON_EXEMPT_TOOLS.has(t)) return false
+        if (MUTATING_NON_EXEMPT_TOOLS.has(t)) return cacheAndReturn(false)
     }
-    return true
+    return cacheAndReturn(true)
 }

@@ -3,83 +3,163 @@
  */
 
 import {
+    ENTRY_TYPE_ALIASES,
     isDbSourceSelector,
     isRecord,
     PARAM_ALIASES,
+    TAG_ALIASES,
 } from '../normalizers/shared-utils.js'
+import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
+import { sameScopeFieldValue } from '../normalizers/project-alias-helpers.js'
 import { hasMethodToken, methodTokens } from '../method-tokens.js'
 import {
     coerceNumericValue,
+    healArchitectureAndDecisionType,
     postProcessNormalizedKeys,
-    preserveUseTestDbAlias,
+    preserveControlFlagAlias,
+    toSnakeCaseKey,
+    unwrapNestedEntryOrFilterRecord,
 } from './key-normalizer-postprocess.js'
+export { toSnakeCaseKey }
 
 const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject', 'description', 'content', 'comment'])
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const GITHUB_METHOD_TOKENS = new Set(['github', 'issue', 'issues', 'pr', 'prs', 'milestone', 'milestones'])
+const FRESH_NORMALIZED_RECORDS = new WeakSet()
+const FAST_STRING_ID_KEYS = new Set([
+    'workspace_id',
+    'target_workspace_id',
+    'session_id',
+    'item_id',
+    'node_id',
+    'client_id',
+])
+const FAST_BLOCKED_KEYS = new Set([
+    'id',
+    'type',
+    'filename',
+    'target_user',
+    'entry',
+    'filter',
+    'tag',
+    'commits',
+    'anchors',
+    'sort_by',
+    'auto_context',
+    'entries',
+    'updates',
+    'entry_ids',
+    'relationships',
+])
+const LINK_ALIAS_KEYS = new Set([
+    'source',
+    'source_id',
+    'from_id',
+    'target',
+    'target_id',
+    'to_id',
+    'dest',
+    'type',
+    'rel',
+    'notes',
+    'message',
+    'text',
+])
+const ARCH_DECISION_LOWER = new Set([
+    'architecture',
+    'architecture_decision',
+    'architecture-decision',
+    'architectural_decision',
+    'architectural-decision',
+    'adr',
+    'decision',
+])
 
-function healArchitectureAndDecisionType(
-    rawObj: Record<string, unknown>,
-    result: Record<string, unknown>
-): void {
-    if (!('entry_type' in result)) return
-    const rawEntryType =
-        rawObj['entry_type'] ?? rawObj['entryType'] ?? rawObj['type'] ?? rawObj['kind']
-    const etLower = typeof rawEntryType === 'string' ? rawEntryType.trim().toLowerCase() : ''
-    const isMutation =
-        'content' in result || 'title' in result || 'content' in rawObj || 'title' in rawObj
-    const hasExplicitSig =
-        result['significance_type'] !== undefined ||
-        rawObj['significance'] !== undefined ||
-        rawObj['significanceType'] !== undefined ||
-        rawObj['significance_type'] !== undefined
-    if (
-        etLower === 'architecture' ||
-        etLower === 'architecture_decision' ||
-        etLower === 'architecture-decision' ||
-        etLower === 'architectural_decision' ||
-        etLower === 'architectural-decision' ||
-        etLower === 'adr'
-    ) {
-        result['entry_type'] = 'project_decision'
-        if (isMutation && !hasExplicitSig) {
-            result['significance_type'] = 'architecture'
+function isCleanTagArray(val: unknown, isPositiveTags: boolean): boolean {
+    if (!Array.isArray(val)) return val === undefined
+    for (const item of val as unknown[]) {
+        if (typeof item !== 'string') continue
+        const trimmedLower = item.trim().toLowerCase()
+        if (
+            (isPositiveTags && (trimmedLower === 'session-summary' || trimmedLower === 'commit-narrative')) ||
+            Object.hasOwn(TAG_ALIASES, trimmedLower)
+        ) {
+            return false
         }
-    } else if (etLower === 'decision' && isMutation && !hasExplicitSig) {
-        result['significance_type'] = 'decision'
     }
+    return true
+}
+
+function isCleanCanonicalSnakeRecord(
+    obj: Record<string, unknown>,
+    methodName: string | undefined
+): boolean {
+    const isLinkMethod = methodName !== undefined && hasMethodToken(methodName, 'link')
+    const isGithubTool =
+        methodName !== undefined && methodTokens(methodName).some((token) => GITHUB_METHOD_TOKENS.has(token))
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key)) continue
+        if (
+            FORBIDDEN_KEYS.has(key) ||
+            HAS_UPPER_RE.test(key) ||
+            FAST_BLOCKED_KEYS.has(key) ||
+            Object.hasOwn(PARAM_ALIASES, key)
+        ) {
+            return false
+        }
+        if (isLinkMethod && LINK_ALIAS_KEYS.has(key)) return false
+        if (CONTENT_LIKE_KEYS.has(key) && (key !== 'content' || isGithubTool)) return false
+        const val = obj[key]
+        const flagInfo = classifyControlFlagAlias(key)
+        if (
+            flagInfo !== 'none' &&
+            (flagInfo === 'overpadded' || key !== flagInfo.canonical || val === undefined)
+        ) {
+            return false
+        }
+        if (key === 'content' && typeof val === 'string' && /#+\s+Accomplished/i.test(val)) return false
+        if ((key === 'tags' || key === 'exclude_tags') && !isCleanTagArray(val, key === 'tags')) return false
+        if (
+            !FAST_STRING_ID_KEYS.has(key) &&
+            (key.endsWith('_id') || key === 'project_number') &&
+            typeof val === 'string'
+        ) {
+            return false
+        }
+        if ((key.endsWith('_ids') || key === 'ids') && Array.isArray(val)) {
+            for (const elem of val as unknown[]) {
+                if (typeof elem === 'string') return false
+            }
+        }
+        if (key === 'entry_type' && typeof val === 'string') {
+            const lower = val.toLowerCase()
+            if (Object.hasOwn(ENTRY_TYPE_ALIASES, lower) || ARCH_DECISION_LOWER.has(lower)) return false
+        }
+    }
+    return true
+}
+
+/** Mark a host-private record (e.g., MessagePort structured clone) so `dispatch-scope` skips cloning on identity fast-paths. */
+export function markFreshNormalizedRecord(record: unknown): void {
+    if (isRecord(record)) {
+        FRESH_NORMALIZED_RECORDS.add(record)
+    }
+}
+
+/** Returns true once when `record` was freshly created by `convertKeysToSnakeCase` or marked via `markFreshNormalizedRecord`. */
+export function consumeFreshNormalizedRecord(record: unknown): boolean {
+    return isRecord(record) && FRESH_NORMALIZED_RECORDS.delete(record)
 }
 
 /**
  * Convert camelCase object keys to snake_case and apply context-aware alias mapping.
  */
 export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?: string): Record<string, unknown> {
-    const unwrapNestedRecord = (container: Record<string, unknown>, containerKey: 'entry' | 'filter'): Record<string, unknown> => {
-        const nested = container[containerKey]
-        if (!isRecord(nested)) return container
-        const cloned = { ...container }
-        Reflect.deleteProperty(cloned, containerKey)
-        const outerSnakeKeys = new Set<string>()
-        for (const [existingKey, existingVal] of Object.entries(cloned)) {
-            if (existingVal !== undefined) outerSnakeKeys.add(toSnakeCaseKey(existingKey))
-        }
-        for (const [k, v] of Object.entries(nested)) {
-            if (FORBIDDEN_KEYS.has(k) || v === undefined) continue
-            const snakeK = toSnakeCaseKey(k)
-            if (snakeK.replace(/_/g, '').toLowerCase() === 'usetestdb') {
-                preserveUseTestDbAlias(cloned, v)
-                continue
-            }
-            if (outerSnakeKeys.has(snakeK)) continue
-            if (k !== snakeK && Object.hasOwn(nested, snakeK) && nested[snakeK] !== undefined) continue
-            if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) {
-                cloned[k] = v
-            }
-        }
-        return cloned
+    if (isCleanCanonicalSnakeRecord(obj, methodName)) {
+        return obj
     }
-    if (isRecord(obj['entry'])) obj = unwrapNestedRecord(obj, 'entry')
-    if (isRecord(obj['filter'])) obj = unwrapNestedRecord(obj, 'filter')
+    if (isRecord(obj['entry'])) obj = unwrapNestedEntryOrFilterRecord(obj, 'entry')
+    if (isRecord(obj['filter'])) obj = unwrapNestedEntryOrFilterRecord(obj, 'filter')
 
     const methodLower = methodName?.toLowerCase()
     const isLinkMethod = methodName !== undefined && hasMethodToken(methodName, 'link')
@@ -90,17 +170,35 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
     const result = ctx.result
     for (const [key, value] of Object.entries(obj)) {
         if (FORBIDDEN_KEYS.has(key)) continue
+        const rawFlag = classifyControlFlagAlias(key)
+        if (rawFlag === 'overpadded') {
+            if (value !== undefined) result[key] = value
+            continue
+        }
+        if (rawFlag !== 'none') {
+            preserveControlFlagAlias(result, rawFlag, value)
+            continue
+        }
         let snakeKey = resolveBaseSnakeKey(key, ctx)
 
         snakeKey = resolveAliasedKey(snakeKey, value, ctx)
         snakeKey = resolveContentLikeKey(snakeKey, ctx)
         if (FORBIDDEN_KEYS.has(snakeKey)) continue
 
-        if (snakeKey.replace(/_/g, '').toLowerCase() === 'usetestdb') {
-            preserveUseTestDbAlias(result, value)
+        const aliasedFlag = classifyControlFlagAlias(snakeKey)
+        if (aliasedFlag !== 'none' && aliasedFlag !== 'overpadded') {
+            preserveControlFlagAlias(result, aliasedFlag, value)
             continue
         }
         if (key !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
+            const scopeKind = snakeKey === 'project_id' ? 'project_number' : snakeKey
+            if (
+                (scopeKind === 'workspace_id' || scopeKind === 'project_number') &&
+                value !== undefined &&
+                !sameScopeFieldValue(scopeKind, obj[snakeKey], value)
+            ) {
+                result[key] = value
+            }
             continue
         }
         if (value === undefined && Object.hasOwn(result, snakeKey) && result[snakeKey] !== undefined) {
@@ -118,6 +216,7 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
 
     postProcessNormalizedKeys(result, methodLower)
     healArchitectureAndDecisionType(obj, result)
+    FRESH_NORMALIZED_RECORDS.add(result)
     return result
 }
 
@@ -135,20 +234,6 @@ function hasDefinedKey(record: Record<string, unknown>, key: string): boolean {
 }
 
 const HAS_UPPER_RE = /[A-Z]/
-const UPPER_LETTER_RE = /[A-Z]/g
-const SNAKE_KEY_CACHE = new Map<string, string>()
-const MAX_SNAKE_KEY_CACHE = 512
-
-export function toSnakeCaseKey(key: string): string {
-    if (!HAS_UPPER_RE.test(key)) return key
-    const cached = SNAKE_KEY_CACHE.get(key)
-    if (cached !== undefined) return cached
-    const converted = key.replace(UPPER_LETTER_RE, (letter) => `_${letter.toLowerCase()}`)
-    if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
-        SNAKE_KEY_CACHE.set(key, converted)
-    }
-    return converted
-}
 
 function isExactMethod(methodLower: string | undefined, names: readonly string[]): boolean {
     return methodLower !== undefined && names.includes(methodLower)
@@ -340,7 +425,9 @@ function resolveContentLikeKey(startKey: string, ctx: KeyContext): string {
             } else if (
                 snakeKey === 'description' &&
                 methodName !== undefined &&
-                (hasMethodToken(methodName, 'milestone') || hasMethodToken(methodName, 'milestones'))
+                (hasMethodToken(methodName, 'milestone') ||
+                    hasMethodToken(methodName, 'milestones') ||
+                    hasMethodToken(methodName, 'project'))
             ) {
                 snakeKey = 'description'
             } else if (
@@ -355,7 +442,7 @@ function resolveContentLikeKey(startKey: string, ctx: KeyContext): string {
         } else if (isUpdateEntry && (snakeKey === 'name' || snakeKey === 'heading' || snakeKey === 'subject')) {
             if (!hasDefinedKey(obj, 'title') && !hasDefinedKey(result, 'title')) snakeKey = 'title'
         } else if (isCreateEntry || isUpdateEntry) {
-            // [H6] Only entry mutations redirect message/description/... into `content`; project,
+            // [INVARIANT] Only entry mutations redirect message/description/... into `content`; project,
             // milestone, member, or config mutations keep their own `name`/`description` keys.
             if (!hasDefinedKey(obj, 'content') && !hasDefinedKey(result, 'content')) {
                 snakeKey = 'content'

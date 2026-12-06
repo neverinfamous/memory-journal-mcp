@@ -13,6 +13,7 @@ export interface NonCodeSpanOptions {
   respectOpenQuoteEscapes?: boolean;
   ansiCSingleQuoteEscapes?: boolean;
   pwshQuoteMode?: boolean;
+  cmdQuoteMode?: boolean;
   findSubstDoubleQuoteEnd?: (source: string, openQuoteIdx: number) => number;
 }
 
@@ -38,7 +39,9 @@ function looksLikeRegexStart(source: string, index: number): boolean {
     return beforePrev !== prev;
   }
   if (prev === '' || '(=,[!&|?:;~^*/{(\n'.includes(prev)) return true;
-  const before = source.slice(Math.max(0, index - 16), index).trimEnd();
+  const prevCode = source.charCodeAt(prevIdx);
+  if (prevCode < 97 || prevCode > 122) return false;
+  const before = source.slice(Math.max(0, prevIdx - 11), prevIdx + 1);
   return REGEX_PREV_KW_RE.test(before);
 }
 
@@ -65,18 +68,28 @@ interface NonCodeCursor {
 
 type TemplateFrame = { kind: 'template' } | { kind: 'expr'; depth: number };
 
-function stepTemplateBody(source: string, i: number, stack: TemplateFrame[]): number {
-  const ch = source[i];
-  if (ch === '\\') return i + 2;
-  if (ch === '$' && source[i + 1] === '{') {
+function stepTemplateBody(source: string, i: number, stack: TemplateFrame[], cursor: NonCodeCursor): number {
+  let cur = i;
+  while (cur < source.length) {
+    const tickIdx = source.indexOf('`', cur);
+    if (cursor.nextExprIdx === -2 || (cursor.nextExprIdx !== -1 && cursor.nextExprIdx < cur)) {
+      cursor.nextExprIdx = source.indexOf('${', cur);
+    }
+    const exprIdx = cursor.nextExprIdx;
+    if (tickIdx === -1 && exprIdx === -1) return source.length;
+    const nextIdx = tickIdx !== -1 && (exprIdx === -1 || tickIdx < exprIdx) ? tickIdx : exprIdx;
+    if (hasOddBackslashesBefore(source, nextIdx, cur)) {
+      cur = nextIdx + 1;
+      continue;
+    }
+    if (nextIdx === tickIdx) {
+      stack.pop();
+      return tickIdx + 1;
+    }
     stack.push({ kind: 'expr', depth: 1 });
-    return i + 2;
+    return exprIdx + 2;
   }
-  if (ch === '`') {
-    stack.pop();
-    return i + 1;
-  }
-  return i + 1;
+  return source.length;
 }
 
 function stepTemplateExpr(
@@ -90,9 +103,8 @@ function stepTemplateExpr(
   const { includeSlashComments = true, includeRegexLiterals = true } = options;
   const ch = source[i];
   if (includeSlashComments && ch === '/' && source[i + 1] === '/') {
-    let end = i + 2;
-    while (end < source.length && source[end] !== '\n') end += 1;
-    return end;
+    const end = source.indexOf('\n', i + 2);
+    return end === -1 ? source.length : end;
   }
   if (includeSlashComments && ch === '/' && source[i + 1] === '*') {
     const endBlock = source.indexOf('*/', i + 2);
@@ -148,7 +160,7 @@ function closeTemplateLiteral(source: string, index: number, options: NonCodeSpa
     const top = stack[stack.length - 1];
     if (top === undefined) break;
     i = top.kind === 'template'
-      ? stepTemplateBody(source, i, stack)
+      ? stepTemplateBody(source, i, stack, cursor)
       : stepTemplateExpr(source, i, top, stack, options, cursor);
   }
   return i;
@@ -157,15 +169,19 @@ function closeTemplateLiteral(source: string, index: number, options: NonCodeSpa
 const SPAN_DELIM_WITH_HASH_RE = /['"`#/]/g;
 const SPAN_DELIM_NO_HASH_RE = /['"`/]/g;
 const SPAN_QUOTES_ONLY_RE = /['"`]/g;
+const SPAN_CMD_QUOTE_RE = /"/g;
 const HASH_COMMENT_PREV_RE = /[\s;(]/;
 const PWSH_HASH_COMMENT_PREV_RE = /[\s;(|&){}]/;
 
-function scanHashCommentSpan(source: string, index: number, isPwsh: boolean): Span | null {
+function scanHashCommentSpan(source: string, index: number, isPwsh: boolean, isShell: boolean): Span | null {
   if (isPwsh && index > 0 && source[index - 1] === '<' && (index === 1 || PWSH_HASH_COMMENT_PREV_RE.test(source[index - 2] ?? ''))) {
     const closeIdx = source.indexOf('#>', index + 1);
     return { start: index - 1, end: closeIdx === -1 ? source.length : closeIdx + 2 };
   }
-  const prevRe = isPwsh ? PWSH_HASH_COMMENT_PREV_RE : HASH_COMMENT_PREV_RE;
+  if (isShell && !isPwsh && index >= 2 && source[index - 1] === '{' && source[index - 2] === '$') {
+    return null;
+  }
+  const prevRe = (isPwsh || isShell) ? PWSH_HASH_COMMENT_PREV_RE : HASH_COMMENT_PREV_RE;
   if (index === 0 || prevRe.test(source[index - 1] ?? '')) {
     const nlIdx = source.indexOf('\n', index + 1);
     return { start: index, end: nlIdx === -1 ? source.length : nlIdx };
@@ -180,9 +196,11 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
   const cursor: NonCodeCursor = { nextNlIdx: -2, nextExprIdx: -2, failedRegexEolOffset: -1 };
   let index = 0;
   let failedRegexEolOffset = -1;
-  const delimRe = includeHashComments
-    ? SPAN_DELIM_WITH_HASH_RE
-    : ((includeSlashComments || includeRegexLiterals) ? SPAN_DELIM_NO_HASH_RE : SPAN_QUOTES_ONLY_RE);
+  const delimRe = options.cmdQuoteMode === true
+    ? SPAN_CMD_QUOTE_RE
+    : (includeHashComments
+      ? SPAN_DELIM_WITH_HASH_RE
+      : ((includeSlashComments || includeRegexLiterals) ? SPAN_DELIM_NO_HASH_RE : SPAN_QUOTES_ONLY_RE));
   while (index < source.length) {
     delimRe.lastIndex = index;
     const delimMatch = delimRe.exec(source);
@@ -204,7 +222,8 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
       continue;
     }
     if (includeHashComments && ch === '#') {
-      const hashSpan = scanHashCommentSpan(source, index, options.pwshQuoteMode === true);
+      const isShell = options.noSingleQuoteEscape === true || options.ansiCSingleQuoteEscapes === true;
+      const hashSpan = scanHashCommentSpan(source, index, options.pwshQuoteMode === true, isShell);
       if (hashSpan !== null) { spans.push(hashSpan); index = hashSpan.end; continue; }
     }
     if (includeRegexLiterals && ch === '/' && source[index + 1] !== '/' && source[index + 1] !== '*' && index > failedRegexEolOffset && looksLikeRegexStart(source, index)) {
@@ -220,9 +239,11 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
       failedRegexEolOffset = regexCheck.failedEol;
     }
     if (ch === "'" || ch === '"' || ch === '`') {
-      const isPwsh = options.pwshQuoteMode === true;
+      const isCmd = options.cmdQuoteMode === true;
+      const isPwsh = !isCmd && options.pwshQuoteMode === true;
       if (ch === '`' && isPwsh) { index += 1; continue; }
-      if (options.respectOpenQuoteEscapes === true && hasOddBackslashesBefore(source, index, 0, isPwsh ? 96 : 92)) {
+      const escCode = isCmd ? 94 : (isPwsh ? 96 : 92);
+      if (options.respectOpenQuoteEscapes === true && hasOddBackslashesBefore(source, index, 0, escCode)) {
         index += 1;
         continue;
       }
@@ -242,10 +263,11 @@ export function buildNonCodeSpans(source: string, options: NonCodeSpanOptions = 
 }
 
 function closeQuote(source: string, index: number, quote: string, options: NonCodeSpanOptions | undefined, cursor: NonCodeCursor): number {
-  const isPwsh = options?.pwshQuoteMode === true;
+  const isCmd = options?.cmdQuoteMode === true;
+  const isPwsh = !isCmd && options?.pwshQuoteMode === true;
   const escCode = isPwsh ? 96 : 92;
-  const isAnsiC = !isPwsh && quote === "'" && options?.ansiCSingleQuoteEscapes === true && index >= 2 && source[index - 2] === '$' && !hasOddBackslashesBefore(source, index - 2, 0);
-  const escapes = quote === "'" ? (isAnsiC || options?.noSingleQuoteEscape !== true) : true;
+  const isAnsiC = !isCmd && !isPwsh && quote === "'" && options?.ansiCSingleQuoteEscapes === true && index >= 2 && source[index - 2] === '$' && !hasOddBackslashesBefore(source, index - 2, 0);
+  const escapes = isCmd ? false : (quote === "'" ? (!isPwsh && (isAnsiC || options?.noSingleQuoteEscape !== true)) : true);
   const checkNewline = quote !== '`' && options?.allowMultilineQuotes !== true;
   let pos = index;
   while (pos < source.length) {
@@ -263,6 +285,7 @@ function closeQuote(source: string, index: number, quote: string, options: NonCo
     }
     if (qIdx === -1) return source.length;
     if (escapes && hasOddBackslashesBefore(source, qIdx, index, escCode)) { pos = qIdx + 1; continue; }
+    if ((isPwsh || isCmd) && source[qIdx + 1] === quote) { pos = qIdx + 2; continue; }
     return qIdx + 1;
   }
   return source.length;

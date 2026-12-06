@@ -1,6 +1,6 @@
 /**
  * Shared cross-realm Error/Date inspection and safe `toJSON()` resolution
- * for host-side error, log, and audit sanitizers (M3).
+ * for host-side error, log, and audit sanitizers.
  *
  * [BOUNDARY] Host-only utility (never imported by `src/codemode/worker/**`).
  */

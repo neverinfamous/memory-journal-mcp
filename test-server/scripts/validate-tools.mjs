@@ -18,8 +18,11 @@ if (!groupBlockMatch?.[1]) {
     console.error('Failed to parse TOOL_GROUPS from src/filtering/tool-constants.ts')
     process.exit(1)
 }
+const groupBlockClean = groupBlockMatch[1]
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\r\n]*/g, '')
 const liveTools = []
-for (const groupMatch of groupBlockMatch[1].matchAll(/\w+:\s*\[([\s\S]*?)\]/g)) {
+for (const groupMatch of groupBlockClean.matchAll(/\w+:\s*\[([\s\S]*?)\]/g)) {
     for (const toolMatch of groupMatch[1].matchAll(/'([a-z0-9_-]+)'/g)) {
         liveTools.push(toolMatch[1])
     }
@@ -88,12 +91,15 @@ const CODEMODE_NON_PREFIX_FILES = new Set(['test-git.md'])
 const liveDupes = findDuplicates(liveTools)
 const refDupes = findDuplicates(ssotTools)
 const mapTools = Object.keys(toolMapData.toolMap)
-const missingInRefFromLive = liveTools.filter((tool) => !ssotTools.includes(tool))
-const extraInRefFromLive = ssotTools.filter((tool) => !liveTools.includes(tool))
-const missingInMap = ssotTools.filter((tool) => !mapTools.includes(tool))
-const missingInSSoT = mapTools.filter((tool) => !ssotTools.includes(tool))
-const missingFromLiveInMap = liveTools.filter((tool) => !mapTools.includes(tool))
-const extraInMapFromLive = mapTools.filter((tool) => !liveTools.includes(tool))
+const liveSet = new Set(liveTools)
+const ssotSet = new Set(ssotTools)
+const mapSet = new Set(mapTools)
+const missingInRefFromLive = liveTools.filter((tool) => !ssotSet.has(tool))
+const extraInRefFromLive = ssotTools.filter((tool) => !liveSet.has(tool))
+const missingInMap = ssotTools.filter((tool) => !mapSet.has(tool))
+const missingInSSoT = mapTools.filter((tool) => !ssotSet.has(tool))
+const missingFromLiveInMap = liveTools.filter((tool) => !mapSet.has(tool))
+const extraInMapFromLive = mapTools.filter((tool) => !liveSet.has(tool))
 
 // Verify every prompt file listed in toolMap exists on disk under its track directory
 const missingPromptFiles = []
@@ -115,13 +121,27 @@ for (const files of Object.values(toolMapData.toolMap)) {
 }
 
 const GITHUB_KANBAN_CALL_RE =
-    /\b(?:mj\.github\.(?:getKanbanBoard|moveKanbanItem|addKanbanItem|deleteKanbanItem|createGithubIssueWithEntry|closeGithubIssueWithEntry)|get_kanban_board|move_kanban_item|add_kanban_item|delete_kanban_item|create_github_issue_with_entry|close_github_issue_with_entry)\s*\(/g
+    /\b(?:mj\.github\.(?:getKanbanBoard|moveKanbanItem|addKanbanItem|deleteKanbanItem|createGithubProject|createGithubIssueWithEntry|closeGithubIssueWithEntry)|get_kanban_board|move_kanban_item|add_kanban_item|delete_kanban_item|create_github_project|create_github_issue_with_entry|close_github_issue_with_entry)\s*\(/g
 
 function extractParenBody(source, openParenIdx) {
     let depth = 0
     let quote = null
+    let inLineComment = false
+    let inBlockComment = false
     for (let i = openParenIdx; i < source.length; i++) {
         const ch = source[i]
+        const next = source[i + 1] ?? ''
+        if (inLineComment) {
+            if (ch === '\n' || ch === '\r') inLineComment = false
+            continue
+        }
+        if (inBlockComment) {
+            if (ch === '*' && next === '/') {
+                inBlockComment = false
+                i++
+            }
+            continue
+        }
         if (quote !== null) {
             if (ch === '\\') {
                 i++
@@ -130,7 +150,20 @@ function extractParenBody(source, openParenIdx) {
             if (ch === quote) quote = null
             continue
         }
-        if (ch === '"' || ch === "'") {
+        if (ch === '`' && next === '`' && source[i + 2] === '`') {
+            return null
+        }
+        if (ch === '/' && next === '/') {
+            inLineComment = true
+            i++
+            continue
+        }
+        if (ch === '/' && next === '*') {
+            inBlockComment = true
+            i++
+            continue
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
             quote = ch
             continue
         }
@@ -140,12 +173,12 @@ function extractParenBody(source, openParenIdx) {
             if (depth === 0) return source.slice(openParenIdx + 1, i)
         }
     }
-    return source.slice(openParenIdx + 1)
+    return null
 }
 
 function checkGithubKanbanWorkspaceParamDrift() {
     const violations = []
-    for (const track of ['standard', 'codemode']) {
+    for (const track of ['standard', 'codemode', 'usability']) {
         const dir = join(projectDir, 'test-server', track)
         const files = readdirSync(dir).filter((f) => f.startsWith('test-') && f.endsWith('.md'))
         for (const file of files) {
@@ -153,7 +186,10 @@ function checkGithubKanbanWorkspaceParamDrift() {
             for (const match of content.matchAll(GITHUB_KANBAN_CALL_RE)) {
                 const openIdx = match.index + match[0].length - 1
                 const body = extractParenBody(content, openIdx)
-                if (/\bworkspace_id\s*:\s*(?:"test-ws"|'test-ws'|\d+|PROJECT_NUM)\b/.test(body)) {
+                if (
+                    body !== null &&
+                    /\bworkspace_id\s*:\s*(?:"test-ws"|'test-ws'|(?:\d+|PROJECT_NUM)\b)/.test(body)
+                ) {
                     const line = content.slice(0, match.index).split('\n').length
                     violations.push(`${track}/${file}:${line}`)
                 }

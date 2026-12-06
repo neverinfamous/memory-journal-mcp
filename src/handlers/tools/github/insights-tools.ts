@@ -40,6 +40,7 @@ function buildInsightSectionFailure(
     error: string
     code: 'GITHUB_API_ERROR'
     category: 'connection'
+    suggestion: string
     recoverable: true
 } {
     return {
@@ -47,6 +48,8 @@ function buildInsightSectionFailure(
         error: `Failed to fetch repository ${label} for ${owner}/${repo}`,
         code: 'GITHUB_API_ERROR',
         category: 'connection',
+        suggestion:
+            'Verify GITHUB_TOKEN permissions (push access is required for traffic insights) and repository owner/name.',
         recoverable: true,
     }
 }

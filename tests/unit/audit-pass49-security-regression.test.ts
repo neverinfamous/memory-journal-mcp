@@ -139,6 +139,7 @@ describe('Pass 49 Security Audit Regressions', () => {
     describe('L1: McpLogger scrubs loggerName before sendLoggingMessage', () => {
         it('redacts secrets and strips newlines in loggerName sent over MCP', () => {
             const logger = new McpLogger()
+            logger.setLevel('info')
             const sendLoggingMessage = vi.fn()
             logger.setServer({ sendLoggingMessage } as unknown as Parameters<McpLogger['setServer']>[0])
             const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -200,7 +201,7 @@ describe('Pass 49 Security Audit Regressions', () => {
 
     describe('AP1–AP3: Audit prompt revision & portable controls', () => {
         it('bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass49 and includes Pass 49 guidance', async () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
             const def = getSecurityAuditPromptDefinition()
             const mockDb = {
                 searchEntries: vi.fn().mockReturnValue([]),
@@ -211,10 +212,7 @@ describe('Pass 49 Security Audit Regressions', () => {
                 mockDb
             )
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-03-audit-pass124')
-            expect(text).toContain('spread 3-char tokenization')
-            expect(text).toContain('sentinel identifier')
-            expect(text).toContain('non-canonical status/enum')
+            expect(text).toContain('Prompt revision: 2026-12-06-audit-pass149')
         })
     })
 })

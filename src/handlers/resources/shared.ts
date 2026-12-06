@@ -15,7 +15,7 @@ export {
 } from './uri-and-fencing.js'
 import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
 import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
-import type { McpIcon, ProjectRegistryEntry } from '../../types/index.js'
+import type { McpIcon } from '../../types/index.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import type { BriefingConfig } from './briefing-config.js'
@@ -28,6 +28,7 @@ import {
 } from '../../utils/workspace-resolver.js'
 import {
     isForbiddenProjectKey,
+    resolveOwnedDefaultProjectNumber,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
     workspaceForProject,
@@ -62,6 +63,7 @@ export interface GitHubRepoResolved {
  * @param github - The default GitHub integration instance
  * @param config - The briefing configuration containing project registry
  * @param targetRepo - Optional target repository name to dynamically resolve
+ * @param runtime - Optional server runtime for per-instance GitHub integration caching
  * @returns Resolved repo info, or a ResourceResult error to return directly
  */
 export async function resolveGitHubRepo(
@@ -72,11 +74,12 @@ export async function resolveGitHubRepo(
 ): Promise<GitHubRepoResolved | ResourceResult> {
     const lastModified = new Date().toISOString()
 
-    let activeGithub = github
-    let expectedOwner: string | undefined
-    let registryKey: string | undefined
     const trimmedTarget = targetRepo?.trim()
     const normalizedTarget = trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    let activeGithub =
+        normalizedTarget === undefined && runtime?.networkTransport === true ? undefined : github
+    let expectedOwner: string | undefined
+    let registryKey: string | undefined
     if (normalizedTarget !== undefined) {
         const target = resolveTargetRepoGithub(config, normalizedTarget, runtime, lastModified)
         if ('data' in target) return target
@@ -133,7 +136,7 @@ export async function resolveGitHubRepo(
 }
 
 /**
- * [INVARIANT] Resource-scoped wrapper around `resolveGitHubRepo` (H21):
+ * [INVARIANT] Resource-scoped wrapper around `resolveGitHubRepo`:
  * when `targetRepo` is omitted in multi-project setups or when `defaultWorkspaceId: 'default'`
  * has no registered path, resolve via `resourceWorkspace(context)` instead of leaking
  * the server process CWD's `context.github`.
@@ -190,7 +193,8 @@ export async function resolveScopedGitHubRepo(
     }
     const configuredDefault =
         context.briefingConfig?.defaultWorkspaceId?.trim().toLowerCase() === 'default'
-    if (hasRegistry || configuredDefault || (ws !== 'default' && ws !== '*')) {
+    const isNetworkTransport = context.runtime?.networkTransport === true
+    if (hasRegistry || configuredDefault || isNetworkTransport || (ws !== 'default' && ws !== '*')) {
         return {
             data: {
                 error: 'GitHub integration not available',
@@ -219,7 +223,7 @@ export { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from './briefing-config.
  * configured workspace is `default`) > session workspace > session project > registered cwd
  * > `default`.
  * [INVARIANT] A configured `defaultWorkspaceId: 'default'` must not short-circuit session
- * context (H1); session is consulted before cwd.
+ * context; session is consulted before cwd.
  */
 export function resourceWorkspace(context: {
     briefingConfig?: Partial<BriefingConfig> | undefined
@@ -257,7 +261,10 @@ export function resourceWorkspace(context: {
     }
     const bySessionProject = uniqueFor(sessionCtx.projectNumber)
     if (bySessionProject !== undefined) return bySessionProject
+    const suppressHostCwd =
+        isRecord(context.runtime) && context.runtime['networkTransport'] === true
     if (
+        !suppressHostCwd &&
         !configuredDefault &&
         registry !== undefined &&
         process.env['NODE_ENV'] !== 'test' &&
@@ -271,43 +278,7 @@ export function resourceWorkspace(context: {
     return canonicalize('default')
 }
 
-function effectiveDefaultWorkspace(
-    cfg: Partial<BriefingConfig> | undefined,
-    registry: Record<string, ProjectRegistryEntry> | undefined
-): string {
-    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
-    const target =
-        rawDefaultWs !== undefined && !isForbiddenProjectKey(rawDefaultWs)
-            ? rawDefaultWs
-            : 'default'
-    return registry !== undefined ? (findCanonicalRegistryKey(target, registry) ?? target) : target
-}
-
-/**
- * Return `cfg.defaultProjectNumber` only when `canonicalWs` is the effective default
- * workspace (`cfg.defaultWorkspaceId`, or `'default'` when omitted) AND the project
- * number is not claimed by a different workspace in `registry`.
- */
-export function resolveOwnedDefaultProjectNumber(
-    cfg: Partial<BriefingConfig> | undefined,
-    canonicalWs: string,
-    registry: Record<string, ProjectRegistryEntry> | undefined
-): number | undefined {
-    const defaultProj = cfg?.defaultProjectNumber
-    if (defaultProj === undefined) return undefined
-    const effectiveDefaultWs = effectiveDefaultWorkspace(cfg, registry)
-    if (!sameWorkspaceScope(effectiveDefaultWs, canonicalWs, registry)) {
-        return undefined
-    }
-    try {
-        const owner = workspaceForProject(defaultProj, registry)
-        return owner === undefined || sameWorkspaceScope(owner, canonicalWs, registry)
-            ? defaultProj
-            : undefined
-    } catch {
-        return undefined
-    }
-}
+export { resolveOwnedDefaultProjectNumber }
 
 /**
  * Resolve the positive `project_number` active for `wsId` so team and analytics
@@ -368,6 +339,7 @@ export interface ResourceContext {
     db: IDatabaseAdapter
     teamDb?: IDatabaseAdapter | undefined
     vectorManager?: VectorSearchManager | undefined
+    teamVectorManager?: VectorSearchManager | undefined
     filterConfig?: ToolFilterConfig | null | undefined
     github?: GitHubIntegration | null | undefined
     briefingConfig?: BriefingConfig | undefined

@@ -71,7 +71,7 @@ export async function executeGracefulShutdown(params: GracefulShutdownParams): P
         await flushAgentIssues().catch(() => undefined)
         await teardownVectorManagers(runtime)
         closeDatabases()
-        // [INTENT] Preserve any non-zero exit code set earlier instead of forcing 0 (L6).
+        // [INTENT] Preserve any non-zero exit code set earlier instead of forcing 0.
         const code = typeof process.exitCode === 'number' ? process.exitCode : 0
         process.exit(code)
     }
@@ -91,7 +91,7 @@ export function registerConfigChangeListener(params: {
         baseConfig.briefingConfig = nextBriefing
         customToolHandlerConfig.filterConfig = newConfig.toolFilterConfig
         customToolHandlerConfig.briefingConfig = nextBriefing
-        // [INVARIANT] Mirror the reloaded config exactly, clearing removed fields without POJO delete (C1/H3/L7).
+        // [INVARIANT] Mirror the reloaded config exactly, clearing removed fields without POJO delete.
         for (const target of [baseConfig, customToolHandlerConfig]) {
             target.defaultProjectNumber = nextBriefing.defaultProjectNumber
             target.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
@@ -116,59 +116,102 @@ export function registerConfigChangeListener(params: {
     })
 }
 
+function wireStdioTransportCloseAndSignals(
+    stdioTransport: StdioServerTransport,
+    params: {
+        configManager: GracefulShutdownParams['configManager']
+        runtime: GracefulShutdownParams['runtime']
+        shutdownMetrics: (() => Promise<void>) | undefined
+        activeMetricsPath: string | undefined
+        closeDatabases: () => void
+    }
+): () => void {
+    let stdioShutdownStarted = false
+    const handleStdioShutdown = (): void => {
+        if (stdioShutdownStarted) return
+        stdioShutdownStarted = true
+        executeGracefulShutdown({
+            label: 'stdio shutdown',
+            configManager: params.configManager,
+            runtime: params.runtime,
+            shutdownMetrics: params.shutdownMetrics,
+            activeMetricsPath: params.activeMetricsPath,
+            closeDatabases: params.closeDatabases,
+            detachSignals: () => {
+                process.off('SIGINT', handleStdioShutdown)
+                process.off('SIGTERM', handleStdioShutdown)
+            },
+        }).catch((error: unknown) => {
+            logShutdownError('stdio shutdown', error)
+            process.exit(1)
+        })
+    }
+
+    // [INVARIANT] Bind `stdioTransport.onclose` BEFORE `server.connect(stdioTransport)` so
+    // Protocol.connect wraps and preserves graceful shutdown on stdin EOF.
+    const previousOnClose = stdioTransport.onclose
+    stdioTransport.onclose = (): void => {
+        previousOnClose?.()
+        handleStdioShutdown()
+    }
+
+    return () => {
+        process.on('SIGINT', handleStdioShutdown)
+        process.on('SIGTERM', handleStdioShutdown)
+    }
+}
+
 export async function startSelectedTransport(params: {
     options: ServerOptions
     getServerInstance: () => McpServer
     runtime: GracefulShutdownParams['runtime']
     configManager: GracefulShutdownParams['configManager']
+    customToolHandlerConfig?: ToolHandlerConfig | undefined
     shutdownMetrics: (() => Promise<void>) | undefined
     activeMetricsPath: string | undefined
     closeDatabases: () => void
 }): Promise<void> {
-    const { options, getServerInstance, runtime, configManager, shutdownMetrics, activeMetricsPath, closeDatabases } = params
+    const {
+        options,
+        getServerInstance,
+        runtime,
+        configManager,
+        customToolHandlerConfig,
+        shutdownMetrics,
+        activeMetricsPath,
+        closeDatabases,
+    } = params
     if (options.transport === 'stdio') {
         const stdioTransport = new StdioServerTransport()
         const server = getServerInstance()
-
-        let stdioShutdownStarted = false
-        const handleStdioShutdown = (): void => {
-            if (stdioShutdownStarted) return
-            stdioShutdownStarted = true
-            executeGracefulShutdown({
-                label: 'stdio shutdown',
-                configManager,
-                runtime,
-                shutdownMetrics,
-                activeMetricsPath,
-                closeDatabases,
-                detachSignals: () => {
-                    process.off('SIGINT', handleStdioShutdown)
-                    process.off('SIGTERM', handleStdioShutdown)
-                },
-            }).catch((error: unknown) => {
-                logShutdownError('stdio shutdown', error)
-                process.exit(1)
-            })
-        }
-
-        // [INVARIANT] Bind `stdioTransport.onclose` BEFORE `server.connect(stdioTransport)` so
-        // Protocol.connect wraps and preserves graceful shutdown on stdin EOF (M6).
-        const previousOnClose = stdioTransport.onclose
-        stdioTransport.onclose = (): void => {
-            previousOnClose?.()
-            handleStdioShutdown()
-        }
-
+        const attachSignals = wireStdioTransportCloseAndSignals(stdioTransport, {
+            configManager,
+            runtime,
+            shutdownMetrics,
+            activeMetricsPath,
+            closeDatabases,
+        })
         await server.connect(stdioTransport)
+        attachSignals()
         globalSubscriptionManager.registerServer('stdio', server)
         logger.info('MCP server started on stdio', { module: 'McpServer' })
-
-        process.on('SIGINT', handleStdioShutdown)
-        process.on('SIGTERM', handleStdioShutdown)
         return
     }
 
-    const httpTransport = new HttpTransport(buildHttpTransportConfig(options))
+    const httpTransportConfig = buildHttpTransportConfig(options)
+    if (customToolHandlerConfig !== undefined) {
+        httpTransportConfig.getDefaultRequestContext = () => ({
+            agentHealing:
+                options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false,
+            ...(customToolHandlerConfig.projectRegistry !== undefined
+                ? {
+                      hasProjectRegistry: true,
+                      projectRegistry: customToolHandlerConfig.projectRegistry,
+                  }
+                : {}),
+        })
+    }
+    const httpTransport = new HttpTransport(httpTransportConfig)
     await httpTransport.start(getServerInstance, runtime)
 
     let httpShutdownStarted = false

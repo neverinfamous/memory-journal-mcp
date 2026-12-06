@@ -6,7 +6,9 @@
  */
 
 import type { IDatabaseAdapter } from '../../../database/core/interfaces.js'
+import type { MatchStrategy } from '../../../database/sqlite-adapter/entries/search/cursor.js'
 import type { EntryType, ToolHandlerConfig } from '../../../types/index.js'
+import { logger } from '../../../utils/logger.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import {
@@ -17,6 +19,7 @@ import {
     type EntryWithSource,
 } from './helpers.js'
 import { computeMergedCompoundCursor } from './merge-cursors.js'
+import { sanitizeHighlightSnippet, type SearchHighlight } from './result-enrichment.js'
 import { Buffer } from 'node:buffer'
 
 // Helper for compound cursor encoding/decoding
@@ -45,6 +48,12 @@ interface FtsSearchOptions {
     includeHighlights?: boolean | undefined
     fuzzy_match?: boolean | undefined
     auto_correct?: boolean | undefined
+    exactMatch?: boolean | undefined
+    anchorPath?: string | undefined
+    excludeInvalidatedAnchors?: boolean | undefined
+    minTrustScore?: number | undefined
+    validationStatus?: 'passed' | 'none' | 'failed' | undefined
+    sessionId?: string | undefined
     workspaceId?: string | undefined
     config?: ToolHandlerConfig | undefined
 }
@@ -53,8 +62,9 @@ export interface FtsSearchResponse {
     entries: EntryWithSource[]
     count: number
     degraded?: boolean | undefined
+    matchStrategy?: MatchStrategy | undefined
     nextCursor?: string | undefined
-    highlights?: { id: number; snippet: string }[] | undefined
+    highlights?: SearchHighlight[] | undefined
     suggestions?: string[] | undefined
     correctedQuery?: string | undefined
 }
@@ -85,7 +95,11 @@ export function decodeCompoundCursor(cursor: string): { p?: string; t?: string }
             ...(p !== undefined ? { p } : {}),
             ...(t !== undefined ? { t } : {}),
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Compound cursor decode failed; treating as single-store cursor', {
+            module: 'FtsSearch',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return null
     }
 }
@@ -105,7 +119,12 @@ function hasFtsSearchFilters(options: FtsSearchOptions): boolean {
         (options.excludeTags !== undefined && options.excludeTags.length > 0) ||
         options.entryType !== undefined ||
         options.startDate !== undefined ||
-        options.endDate !== undefined
+        options.endDate !== undefined ||
+        options.anchorPath !== undefined ||
+        options.excludeInvalidatedAnchors === true ||
+        options.minTrustScore !== undefined ||
+        options.validationStatus !== undefined ||
+        options.sessionId !== undefined
     )
 }
 
@@ -179,6 +198,12 @@ function querySingleFtsStore(
         includeHighlights: options.includeHighlights,
         fuzzy_match: options.fuzzy_match,
         auto_correct: options.auto_correct,
+        exactMatch: options.exactMatch,
+        anchorPath: options.anchorPath,
+        excludeInvalidatedAnchors: options.excludeInvalidatedAnchors,
+        minTrustScore: options.minTrustScore,
+        validationStatus: options.validationStatus,
+        sessionId: options.sessionId,
         includeArchived: options.includeArchived,
         workspaceId: options.workspaceId,
     })
@@ -189,19 +214,19 @@ function alignMergedHighlights(
     merged: readonly EntryWithSource[],
     personalHighlights: { id: number; snippet: string }[] | undefined,
     teamHighlights: { id: number; snippet: string }[] | undefined
-): { id: number; snippet: string }[] | undefined {
+): SearchHighlight[] | undefined {
     if (personalHighlights === undefined && teamHighlights === undefined) {
         return undefined
     }
-    const pById = new Map<number, { id: number; snippet: string }>()
+    const pById = new Map<number, SearchHighlight>()
     for (const h of personalHighlights ?? []) {
-        pById.set(h.id, h)
+        pById.set(h.id, { id: h.id, snippet: sanitizeHighlightSnippet(h.snippet), source: 'personal' })
     }
-    const tById = new Map<number, { id: number; snippet: string }>()
+    const tById = new Map<number, SearchHighlight>()
     for (const h of teamHighlights ?? []) {
-        tById.set(h.id, h)
+        tById.set(h.id, { id: h.id, snippet: sanitizeHighlightSnippet(h.snippet), source: 'team' })
     }
-    const aligned: { id: number; snippet: string }[] = []
+    const aligned: SearchHighlight[] = []
     for (const entry of merged) {
         const entryId = entry['id']
         if (typeof entryId !== 'number') continue
@@ -247,6 +272,8 @@ function mergeFtsStoreResults(
     )
     const useKeyset =
         !hasTextQuery && options.sortBy !== 'importance' && options.sortBy !== 'blended'
+    const personalStrategy = 'matchStrategy' in personalResult ? personalResult.matchStrategy : undefined
+    const teamStrategy = 'matchStrategy' in teamResult ? teamResult.matchStrategy : undefined
     const compoundNextCursor = computeMergedCompoundCursor({
         merged,
         personalEntries: personalResult.entries,
@@ -258,6 +285,8 @@ function mergeFtsStoreResults(
         useKeyset,
         personalDegraded: isPersonalDegraded && hasTextQuery,
         teamDegraded: isTeamDegraded && hasTextQuery,
+        personalStrategy,
+        teamStrategy,
         encodeCompound: encodeCompoundCursor,
     })
 
@@ -266,10 +295,12 @@ function mergeFtsStoreResults(
             ? alignMergedHighlights(merged, personalResult.highlights, teamResult.highlights)
             : undefined
 
+    const resolvedMatchStrategy = personalStrategy ?? teamStrategy
     return {
         entries: merged,
         count: merged.length,
         degraded: isPersonalDegraded || isTeamDegraded,
+        ...(resolvedMatchStrategy !== undefined ? { matchStrategy: resolvedMatchStrategy } : {}),
         nextCursor: compoundNextCursor,
         highlights: mergedHighlights,
         suggestions: personalResult.suggestions ?? teamResult.suggestions,
@@ -322,12 +353,18 @@ export function ftsSearch(
     }
 
     const isPersonalDegraded = 'degraded' in personalResult && personalResult.degraded
+    const personalStrategy = 'matchStrategy' in personalResult ? personalResult.matchStrategy : undefined
     return {
         entries: personalResult.entries.map((e) => ({ ...e, source: 'personal' as const })),
         count: personalResult.entries.length,
         degraded: isPersonalDegraded,
+        ...(personalStrategy !== undefined ? { matchStrategy: personalStrategy } : {}),
         nextCursor: personalResult.nextCursor,
-        highlights: personalResult.highlights,
+        highlights: personalResult.highlights?.map((h) => ({
+            id: h.id,
+            snippet: sanitizeHighlightSnippet(h.snippet),
+            source: 'personal' as const,
+        })),
         suggestions: personalResult.suggestions,
         correctedQuery: personalResult.correctedQuery,
     }

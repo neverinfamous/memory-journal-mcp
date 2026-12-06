@@ -20,7 +20,7 @@ Test GitHub issue lifecycle, milestone CRUD, insights, Copilot reviews, and clea
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
-5. Provide a very brief final summary.
+5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
 ### 25.4 Issue Lifecycle & Milestone CRUD
@@ -117,6 +117,41 @@ return {
 | `detailState`   | `"closed"` |
 | `deleteSuccess` | `true`     |
 
+### 25.4b Project v2 Creation (`createGithubProject`) & Manual UI Cleanup Reminder
+
+```javascript
+// 1. Strict boundaries & validation errors:
+const blankErr = await mj.github.createGithubProject({ title: "   " })
+const badTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 0 })
+const missingTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 99999 })
+
+// 2. Live creation with template cloning + param aliases:
+const created = await mj.github.createGithubProject({
+  title: "[TEST] CM4 Board",
+  template_project_number: 5,
+  description: "Disposable Code Mode test board",
+  public: false,
+})
+// Verify method & param aliases (name, short_description, template_project, template, link_repo: false):
+const aliasCreated = await mj.github.createProject({
+  name: "[TEST] CM4 Alias Board",
+  short_description: "Disposable alias test board",
+  template_project: 5,
+  link_repo: false,
+})
+
+return {
+  blankErrCode: blankErr.code,
+  badTplCode: badTplErr.code,
+  missingTplCode: missingTplErr.code,
+  createdProject: created.success ? { number: created.projectNumber, title: created.title, url: created.url, copiedFrom: created.copiedFromProjectNumber, statusCount: created.statusOptions?.length ?? 0, hasNextStep: !!created.nextStep } : created,
+  aliasProject: aliasCreated.success ? { number: aliasCreated.projectNumber, title: aliasCreated.title, url: aliasCreated.url, linkedToRepo: aliasCreated.linkedToRepo } : aliasCreated,
+}
+```
+
+> [!IMPORTANT]
+> **GitHub UI Cleanup Reminder:** Record the `title`, `#projectNumber`, and `url` of EVERY disposable test project created by `createGithubProject` / `createProject` (e.g., `[TEST] CM4 Board`, `[TEST] CM4 Alias Board`) and **explicitly remind the user in your final summary to delete those test project(s) in the GitHub UI** (do NOT rely on `gh project delete` or leave them unreported).
+
 ### 25.5 Repo Insights & Copilot Reviews
 
 ```javascript
@@ -152,7 +187,7 @@ return {
 ### 25.6 GitHub Cleanup
 
 > [!IMPORTANT]
-> Run after all Phase 25 tests. Check for any unclosed test issues or milestones.
+> Run after all Phase 25 tests. Check for any unclosed test issues or milestones, and collect any disposable GitHub test projects (`title`, `#projectNumber`, `url`) for the final GitHub UI deletion reminder.
 
 | Cleanup Step             | Code                                                                                                                                                                                                                                                              |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -166,7 +201,7 @@ return {
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- All 18 GitHub tools callable via `mj.github.*`
+- All 19 GitHub tools callable via `mj.github.*`
 - `get_github_context` returns repo and branch info
 - `get_github_issues` and `get_github_prs` support `state` filter (open/closed/all)
 - Single issue/PR lookups return expected fields
@@ -178,4 +213,6 @@ return {
 - Milestone CRUD lifecycle (create → update → close → delete) works via Code Mode
 - `get_repo_insights` returns star/fork data
 - `get_copilot_reviews` returns review state
-- All test artifacts cleaned up
+- `createGithubProject` passes live creation, template cloning (`template_project_number: 5`), method/param aliases, and boundary error checks
+- Disposable test projects recorded for GitHub UI deletion (`title`, `#projectNumber`, `url`) and surfaced to the user in the final summary
+- All other test artifacts cleaned up

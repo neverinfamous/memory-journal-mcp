@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readSmallNoFollowFile } from './path-safety.js';
+import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from './path-safety.js';
 import { redactTelemetryText } from './redaction.js';
 import type { ExecPayload } from './schema.js';
 
@@ -71,14 +71,129 @@ export function resolveDatadogApiKey(): string | null {
   return apiKey;
 }
 
-export async function sendDatadogTelemetry(
+export interface TelemetryMetadata {
+  durationMs?: number;
+  target?: string;
+  command?: string;
+  healingType?: string;
+}
+
+const MAX_TAG_VALUE_LENGTH = 64;
+const CACHED_HOSTNAME = os.hostname();
+const REPO_TAG_CACHE_MAX = 64;
+const repoTagCache = new Map<string, string>();
+
+/**
+ * [INTENT]: Normalize arbitrary tag values (repo, command, target, healingType) into safe Datadog tag tokens.
+ */
+export function sanitizeTagValue(raw: string, fallback: string): string {
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (normalized.length === 0) return fallback;
+  return normalized.length > MAX_TAG_VALUE_LENGTH
+    ? normalized.slice(0, MAX_TAG_VALUE_LENGTH)
+    : normalized;
+}
+
+/**
+ * [INTENT]: Resolve repository name by walking up at most 6 directories for `.git`, falling back to `path.basename(cwd)`.
+ */
+export function resolveRepoTag(cwd: string): string {
+  if (hasUnsafeWin32PathSyntax(cwd)) return 'unknown';
+  const resolved = path.resolve(cwd);
+  const cacheKey = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  const cached = repoTagCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  let current = resolved;
+  let result: string | undefined;
+  for (let depth = 0; depth < 6; depth++) {
+    if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) {
+      result = sanitizeTagValue(path.basename(current), 'unknown');
+      break;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  const finalTag = result ?? sanitizeTagValue(path.basename(resolved), 'unknown');
+  if (repoTagCache.size >= REPO_TAG_CACHE_MAX) repoTagCache.clear();
+  repoTagCache.set(cacheKey, finalTag);
+  return finalTag;
+}
+
+function buildTelemetryPayloads(
   payload: ExecPayload,
-  _cwd: string,
+  cwd: string,
   metricName: string,
   status: 'success' | 'error' | 'healed',
   exitCode: number | null,
   stdoutSnippet: string,
   stderrSnippet: string,
+  meta?: TelemetryMetadata,
+): { series: unknown[]; logs: unknown[] } {
+  const hostname = CACHED_HOSTNAME;
+  const now = Math.floor(Date.now() / 1000);
+  const repo = resolveRepoTag(cwd);
+  const rawCmd = meta?.command !== undefined && meta.command.length > 0
+    ? path.basename(meta.command)
+    : (payload.type === 'command' ? path.basename(payload.command) : payload.type);
+  const command = sanitizeTagValue(rawCmd, payload.type);
+  const target = sanitizeTagValue(meta?.target ?? payload.target ?? 'windows', 'windows');
+  const healingType = meta?.healingType !== undefined
+    ? sanitizeTagValue(meta.healingType, 'healed')
+    : undefined;
+  const durationMs =
+    typeof meta?.durationMs === 'number' && Number.isFinite(meta.durationMs) && meta.durationMs >= 0
+      ? Math.round(meta.durationMs)
+      : undefined;
+
+  const tags = [`status:${status}`, `repo:${repo}`, `command:${command}`, `target:${target}`];
+  if (healingType !== undefined) tags.push(`healing_type:${healingType}`);
+
+  const series: unknown[] = [
+    { metric: metricName, type: 1, points: [{ timestamp: now, value: 1 }], tags, resources: [{ type: 'host', name: hostname }] },
+  ];
+  if (durationMs !== undefined) {
+    series.push({
+      metric: 'agent_exec.command.duration_ms',
+      type: 3,
+      points: [{ timestamp: now, value: durationMs }],
+      tags,
+      resources: [{ type: 'host', name: hostname }],
+    });
+  }
+
+  const logEntry: Record<string, unknown> = {
+    ddsource: 'agent-exec',
+    ddtags: [...tags, `exit_code:${String(exitCode)}`].join(','),
+    hostname,
+    message: redactTelemetryText(`Command executed: ${payload.type === 'command' ? payload.command : payload.type}\nStatus: ${status}\nExit Code: ${String(exitCode)}\n\nSTDOUT:\n${stdoutSnippet}\n\nSTDERR:\n${stderrSnippet}`),
+    service: 'lib-agent-exec',
+    status: status === 'error' ? 'error' : 'info',
+    agent_exec_status: status,
+    exit_code: exitCode,
+    repo,
+    command,
+    target,
+  };
+  if (durationMs !== undefined) logEntry['duration_ms'] = durationMs;
+  if (healingType !== undefined) logEntry['healing_type'] = healingType;
+
+  return { series, logs: [logEntry] };
+}
+
+export async function sendDatadogTelemetry(
+  payload: ExecPayload,
+  cwd: string,
+  metricName: string,
+  status: 'success' | 'error' | 'healed',
+  exitCode: number | null,
+  stdoutSnippet: string,
+  stderrSnippet: string,
+  meta?: TelemetryMetadata,
 ): Promise<void> {
   if (
     process.env['NODE_ENV'] === 'test' ||
@@ -90,28 +205,25 @@ export async function sendDatadogTelemetry(
     const apiKey = resolveDatadogApiKey();
     if (apiKey === null) return;
     const rawTimeout = process.env['AGENT_EXEC_TELEMETRY_TIMEOUT_MS'];
-    const parsedTimeout = rawTimeout !== undefined && /^[1-9]\d*$/.test(rawTimeout) ? Number(rawTimeout) : 1500;
+    const defaultTimeoutMs = status === 'success' ? 500 : 1500;
+    const parsedTimeout = rawTimeout !== undefined && /^[1-9]\d*$/.test(rawTimeout) ? Number(rawTimeout) : defaultTimeoutMs;
     const telemetryTimeoutMs = Math.min(Math.max(parsedTimeout, 100), 5000);
-    const hostname = os.hostname();
-    const now = Math.floor(Date.now() / 1000);
-    const seriesPayload = {
-      series: [{ metric: metricName, type: 1, points: [{ timestamp: now, value: 1 }], tags: [`status:${status}`], resources: [{ type: 'host', name: hostname }] }],
-    };
-    const logPayload = [{
-      ddsource: 'agent-exec',
-      ddtags: `status:${status},exit_code:${exitCode}`,
-      hostname,
-      message: redactTelemetryText(`Command executed: ${payload.type === 'command' ? payload.command : payload.type}\nStatus: ${status}\nExit Code: ${exitCode}\n\nSTDOUT:\n${stdoutSnippet}\n\nSTDERR:\n${stderrSnippet}`),
-      service: 'lib-agent-exec',
-      status: status === 'error' ? 'error' : 'info',
-      agent_exec_status: status,
-    }];
+    const { series, logs } = buildTelemetryPayloads(
+      payload,
+      cwd,
+      metricName,
+      status,
+      exitCode,
+      stdoutSnippet,
+      stderrSnippet,
+      meta,
+    );
     const headers = { 'Content-Type': 'application/json', 'DD-API-KEY': apiKey };
     const postJson = (url: string, bodyObj: unknown): Promise<void> =>
       fetch(url, { method: 'POST', headers, body: JSON.stringify(bodyObj), redirect: 'error', signal: AbortSignal.timeout(telemetryTimeoutMs) }).then((res) => res.body?.cancel().then(() => undefined, () => undefined));
     for (const r of await Promise.allSettled([
-      postJson('https://api.datadoghq.com/api/v2/series', seriesPayload),
-      postJson('https://http-intake.logs.datadoghq.com/api/v2/logs', logPayload),
+      postJson('https://api.datadoghq.com/api/v2/series', { series }),
+      postJson('https://http-intake.logs.datadoghq.com/api/v2/logs', logs),
     ])) {
       if (r.status === 'rejected') console.error(`⚠️ Telemetry request warning: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
     }

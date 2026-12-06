@@ -1,7 +1,6 @@
 /**
  * MCP Server Registration Helpers
  *
- * Extracted from mcp-server.ts to keep it under 500 lines.
  * Handles resource and prompt registration with the MCP SDK.
  */
 
@@ -228,15 +227,6 @@ export function registerResources(
 // Prompt Registration
 // ============================================================================
 
-/**
- * Register all prompts with the MCP server.
- *
- * Builds Zod schemas from prompt argument definitions. Prompts with no
- * arguments omit argsSchema, because an empty object schema rejects a
- * missing arguments payload. Prompts whose arguments are all optional still
- * get a schema of optional strings so prompts/get receives those values.
- * The SDK validates with `args ?? {}`, so omitting the arguments still works.
- */
 function extractPromptStringArgs(providedArgs: unknown): Record<string, string> {
     const args: Record<string, string> = {}
     if (isRecord(providedArgs)) {
@@ -330,6 +320,15 @@ function createPromptCallback(
     }
 }
 
+/**
+ * Register all prompts with the MCP server.
+ *
+ * Builds Zod schemas from prompt argument definitions. Prompts with no
+ * arguments omit argsSchema, because an empty object schema rejects a
+ * missing arguments payload. Prompts whose arguments are all optional still
+ * get a schema of optional strings so prompts/get receives those values.
+ * The SDK validates with `args ?? {}`, so omitting the arguments still works.
+ */
 export function registerPrompts(
     server: McpServer,
     prompts: PromptDefinition[],

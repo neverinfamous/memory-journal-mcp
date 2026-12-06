@@ -13,9 +13,11 @@ import {
     DEFAULT_SANDBOX_OPTIONS,
     type SandboxOptions,
     type SandboxResult,
-    type RpcRequest,
 } from './types.js'
-import { getAllowedMethodMetadata, handleRpcRequest } from './worker-rpc-handler.js'
+import {
+    createHostRpcMessageHandler,
+    getAllowedMethodMetadata,
+} from './worker-rpc-handler.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import {
     resolveEffectiveMaxResultSize,
@@ -24,14 +26,6 @@ import {
     type WorkerDispatchParams,
 } from './worker-sandbox-helpers.js'
 
-// =============================================================================
-// Worker Script Path Resolution
-// =============================================================================
-
-/**
- * Resolve the worker script path relative to this module.
- * The worker-script.ts compiles to worker-script.js in the dist/ directory.
- */
 export function isSourceCodemodeDir(currentDir: string): boolean {
     const parts = currentDir.split(/[/\\]/).filter((part) => part.length > 0)
     const parent = parts[parts.length - 2]
@@ -39,6 +33,10 @@ export function isSourceCodemodeDir(currentDir: string): boolean {
     return parent === 'src' && base === 'codemode'
 }
 
+/**
+ * Resolve the worker script path relative to this module.
+ * The worker-script.ts compiles to worker-script.js in the dist/ directory.
+ */
 function getWorkerScriptPath(): string {
     const currentDir = path.dirname(fileURLToPath(import.meta.url))
     // If we're executing directly from src/ (e.g. during vitest runs), point to the built dist/ version
@@ -47,10 +45,6 @@ function getWorkerScriptPath(): string {
     }
     return path.join(currentDir, 'worker-script.js')
 }
-
-// =============================================================================
-// Worker Sandbox
-// =============================================================================
 
 export class WorkerSandbox {
     private readonly options: Required<SandboxOptions>
@@ -133,7 +127,7 @@ export class WorkerSandbox {
                     this.isBusy = false
                     this.lastUsedAt = Date.now()
                     if (msg.fatal === true) {
-                        // [H1] Evict and terminate tainted worker when unhandled async rejection/exception fired.
+                        // [INVARIANT] Evict and terminate tainted worker when unhandled async rejection/exception fired.
                         this.worker = null
                         this.resetSentMetadata()
                         spawnedWorker.terminate().catch((err: unknown) => {
@@ -240,7 +234,7 @@ export class WorkerSandbox {
     }
 
     private dispatchWorkerMessage(params: WorkerDispatchParams): void {
-        // [H7] A DataCloneError (non-cloneable context/bindings) must release ports, timer and isBusy.
+        // [INVARIANT] A DataCloneError (non-cloneable context/bindings) must release ports, timer and isBusy.
         try {
             if (this.worker === null) throw new Error('Code mode worker is not available')
             const sendMethodList = params.methodListKey !== this.lastSentMethodListKey
@@ -327,37 +321,26 @@ export class WorkerSandbox {
         maxToolInputElements?: number,
         readonlyMode?: boolean,
         dryRunMode?: boolean,
-        useTestDbMode?: boolean
+        useTestDbMode?: boolean,
+        healingEnabled?: boolean
     ): void {
-        const hostBaselineFlags =
-            readonlyMode === true || dryRunMode === true || useTestDbMode === true
-                ? {
-                      ...(readonlyMode === true ? { readonly: true } : {}),
-                      ...(dryRunMode === true ? { dryRun: true } : {}),
-                      ...(useTestDbMode === true ? { useTestDb: true } : {}),
-                  }
-                : undefined
-        hostPort.on('message', (msg: RpcRequest) => {
-            void handleRpcRequest(
-                msg,
+        const interceptArgs = healingEnabled !== false
+        const hostBaselineFlags = {
+            ...(readonlyMode === true ? { readonly: true } : {}),
+            ...(dryRunMode === true ? { dryRun: true } : {}),
+            ...(useTestDbMode === true ? { useTestDb: true } : {}),
+            ...(interceptArgs ? { interceptArgs: true } : {}),
+        }
+        hostPort.on(
+            'message',
+            createHostRpcMessageHandler(
                 apiBindings,
                 hostPort,
                 methodSets,
                 maxToolInputElements,
                 hostBaselineFlags
-            ).catch(
-                (err: unknown) => {
-                    try {
-                        hostPort.postMessage({
-                            id: typeof msg?.id === 'number' ? msg.id : 0,
-                            error: err instanceof Error ? err.message : String(err),
-                        })
-                    } catch {
-                        // Port already closed
-                    }
-                }
             )
-        })
+        )
     }
 
     /**
@@ -413,7 +396,7 @@ export class WorkerSandbox {
                 timeoutHandle.unref()
 
                 this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle }
-                this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode)
+                this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode, modeFlags?.healingEnabled)
                 this.worker?.ref()
 
                 this.dispatchWorkerMessage({

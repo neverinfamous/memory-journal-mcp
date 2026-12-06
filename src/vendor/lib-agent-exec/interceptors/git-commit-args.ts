@@ -1,5 +1,4 @@
 // @ts-nocheck
-const COMMIT_READONLY_FLAGS = new Set(['--dry-run', '--short', '--porcelain', '--long']);
 const GIT_TOP_VALUE_FLAGS = new Set([
   '-C', '-c', '--attr-source', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix',
 ]);
@@ -71,6 +70,18 @@ function resolveLongValueFlag(flag: string): string | null {
     }
   }
   return null;
+}
+
+function isDryRunFlag(arg: string): boolean {
+  return matchesLongPrefix(arg, '--dry-run', '--dr');
+}
+
+function isStatusFormatFlag(arg: string): boolean {
+  return (
+    matchesLongPrefix(arg, '--short', '--sh') ||
+    matchesLongPrefix(arg, '--porcelain', '--por') ||
+    matchesLongPrefix(arg, '--long', '--l')
+  );
 }
 
 function isNegatedDryRunFlag(arg: string): boolean {
@@ -274,9 +285,9 @@ export function parseGitCommitArgs(args: readonly string[]): ParsedGitCommitArgs
       hasAmend = true;
     } else if (arg === '--all') {
       state.hasAll = true;
-    } else if (arg === '--dry-run') {
+    } else if (isDryRunFlag(arg)) {
       hasDryRunFlag = true;
-    } else if (COMMIT_READONLY_FLAGS.has(arg)) {
+    } else if (isStatusFormatFlag(arg)) {
       hasStatusFormatFlag = true;
     } else if (isNegatedDryRunFlag(arg)) {
       hasDryRunFlag = false;

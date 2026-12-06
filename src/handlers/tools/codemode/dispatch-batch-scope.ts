@@ -272,13 +272,18 @@ function applyBatchItemSessionDefaults(
     ) {
         nextItem['project_number'] = projectId
     }
+    const itemSessionVal = nextItem['session_id'] ?? nextItem['sessionId']
+    const itemSessionMissingOrBlank =
+        itemSessionVal === undefined ||
+        (typeof itemSessionVal === 'string' && itemSessionVal.trim() === '')
     if (
         batchArrayKey === 'entries' &&
         ctx.sessionId !== undefined &&
         ctx.sessionId !== '' &&
-        trimmedStringField(nextItem, 'session_id') === undefined
+        itemSessionMissingOrBlank
     ) {
         nextItem['session_id'] = ctx.sessionId
+        if (nextItem['sessionId'] !== undefined) Reflect.deleteProperty(nextItem, 'sessionId')
     }
 }
 
@@ -448,10 +453,29 @@ export function prepareBatchDispatch(
     ) {
         paramsObj['project_number'] = baseCtx.projectId
     }
-    const effectiveBatchSessionId = trimmedStringField(paramsObj, 'session_id') ?? baseCtx.sessionId
+    const rawEnvelopeSessionKey =
+        trimmedStringField(paramsObj, 'session_id') !== undefined
+            ? 'session_id'
+            : trimmedStringField(paramsObj, 'sessionId') !== undefined
+              ? 'sessionId'
+              : undefined
+    const rawEnvelopeSessionId =
+        rawEnvelopeSessionKey !== undefined ? trimmedStringField(paramsObj, rawEnvelopeSessionKey) : undefined
+    const effectiveBatchSessionId = rawEnvelopeSessionId ?? baseCtx.sessionId
     const batchCtx: BatchScopeHelpersContext = {
+        // [INVARIANT] Defer wildcard DB probes into `postRbacCheck` so they run after team RBAC.
         ...baseCtx, sessionId: effectiveBatchSessionId, toolName: tool.name, deferWildcardCheck: true,
     }
     const batchError = normalizeBatchDispatchItems(batchArrayKey, paramsObj, reg, batchCtx)
+    if (
+        batchError === undefined &&
+        rawEnvelopeSessionKey !== undefined &&
+        rawEnvelopeSessionId !== undefined &&
+        rawEnvelopeSessionId.length <= 255
+    ) {
+        // [INVARIANT] Envelope `session_id` was already consumed for `entries` inheritance (and must not
+        // overwrite historical ownership on `updates`); strip it before strict batch schema parsing.
+        Reflect.deleteProperty(paramsObj, rawEnvelopeSessionKey)
+    }
     return batchError ?? { batchArrayKey, batchCtx }
 }

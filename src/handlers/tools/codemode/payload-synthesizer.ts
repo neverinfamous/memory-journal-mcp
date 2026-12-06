@@ -40,7 +40,7 @@ export const CODE_ALIAS_KEYS = [
     'script_content', 'js_code', 'code_string', 'instruction', 'instructions',
 ] as const
 
-/** [M10] Scope/metadata keys never mistaken for executable code. */
+/** [INVARIANT] Scope/metadata keys never mistaken for executable code. */
 export const NON_CODE_PARAM_KEYS = new Set([
     'repo', 'repo_name', 'repoName', 'repository', 'workspace_id', 'workspaceId', 'workspace',
     'target_workspace_id', 'targetWorkspaceId', 'entry_id', 'entryId', 'id', 'expected_version',
@@ -319,19 +319,25 @@ function transformInitialExecutionCode(
 
     const initialJson = parseJsonObjectControlFlags(trimmedInitial, params, extraContext)
     let nestedFlags: NestedControlFlags | undefined = initialJson?.flags
-    const healRes = healCodeModeScriptWithMeta(executionCode)
+    const healRes = healCodeModeScriptWithMeta(executionCode, initialJson?.parsed)
     let healed = healRes.code
     const trimmedCode = healed.trim()
     let jsonRecovered = healRes.jsonRecovered
     if (!jsonRecovered && trimmedCode.startsWith('{') && trimmedCode.endsWith('}')) {
-        const recoveredJson = extractAndRecoverJsonCode(trimmedCode)
-        if (recoveredJson !== null) {
-            healed = recoveredJson
-            jsonRecovered = true
-            const healedJson = parseJsonObjectControlFlags(trimmedCode, params, extraContext)
-            nestedFlags = mergeNestedFlags(nestedFlags, healedJson?.flags)
-        } else if (isUnrecoverableStructuredJsonObject(trimmedCode)) {
-            return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+        if (trimmedCode === trimmedInitial && initialJson !== undefined) {
+            if (hasStructuredDiscriminator(initialJson.parsed)) {
+                return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+            }
+        } else {
+            const recoveredJson = extractAndRecoverJsonCode(trimmedCode)
+            if (recoveredJson !== null) {
+                healed = recoveredJson
+                jsonRecovered = true
+                const healedJson = parseJsonObjectControlFlags(trimmedCode, params, extraContext)
+                nestedFlags = mergeNestedFlags(nestedFlags, healedJson?.flags)
+            } else if (isUnrecoverableStructuredJsonObject(trimmedCode)) {
+                return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
+            }
         }
     }
     if (
@@ -352,7 +358,7 @@ function transformInitialExecutionCode(
               }
             : validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
     }
-    // [C4] Recovered JS is final; never re-synthesize it into an entry mutation.
+    // [INVARIANT] Recovered JS is final; never re-synthesize it into an entry mutation.
     const beforeNl = healed
     const alreadySynthesized = jsonRecovered || healRes.synthesized
     if (!alreadySynthesized) healed = synthesizeNaturalLanguageOrEntryPayload(healed, input, params)
@@ -396,7 +402,7 @@ function recoverMissingExecutionCode(
         }
     }
 
-    // [H7] A non-empty payload/entry that cannot be recovered must fail, not report sandbox status.
+    // [INVARIANT] A non-empty payload/entry that cannot be recovered must fail, not report sandbox status.
     if (candidate !== undefined && Object.keys(candidate).length > 0) {
         return validationFailure(UNRECOVERABLE_PAYLOAD_MSG)
     }
@@ -408,11 +414,12 @@ export function resolveExecutionPayload(
     params: unknown,
     healingEnabled: boolean,
     start: number,
-    isReadonly = false
+    isReadonly = false,
+    skipReadonlyAliasScan = false
 ):
     | { executionCode: string; nestedFlags?: NestedControlFlags; fromQuerySource?: boolean }
     | { earlyReturn: Record<string, unknown> } {
-    const readonlyMode = isReadonly || hasReadonlyAliasTrue(input, params)
+    const readonlyMode = isReadonly || (!skipReadonlyAliasScan && hasReadonlyAliasTrue(input, params))
     const initial = extractInitialExecutionCode(input, healingEnabled, params)
     const hasExplicitContent =
         isRecord(params) && typeof params['content'] === 'string' && params['content'].trim().length > 0

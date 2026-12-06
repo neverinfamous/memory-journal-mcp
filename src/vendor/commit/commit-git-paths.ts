@@ -3,7 +3,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fatalError } from './commit-cli-schema.js';
-import { isSensitiveRepoPath, redactSensitiveText, stripWin32TrailingDotsAndSpaces } from './commit-security.js';
+import { isGlobTarget, isSensitiveRepoPath, redactSensitiveText, stripWin32TrailingDotsAndSpaces } from './commit-security.js';
+
+export { isGlobTarget };
 
 const SCRATCH_SEGMENT_RE = /(?:^|\/)scratch(?:\/|$)/;
 const SCRATCH_FILE_RE = /(?:^|\/)[^/]*scratch\.[cm]?[jt]s$/;
@@ -264,6 +266,41 @@ export function abortIfScratchPaths(scratchFiles: readonly string[]): never {
   fatalError('Commit aborted: Scratch files staged.');
 }
 
+export const MAX_PATHSPEC_CLI_CHARS = 16_384;
+export const BULK_PATHSPEC_THRESHOLD = 50;
+
+export function exceedsCliPathspecBudget(paths: readonly string[]): boolean {
+  if (paths.length > BULK_PATHSPEC_THRESHOLD) return true;
+  let totalChars = 0;
+  for (const p of paths) {
+    totalChars += p.length + 3;
+    if (totalChars > MAX_PATHSPEC_CLI_CHARS) return true;
+  }
+  return false;
+}
+
+export function chunkByPathspecCharBudget<T>(
+  items: readonly T[],
+  measure: (item: T) => number,
+  maxChars = MAX_PATHSPEC_CLI_CHARS
+): T[][] {
+  const batches: T[][] = [];
+  let current: T[] = [];
+  let currentChars = 0;
+  for (const item of items) {
+    const len = measure(item);
+    if (current.length > 0 && currentChars + len > maxChars) {
+      batches.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(item);
+    currentChars += len;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
 function queryMatchingGitRelPathMap(
   cwd: string,
   candidates: ReadonlyArray<{ original: string; relPosix: string }>,
@@ -273,17 +310,24 @@ function queryMatchingGitRelPathMap(
   if (candidates.length === 0) return matched;
   try {
     const prefix = process.platform === 'win32' ? ':(icase,literal)' : ':(literal)';
-    const pathspecs = candidates.map((c) => `${prefix}${c.relPosix}`);
-    const res = spawnSync('git', [...gitArgsPrefix, '--', ...pathspecs], {
-      cwd,
-      encoding: 'utf8',
-      timeout: 10000,
-      windowsHide: true,
-    });
-    if (res.status !== 0 || typeof res.stdout !== 'string') return matched;
     const hitMap = new Map<string, string>();
-    for (const rawHit of res.stdout.split('\0')) {
-      if (rawHit.length > 0) hitMap.set(foldPathForCompare(rawHit), rawHit);
+    const batches = chunkByPathspecCharBudget(candidates, (c) => prefix.length + c.relPosix.length + 3);
+    for (const chunk of batches) {
+      const pathspecs = chunk.map((c) => `${prefix}${c.relPosix}`);
+      const res = spawnSync('git', [...gitArgsPrefix, '--', ...pathspecs], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 10000,
+        windowsHide: true,
+      });
+      if (res.status !== 0 || typeof res.stdout !== 'string') {
+        const detail = res.error?.message || (typeof res.stderr === 'string' ? res.stderr.trim() : '') || `exit ${String(res.status)}`;
+        console.warn(`⚠️ Git pathspec lookup failed: ${redactSensitiveText(detail)}`);
+        break;
+      }
+      for (const rawHit of res.stdout.split('\0')) {
+        if (rawHit.length > 0) hitMap.set(foldPathForCompare(rawHit), rawHit);
+      }
     }
     for (const item of candidates) {
       const canonicalRel = hitMap.get(foldPathForCompare(item.relPosix));
@@ -369,20 +413,10 @@ export function isAlreadyStagedDeletion(cwd: string, targetPath: string): boolea
   return findAlreadyStagedDeletions(cwd, [targetPath]).has(targetPath);
 }
 
-const GLOB_META_RE = /[*?[\]]/;
-
-export function isGlobTarget(p: string): boolean {
-  return GLOB_META_RE.test(p);
-}
-
-/**
- * [INTENT]: Pre-stage scan for directory or glob `--add` targets so untracked/modified
- * scratch or sensitive files nested under `--add sub` or `--add .` abort BEFORE mutating `.git/index`.
- */
 export function findScratchInDirOrGlobTargets(cwd: string, targetPaths: readonly string[]): string[] {
   const targets: string[] = [];
   for (const p of targetPaths) {
-    if (GLOB_META_RE.test(p)) { targets.push(p); continue; }
+    if (isGlobTarget(p)) { targets.push(p); continue; }
     const st = fs.statSync(path.resolve(cwd, p), { throwIfNoEntry: false });
     if (st !== undefined && st.isDirectory()) targets.push(p);
   }

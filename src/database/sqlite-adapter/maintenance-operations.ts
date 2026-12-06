@@ -140,19 +140,18 @@ function cleanDeadTagsAndReconcile(db: Database): { deadTagsPruned: number; tagC
                 .run().changes
             const reconciled = db
                 .prepare(
-                    `UPDATE tags
-                     SET usage_count = (
-                         SELECT COUNT(*)
-                         FROM entry_tags et
-                         JOIN memory_journal mj ON mj.id = et.entry_id
-                         WHERE et.tag_id = tags.id AND mj.deleted_at IS NULL
+                    `WITH tag_live AS MATERIALIZED (
+                         SELECT t.id AS tag_id, COUNT(mj.id) AS cnt
+                         FROM tags t
+                         LEFT JOIN entry_tags et ON et.tag_id = t.id
+                         LEFT JOIN memory_journal mj ON mj.id = et.entry_id AND mj.deleted_at IS NULL
+                         GROUP BY t.id
                      )
-                     WHERE COALESCE(usage_count, -1) != (
-                         SELECT COUNT(*)
-                         FROM entry_tags et
-                         JOIN memory_journal mj ON mj.id = et.entry_id
-                         WHERE et.tag_id = tags.id AND mj.deleted_at IS NULL
-                     )`
+                     UPDATE tags
+                     SET usage_count = tag_live.cnt
+                     FROM tag_live
+                     WHERE tags.id = tag_live.tag_id
+                       AND COALESCE(tags.usage_count, -1) != tag_live.cnt`
                 )
                 .run().changes
             return { deadTagsPruned: pruned, tagCountsReconciled: reconciled }
@@ -188,6 +187,25 @@ function executeVacuumIfPlanned(
     }
 }
 
+function runWalTruncateCheckpoint(db: Database): {
+    walCheckpointed: boolean
+    walBusy: number
+    walLogPages: number
+    walCheckpointedPages: number
+} {
+    const rawWal: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
+    const walRow: unknown = Array.isArray(rawWal) ? rawWal[0] : rawWal
+    const walBusy = extractRowInt(walRow, 'busy', 0)
+    const walLogPages = extractRowInt(walRow, 'log', -1)
+    const walCheckpointedPages = extractRowInt(walRow, 'checkpointed', -1)
+    return {
+        walCheckpointed: walBusy === 0 && walLogPages >= 0,
+        walBusy,
+        walLogPages,
+        walCheckpointedPages,
+    }
+}
+
 function executeLiveOptimize(
     db: Database,
     vectorOps: VectorOperations,
@@ -206,17 +224,21 @@ function executeLiveOptimize(
     } catch (err: unknown) {
         if (!isMissingTableError(err)) throw err
     }
+    try {
+        db.exec("INSERT INTO fts_trigram(fts_trigram) VALUES ('optimize')")
+    } catch (err: unknown) {
+        if (!isMissingTableError(err)) throw err
+    }
 
     db.pragma('optimize')
 
-    const rawWal: unknown = db.pragma('wal_checkpoint(TRUNCATE)')
-    const walRow: unknown = Array.isArray(rawWal) ? rawWal[0] : rawWal
-    const walBusy = extractRowInt(walRow, 'busy', 0)
-    const walLogPages = extractRowInt(walRow, 'log', -1)
-    const walCheckpointedPages = extractRowInt(walRow, 'checkpointed', -1)
-    const walCheckpointed = walBusy === 0 && walLogPages >= 0
-
+    let walStatus = runWalTruncateCheckpoint(db)
     const { vacuumed, vacuumSkippedReason } = executeVacuumIfPlanned(db, vacuumPlan)
+    // [INVARIANT] VACUUM in WAL mode writes the newly compacted image into the WAL; run a
+    // post-VACUUM TRUNCATE checkpoint so `-wal` drops back to 0 bytes in a single call.
+    if (vacuumed) {
+        walStatus = runWalTruncateCheckpoint(db)
+    }
 
     const pageCountAfter = readPragmaInt(db, 'page_count')
     const freelistCountAfter = readPragmaInt(db, 'freelist_count')
@@ -231,10 +253,10 @@ function executeLiveOptimize(
         staleVectorsCleaned,
         ftsOptimized,
         plannerOptimized: true,
-        walCheckpointed,
-        walBusy,
-        walLogPages,
-        walCheckpointedPages,
+        walCheckpointed: walStatus.walCheckpointed,
+        walBusy: walStatus.walBusy,
+        walLogPages: walStatus.walLogPages,
+        walCheckpointedPages: walStatus.walCheckpointedPages,
         vacuumed,
         ...(vacuumSkippedReason !== undefined ? { vacuumSkippedReason } : {}),
         sizeBytesBefore: before.sizeBytesBefore,

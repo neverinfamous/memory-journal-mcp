@@ -21,6 +21,12 @@ const RATE_LIMIT_WINDOW_MS = 60_000
 const DEFAULT_BLOCKED_FAST_RE =
     /\b(?:require|import|process|global|globalThis|eval|Function|__proto__|constructor|getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__|Reflect|Symbol|Proxy|with|child_process|fs|net|http|https)\b/i
 
+const MAX_VALIDATE_CODE_CACHE = 256
+const MAX_VALIDATE_CACHE_CODE_LEN = 16_384
+const DEFAULT_MAX_CODE_LENGTH = DEFAULT_SECURITY_CONFIG.maxCodeLength
+const DEFAULT_BLOCKED_PATTERNS = DEFAULT_SECURITY_CONFIG.blockedPatterns
+const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
+
 // =============================================================================
 // Security Manager
 // =============================================================================
@@ -30,12 +36,31 @@ const DEFAULT_BLOCKED_FAST_RE =
  */
 export function validateSandboxCode(
     code: string,
-    config: SecurityConfig = DEFAULT_SECURITY_CONFIG
+    config?: SecurityConfig
 ): ValidationResult {
-    if (Buffer.byteLength(code, 'utf-8') > config.maxCodeLength) {
+    const resolvedConfig = config ?? DEFAULT_SECURITY_CONFIG
+    const useCache =
+        (config === undefined ||
+            (resolvedConfig.maxCodeLength === DEFAULT_MAX_CODE_LENGTH &&
+                resolvedConfig.blockedPatterns === DEFAULT_BLOCKED_PATTERNS)) &&
+        code.length <= MAX_VALIDATE_CACHE_CODE_LEN
+    if (useCache) {
+        const cached = VALIDATE_CODE_CACHE.get(code)
+        if (cached !== undefined) {
+            VALIDATE_CODE_CACHE.delete(code)
+            VALIDATE_CODE_CACHE.set(code, cached)
+            return {
+                valid: cached.valid,
+                errors: [...cached.errors],
+                ...(cached.strippedCode !== undefined ? { strippedCode: cached.strippedCode } : {}),
+            }
+        }
+    }
+
+    if (Buffer.byteLength(code, 'utf-8') > resolvedConfig.maxCodeLength) {
         return {
             valid: false,
-            errors: [`Code exceeds maximum length of ${String(config.maxCodeLength)} bytes`],
+            errors: [`Code exceeds maximum length of ${String(resolvedConfig.maxCodeLength)} bytes`],
         }
     }
 
@@ -50,10 +75,10 @@ export function validateSandboxCode(
     const strippedCode = stripCommentsAndStrings(code)
 
     if (
-        config.blockedPatterns !== DEFAULT_SECURITY_CONFIG.blockedPatterns ||
+        resolvedConfig.blockedPatterns !== DEFAULT_BLOCKED_PATTERNS ||
         DEFAULT_BLOCKED_FAST_RE.test(strippedCode)
     ) {
-        for (const pattern of config.blockedPatterns) {
+        for (const pattern of resolvedConfig.blockedPatterns) {
             if (pattern.test(strippedCode)) {
                 let hint = ''
                 if (pattern.source.includes('require') || pattern.source.includes('import')) {
@@ -68,11 +93,23 @@ export function validateSandboxCode(
         }
     }
 
-    return {
+    const result: ValidationResult = {
         valid: errors.length === 0,
         errors,
         strippedCode,
     }
+    if (useCache) {
+        if (VALIDATE_CODE_CACHE.size >= MAX_VALIDATE_CODE_CACHE) {
+            const oldestKey = VALIDATE_CODE_CACHE.keys().next().value
+            if (oldestKey !== undefined) VALIDATE_CODE_CACHE.delete(oldestKey)
+        }
+        VALIDATE_CODE_CACHE.set(code, {
+            valid: result.valid,
+            errors: [...result.errors],
+            strippedCode,
+        })
+    }
+    return result
 }
 
 const MAX_CODEMODE_RATE_LIMIT_ENTRIES = 10_000

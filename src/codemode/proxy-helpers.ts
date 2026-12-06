@@ -68,7 +68,7 @@ export function createGetConfigInterceptor(): () => Promise<unknown> {
             Promise.resolve(
                 wrapResult({
                     success: false,
-                    error: 'Code Mode cannot directly read configuration via getConfig(). Use mj.core.listProjects() to discover active projects, or updateConfiguration() to change settings.',
+                    error: 'Code Mode cannot directly read configuration via getConfig(). Use mj.admin.listProjects() to discover active projects, or update_configuration via direct MCP to change settings.',
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,
@@ -206,6 +206,7 @@ export function createUnknownGroupRejectionProxy(prop: string, reason: string): 
 export const LAZY_GROUP_METHOD_NAMES = Symbol('lazyGroupMethodNames')
 export const LAZY_TOP_LEVEL_METHOD_NAMES = Symbol('lazyTopLevelMethodNames')
 export const API_OWN_KEYS = Symbol('apiOwnKeys')
+export const API_GROUP_METHODS = Symbol('apiGroupMethods')
 
 /**
  * [INVARIANT] Non-canonical virtual/alias/interceptor keys in `methods` that remain

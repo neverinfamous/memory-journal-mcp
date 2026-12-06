@@ -33,13 +33,8 @@ import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import {
-    hasDryRunAliasTrue,
-    hasReadonlyAliasTrue,
-    hasUseTestDbAliasTrue,
+    collectAndValidateCodeModeControlFlags,
     isSynthesizedMutatingCode,
-    validateDryRunAliasConflicts,
-    validateReadonlyAliasConflicts,
-    validateUseTestDbAliasConflicts,
 } from './session-alias-conflicts.js'
 
 export {
@@ -242,6 +237,13 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
     return execResult
 }
 
+const SANDBOX_EXECUTION_ERROR_FIELDS = {
+    code: 'SANDBOX_EXECUTION_ERROR',
+    category: 'internal',
+    suggestion: 'Inspect the sandbox error message, fix any script/API issues, and retry.',
+    recoverable: true,
+} as const
+
 function buildSecurityErrorResult(
     error: string,
     code = 'SECURITY_VIOLATION'
@@ -251,29 +253,20 @@ function buildSecurityErrorResult(
         error,
         code,
         category: 'validation',
+        suggestion: 'Remove blocked patterns or disallowed APIs from the Code Mode script and retry.',
         recoverable: false,
         project_id: undefined,
         executionTimeMs: 0,
     }
 }
 
-function resolveCodeModeRunOptions(
-    input: ExecuteCodeInput,
-    rawParams?: unknown
-): {
+function resolveCodeModeSessionAndTimeout(input: ExecuteCodeInput): {
     sessionId: string | undefined
     timeoutMs: number | undefined
-    readonlyRequested: boolean
-    isDryRun: boolean
-    useTestDb: boolean
 } {
-    const sessionId = firstNonBlankString(input.session_id, input.sessionId)
     return {
-        sessionId,
+        sessionId: firstNonBlankString(input.session_id, input.sessionId),
         timeoutMs: input.timeout ?? input.timeout_ms ?? input.timeoutMs,
-        readonlyRequested: hasReadonlyAliasTrue(input, rawParams),
-        isDryRun: hasDryRunAliasTrue(input, rawParams),
-        useTestDb: hasUseTestDbAliasTrue(input, rawParams),
     }
 }
 
@@ -309,8 +302,7 @@ async function executeSandboxedInvocation(options: {
             sessionContext,
             projectId,
             numericProjectId,
-            workspaceId,
-            explicitWorkspace
+            workspaceId
         )
     return await runWithCodemodeInvocation(
         {
@@ -356,11 +348,9 @@ async function executeCodeModeHandler(
         if (sizeErr !== null) return buildSecurityErrorResult(sizeErr)
 
         const input: ExecuteCodeInput = ExecuteCodeSchema.parse(params)
-        validateReadonlyAliasConflicts(input, params)
-        validateDryRunAliasConflicts(input, params)
-        validateUseTestDbAliasConflicts(input, params)
-        const { sessionId, timeoutMs, readonlyRequested, isDryRun, useTestDb } =
-            resolveCodeModeRunOptions(input, params)
+        const { readonlyRequested, isDryRun, useTestDb } =
+            collectAndValidateCodeModeControlFlags(input, params)
+        const { sessionId, timeoutMs } = resolveCodeModeSessionAndTimeout(input)
         const filterConfig = context.config?.filterConfig
         const isGlobalReadonly =
             filterConfig !== null && filterConfig !== undefined
@@ -369,7 +359,7 @@ async function executeCodeModeHandler(
         const effectiveReadonly = readonlyRequested || isGlobalReadonly
         const healingEnabled = context.config?.agentHealing !== false
         const payloadRes = runWithScopedRegistry(context.config?.projectRegistry, () =>
-            resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly)
+            resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly, true)
         )
         if ('earlyReturn' in payloadRes) return payloadRes.earlyReturn
         const executionCode = payloadRes.executionCode
@@ -401,11 +391,13 @@ async function executeCodeModeHandler(
                       enrichDroppedContextError(execResult.error, input.context, executionCode, healingEnabled)
                   )
                 : execResult?.error
+        const isSuccess = Boolean(execResult?.success)
         return {
-            success: Boolean(execResult?.success),
+            success: isSuccess,
             executionTimeMs: Math.round((performance.now() - start) * 100) / 100,
             result: execResult?.result,
             error: sanitizedError,
+            ...(!isSuccess ? SANDBOX_EXECUTION_ERROR_FIELDS : {}),
             metrics: execResult?.metrics,
             simulated: finalIsDryRun || recoveredDryRun ? true : undefined,
             project_id: sessionRes.projectId,

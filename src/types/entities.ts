@@ -132,6 +132,8 @@ export interface Anchor {
     anchorType: string
     status: AnchorStatus
     lastCheckedAt?: string
+    /** ISO review baseline stamped when the anchor is marked `valid`; `null`/absent means never reviewed. */
+    reviewedAt?: string | null
 }
 
 /**

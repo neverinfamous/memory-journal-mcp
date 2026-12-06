@@ -12,10 +12,6 @@
  *   - Nearest-rank percentile method (industry standard)
  */
 
-// ============================================================================
-// Types
-// ============================================================================
-
 export interface LatencyPercentiles {
     toolName: string
     count: number
@@ -25,10 +21,6 @@ export interface LatencyPercentiles {
     minMs: number
     maxMs: number
 }
-
-// ============================================================================
-// Internal Helpers
-// ============================================================================
 
 interface ToolLatencyData {
     /** Sorted ascending for O(1) percentile lookup */
@@ -88,10 +80,6 @@ function binarySearchExact(sorted: number[], value: number): number {
 
     return -1
 }
-
-// ============================================================================
-// Tracker
-// ============================================================================
 
 export class LatencyTracker {
     private readonly data = new Map<string, ToolLatencyData>()

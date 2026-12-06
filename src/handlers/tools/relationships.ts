@@ -15,8 +15,12 @@ import { enforceAccessBoundary } from '../../auth/validation.js'
 import { TEAM_DB_ERROR_RESPONSE, assertCanonicalFallbackToolAllowed } from './team/helpers.js'
 import { enforceTeamRbac, getCallerIdentity } from './team/rbac.js'
 import { executeTeamVisualizeRelationships } from './team/relationship-tools.js'
-import { extractPreview, redactHomePaths } from '../resources/core/briefing/preview-helpers.js'
+import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
+import {
+    normalizeLinkEntriesInput,
+    normalizeVisualizeRelationshipsInput,
+} from './relationship-normalizers.js'
 import {
     LinkEntriesSchema,
     LinkEntriesSchemaMcp,
@@ -25,10 +29,6 @@ import {
     VisualizeInputSchemaMcp,
     VisualizationOutputSchema,
 } from './relationship-schemas.js'
-
-// ============================================================================
-// Tool Definitions
-// ============================================================================
 
 type LinkEntriesInput = ReturnType<typeof LinkEntriesSchema.parse>
 
@@ -42,11 +42,19 @@ function validateLinkTargets(
         return { ...formatHandlerError(new ValidationError('Cannot link an entry to itself')), success: false }
     }
     // Guard: both entries must exist and not be soft-deleted.
-    const fromEntry = db.getEntryById(input.from_entry_id, wsId)
+    let fromEntry: ReturnType<ToolContext['db']['getEntryById']>
+    let toEntry: ReturnType<ToolContext['db']['getEntryById']>
+    if (typeof db.getEntriesByIds === 'function') {
+        const fetched = db.getEntriesByIds([input.from_entry_id, input.to_entry_id], wsId)
+        fromEntry = fetched.get(input.from_entry_id) ?? null
+        toEntry = fetched.get(input.to_entry_id) ?? null
+    } else {
+        fromEntry = db.getEntryById(input.from_entry_id, wsId)
+        toEntry = db.getEntryById(input.to_entry_id, wsId)
+    }
     if (!fromEntry || fromEntry.deletedAt) {
         return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.from_entry_id))), success: false }
     }
-    const toEntry = db.getEntryById(input.to_entry_id, wsId)
     if (!toEntry || toEntry.deletedAt) {
         return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.to_entry_id))), success: false }
     }
@@ -71,8 +79,8 @@ function executeLinkEntries(params: unknown, context: ToolContext): Record<strin
     const { db } = context
     let input: LinkEntriesInput | undefined
     try {
-        input = LinkEntriesSchema.parse(LinkEntriesSchemaMcp.parse(params ?? {}))
-        // [INVARIANT] H4: '*' is a read-only wildcard; links are writes and must be scoped.
+        input = LinkEntriesSchema.parse(normalizeLinkEntriesInput(params ?? {}))
+        // [INVARIANT] '*' is a read-only wildcard; links are writes and must be scoped.
         const wsId = resolveWriteWorkspaceId(input.workspace_id, input.project_number, context.config)
         const targetError = validateLinkTargets(db, input, wsId)
         if (targetError !== undefined) return targetError
@@ -333,7 +341,7 @@ function assertPersonalVisualizeSeedExists(
 
 function executeVisualizeRelationships(params: unknown, context: ToolContext): Record<string, unknown> {
     const { db } = context
-    const input = VisualizeInputSchema.parse(VisualizeInputSchemaMcp.parse(params ?? {}))
+    const input = VisualizeInputSchema.parse(normalizeVisualizeRelationshipsInput(params ?? {}))
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
     if (input.source === 'team') {
         return delegateTeamVisualizeRelationships(input, wsId, context)
@@ -375,7 +383,7 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
         relationship_count: results.edges.length,
         root_entry: input.entry_id ?? null,
         depth: input.depth,
-        // [INTENT] Mermaid labels come from full content, so build the diagram before compaction.
+        // [INTENT] `compactNodeContent` is non-mutating, so `buildRelationshipMermaid` reads uncompacted `results`.
         ...(format !== 'edges' ? { mermaid: buildRelationshipMermaid(results) } : {}),
         ...(format !== 'mermaid' ? { nodes, edges: results.edges } : {}),
     }
@@ -390,10 +398,7 @@ function compactNodeContent(
     return nodes.map((node) => {
         const raw = node.metadata?.['content']
         if (typeof raw !== 'string') return node
-        const compacted =
-            raw.length <= NODE_CONTENT_PREVIEW_LENGTH
-                ? redactHomePaths(raw)
-                : extractPreview(raw, NODE_CONTENT_PREVIEW_LENGTH)
+        const compacted = extractPreview(raw, NODE_CONTENT_PREVIEW_LENGTH)
         if (compacted === raw) return node
         return {
             ...node,

@@ -62,6 +62,24 @@ function isContinuationOperator(code: string, j: number, ch: string, next: strin
     return ch === '?' || ch === ':'
 }
 
+const _isJsLineTerminator = isJsLineTerminator
+const _skipLineOrBlockComment = skipLineOrBlockComment
+
+function isAsciiIdentCharCode(c: number): boolean {
+    return (
+        (c >= 0x41 && c <= 0x5a) ||
+        (c >= 0x61 && c <= 0x7a) ||
+        (c >= 0x30 && c <= 0x39) ||
+        c === 0x5f ||
+        c === 0x24
+    )
+}
+
+function isContinuationWs(code: string, idx: number, ch: string): boolean {
+    const unit = code.charCodeAt(idx)
+    return unit === 0x20 || unit === 0x09 || unit === 0x0b || unit === 0x0c || (unit > 0x7f && /\s/.test(ch))
+}
+
 /**
  * Returns true if the next non-whitespace, non-comment token at or after `start`
  * continues an expression across a line terminator rather than terminating via ASI.
@@ -74,12 +92,12 @@ export function nextTokenContinuesExpression(
     let lineOnlyWs = true
     for (let j = start; j < code.length; j++) {
         const ch = code[j] ?? ''
-        if (isJsLineTerminator(ch)) {
+        if (_isJsLineTerminator(ch)) {
             lineOnlyWs = true
             continue
         }
-        if (/\s/.test(ch)) continue
-        const comment = skipLineOrBlockComment(code, j, lineOnlyWs)
+        if (isContinuationWs(code, j, ch)) continue
+        const comment = _skipLineOrBlockComment(code, j, lineOnlyWs)
         if (comment !== null) {
             if (comment.hasNewline === true) lineOnlyWs = true
             j = comment.next - 1
@@ -89,12 +107,12 @@ export function nextTokenContinuesExpression(
         const next = code[j + 1] ?? ''
         if (isContinuationOperator(code, j, ch, next)) return true
         if (code.startsWith('in', j)) {
-            const afterIn = code[j + 2]
-            if (afterIn === undefined || !/[A-Za-z0-9_$]/.test(afterIn)) return true
+            const afterIn = code.charCodeAt(j + 2)
+            if (Number.isNaN(afterIn) || !isAsciiIdentCharCode(afterIn)) return true
         }
         if (code.startsWith('instanceof', j)) {
-            const afterInst = code[j + 10]
-            if (afterInst === undefined || !/[A-Za-z0-9_$]/.test(afterInst)) return true
+            const afterInst = code.charCodeAt(j + 10)
+            if (Number.isNaN(afterInst) || !isAsciiIdentCharCode(afterInst)) return true
         }
         return false
     }

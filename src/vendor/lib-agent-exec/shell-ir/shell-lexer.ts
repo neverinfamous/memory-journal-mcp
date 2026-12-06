@@ -396,6 +396,11 @@ function consumeWordToken(src: string, start: number, state: LexState): { token:
   };
 }
 
+/** [INTENT]: Returns true when an unquoted single `&` in PowerShell sits at invocation start (call operator `& cmd`). */
+function isPwshCallOperatorPrevToken(prevTok: ShellToken | undefined): boolean {
+  return prevTok === undefined || prevTok.kind === 'operator' || (prevTok.kind === 'group' && (prevTok.brace === '(' || prevTok.brace === '{'));
+}
+
 /** [INTENT]: Lex a shell snippet in a single O(N) pass into typed word, operator, group, and redirection tokens. */
 export function lexShell(source: string, dialect: ShellDialect = 'posix', options?: ShellLexOptions): ShellLexResult {
   const skipCommentAndContStrip = options?.commentsStripped === true && options?.lineContinuationsStripped === true;
@@ -427,6 +432,10 @@ export function lexShell(source: string, dialect: ShellDialect = 'posix', option
     }
     const ctrlOp = (c === 124 || c === 38 || c === 59) ? matchControlOperatorAt(clean, pos, dialect) : null;
     if (ctrlOp !== null) {
+      if (dialect === 'pwsh' && ctrlOp.op === '&' && isPwshCallOperatorPrevToken(state.tokens[state.tokens.length - 1])) {
+        pos = ctrlOp.end;
+        continue;
+      }
       state.tokens.push({ kind: 'operator', op: ctrlOp.op, span: { start: pos, end: ctrlOp.end } });
       state.expectHeredocMode = null;
       pos = ctrlOp.end;

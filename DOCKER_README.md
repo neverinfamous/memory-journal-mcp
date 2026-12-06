@@ -3,7 +3,7 @@
 [![GitHub](https://img.shields.io/badge/GitHub-neverinfamous/memory--journal--mcp-blue?logo=github)](https://github.com/neverinfamous/memory-journal-mcp) [![npm](https://img.shields.io/npm/v/memory-journal-mcp)](https://www.npmjs.com/package/memory-journal-mcp) [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/memory-journal-mcp)](https://hub.docker.com/r/writenotenow/memory-journal-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT) ![Status](https://img.shields.io/badge/status-Production%2FStable-brightgreen)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Published-green)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/memory-journal-mcp) [![Security](https://img.shields.io/badge/Security-Enhanced-green.svg)](https://github.com/neverinfamous/memory-journal-mcp/blob/main/SECURITY.md) [![GitHub Stars](https://img.shields.io/github/stars/neverinfamous/memory-journal-mcp?style=social)](https://github.com/neverinfamous/memory-journal-mcp) [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/memory-journal-mcp)
-![Coverage](https://img.shields.io/badge/Coverage-88.37%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-536%20passing%20%C2%B7%200%20skipped-blue.svg) ![Tests](https://img.shields.io/badge/Tests-2556_passed-brightgreen.svg) [![Benchmarks](https://img.shields.io/badge/Benchmarks-24_passed-brightgreen.svg)](https://github.com/neverinfamous/memory-journal-mcp/wiki/Performance) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
+![Coverage](https://img.shields.io/badge/Coverage-88.61%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-544%20passing%20%C2%B7%200%20skipped-blue.svg) ![Tests](https://img.shields.io/badge/Tests-4189_passed-brightgreen.svg) [![Benchmarks](https://img.shields.io/badge/Benchmarks-32_passed-brightgreen.svg)](https://github.com/neverinfamous/memory-journal-mcp/wiki/Performance) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
 
 **[GitHub](https://github.com/neverinfamous/memory-journal-mcp)** • **[Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/memory-journal-mcp/blob/main/CHANGELOG.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
@@ -44,8 +44,7 @@
 Memory Journal supports multi-tenancy out of the box via the `workspace_id` construct, acting as a strict isolation barrier for multiple journals sharing the same SQLite database file.
 
 - **Auto-Resolution:** When `workspace_id` is omitted, the server automatically resolves the target workspace by matching `project_number` against `PROJECT_REGISTRY` or inspecting `process.cwd()`, before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
-- **Data Partitioning & Cross-Workspace Queries:** Core CRUD, soft-delete/restore, FTS5, semantic search, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` rejects `*` (`VALIDATION_ERROR`); `update_entry` (`*` + `target_workspace_id`) moves entries; `delete_entry`/`restore_entry`/batch deletes match by ID when `*` is passed.
-- **Controlled Migration:** `workspace_id` is set on creation and moved only via `update_entry` (`*` + `target_workspace_id`).
+- **Data Partitioning & Cross-Workspace Queries:** Core CRUD, soft-delete/restore, FTS5, semantic search, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` rejects `*` (`VALIDATION_ERROR`); `update_entry` (`*` + `target_workspace_id`) moves entries (set on creation); `delete_entry`/`restore_entry`/batch deletes match by ID when `*` is passed.
 - **Server Config:** Set `--default-workspace-id` (`DEFAULT_WORKSPACE_ID`) to override the default fallback (`default`).
 
 ---
@@ -68,6 +67,8 @@ When the user initializes the session context by executing the `load-briefing` p
 5. Do NOT proactively ask the user to load the briefing. Wait for them to use the prompt.
 </details>
 
+> **Tip:** For copy-pasteable `AGENTS.md` / `GEMINI.md` Code Mode & journal write rules (which stay pinned across context compaction), see **[Recommended Agent Rules →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#recommended-agentsmd--geminimd-rules)**.
+
 ---
 
 ### 🎯 Control Access with Tool Filtering
@@ -87,10 +88,11 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | `essential` | Minimal footprint |
 | `codemode` | Code Mode sandbox only (`mj_execute_code`, `update_configuration`) |
 | `readonly` | Exposes `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode`, dropping non-`readOnlyHint` tools (`update_configuration` and `mj_execute_code` stay registered). |
+| `-write` | Exclude all mutating tools (`+write` re-enables) |
 | `-github` | Exclude a group |
 | `-github,-analytics` | Exclude multiple groups |
 
-**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
+**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` / `-write` (disable) · `-tool` (disable tool) · `+tool` / `+write` (re-enable)
 
 **Custom Selection:** List individual tool names to create your own whitelist: `--tool-filter "create_entry,search_entries,semantic_search"`
 
@@ -111,7 +113,7 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | `relationships` | Link entries, visualize graphs (`include_content: false` default, `source: "team"`) |
 | `io` | JSON/Markdown export, Markdown directory import/export, and external import (Notion, Obsidian, Logseq) |
 | `admin` | Update configuration, project registry, update, delete, restore, rebuild/add to vector index, merge tags, audit log, auto-prune, optimize_database, bulk ops |
-| `github` | Issues, PRs, context, Kanban, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews** |
+| `github` | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews** |
 | `git` | Commit history, search, release info, patterns, staleness checks |
 | `backup` | Backup, list, restore, cleanup |
 | `team` | CRUD, search, stats, relationships, IO, backup, vector search, cross-project insights, matrix, RBAC members, author aliases (requires `TEAM_DB_PATH`) |
@@ -132,7 +134,7 @@ Code Mode (`mj_execute_code`) runs multi-step journal operations in one sandboxe
 
 - **V8 & Prototype Lockdown** — Disables `eval()`/`Function()` string codegen (`codeGeneration: { strings: false, wasm: false }`), nullifies `Proxy`, freezes built-in prototypes and `mj.*` bindings, and neuters `.constructor` chains across inner and outer realms.
 - **Lexical Validation & RPC Allowlist** — Enforces 50KB code caps, blocks `require()`, `import()`, `process`, `Reflect.*`, `Symbol.*`, prototype mutators, and filesystem/network access, and validates `mj.*` calls against `Object.hasOwn()` and active `--tool-filter` rules (`readonly` restricts `mj.*` to `readOnlyHint: true`).
-- **Resource & Egress Bounds** — Enforces 60 executions/min rate limits, bounded async timers (30s default timeout), and 100KB egress compaction (`CODE_MODE_MAX_RESULT_SIZE`).
+- **Resource & Egress Bounds** — Enforces 60 executions/min rate limits, 32-RPC concurrency / 5MB (depth-64) arg caps, bounded async timers (30s default timeout), and 100KB egress compaction (`CODE_MODE_MAX_RESULT_SIZE`).
 
 **[Complete Code Mode guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Code-Mode)**
 
@@ -149,12 +151,14 @@ Code Mode (`mj_execute_code`) runs multi-step journal operations in one sandboxe
 docker pull writenotenow/memory-journal-mcp:latest
 ```
 
-The image sets `DB_PATH=/app/data/memory_journal.db` and `MCP_HOST=0.0.0.0`. A non-loopback bind still requires `MCP_AUTH_TOKEN` or OAuth.
+Or run with [Docker Compose](https://github.com/neverinfamous/memory-journal-mcp/blob/main/docker-compose.yml) (`docker compose up -d`). The image sets `DB_PATH=/app/data/memory_journal.db` and `MCP_HOST=0.0.0.0`; non-loopback binds still require `MCP_AUTH_TOKEN` or OAuth.
 
 ### 2. Create Data Directory
 
 ```bash
 mkdir data
+# On Linux/WSL2 bind mounts, match the non-root container UID/GID to avoid EACCES:
+chown 1001:1001 data
 ```
 
 ### 3. Add to Your MCP Client (Cursor, Antigravity, Windsurf)
@@ -230,7 +234,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
 #### 📋 Customizing the Session Briefing
 
-The `memory://briefing` resource is dynamically assembled with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, 14-day graph pivots (blockers, stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
+The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (non-`commit-narrative` active threads, blockers, 14-day semantic stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
 
 - **Focus** — `MEMORY_JOURNAL_MCP_TOOL_FILTER` (CLI: `--tool-filter`, config file key: `"toolFilter"`): `full` (default), `starter`, `essential`, `readonly`, or `codemode`
 - **Journal Content** — `BRIEFING_ENTRY_COUNT`, `BRIEFING_SUMMARY_COUNT`, `BRIEFING_COMMIT_COUNT`, `BRIEFING_IMPORTANCE_THRESHOLD`, `BRIEFING_INCLUDE_TEAM`, `BRIEFING_GRAPH`, `BRIEFING_INSIGHTS`
@@ -238,7 +242,7 @@ The `memory://briefing` resource is dynamically assembled with zero-waste `0`/`f
 
 Set `RULES_FILE_PATH` and `SKILLS_DIR_PATH` to surface agent rules and skills as companion resources. In multi-repo setups, agents read `memory://briefing/{+repo}` for repo-scoped context.
 
-**[Full briefing customization guide with presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
+**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config array above):
 
@@ -266,6 +270,7 @@ Restart Cursor or your MCP client and start journaling!
 - **`MAX_TOOL_INPUT_ELEMENTS` / `--max-tool-input-elements`**: Max array/object elements in tool inputs (default: `25000`, `0` or `Infinity` = disabled).
 - **`AUDIT_LOG_PATH` / `AUDIT_REDACT` / `AUDIT_READS` / `AUDIT_LOG_MAX_SIZE`** (`--audit-log`, `--no-audit-redact`, `--audit-reads`, `--audit-log-max-size`): JSONL audit log path (or `stderr`), redaction, read logging, and rotation size.
 - **`ARCHIVE_OLDER_THAN_DAYS` / `PRUNE_OLDER_THAN_DAYS` / `HARD_DELETE_OLDER_THAN_DAYS` / `PRUNE_IMPORTANCE_THRESHOLD` / `PRUNE_EXCLUDE_TAGS` / `PRUNE_DRY_RUN`**: Control startup and `admin prune` auto-prune lifecycle. Test rules safely with `--prune-dry-run`.
+- **`AUTO_UPGRADE_VECTORS` / `--auto-upgrade-vectors`**: Opt large (>1,000 entry) databases into throttled post-boot v1→v2 vector upgrades (`false`; small corpora <=1,000 entries auto-upgrade 15s post-boot).
 
 For all environment variables and routing docs, see the **[Configuration Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration)**.
 
@@ -302,7 +307,7 @@ docker run --rm -p 3000:3000 \
 
 #### Maintenance & Scheduled Automation
 
-Schedule nightly **[Agentic CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) in your MCP client, or run zero-token one-shot maintenance CLI commands (`memory-journal-mcp admin backup`, `admin vacuum`, `admin prune`, `admin rebuild-index`) from container cron / Kubernetes `CronJob` / host schedulers. See the **[CLI Reference →](https://github.com/neverinfamous/memory-journal-mcp/wiki/CLI#admin)** for flags.
+Schedule nightly **[Agentic CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) in your MCP client, or run zero-token one-shot maintenance CLI commands (`memory-journal-mcp admin backup`, `admin vacuum`, `admin prune`, `admin rebuild-index [--team] --all-workspaces`) from container cron / Kubernetes `CronJob` / host schedulers. See the **[CLI Reference →](https://github.com/neverinfamous/memory-journal-mcp/wiki/CLI#admin)** for flags.
 
 ## 🔐 OAuth 2.1 Authentication
 
@@ -312,7 +317,7 @@ For production deployments, enable full OAuth 2.1 support on the HTTP transport 
 
 ### 🛡️ Image Security, Tags & Permissions
 
-Multi-arch images (`linux/amd64`, `linux/arm64`) publish as `latest`, `v<version>`, and `sha-<short>` with SBOMs, build provenance, and Docker Scout CVE gating. Containers run as non-root `appuser:appgroup` (UID/GID `1001`) with mode `700` on `/app/data` and `/app/logs`.
+Multi-arch images (`linux/amd64`, `linux/arm64`) publish as `latest`, `v<version>`, and `sha-<short>` with SBOMs, build provenance, and Docker Scout CVE gating (pin `v<version>` in production rather than `:latest`). Containers run as non-root `appuser:appgroup` (UID/GID `1001`) with mode `700` on `/app/data` and `/app/logs`.
 
 ## 📄 License
 

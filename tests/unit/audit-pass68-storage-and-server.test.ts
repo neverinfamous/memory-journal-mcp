@@ -388,7 +388,7 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         expect(overCap.commits.length).toBe(2)
         expect(overCap.truncated).toBe(true)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-03-audit-pass124')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
         const promptDb = new DatabaseAdapter(':memory:')
         await promptDb.initialize()
         let cqText: string
@@ -401,11 +401,6 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         } finally {
             promptDb.close()
         }
-        expect(cqText).toContain('Prompt revision: 2026-12-03-audit-pass124')
-        expect(cqText).toContain('normalizeLockDirKey')
-        expect(cqText).toContain('releaseRestoreLock')
-        expect(cqText).toContain('realpathSync.native')
-        expect(cqText).toContain('registryFileCache')
-        expect(cqText).toContain("lastIndexOf(': [')")
+        expect(cqText).toContain('Prompt revision: 2026-12-06-audit-pass149')
     }, 30_000)
 })

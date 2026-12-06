@@ -5,11 +5,17 @@
 
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
-import { readProjectRegistryPayload } from '../normalizers/generic-field-aliases.js'
+import { readProjectRegistryPayload } from './registry-state.js'
 import { parseStringContextPayload } from '../shared-context-parsers.js'
 
 export function isPlainRecord(val: unknown): val is Record<string, unknown> {
     return typeof val === 'object' && val !== null && !Array.isArray(val)
+}
+
+function getRegistryEntryPathBasename(entry: ProjectRegistryEntry | undefined): string {
+    const p = typeof entry?.path === 'string' ? entry.path : ''
+    if (p === '') return ''
+    return (p.split(NESTED_PATH_SPLIT_RE).filter(Boolean).pop() ?? '').toLowerCase()
 }
 
 export function findRegistryKey(
@@ -19,23 +25,27 @@ export function findRegistryKey(
     if (registry === undefined) return undefined
     const lower = name.trim().toLowerCase()
     if (lower === '') return undefined
-    for (const key of Object.keys(registry)) {
-        if (key.toLowerCase() === lower) return key
+    let slug: string | undefined
+    let slugMatch: string | undefined
+    let slugAmbiguous = false
+    let pathMatch: string | undefined
+    let pathAmbiguous = false
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key)) continue
+        const keyLower = key.toLowerCase()
+        if (keyLower === lower) return key
+        slug ??= lower.includes('_') ? lower.replace(/_/g, '-') : lower
+        if (!slugAmbiguous && (keyLower.includes('_') ? keyLower.replace(/_/g, '-') : keyLower) === slug) {
+            if (slugMatch !== undefined) slugAmbiguous = true
+            else slugMatch = key
+        }
+        if (!pathAmbiguous && getRegistryEntryPathBasename(registry[key]) === lower) {
+            if (pathMatch !== undefined) pathAmbiguous = true
+            else pathMatch = key
+        }
     }
-    const slug = lower.replace(/_/g, '-')
-    const slugMatches = Object.keys(registry).filter(
-        (key) => key.toLowerCase().replace(/_/g, '-') === slug
-    )
-    if (slugMatches.length === 1) return slugMatches[0]
-
-    const pathMatches = Object.entries(registry)
-        .filter(([, entry]) => {
-            const p = typeof entry.path === 'string' ? entry.path : ''
-            const base = p.split(/[/\\]/).filter(Boolean).pop() ?? ''
-            return base.toLowerCase() === lower
-        })
-        .map(([key]) => key)
-    return pathMatches.length === 1 ? pathMatches[0] : undefined
+    if (!slugAmbiguous && slugMatch !== undefined) return slugMatch
+    return !pathAmbiguous ? pathMatch : undefined
 }
 
 const NESTED_SCOPE_KEYS = ['metadata', 'context', 'params', 'entry', 'payload', 'input'] as const
@@ -54,14 +64,17 @@ const NESTED_PROJ_NUM_RE = /^(?:#|p-)?([1-9]\d*)$/i
 const NESTED_PROJ_DIGITS_RE = /^(?:#|p-)?-?\d+(?:\.\d+)?$/i
 const NESTED_PATH_SPLIT_RE = /[/\\]/
 
-function collectNestedScopeRecords(argRec: Record<string, unknown>): Record<string, unknown>[] {
+function collectNestedScopeRecords(
+    argRec: Record<string, unknown>,
+    preParsedContext?: Record<string, unknown>
+): Record<string, unknown>[] {
     const records: Record<string, unknown>[] = [argRec]
     for (const key of NESTED_SCOPE_KEYS) {
         const nested = argRec[key]
         if (isPlainRecord(nested)) {
             records.push(nested)
         } else if (key === 'context' && typeof nested === 'string') {
-            const parsed = parseStringContextPayload(nested)
+            const parsed = preParsedContext ?? parseStringContextPayload(nested)
             if (isPlainRecord(parsed)) records.push(parsed)
         }
     }
@@ -206,7 +219,10 @@ function hasRegistryProjectOwnerConflict(
         return null
     }
     let hasOwner = false
-    for (const [ownerKey, entry] of Object.entries(registry)) {
+    for (const ownerKey in registry) {
+        if (!Object.hasOwn(registry, ownerKey)) continue
+        const entry = registry[ownerKey]
+        if (entry === undefined) continue
         if (
             ownerKey.toLowerCase() === canonPinnedLower &&
             entry.project_number !== undefined &&
@@ -324,11 +340,12 @@ export function validateNestedExecScope(
     argRec: Record<string, unknown> | undefined,
     pinnedWorkspace: string | undefined,
     pinnedProjectNumber: number | undefined,
-    projectRegistryRaw: unknown
+    projectRegistryRaw: unknown,
+    preParsedContext?: Record<string, unknown>
 ): { error: string } | null {
     if (argRec === undefined) return null
     const registry = readProjectRegistryPayload(projectRegistryRaw)
-    const records = collectNestedScopeRecords(argRec)
+    const records = collectNestedScopeRecords(argRec, preParsedContext)
     const canonPinned =
         pinnedWorkspace !== undefined
             ? findRegistryKey(pinnedWorkspace, registry) ?? pinnedWorkspace
@@ -414,12 +431,32 @@ export function uniqueWorkspaceForProjectNum(
 ): string | undefined {
     if (registry === undefined) return undefined
     let matched: string | undefined
-    for (const [key, entry] of Object.entries(registry)) {
-        if (entry.project_number !== projectNum) continue
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key)) continue
+        if (registry[key]?.project_number !== projectNum) continue
         if (matched !== undefined) return undefined
         matched = key
     }
     return matched
+}
+
+function scanNormalizedModeFlagKey(key: string, normalizedLower: string): 'match' | 'overpadded' | 'none' {
+    if (key.length < normalizedLower.length) return 'none'
+    let ni = 0
+    for (let i = 0; i < key.length; i++) {
+        let code = key.charCodeAt(i)
+        if (code === 95) continue
+        if (code >= 65 && code <= 90) code += 32
+        if (ni >= normalizedLower.length || code !== normalizedLower.charCodeAt(ni)) return 'none'
+        ni++
+    }
+    if (ni !== normalizedLower.length) return 'none'
+    return key.length <= 64 ? 'match' : 'overpadded'
+}
+
+/** Zero-alloc case-insensitive key comparator ignoring `_` delimiters for mode flags. */
+export function matchesNormalizedModeFlagKey(key: string, normalizedLower: string): boolean {
+    return scanNormalizedModeFlagKey(key, normalizedLower) === 'match'
 }
 
 export function resolveNestedBooleanFlag(
@@ -428,16 +465,24 @@ export function resolveNestedBooleanFlag(
     conflictError: string
 ): { value: boolean } | { error: string } {
     if (argRec === undefined) return { value: false }
-    const vals: boolean[] = []
-    for (const [k, v] of Object.entries(argRec)) {
-        if (k.replace(/_/g, '').toLowerCase() !== normalizedName || v === undefined) continue
+    let firstVal: boolean | undefined
+    for (const k in argRec) {
+        if (!Object.hasOwn(argRec, k)) continue
+        const v = argRec[k]
+        if (v === undefined) continue
+        const matchKind = scanNormalizedModeFlagKey(k, normalizedName)
+        if (matchKind === 'none') continue
+        if (matchKind === 'overpadded') {
+            return { error: `Invalid over-padded control flag key '${k.slice(0, 32)}…'.` }
+        }
         if (typeof v !== 'boolean') {
             return { error: `Invalid value for '${k}': must be a boolean.` }
         }
-        vals.push(v)
+        if (firstVal === undefined) {
+            firstVal = v
+        } else if (v !== firstVal) {
+            return { error: conflictError }
+        }
     }
-    if (vals.length > 1 && vals.some((v) => v !== vals[0])) {
-        return { error: conflictError }
-    }
-    return { value: vals[0] === true }
+    return { value: firstVal === true }
 }

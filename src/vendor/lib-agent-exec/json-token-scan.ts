@@ -78,56 +78,71 @@ function appendPlainStringChar(state: ScanState, source: string, ch: string): vo
 }
 
 const TRAILING_COMMA_CANDIDATE_RE = /,[ \t\r\n]*[}\]]/;
+const COMMA_OR_QUOTE_RE = /["',]/g;
+const JSON_STR_SPECIAL_RE = /[\\"\r\n\t]/g;
+
+function hasOddBackslashes(source: string, idx: number, floor: number): boolean {
+  let count = 0;
+  for (let k = idx - 1; k >= floor && source.charCodeAt(k) === 92; k--) count++;
+  return (count & 1) === 1;
+}
 
 export function stripTrailingCommasOutsideStrings(source: string): string {
   if (!TRAILING_COMMA_CANDIDATE_RE.test(source)) return source;
   let out = '';
   let lastCopied = 0;
-  let quote: '"' | "'" | null = null;
-  let escaped = false;
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
-    if (ch === undefined) continue;
-    if (quote !== null) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === quote) quote = null;
-      continue;
-    }
+  COMMA_OR_QUOTE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = COMMA_OR_QUOTE_RE.exec(source)) !== null) {
+    const i = match.index;
+    const ch = match[0];
     if (ch === '"' || ch === "'") {
-      quote = ch;
+      let qEnd = source.indexOf(ch, i + 1);
+      while (qEnd !== -1 && hasOddBackslashes(source, qEnd, i + 1)) {
+        qEnd = source.indexOf(ch, qEnd + 1);
+      }
+      if (qEnd === -1) break;
+      COMMA_OR_QUOTE_RE.lastIndex = qEnd + 1;
       continue;
     }
-    if (ch === ',') {
-      let j = i + 1;
-      while (j < source.length) {
-        const c = source.charCodeAt(j);
-        if (c === 32 || c === 9 || c === 10 || c === 13) j++;
-        else break;
-      }
-      if (source[j] === '}' || source[j] === ']') {
-        out += source.slice(lastCopied, i);
-        lastCopied = i + 1;
-      }
+    let j = i + 1;
+    while (j < source.length) {
+      const c = source.charCodeAt(j);
+      if (c === 32 || c === 9 || c === 10 || c === 13) j++;
+      else break;
     }
+    if (source[j] === '}' || source[j] === ']') {
+      out += source.slice(lastCopied, i);
+      lastCopied = i + 1;
+    }
+    COMMA_OR_QUOTE_RE.lastIndex = j;
   }
   return lastCopied === 0 ? source : out + source.slice(lastCopied);
 }
 
 function scanTokenAwareJson(source: string): string {
   const state: ScanState = { out: '', lastCopied: 0, inString: false, isEscaped: false, index: 0 };
-  for (; state.index < source.length; state.index++) {
-    const ch = source[state.index];
-    if (ch === undefined) continue;
+  while (state.index < source.length) {
     if (!state.inString) {
-      if (ch === '"') state.inString = true;
+      const openQuote = source.indexOf('"', state.index);
+      if (openQuote === -1) break;
+      state.inString = true;
+      state.index = openQuote + 1;
       continue;
     }
     if (state.isEscaped) {
-      appendEscapedChar(state, source, ch);
+      const escCh = source[state.index];
+      if (escCh === undefined) break;
+      appendEscapedChar(state, source, escCh);
+      state.index++;
       continue;
     }
-    appendPlainStringChar(state, source, ch);
+    JSON_STR_SPECIAL_RE.lastIndex = state.index;
+    const match = JSON_STR_SPECIAL_RE.exec(source);
+    if (match === null) break;
+    state.index = match.index;
+    appendPlainStringChar(state, source, match[0]);
+    state.index++;
   }
   if (state.isEscaped) {
     state.out += source.slice(state.lastCopied, source.length - 1) + '\\\\';

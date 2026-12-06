@@ -168,7 +168,7 @@ export const ICON_TOOLS_CATALOG: McpIcon = {
 // Tool Group Icon Mapping
 // ============================================================================
 
-/** Map tool group name to icon — keyed by ToolGroup so new groups cannot be missed (L2). */
+/** Map tool group name to icon — keyed by ToolGroup so new groups cannot be missed. */
 export const TOOL_GROUP_ICONS: Record<ToolGroup, McpIcon> = {
     core: ICON_CORE,
     search: ICON_SEARCH,

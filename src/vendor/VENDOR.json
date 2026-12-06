@@ -61,10 +61,13 @@
         "interceptors/docker-lifecycle-guards.ts",
         "interceptors/docker-tty-repl-guard.ts",
         "interceptors/find-interceptor.ts",
+        "interceptors/find-prune-healer.ts",
         "interceptors/git-add-broad-scan.ts",
         "interceptors/git-add-guards.ts",
         "interceptors/git-commit-args.ts",
         "interceptors/git-commit-rewrite.ts",
+        "interceptors/git-config-guards.ts",
+        "interceptors/git-editor-guards.ts",
         "interceptors/git-guards.ts",
         "interceptors/git-history-args.ts",
         "interceptors/git-history-rewrite.ts",
@@ -92,6 +95,7 @@
         "interceptors/repl-help-flags.ts",
         "interceptors/repl-herestring-parsers.ts",
         "interceptors/repl-interactive-stripper.ts",
+        "interceptors/repl-pm-extractors.ts",
         "interceptors/repl-quote-decoder.ts",
         "interceptors/repl-runtime-parsers.ts",
         "interceptors/repl-script-scanner.ts",
@@ -117,6 +121,7 @@
         "interceptors/system-eval-aliases.ts",
         "interceptors/system-eval-healer.ts",
         "interceptors/system-eval-search-healer.ts",
+        "interceptors/system-eval-search-unbundle.ts",
         "interceptors/system-inline-script.ts",
         "interceptors/system-interceptor.ts",
         "interceptors/system-list-arm.ts",
@@ -175,8 +180,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-03T14:16:35.798Z",
-      "syncedFromCommit": "82df034b61dbeb6cedaae8468782862d9f6a727b"
+      "syncedAt": "2026-12-06T18:37:26.075Z",
+      "syncedFromCommit": "d23dd7e54ceb2a3dcd2e3924850ca381f2385749"
     },
     "commit": {
       "source": ".agents/scripts",
@@ -192,8 +197,8 @@
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-03T12:51:45.212Z",
-      "syncedFromCommit": "adf70b070f71c3346585678fabb5e6f0f2965acb"
+      "syncedAt": "2026-12-06T11:37:06.243Z",
+      "syncedFromCommit": "e03e1bb45c514ede3627cb42ee92c4cfd13b8796"
     }
   }
 }

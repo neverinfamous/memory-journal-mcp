@@ -20,7 +20,7 @@ Test search, semantic search, date range, analytics, and vector index operations
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
-5. Provide a very brief final summary.
+5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
 ## Phase 21: Search & Semantics via Code Mode
@@ -147,7 +147,10 @@ return {
 - FTS5 phrase, prefix, boolean NOT, boolean OR all return correct results via Code Mode
 - FTS5 LIKE fallback works for special characters (`test's`, `100%`)
 - search_entries gracefully falls back to fuzzy Levenshtein matching via Code Mode when fuzzy_match is true and FTS yields zero results
-- search_entries filters work: issue_number, pr_status, workflow_run_id, workspace_id, is_personal, tags, entry_type, start_date, end_date
+- search_entries filters work: issue_number, pr_status, workflow_run_id, workspace_id, is_personal, tags, entry_type, start_date, end_date, anchor_path, exclude_invalidated_anchors, min_trust_score, validation_status, session_id
+- mj_execute_code top-level session_id does NOT auto-filter inner searchEntries / teamSearch / crossTeamSearch calls (explicit session_id filter still narrows)
+- search_entries supports compact, max_content_chars, include_neighbors, universal include_highlights, and surfaces matchStrategy
+- get_vector_index_stats returns available, itemCount, modelName, dimensions, and formatVersionStale
 - Cross-DB search returns entries with source: 'personal' and source: 'team'
 - search_by_date_range with filters (entry_type, tags, is_personal) works
 - search_by_date_range rejects invalid date format with structured error

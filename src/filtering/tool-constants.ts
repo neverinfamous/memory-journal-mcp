@@ -9,7 +9,7 @@ import type { ToolGroup, MetaGroup } from '../types/index.js'
 /**
  * Tool group definitions mapping group names to tool names
  *
- * All 109 tools across 11 groups are categorized here for filtering support.
+ * All 110 tools across 11 groups are categorized here for filtering support.
  */
 export const TOOL_GROUPS = {
     core: [
@@ -64,6 +64,7 @@ export const TOOL_GROUPS = {
         'move_kanban_item',
         'add_kanban_item',
         'delete_kanban_item',
+        'create_github_project',
         'create_github_issue_with_entry',
         'close_github_issue_with_entry',
         'get_github_milestones',

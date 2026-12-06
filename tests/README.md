@@ -22,7 +22,7 @@
 - **Targeted Runs:** NEVER run the entire test suite when working on a specific file. Run targeted tests to save time and token context.
   - ✅ `pnpm exec vitest run path/to/file.test.ts`
   - ❌ `pnpm run test:watch` (Unless explicitly running interactive watch mode)
-- **Output Limits:** When running tests via standard terminal commands, use `OutputCharacterCount: ≥10000` to ensure you see the summary line.
+- **Full Summary:** Always check the complete Vitest summary line without truncation.
 - **Assertion:** Never assume a test passed if the output is truncated. You MUST verify the final summary line (`✓ 1 passed`).
 
 ### 3. File Naming & Structure
@@ -43,26 +43,25 @@
 | ---------------- | --------------------------------------------------------------- |
 | `audit/`         | JSONL audit logger, redaction, rotation, audit resource         |
 | `auth/`          | OAuth 2.1 middleware, token validation, scopes                  |
-| `cli/`           | CLI argument parsing, subcommands, server option resolution     |
 | `codemode/`      | Sandbox security, API bridge, worker lifecycle                  |
 | `constants/`     | Server instructions, icons, and briefing constant verification  |
-| `database/`      | SQLite adapter, entry CRUD, search, tags, backup                |
+| `database/`      | SQLite adapter, entry CRUD, search, tags, backup, migrations    |
 | `e2e/`           | Playwright HTTP/SSE transport and protocol E2E suite            |
 | `filtering/`     | Tool filter parsing, presets, group/tool exclusion and inclusion |
-| `git/`           | Local Git repository inspection and commit history helpers      |
 | `github/`        | GitHub REST & Projects v2 GraphQL client integration            |
-| `handlers/`      | Tool handlers, resource handlers, prompt handlers (Integration) |
+| `handlers/`      | Tool, resource, and prompt handlers (including CLI/git handlers) |
 | `integration/`   | Cross-module end-to-end pipeline and RBAC boundary tests        |
 | `markdown/`      | Markdown frontmatter parsing, import, and export                |
-| `migrations/`    | Versioned SQLite schema migrations and legacy upgrades          |
 | `observability/` | Metrics interceptor, Prometheus exporter, token estimator       |
 | `security/`      | Input validation, SQL injection, path traversal                 |
 | `server/`        | MCP server initialization, registration, auto-prune, and interceptors |
 | `transports/`    | HTTP transport, rate limiting, session behavior                 |
-| `unit/`          | Targeted unit suites for CLI, normalizers, and proxies          |
+| `unit/`          | Targeted unit suites for CLI, git, normalizers, and proxies     |
 | `utils/`         | Error formatting, security helpers, logger, progress utilities  |
 | `vector/`        | Vector search manager, semantic embedding logic                 |
+| `vitest-env-reset.ts` | Per-test environment reset hook (`vitest.config.ts`)       |
 | `global-teardown.ts` | Global Vitest teardown (cleans up temporary test DBs and backups) |
+| `*.test.ts` (root) | Top-level guardrails (`build-externals`, `codemode-healing-guardrails`, `edge-cases`) |
 
 ---
 

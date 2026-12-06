@@ -8,6 +8,7 @@ import type {
 } from '../../types/index.js'
 import type { IDatabaseAdapter, CreateEntryInput } from '../core/interfaces.js'
 import type { EntriesManager } from './entries/index.js'
+import type { SortBy } from './entries/search/cursor.js'
 import { AdapterDelegates } from './adapter-delegates.js'
 import { getMirrorOrigins } from './entries/mirror-origins.js'
 import { logger } from '../../utils/logger.js'
@@ -70,7 +71,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
     getRecentEntries(
         limit?: number,
         isPersonal?: boolean,
-        sortBy?: 'timestamp' | 'importance',
+        sortBy?: SortBy,
         cursor?: string,
         includeArchived?: boolean,
         workspaceId?: string,
@@ -182,6 +183,15 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         return this.entriesMgr.getAnchorsByEntryIds(entryIds, workspaceId)
     }
 
+    getRecentAnchoredEntries(
+        limit: number,
+        workspaceId?: string,
+        projectNumber?: number,
+        sessionId?: string
+    ): { id: number; timestamp: string }[] {
+        return this.entriesMgr.getRecentAnchoredEntries(limit, workspaceId, projectNumber, sessionId)
+    }
+
     getEntriesByIdsIncludeDeleted(ids: number[], workspaceId?: string): Map<number, JournalEntry> {
         return this.entriesMgr.getEntriesByIdsIncludeDeleted(ids, workspaceId)
     }
@@ -289,6 +299,14 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             includeHighlights?: boolean
             fuzzy_match?: boolean
             auto_correct?: boolean
+            exactMatch?: boolean
+            anchorPath?: string
+            excludeInvalidatedAnchors?: boolean
+            minTrustScore?: number
+            validationStatus?: 'passed' | 'none' | 'failed'
+            sessionId?: string
+            skipImportanceAttachment?: boolean
+            skipLikeFallback?: boolean
             workspaceId?: string
             offset?: number
         }
@@ -296,6 +314,7 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
         entries: JournalEntry[]
         nextCursor?: string | undefined
         degraded?: boolean | undefined
+        matchStrategy?: 'fts' | 'trigram' | 'fts_relaxed' | 'like' | undefined
         highlights?: { id: number; snippet: string }[] | undefined
         suggestions?: string[] | undefined
         correctedQuery?: string | undefined
@@ -318,6 +337,12 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
             startDate?: string
             endDate?: string
             includeArchived?: boolean
+            exactMatch?: boolean
+            anchorPath?: string
+            excludeInvalidatedAnchors?: boolean
+            minTrustScore?: number
+            validationStatus?: 'passed' | 'none' | 'failed'
+            sessionId?: string
             workspaceId?: string
         }
     ): { tags: { name: string; count: number }[]; entryTypes: { name: string; count: number }[]; degraded?: boolean } {

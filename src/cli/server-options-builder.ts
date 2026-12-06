@@ -26,11 +26,8 @@ import {
     resolveTeamDefaultRoleOption,
     type CatchConfig,
 } from './server-options-groups.js'
-import {
-    resolveConfiguredDefaultScope,
-    resolveServerHostOption,
-    resolveToolFilterOption,
-} from './server-options-scope.js'
+import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
+import { resolveConfiguredDefaultScope, resolveServerHostOption, resolveToolFilterOption } from './server-options-scope.js'
 
 export { assertAdditionalTeamDbIsNotSymlink }
 
@@ -64,8 +61,6 @@ function resolveCopilotEnvKey(): string {
     const aligned = process.env['BRIEFING_COPILOT']
     return aligned !== undefined && aligned.trim() !== '' ? 'BRIEFING_COPILOT' : 'BRIEFING_COPILOT_REVIEWS'
 }
-
-const MAX_BRIEFING_COUNT = 100
 
 function resolveBriefingPrCount(resolver: ConfigResolver): number {
     // [INVARIANT] Primary `briefingPrs` beats legacy `briefingPrCount` on CLI and config file.
@@ -342,6 +337,7 @@ function assembleServerOptions(params: {
         defaultProjectNumber,
         defaultWorkspaceId,
         autoRebuildIndex: catchConfig(() => resolver.resolveBool('autoRebuildIndex', 'AUTO_REBUILD_INDEX') ?? false, false),
+        autoUpgradeVectors: catchConfig(() => resolver.resolveBool('autoUpgradeVectors', 'AUTO_UPGRADE_VECTORS') ?? false, false),
         codemodeInternalFullAccess: catchConfig(() => resolver.resolveBool('codemodeInternalFullAccess', 'CODEMODE_INTERNAL_FULL_ACCESS') ?? false, false),
         projectRegistry,
         ...buildPathListOptionsGroup(resolver, catchConfig),
@@ -363,7 +359,8 @@ export function buildServerOptions(
     resolver: ConfigResolver,
     options: Record<string, unknown> & { team?: boolean | undefined },
     command: CliCommandLike,
-    configErrors: string[]
+    configErrors: string[],
+    buildOptions?: { preValidatedProjectRegistry?: ServerOptions['projectRegistry'] }
 ): {
     serverOptions: ServerOptions
     transport: string
@@ -385,11 +382,21 @@ export function buildServerOptions(
     const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(resolver, catchConfig)
     const { envUpdates, logLevel } = resolveEnvironmentOverrides(resolver, catchConfig)
     const instructionLevel = resolveInstructionLevelOption(resolver, catchConfig)
-    const projectRegistry = catchConfig(() => {
-        const reg = validateProjectRegistryObject(resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'))
-        if (reg !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(reg)
-        return reg
-    }, undefined)
+    const projectRegistry =
+        buildOptions?.preValidatedProjectRegistry !== undefined
+            ? (() => {
+                  envUpdates['PROJECT_REGISTRY'] = JSON.stringify(
+                      buildOptions.preValidatedProjectRegistry
+                  )
+                  return buildOptions.preValidatedProjectRegistry
+              })()
+            : catchConfig(() => {
+                  const reg = validateProjectRegistryObject(
+                      resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+                  )
+                  if (reg !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(reg)
+                  return reg
+              }, undefined)
     const { defaultWorkspaceId, defaultProjectNumber } = resolveConfiguredDefaultScope(resolver, command, catchConfig, projectRegistry)
     const toolFilter = resolveToolFilterOption(resolver, catchConfig)
     const briefingConfig = buildBriefingConfigOptions(resolver, catchConfig, defaultProjectNumber, defaultWorkspaceId, projectRegistry)

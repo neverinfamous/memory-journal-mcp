@@ -72,15 +72,18 @@ function stepGhShortCluster(
   return false;
 }
 
+const NOOP_FLAG_CB = (): void => undefined;
+
 export function scanGhShortCluster(
   arg: string,
   posArgs: readonly string[],
   collectFlags: boolean,
 ): { flags: string[]; consumesNext: boolean } | null {
+  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 3) return null;
   const flags: string[] = collectFlags ? [] : EMPTY_GH_FLAGS;
   const consumesNext = stepGhShortCluster(
     arg, posArgs,
-    collectFlags ? (f): void => { flags.push(f); } : (): void => undefined,
+    collectFlags ? (f): void => { flags.push(f); } : NOOP_FLAG_CB,
     collectFlags ? (): void => { flags.pop(); } : undefined,
   );
   return consumesNext === null ? null : { flags, consumesNext };
@@ -177,11 +180,13 @@ function hasGhSubcmdFlag(args: readonly string[], targets: ReadonlySet<string>, 
     if (!a.startsWith('-')) continue;
     if (matchGhFlagToken(a, targets, matchPrefix)) return true;
     let beforeLast = false, lastHit = false;
-    const clusterNext = stepGhShortCluster(
-      a, posArgs,
-      (flag) => { if (lastHit) beforeLast = true; lastHit = targets.has(flag); },
-      () => { if (matchPrefix === 'truthy-bool') lastHit = false; },
-    );
+    const clusterNext = !a.startsWith('--') && a.length >= 3
+      ? stepGhShortCluster(
+        a, posArgs,
+        (flag) => { if (lastHit) beforeLast = true; lastHit = targets.has(flag); },
+        () => { if (matchPrefix === 'truthy-bool') lastHit = false; },
+      )
+      : null;
     if (beforeLast || lastHit) return true;
     if (clusterNext === true || (clusterNext === null && stepGhSubcmdOperand(a, posArgs))) i++;
   }
@@ -200,16 +205,18 @@ function scanGhCreateFlags(args: readonly string[], posArgs: readonly string[], 
     if (matchGhFlagToken(a, GH_BODY_FLAG_SET, true)) body = true;
     if (editor) break;
     let edBefore = false, edLast = false, fillBefore = false, fillLast = false;
-    const clusterNext = stepGhShortCluster(
-      a, posArgs,
-      (flag) => {
-        if (edLast) edBefore = true; edLast = GH_EDITOR_FLAGS.has(flag);
-        if (checkFill) { if (fillLast) fillBefore = true; fillLast = GH_FILL_FLAGS.has(flag); }
-        if (GH_TITLE_FLAG_SET.has(flag)) title = true;
-        if (GH_BODY_FLAG_SET.has(flag)) body = true;
-      },
-      () => { edLast = false; fillLast = false; },
-    );
+    const clusterNext = !a.startsWith('--') && a.length >= 3
+      ? stepGhShortCluster(
+        a, posArgs,
+        (flag) => {
+          if (edLast) edBefore = true; edLast = GH_EDITOR_FLAGS.has(flag);
+          if (checkFill) { if (fillLast) fillBefore = true; fillLast = GH_FILL_FLAGS.has(flag); }
+          if (GH_TITLE_FLAG_SET.has(flag)) title = true;
+          if (GH_BODY_FLAG_SET.has(flag)) body = true;
+        },
+        () => { edLast = false; fillLast = false; },
+      )
+      : null;
     if (edBefore || edLast) { editor = true; break; }
     if (checkFill && (fillBefore || fillLast)) fill = true;
     if (clusterNext === true || (clusterNext === null && stepGhSubcmdOperand(a, posArgs))) i++;

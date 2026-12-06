@@ -18,7 +18,7 @@ It ensures that the `update_configuration` tool properly updates the configurati
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
 4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
-5. Provide a very brief final summary.
+5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
 ## Verification Requirements
@@ -52,7 +52,7 @@ It ensures that the `update_configuration` tool properly updates the configurati
 1. Read `memory://briefing` again:
    - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).
 2. Read `memory://health` (and re-inspect `tools/list` where supported):
-   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 92` out of `109`, since `update_configuration` stays always enabled).
+   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 93` out of `110`, since `update_configuration` stays always enabled).
 3. Call an excluded `-admin` tool directly (e.g. `list_projects({ use_test_db: true })`):
    - Fails with `TOOL_DISABLED` (`Tool 'list_projects' is disabled by the active --tool-filter configuration.`).
 
@@ -64,7 +64,7 @@ It ensures that the `update_configuration` tool properly updates the configurati
 ## Step 5: Restore Baseline Configuration
 
 1. Restore the live server back to baseline by calling `update_configuration({ use_test_db: true, briefing_graph: true, tool_filter: "full", briefing_entries: 10 })`.
-2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 109`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.
+2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 110`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.
 
 ---
 
@@ -74,6 +74,6 @@ It ensures that the `update_configuration` tool properly updates the configurati
 
 - `update_configuration` applies `tool_filter`, `briefing_entries`, and `briefing_graph` dynamically and rejects invalid/out-of-range inputs with `VALIDATION_ERROR`
 - `memory://briefing` reflects `briefing_entries: 5` and legacy `Graph` row when `briefing_graph: false`
-- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 92`) and excluded admin tools fail with `TOOL_DISABLED`
+- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 93`) and excluded admin tools fail with `TOOL_DISABLED`
 - Disk persistence and file-watcher hot-reload verified safely (via isolated temp `--config` or `tests/unit/config-and-project-tools.test.ts` + `tests/e2e/config-parsing.spec.ts`, without touching host config files)
-- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 109`)
+- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 110`)

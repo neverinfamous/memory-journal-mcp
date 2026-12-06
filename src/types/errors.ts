@@ -8,10 +8,6 @@
 import type { ErrorCategory, ErrorResponse } from './error-types.js'
 import { matchSuggestion, GENERIC_CODES } from '../utils/errors/suggestions.js'
 
-// =============================================================================
-// Base Error Options
-// =============================================================================
-
 interface ErrorOptions {
     /** Actionable suggestion for resolving the error */
     suggestion?: string | undefined
@@ -28,10 +24,6 @@ interface ErrorOptions {
     /** Original cause error */
     cause?: unknown
 }
-
-// =============================================================================
-// Base Error Class
-// =============================================================================
 
 /**
  * Base error class for all memory-journal-mcp errors.
@@ -100,10 +92,6 @@ export class MemoryJournalMcpError extends Error {
     }
 }
 
-// =============================================================================
-// Database Errors
-// =============================================================================
-
 /**
  * Database connection or initialization error
  */
@@ -134,10 +122,6 @@ export class QueryError extends MemoryJournalMcpError {
     }
 }
 
-// =============================================================================
-// Validation Errors
-// =============================================================================
-
 /**
  * Input validation error (bad parameters, schema violations)
  */
@@ -157,10 +141,6 @@ export class ValidationError extends MemoryJournalMcpError {
     }
 }
 
-// =============================================================================
-// Concurrency Errors
-// =============================================================================
-
 /**
  * Optimistic concurrency version conflict
  */
@@ -178,10 +158,6 @@ export class ConflictError extends MemoryJournalMcpError {
         this.currentState = currentState
     }
 }
-
-// =============================================================================
-// Resource Errors
-// =============================================================================
 
 /**
  * Resource not found error
@@ -203,10 +179,6 @@ export class ResourceNotFoundError extends MemoryJournalMcpError {
     }
 }
 
-// =============================================================================
-// Configuration Errors
-// =============================================================================
-
 /**
  * Server or service configuration error
  */
@@ -221,10 +193,6 @@ export class ConfigurationError extends MemoryJournalMcpError {
         this.name = 'ConfigurationError'
     }
 }
-
-// =============================================================================
-// Permission Errors
-// =============================================================================
 
 /**
  * File or database permission error
@@ -255,10 +223,6 @@ export class AuthorizationError extends MemoryJournalMcpError {
         this.name = 'AuthorizationError'
     }
 }
-
-// =============================================================================
-// Aggregation Errors
-// =============================================================================
 
 /**
  * Aggregation of multiple errors in a multi-step operation.
