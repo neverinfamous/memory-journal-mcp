@@ -408,8 +408,11 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
     }
 
     if ('commits' in result && Array.isArray(result['commits'])) {
-        if (!('auto_context' in result) || typeof result['auto_context'] !== 'string') {
+        const existingAutoContext = result['auto_context']
+        if (existingAutoContext === undefined || existingAutoContext === null) {
             result['auto_context'] = JSON.stringify({ commits: result['commits'] })
+        } else if (isRecord(existingAutoContext)) {
+            result['auto_context'] = { ...existingAutoContext, commits: result['commits'] }
         }
         delete result['commits']
     }

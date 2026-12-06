@@ -281,12 +281,12 @@ async function prepareSafeExportDir(
     } catch {
         // Use resolvedTmpDir when realpath lookup fails
     }
-    const isWin32 = process.platform === 'win32'
+    const isCaseInsensitiveFs = process.platform === 'win32' || process.platform === 'darwin'
     const isInsideTmp = (candidate: string): boolean => {
         for (const tmpRoot of [resolvedTmpDir, realTmpDir]) {
             const relToTmp = relative(
-                isWin32 ? tmpRoot.toLowerCase() : tmpRoot,
-                isWin32 ? candidate.toLowerCase() : candidate
+                isCaseInsensitiveFs ? tmpRoot.toLowerCase() : tmpRoot,
+                isCaseInsensitiveFs ? candidate.toLowerCase() : candidate
             )
             if (
                 relToTmp === '' ||

@@ -1,4 +1,5 @@
 import { isRecord } from './shared-utils.js'
+import { applyBackupInterceptions } from './backup-interceptions.js'
 
 const GITHUB_METHODS: ReadonlySet<string> = new Set([
     'get_github_issues',
@@ -138,10 +139,6 @@ const STATE_PARAM_LEAVES: ReadonlySet<string> = new Set([
     'get_github_milestones', 'getGithubMilestones',
 ])
 const GITHUB_CONTEXT_LEAVES: ReadonlySet<string> = new Set(['get_github_context', 'getGithubContext'])
-const BACKUP_CREATE_METHODS: ReadonlySet<string> = new Set(['backup_journal', 'backupJournal', 'team_backup', 'teamBackup'])
-const BACKUP_LIST_METHODS: ReadonlySet<string> = new Set(['list_backups', 'listBackups', 'team_list_backups', 'teamListBackups'])
-const BACKUP_RESTORE_METHODS: ReadonlySet<string> = new Set(['restore_backup', 'restoreBackup', 'team_restore_backup', 'teamRestoreBackup'])
-const BACKUP_CLEANUP_METHODS: ReadonlySet<string> = new Set(['cleanup_backups', 'cleanupBackups', 'team_cleanup_backups', 'teamCleanupBackups'])
 
 function leafEquals(methodName: string, names: ReadonlySet<string>): boolean {
     return names.has(methodLeaf(methodName))
@@ -301,34 +298,9 @@ function splitOwnerRepoSlug(obj: Record<string, unknown>): void {
     }
 }
 
-const BACKUP_NAME_ALIASES = ['description', 'message', 'text', 'path', 'q', 'keep', 'mode'] as const
-const BACKUP_RESTORE_ALIASES = ['path', 'file', 'text', 'message', 'description', 'q', 'keep', 'mode'] as const
-const BACKUP_CLEANUP_ALIASES = ['keep', 'limit', 'q', 'mode', 'text', 'message', 'description', 'path'] as const
-
-function promoteFirstBackupAlias(
-    obj: Record<string, unknown>,
-    aliases: readonly string[],
-    canonicalKey: string
-): void {
-    if (obj[canonicalKey] !== undefined) return
-    for (const k of aliases) {
-        const val = obj[k]
-        if (val !== undefined && obj[canonicalKey] === undefined) {
-            obj[canonicalKey] = val
-            Reflect.deleteProperty(obj, k)
-        } else if (val === undefined) {
-            Reflect.deleteProperty(obj, k)
-        }
-    }
-}
-
-function applyGithubInterceptions(
-    methodName: string,
-    rawObj: Record<string, unknown>,
-    alreadyCloned: boolean
-): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
-    const obj = alreadyCloned ? rawObj : { ...rawObj }
-
+function resolveGithubRepoAlias(
+    obj: Record<string, unknown>
+): { error: Record<string, unknown> } | null {
     for (const aliasKey of ['repo_name', 'repoName', 'repository'] as const) {
         if (!(aliasKey in obj)) continue
         const aliasVal = obj[aliasKey]
@@ -360,28 +332,14 @@ function applyGithubInterceptions(
             },
         }
     }
+    return null
+}
 
-    splitOwnerRepoSlug(obj)
-    mapGithubTextKeys(methodName, obj)
-
-    const hasStateParam = leafEquals(methodName, STATE_PARAM_LEAVES)
-    if (hasStateParam && obj['keep'] !== undefined && obj['state'] === undefined) {
-        if (obj['keep'] === true) obj['state'] = 'open'
-        else if (obj['keep'] === false) obj['state'] = 'closed'
-        else if (typeof obj['keep'] === 'string') obj['state'] = obj['keep']
-        delete obj['keep']
-    }
-
-    mapKanbanAndMilestoneKeepAliases(methodName, obj)
-
-    if (
-        obj['summary_only'] === undefined &&
-        (obj['mode'] === 'summary' || obj['mode'] === 'full')
-    ) {
-        obj['summary_only'] = obj['mode'] === 'summary'
-        delete obj['mode']
-    }
-
+function validateGithubDisallowedParams(
+    methodName: string,
+    hasStateParam: boolean,
+    obj: Record<string, unknown>
+): { error: Record<string, unknown> } | null {
     if (hasStateParam && (obj['q'] !== undefined || obj['query'] !== undefined || obj['search'] !== undefined)) {
         return {
             error: {
@@ -408,64 +366,41 @@ function applyGithubInterceptions(
         }
     }
 
-    return { obj }
+    return null
 }
 
-function applyBackupInterceptions(
+function applyGithubInterceptions(
     methodName: string,
     rawObj: Record<string, unknown>,
     alreadyCloned: boolean
 ): { obj: Record<string, unknown> } | { error: Record<string, unknown> } {
     const obj = alreadyCloned ? rawObj : { ...rawObj }
+    const aliasErr = resolveGithubRepoAlias(obj)
+    if (aliasErr !== null) return aliasErr
 
-    if (BACKUP_CREATE_METHODS.has(methodName)) {
-        promoteFirstBackupAlias(obj, BACKUP_NAME_ALIASES, 'name')
+    splitOwnerRepoSlug(obj)
+    mapGithubTextKeys(methodName, obj)
+
+    const hasStateParam = leafEquals(methodName, STATE_PARAM_LEAVES)
+    if (hasStateParam && obj['keep'] !== undefined && obj['state'] === undefined) {
+        if (obj['keep'] === true) obj['state'] = 'open'
+        else if (obj['keep'] === false) obj['state'] = 'closed'
+        else if (typeof obj['keep'] === 'string') obj['state'] = obj['keep']
+        delete obj['keep']
     }
 
-    if (BACKUP_LIST_METHODS.has(methodName)) {
-        if (
-            obj['q'] !== undefined ||
-            obj['query'] !== undefined ||
-            obj['search'] !== undefined ||
-            obj['text'] !== undefined ||
-            obj['message'] !== undefined ||
-            obj['description'] !== undefined ||
-            obj['path'] !== undefined ||
-            obj['keep'] !== undefined ||
-            obj['mode'] !== undefined
-        ) {
-            return {
-                error: {
-                    success: false,
-                    error: `${methodName} does not support search queries or other parameters. It lists all available backups.`,
-                    code: 'VALIDATION_ERROR',
-                    category: 'validation',
-                    suggestion: 'Remove these parameters.',
-                    recoverable: true,
-                },
-            }
-        }
-        if (obj['limit'] !== undefined) {
-            return {
-                error: {
-                    success: false,
-                    error: `${methodName} does not support a limit parameter.`,
-                    code: 'VALIDATION_ERROR',
-                    category: 'validation',
-                    suggestion: 'Remove the limit parameter.',
-                    recoverable: true,
-                },
-            }
-        }
+    mapKanbanAndMilestoneKeepAliases(methodName, obj)
+
+    if (
+        obj['summary_only'] === undefined &&
+        (obj['mode'] === 'summary' || obj['mode'] === 'full')
+    ) {
+        obj['summary_only'] = obj['mode'] === 'summary'
+        delete obj['mode']
     }
 
-    if (BACKUP_RESTORE_METHODS.has(methodName)) {
-        promoteFirstBackupAlias(obj, BACKUP_RESTORE_ALIASES, 'filename')
-    }
-
-    if (BACKUP_CLEANUP_METHODS.has(methodName)) {
-        promoteFirstBackupAlias(obj, BACKUP_CLEANUP_ALIASES, 'keep_count')
-    }
+    const paramErr = validateGithubDisallowedParams(methodName, hasStateParam, obj)
+    if (paramErr !== null) return paramErr
 
     return { obj }
 }

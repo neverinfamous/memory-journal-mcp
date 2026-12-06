@@ -289,6 +289,7 @@ export function createPostHandler(
                     requestContextStorage.run(
                         {
                             ...(prevCtx?.ip !== undefined ? { ip: prevCtx.ip } : {}),
+                            ...(prevCtx?.agentHealing !== undefined ? { agentHealing: prevCtx.agentHealing } : {}),
                             ...(prevCtx?.useTestDb !== undefined ? { useTestDb: prevCtx.useTestDb } : {}),
                             ...(prevCtx?.progress !== undefined ? { progress: prevCtx.progress } : {}),
                             ...(prevCtx?.hasProjectRegistry !== undefined ? { hasProjectRegistry: prevCtx.hasProjectRegistry } : {}),

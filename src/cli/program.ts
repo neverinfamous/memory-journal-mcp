@@ -1,6 +1,13 @@
 import { Command, type Help, type Option } from 'commander'
 import type { ZodType } from 'zod'
 import { VERSION } from '../version.js'
+import {
+    extractCommitForwardArgs,
+    normalizeCliArgv,
+    resolveJsonHelpFlag,
+} from './program-argv-helpers.js'
+
+export { extractCommitForwardArgs, normalizeCliArgv }
 const optionGroups = new WeakMap<Option, string>()
 const commandAiInstructions = new WeakMap<Command, string>()
 
@@ -116,33 +123,6 @@ function formatTextHelp(cmd: Command, helper: Help): string {
     return output
 }
 
-function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Command): boolean {
-    const valueFlags = collectValueTakingFlags(argv, rootProgram)
-    let isJsonHelp = false
-    let expectValue = false
-    for (let i = 2; i < argv.length; i++) {
-        const tok = argv[i]
-        if (tok === undefined) break
-        if (expectValue) { expectValue = false; continue }
-        if (tok === '--') break
-        if (tok.startsWith('--')) {
-            const eqIdx = tok.indexOf('=')
-            const rawFlag = eqIdx === -1 ? tok : tok.slice(0, eqIdx)
-            const normFlag = rawFlag.replace(/_/g, '-')
-            if (eqIdx === -1 && valueFlags.has(normFlag)) { expectValue = true; continue }
-            if (normFlag === '--no-json') isJsonHelp = false
-            else if (normFlag === '--json') {
-                const rhs = eqIdx === -1 ? 'true' : tok.slice(eqIdx + 1).toLowerCase()
-                if (rhs === 'true') isJsonHelp = true
-                else if (rhs === 'false') isJsonHelp = false
-            }
-            continue
-        }
-        if (/^-[^-]$/.test(tok) && valueFlags.has(tok)) expectValue = true
-    }
-    return isJsonHelp
-}
-
 function formatProgramHelp(cmd: Command, helper: Help): string {
     let root: Command = cmd
     while (root.parent !== null) root = root.parent
@@ -157,145 +137,6 @@ function formatProgramHelp(cmd: Command, helper: Help): string {
         )
     }
     return formatTextHelp(cmd, helper)
-}
-
-const FALLBACK_VALUE_FLAGS = new Set([
-    '--query',
-    '-q',
-    '--content',
-    '-c',
-    '--type',
-    '-t',
-    '--tags',
-    '--workspace',
-    '--workspace-id',
-    '--target-workspace',
-    '--project-number',
-    '--project',
-    '--session-id',
-    '--msg',
-    '--name',
-    '--config',
-    '--db',
-    '--team-db',
-    '--transport',
-    '--host',
-    '--port',
-])
-
-const COMMIT_VALUE_FLAGS = [
-    '--msg',
-    '-m',
-    '--message',
-    '--history',
-    '--history-file',
-    '--impact',
-    '--trust',
-    '--confidence',
-    '--validation',
-    '--significance',
-    '--category',
-    '--cwd',
-    '--add',
-    '--journal-project',
-    '--session-id',
-    '--tags',
-    '--tag',
-    '--relate',
-] as const
-
-function getDefaultSubcommand(cmd: Command): Command | undefined {
-    const desc = Object.getOwnPropertyDescriptor(cmd, '_defaultCommandName')
-    const defaultName = typeof desc?.value === 'string' ? desc.value : undefined
-    if (defaultName === undefined) return undefined
-    return cmd.commands.find((c) => c.name() === defaultName)
-}
-
-function addCommandValueFlags(cmd: Command, targetSet: Set<string>): void {
-    for (const opt of cmd.options) {
-        if (opt.required || opt.optional) {
-            if (opt.short !== undefined) targetSet.add(opt.short)
-            if (opt.long !== undefined) targetSet.add(opt.long)
-        }
-    }
-}
-
-function collectValueTakingFlags(argv: readonly string[], rootProgram?: Command): Set<string> {
-    if (rootProgram === undefined) return FALLBACK_VALUE_FLAGS
-    const flags = new Set<string>()
-    const defaultFlags = new Set<string>()
-    let currentCmd: Command = rootProgram
-    addCommandValueFlags(currentCmd, flags)
-    const refreshDefaultFlags = (cmd: Command): void => {
-        defaultFlags.clear()
-        const def = getDefaultSubcommand(cmd)
-        if (def !== undefined) addCommandValueFlags(def, defaultFlags)
-    }
-    refreshDefaultFlags(currentCmd)
-
-    let expectValue = false
-    for (let i = 2; i < argv.length; i++) {
-        const tok = argv[i]
-        if (tok === undefined) break
-        if (expectValue) {
-            expectValue = false
-            continue
-        }
-        if (tok === '--') break
-        if (tok.startsWith('-')) {
-            const eqIdx = tok.indexOf('=')
-            const rawFlag = eqIdx === -1 ? tok : tok.slice(0, eqIdx)
-            const normFlag = rawFlag.startsWith('--') ? rawFlag.replace(/_/g, '-') : rawFlag
-            if (eqIdx === -1 && (flags.has(normFlag) || defaultFlags.has(normFlag))) {
-                expectValue = true
-            }
-            continue
-        }
-        const sub = currentCmd.commands.find(
-            (c) => c.name() === tok || c.aliases().includes(tok)
-        )
-        if (sub !== undefined) {
-            currentCmd = sub
-            addCommandValueFlags(currentCmd, flags)
-            if (sub.name() === 'commit') {
-                for (const f of COMMIT_VALUE_FLAGS) flags.add(f)
-            }
-            refreshDefaultFlags(currentCmd)
-        }
-    }
-    for (const f of defaultFlags) flags.add(f)
-    return flags
-}
-
-/** Auto-heal snake_case flag names to kebab-case while preserving flag values and post-'--' arguments. */
-export function normalizeCliArgv(argv: readonly string[], rootProgram?: Command): string[] {
-    const valueFlags = collectValueTakingFlags(argv, rootProgram)
-    let pastDoubleDash = false
-    let expectValue = false
-    return argv.map((arg) => {
-        if (pastDoubleDash) return arg
-        if (expectValue) {
-            expectValue = false
-            return arg
-        }
-        if (arg === '--') {
-            pastDoubleDash = true
-            return arg
-        }
-        if (arg.startsWith('--')) {
-            const eqIdx = arg.indexOf('=')
-            const normalizedFlag =
-                eqIdx === -1 ? arg.replace(/_/g, '-') : arg.slice(0, eqIdx).replace(/_/g, '-')
-            if (eqIdx === -1 && valueFlags.has(normalizedFlag)) {
-                expectValue = true
-            }
-            return eqIdx === -1 ? normalizedFlag : normalizedFlag + arg.slice(eqIdx)
-        }
-        if (/^-[^-]$/.test(arg) && valueFlags.has(arg)) {
-            expectValue = true
-        }
-        return arg
-    })
 }
 
 export function withGroup(command: Command, groupName: string, configurer: (cmd: Command) => void): Command {
@@ -400,14 +241,16 @@ export function createProgram(): Command {
             // Ensure error messages strictly go to stderr to maintain stdout discipline
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
-                void import('../utils/issue-logger.js').then(({ logAgentIssue }) => {
-                    logAgentIssue({
-                        source: 'CLI',
-                        action: 'commander-parsing',
-                        input: process.argv.slice(2),
-                        error: str.trim()
-                    });
-                });
+                void import('../utils/issue-logger.js')
+                    .then(({ logAgentIssue }) => {
+                        logAgentIssue({
+                            source: 'CLI',
+                            action: 'commander-parsing',
+                            input: process.argv.slice(2),
+                            error: str.trim()
+                        });
+                    })
+                    .catch(() => undefined);
 
                 if (str.includes('unknown option')) {
                     write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${str}`)
@@ -422,30 +265,4 @@ export function createProgram(): Command {
     })
 
     return program
-}
-
-export function extractCommitForwardArgs(
-    rawTail: readonly string[],
-    program: Command,
-    fallbackArgs: readonly string[]
-): string[] {
-    const valueFlags = new Set<string>()
-    addCommandValueFlags(program, valueFlags)
-    const defaultSub = getDefaultSubcommand(program)
-    if (defaultSub !== undefined) addCommandValueFlags(defaultSub, valueFlags)
-    let expectValue = false
-    for (let i = 0; i < rawTail.length; i++) {
-        const token = rawTail[i]
-        if (token === undefined) break
-        if (expectValue) {
-            expectValue = false
-            continue
-        }
-        if (token === '--') break
-        if (token === 'commit') return rawTail.slice(i + 1)
-        if (token.startsWith('-') && !token.includes('=')) {
-            expectValue = valueFlags.has(token.startsWith('--') ? token.replace(/_/g, '-') : token)
-        }
-    }
-    return [...fallbackArgs]
 }

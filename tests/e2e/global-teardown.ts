@@ -49,9 +49,14 @@ async function listWindowsNodeProcesses(): Promise<ProcessRow[]> {
     const rows: ProcessRow[] = []
     for (const item of items) {
         if (typeof item !== 'object' || item === null) continue
-        const rec = item as { ProcessId?: unknown; CommandLine?: unknown }
-        if (typeof rec.ProcessId === 'number' && Number.isSafeInteger(rec.ProcessId) && typeof rec.CommandLine === 'string') {
-            rows.push({ pid: rec.ProcessId, commandLine: rec.CommandLine })
+        if (
+            'ProcessId' in item &&
+            'CommandLine' in item &&
+            typeof item.ProcessId === 'number' &&
+            Number.isSafeInteger(item.ProcessId) &&
+            typeof item.CommandLine === 'string'
+        ) {
+            rows.push({ pid: item.ProcessId, commandLine: item.CommandLine })
         }
     }
     return rows

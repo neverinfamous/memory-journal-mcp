@@ -1,9 +1,11 @@
 import path from 'node:path'
 import Database from 'better-sqlite3'
 
+const envMjDbPath = process.env['MEMORY_JOURNAL_DB_PATH']?.trim()
+const envDbPath = process.env['DB_PATH']?.trim()
 const dbPath =
-    process.env['MEMORY_JOURNAL_DB_PATH'] ??
-    process.env['DB_PATH'] ??
+    (envMjDbPath !== undefined && envMjDbPath !== '' ? envMjDbPath : undefined) ??
+    (envDbPath !== undefined && envDbPath !== '' ? envDbPath : undefined) ??
     path.resolve(process.cwd(), 'data/memory_journal.db')
 let db: Database.Database | undefined
 try {

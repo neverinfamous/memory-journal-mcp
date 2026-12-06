@@ -6,10 +6,8 @@ import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import { isForbiddenProjectKey } from './project-registry-guards.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import {
-    applyReloadedBriefingScope,
     buildInitialBaselines,
     seedInitialBriefingScopeFromFile,
-    reloadBriefingConfigKeys,
     type BriefingBaselineMap,
     type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
@@ -20,13 +18,12 @@ import {
 } from './config-manager-helpers.js'
 import {
     applyMutatedProvenance,
-    resolveReloadedCodemode,
-    resolveReloadedToolFilter,
     type ConfigProvenanceState,
     type ReloadedBriefingScopeResult,
 } from './config-manager-reload.js'
 import {
     commitReloadNonBriefingValues,
+    computeReloadUpdates,
     restoreProvenance,
     snapshotProvenance,
     syncPersistedLastFileValues,
@@ -405,64 +402,35 @@ export class ConfigManager extends EventEmitter {
                 throw new Error('Configuration file root must be a JSON/YAML object')
             }
 
-            const updates: Partial<DynamicConfig> = {}
-            const filterRes = resolveReloadedToolFilter(
+            const computed = computeReloadUpdates({
                 parsed,
-                this.config.rawToolFilter,
-                this.cliEnvBaseline.rawToolFilter,
-                this.toolFilterFromFile,
-                this.lastFileNonBriefing.toolFilter,
-                true
-            )
-            if (filterRes.hasUpdate) updates.rawToolFilter = filterRes.nextRawToolFilter
+                config: this.config,
+                cliEnvBaseline: this.cliEnvBaseline,
+                toolFilterFromFile: this.toolFilterFromFile,
+                initialCodemodeFullAccess: this.initialCodemodeFullAccess,
+                codemodeBaseline: this.codemodeBaseline,
+                initialBriefingBaseline: this.initialBriefingBaseline,
+                briefingKeysFromFile: this.briefingKeysFromFile,
+                lastFileBriefingValues: this.lastFileBriefingValues,
+                defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
+                defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
+                lastFileNonBriefing: this.lastFileNonBriefing,
+            })
 
-            const codemodeRes = resolveReloadedCodemode(
-                parsed,
-                this.config.codemodeInternalFullAccess,
-                this.initialCodemodeFullAccess,
-                this.codemodeBaseline
-            )
-            if (codemodeRes.hasUpdate) updates.codemodeInternalFullAccess = codemodeRes.nextCodemode
-
-            const bc = { ...this.config.briefingConfig }
-            const nextBriefingKeysFromFile = new Set(this.briefingKeysFromFile)
-            const nextLastFileBriefingValues = new Map(this.lastFileBriefingValues)
-            const bcKeyChanged = reloadBriefingConfigKeys(
-                parsed,
-                bc,
-                this.initialBriefingBaseline,
-                nextBriefingKeysFromFile,
-                nextLastFileBriefingValues
-            )
-            const scopeOutcome = applyReloadedBriefingScope(
-                parsed,
-                bc,
-                this.cliEnvBaseline,
-                {
-                    defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
-                    defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
-                },
-                this.lastFileNonBriefing
-            )
-
-            if (bcKeyChanged || scopeOutcome.changed) {
-                updates.briefingConfig = bc
-            }
-
-            if (Object.keys(updates).length > 0) {
-                this.updateConfig(updates, false) // false = don't persist back, we just read it!
+            if (Object.keys(computed.updates).length > 0) {
+                this.updateConfig(computed.updates, false) // false = don't persist back, we just read it!
                 logger.info('Hot-reloaded dynamic configuration from file', { module: 'ConfigManager' })
             }
 
             // [INVARIANT] Commit reload provenance only after updateConfig succeeds so
             // rejected reloads never wedge briefing keys or filter provenance.
             this.commitReloadProvenance(
-                filterRes.nextToolFilterFromFile,
-                filterRes.nextLastFileToolFilter,
-                codemodeRes.nextCodemodeFromFile,
-                nextBriefingKeysFromFile,
-                nextLastFileBriefingValues,
-                scopeOutcome
+                computed.nextToolFilterFromFile,
+                computed.nextLastFileToolFilter,
+                computed.nextCodemodeFromFile,
+                computed.nextBriefingKeysFromFile,
+                computed.nextLastFileBriefingValues,
+                computed.scopeOutcome
             )
             return 'processed'
         } catch (e: unknown) {

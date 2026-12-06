@@ -125,7 +125,7 @@ function wireStdioTransportCloseAndSignals(
         activeMetricsPath: string | undefined
         closeDatabases: () => void
     }
-): void {
+): () => void {
     let stdioShutdownStarted = false
     const handleStdioShutdown = (): void => {
         if (stdioShutdownStarted) return
@@ -155,8 +155,10 @@ function wireStdioTransportCloseAndSignals(
         handleStdioShutdown()
     }
 
-    process.on('SIGINT', handleStdioShutdown)
-    process.on('SIGTERM', handleStdioShutdown)
+    return () => {
+        process.on('SIGINT', handleStdioShutdown)
+        process.on('SIGTERM', handleStdioShutdown)
+    }
 }
 
 export async function startSelectedTransport(params: {
@@ -182,7 +184,7 @@ export async function startSelectedTransport(params: {
     if (options.transport === 'stdio') {
         const stdioTransport = new StdioServerTransport()
         const server = getServerInstance()
-        wireStdioTransportCloseAndSignals(stdioTransport, {
+        const attachSignals = wireStdioTransportCloseAndSignals(stdioTransport, {
             configManager,
             runtime,
             shutdownMetrics,
@@ -190,6 +192,7 @@ export async function startSelectedTransport(params: {
             closeDatabases,
         })
         await server.connect(stdioTransport)
+        attachSignals()
         globalSubscriptionManager.registerServer('stdio', server)
         logger.info('MCP server started on stdio', { module: 'McpServer' })
         return

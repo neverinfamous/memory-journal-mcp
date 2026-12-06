@@ -14,7 +14,7 @@ const inPath = values.in
 const outPath = values.out
 const key = process.env['MJ_DB_ENCRYPTION_KEY'] || process.env['DB_ENCRYPTION_KEY']
 
-if (!inPath || !outPath || !key) {
+if (inPath === undefined || inPath.trim() === '' || outPath === undefined || outPath.trim() === '' || !key) {
     console.error('Usage: DB_ENCRYPTION_KEY=<secret> npm run encrypt-db -- --in <plaintext.db> --out <encrypted.db>')
     console.error('Set MJ_DB_ENCRYPTION_KEY or DB_ENCRYPTION_KEY in the environment (CLI --key flag disabled to prevent process-table exposure).')
     process.exit(1)

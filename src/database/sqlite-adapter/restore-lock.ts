@@ -45,6 +45,7 @@ export function clearActiveInProcessRestoreLock(lockDir: string, expectedToken?:
 function writeLockFile(lockFile: string, nonce: string): void {
     fs.writeFileSync(lockFile, JSON.stringify({ pid: process.pid, timestamp: Date.now(), nonce }), {
         flag: 'wx',
+        mode: 0o600,
     })
 }
 
@@ -299,7 +300,7 @@ function reclaimAndRetryLockDir(
     // [INVARIANT] Retry with a non-recursive mkdir so a concurrent reclaimer loses with EEXIST
     // instead of both processes believing they own the lock.
     try {
-        fs.mkdirSync(lockDir)
+        fs.mkdirSync(lockDir, { mode: 0o700 })
     } catch (retryError: unknown) {
         if (hasErrorCode(retryError, 'EEXIST')) {
             throwContendedLockError(lockDir, retryError)
@@ -312,9 +313,9 @@ function reclaimAndRetryLockDir(
 /** Acquire the OS lock directory for restore, reclaiming it if the existing lock is stale. */
 export function acquireRestoreLock(lockDir: string, lockFile: string, runtime: unknown): string {
     const nonce = randomUUID()
-    fs.mkdirSync(path.dirname(lockDir), { recursive: true })
+    fs.mkdirSync(path.dirname(lockDir), { recursive: true, mode: 0o700 })
     try {
-        fs.mkdirSync(lockDir)
+        fs.mkdirSync(lockDir, { mode: 0o700 })
         writeLockFileGuarded(lockDir, lockFile, nonce)
     } catch (lockError: unknown) {
         if (!hasErrorCode(lockError, 'EEXIST')) {

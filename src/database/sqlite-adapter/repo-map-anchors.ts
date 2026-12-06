@@ -40,7 +40,7 @@ const MAX_ANCHOR_ROW_LIMIT = 1000
 const MAX_RECENT_IDS_PER_PATH = 3
 
 const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
-const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
+const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
 
 /**
  * Strip `#symbol` and `:line`/`:line-range` suffixes, normalize separators to POSIX `/`,
@@ -58,7 +58,7 @@ export function normalizeAnchorFilePath(raw: string): string | null {
     if (posix === '') return null
     const segments = posix.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..' || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
             return null
         }
     }

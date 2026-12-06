@@ -2,7 +2,7 @@ import { ValidationError } from '../../../../types/errors.js'
 
 const CONTROL_CHARS_RE = /[\p{Cc}\u2028\u2029]/u
 const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
-const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
+const WIN32_RESERVED_SEGMENT_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
 const ANCHOR_LINE_SUFFIX_RE = /(:L?\d+(?:[-:]L?\d+)?)$/i
 const MAX_ANCHOR_PATH_LEN = 500
 
@@ -53,7 +53,7 @@ export function normalizeSearchAnchorPath(raw: string): string {
 
     const segments = filePart.split('/')
     for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..' || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
+        if (seg === '' || seg === '.' || seg === '..' || /[. ]$/.test(seg) || WIN32_RESERVED_SEGMENT_RE.test(seg)) {
             throw new ValidationError(`Invalid anchor_path segment: '${seg}'.`)
         }
     }
@@ -187,4 +187,66 @@ export function appendStructuralFilterConditions(
         conditions.push('e.session_id = ?')
         params.push(options.sessionId.trim())
     }
+}
+
+export function selectSearchFromClause(
+    useMaterializedFtsOuter: boolean,
+    useFts: boolean,
+    ftsTable: 'fts_content' | 'fts_trigram',
+    needsImportance: boolean,
+    hasWsCte: boolean,
+    anchorSeedCteSql: string | undefined,
+    tagSeedCteSql: string | undefined,
+    joinClause: string
+): string {
+    if (useMaterializedFtsOuter) {
+        return `FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id ${joinClause}`
+    }
+    if (useFts) return `FROM ${ftsTable} fts CROSS JOIN memory_journal e ON e.id = fts.rowid ${joinClause}`
+    if (needsImportance && hasWsCte) {
+        return `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id ${joinClause}`
+    }
+    if (anchorSeedCteSql !== undefined) {
+        return `FROM anchor_hits ah CROSS JOIN memory_journal e ON e.id = ah.entry_id ${joinClause}`
+    }
+    if (tagSeedCteSql !== undefined) {
+        return `FROM tag_hits th CROSS JOIN memory_journal e ON e.id = th.entry_id ${joinClause}`
+    }
+    return `FROM memory_journal e ${joinClause}`
+}
+
+export function resolveSearchOrderExpressions(
+    sortBy: string | undefined,
+    useFts: boolean,
+    needsImportance: boolean,
+    useMaterializedFtsOuter: boolean,
+    useUnscopedEntityOrder: boolean
+): { orderExpr: string; outerOrderExpr: string } {
+    if (sortBy === 'blended' && useFts) {
+        const rankExpr = useMaterializedFtsOuter ? 'fts.fts_rank' : 'rank'
+        return {
+            orderExpr: `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, e.id DESC`,
+            outerOrderExpr: `((-top.fts_rank) * (1.0 + 0.35 * top.importanceScore)) DESC, e.timestamp DESC, e.id DESC`,
+        }
+    }
+    if (needsImportance) {
+        return {
+            orderExpr: `importanceScore DESC, e.timestamp DESC, e.id DESC`,
+            outerOrderExpr: `top.importanceScore DESC, e.timestamp DESC, e.id DESC`,
+        }
+    }
+    if (useFts) {
+        return {
+            orderExpr: `fts.rank, e.timestamp DESC, e.id DESC`,
+            outerOrderExpr: `top.fts_rank, e.timestamp DESC, e.id DESC`,
+        }
+    }
+    if (useUnscopedEntityOrder) {
+        // [INVARIANT] Unary `+` stops SQLite from preferring timestamp index over selective entity index on `*` queries.
+        return {
+            orderExpr: '+e.timestamp DESC, +e.id DESC',
+            outerOrderExpr: 'e.timestamp DESC, e.id DESC',
+        }
+    }
+    return { orderExpr: 'e.timestamp DESC, e.id DESC', outerOrderExpr: 'e.timestamp DESC, e.id DESC' }
 }

@@ -13,6 +13,8 @@ import {
     appendStructuralFilterConditions,
     buildAnchorSeedCte,
     normalizeSearchAnchorPath,
+    resolveSearchOrderExpressions,
+    selectSearchFromClause,
     type StructuralFilterOptions,
 } from './filter-clauses.js'
 
@@ -97,32 +99,6 @@ interface SearchSqlParts {
     hasMaterializedTopIds: boolean
 }
 
-function selectSearchFromClause(
-    useMaterializedFtsOuter: boolean,
-    useFts: boolean,
-    ftsTable: FtsTable,
-    needsImportance: boolean,
-    hasWsCte: boolean,
-    anchorSeedCteSql: string | undefined,
-    tagSeedCteSql: string | undefined,
-    joinClause: string
-): string {
-    if (useMaterializedFtsOuter) {
-        return `FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id ${joinClause}`
-    }
-    if (useFts) return `FROM ${ftsTable} fts CROSS JOIN memory_journal e ON e.id = fts.rowid ${joinClause}`
-    if (needsImportance && hasWsCte) {
-        return `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id ${joinClause}`
-    }
-    if (anchorSeedCteSql !== undefined) {
-        return `FROM anchor_hits ah CROSS JOIN memory_journal e ON e.id = ah.entry_id ${joinClause}`
-    }
-    if (tagSeedCteSql !== undefined) {
-        return `FROM tag_hits th CROSS JOIN memory_journal e ON e.id = th.entry_id ${joinClause}`
-    }
-    return `FROM memory_journal e ${joinClause}`
-}
-
 function buildSearchSqlParts(
     options: SearchQueryOptions | undefined,
     useFts: boolean,
@@ -179,22 +155,13 @@ function buildSearchSqlParts(
             options?.workflowRunId !== undefined ||
             (options?.sessionId !== undefined && options.sessionId.trim() !== ''))
 
-    let orderExpr = 'e.timestamp DESC, e.id DESC'
-    let outerOrderExpr = 'e.timestamp DESC, e.id DESC'
-    if (options?.sortBy === 'blended' && useFts) {
-        const rankExpr = useMaterializedFtsOuter ? 'fts.fts_rank' : 'rank'
-        orderExpr = `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `((-top.fts_rank) * (1.0 + 0.35 * top.importanceScore)) DESC, e.timestamp DESC, e.id DESC`
-    } else if (needsImportance) {
-        orderExpr = `importanceScore DESC, e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `top.importanceScore DESC, e.timestamp DESC, e.id DESC`
-    } else if (useFts) {
-        orderExpr = `fts.rank, e.timestamp DESC, e.id DESC`
-        outerOrderExpr = `top.fts_rank, e.timestamp DESC, e.id DESC`
-    } else if (useUnscopedEntityOrder) {
-        // [INVARIANT] Unary `+` stops SQLite from preferring timestamp index over selective entity index on `*` queries.
-        orderExpr = '+e.timestamp DESC, +e.id DESC'
-    }
+    const { orderExpr, outerOrderExpr } = resolveSearchOrderExpressions(
+        options?.sortBy,
+        useFts,
+        needsImportance,
+        useMaterializedFtsOuter,
+        useUnscopedEntityOrder
+    )
 
     const hasMaterializedTopIds =
         useFts ||

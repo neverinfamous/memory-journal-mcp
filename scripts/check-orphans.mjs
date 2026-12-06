@@ -23,7 +23,13 @@ const ORPHAN_ENTRIES_SQL = `
 
 function checkOrphans() {
     const defaultDbPath = resolve(process.cwd(), 'data', 'memory_journal.db')
-    const dbPath = process.argv[2] ?? process.env['DB_PATH'] ?? defaultDbPath
+    const cliArg = process.argv[2]
+    if (cliArg !== undefined && cliArg.trim() === '') {
+        console.error('Error: Database path argument must not be blank.')
+        process.exit(1)
+    }
+    const envDbPath = process.env['DB_PATH']?.trim()
+    const dbPath = cliArg ?? (envDbPath !== undefined && envDbPath !== '' ? envDbPath : defaultDbPath)
 
     let db
     let rawKey

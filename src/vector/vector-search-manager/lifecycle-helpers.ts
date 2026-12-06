@@ -74,7 +74,10 @@ export async function loadPipelineWithRetry(
     } catch (pipelineErr) {
         if (attempt < maxAttempts && isTransientFileLockError(pipelineErr)) {
             transformersModule.env['allowRemoteModels'] = true
-            await new Promise((r) => setTimeout(r, MODEL_LOAD_RETRY_DELAY_MS * attempt))
+            await new Promise<void>((r) => {
+                const timer = setTimeout(r, MODEL_LOAD_RETRY_DELAY_MS * attempt)
+                timer.unref()
+            })
             return loadPipelineWithRetry(
                 transformersModule,
                 modelName,

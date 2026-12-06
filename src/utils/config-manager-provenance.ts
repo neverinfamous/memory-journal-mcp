@@ -3,14 +3,20 @@
  * and mutation-provenance helpers for `ConfigManager` transactional file persistence.
  */
 
-import type {
-    BriefingConfigurableKey,
-    DynamicConfig,
-    LastFileScopeAndFilterValues,
+import {
+    applyReloadedBriefingScope,
+    reloadBriefingConfigKeys,
+    type BriefingBaselineMap,
+    type BriefingConfigurableKey,
+    type ConfigCliEnvBaseline,
+    type DynamicConfig,
+    type LastFileScopeAndFilterValues,
 } from './config-manager-helpers.js'
-import type {
-    ConfigProvenanceState,
-    ReloadedBriefingScopeResult,
+import {
+    resolveReloadedCodemode,
+    resolveReloadedToolFilter,
+    type ConfigProvenanceState,
+    type ReloadedBriefingScopeResult,
 } from './config-manager-reload.js'
 
 export interface ProvenanceSnapshot {
@@ -83,5 +89,84 @@ export function commitReloadNonBriefingValues(
         lastFileNonBriefing.defaultProjectNumber = scopeOutcome.nextLastFileDefaultProjectNumber
         lastFileNonBriefing.projectRegistryJson = scopeOutcome.nextLastFileProjectRegistryJson
         lastFileNonBriefing.projectRegistryFromFile = scopeOutcome.nextProjectRegistryFromFile
+    }
+}
+
+export interface ComputedReloadResult {
+    updates: Partial<DynamicConfig>
+    nextToolFilterFromFile: boolean
+    nextLastFileToolFilter: string | undefined
+    nextCodemodeFromFile: boolean
+    nextBriefingKeysFromFile: Set<BriefingConfigurableKey>
+    nextLastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>
+    scopeOutcome: ReloadedBriefingScopeResult
+}
+
+/** Compute config updates and next provenance snapshots from a parsed config file object. */
+export function computeReloadUpdates(params: {
+    parsed: Record<string, unknown>
+    config: DynamicConfig
+    cliEnvBaseline: ConfigCliEnvBaseline
+    toolFilterFromFile: boolean
+    initialCodemodeFullAccess: boolean
+    codemodeBaseline: boolean | undefined
+    initialBriefingBaseline: BriefingBaselineMap
+    briefingKeysFromFile: ReadonlySet<BriefingConfigurableKey>
+    lastFileBriefingValues: ReadonlyMap<BriefingConfigurableKey, number | boolean>
+    defaultWorkspaceIdFromFile: boolean
+    defaultProjectNumberFromFile: boolean
+    lastFileNonBriefing: LastFileScopeAndFilterValues
+}): ComputedReloadResult {
+    const updates: Partial<DynamicConfig> = {}
+    const filterRes = resolveReloadedToolFilter(
+        params.parsed,
+        params.config.rawToolFilter,
+        params.cliEnvBaseline.rawToolFilter,
+        params.toolFilterFromFile,
+        params.lastFileNonBriefing.toolFilter,
+        true
+    )
+    if (filterRes.hasUpdate) updates.rawToolFilter = filterRes.nextRawToolFilter
+
+    const codemodeRes = resolveReloadedCodemode(
+        params.parsed,
+        params.config.codemodeInternalFullAccess,
+        params.initialCodemodeFullAccess,
+        params.codemodeBaseline
+    )
+    if (codemodeRes.hasUpdate) updates.codemodeInternalFullAccess = codemodeRes.nextCodemode
+
+    const bc = { ...params.config.briefingConfig }
+    const nextBriefingKeysFromFile = new Set(params.briefingKeysFromFile)
+    const nextLastFileBriefingValues = new Map(params.lastFileBriefingValues)
+    const bcKeyChanged = reloadBriefingConfigKeys(
+        params.parsed,
+        bc,
+        params.initialBriefingBaseline,
+        nextBriefingKeysFromFile,
+        nextLastFileBriefingValues
+    )
+    const scopeOutcome = applyReloadedBriefingScope(
+        params.parsed,
+        bc,
+        params.cliEnvBaseline,
+        {
+            defaultWorkspaceIdFromFile: params.defaultWorkspaceIdFromFile,
+            defaultProjectNumberFromFile: params.defaultProjectNumberFromFile,
+        },
+        params.lastFileNonBriefing
+    )
+    if (bcKeyChanged || scopeOutcome.changed) {
+        updates.briefingConfig = bc
+    }
+
+    return {
+        updates,
+        nextToolFilterFromFile: filterRes.nextToolFilterFromFile,
+        nextLastFileToolFilter: filterRes.nextLastFileToolFilter,
+        nextCodemodeFromFile: codemodeRes.nextCodemodeFromFile,
+        nextBriefingKeysFromFile,
+        nextLastFileBriefingValues,
+        scopeOutcome,
     }
 }

@@ -267,7 +267,8 @@ function applyTemplateAndQuoteDelimiterHealing(
             executionCode,
             /(\b(?:mj\.)?(?:core\.|team\.|admin\.|search\.|io\.|github\.|git\.|backup\.)?(?:createEntry|teamCreateEntry|appendEntry|updateEntry|teamUpdateEntry|searchEntries|teamSearch|mj_create_entry|mjCreateEntry|mj_update_entry|mjUpdateEntry|mj_search_entries|mjSearchEntries)\s*\(\s*)`([\s\S]*?)`(?=\s*(?:,\s*|\)))/g,
             (match: string, prefix: string, content: string): string =>
-                statementKeywordsOrBraces.test(content)
+                statementKeywordsOrBraces.test(content) ||
+                (!hasAccidentalTaggedTemplateBackticks(match) && isValidJsScript(`${match})`))
                     ? match
                     : `${prefix}\`${escapeDelimiterChar(content, '`')}\``
         )
