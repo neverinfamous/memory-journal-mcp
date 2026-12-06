@@ -7,6 +7,109 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 ### Features
 
+- harden security and performance audit prompts with AP1-AP4 (pass 149) by **Chris LeRoux** ([9778330](https://github.com/neverinfamous/memory-journal-mcp/commit/977833079a66b126e2b6acebbc7165605b21cff6))
+- add Gemini 4 Carbon cost estimator to Datadog AI dashboard by **Chris LeRoux** ([e5c2302](https://github.com/neverinfamous/memory-journal-mcp/commit/e5c230291093568382d7665604cd98c9156f71fe))
+- harden ESLint rules and compact portable adversarial audit prompts (pass 146) by **Chris LeRoux** ([d1ac0ed](https://github.com/neverinfamous/memory-journal-mcp/commit/d1ac0ed79ccdd318a53fbf94bf29b45fd1dd4ff7))
+- add pass-144 security detectors for RPC ingress, SQL clauses, and memo singletons by **Chris LeRoux** ([71572df](https://github.com/neverinfamous/memory-journal-mcp/commit/71572dfa78fec8c74d26876d30b4a19f694d098d))
+- add anchor review baseline (migration 034) and 14d stale-anchor briefing window by **Chris LeRoux** ([e85b847](https://github.com/neverinfamous/memory-journal-mcp/commit/e85b8479d126d2441bd1823848ced48141d77b14))
+- add comment/AOC hygiene and path-neutrality gates to adversarial-plan-review by **Chris LeRoux** ([3576225](https://github.com/neverinfamous/memory-journal-mcp/commit/357622543bd6a4ae32adea6d5297f6b29efd866e))
+- standardize closed-loop AP*/SP* self-improvement across all 4 adversarial prompts by **Chris LeRoux** ([d4cc08c](https://github.com/neverinfamous/memory-journal-mcp/commit/d4cc08ce579eb7e8ea8897d1abf136aa8f2d7ea0))
+- harden adversarial-plan-review with shift-left audit gates by **Chris LeRoux** ([76f2b58](https://github.com/neverinfamous/memory-journal-mcp/commit/76f2b5838f81841bacc77c16a08948c5e05b1f7f))
+- add create_github_project tool for GitHub Projects v2 Kanban boards by **Chris LeRoux** ([adfac54](https://github.com/neverinfamous/memory-journal-mcp/commit/adfac54826d874b150345fbb4fc5bb92b8632b74))
+- add layered v1->v2 vector upgrades, background rebuilds, CLI --all-workspaces, and post-VACUUM WAL truncation by **Chris LeRoux** ([da0c4fd](https://github.com/neverinfamous/memory-journal-mcp/commit/da0c4fd586a468dbe4bc0fd0b4edc98af815e755))
+- add anchor-enriched chunk-pooled embeddings & non-destructive format versioning by **Chris LeRoux** ([dc456ca](https://github.com/neverinfamous/memory-journal-mcp/commit/dc456caf3f828edbcc7a79a1617b9963421f1dc3))
+- add structural filters, compact mode, universal highlights & isolated 1-hop neighbors by **Chris LeRoux** ([1a49f02](https://github.com/neverinfamous/memory-journal-mcp/commit/1a49f026169f42e623feecdb475190e5213d7bf8))
+- add Migration 029 fts_trigram, backup guards, cascade routing & hot-path fixes by **Chris LeRoux** ([a366efc](https://github.com/neverinfamous/memory-journal-mcp/commit/a366efccf51379c7d96c64fac3661601500725a8))
+
+### Bug Fixes
+
+- exclude suggested_links from primary array proxy forwarding by **Chris LeRoux** ([e834bcb](https://github.com/neverinfamous/memory-journal-mcp/commit/e834bcbc511fcd5f830ceaafb5a17414a9eb3d21))
+- deep-unwrap result proxies before RPC postMessage by **Chris LeRoux** ([a1207ec](https://github.com/neverinfamous/memory-journal-mcp/commit/a1207ec1c737218036d1d49a600cdf8b13b3dce4))
+- preserve description key for create_github_project by **Chris LeRoux** ([80b82ff](https://github.com/neverinfamous/memory-journal-mcp/commit/80b82ffc544be55a172c789959af097551c22aa0))
+- complete structured error fields across core, admin, github, team, and dummy-healing by **Chris LeRoux** ([8d11aa7](https://github.com/neverinfamous/memory-journal-mcp/commit/8d11aa77efb1820c192513802158c0a0fe31c224))
+- add suggestion field to remaining structured error responses by **Chris LeRoux** ([54b0f2f](https://github.com/neverinfamous/memory-journal-mcp/commit/54b0f2f0ac979acfa74755c1d5777d52281c58e4))
+- add structured error fields to codemode and vector rebuild failures by **Chris LeRoux** ([483d8bd](https://github.com/neverinfamous/memory-journal-mcp/commit/483d8bd6cfc7c3ea0909a6be7b024393447d74cb))
+- complete structured error fields in vector and staleness handlers by **Chris LeRoux** ([a7944a6](https://github.com/neverinfamous/memory-journal-mcp/commit/a7944a681ba06dc910dfac52b18b68f11b469c69))
+- complete structured error fields in admin, close-issue, and codemode by **Chris LeRoux** ([f17585f](https://github.com/neverinfamous/memory-journal-mcp/commit/f17585f70d60a6097229a82efd793c463bd58f8a))
+- add explicit withCacheHints(0, none) to remaining dynamic resources by **Chris LeRoux** ([63917f3](https://github.com/neverinfamous/memory-journal-mcp/commit/63917f3fec635f1787e93ad3fe532980c52ef319))
+- update test-cm-github-part-2a tool count to 19 by **Chris LeRoux** ([c5e2e05](https://github.com/neverinfamous/memory-journal-mcp/commit/c5e2e05b6219ccbce740c7f681bcbe4794217ad2))
+- add create_github_project UI cleanup reminders, SSoT fixes, and cache hints by **Chris LeRoux** ([89e6714](https://github.com/neverinfamous/memory-journal-mcp/commit/89e67149b829c5adbc6302e28526842140a2c723))
+- restore blank session_id inheritance and guard racy-stat backup cache by **Chris LeRoux** ([ddca036](https://github.com/neverinfamous/memory-journal-mcp/commit/ddca036ed10027df4ad424dbb212cc2f595d7fa4))
+- add compact/max_content_chars to date-range and get-by-id, strip batch envelope session_id by **Chris LeRoux** ([9ad5aea](https://github.com/neverinfamous/memory-journal-mcp/commit/9ad5aeab5ec0894943255f13e6a6d0c8b011126b))
+- remediate pass 147 convergence low findings by **Chris LeRoux** ([91b1bef](https://github.com/neverinfamous/memory-journal-mcp/commit/91b1bef0ff00b4aa68fbdb69d27308674debd63e))
+- remediate pass 147 code-quality findings and complexity hotspots by **Chris LeRoux** ([cf14b58](https://github.com/neverinfamous/memory-journal-mcp/commit/cf14b580e126fa19afab32f11ec3cb927fcf243b))
+- regenerate code-map and isolate Code Mode rate limit in graph-briefing-pivots by **Chris LeRoux** ([985d011](https://github.com/neverinfamous/memory-journal-mcp/commit/985d011ee749843579551e8ae274abbbe88f2066))
+- verify intermediate directory segments in detectCodeMapSummary by **Chris LeRoux** ([dea87e5](https://github.com/neverinfamous/memory-journal-mcp/commit/dea87e53ce13abb4a9ada6a8ddb6be1b026fba17))
+- enforce function length, CLI scope parity, and code-map symlink containment by **Chris LeRoux** ([557d461](https://github.com/neverinfamous/memory-journal-mcp/commit/557d4616dbff58af7d7c26c2d2f4b92d6882ed95))
+- round 20 strip provenance parentheticals before active-thread clip by **Chris LeRoux** ([d78ec3a](https://github.com/neverinfamous/memory-journal-mcp/commit/d78ec3a05b83f7cb30dea7cb64d0ecc6d66b8e16))
+- round 19 collapse short hex commit SHAs in active threads by **Chris LeRoux** ([03af6ec](https://github.com/neverinfamous/memory-journal-mcp/commit/03af6ecc3c1fad53beb332572bc54e1bdf953456))
+- round 18 dirty-touch recap filter and preview link/frontmatter stripping by **Chris LeRoux** ([2c4c2f7](https://github.com/neverinfamous/memory-journal-mcp/commit/2c4c2f70c7078850b3340648955067494e50021e))
+- route memory://skills excerpts through extractPreview and strip GFM alerts by **Chris LeRoux** ([8ed416a](https://github.com/neverinfamous/memory-journal-mcp/commit/8ed416a39da9d56e280da141961fe1dcd964bf1e))
+- round 14 exclude session-summary hubs from active threads by **Chris LeRoux** ([d957293](https://github.com/neverinfamous/memory-journal-mcp/commit/d95729399d0a35e4001623845b170ef7f58b764a))
+- round 13 span ellipsis, capped counts, fan-out gate, and hygiene by **Chris LeRoux** ([d0e77c0](https://github.com/neverinfamous/memory-journal-mcp/commit/d0e77c00ea016bba0bb71cff234e60efd1f98421))
+- round 12 code-span preview clipping and duplicate active-thread collapse by **Chris LeRoux** ([5a5a9f5](https://github.com/neverinfamous/memory-journal-mcp/commit/5a5a9f5c486f0b6a326e862050be1d97acedbc62))
+- round 11 commit-narrative window starvation, maintenance collapse, and stale-anchor thread dedup by **Chris LeRoux** ([ac23a96](https://github.com/neverinfamous/memory-journal-mcp/commit/ac23a969f90c5fdabf97be732d5ada629a7c4b6e))
+- round 10 fan-out overlap, pivot signal quality, string booleans, and cache dedup by **Chris LeRoux** ([1f31ab9](https://github.com/neverinfamous/memory-journal-mcp/commit/1f31ab9ebe5781216c2001cbf34513d577333bed))
+- harden round 8 config reload provenance, line-range anchors, and team anchor updates by **Chris LeRoux** ([2d13e47](https://github.com/neverinfamous/memory-journal-mcp/commit/2d13e47039f4c93bfad9559905930435a526e62c))
+- close round-7 config, repo-map anchor, control-flag, and batch-anchor gaps by **Chris LeRoux** ([b193e2e](https://github.com/neverinfamous/memory-journal-mcp/commit/b193e2e0eaf7de7e4f0898b32284369b7a98f273))
+- block pre-handler over-padded flag promotion, align orphan ratios, and scope recent/significant (round 6) by **Chris LeRoux** ([1f14a99](https://github.com/neverinfamous/memory-journal-mcp/commit/1f14a99743c7abb72f30b39d72db9a26796b4adf))
+- isolate HTTP context.github, cap over-padded flags, and filter overflow summaries (round 5) by **Chris LeRoux** ([16f17a5](https://github.com/neverinfamous/memory-journal-mcp/commit/16f17a501e61fed808c5134536dbe1a3e5a958f3))
+- close HTTP CWD leak, control-flag cap drift, and Latest tiering (round 4) by **Chris LeRoux** ([83a808c](https://github.com/neverinfamous/memory-journal-mcp/commit/83a808cb927997cd4f94e82a388f53af89eed90d))
+- disable read-only audit validation and embed Pass 145 AP1-AP3 gates by **Chris LeRoux** ([d5fbb45](https://github.com/neverinfamous/memory-journal-mcp/commit/d5fbb453ab1358c76644bdb17d71e1f43804a9d3))
+- fail closed on capped semantic scan, restore open-only PR fetch, and tighten audit prompt (AP1-AP2) by **Chris LeRoux** ([2bc06b1](https://github.com/neverinfamous/memory-journal-mcp/commit/2bc06b1697d4e9175c7221d3742702fdb205906b))
+- de-noise stale anchors and active threads, log silent catches, trim briefing waste by **Chris LeRoux** ([229a29c](https://github.com/neverinfamous/memory-journal-mcp/commit/229a29c95ccdcca8cd1b7e1f786c5587bb1a9214))
+- fail closed on malformed JSON wrapper context strings and align optimizer vector guidance by **Chris LeRoux** ([0b0e32e](https://github.com/neverinfamous/memory-journal-mcp/commit/0b0e32e0ce680bef59d9b6289eeac1ef7240d325))
+- remediate code-quality audit findings in standardize-prompts suite and add AP1-AP2 by **Chris LeRoux** ([7db100d](https://github.com/neverinfamous/memory-journal-mcp/commit/7db100d0fe7aeaeef49d2aa30222e0258a6d1fe1))
+- harden workspace/latestEntry sanitization and section formatting in server-instructions.ts by **Chris LeRoux** ([39e99c7](https://github.com/neverinfamous/memory-journal-mcp/commit/39e99c7ef416df4e8b01970f8faed17ab628c6eb))
+- align OpenMetrics v2 overlay, Grafana start_period, and relay headers by **Chris LeRoux** ([28d28ed](https://github.com/neverinfamous/memory-journal-mcp/commit/28d28ed86354206243e2257a623326275753050e))
+- use service DNS name in example datadog-labels overlay by **Chris LeRoux** ([c7d0f69](https://github.com/neverinfamous/memory-journal-mcp/commit/c7d0f69170edd932bcad2da405549c48010e9a82))
+- remove personal dashboard IDs and sync infra docs by **Chris LeRoux** ([1378a97](https://github.com/neverinfamous/memory-journal-mcp/commit/1378a97a32d0873460023a467f3e6ed48d800f28))
+- remediate pass 128 token-estimator, prompt-alias, and recovery findings by **Chris LeRoux** ([191eafa](https://github.com/neverinfamous/memory-journal-mcp/commit/191eafa3afd6e31b6d60611daa24528264c4344c))
+- remediate pass 127 codemode and batch scope findings by **Chris LeRoux** ([372ebca](https://github.com/neverinfamous/memory-journal-mcp/commit/372ebcaafd2efe5b68833356bea735521774ca5a))
+- remediate Pass 126 code-quality findings and dead exports by **Chris LeRoux** ([429ecef](https://github.com/neverinfamous/memory-journal-mcp/commit/429ecef0c6116158d5014f8c51a91da800981440))
+- remediate Pass 125 code-quality findings and complexity hotspots by **Chris LeRoux** ([8152398](https://github.com/neverinfamous/memory-journal-mcp/commit/8152398057f63fac2ad723699ad0b5270073849a))
+- harden create_github_project GraphQL lookups, egress sanitization, and alias normalization by **Chris LeRoux** ([b8d4d41](https://github.com/neverinfamous/memory-journal-mcp/commit/b8d4d4110e2388cff9eed64b5c635d23aaff54d0))
+- keep foreground rebuildOpts pure and guard partial manager mocks in post-boot format-upgrade timer by **Chris LeRoux** ([1ac5c04](https://github.com/neverinfamous/memory-journal-mcp/commit/1ac5c046d9fa7bc67abcd569e5b80bedde85a4d7))
+- harden background rebuild maintenance gate, Team RBAC/filter briefing parity, timer cancellation, and dispose drain by **Chris LeRoux** ([d3b1302](https://github.com/neverinfamous/memory-journal-mcp/commit/d3b130200939b991e066c586151232d8d39f1041))
+- round SQL importanceScore to 2 decimals to prevent OFFSET pagination duplicates across merged stores by **Chris LeRoux** ([4afb464](https://github.com/neverinfamous/memory-journal-mcp/commit/4afb464ab301aefac6b24ef9137f14ab82f0c0ee))
+- guard null dbAdapter in addEntry, skip relaxed-OR on single hyphenated slugs, and align 3 tests by **Chris LeRoux** ([f7ae09b](https://github.com/neverinfamous/memory-journal-mcp/commit/f7ae09b9bdc931809215a9affcb5cf7eb6e4ec64))
+- prevent startup auto-rebuild from forcing full v1-to-v2 re-embed by **Chris LeRoux** ([6a3d861](https://github.com/neverinfamous/memory-journal-mcp/commit/6a3d8610903fcdfc09f2a7c9875f6513c54797c7))
+- skip prepublishOnly in publish-npm and enable workflow_dispatch (#690) by **Chris LeRoux** ([5321f65](https://github.com/neverinfamous/memory-journal-mcp/commit/5321f65d74114ff5e9e6161a71dfce93c206b38b))
+- skip prepublishOnly in publish-npm and enable workflow_dispatch by **Chris LeRoux** ([0843b50](https://github.com/neverinfamous/memory-journal-mcp/commit/0843b50e8c7df569b2fc1f006c03b7cadbf09dca))
+
+### Performance
+
+- de-isolate transformers suites, switch handler DBs to :memory:, and optimize slow fixtures by **Chris LeRoux** ([36c78f9](https://github.com/neverinfamous/memory-journal-mcp/commit/36c78f9b3fc2035223bc128238045cd3063e8b14))
+- de-isolate 26 tests, clone git templates, split monolith, and quiet test logs by **Chris LeRoux** ([cc9670e](https://github.com/neverinfamous/memory-journal-mcp/commit/cc9670e5a7ab88d592f576e636175f96f097b065))
+- hoist DEFAULT_SECURITY_CONFIG references out of validateSandboxCode hot path by **Chris LeRoux** ([0448756](https://github.com/neverinfamous/memory-journal-mcp/commit/0448756747db847baae64f2a113d8adbd1c3be1b))
+- avoid cloning canonical entry/search/mutation RPC payloads by **Chris LeRoux** ([fcfbb2d](https://github.com/neverinfamous/memory-journal-mcp/commit/fcfbb2d4733998ee9345b368b7657330186b2e52))
+- cache sandbox validation and healing, lazy virtual proxies, and conditional RPC clones by **Chris LeRoux** ([1b957cc](https://github.com/neverinfamous/memory-journal-mcp/commit/1b957cc1f4f08e8c63189a093738dede060249de))
+- remediate pass 148 performance findings and lazy worker root proxy by **Chris LeRoux** ([ec4702b](https://github.com/neverinfamous/memory-journal-mcp/commit/ec4702b79c6110322deec4c8628a4755ddef1622))
+- finalize pass 141 low fix and full-suite alignments by **Chris LeRoux** ([e130c46](https://github.com/neverinfamous/memory-journal-mcp/commit/e130c466a1b9ad9d1a58501e387f7fbb790ac752))
+- remediate pass 139 findings in domains A and D by **Chris LeRoux** ([52512da](https://github.com/neverinfamous/memory-journal-mcp/commit/52512daf41565ec8184fc4c685d0635f18d3293d))
+- remediate pass 138 performance findings across domains A-D by **Chris LeRoux** ([b73e46b](https://github.com/neverinfamous/memory-journal-mcp/commit/b73e46baafb35caf1882deb83073ef34424bf8d0))
+- remediate pass 137 performance findings and enforce targeted intermediate tests by **Chris LeRoux** ([194129c](https://github.com/neverinfamous/memory-journal-mcp/commit/194129c316a39fa6f45859dbee7dfb198f76039e))
+- remediate pass 136 query, sandbox, batch-scope, and vendor findings by **Chris LeRoux** ([112930e](https://github.com/neverinfamous/memory-journal-mcp/commit/112930e14b1969bb110b252d95fa200c7359fa5a))
+- remediate Pass 135 performance audit findings (Migration 033 + Domains A-D) by **Chris LeRoux** ([2440d30](https://github.com/neverinfamous/memory-journal-mcp/commit/2440d305b94d1d7cbe9d47a394ef158f5a39351e))
+- remediate pass 134 performance findings (0C/4H/13M/9L) by **Chris LeRoux** ([2bfdaed](https://github.com/neverinfamous/memory-journal-mcp/commit/2bfdaedaa47cea462687e4ff5ce816e98b49339c))
+- Pass 133 audit remediations and Migration 032 across Domains A-D by **Chris LeRoux** ([f5dcfa0](https://github.com/neverinfamous/memory-journal-mcp/commit/f5dcfa0724fbaa0a5d7e84f8cf71d7de49c23959))
+- Pass 132 audit remediations across Domains A-D by **Chris LeRoux** ([42a4dc4](https://github.com/neverinfamous/memory-journal-mcp/commit/42a4dc4140d6b07c8a4763a4d2a744b696f66032))
+- Pass 131 audit remediations across Domains A-D by **Chris LeRoux** ([ff609ea](https://github.com/neverinfamous/memory-journal-mcp/commit/ff609ead42b9a3038638be8a97967e7e28b4ac86))
+- resolve Pass 130 audit findings (H1-H4, M1-M9, L1-L11) by **Chris LeRoux** ([723d82e](https://github.com/neverinfamous/memory-journal-mcp/commit/723d82effc0a4d10a9cdd038be56a508eb4c8e6e))
+- convert fts_trigram to detail=none (Migration 030) and add Recall@5/10 retrieval harness by **Chris LeRoux** ([a629f3a](https://github.com/neverinfamous/memory-journal-mcp/commit/a629f3a38f753df2314a22923e11371a9a2a3031))
+
+### Security
+
+- cap RPC concurrency and serialized byte size, guard JSON healer cache by **Chris LeRoux** ([da04faa](https://github.com/neverinfamous/memory-journal-mcp/commit/da04faaba8093fd352b31bf9a956d71dcef3f82e))
+- remediate pass 141 findings across context bounds, url ws, and resource roots by **Chris LeRoux** ([7238b78](https://github.com/neverinfamous/memory-journal-mcp/commit/7238b786d32602aeb330635da50ed455ce55e4b0))
+- remediate pass 140 findings across auth, repo-map, and codemode by **Chris LeRoux** ([5d416fb](https://github.com/neverinfamous/memory-journal-mcp/commit/5d416fb1c2627ff1f45118bef57b1a3f52adbf97))
+
+_79 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v10.0.0 - 2026-12-03]
+
+### Features
+
 - enforce structural parsers over fragile regexes in audit prompts (pass 122) by **Chris LeRoux** ([ff64b61](https://github.com/neverinfamous/memory-journal-mcp/commit/ff64b61581f68ae8c6ec74d070f75e162ada9da5))
 - bump AUDIT_PROMPT_REVISION to pass120 and flag pre-truncation ExternalCopy log bridges by **Chris LeRoux** ([d0ff0e6](https://github.com/neverinfamous/memory-journal-mcp/commit/d0ff0e62cca3533d02527f649b593dc0e765f90f))
 - harmonize CMS-02/04 closed-loop prompts and apply AP1-AP4 adversarial-audit-skill refinements by **Chris LeRoux** ([e0d6bdb](https://github.com/neverinfamous/memory-journal-mcp/commit/e0d6bdbbea715319529f05be9999f9bef644743a))
@@ -46,6 +149,11 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 ### Bug Fixes
 
+- use distinct concurrency groups in reusable workflows (#689) by **Chris LeRoux** ([c6e228f](https://github.com/neverinfamous/memory-journal-mcp/commit/c6e228f7b8dcde72c1f196b634afd7b7655610f4))
+- use distinct concurrency groups in reusable workflows to prevent gatekeeper deadlock by **Chris LeRoux** ([58cba67](https://github.com/neverinfamous/memory-journal-mcp/commit/58cba67fca93dfba9b371aec9078796e6b154dc1))
+- skip optional onnxruntime-node CUDA download in Alpine build by **Chris LeRoux** ([7f4b714](https://github.com/neverinfamous/memory-journal-mcp/commit/7f4b7140899988dec4520d8429cf0d621f1aa732))
+- align overrides, Linux rollback/path tests, and CodeQL check by **Chris LeRoux** ([00d41a2](https://github.com/neverinfamous/memory-journal-mcp/commit/00d41a2a2bdbaa48a8b3e70b34778a675c437d07))
+- avoid freezing host Intl and Temporal intrinsics in inner VM tests by **Chris LeRoux** ([4a6316c](https://github.com/neverinfamous/memory-journal-mcp/commit/4a6316c9d5624dd84b22dd54e652f8d0ea5d4c56))
 - tighten CMS-02 staleness chunks, harden CMS-04 restore guardrails, and sync commit vendor by **Chris LeRoux** ([43eea6c](https://github.com/neverinfamous/memory-journal-mcp/commit/43eea6c74544ecc924c3314a227cbfe801d81ee9))
 - strip HTML comments from Markdown titles without regex reassembly by **Chris LeRoux** ([7390520](https://github.com/neverinfamous/memory-journal-mcp/commit/73905200fb7c1d439326babd50085dc7ab2dfca4))
 - harden team I/O schemas, error parity, and Suite 12 prompt SSoT by **Chris LeRoux** ([d9b31d4](https://github.com/neverinfamous/memory-journal-mcp/commit/d9b31d4db01a9f6c2a5704952dcbb26fbb1f96a4))
@@ -419,6 +527,31 @@ This changelog is auto-generated from Git history using lib-git-history.
 - remediate pass 35 sandbox, ssrf, scope, and fencing findings by **Chris LeRoux** ([76d1dd4](https://github.com/neverinfamous/memory-journal-mcp/commit/76d1dd437838610f59ee234a91fa80862aa02ee0))
 - remediate Pass 33 adversarial findings (H1-H13, M1-M12, L1-L8, AP1-AP6) by **Chris LeRoux** ([846a905](https://github.com/neverinfamous/memory-journal-mcp/commit/846a905b55f5a6e5261c50e28f48151eb1cb8012))
 
+### Code Quality
+
+- harmonize update-badges.ts to db-mcp standard and extract commit helpers by **Chris LeRoux** ([5014475](https://github.com/neverinfamous/memory-journal-mcp/commit/50144758071b7376306ede9d98957c19229cdbce))
+- harmonize update-code-map.ts to audited script standard by **Chris LeRoux** ([029eb92](https://github.com/neverinfamous/memory-journal-mcp/commit/029eb92f5a97ba392d20932df6ab496e31ad5ebc))
+- resolve all eslint warnings across src by **Chris LeRoux** ([c70e75a](https://github.com/neverinfamous/memory-journal-mcp/commit/c70e75a59eb8f9343c2e455ce9b23da1708bb5df))
+- narrow create scope return type and trim watch-list files by **Chris LeRoux** ([88079d1](https://github.com/neverinfamous/memory-journal-mcp/commit/88079d1daab62ff2a7edba55b020ed007a2d703a))
+- extract sanitizeFailedSandboxResult to keep initWorker under 80 lines by **Chris LeRoux** ([2763afd](https://github.com/neverinfamous/memory-journal-mcp/commit/2763afdbac0ebe548cb52385ed0992278e9f4379))
+- vendor standalone commit pipeline, remove .agents, and inline CMS-04 healing by **Chris LeRoux** ([41da6ad](https://github.com/neverinfamous/memory-journal-mcp/commit/41da6adb249227dff100977fd00dbcd4f0af12c4))
+- remove maintainer-only mcp-heal prompt and untrack workflow by **Chris LeRoux** ([4880758](https://github.com/neverinfamous/memory-journal-mcp/commit/4880758bec120f741c52a4255b87e59055255ffa))
+- remove built-in HTTP scheduler and add auto-prune/backup hygiene fixes by **Chris LeRoux** ([5550c6a](https://github.com/neverinfamous/memory-journal-mcp/commit/5550c6aa8e3b49725e1f57e23a3c3edb3ac4f12c))
+- flatten detector 3 nesting hotspots across handlers and schemas by **Chris LeRoux** ([796ddc9](https://github.com/neverinfamous/memory-journal-mcp/commit/796ddc9b1220bdc048255c9c4331c5c6871bfc8e))
+- split protocol routes, template scanner and hybrid search; remove dead exports; add edge-filter and milestone tests by **Chris LeRoux** ([6cfb192](https://github.com/neverinfamous/memory-journal-mcp/commit/6cfb19263078e6142e32b70706677a07224aa8a0))
+- split remaining long functions and dispose codemode resources on shutdown by **Chris LeRoux** ([6c9bf67](https://github.com/neverinfamous/memory-journal-mcp/commit/6c9bf67503e651534be2348ac1cf453d22c0af07))
+- split long functions, scope DB reads and writes by workspace, harden shutdown and HTTP auth, wire CLI workspace options by **Chris LeRoux** ([45e0591](https://github.com/neverinfamous/memory-journal-mcp/commit/45e0591cc9201d248d1728a45ce6ccd1c33402e5))
+- remediate second-pass findings in runtime, database, and handler layers (partial) by **Chris LeRoux** ([7c8bd5f](https://github.com/neverinfamous/memory-journal-mcp/commit/7c8bd5fca5c47fc15dfc0c86df25a696ab835170))
+- split over-long functions, route workspace fallbacks through effectiveWorkspace, and log silent catches by **Chris LeRoux** ([bbe071c](https://github.com/neverinfamous/memory-journal-mcp/commit/bbe071c6e01cef6dbf3d9f85af38a2338c0e9a3b))
+
+### Other
+
+- v10.0.0 - Live Repo Maps, Graph Briefings, Bundled Skills & Hardened Code Mode (#688) by **Chris LeRoux** ([7e7fbcb](https://github.com/neverinfamous/memory-journal-mcp/commit/7e7fbcb3555b24ba77434c76db59ff5ad60fa99e))
+- Correct current version number in changelog from unreleased to v9.1.0. by **Chris LeRoux** ([81f98e4](https://github.com/neverinfamous/memory-journal-mcp/commit/81f98e4a1ad14daf8001ee2e4bacfd1cf579bc5f))
+- Fixed mermaid border spacing in readme. by **Chris LeRoux** ([930e32c](https://github.com/neverinfamous/memory-journal-mcp/commit/930e32c37d36ce9e495a66241262dd40ade674b6))
+
+_380 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
 ## [v9.1.0 - 2026-11-02]
 
 ### Features
@@ -451,6 +584,17 @@ This changelog is auto-generated from Git history using lib-git-history.
 ### Performance
 
 - optimize fts5 query plan, vector hydration, tool dispatch, and audit prompt by **Chris LeRoux** ([4f8cbb1](https://github.com/neverinfamous/memory-journal-mcp/commit/4f8cbb1a010594e3527eb98e01a50daef7d0705e))
+
+### Code Quality
+
+- eliminate eslint-disable suppressions across auth, prompts, logger, vendor, and e2e by **Chris LeRoux** ([a8401cc](https://github.com/neverinfamous/memory-journal-mcp/commit/a8401ccf0c9d444aedf500cf99e900197ef77acb))
+- modularize >500-line files, fix audit defects, and add cross-subsystem integration tests by **Chris LeRoux** ([35954fc](https://github.com/neverinfamous/memory-journal-mcp/commit/35954fcafd656b23ab679f81e7746f76ca99210a))
+
+### Other
+
+- v9.1.0 - Autonomous Cognitive Memory Optimization, Hybrid Search Acceleration, and Sandbox Security Hardening (#653) by **Chris LeRoux** ([9995040](https://github.com/neverinfamous/memory-journal-mcp/commit/99950404b7a6285673ca5c81c1947c91ac5df3c5))
+
+_51 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v9.0.0 - 2026-10-31]
 
@@ -847,7 +991,6 @@ This changelog is auto-generated from Git history using lib-git-history.
 - stringify auto_context objects instead of stripping by **Chris & Mike** ([a88e650](https://github.com/neverinfamous/memory-journal-mcp/commit/a88e6505fd0bfb07748f6fe70080e07588c6e849))
 - resolve unhandled proxy exceptions by **Chris & Mike** ([d5a05d6](https://github.com/neverinfamous/memory-journal-mcp/commit/d5a05d67ee60480d22f8b907cd250ac9617b20d2))
 - make expected_version optional in delete_entry schema by **Chris & Mike** ([d2b1c18](https://github.com/neverinfamous/memory-journal-mcp/commit/d2b1c18b5df46bb616c9bf12dde90a237cfe0ce6))
-- Add journalDb to expected_version injection in codemode handler by **Chris & Mike** ([64f36b6](https://github.com/neverinfamous/memory-journal-mcp/commit/64f36b699770cc4ce1f341ed0c8c248a586cca5a))
 - null setTimeout and sleep in sandbox by **Chris & Mike** ([64338fa](https://github.com/neverinfamous/memory-journal-mcp/commit/64338fafa94c066b0f32a668c3a37349b258b83e))
 - resolve empty latest entries due to missing importance scores by **Chris & Mike** ([6eceb49](https://github.com/neverinfamous/memory-journal-mcp/commit/6eceb492858ac0192dabb1f32b6b07b09b558c2f))
 - eliminate unsafe casts, remove rate-limit resource, improve check script and briefing format by **Chris & Mike** ([4d8be3c](https://github.com/neverinfamous/memory-journal-mcp/commit/4d8be3c62583862b614fe3f49eae9fbf746caac1))
@@ -858,7 +1001,6 @@ This changelog is auto-generated from Git history using lib-git-history.
 - provide safe setTimeout wrapper in Code Mode sandbox by **Chris & Mike** ([00164d9](https://github.com/neverinfamous/memory-journal-mcp/commit/00164d9f578d4e57b2b60d0e48252729ed0eda92))
 - Correct deleteEntry hallucination guard and hasMore injection logic by **Chris & Mike** ([8056ae8](https://github.com/neverinfamous/memory-journal-mcp/commit/8056ae83012b3867b535d41c36b3d3a9082374c3))
 - add update_entry and delete_entry to VERSION_AWARE_TOOL_NAMES by **Chris & Mike** ([160bb94](https://github.com/neverinfamous/memory-journal-mcp/commit/160bb941220c6ec05df8939c49f7838977f0b993))
-- secure codemode sandbox by nullifying setTimeout by **Chris & Mike** ([fc86c00](https://github.com/neverinfamous/memory-journal-mcp/commit/fc86c00e92c17baa4aa87ee20edf83d3cecfc5d7))
 - update TOOL_GROUPS imports across codebase by **Chris & Mike** ([2675415](https://github.com/neverinfamous/memory-journal-mcp/commit/2675415a35bc213785db04e1767647e606b6625d))
 - update package.json files array and team tool JSDoc count by **Chris & Mike** ([f0eaa69](https://github.com/neverinfamous/memory-journal-mcp/commit/f0eaa698f7da99331bfdb7622a645239d0ee4a53))
 - remediate trigger collision and progressive disclosure gaps from audit by **Chris & Mike** ([3d3e328](https://github.com/neverinfamous/memory-journal-mcp/commit/3d3e3284fe536ebe798540041054e6eb0faf4750))
@@ -874,7 +1016,6 @@ This changelog is auto-generated from Git history using lib-git-history.
 - implement parameter hallucination smoothing and fix worker sandbox tests by **Chris & Mike** ([2d243d3](https://github.com/neverinfamous/memory-journal-mcp/commit/2d243d38b86c6a159cd2d6bbb255968dd60e5cf0))
 - update codemode handler by **Chris & Mike** ([3661039](https://github.com/neverinfamous/memory-journal-mcp/commit/3661039dcfbc04dd9bfbfdf73a4883052b3f5cbb))
 - prevent leaking raw MCP exceptions by wrapping rpcCall with safe error boundary by **Chris & Mike** ([35c18b6](https://github.com/neverinfamous/memory-journal-mcp/commit/35c18b6747650a84b131a5de7c67adecab45133c))
-- implement P401 exception sanitization and resolve type errors by **Chris & Mike** ([de849e1](https://github.com/neverinfamous/memory-journal-mcp/commit/de849e12167f3d12655385fba59b8857adb77b89))
 - fix array proxy and listDeletedEntries arguments by **Chris & Mike** ([6d9e77b](https://github.com/neverinfamous/memory-journal-mcp/commit/6d9e77ba0bb1e3e25d953c1f9a09d4f965ac3d7b))
 - intercept auto_context parameter hallucination in create_entry by **Chris & Mike** ([5ea3525](https://github.com/neverinfamous/memory-journal-mcp/commit/5ea35257e857a99c236ebf057c84e2aab66194c9))
 - resolve ESLint and TypeScript dynamic delete issues in Code Mode proxy by **Chris & Mike** ([7fdb323](https://github.com/neverinfamous/memory-journal-mcp/commit/7fdb32331fb0187de7da7ba5ae5ec65739636737))
@@ -983,6 +1124,9 @@ This changelog is auto-generated from Git history using lib-git-history.
 - import sendProgress in admin and team batch tools by **Chris & Mike** ([a3a6eca](https://github.com/neverinfamous/memory-journal-mcp/commit/a3a6eca68e960f63a1d9f9bde2f5f7a61caec068))
 - add alias fallbacks for new batch tools to prevent agent hallucinations by **Chris & Mike** ([4b63d21](https://github.com/neverinfamous/memory-journal-mcp/commit/4b63d21c178e168cd5f15146846ce33ebcbff2d8))
 - trigger docker hub description update on tag pushes by **Chris & Mike** ([4b9a470](https://github.com/neverinfamous/memory-journal-mcp/commit/4b9a4709cc4922c08e17a254e5a30f8a4bda8da1))
+- Add journalDb to expected_version injection in codemode handler by **Chris & Mike** ([64f36b6](https://github.com/neverinfamous/memory-journal-mcp/commit/64f36b699770cc4ce1f341ed0c8c248a586cca5a))
+- secure codemode sandbox by nullifying setTimeout by **Chris & Mike** ([fc86c00](https://github.com/neverinfamous/memory-journal-mcp/commit/fc86c00e92c17baa4aa87ee20edf83d3cecfc5d7))
+- implement P401 exception sanitization and resolve type errors by **Chris & Mike** ([de849e1](https://github.com/neverinfamous/memory-journal-mcp/commit/de849e12167f3d12655385fba59b8857adb77b89))
 
 ### Performance
 
@@ -995,15 +1139,267 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 - replace regex quote/backtick escaping with single-pass backslash-aware scanner by **Chris LeRoux** ([0915524](https://github.com/neverinfamous/memory-journal-mcp/commit/0915524356a5af7acdf100cf58ce1a02680c370b))
 
+### Code Quality
+
+- refine nullish coalescing in server diagnostics healing by **Chris & Mike** ([4cc3674](https://github.com/neverinfamous/memory-journal-mcp/commit/4cc3674754b2f554ca0732b402e5475bd752ad0d))
+- improve regex and type-safety instructions for adversarial audit by **Chris & Mike** ([e722647](https://github.com/neverinfamous/memory-journal-mcp/commit/e7226475e867232ce3b0b5fb7a3ff02b5bbf92f6))
+- update adversarial audit to use native agent tools instead of raw powershell scripts by **Chris & Mike** ([f58e481](https://github.com/neverinfamous/memory-journal-mcp/commit/f58e48166b7f60907264c9c81ed1e6e779bcf6ac))
+- remove journaling from all adversarial prompts, add 500-line file-size priority to code-quality audit by **Chris & Mike** ([6cfbb48](https://github.com/neverinfamous/memory-journal-mcp/commit/6cfbb48790fcf6e68a2b2442a8eac95651e03e0c))
+- redesign commit prompt for semantic validation by **Chris & Mike** ([f30b991](https://github.com/neverinfamous/memory-journal-mcp/commit/f30b9919c43e79c62ec20b2453fed26bc83ab729))
+- simplify journal summaries in context section by **Chris & Mike** ([9bc21d9](https://github.com/neverinfamous/memory-journal-mcp/commit/9bc21d9b262365f129d1a3f41b36e98338e71a81))
+- migrate instruction docs to markdown subfolder and fix tests by **Chris & Mike** ([374ab23](https://github.com/neverinfamous/memory-journal-mcp/commit/374ab236545b9a32eaee85f9531aeeb3f05e1c07))
+- synchronize dynamic context for MCP testing prompts by **Chris & Mike** ([5aedcec](https://github.com/neverinfamous/memory-journal-mcp/commit/5aedcec8e6d6d442f42ad427236e69fa3ce26d63))
+- align server instructions with tool reference SSoT by **Chris & Mike** ([cd51a5f](https://github.com/neverinfamous/memory-journal-mcp/commit/cd51a5f535f2ee725dfece27e808f38f3f1a782a))
+- remove 'do not ask for help' from interceptor message by **Chris & Mike** ([e60d531](https://github.com/neverinfamous/memory-journal-mcp/commit/e60d5315b7f202d27f9ef8f68ddfba17bffd22f4))
+- enforce subagent pattern for optimize-journal by **Chris & Mike** ([18a60a5](https://github.com/neverinfamous/memory-journal-mcp/commit/18a60a5f7c9c74678e3947e9e91ee5c90e4b3815))
+- pull latest system interceptor bugfixes from adamic by **Chris & Mike** ([ca6e4b8](https://github.com/neverinfamous/memory-journal-mcp/commit/ca6e4b8bea4db9b9ae242526b71b5b0b2e11da70))
+- extract param normalization and fix type boundary issues by **Chris & Mike** ([e387913](https://github.com/neverinfamous/memory-journal-mcp/commit/e38791394f029878c32db3765672b984cab4b8e4))
+- resolve adversarial code quality issues by **Chris & Mike** ([221828e](https://github.com/neverinfamous/memory-journal-mcp/commit/221828e26324a62d92064fe15104d30dc556bb2c))
+- update prompt instructions to use agent-id and fix lib-agent-exec TS errors by **Chris & Mike** ([bf78a16](https://github.com/neverinfamous/memory-journal-mcp/commit/bf78a16366a9e301a4905b8d0bc9b06ed6e027ec))
+- route decorative success logs to stderr for pure stdout streams by **Chris & Mike** ([a811e9d](https://github.com/neverinfamous/memory-journal-mcp/commit/a811e9dc4de3c1d6d2beed07ff8c8a1b581b5227))
+- enforce type-safe boundaries and non-interactive fallbacks by **Chris & Mike** ([863a095](https://github.com/neverinfamous/memory-journal-mcp/commit/863a09585f9934eebcbdd3995015daa99960ca65))
+- decouple analytics from workflow mutations by **Chris & Mike** ([e0dbf9e](https://github.com/neverinfamous/memory-journal-mcp/commit/e0dbf9efb21e328081deb8dee82fce6f8243b296))
+- extract option groups to separate file by **Chris & Mike** ([c4653d5](https://github.com/neverinfamous/memory-journal-mcp/commit/c4653d57fe253402958999d61ff4a59a90a7c878))
+- consolidate CLI schemas and add clack fallback by **Chris & Mike** ([6458e45](https://github.com/neverinfamous/memory-journal-mcp/commit/6458e455deff55174b9de3dbd05da1b548e089b2))
+- enforce strictly typed zod validations and deduplicate json output options across commands by **Chris & Mike** ([0f60cc5](https://github.com/neverinfamous/memory-journal-mcp/commit/0f60cc5bfd0dda9fd052fb1abf4cd1742f1fa692))
+- extract vector and workspace options from database option builder by **Chris & Mike** ([f1a4967](https://github.com/neverinfamous/memory-journal-mcp/commit/f1a496756d2ca2909c062f5956f4cfb0cfa6a37c))
+- categorize and scope option builders to eliminate help bloat by **Chris & Mike** ([88c375e](https://github.com/neverinfamous/memory-journal-mcp/commit/88c375e1ad9f6493916aa8928ca9cdb9f61b8431))
+- enforce mcp-builder zero-arg schema compliance by **Chris & Mike** ([9e7ffe8](https://github.com/neverinfamous/memory-journal-mcp/commit/9e7ffe8140b6b989276eccfc217d4b559277bde2))
+- harmonize and optimize memory journal prompts by **Chris & Mike** ([beb9dbc](https://github.com/neverinfamous/memory-journal-mcp/commit/beb9dbc2f36819f1c3197c8ec304e65149712783))
+- optimize server instructions via dynamic help routing by **Chris & Mike** ([49eea3e](https://github.com/neverinfamous/memory-journal-mcp/commit/49eea3eff976324230b9ba8760f9cfc6d87c3d3b))
+- remove legacy Hush Protocol flag infrastructure by **Chris & Mike** ([dc0fab5](https://github.com/neverinfamous/memory-journal-mcp/commit/dc0fab56c075bcfd0e15556dfb851c99cf42fdfb))
+- optimize context section deduplication and remove fluff by **Chris & Mike** ([a1da2b3](https://github.com/neverinfamous/memory-journal-mcp/commit/a1da2b33033503a4fd7a9a0ea7dbed5954b3304c))
+- remove outdated git module tests by **Chris & Mike** ([a9db66e](https://github.com/neverinfamous/memory-journal-mcp/commit/a9db66e9401c6c76f0498ace7f19012dbcc4427f))
+- remove legacy git integration by **Chris & Mike** ([a8cb414](https://github.com/neverinfamous/memory-journal-mcp/commit/a8cb414c66dfaf45bb04496c5c78e64a9119ecc4))
+- relocate adversarial-skill-builder to adamic repo by **Chris & Mike** ([24fc3db](https://github.com/neverinfamous/memory-journal-mcp/commit/24fc3db969835d8446425c6d9b6b35e779fdffe8))
+- use dynamic module loading for code map generation by **Chris & Mike** ([d30bab4](https://github.com/neverinfamous/memory-journal-mcp/commit/d30bab4fbb43ef4776d016a72d585da71f12313a))
+- extract seo from docs audit by **Chris & Mike** ([6396009](https://github.com/neverinfamous/memory-journal-mcp/commit/639600974ed34ef4cb7e5c74f38ed09e63bab632))
+- harden optimize-journal logic and add Code Mode snippet by **Chris & Mike** ([0b8ea27](https://github.com/neverinfamous/memory-journal-mcp/commit/0b8ea27a3f81438d567506b6eb2e419c6abd5f30))
+- prune unused MCP resources and fix prompt arguments by **Chris & Mike** ([75e8e76](https://github.com/neverinfamous/memory-journal-mcp/commit/75e8e76168a6214a505501634f88fcacd30ec654))
+- prune unused static and template resources by **Chris & Mike** ([61bdd25](https://github.com/neverinfamous/memory-journal-mcp/commit/61bdd251e760c1d96cfc50ca67629c85d2e5cb26))
+- migrate file-based skills to native MCP prompts by **Chris & Mike** ([e96d5f0](https://github.com/neverinfamous/memory-journal-mcp/commit/e96d5f0979fc5152138fb78872cb7e81f3f35444))
+- consolidate and optimize workflow prompts by **Chris & Mike** ([7e2948c](https://github.com/neverinfamous/memory-journal-mcp/commit/7e2948cc46211530b85cf91a80b4f8a495ca6a9d))
+- relax strict enums in SDK schemas to prevent hallucination errors by **Chris & Mike** ([5c67291](https://github.com/neverinfamous/memory-journal-mcp/commit/5c6729195f94dfacb01edc3e5292f2de7e02192f))
+- enforce project_number validation and fix branding links by **Chris & Mike** ([9d75439](https://github.com/neverinfamous/memory-journal-mcp/commit/9d7543999f070fee044739e93e8702d3f75328ed))
+- remove deprecated instructionLevel and align workspace configuration by **Chris & Mike** ([7465cac](https://github.com/neverinfamous/memory-journal-mcp/commit/7465caceefc2179ea9f6fd26bc4515357a606868))
+- use project_number for workspace isolation by **Chris & Mike** ([6633c2b](https://github.com/neverinfamous/memory-journal-mcp/commit/6633c2bbdd1dff30124f32b5ebc53fac14d2999b))
+- migrate mj-mcp-heal to generalized adamic workflow by **Chris & Mike** ([5e04daf](https://github.com/neverinfamous/memory-journal-mcp/commit/5e04daf748596b5097aa534d81d60ec91662e25e))
+- extract tool filtering groups to constants file by **Chris & Mike** ([1d952c3](https://github.com/neverinfamous/memory-journal-mcp/commit/1d952c31efcbb583edeee86e1245ca124767cd30))
+- standardize adversarial protocols and resolve trigger collisions by **Chris & Mike** ([584977a](https://github.com/neverinfamous/memory-journal-mcp/commit/584977a139ac58f7fc849282861ba28b5265038c))
+- integrate web-perf into adversarial-performance and align docs-marketer by **Chris & Mike** ([b30f21d](https://github.com/neverinfamous/memory-journal-mcp/commit/b30f21d5dd47aa40ccbcf1bd67b2aa825e260b12))
+- implement adversarial audit improvements, split github-commander, prune unused skills by **Chris & Mike** ([0599ad6](https://github.com/neverinfamous/memory-journal-mcp/commit/0599ad643e6c8b538314ed45772b55126bcd257e))
+- remove redundant workflows and promote code quality audit to adversarial skill by **Chris & Mike** ([7bcf3d3](https://github.com/neverinfamous/memory-journal-mcp/commit/7bcf3d3f3e97cc0bc0649b0c933a92ef51cf28d6))
+- prune ecosystem skills to adamic, standardize adversarial-skill-builder, and bundle changelog workflows into github-commander by **Chris & Mike** ([053fa89](https://github.com/neverinfamous/memory-journal-mcp/commit/053fa89aeb335402a13382c8aff1bc87b63ef205))
+- rename skills for clarity — mj-mcp-optimize→mj-mcp-heal (codebase), journal-optimizer→mj-mcp-optimize (data) by **Chris & Mike** ([a54e15b](https://github.com/neverinfamous/memory-journal-mcp/commit/a54e15b0d3f16b4bceffe311874f38aae4ba6698))
+- modularize codemode/worker-script.ts — extract worker-result-proxy and worker-api-proxy by **Chris & Mike** ([47276a2](https://github.com/neverinfamous/memory-journal-mcp/commit/47276a2b46a941a8bfe73ed48d3b964c5363b1de))
+- modularize codemode/api.ts into api/ directory (types, param-normalizer, group-factory, journal-api) by **Chris & Mike** ([5f8607d](https://github.com/neverinfamous/memory-journal-mcp/commit/5f8607d4ad5e6f571f4cbbc1bc8be886018b148f))
+- modularize team/admin-tools.ts into admin-tools/ directory (crud, batch) by **Chris & Mike** ([b810831](https://github.com/neverinfamous/memory-journal-mcp/commit/b810831b4298881704b96c12cb14634bf7cc49f6))
+- modularize entries/search.ts into search/ directory (cursor, fts-sanitizer, query) by **Chris & Mike** ([2448bfc](https://github.com/neverinfamous/memory-journal-mcp/commit/2448bfccbc9e436d3f4b70c78208a9f995338518))
+- modularize search/index.ts monolith by **Chris & Mike** ([947ad01](https://github.com/neverinfamous/memory-journal-mcp/commit/947ad01bf5b70a8703d80615c819f4b6cd2ab70c))
+- modularize admin.ts monolith into admin directory by **Chris & Mike** ([309b571](https://github.com/neverinfamous/memory-journal-mcp/commit/309b571d480178cfcc49e5461262548ab88e7c0e))
+- modularize mcp-server.ts into submodules by **Chris & Mike** ([0a6b348](https://github.com/neverinfamous/memory-journal-mcp/commit/0a6b348d90f9b6e3a2671499d0b83536f4d988da))
+- modularize sqlite-adapter into logical submodules by **Chris & Mike** ([4497a8a](https://github.com/neverinfamous/memory-journal-mcp/commit/4497a8a1add2153d59d24178ff5996169b026332))
+- standardize error handling, tighten type boundaries, and enforce linting rules by **Chris & Mike** ([eab6883](https://github.com/neverinfamous/memory-journal-mcp/commit/eab6883ad40ad6175f482fab6ad7481f19a8ba48))
+
 ### Reverts
 
 - remove incorrectly added create_entry_minimal tool by **Chris & Mike** ([e94a11e](https://github.com/neverinfamous/memory-journal-mcp/commit/e94a11eba3fdbcb36b0f3df5b6414869583b78c0))
+
+### Other
+
+- v9.0.0 - Multi-tenant workspaces, native CLI, Git mining, and observability (#649) by **Chris LeRoux** ([c5dfdc5](https://github.com/neverinfamous/memory-journal-mcp/commit/c5dfdc5600e3786bc6696ecd7de259eb2fc2e41b))
+- Update code-map.md. by **Chris & Mike** ([48b28f3](https://github.com/neverinfamous/memory-journal-mcp/commit/48b28f34e04fde99170c170cb73c68e9633ed5bf))
+- Remove scratch fle. by **Chris & Mike** ([3dbbd17](https://github.com/neverinfamous/memory-journal-mcp/commit/3dbbd172d89670d429cc01784cd8f2badeb7d485))
+- Update agent -issues.jsonl and code-map.md. by **Chris & Mike** ([9e15edc](https://github.com/neverinfamous/memory-journal-mcp/commit/9e15edc0339ec15fc6a82b9423f3676fdcc8d447))
+- index on main: 8d49f802 fix(core): resolve workspace_id split-brain in agent-context by **Chris & Mike** ([fa84ed6](https://github.com/neverinfamous/memory-journal-mcp/commit/fa84ed616d97aa59da06517d2457816c48c1a9ae))
+- Update doc-audit.md by **Chris & Mike** ([5d25c55](https://github.com/neverinfamous/memory-journal-mcp/commit/5d25c552e06b5a750cea309b6be640eaeaf7b077))
+- add test by **Chris & Mike** ([1270336](https://github.com/neverinfamous/memory-journal-mcp/commit/1270336792e69601f4b29be15de60d6365ab7ac3))
+- Add test-import diagnostic script and integrate code-map generation into run-checks by **Chris & Mike** ([6cfe5b1](https://github.com/neverinfamous/memory-journal-mcp/commit/6cfe5b13d75d09352fc43da1d6fe1e23a432264e))
+- Update scripts README with test-import and update-code-map by **Chris & Mike** ([b40fd6a](https://github.com/neverinfamous/memory-journal-mcp/commit/b40fd6aea762dc8c47d93308fe367e2b44bf7f0a))
+- Fix code-map generator parsing bugs for resources and prompts by **Chris & Mike** ([1ae669b](https://github.com/neverinfamous/memory-journal-mcp/commit/1ae669b4b6c245e6f5fe82afe6f649ab5f4a8c64))
+- Removed hallucinated Journal instructions from adversarial-skill-audit references by **Chris & Mike** ([ac5f35f](https://github.com/neverinfamous/memory-journal-mcp/commit/ac5f35f77c311a709117c95d01a719569d53a999))
+- Refactor adversarial-planner: Remove hallucinated Journal instructions by **Chris & Mike** ([dc642d5](https://github.com/neverinfamous/memory-journal-mcp/commit/dc642d516e2cd4b611bad55b343c0516a4115135))
+- Fix Vitest test database root directory pollution by **Chris & Mike** ([7ce718c](https://github.com/neverinfamous/memory-journal-mcp/commit/7ce718c3796e6e516d96ed0389a96e39245465b1))
+- Fixed setTimeout and sleep in Code Mode sandbox by **Chris & Mike** ([96b5b47](https://github.com/neverinfamous/memory-journal-mcp/commit/96b5b47c92bc988565b2361c9d56fbb5644810c4))
+- Fix ZodSchema introspection for project_number injection in handler.ts by **Chris & Mike** ([18cdd87](https://github.com/neverinfamous/memory-journal-mcp/commit/18cdd8703763622af9ee8aa273b41215e5acfd5b))
+- Optimize team rbac tool usage by **Chris & Mike** ([4ffca80](https://github.com/neverinfamous/memory-journal-mcp/commit/4ffca80574c5a606f9b5149f3c94b3191a4dc434))
+- Optimize team flags tool usage by **Chris & Mike** ([40a64d0](https://github.com/neverinfamous/memory-journal-mcp/commit/40a64d00469062f2b09b94b7aeafef863edcaef2))
+- Optimize team io admin tool usage by **Chris & Mike** ([c7751db](https://github.com/neverinfamous/memory-journal-mcp/commit/c7751db48742259a315fdec731db612a5e89a815))
+- Optimize team search analytics tool usage by **Chris & Mike** ([9733a25](https://github.com/neverinfamous/memory-journal-mcp/commit/9733a25a8023619afe027e3f52da7419d4b9f1b6))
+- Optimize team core tool usage by **Chris & Mike** ([d7817e9](https://github.com/neverinfamous/memory-journal-mcp/commit/d7817e9b035190e8dcdb8f8abee3aac8e2339320))
+- Optimize backup tool usage by **Chris & Mike** ([9d398c9](https://github.com/neverinfamous/memory-journal-mcp/commit/9d398c9ec9c377ed795d70e71cf7add8fa5a4d89))
+- Optimize github projects tool usage by **Chris & Mike** ([89d87c0](https://github.com/neverinfamous/memory-journal-mcp/commit/89d87c0774f5c2a6e68df055b14d0b63dd793060))
+- Optimize github issues tool usage by **Chris & Mike** ([9c0ba33](https://github.com/neverinfamous/memory-journal-mcp/commit/9c0ba3373c56709bf86d21cb303fa204aa6bf262))
+- Optimize admin tool usage by **Chris & Mike** ([37bede5](https://github.com/neverinfamous/memory-journal-mcp/commit/37bede5d0cef61dfefe4b7adc2e9447d70544a0d))
+- Optimize io tool usage by **Chris & Mike** ([bdbaa5a](https://github.com/neverinfamous/memory-journal-mcp/commit/bdbaa5a2f8fee229748e313ef56e65088066e00d))
+- Optimize relationships tool usage by **Chris & Mike** ([9d90aa6](https://github.com/neverinfamous/memory-journal-mcp/commit/9d90aa6e383346cc3dfa5d610ce12ae04870fb3f))
+- Optimize analytics tool usage by **Chris & Mike** ([1770c23](https://github.com/neverinfamous/memory-journal-mcp/commit/1770c23227f89eec0187e5d05d4ec75e793b539a))
+- Optimize search tool usage by **Chris & Mike** ([a972815](https://github.com/neverinfamous/memory-journal-mcp/commit/a97281554b8680c2dc6de614b884880bd88e2fa0))
+- Optimize core tool usage by **Chris & Mike** ([122bcff](https://github.com/neverinfamous/memory-journal-mcp/commit/122bcfff5bbfefead8f285489a6cf754f74fb809))
+- Fix worker-api-proxy alias interception by **Chris & Mike** ([9858535](https://github.com/neverinfamous/memory-journal-mcp/commit/98585356bcaf990f1bd5f3a0873c70958f2296cf))
+- Fix schema aliasing bugs by **Chris & Mike** ([f2c7ece](https://github.com/neverinfamous/memory-journal-mcp/commit/f2c7ece7357f45f6228bbd4500cd42d2ffecfcb9))
+- Optimize team-rbac tool usage by **Chris & Mike** ([2761414](https://github.com/neverinfamous/memory-journal-mcp/commit/2761414720aa053468ba423e99e8a514cacb560c))
+- Optimize team-flags tool usage by **Chris & Mike** ([4b1d6df](https://github.com/neverinfamous/memory-journal-mcp/commit/4b1d6df9a1ab85ace147272c4cf103ef38ecd7ef))
+- Optimize team-io-admin tool usage by **Chris & Mike** ([4122181](https://github.com/neverinfamous/memory-journal-mcp/commit/4122181c8cf1a0a06ab7fd0db1282310f03639e5))
+- Optimize team-search-analytics tool usage by **Chris & Mike** ([b229db2](https://github.com/neverinfamous/memory-journal-mcp/commit/b229db27636a22c236d3ecafd84c5a2618f643fb))
+- Optimize codemode tool usage by **Chris & Mike** ([1365028](https://github.com/neverinfamous/memory-journal-mcp/commit/1365028c03e55f81df0d2b52fd4bd501ae251ceb))
+- Optimize team tool usage by **Chris & Mike** ([092fbf2](https://github.com/neverinfamous/memory-journal-mcp/commit/092fbf295a6d116a52e22304615b74ec023be021))
+- Optimize github tool usage by **Chris & Mike** ([fd146d5](https://github.com/neverinfamous/memory-journal-mcp/commit/fd146d5cec0bf1dd27dae28e2b30127a127a2ddc))
+- Update UNRELEASED.md with usability testing fixes by **Chris & Mike** ([54429eb](https://github.com/neverinfamous/memory-journal-mcp/commit/54429ebc52a0cfe002c65af55d4f26bc7966ab8f))
+- Revert message alias to fix e2e test failures by **Chris & Mike** ([963e080](https://github.com/neverinfamous/memory-journal-mcp/commit/963e0800d77ec96c44a1b5b3f1982d700ab9afa5))
+- Update UNRELEASED.md with Admin Code Mode schema strictness fixes by **Chris & Mike** ([2452583](https://github.com/neverinfamous/memory-journal-mcp/commit/2452583159c7d3406c7353dbf4d7cae620567f2a))
+- Update test-usability-admin.md with Code Mode findings by **Chris & Mike** ([b0aec8c](https://github.com/neverinfamous/memory-journal-mcp/commit/b0aec8cc02635260fdbfa1284a40f7a691cb0c44))
+- Update UNRELEASED.md with Code Mode hallucination trap fixes by **Chris & Mike** ([6d771b9](https://github.com/neverinfamous/memory-journal-mcp/commit/6d771b9293002c8ae76c2eed024fdabaaa7b2864))
+- Add mcp server name to prompt titles. by **Chris & Mike** ([c4748e1](https://github.com/neverinfamous/memory-journal-mcp/commit/c4748e152c435647d777488c32ad710d137cdd4e))
+- Update UNRELEASED.md with admin group optimization fixes by **Chris & Mike** ([225005d](https://github.com/neverinfamous/memory-journal-mcp/commit/225005dbaae0b9116997adaaf0de610d3c9a0cf1))
+- Optimize admin tool usage and fix TypeScript errors by **Chris & Mike** ([8518c68](https://github.com/neverinfamous/memory-journal-mcp/commit/8518c68467b679c58b3033a58355db4125857910))
+- Fix Code Mode transparent cross-group routing validation error interception by **Chris & Mike** ([e8d7d8b](https://github.com/neverinfamous/memory-journal-mcp/commit/e8d7d8b9cb833b475afa860e6ae12a3daa888647))
+- Fix deletedCount proxy in Code Mode by **Chris & Mike** ([a93b493](https://github.com/neverinfamous/memory-journal-mcp/commit/a93b49352872865878d7de0ef149c167cf9b09b8))
+- Fix Code Mode async/await proxy, IPC serialization, and deep normalizer stability issues by **Chris & Mike** ([a24ace0](https://github.com/neverinfamous/memory-journal-mcp/commit/a24ace02b050c89d5e8b5538ca5d6475b086de19))
+- Cleaned up UNRELEASED.md. by **Chris & Mike** ([d24581d](https://github.com/neverinfamous/memory-journal-mcp/commit/d24581db2e6bbf7368e2c4737c26ffbe616a77c8))
+- Optimize Code Mode sandbox and resolve GitHub resource fallback issues by **Chris & Mike** ([8d147d1](https://github.com/neverinfamous/memory-journal-mcp/commit/8d147d1c17d386b6c4037d7d23aaa1c47897025e))
+- Fix hallucinated parameter in Code Mode error matrix test by **Chris & Mike** ([da4b058](https://github.com/neverinfamous/memory-journal-mcp/commit/da4b058bb39eae4aaeedbefbbc7c904a216bd877))
+- Fix cross_team_search schema validation regression and add comprehensive tests by **Chris & Mike** ([c976b7f](https://github.com/neverinfamous/memory-journal-mcp/commit/c976b7fbfcfcd6582708ed120ac82ef11ad9892f))
+- Add cross_team_search to testing prompts by **Chris & Mike** ([cc42369](https://github.com/neverinfamous/memory-journal-mcp/commit/cc42369a530e886a0ba5c9268a948858986bde93))
+- Fix cross_team_search missing primary db and TS errors by **Chris & Mike** ([5c655a9](https://github.com/neverinfamous/memory-journal-mcp/commit/5c655a93219af6836dea3546bfe5c3c1adb82833))
+- Update badges. by **Chris & Mike** ([2bb060e](https://github.com/neverinfamous/memory-journal-mcp/commit/2bb060ed6cba37f5afb4b5835a44ef57d2dc056b))
+- Fix codemode bypass for team tools and add code mode aliases by **Chris & Mike** ([bac3f2f](https://github.com/neverinfamous/memory-journal-mcp/commit/bac3f2f037c4d7bcda30db1bfd5c2bbdf85362de))
+
+### Sync
+
+- pull latest vendor updates from adamic and fix lint by **Chris & Mike** ([e62b9c2](https://github.com/neverinfamous/memory-journal-mcp/commit/e62b9c29e87feaaf8c9eda377fb5f231507d05b6))
+
+### Vendor
+
+- sync lib-git-history updates from adamic by **Chris & Mike** ([73c73b9](https://github.com/neverinfamous/memory-journal-mcp/commit/73c73b94ab5f23aaa9081375059087a71654c589))
+
+_617 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v8.0.1 - 2026-05-31]
 
 ### Bug Fixes
 
 - compile sqlite-vec from source on alpine to eliminate CVEs (#602) by **Chris LeRoux** ([d9212ae](https://github.com/neverinfamous/memory-journal-mcp/commit/d9212aec8b526eff977b4f8e08f39b5e3c0263ec))
+
+### Other
+
+- v8.0.1 - Alpine migration and sqlite-vec compilation fix (#605) by **Chris LeRoux** ([13ec4c6](https://github.com/neverinfamous/memory-journal-mcp/commit/13ec4c6c253cf44dcc9f9be3194c81e3b1aba98a))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v8.0.0 - 2026-05-31]
+
+### Other
+
+- Release v8.0.0 (#598) by **Chris LeRoux** ([fcab2d7](https://github.com/neverinfamous/memory-journal-mcp/commit/fcab2d750ac51334a6d138c952f47ac7843e14a3))
+
+_8 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.7.1 - 2026-05-15]
+
+### Other
+
+- v7.7.1 - Dependency and Security Patches (#541) by **Chris LeRoux** ([73326a5](https://github.com/neverinfamous/memory-journal-mcp/commit/73326a520ce4e6db5f086ac7b901ff9d9cfa8ed3))
+
+_4 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.7.0 - 2026-05-06]
+
+### Other
+
+- v7.7.0 - Release (#530) by **Chris LeRoux** ([118dfd0](https://github.com/neverinfamous/memory-journal-mcp/commit/118dfd0a1a451e47fb61926901d8cee9128b9f7f))
+
+_5 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.6.1 - 2026-04-22]
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.6.0 - 2026-04-22]
+
+### Other
+
+- Release v7.6.0 (#492) by **Chris LeRoux** ([b66c375](https://github.com/neverinfamous/memory-journal-mcp/commit/b66c375a5f0c6f4b54e73f63996631b139681e82))
+
+_5 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.5.0 - 2026-04-13]
+
+### Other
+
+- v7.5.0 - Agent Skills, Hush Protocol, Pre-Push Automation & Security Updates (#466) by **Chris LeRoux** ([d74a852](https://github.com/neverinfamous/memory-journal-mcp/commit/d74a852ee0c2a8df99abd3522aead19cfd51d28e))
+
+_3 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.4.0 - 2026-04-11]
+
+### Other
+
+- v7.4.0 - Adaptive Analytics and Context Enhancements (#437) by **Chris LeRoux** ([67853d1](https://github.com/neverinfamous/memory-journal-mcp/commit/67853d18cf5a093b0280f35d147e888b118b8849))
+
+## [v7.3.0 - 2026-04-11]
+
+### Other
+
+- Release v7.3.0 (#429) by **Chris LeRoux** ([14d9c70](https://github.com/neverinfamous/memory-journal-mcp/commit/14d9c70ea17deb637cde33b8b45fa57063c9e217))
+
+## [v7.2.0 - 2026-04-09]
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.1.0 - 2026-04-08]
+
+### Other
+
+- v7.1.0 - IO Tool Group, Markdown Interoperability & CI Security Hardening (#380) by **Chris LeRoux** ([899057e](https://github.com/neverinfamous/memory-journal-mcp/commit/899057eb263f59766b0649bb3547b49615e9d21d))
+
+## [v7.0.1 - 2026-04-07]
+
+### Other
+
+- v7.0.1 - CI Validation & Documentation Cleanup (#377) by **Chris LeRoux** ([2e25973](https://github.com/neverinfamous/memory-journal-mcp/commit/2e25973aa8e9e26760ac40666671391748f4af44))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v7.0.0 - 2026-04-07]
+
+### Other
+
+- v7.0.0 - Observability, Hybrid Search & Breaking Env Cleanup (#373) by **Chris LeRoux** ([8dc855b](https://github.com/neverinfamous/memory-journal-mcp/commit/8dc855b2109c069f96e19f3201d52353d89f852c))
+
+_9 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v6.3.0 - 2026-03-27]
+
+### Other
+
+- v6.3.0 - Multi-Project Workflows & Release Readiness (#337) by **Chris LeRoux** ([fdec93d](https://github.com/neverinfamous/memory-journal-mcp/commit/fdec93de6eea2dd532bbf613b971b2f199fcab8b))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v6.2.1 - 2026-03-23]
+
+### Other
+
+- v6.2.1 - CI gatekeeper, SDK Zod validation fixes, dual-schema docs (#325) by **Chris LeRoux** ([968ea6e](https://github.com/neverinfamous/memory-journal-mcp/commit/968ea6ed1bb484c98a70048e4ef70e8c5eb13b72))
+
+## [v6.1.2 - 2026-03-23]
+
+### Other
+
+- v6.1.2 - Remove ref from Docker checkout, remove orphaned jose import (#309) by **Chris LeRoux** ([40f6155](https://github.com/neverinfamous/memory-journal-mcp/commit/40f615566e5e03f145d6a3b8c9dfdf185476fd79))
+
+## [v6.1.1 - 2026-03-23]
+
+### Other
+
+- v6.1.1 - CodeQL security and hygiene patch (#308) by **Chris LeRoux** ([c733b1e](https://github.com/neverinfamous/memory-journal-mcp/commit/c733b1e87b8dea63214fb79bfe632fe049d54e7e))
+
+## [v6.1.0 - 2026-03-22]
+
+### Other
+
+- v6.1.0 - Team Parity, Dynamic Help, Code Mode Auto-Return (#307) by **Chris LeRoux** ([f86e1a3](https://github.com/neverinfamous/memory-journal-mcp/commit/f86e1a374a332d829bb8db6e8ca087a9e7f4a3a2))
 
 ## [v6.0.1 - 2026-03-14]
 
@@ -1046,7 +1442,86 @@ This changelog is auto-generated from Git history using lib-git-history.
 - serialize bounds, query columns, and defer WASM imports by **Chris & Mike** ([57a7f57](https://github.com/neverinfamous/memory-journal-mcp/commit/57a7f574a003a1ef2361408f1f415ea4e854ddd2))
 - optimize sqlite projections and bound github api cache by **Chris & Mike** ([43f2e91](https://github.com/neverinfamous/memory-journal-mcp/commit/43f2e911d0bb5cbcb8b2310d666d0715cffd9892))
 
-## [v4.4.0 - 2026-02-23]
+### Code Quality
+
+- tighten briefing format spec in server-instructions by **Chris & Mike** ([792e532](https://github.com/neverinfamous/memory-journal-mcp/commit/792e532aba1ce7bd0c443e9fb4e33f15fa1654a5))
+- rename ErrorResponseFields → ErrorFieldsMixin, formatHandlerErrorResponse → formatHandlerError for cross-server naming consistency by **Chris & Mike** ([9bd18f8](https://github.com/neverinfamous/memory-journal-mcp/commit/9bd18f856d042805f2376115122322b118f71083))
+- sharpen Session Start directive in server instructions by **Chris & Mike** ([4ba74e9](https://github.com/neverinfamous/memory-journal-mcp/commit/4ba74e969fc4d899d66286106ec7dd0d3be99e8d))
+- extract magic values into named constants (audit round 10) by **Chris & Mike** ([e4b1a75](https://github.com/neverinfamous/memory-journal-mcp/commit/e4b1a75cd2767ca6a9ed934c8595dc06e43c15ce))
+- code quality audit round 5 — deduplicate GitHub guards, add vector debug logging, extract constants, parallelize API calls by **Chris & Mike** ([6c2f176](https://github.com/neverinfamous/memory-journal-mcp/commit/6c2f176e1a921414cc554869532d6bd43c803213))
+- code quality audit fixes (round 3) — 13 findings resolved by **Chris & Mike** ([38c573a](https://github.com/neverinfamous/memory-journal-mcp/commit/38c573ad5479f3c4b526e67180d9d66ed5064bca))
+- code quality audit - dedup resolveAuthor, fix type cast, split briefing, batch N+1 queries by **Chris & Mike** ([5019e2a](https://github.com/neverinfamous/memory-journal-mcp/commit/5019e2a86eaf96ad7825333e3e9df2bde1874394))
+- modularize EntriesManager into crud, search, importance, statistics modules by **Chris & Mike** ([52785a2](https://github.com/neverinfamous/memory-journal-mcp/commit/52785a23494849ad00346aef2ddfc27172112bcd))
+- remove WASM sql.js fallback and streamline native driver by **Chris & Mike** ([ffd26b0](https://github.com/neverinfamous/memory-journal-mcp/commit/ffd26b069bd85c5e77e36bc7e274753887cf33df))
+- extract HTTP server logic into submodules (Phase 4) by **Chris & Mike** ([3aae1c0](https://github.com/neverinfamous/memory-journal-mcp/commit/3aae1c02c6d46ef01ad4eec1fb8aa575116a9837))
+- extract core resources into submodules (Phase 3) by **Chris & Mike** ([57d5d1d](https://github.com/neverinfamous/memory-journal-mcp/commit/57d5d1d2922578bb58904666fbe5d1ea2cb8c9d9))
+- Convert bare errors to typed classes and fix naming inconsistencies by **Chris & Mike** ([9386fcd](https://github.com/neverinfamous/memory-journal-mcp/commit/9386fcd3e837fdc199ffaee6a2a1820bb0f57af3))
+
+### Other
+
+- v6.0.1 - Docker image optimization, CI dependency updates (#268) by **Chris LeRoux** ([f8ea705](https://github.com/neverinfamous/memory-journal-mcp/commit/f8ea705f36257fc8b65cdbd27725d967143b4509))
+- v6.0.0 - Code Mode, OAuth 2.1, FTS5, architecture overhaul by **Chris & Mike** ([6ccb6c4](https://github.com/neverinfamous/memory-journal-mcp/commit/6ccb6c48c6d4eeacd235a33e499ebe6f6f757225))
+- Add Code Mode comprehensive test coverage (Phases 16-27) by **Chris & Mike** ([02bd56b](https://github.com/neverinfamous/memory-journal-mcp/commit/02bd56b4ffa2e760699470fbe8bacc84e16878ed))
+- Generated server-instruictions.ts by **Chris & Mike** ([3a6dae6](https://github.com/neverinfamous/memory-journal-mcp/commit/3a6dae6d9d59f86216136b7ea2d3b4d97e4d66cd))
+- Update license. by **Chris & Mike** ([9c47c6b](https://github.com/neverinfamous/memory-journal-mcp/commit/9c47c6bbbb8b31ac4b84f3a6edee977a315d5618))
+- Fix vec0 upsert: DELETE+INSERT instead of INSERT OR REPLACE by **Chris & Mike** ([54a3aaa](https://github.com/neverinfamous/memory-journal-mcp/commit/54a3aaac7d2bc6929ce0a7cb44a6b37e4da6eeda))
+- Fix sqlite-vec: use BigInt() for vec0 PKs per official example by **Chris & Mike** ([b1edfe0](https://github.com/neverinfamous/memory-journal-mcp/commit/b1edfe07c5e7e14553dd64b6343d398c9d17ab73))
+- Fix sqlite-vec integer PK rejection by coercing entry IDs with Number() by **Chris & Mike** ([19839f5](https://github.com/neverinfamous/memory-journal-mcp/commit/19839f50887a26ff51cd0fd20393107b7ed87a66))
+- Surface real error messages in vector index tool responses by **Chris & Mike** ([a7460f9](https://github.com/neverinfamous/memory-journal-mcp/commit/a7460f968f21c4d837fbc7127b698177b3b1596f))
+- Enforce LF line endings via .gitattributes by **Chris & Mike** ([abdb61c](https://github.com/neverinfamous/memory-journal-mcp/commit/abdb61c463f67819ebef8e906175cea5ba4439c2))
+- FTS5 full-text search, generator script fix, test prompt updates by **Chris & Mike** ([4319e2f](https://github.com/neverinfamous/memory-journal-mcp/commit/4319e2fc0671eec559060a96bc4f4fee2542c4f1))
+- Consolidate test output and docs to standard locations by **Chris & Mike** ([67720ba](https://github.com/neverinfamous/memory-journal-mcp/commit/67720ba8a99de05c23748ce8203c206d423bd893))
+- Replace vectra with sqlite-vec for vector search by **Chris & Mike** ([64f1423](https://github.com/neverinfamous/memory-journal-mcp/commit/64f14235a3103fa9b26740c6ee3372ebc5568252))
+- Refactor SELECT * queries to use explicit ENTRY_COLUMNS projections by **Chris & Mike** ([eeec647](https://github.com/neverinfamous/memory-journal-mcp/commit/eeec64781a6ff5a2a27e45a34ecdbe879dc68efa))
+- Code quality audit (round 2): type safety, duplication, magic values, performance by **Chris & Mike** ([c56a4be](https://github.com/neverinfamous/memory-journal-mcp/commit/c56a4be3db392f524d87f5e4b77e70a5eadb8471))
+- Perf - Async I/O refactoring and source map removal by **Chris & Mike** ([c1ab68d](https://github.com/neverinfamous/memory-journal-mcp/commit/c1ab68d1b37de97f37441ebf89c4e80ae7d6947a))
+- Migrate all handlers to enriched formatHandlerErrorResponse with ErrorResponseFields output schema extension by **Chris & Mike** ([cfd764c](https://github.com/neverinfamous/memory-journal-mcp/commit/cfd764cbd126acd3e14fc4fc4379cbb6d32ed4e0))
+
+_47 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v5.1.1 - 2026-03-10]
+
+### Other
+
+- v5.1.1 - Dependency Updates (#234) by **Chris LeRoux** ([d0464d2](https://github.com/neverinfamous/memory-journal-mcp/commit/d0464d2d5a7b6b69fead126b08f7abf7c41f7b65))
+
+## [v5.1.0 - 2026-03-07]
+
+### Other
+
+- v5.1.0 - Session Summary and Performance Optimization (#228) by **Chris LeRoux** ([5abef17](https://github.com/neverinfamous/memory-journal-mcp/commit/5abef17b955b53b72198e2a6953ea4f1165a6bcf))
+
+## [v5.0.1 - 2026-03-06]
+
+### Other
+
+- v5.0.1 - GHSA-qffp-2rhf-9h96 (tar) security patch (#209) by **Chris LeRoux** ([1e4b7bd](https://github.com/neverinfamous/memory-journal-mcp/commit/1e4b7bd94ec62a249381190acaa509ceafcd2999))
+
+## [v5.0.0 - 2026-03-06]
+
+### Other
+
+- v5.0.0 - Major Architecture & Security Release (#206) by **Chris LeRoux** ([0698f4f](https://github.com/neverinfamous/memory-journal-mcp/commit/0698f4fd16f942d4cb4620ee9b5833c405d7d3c8))
+
+## [v4.5.0 - 2026-03-02]
+
+### Other
+
+- v4.5.0 - Automated scheduling, security hardening, and quality improvements (#176) by **Chris LeRoux** ([2b46c60](https://github.com/neverinfamous/memory-journal-mcp/commit/2b46c60e6f9e32b97d2a60c7ca5c40faa3161062))
+
+## [v4.4.2 - 2026-02-28]
+
+### Other
+
+- v4.4.2 - CVE Remediation: patch npm bundled minimatch in Dockerfile (#157) by **Chris LeRoux** ([af64aac](https://github.com/neverinfamous/memory-journal-mcp/commit/af64aac975bdb9dd49b99cade53ac08f3d4653ed))
+
+## [v4.4.1 - 2026-02-28]
+
+### Other
+
+- v4.4.1 - CVE Remediation (minimatch) (#156) by **Chris LeRoux** ([67943cf](https://github.com/neverinfamous/memory-journal-mcp/commit/67943cfe6d9fc550b42fc90e3a5a7658debbdb25))
+
+## [v4.4.0 - 2026-02-28]
 
 ### Features
 
@@ -1057,6 +1532,12 @@ This changelog is auto-generated from Git history using lib-git-history.
 - patch CVE-2026-26960 (tar 7.5.7 -> 7.5.8) (#127) by **Chris LeRoux** ([1528cec](https://github.com/neverinfamous/memory-journal-mcp/commit/1528cec88244940ea5eee4a9ea33fadad5a7b57f))
 - P154 proactive existence checks for delete_entry, link_entries, visualize_relationships (#100) by **Chris LeRoux** ([a57b447](https://github.com/neverinfamous/memory-journal-mcp/commit/a57b447a919fb36ff5c2fef454935371e5c18383))
 - update qs 6.14.1 to 6.14.2 (GHSA-w7fw-mjwx-w883) (#99) by **Chris LeRoux** ([c3ff58a](https://github.com/neverinfamous/memory-journal-mcp/commit/c3ff58afb805bec44134c852aac408dd49a88992))
+
+### Other
+
+- v4.4.0 - Milestones, Insights, Security Hardening & Performance (#155) by **Chris LeRoux** ([65653df](https://github.com/neverinfamous/memory-journal-mcp/commit/65653dfdbe4a55c957100a1c66dee12c75841c08))
+
+_11 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v4.3.1 - 2026-02-05]
 
@@ -1070,6 +1551,8 @@ This changelog is auto-generated from Git history using lib-git-history.
 - patch npm bundled tar@7.5.3 to 7.5.4 in Dockerfile for CVE-2026-23950 by **Chris & Mike** ([a6da3be](https://github.com/neverinfamous/memory-journal-mcp/commit/a6da3be9912aff2585996f8f8ef57abe19723574))
 - fix CVE-2026-23950 by adding tar@^7.5.4 override by **Chris & Mike** ([22e5766](https://github.com/neverinfamous/memory-journal-mcp/commit/22e5766fe8cd71ca230dbfa156cb7c9fd77aa416))
 
+_8 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
 ## [v4.3.0 - 2026-01-18]
 
 ### Features
@@ -1082,6 +1565,14 @@ This changelog is auto-generated from Git history using lib-git-history.
 ### Bug Fixes
 
 - remove tag trigger from Docker workflow to prevent duplicate builds by **Chris & Mike** ([20c87f8](https://github.com/neverinfamous/memory-journal-mcp/commit/20c87f85d59407750888fa35f8782c3cfd0bc389))
+
+### Other
+
+- v4.3.0 - Causal relationships, enhanced analytics, significance gradients by **Chris & Mike** ([879303d](https://github.com/neverinfamous/memory-journal-mcp/commit/879303d1fd0b67dafa48d4bc76d3e2bcbe6f11c5))
+- Update last modified dates on readmes. by **Chris & Mike** ([229510f](https://github.com/neverinfamous/memory-journal-mcp/commit/229510fe200955116e7a2167be1004e96de9df02))
+- Standardize release notes filenames to v{version}.md format by **Chris & Mike** ([2ee650c](https://github.com/neverinfamous/memory-journal-mcp/commit/2ee650c7aeb92cf1cf8823e910b7062c94228454))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v4.2.0 - 2026-01-18]
 
@@ -1100,6 +1591,17 @@ This changelog is auto-generated from Git history using lib-git-history.
 - apply version tag on both releases and main branch deploys by **Chris & Mike** ([93e1002](https://github.com/neverinfamous/memory-journal-mcp/commit/93e10029092539194c2ad2f0f850f657ee4c1aff))
 - apply latest tag on both releases and main branch deploys by **Chris & Mike** ([cac1585](https://github.com/neverinfamous/memory-journal-mcp/commit/cac1585c3f80f565265cf3554c5681ab672869b3))
 - update version references to 4.1.0 in source files, server.json, DOCKER_README by **Chris & Mike** ([78c90ff](https://github.com/neverinfamous/memory-journal-mcp/commit/78c90fffc208a636f7d44cba27c9012115e93593))
+
+### Code Quality
+
+- simplify version management - read from package.json by **Chris & Mike** ([c7aac51](https://github.com/neverinfamous/memory-journal-mcp/commit/c7aac5122b5c6b6e6c5893a753a15cd4948e5949))
+
+### Other
+
+- v4.2.0 - HTTP/SSE Transport & Maintenance by **Chris & Mike** ([8ca3e75](https://github.com/neverinfamous/memory-journal-mcp/commit/8ca3e750147f5da93a8b1fd894559622ec66c6d8))
+- Update Docker repository short description. by **Chris & Mike** ([52d659c](https://github.com/neverinfamous/memory-journal-mcp/commit/52d659cf0cbb8975e6bacbbc9705068636de5743))
+
+_8 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v4.1.0 - 2026-01-17]
 
@@ -1127,6 +1629,13 @@ This changelog is auto-generated from Git history using lib-git-history.
 - patch diff@8.0.3 for GHSA-73rr-hh4g-fpgx + scan before push by **Chris & Mike** ([e51e863](https://github.com/neverinfamous/memory-journal-mcp/commit/e51e8638438564fca6a8796eb12f838c9174ad21))
 - GHSA-73rr-hh4g-fpgx (diff DoS) + stricter Docker security gate by **Chris & Mike** ([ec79238](https://github.com/neverinfamous/memory-journal-mcp/commit/ec792382a38a2e3f9abe7b1b75a5a9f8adad007e))
 - update trivy-action from non-existent 0.29.1 to 0.33.1 by **Chris & Mike** ([c39f318](https://github.com/neverinfamous/memory-journal-mcp/commit/c39f3189b55b9128a87e1ba1aa6df2127d1891aa))
+
+### Other
+
+- v4.1.0 - Auto-rebuild index, MCP icons, progress notifications, structured output expansion by **Chris & Mike** ([6f32bf8](https://github.com/neverinfamous/memory-journal-mcp/commit/6f32bf8a30be87aff0bbe45709a55bcbe596aaaf))
+- Fix ASCII diagram in DOCKER_README. by **Chris & Mike** ([3827d40](https://github.com/neverinfamous/memory-journal-mcp/commit/3827d408e578fdfa01f8f81397910bdca1f1608e))
+
+_4 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v4.0.0 - 2026-01-16]
 
@@ -1156,6 +1665,48 @@ This changelog is auto-generated from Git history using lib-git-history.
 - apply latest tag for workflow_run events by **Chris & Mike** ([77682c3](https://github.com/neverinfamous/memory-journal-mcp/commit/77682c368d3a2104b34c69bba2f48d233469b29e))
 - pin vectra to v0.11.1 (v0.12.x missing type definitions) by **Chris & Mike** ([1d3d3c4](https://github.com/neverinfamous/memory-journal-mcp/commit/1d3d3c4a44921da6ddb4d43e87a4588664a09481))
 
+### Other
+
+- v4.0.0 - GitHub Issue Lifecycle, MCP 2025-11-25 compliance, Dynamic Context Management by **Chris & Mike** ([e76029e](https://github.com/neverinfamous/memory-journal-mcp/commit/e76029e27b06b12b1933d79c3f38d949fd178b4e))
+- Update Docker repository short description in docker-publish.yml. by **Chris & Mike** ([1b6a4b1](https://github.com/neverinfamous/memory-journal-mcp/commit/1b6a4b12dbc11b522febd813a58eb90aaed6f2e8))
+- Convert diagram in Docker readme to ASCII. by **Chris & Mike** ([43c222d](https://github.com/neverinfamous/memory-journal-mcp/commit/43c222df2e62951d24bdf5f37e6bc0823e531bd1))
+- Adjust tool group placeholder in mcp-config-example.json. by **Chris & Mike** ([3286f3a](https://github.com/neverinfamous/memory-journal-mcp/commit/3286f3a58786da913dbf1692f3dd7c3eb8447470))
+- Update legacy reference in readme. by **Chris & Mike** ([248a48c](https://github.com/neverinfamous/memory-journal-mcp/commit/248a48c87fa99b16afc70200fa18642c5eac8326))
+
+_17 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v3.1.5 - 2026-01-12]
+
+### Other
+
+- v3.1.5 - Remove protobufjs CLI to eliminate taffydb CVE-2019-10790 by **Chris & Mike** ([b29c7a3](https://github.com/neverinfamous/memory-journal-mcp/commit/b29c7a3437a738d13eee2978e335fc1aace33e6d))
+
+## [v3.1.4 - 2026-01-12]
+
+### Other
+
+- v3.1.4 - Add npm upgrade to production stage for glob/tar CVE fixes by **Chris & Mike** ([e417156](https://github.com/neverinfamous/memory-journal-mcp/commit/e417156f1c8086f6fea8766602ee2aa27b11d18a))
+
+## [v3.1.3 - 2026-01-12]
+
+### Other
+
+- v3.1.3 - Security fixes: npm upgrade, Alpine edge curl, protobufjs cleanup by **Chris & Mike** ([3102ff2](https://github.com/neverinfamous/memory-journal-mcp/commit/3102ff27ff6a61d59de18b4c87312ad37fda05e4))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v3.1.2 - 2026-01-12]
+
+### Other
+
+- v3.1.2 - CI/CD pipeline fix: .npmrc legacy-peer-deps, Docker workflow gating by **Chris & Mike** ([73148fb](https://github.com/neverinfamous/memory-journal-mcp/commit/73148fb187c45d25fa59f9a6e921c001c7f63fa9))
+
+## [v3.1.1 - 2026-01-12]
+
+### Other
+
+- v3.1.1 - Security patch: Alpine upgrades, glob override, lock file fix by **Chris & Mike** ([7d40f41](https://github.com/neverinfamous/memory-journal-mcp/commit/7d40f41d28038dc8880a2c34ac12342d4191044f))
+
 ## [v3.1.0 - 2026-01-12]
 
 ### Features
@@ -1168,6 +1719,14 @@ This changelog is auto-generated from Git history using lib-git-history.
 - improve Kanban project discovery and add AI agent instructions by **Chris & Mike** ([9ded186](https://github.com/neverinfamous/memory-journal-mcp/commit/9ded1866ff0463f1bcedf38f16c052e759aa717d))
 - regenerate package-lock.json for CI compatibility by **Chris & Mike** ([cd48b7f](https://github.com/neverinfamous/memory-journal-mcp/commit/cd48b7f8fbe6075c2d61f42f4594f09388f051d3))
 - migrate Dependabot from pip to npm ecosystem by **Chris & Mike** ([2fc3641](https://github.com/neverinfamous/memory-journal-mcp/commit/2fc364112871fd98f4ca3ff12719344e97fb75fd))
+
+### Other
+
+- v3.1.0 - GitHub Projects v2 Kanban Support by **Chris & Mike** ([fa1d852](https://github.com/neverinfamous/memory-journal-mcp/commit/fa1d85230a2d40ef13d9e12d5ae5924300ccb4cb))
+- Fix automatic loading of ServerInstructions.md. by **Chris & Mike** ([85ebc54](https://github.com/neverinfamous/memory-journal-mcp/commit/85ebc5449d5a35c09bdc8cadca5d3e5abc980769))
+- Update dependencies. by **Chris & Mike** ([1cc5d99](https://github.com/neverinfamous/memory-journal-mcp/commit/1cc5d993baeed0a8a49196f0d0bf8227b537b140))
+
+_7 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v3.0.0 - 2025-12-28]
 
@@ -1185,7 +1744,15 @@ This changelog is auto-generated from Git history using lib-git-history.
 - reorder Trivy scans so SARIF is generated before blocking scan by **Chris & Mike** ([e347c40](https://github.com/neverinfamous/memory-journal-mcp/commit/e347c40474bae50530d2297f717944e4df2f712d))
 - override axios to 1.13.2 (CVE fixes for SSRF and DoS) by **Chris & Mike** ([d4ae5d0](https://github.com/neverinfamous/memory-journal-mcp/commit/d4ae5d0135acba2f68ee3a21eb5e46b9637aab05))
 
-## [2.2.0 - 2025-12-06]
+_3 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [python-v2-archive - 2025-12-08]
+
+### Other
+
+- Bump workflow python version to 3.14. by **Chris & Mike** ([53c168a](https://github.com/neverinfamous/memory-journal-mcp/commit/53c168a425def1d8f910a8177979c6397bf8e4f7))
+
+## [2.2.0 - 2025-12-08]
 
 ### Bug Fixes
 
@@ -1193,11 +1760,36 @@ This changelog is auto-generated from Git history using lib-git-history.
 - Update dependencies for CVE-2025-66416 and CVE-2025-66418 by **Chris LeRoux** ([a500d32](https://github.com/neverinfamous/memory-journal-mcp/commit/a500d327446c31bca997768291460c420b1ef142))
 - Remove invalid 'attestations' input from docker-publish workflow by **Chris & Mike** ([eb20e5d](https://github.com/neverinfamous/memory-journal-mcp/commit/eb20e5da6e334a54d455a8495c1ef5e0ad355d7e))
 
-## [v2.1.0 - 2025-10-28]
+### Other
+
+- Bump PyPi version to v2.20. by **Chris & Mike** ([fc3e6cc](https://github.com/neverinfamous/memory-journal-mcp/commit/fc3e6cc9ea5e4bc0ec999c373a8a25204fb995f3))
+- Add tool filtering and bump to v2.20. by **Chris & Mike** ([09a6855](https://github.com/neverinfamous/memory-journal-mcp/commit/09a68551eea26ce3dd18aa3c45184c68cd4a0b6b))
+- Update documentatio.n. by **Chris & Mike** ([b2066c5](https://github.com/neverinfamous/memory-journal-mcp/commit/b2066c5082a4346d7ea60a0817eb136ae8a6bda4))
+- Update readmes. by **Chris & Mike** ([51ff8ce](https://github.com/neverinfamous/memory-journal-mcp/commit/51ff8cefd43eec98fd23ffcfadf1d85ff5bddbd4))
+- Update release article links in readmes. by **Chris & Mike** ([99cb04e](https://github.com/neverinfamous/memory-journal-mcp/commit/99cb04e27641610e23074673ca127efb9472bc5c))
+
+## [v2.1.0 - 2025-11-26]
 
 ### Security
 
 - Fix Starlette DoS Vulnerability (Dependabot Alert #1) by **Chris LeRoux** ([82cc1f0](https://github.com/neverinfamous/memory-journal-mcp/commit/82cc1f018dfd8a15bc549fbcc36b50db7a4c44b5))
+
+### Other
+
+- Release v2.1.0: GitHub Actions integration, Issues/PRs auto-linking, Pyright strict compliance by **Chris & Mike** ([35eb353](https://github.com/neverinfamous/memory-journal-mcp/commit/35eb353fe9e9a2ca0de61a2c329805880ef254ea))
+- Revise readmes for brevity. by **Chris & Mike** ([6886b11](https://github.com/neverinfamous/memory-journal-mcp/commit/6886b116b2e8977d6ed10a2efc3347531a42a713))
+- Updated release article urls in readmes. by **Chris & Mike** ([8cd9c61](https://github.com/neverinfamous/memory-journal-mcp/commit/8cd9c61acf6407517a6f420e59db2cede104e7af))
+- v2.0.0: Complete GitHub Issues & Pull Requests Integration by **Chris LeRoux** ([62b1e3e](https://github.com/neverinfamous/memory-journal-mcp/commit/62b1e3ee86f9ffe4f5d9ae247fa121930a9ab5d7))
+- Upgrade to v2.0.0. by **Chris & Mike** ([2eb44be](https://github.com/neverinfamous/memory-journal-mcp/commit/2eb44be3fa2bd559f4fdb4b31458e6dde1eca86c))
+- Add new Gists to Memory Journal readmes. by **Chris & Mike** ([b62883a](https://github.com/neverinfamous/memory-journal-mcp/commit/b62883a43ddc7a9c836a0d25a43890148b610f0b))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v1.2.2 - 2025-10-26]
+
+### Other
+
+- Security fix v1.2.2: Fix URL substring sanitization (CodeQL #110, #111) by **Chris & Mike** ([aa7ed19](https://github.com/neverinfamous/memory-journal-mcp/commit/aa7ed19375a3a72ecd762b7da1e5a48ed0e14ca1))
 
 ## [v1.2.1 - 2025-10-26]
 
@@ -1214,11 +1806,68 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 - Fix CVE-2025-58050 (CRITICAL) - Upgrade pcre2 to 10.46-r0 by **Chris & Mike** ([ada1edf](https://github.com/neverinfamous/memory-journal-mcp/commit/ada1edf3e2387e023d7ce8b9c1c4f43df46b840d))
 
-## [v1.1.3 - 2025-10-05]
+### Other
+
+- Updated Docker and GitHub readmes. by **Chris & Mike** ([9d18a0d](https://github.com/neverinfamous/memory-journal-mcp/commit/9d18a0d2e14bb9de4a5a8607977d93598b0ce7c7))
+- Upgrade to V1.2.1. by **Chris & Mike** ([a6b47c8](https://github.com/neverinfamous/memory-journal-mcp/commit/a6b47c8cb68efab6152c2f2fb24cfe7f68a644b7))
+- Moved DOCKER_README.md to root. by **Chris & Mike** ([c1e0717](https://github.com/neverinfamous/memory-journal-mcp/commit/c1e07179bef2200b0934c921e43fbdad374ac8d3))
+- Updated readmes with links to release articles. by **Chris & Mike** ([352605c](https://github.com/neverinfamous/memory-journal-mcp/commit/352605ce4adcf480b898ce4acc97183f1f48dc13))
+- Removed unneeded status document by **Chris & Mike** ([5b813ee](https://github.com/neverinfamous/memory-journal-mcp/commit/5b813eea3f7c522bbb438f64110882559609e7e1))
+- Fixed copy buttons copying comments with commands in readme. by **Chris & Mike** ([99e5afb](https://github.com/neverinfamous/memory-journal-mcp/commit/99e5afbbd89adeb0472c85f4f093f71d3373543e))
+- Added Cursor deep link to readme by **Chris & Mike** ([c2773f2](https://github.com/neverinfamous/memory-journal-mcp/commit/c2773f2abb3273fa9a78b68d6d2be0e7a8f46f0b))
+- Update server.json for new github mcp registry format. by **Chris & Mike** ([f954050](https://github.com/neverinfamous/memory-journal-mcp/commit/f954050865206deac176805eb194b60c02fa3efd))
+- Fixed second mcp registry url in readme by **Chris & Mike** ([e58db11](https://github.com/neverinfamous/memory-journal-mcp/commit/e58db1115dc65838a0cb80837b26aa83690112a8))
+- Fixed mcp registry url in readme badge. by **Chris & Mike** ([519d56c](https://github.com/neverinfamous/memory-journal-mcp/commit/519d56cfa18c85f3b551f3a0bee43fdd86ffc9c0))
+- Updated readme timestamp by **Chris & Mike** ([1734125](https://github.com/neverinfamous/memory-journal-mcp/commit/1734125cbac04b7550de44a405636df50d30a7cd))
+- Updated license and docker deploy readme by **Chris & Mike** ([f9e6716](https://github.com/neverinfamous/memory-journal-mcp/commit/f9e6716f1d39ae94e05732958f37e452646bc2d7))
+
+_6 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v1.1.3 - 2025-10-09]
 
 ### Security
 
 - fix CVE-2025-8869 pip symbolic link vulnerability by **Chris & Mike** ([ab23fcf](https://github.com/neverinfamous/memory-journal-mcp/commit/ab23fcf3067e2804cf01a943376025bac294422b))
+
+### Other
+
+- Version bump to v1.1.3 - PyPI publication and version consistency by **Chris & Mike** ([1ae8a14](https://github.com/neverinfamous/memory-journal-mcp/commit/1ae8a14ab759aeb2b619f791a041433ed734c75f))
+- Fix PyPI workflow: Use correct secret name PYPI_TOKEN by **Chris & Mike** ([3424104](https://github.com/neverinfamous/memory-journal-mcp/commit/3424104d6bd546f99cbcf89c483380885e9913c2))
+- Add PyPI publishing workflow with GitHub deployments integration by **Chris & Mike** ([8473cb1](https://github.com/neverinfamous/memory-journal-mcp/commit/8473cb1dbb6f3419ea7b88a1dfdce1247091a999))
+- Update Docker deployment documentation to reflect v1.1.2 production status by **Chris & Mike** ([862feac](https://github.com/neverinfamous/memory-journal-mcp/commit/862feac19525c7145356db34d407445e2b61efd1))
+- Update Docker base image to latest Python 3.13-alpine with security fixes by **Chris & Mike** ([294c0e5](https://github.com/neverinfamous/memory-journal-mcp/commit/294c0e5c94dee7101b2ea4064e7f6a80b121e2b2))
+- Remove unnecessary -main suffix tag by **Chris & Mike** ([a5db7d5](https://github.com/neverinfamous/memory-journal-mcp/commit/a5db7d59bd9bfa9afe8d1c1d24e560eecb7fdac5))
+- Remove v1.1 and v1 tags - only keep exact version v1.1.2 by **Chris & Mike** ([dc5bfe8](https://github.com/neverinfamous/memory-journal-mcp/commit/dc5bfe8d4c9b84a2ad8f2b406f8e0ee2bb0ed6d7))
+- Add version tags from pyproject.toml and master-timestamp tags by **Chris & Mike** ([86b6ea0](https://github.com/neverinfamous/memory-journal-mcp/commit/86b6ea06b5de72eab55f6060dda84c07da867a78))
+- Fix Docker workflow to use v-prefixed version tags from Git by **Chris & Mike** ([7dfa15e](https://github.com/neverinfamous/memory-journal-mcp/commit/7dfa15e8defaae6431df9d54022e24fbccb48154))
+- Update readme timestamp by **Chris & Mike** ([ae08422](https://github.com/neverinfamous/memory-journal-mcp/commit/ae08422f0f114240adca838f4327c09859c1fa34))
+- Update README to v1.1.2 with comprehensive feature highlights by **Chris & Mike** ([f84cecf](https://github.com/neverinfamous/memory-journal-mcp/commit/f84cecfe594a90a0836d0f91e8da9373ea0604bf))
+
+## [v1.1.2 - 2025-10-04]
+
+### Other
+
+- Bump to v1.1.2 - fix migration check for fresh installs by **Chris & Mike** ([045b4f7](https://github.com/neverinfamous/memory-journal-mcp/commit/045b4f7bfb7cb6f56d97eda08b61b75cefdc4325))
+- Fix migration to check if table exists before running by **Chris & Mike** ([f868eed](https://github.com/neverinfamous/memory-journal-mcp/commit/f868eede32579dde540a08438e17d3895743e1d0))
+- Update memory journal with files not pushed with upgrades for some reason. by **Chris & Mike** ([5b6e54b](https://github.com/neverinfamous/memory-journal-mcp/commit/5b6e54bc661ae460fde7ceea902276efc1500075))
+- Update Dockerfile to v1.1.1 by **Chris & Mike** ([7084814](https://github.com/neverinfamous/memory-journal-mcp/commit/70848145356e86a2ff59d38a6c5d96afec3b955f))
+
+## [v1.1.1 - 2025-10-04]
+
+### Other
+
+- Bump to v1.1.1 - patch release with syntax fix by **Chris & Mike** ([2f2d950](https://github.com/neverinfamous/memory-journal-mcp/commit/2f2d9504242ba3bc37dacd8bfa298c2bc7617ba9))
+- Fix f-string syntax error - cannot include backslash in expression by **Chris & Mike** ([dd4f378](https://github.com/neverinfamous/memory-journal-mcp/commit/dd4f3787d5f65f091bffc0aece520f89bcfb16bf))
+- Update Dockerfile labels for v1.1.0 by **Chris & Mike** ([338ad17](https://github.com/neverinfamous/memory-journal-mcp/commit/338ad17ed1147712c4be072ef567a646484e1228))
+
+## [v1.1.0 - 2025-10-04]
+
+### Other
+
+- Bump version to v1.1.0 - Production/Stable release with relationships and visualization by **Chris & Mike** ([bf62335](https://github.com/neverinfamous/memory-journal-mcp/commit/bf62335f8945fe0676b81d2c4a20ea8dbfefd26d))
+- Fix invalid Mermaid arrow syntax for visualization - use --> instead of -->> for evolves_from relationships by **Chris & Mike** ([587d17f](https://github.com/neverinfamous/memory-journal-mcp/commit/587d17fbd041df8cd944ae1b029cb836fb301369))
+- Implement strict type testing in pyright by **Chris & Mike** ([02d076b](https://github.com/neverinfamous/memory-journal-mcp/commit/02d076bd406c7b75340b1acc19a379d87e68bbca))
+- Update docker version number to v1.0.2 to match github and pypi. by **Chris & Mike** ([49a7bdc](https://github.com/neverinfamous/memory-journal-mcp/commit/49a7bdc727f515bcf7f9d176236a3e8be6fd62bb))
 
 ## [v1.0.2 - 2025-10-03]
 
@@ -1234,8 +1883,25 @@ This changelog is auto-generated from Git history using lib-git-history.
 ### Security
 
 - Fix CVE-2025-9086 by upgrading curl to 8.14.1-r2 by **Chris & Mike** ([e612c5d](https://github.com/neverinfamous/memory-journal-mcp/commit/e612c5d728c672d1d4fc193ce57976a2d1853ed1))
-- Fix HIGH severity CVE-2025-59375 in expat by **Chris & Mike** ([10299c8](https://github.com/neverinfamous/memory-journal-mcp/commit/10299c802b8bac275a53216a47ab50ea021cefbf))
 - Add MCP Registry tokens and temp files to .gitignore by **Chris & Mike** ([2fd2f8f](https://github.com/neverinfamous/memory-journal-mcp/commit/2fd2f8f9134cc712772ca5a01d7554b172d02232))
+- Fix HIGH severity CVE-2025-59375 in expat by **Chris & Mike** ([10299c8](https://github.com/neverinfamous/memory-journal-mcp/commit/10299c802b8bac275a53216a47ab50ea021cefbf))
+
+### Code Quality
+
+- Remove redundant attestation step creating sha256 tag by **Chris & Mike** ([b8639c9](https://github.com/neverinfamous/memory-journal-mcp/commit/b8639c9f7544b73aa6b58f9ee98b648a4022eff2))
+
+### Other
+
+- Bump version to 1.0.2 - Security update for CVE-2025-9230 and CVE-2025-9086 by **Chris & Mike** ([41272b9](https://github.com/neverinfamous/memory-journal-mcp/commit/41272b90f1112fead0d143ec9bd56c30199c4d26))
+- Update PyPi version number and author by **Chris & Mike** ([e0ed8ac](https://github.com/neverinfamous/memory-journal-mcp/commit/e0ed8ac2e785b1e9b69e939255ef71c5804027ff))
+- Update OpenSSL to fix CVE. by **Chris & Mike** ([d5d05a1](https://github.com/neverinfamous/memory-journal-mcp/commit/d5d05a1ae779ee1341114b38306b547564f72672))
+- Separated copy buttons for individual commands. by **Chris & Mike** ([0477320](https://github.com/neverinfamous/memory-journal-mcp/commit/047732064412a2d84d11b7f9355e774bbbf68ee9))
+- Update readme by **Chris & Mike** ([b2d9d84](https://github.com/neverinfamous/memory-journal-mcp/commit/b2d9d84c9a1239ed95ecbda83d3be2afbbe3d268))
+- Added to PyPi by **Chris & Mike** ([a0b5d27](https://github.com/neverinfamous/memory-journal-mcp/commit/a0b5d27a23c74805cff3c0f4e880c17a1e8c2f9d))
+- Add server.json for MCP Registry publishing by **Chris & Mike** ([c081c20](https://github.com/neverinfamous/memory-journal-mcp/commit/c081c20248fe9d604476ac43150ecc25f6fb6c73))
+- Add TOC and internal links to readme.md by **Chris & Mike** ([092526c](https://github.com/neverinfamous/memory-journal-mcp/commit/092526c6d1ad58c137381a19a342aaacbaf380d4))
+
+_5 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v1.0.0 - 2025-09-20]
 
@@ -1282,3 +1948,93 @@ This changelog is auto-generated from Git history using lib-git-history.
 ### Reverts
 
 - roll back Alpine version update due to critical security regression by **Chris & Mike** ([5265099](https://github.com/neverinfamous/memory-journal-mcp/commit/52650990e2c5ed124ddb4acf4f2c1d8eda28926a))
+
+### Other
+
+- Remove workspace file by **Chris & Mike** ([12e4c96](https://github.com/neverinfamous/memory-journal-mcp/commit/12e4c963c855d39b829b52da9e8646fe4f8600ed))
+- Add readme badges by **Chris & Mike** ([268057c](https://github.com/neverinfamous/memory-journal-mcp/commit/268057c2f10baf422f8c7cbaacda9984575ab5c2))
+- Remove cloudflare mcp integration by **Chris & Mike** ([67228f8](https://github.com/neverinfamous/memory-journal-mcp/commit/67228f8bb2e1dba78b465f8809d187c085be55cf))
+- Update docker tags by **Chris & Mike** ([94356e4](https://github.com/neverinfamous/memory-journal-mcp/commit/94356e487f3ad42b091f2b8e314d067812373988))
+- Update readme date by **Chris & Mike** ([d5b162d](https://github.com/neverinfamous/memory-journal-mcp/commit/d5b162dafcd77430c53f3f8a940aab46d4baf418))
+- Update readme by **Chris & Mike** ([8156174](https://github.com/neverinfamous/memory-journal-mcp/commit/8156174e471b1047c153221ca4d2a5ec352403c1))
+- Remove smithery ci/cd by **Chris & Mike** ([88bc6fb](https://github.com/neverinfamous/memory-journal-mcp/commit/88bc6fb5199f72cdbef2eca42a145ed1fc1d4925))
+- Fix dependabot linting errors, remove old alpine lite docker config, update cloudflare by **Chris & Mike** ([4c26b21](https://github.com/neverinfamous/memory-journal-mcp/commit/4c26b214e65df1755af98ef08a5fa4ce42576ebe))
+- Fix minor linting errors. by **Chris & Mike** ([2d7177b](https://github.com/neverinfamous/memory-journal-mcp/commit/2d7177b3ed58f76c57856c41c4eef2f9d092a8db))
+- Updare readme for alpine only image by **Chris & Mike** ([518e64c](https://github.com/neverinfamous/memory-journal-mcp/commit/518e64c332e4f69055bc7fb20d85ca57f8be6e02))
+- Activate docker scout pre-scanning on latest. by **Chris & Mike** ([7a8261b](https://github.com/neverinfamous/memory-journal-mcp/commit/7a8261b67a19db7a6ad93e7ba17f0d8c7642da42))
+- Update readme to reflect single Alpine based, full featured image approach. by **Chris & Mike** ([4099ee2](https://github.com/neverinfamous/memory-journal-mcp/commit/4099ee25449920ec067017c8f0d78b05726751dd))
+- Fix alpine dependencies. by **Chris & Mike** ([6ca4fda](https://github.com/neverinfamous/memory-journal-mcp/commit/6ca4fda3321a98e5beef6b3a355def4c302fcb60))
+- Fix alpine latest dependencies by **Chris & Mike** ([fd9792d](https://github.com/neverinfamous/memory-journal-mcp/commit/fd9792dd4f013a7e50b4d7366eaa3b3ceb41e7fd))
+- Switch latest to debian for security reasons by **Chris & Mike** ([aff73db](https://github.com/neverinfamous/memory-journal-mcp/commit/aff73dbf457c6e3017a0a1d22436c9764d27ea2d))
+- Remove docker scout pre-scan for latest by **Chris & Mike** ([6f1b4cb](https://github.com/neverinfamous/memory-journal-mcp/commit/6f1b4cb4a4fcbcb9f982bde30aec3a032246ffc8))
+- Fix docker scout pre-scan by **Chris & Mike** ([467fd46](https://github.com/neverinfamous/memory-journal-mcp/commit/467fd4674ae8450fd804a0a4ae578f86ee540edf))
+- Adjust docker scout scan severity level by **Chris & Mike** ([5a449ba](https://github.com/neverinfamous/memory-journal-mcp/commit/5a449bae28cb9b08db0a983b5344598e3b6f450b))
+- Fix docker scout pre-scanning by **Chris & Mike** ([47ef492](https://github.com/neverinfamous/memory-journal-mcp/commit/47ef492ac5d389fa4f32b71ae4d24922cdb1898c))
+- Clean up flake7 linting issues and adjust tags by **Chris & Mike** ([71b636e](https://github.com/neverinfamous/memory-journal-mcp/commit/71b636eed1e946af31a54e43930ad6e1129a5d58))
+- Refine docker tags and add docker scout scanning to pipeline by **Chris & Mike** ([1844982](https://github.com/neverinfamous/memory-journal-mcp/commit/1844982404488884f3d4167a5512b56ced3f7ce8))
+- Fix smithery config conflict with docker by **Chris & Mike** ([622562d](https://github.com/neverinfamous/memory-journal-mcp/commit/622562df625822fb618e9effd4bc5dbfc9768ee2))
+- Fix smithery dockerfile conflict by **Chris & Mike** ([cfd5a87](https://github.com/neverinfamous/memory-journal-mcp/commit/cfd5a879d8f3405eaa5948ac7d4ffc76f7734a6d))
+- Fix smithery dockerfile by **Chris & Mike** ([a1e69fa](https://github.com/neverinfamous/memory-journal-mcp/commit/a1e69fa768912564e87e831893c286c0d869f0c7))
+- Fix smithery configuration by **Chris & Mike** ([a780826](https://github.com/neverinfamous/memory-journal-mcp/commit/a780826e2e74d45adf098b68ebe2f0f09813e70e))
+- Add smithery configuration by **Chris & Mike** ([1a98e30](https://github.com/neverinfamous/memory-journal-mcp/commit/1a98e30d758e29b13bc5fa5fff77f8517b92d27e))
+- Adjust ci/cd by **Chris & Mike** ([d82ae64](https://github.com/neverinfamous/memory-journal-mcp/commit/d82ae64f0a1fe808a5bf66de0259d1cbc11ce3b6))
+- Fix ci/ci for alpine again by **Chris & Mike** ([7cd00bb](https://github.com/neverinfamous/memory-journal-mcp/commit/7cd00bb23bf598c9ed9aa3cf5cc94a5311880812))
+- Fix ci/cd workflow for new alpine package by **Chris & Mike** ([bd599c0](https://github.com/neverinfamous/memory-journal-mcp/commit/bd599c082fb04ea5fb3a942d0cb2f8c9e8efd181))
+- Update readme for debian and alpine version options by **Chris & Mike** ([7898a4b](https://github.com/neverinfamous/memory-journal-mcp/commit/7898a4b40e0f871c61242e420677bc1303e82490))
+- Use debian for latest and alpine for lite base images by **Chris & Mike** ([9122d53](https://github.com/neverinfamous/memory-journal-mcp/commit/9122d53f0ba9361bf86f46895d931c7f0ad1e2f5))
+- Change base image to alpine for security by **Chris & Mike** ([7cbe9cb](https://github.com/neverinfamous/memory-journal-mcp/commit/7cbe9cb8027a761e17e828d9d35ef83cae8238f0))
+- Update libcurl in base image and set up automated vulnerability detection with trivy by **Chris & Mike** ([8cd9f3e](https://github.com/neverinfamous/memory-journal-mcp/commit/8cd9f3eec0db965f885b5498f22400a124a6aea2))
+- Fix ci/cid pipeline version compatibility by **Chris & Mike** ([e970549](https://github.com/neverinfamous/memory-journal-mcp/commit/e970549b2ad0b61036ea247fd8f3fc41345b7020))
+- Complete github to docker pipeline by **Chris & Mike** ([434a7c9](https://github.com/neverinfamous/memory-journal-mcp/commit/434a7c9973e497da62b4055dd6abd81af864c8d0))
+- Add Github to Docker CI/CD by **Chris & Mike** ([1aa16e1](https://github.com/neverinfamous/memory-journal-mcp/commit/1aa16e1722094d01014399b8ebc2078baf3aff89))
+- Set up dependabot by **Chris & Mike** ([d87091c](https://github.com/neverinfamous/memory-journal-mcp/commit/d87091cc19c173dd13f596575a57447d66ab1d49))
+- Fix python compatibility warning by **Chris & Mike** ([0f6d23b](https://github.com/neverinfamous/memory-journal-mcp/commit/0f6d23bc08103d85a1e641903cbd0832bd9b7d0a))
+- Configure repo for community stanndards by **Chris & Mike** ([9955dbb](https://github.com/neverinfamous/memory-journal-mcp/commit/9955dbb9d9c56eb0db673a045fd403639a3f2947))
+- Final cleanup by **Chris & Mike** ([bcbd714](https://github.com/neverinfamous/memory-journal-mcp/commit/bcbd714d0bacf0b26e6831b27951ae76db75a047))
+- 🛡️ Prevent future development scripts from being committed by **Chris & Mike** ([8621185](https://github.com/neverinfamous/memory-journal-mcp/commit/8621185bb7d4c8e5fe82039a5903d959d66d5ba1))
+- 🧹 Remove development authentication script by **Chris & Mike** ([57b627f](https://github.com/neverinfamous/memory-journal-mcp/commit/57b627f406cb1866300399ec637d0a9b0b3c1a6b))
+- Clean up remnant files and provide example docker config by **Chris & Mike** ([e46ae16](https://github.com/neverinfamous/memory-journal-mcp/commit/e46ae1662e228c671cc505fcc4559adf04e26589))
+- 🧹 Clean up repository for public release by **Chris & Mike** ([7bf1f37](https://github.com/neverinfamous/memory-journal-mcp/commit/7bf1f37a2bdb50d56f0ad7033df92b0a2cb4e369))
+- Add license file. by **Chris & Mike** ([c7620ba](https://github.com/neverinfamous/memory-journal-mcp/commit/c7620ba643f6e480f3f5b37a8761a2bd3ff5c06d))
+- 📋 Add Docker Hub links and LICENSE to Docker images by **Chris & Mike** ([526537c](https://github.com/neverinfamous/memory-journal-mcp/commit/526537c0786fced968c6fd48042c6f99a262d07c))
+- 📄 Add MIT License and tools.json for Docker MCP Registry by **Chris & Mike** ([5415d73](https://github.com/neverinfamous/memory-journal-mcp/commit/5415d73cb1bad059677cb6287f90f5cc1476c0d2))
+- Fix docker scout security warnings by **Chris & Mike** ([8ce91df](https://github.com/neverinfamous/memory-journal-mcp/commit/8ce91df9ece65a0d37b0eb07af6405a4f09d60ad))
+- Update github token by **Chris & Mike** ([822603a](https://github.com/neverinfamous/memory-journal-mcp/commit/822603a13e7ddd7a4b65a4c66c81c1e040173b84))
+- Clean up remnant files used for debugging github cli by **Chris & Mike** ([36af838](https://github.com/neverinfamous/memory-journal-mcp/commit/36af838fac3d548a64d8c7cfc0ab0c6f20e93698))
+- Update gihub cli to work in desktop commander by **Chris & Mike** ([67d4b6b](https://github.com/neverinfamous/memory-journal-mcp/commit/67d4b6b91b72cfa69e0a2c2f5b2c657c76f41a00))
+- ✅ Add Desktop Commander authentication setup script by **Chris & Mike** ([d514363](https://github.com/neverinfamous/memory-journal-mcp/commit/d514363b1ff265c8c0ca803ccd25456631009181))
+- Github release by **Chris & Mike** ([9b7fa57](https://github.com/neverinfamous/memory-journal-mcp/commit/9b7fa574322fd0ef7664146f81217ffe26fd5a34))
+- Fix lite version and add docker links to readme. by **Chris & Mike** ([83fd97a](https://github.com/neverinfamous/memory-journal-mcp/commit/83fd97a3c0dad08145f7ad73d8871ae76aa5f13c))
+- 🚀 Docker Hub Release v1.0.0 by **Chris & Mike** ([e33b733](https://github.com/neverinfamous/memory-journal-mcp/commit/e33b7330ed3aa5bcdcbe8c3cf93e522481ac7f88))
+- Build for docker hub/mcp toolkit by **Chris & Mike** ([3a42046](https://github.com/neverinfamous/memory-journal-mcp/commit/3a42046d0b5c022bfa648745833917cdba559ae4))
+- Refine readme by **Chris & Mike** ([45143bb](https://github.com/neverinfamous/memory-journal-mcp/commit/45143bb800e625a712a1c10e5227c365d0e03096))
+- Transform README to developer-focused approach - compelling dev tool narrative while preserving all technical details by **Chris & Mike** ([02016dc](https://github.com/neverinfamous/memory-journal-mcp/commit/02016dcd8b5f121a6d83ba9f8aa26ce4314adc35))
+- Transform README to developer-focused approach by **Chris & Mike** ([a7c297c](https://github.com/neverinfamous/memory-journal-mcp/commit/a7c297cbce8d6313d5a09855c11cb5c3c23fc88b))
+- Final documentation and system validation for public release by **Chris & Mike** ([2d18a14](https://github.com/neverinfamous/memory-journal-mcp/commit/2d18a143001679c089f1ee9de6bba65fc8e64aae))
+- Implement comprehensive database security and optimization by **Chris & Mike** ([de49a45](https://github.com/neverinfamous/memory-journal-mcp/commit/de49a451125dd3008c4002ad2b466ff545f06adf))
+- Update memory journal mpc readme with semantic search by **Chris & Mike** ([546b44b](https://github.com/neverinfamous/memory-journal-mcp/commit/546b44bb7da668e3fbd834513445a4967045741f))
+- Implement Docker containerization for Memory Journal MCP by **Chris & Mike** ([6d10d37](https://github.com/neverinfamous/memory-journal-mcp/commit/6d10d3722cd9ffa81871ca405a6dd3bc6c776827))
+- Fix SQL syntax error in embedding trigger by **Chris & Mike** ([0d8f2ed](https://github.com/neverinfamous/memory-journal-mcp/commit/0d8f2ed4d76ed00dd633ce7405868ca516519650))
+- Implement semantic/vector search with sentence-transformers and FAISS by **Chris & Mike** ([2c6a2ec](https://github.com/neverinfamous/memory-journal-mcp/commit/2c6a2ec2226ae57b1ef86de8f17b9895666fd56c))
+- Add GitHub issue integration to context bundles by **Chris & Mike** ([54d2a31](https://github.com/neverinfamous/memory-journal-mcp/commit/54d2a31420a5d9216646c145c6729ba908996986))
+- Update memory journal readme by **Chris & Mike** ([5ee4651](https://github.com/neverinfamous/memory-journal-mcp/commit/5ee465100593c2f2374c8a436b5ff44a3ab3f6af))
+- Update README with MCP prompts documentation by **Chris & Mike** ([a994941](https://github.com/neverinfamous/memory-journal-mcp/commit/a9949412cb2ae76bc75c21170a3b796f094468c2))
+- Add MCP prompts functionality by **Chris & Mike** ([95a48d4](https://github.com/neverinfamous/memory-journal-mcp/commit/95a48d40cedfe996cf19e80b9f94a866370d1ace))
+- Complete project cleanup and comprehensive README by **Chris & Mike** ([f0e9712](https://github.com/neverinfamous/memory-journal-mcp/commit/f0e97120e3283dad02557fdcb29eb23a46a016bc))
+- Journal MCP now working. by **Chris & Mike** ([4d63d7c](https://github.com/neverinfamous/memory-journal-mcp/commit/4d63d7cab1f40b1bdc40c740599394b33fe120a3))
+- Implement async Git operations for context capture by **Chris & Mike** ([d4a0c69](https://github.com/neverinfamous/memory-journal-mcp/commit/d4a0c69b66ed3fd0012dea04ff8c7e7c5c09a5e7))
+- Temporarily disable Git operations in get_project_context by **Chris & Mike** ([cceb416](https://github.com/neverinfamous/memory-journal-mcp/commit/cceb416826e90786cd90ec1821783bbf4842e762))
+- CRITICAL FIX: Add missing conn.commit() in create_entry - was causing hangs by **Chris & Mike** ([b753596](https://github.com/neverinfamous/memory-journal-mcp/commit/b753596e8d9e2c31bf58c93e9a3be8deb249f32d))
+- Add simple test tool to isolate hanging issue by **Chris & Mike** ([26721a5](https://github.com/neverinfamous/memory-journal-mcp/commit/26721a5f42352c2a5adb1d8d424eb1e5a5df84e7))
+- Fix performance issues with async database operations by **Chris & Mike** ([f0ed5f9](https://github.com/neverinfamous/memory-journal-mcp/commit/f0ed5f98e3b24538b39d337fcecc77f6297c074a))
+- Add granular debug logging to create_entry function by **Chris & Mike** ([d8c9f23](https://github.com/neverinfamous/memory-journal-mcp/commit/d8c9f2311148c8b749ffbcec6b75c9aed0131cbb))
+- Fix URI handling in resource reader - convert AnyUrl to string by **Chris & Mike** ([bafd4d3](https://github.com/neverinfamous/memory-journal-mcp/commit/bafd4d3271b1b4cf1dfa3c70a7a07c651cab8182))
+- Add debug logging to identify MCP server issues by **Chris & Mike** ([c3b8c4c](https://github.com/neverinfamous/memory-journal-mcp/commit/c3b8c4c14ad51d17466c8a58c7364830cc85ee55))
+- Attempt repair on resource/response return haning by **Chris & Mike** ([d67484e](https://github.com/neverinfamous/memory-journal-mcp/commit/d67484e695072de59edf9698015a96ee89d80261))
+- Add comprehensive Memory Journal MCP Server brief by **Chris & Mike** ([5f4fd68](https://github.com/neverinfamous/memory-journal-mcp/commit/5f4fd688045c06456ba3ea22b3838908a1305027))
+- Add timeouts to git subprocess calls to prevent hanging by **Chris & Mike** ([6efb23c](https://github.com/neverinfamous/memory-journal-mcp/commit/6efb23c27f4579c0fd9969631c8a47d385c2d033))
+- Remove consciousness metrics - cleaner practical journaling system by **Chris & Mike** ([a45d659](https://github.com/neverinfamous/memory-journal-mcp/commit/a45d659816c48944cf81f35217cc80a7ffb5653d))
+- Add comprehensive architecture documentation by **Chris & Mike** ([9a390ee](https://github.com/neverinfamous/memory-journal-mcp/commit/9a390ee53a6b85642c3327955208f251e23b52e7))
+- Initial commit: Memory Journal MCP Server by **Chris & Mike** ([6c2a7fd](https://github.com/neverinfamous/memory-journal-mcp/commit/6c2a7fd0c3e65e2357d95e768111bef25442102f))
+
+_5 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
