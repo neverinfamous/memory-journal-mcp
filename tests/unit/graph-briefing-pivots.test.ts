@@ -4434,6 +4434,8 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         }
 
         // 5. Readonly named-tool synthesis blocks mutating aliases & exportMarkdown/checkEntryStaleness pre-sandbox with PERMISSION_DENIED
+        const { disposeCodemodeResources } = await import('../../src/handlers/tools/codemode/singleton-state.js')
+        disposeCodemodeResources()
         for (const tool of ['core.save', 'io.exportMarkdown', 'git.checkEntryStaleness']) {
             const roBlocked = (await callTool(
                 'mj_execute_code',

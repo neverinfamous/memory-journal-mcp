@@ -498,6 +498,7 @@ src/
     │           ├── context-section.ts    # Journal context section (entry count, recent entries, summaries)
     │           ├── team-and-graph-context.ts # Team context & narrow graph summary builders
     │           ├── preview-helpers.ts    # Entry preview extraction & path redaction helpers
+    │           ├── preview-markdown-helpers.ts # Backtick-safe inline Markdown & frontmatter stripping helpers
     │           ├── graph-pivots-section.ts # Cross-source graph pivots & mixed-preset tool hints
     │           ├── graph-lines.ts        # Graph row formatter (hubs, recency-weighted active threads, 14d linkage)
     │           ├── system-section.ts     # System section (server config, registry, workspace context, git history)
