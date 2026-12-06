@@ -63,6 +63,51 @@
             "conditional_formats": [
               {
                 "comparator": ">=",
+                "custom_bg_color": "#063d05",
+                "palette": "custom_bg",
+                "value": 0
+              }
+            ],
+            "formulas": [
+              {
+                "formula": "(((default_zero(query1)) / 1000000) * 4)"
+              }
+            ],
+            "queries": [
+              {
+                "aggregator": "sum",
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_tool_tokens_by_name.count{*}.as_count()"
+              }
+            ],
+            "response_format": "scalar"
+          }
+        ],
+        "title": "Total Cost (Gemini 4 Carbon) ($)",
+        "title_align": "left",
+        "title_size": "16",
+        "type": "query_value"
+      },
+      "id": 639607105081726,
+      "layout": {
+        "height": 2,
+        "width": 2,
+        "x": 2,
+        "y": 0
+      }
+    },
+    {
+      "definition": {
+        "autoscale": true,
+        "description": "Amounts under a penny will show in scientific notation.",
+        "precision": 2,
+        "requests": [
+          {
+            "aggregator": "sum",
+            "conditional_formats": [
+              {
+                "comparator": ">=",
                 "custom_bg_color": "#063c11",
                 "palette": "custom_bg",
                 "value": 0
@@ -93,7 +138,7 @@
       "layout": {
         "height": 2,
         "width": 2,
-        "x": 2,
+        "x": 4,
         "y": 0
       }
     },
@@ -138,7 +183,7 @@
       "layout": {
         "height": 2,
         "width": 2,
-        "x": 4,
+        "x": 6,
         "y": 0
       }
     },
@@ -183,7 +228,7 @@
       "layout": {
         "height": 2,
         "width": 2,
-        "x": 6,
+        "x": 8,
         "y": 0
       }
     },
@@ -228,7 +273,7 @@
       "layout": {
         "height": 2,
         "width": 2,
-        "x": 8,
+        "x": 10,
         "y": 0
       }
     },
@@ -272,8 +317,8 @@
       "layout": {
         "height": 2,
         "width": 2,
-        "x": 10,
-        "y": 0
+        "x": 4,
+        "y": 6
       }
     },
     {
