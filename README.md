@@ -142,6 +142,14 @@ When the user initializes the session context by executing the `load-briefing` p
 5. Do NOT proactively ask the user to load the briefing. Wait for them to use the prompt.
 </details>
 
+<details>
+<summary><strong>View Recommended Journal &amp; Code Mode Rules</strong></summary>
+
+- **Code Mode (`mj_execute_code`)**: Pass explicit `workspace_id` + `project_number` (auto-inherited by inner `mj.*` calls), pass multi-line Markdown via `context: { content }`, and set `readonly: true` for read-only audits.
+- **Journal Writes (`mj.core.createEntry`)**: Provide `session_id`, canonical `entry_type`, `significance_type` (`'architecture' | 'decision' | 'milestone' | 'breakthrough' | 'lesson_learned' | 'blocker_resolved' | 'release' | 'security'`), `impact_score`, `trust_score`, `validation_status`, snake_case `anchors: [{ anchor_path, anchor_type: 'file' | 'symbol' }]`, and camelCase `relationships: [{ targetId, relationType }]` (`resolved` / `caused` / `blocked_by` / `evolves_from` / `implements` / `clarifies` / `references` / `response_to`). Omit `share_with_team` to keep routine entries in the Personal DB.
+- **Session Summaries**: Use `entry_type: "retrospective"`, tag `"session-summary"`, and include all 4 H2 headings (`## Accomplished`, `## Unfinished / Blocked`, `## Context for Next Session`, `## Commits`, plus `auto_context: { commits: ["<sha>"] }` when commits occurred).
+</details>
+
 ---
 
 ### Control Access with Tool Filtering

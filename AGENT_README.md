@@ -80,6 +80,7 @@ The server supports strict data isolation using `workspace_id`.
 ### 4. Knowledge Graph Relationships & Parameter Healing
 
 - Tools creating entries (`create_entry`, `team_create_entry`, `batch_create_entries`, and `team_batch_create_entries`) accept a canonical `relationships: [{ targetId, relationType, description? }]` array (and both `create_entry` and `team_create_entry` support `auto_link: true` to auto-link up to 2 high-confidence `same-session`/`shared-anchor` entries when `relationships` is omitted).
+- File/symbol anchors use snake_case `anchors: [{ anchor_path, anchor_type: 'file' | 'symbol' }]` (unlike camelCase `relationships: [{ targetId, relationType }]`). On `mj_execute_code`, pass explicit `workspace_id` + `project_number`, multi-line Markdown via `context: { content }`, canonical `significance_type` (`'architecture' | 'decision' | 'milestone' | ...`), and omit `share_with_team` to keep routine entries in the Personal DB.
 - Autonomous agents frequently supply top-level relationship fields (`evolves_from`, `builds_on`, `references`, `implements`, `related_to`, `clarifies`, `response_to`, `blocked_by`, `resolved`, `resolves`, `caused`, `depends_on`, or their camelCase equivalents).
 - `healAgentHallucinations` autonomously intercepts and translates top-level relationship parameters into the canonical `relationships` structure and purges the top-level keys before strict Zod validation, ensuring zero friction across single and batch creation flows.
 

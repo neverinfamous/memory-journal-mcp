@@ -68,6 +68,8 @@ When the user initializes the session context by executing the `load-briefing` p
 5. Do NOT proactively ask the user to load the briefing. Wait for them to use the prompt.
 </details>
 
+> **Tip:** For copy-pasteable `AGENTS.md` / `GEMINI.md` Code Mode & journal write rules (which stay pinned across context compaction), see **[Recommended Agent Rules →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#recommended-agentsmd--geminimd-rules)**.
+
 ---
 
 ### 🎯 Control Access with Tool Filtering
