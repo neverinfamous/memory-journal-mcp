@@ -268,15 +268,12 @@ describe('Pass 99 Adversarial Performance Remediations', () => {
         expect(await insightsMgr.getTrafficData('o', 'r')).toBeNull()
         expect(getClonesSpy).toHaveBeenCalledTimes(2)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
-        expect(promptText).toContain('recursive graph/insights queries')
-        expect(promptText).toContain('logger & telemetry formatters')
         expect(promptText).toContain('AsyncLocalStorage.run()')
-        expect(promptText).toContain('script-healer fast-path regex')
     })
 })

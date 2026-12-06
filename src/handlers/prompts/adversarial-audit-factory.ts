@@ -18,7 +18,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-05-audit-pass145'
+export const AUDIT_PROMPT_REVISION = '2026-12-05-audit-pass146'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -126,7 +126,7 @@ ${priorAuditSection}`
 }
 
 export function buildClosedLoopProposalGuidance(promptName: string): string {
-    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on concrete blind spots, false-positive traps, or workflow/diagnostic friction noticed during this run and include a concise **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or explicitly state \`None needed\` when clean) for portable refinements to \`${promptName}\` (no machine-local paths or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). When invoked from a workspace starter prompt, companion skill, or scheduled automation, also emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** keeping portable rules in this MCP prompt and repo/harness-specific recipes in the invoking starter prompt or skill.`
+    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on concrete blind spots, false-positive traps, or workflow/diagnostic friction noticed during this run and include a concise **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or explicitly state \`None needed\` when clean) for portable refinements to \`${promptName}\` (strictly 100% repo-neutral JS/TS or general failure classes only — NEVER append repo-specific symbol names, internal filenames, or one-off fix histories; no machine-local paths or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). **Shift-Left Graduation First**: whenever a recurring defect class can be caught mechanically (ESLint AST rule, \`PreToolUse\` hook, schema/type check, or unit invariant test), propose graduating it into mechanical enforcement and pruning redundant prompt prose instead of lengthening the audit prompt. When invoked from a workspace starter prompt, companion skill, or scheduled automation, emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness-specific invariants to the target repository's \`AGENTS.md\` or invoking starter prompt.`
 }
 
 export function buildClosedLoopApplySentence(): string {

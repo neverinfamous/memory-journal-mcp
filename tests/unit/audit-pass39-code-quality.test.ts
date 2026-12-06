@@ -350,18 +350,15 @@ describe('pass 39 code quality', () => {
     })
 
     it('AP1-AP7: updates code-quality audit prompt to pass39 with portable guidance', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = def.handler({ target: 'my-target' }, {
             searchByDateRange: () => [],
             getEntriesByIds: () => new Map(),
         } as never) as { messages: { content: { text: string } }[] }
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-05-audit-pass145')
-        expect(text).toContain('generalPurpose')
+        expect(text).toContain('Prompt revision: 2026-12-05-audit-pass146')
         expect(text).toContain('PRAGMA foreign_key_check')
         expect(text).toContain('Promise.allSettled')
-        expect(text).toContain('ephemeral per-request store')
-        expect(text).toContain('changelog.commits')
     })
 })

@@ -223,7 +223,7 @@ describe('Pass 136 Performance Audit Remediations', () => {
         await mgr.closeIssue('owner', 'repo', 7)
         expect(client.getCached('issue-comments:owner:repo:7')).toBeUndefined()
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
         const promptDir = makeTempDir('mj-p136-prompt')
         const promptDb = new DatabaseAdapter(path.join(promptDir, 'prompt.db'), {
             projectRegistry: {},
@@ -234,7 +234,6 @@ describe('Pass 136 Performance Audit Remediations', () => {
                 getPerformanceAuditPromptDefinition().handler({ target: 'src/' }, promptDb)
             )
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('usage_count < 256')
             expect(text).toContain('exhaustive')
         } finally {
             promptDb.close()

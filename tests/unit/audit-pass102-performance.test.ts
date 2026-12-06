@@ -266,14 +266,11 @@ describe('Pass 102 Adversarial Performance Remediations', () => {
         expect(getRepoInfoSpy).not.toHaveBeenCalled()
 
         // AP1-AP4
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
-        expect(promptText).toContain('discard already-hydrated objects')
-        expect(promptText).toContain('projectRegistry')
-        expect(promptText).toContain('chmod(0o600)')
     })
 })

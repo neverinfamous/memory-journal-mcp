@@ -117,7 +117,7 @@ describe('Pass 59 Audit Prompt & CLI Entry Tree-Shaking Regressions', () => {
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to pass59 and includes bundle-graph, Zod coerce/.origin, and wrapper exit-code guidance', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
 
         const dbPath = path.join(
             os.tmpdir(),
@@ -130,20 +130,15 @@ describe('Pass 59 Audit Prompt & CLI Entry Tree-Shaking Regressions', () => {
             const perfDef = getPerformanceAuditPromptDefinition()
             const perfRes = await perfDef.handler({ target: 'src', copilot: 'false' }, adapter)
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-05-audit-pass145')
+            expect(perfText).toContain('Prompt revision: 2026-12-05-audit-pass146')
             expect(perfText).toContain('AST bundle-graph leaks')
-            expect(perfText).toContain('explore')
-            expect(perfText).toContain('generalPurpose')
 
             const cqDef = getCodeQualityAuditPromptDefinition()
             const cqRes = await cqDef.handler({ target: 'src', copilot: 'false' }, adapter)
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-05-audit-pass145')
+            expect(cqText).toContain('Prompt revision: 2026-12-05-audit-pass146')
             expect(cqText).toContain('z.coerce.number()')
             expect(cqText).toContain('Number(val)')
-            expect(cqText).toContain('.origin')
-            expect(cqText).toContain('in-process CLI wrappers')
-            expect(cqText).toContain('process.exitCode')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

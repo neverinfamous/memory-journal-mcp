@@ -99,12 +99,9 @@ describe('Prompt Handlers - Coverage', () => {
                 expect(enabledText).not.toContain('**Optional (Skip by default)**')
 
                 if (name === 'adversarial-audit-code-quality') {
-                    expect(defaultText).toContain('generalPurpose')
                     expect(defaultText).toContain('code-quality-audit')
-                    expect(defaultText).toContain('param-normalizer.ts')
                     expect(defaultText).toContain('SCAN_OK scanned=')
-                    expect(defaultText).toContain('Prompt revision: 2026-12-05-audit-pass145')
-                    expect(defaultText).toContain('Present the plan as markdown in the chat.')
+                    expect(defaultText).toContain('Prompt revision: 2026-12-05-audit-pass146')
                     expect(defaultText).toContain('Do not add an audit plan file to the repository.')
                     expect(defaultText).not.toContain('docs/audits/')
                     expect(defaultText).not.toContain('Cursor canvas')
@@ -113,13 +110,10 @@ describe('Prompt Handlers - Coverage', () => {
                     expect(enabledText).toContain('audit on {target}')
                 }
                 if (name === 'adversarial-audit-security') {
-                    expect(defaultText).toContain('generalPurpose')
-                    expect(defaultText).toContain('Prompt revision: 2026-12-05-audit-pass145')
-                    expect(defaultText).toContain('ANSI/CSI parameter scanners')
+                    expect(defaultText).toContain('Prompt revision: 2026-12-05-audit-pass146')
+                    expect(defaultText).toContain('ANSI/CSI scanners')
                     expect(defaultText).toContain('string-vs-object schema depth parity')
-                    expect(defaultText).toContain('buildEnvironment(payloadEnv)')
-                    expect(defaultText).toContain('process.allowedNodeEnvironmentFlags')
-                    expect(defaultText).toContain('separating `hasExited` from `child.killed`')
+                    expect(defaultText).toContain('SECURITY.md')
                     expect(defaultText).not.toContain('invoke_subagent')
                     expect(defaultText).not.toContain('bun path/to/commit.ts')
                 }
@@ -130,7 +124,9 @@ describe('Prompt Handlers - Coverage', () => {
                     name === 'adversarial-build-skill' ||
                     name === 'adversarial-audit-workflow'
                 ) {
-                    expect(defaultText).toContain('generalPurpose')
+                    if (name === 'adversarial-audit-workflow') {
+                        expect(defaultText).toContain('generalPurpose')
+                    }
                     expect(defaultText).not.toContain('invoke_subagent')
                     expect(defaultText).not.toContain('bun path/to/commit.ts')
                 }

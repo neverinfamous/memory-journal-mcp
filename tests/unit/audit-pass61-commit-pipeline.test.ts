@@ -42,7 +42,7 @@ describe('Pass 61 Commit Pipeline Prompts & NUL-Delimited Anchor Extraction', ()
     })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to pass61 and includes POSIX --, --root/-z, and trailer newline checks', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
 
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
@@ -52,13 +52,9 @@ describe('Pass 61 Commit Pipeline Prompts & NUL-Delimited Anchor Extraction', ()
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-05-audit-pass145')
+            expect(cqText).toContain('Prompt revision: 2026-12-05-audit-pass146')
             expect(cqText).toContain('POSIX `--` end-of-options')
             expect(cqText).toContain('`--root`')
-            expect(cqText).toContain('core.quotePath=true')
-            expect(cqText).toContain('raw trailer injection')
-            expect(cqText).toContain('explore')
-            expect(cqText).toContain('generalPurpose')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

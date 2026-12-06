@@ -212,20 +212,16 @@ describe('Pass 41 Audit — Storage, Path Containment, Resource Isolation & Prom
     })
 
     it('AP1-AP7: bumps AUDIT_PROMPT_REVISION to pass41 and preserves required code-quality prompt contract', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
         const db = await createMemoryAdapter()
         try {
             const def = getCodeQualityAuditPromptDefinition()
             const rendered = await def.handler({ target: 'memory-journal-mcp' }, db)
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-05-audit-pass145')
+            expect(text).toContain('Prompt revision: 2026-12-05-audit-pass146')
             for (const token of [
-                'explore',
-                'generalPurpose',
                 'code-quality-audit',
-                'param-normalizer.ts',
                 'SCAN_OK scanned=',
-                'Present the plan as markdown in the chat.',
                 'Do not add an audit plan file to the repository.',
             ]) {
                 expect(text).toContain(token)

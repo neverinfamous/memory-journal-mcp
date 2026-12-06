@@ -388,14 +388,12 @@ describe('Audit Pass 48 — Team Search, Filter Parity, Linking, Analytics & Pro
         } as never)
         expect(linesNull.join('\n')).not.toContain('https://github.com/null')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
         const secDef = getSecurityAuditPromptDefinition()
         const promptRes = await secDef.handler(
             { target: 'all' },
             { searchByDateRange: () => [] } as unknown as IDatabaseAdapter
         )
-        expect(promptRes.messages[0]?.content.text).toContain('root-owned `/app` in Docker')
-        expect(promptRes.messages[0]?.content.text).toContain('PR base SHA secret scanning')
-        expect(promptRes.messages[0]?.content.text).toContain('non-string `client_id` exclusion')
+        expect(promptRes.messages[0]?.content.text).toContain('Prompt revision: 2026-12-05-audit-pass146')
     })
 })

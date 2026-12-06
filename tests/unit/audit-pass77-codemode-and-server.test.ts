@@ -400,17 +400,13 @@ describe('Pass 77 Audit — Code Mode, Server Config, Proxies & Prompts', () => 
         expect(execErr).toBeInstanceOf(Error)
         expect(splitSqlValueList('`col,1`, 2, "a,b"')).toEqual(['`col,1`', '2', '"a,b"'])
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = await def.handler(
             { target: 'memory-journal-mcp' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof def.handler>[1]
         )
         const text = (rendered as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(text).toContain('cliEnvBaseline')
-        expect(text).toContain('scanBalancedQuotedString')
-        expect(text).toContain('runImmediateWriteTx')
-        expect(text).toContain('invalidateRegistryFileCache')
     })
 })

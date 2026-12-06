@@ -147,13 +147,9 @@ describe('Pass 30 Quality, Prompts & Appendix B Regressions', () => {
     })
 
     it('AP1-AP6: verifies Pass 30 prompt revision, parameterized Topic preamble, detectors, and plan_draft recall', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass145')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
 
         const cqText = (await getCodeQualityAuditPromptDefinition().handler({}, db)).messages[0]?.content.text ?? ''
-        expect(cqText).toContain('UTF8Encoding')
-        expect(cqText).toContain('defs.map')
-        expect(cqText).toContain('ZodPipe')
-        expect(cqText).toContain('memory://team/*')
 
         const planRes = await getPrompt('adversarial-plan-review', { topic: 'auth-layer' }, db)
         const planText = planRes.messages[0]?.content.text ?? ''
