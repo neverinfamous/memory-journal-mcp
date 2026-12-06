@@ -4,10 +4,6 @@ import { AuthorizationError } from '../../src/types/errors.js'
 import type { ToolContext } from '../../src/types/index.js'
 import type { TeamRole } from '../../src/database/core/interfaces.js'
 
-vi.mock('../../src/auth/auth-context.js', () => ({
-    getAuthContext: vi.fn().mockReturnValue(null)
-}))
-
 describe('Team RBAC Security', () => {
     let mockContext: Partial<ToolContext>
 

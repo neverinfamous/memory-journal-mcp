@@ -63,6 +63,7 @@ export default defineConfig({
             DB_PATH: ':memory:',
             TEAM_DB_PATH: ':memory:',
             DISABLE_ISSUE_LOGGING: 'true',
+            LOG_LEVEL: 'error',
             DB_ENCRYPTION_KEY: '',
             MJ_DB_ENCRYPTION_KEY: '',
         },

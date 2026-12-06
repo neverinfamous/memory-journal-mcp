@@ -12,15 +12,6 @@ import {
     buildTeamContext,
 } from '../../src/handlers/resources/core/briefing/context-section.js'
 
-vi.mock('../../src/utils/logger.js', () => ({
-    logger: {
-        info: vi.fn(),
-        warning: vi.fn(),
-        error: vi.fn(),
-        debug: vi.fn(),
-    },
-}))
-
 // ============================================================================
 // Shared Mocks
 // ============================================================================

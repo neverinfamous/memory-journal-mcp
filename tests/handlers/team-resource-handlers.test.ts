@@ -4,21 +4,21 @@
  * Tests memory://team/recent and memory://team/statistics resources.
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { readResource } from '../../src/handlers/resources/index.js'
+import { readResource as _readResource } from '../../src/handlers/resources/index.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
+import type { AuthenticatedContext } from '../../src/auth/transport-agnostic.js'
 
-vi.mock('../../src/auth/auth-context.js', async (importOriginal: any) => {
-    const actual = await importOriginal()
-    return {
-        ...actual,
-        getAuthContext: () => ({
-            authenticated: true,
-            claims: { sub: 'test-user', scopes: ['team', 'write', 'admin'] },
-        }),
-    }
-})
+const TEST_AUTH_CONTEXT: AuthenticatedContext = {
+    authenticated: true,
+    claims: { sub: 'test-user', scopes: ['team', 'write', 'admin'], exp: 0, iat: 0, iss: '', aud: '' },
+    scopes: ['team', 'write', 'admin'],
+}
+
+const readResource: typeof _readResource = (...args) =>
+    runWithAuthContext(TEST_AUTH_CONTEXT, () => _readResource(...args))
 describe('Team Resource Handlers', () => {
     let personalDb: DatabaseAdapter
     let teamDb: DatabaseAdapter

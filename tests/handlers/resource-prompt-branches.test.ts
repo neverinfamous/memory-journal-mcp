@@ -10,10 +10,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
-vi.mock('../../src/utils/logger.js', () => ({
-    logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
-}))
-
 import { getWorkflowPromptDefinitions } from '../../src/handlers/prompts/workflow.js'
 import { getAnalyticsPromptDefinitions } from '../../src/handlers/prompts/analytics.js'
 import { getTeamResourceDefinitions } from '../../src/handlers/resources/team.js'
@@ -255,6 +251,7 @@ describe('Graph resources — branch coverage', () => {
 
     beforeEach(() => {
         vi.clearAllMocks()
+        vi.spyOn(logger, 'warning').mockImplementation(() => {})
         resources = getGraphResourceDefinitions()
     })
 

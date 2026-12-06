@@ -316,7 +316,13 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         expect(process.env['MJ_PASS79_BOM_ENV_TEST']).toBe('bom_ok')
 
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-        mcpLogger.info('p79', 'explicit message', { message: 'overridden' })
+        const prevMcpLevel = mcpLogger.getLevel()
+        mcpLogger.setLevel('info')
+        try {
+            mcpLogger.info('p79', 'explicit message', { message: 'overridden' })
+        } finally {
+            mcpLogger.setLevel(prevMcpLevel)
+        }
         expect(errSpy.mock.calls[0]?.[0]).toContain('explicit message')
 
         const fallbackScope = applyActiveSessionScopeFallback(

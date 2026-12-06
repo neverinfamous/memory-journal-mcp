@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import {
   acquireSyncVendorLock,
@@ -39,8 +39,14 @@ function runGit(cwd: string, args: string[]): string {
   });
 }
 
+let baseGitDir = '';
+
 function initAndCommitTempGitRepo(rootDir: string, message: string): void {
-  runGit(rootDir, ['init', '--quiet']);
+  if (baseGitDir !== '') {
+    cpSync(baseGitDir, path.join(rootDir, '.git'), { recursive: true });
+  } else {
+    runGit(rootDir, ['init', '--quiet']);
+  }
   runGit(rootDir, ['add', '.']);
   runGit(rootDir, [
     '-c', 'user.email=test@example.com',
@@ -60,6 +66,20 @@ function initTempGitRepo(rootDir: string): void {
 
 describe('sync-vendor-guards', () => {
   const tempDirs: string[] = [];
+  let templateGitRoot = '';
+
+  beforeAll(() => {
+    templateGitRoot = mkdtempSync(path.join(os.tmpdir(), 'sync-guards-git-tpl-'));
+    runGit(templateGitRoot, ['init', '--quiet']);
+    baseGitDir = path.join(templateGitRoot, '.git');
+  });
+
+  afterAll(() => {
+    baseGitDir = '';
+    if (templateGitRoot !== '' && existsSync(templateGitRoot)) {
+      rmSync(templateGitRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
 
   function makeTempDir(prefix: string): string {
     const dir = mkdtempSync(path.join(os.tmpdir(), prefix));

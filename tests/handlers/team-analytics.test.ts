@@ -4,12 +4,14 @@
  * Tests the team analytics tool group: team_get_statistics, team_get_cross_project_insights
  */
 
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { callTool as _callTool } from '../../src/handlers/tools/index.js'
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
+import type { AuthenticatedContext } from '../../src/auth/transport-agnostic.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getTeamAnalyticsTools } from '../../src/handlers/tools/team/analytics-tools.js'
 import {
@@ -26,6 +28,12 @@ import type { ToolHandlerConfig } from '../../src/types/index.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { isRecord } from '../../src/utils/type-guards.js'
 
+const TEST_AUTH_CONTEXT: AuthenticatedContext = {
+    authenticated: true,
+    claims: { sub: 'test-user', scopes: ['team', 'write', 'admin'], exp: 0, iat: 0, iss: '', aud: '' },
+    scopes: ['team', 'write', 'admin'],
+}
+
 const callTool = (
     name: any,
     params: any,
@@ -37,38 +45,29 @@ const callTool = (
     teamDb?: any,
     teamVector?: any
 ) =>
-    _callTool(
-        name,
-        params,
-        db,
-        vectorManager,
-        github,
-        config ??
-            ({
-                runtime: {
-                    maintenanceManager: {
-                        withActiveJob: (fn: any) => fn(),
-                        acquireMaintenanceLock: async () => {},
-                        releaseMaintenanceLock: () => {},
+    runWithAuthContext(TEST_AUTH_CONTEXT, () =>
+        _callTool(
+            name,
+            params,
+            db,
+            vectorManager,
+            github,
+            config ??
+                ({
+                    runtime: {
+                        maintenanceManager: {
+                            withActiveJob: (fn: any) => fn(),
+                            acquireMaintenanceLock: async () => {},
+                            releaseMaintenanceLock: () => {},
+                        },
                     },
-                },
-                io: { allowedRoots: [process.cwd()] },
-            } as any),
-        progress,
-        teamDb,
-        teamVector
+                    io: { allowedRoots: [process.cwd()] },
+                } as any),
+            progress,
+            teamDb,
+            teamVector
+        )
     )
-
-vi.mock('../../src/auth/auth-context.js', async (importOriginal: any) => {
-    const actual = await importOriginal()
-    return {
-        ...actual,
-        getAuthContext: () => ({
-            authenticated: true,
-            claims: { sub: 'test-user', scopes: ['team', 'write', 'admin'] },
-        }),
-    }
-})
 describe('Team Analytics Tool Handlers', () => {
     let personalDb: DatabaseAdapter
     let teamDb: DatabaseAdapter
@@ -479,7 +478,7 @@ describe('Team Analytics Hardening, Boundaries & Resources', () => {
 
             for (const [toolName, args] of invalidCases) {
                 const res = expectRecord(
-                    await _callTool(toolName, args, personalDb, undefined, undefined, config, undefined, teamDb)
+                    await callTool(toolName, args, personalDb, undefined, undefined, config, undefined, teamDb)
                 )
                 expect(res['success'], `${toolName} ${JSON.stringify(args)}`).toBe(false)
                 expect(res['code'], `${toolName} ${JSON.stringify(args)}`).toBe('VALIDATION_ERROR')
@@ -487,7 +486,7 @@ describe('Team Analytics Hardening, Boundaries & Resources', () => {
 
             // Valid calls including session_id, string coercions, crossAuthorLinks/impactFactor, and output schemas
             const statsRes = expectRecord(
-                await _callTool(
+                await callTool(
                     'team_get_statistics',
                     { workspace_id: 'test-ws', project_number: '999', session_id: 'sess-1', group_by: 'month' },
                     personalDb,
@@ -502,7 +501,7 @@ describe('Team Analytics Hardening, Boundaries & Resources', () => {
             expect(TeamStatisticsOutputSchema.safeParse(statsRes).success).toBe(true)
 
             const insightsRes = expectRecord(
-                await _callTool(
+                await callTool(
                     'team_get_cross_project_insights',
                     { workspace_id: 'test-ws', project_number: '999', session_id: 'sess-1', min_entries: '3', limit: '10' },
                     personalDb,
@@ -518,7 +517,7 @@ describe('Team Analytics Hardening, Boundaries & Resources', () => {
             expect(TeamCrossProjectInsightsOutputSchema.safeParse(insightsRes).success).toBe(true)
 
             const matrixRes = expectRecord(
-                await _callTool(
+                await callTool(
                     'team_get_collaboration_matrix',
                     { workspace_id: 'test-ws', project_number: '999', session_id: 'sess-1', period: 'week', limit: '10' },
                     personalDb,
