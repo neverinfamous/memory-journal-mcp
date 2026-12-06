@@ -188,12 +188,17 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
         const when = new Date('2026-11-20T00:00:00.000Z')
         const link = new URL('https://example.com/path')
 
-        logger.info('pass53 test', {
-            when,
-            link,
-            a: shared,
-            b: shared,
-        })
+        logger.setLevel('info')
+        try {
+            logger.info('pass53 test', {
+                when,
+                link,
+                a: shared,
+                b: shared,
+            })
+        } finally {
+            logger.setLevel('error')
+        }
 
         const output = writes.join('')
         expect(output).toContain('2026-11-20T00:00:00.000Z')
@@ -202,6 +207,7 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
 
         const sent: unknown[] = []
         const mcpLogger = new McpLogger()
+        mcpLogger.setLevel('info')
         mcpLogger.setServer({
             sendLoggingMessage: (params) => {
                 sent.push(params)

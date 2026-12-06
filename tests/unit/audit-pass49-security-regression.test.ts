@@ -139,6 +139,7 @@ describe('Pass 49 Security Audit Regressions', () => {
     describe('L1: McpLogger scrubs loggerName before sendLoggingMessage', () => {
         it('redacts secrets and strips newlines in loggerName sent over MCP', () => {
             const logger = new McpLogger()
+            logger.setLevel('info')
             const sendLoggingMessage = vi.fn()
             logger.setServer({ sendLoggingMessage } as unknown as Parameters<McpLogger['setServer']>[0])
             const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)

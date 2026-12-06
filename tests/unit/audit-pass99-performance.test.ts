@@ -188,12 +188,14 @@ describe('Pass 99 Adversarial Performance Remediations', () => {
         expect(findWorkspaceByProjectNumber(5, registry)).toBe('memory-journal-mcp')
 
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        logger.setLevel('info')
         try {
             logger.info('pass99-log-only-mod', { module: 'Perf', operation: 'op' })
             logger.info('pass99-log-bigint', { module: 'Perf', count: 42n })
             expect(errSpy).toHaveBeenCalledTimes(2)
             expect(String(errSpy.mock.calls[1]?.[0])).toContain('"count":"42"')
         } finally {
+            logger.setLevel('error')
             errSpy.mockRestore()
         }
 

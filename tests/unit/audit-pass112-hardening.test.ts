@@ -120,7 +120,12 @@ describe('Security Audit Pass 112 Hardening', () => {
         const wide: Record<string, unknown> = {}
         for (let i = 0; i < 80; i++) wide[`k${String(i)}`] = 'v'
         const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-        logger.info('wide-test', { wide, arr: Array.from({ length: 80 }, (_, i) => i) })
+        logger.setLevel('info')
+        try {
+            logger.info('wide-test', { wide, arr: Array.from({ length: 80 }, (_, i) => i) })
+        } finally {
+            logger.setLevel('error')
+        }
         const logged = String(errSpy.mock.calls[0]?.[0] ?? '')
         expect(logged).toContain('"_truncatedKeys":30')
         expect(logged).toContain('...[+30 more]')
