@@ -16,6 +16,7 @@ Portable, self-hosted observability templates for monitoring `memory-journal-mcp
 | [`grafana/provisioning/`](./grafana/provisioning/) | Grafana Prometheus + Loki datasource and dashboard auto-provisioning manifests. |
 | [`datadog-dashboard.json`](./datadog-dashboard.json) | Portable Datadog overview dashboard for tool calls, token volume, latency percentiles, resource reads, and audit/error logs. |
 | [`datadog-ai-dashboard.json`](./datadog-ai-dashboard.json) | Portable Datadog AI efficiency dashboard for token-to-call ratios, error rates, and cost estimation. |
+| [`.env.example`](./.env.example) | Sample environment variables (`MCP_AUTH_TOKEN`, `GF_ADMIN_PASSWORD`, `DD_REPORTED_HOSTNAME`) used by `docker-compose.monitoring.yml` and `datadog-labels.yml`. |
 
 ---
 

@@ -3,7 +3,7 @@
 [![GitHub](https://img.shields.io/badge/GitHub-neverinfamous/memory--journal--mcp-blue?logo=github)](https://github.com/neverinfamous/memory-journal-mcp) [![npm](https://img.shields.io/npm/v/memory-journal-mcp)](https://www.npmjs.com/package/memory-journal-mcp) [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/memory-journal-mcp)](https://hub.docker.com/r/writenotenow/memory-journal-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT) ![Status](https://img.shields.io/badge/status-Production%2FStable-brightgreen)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Published-green)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/memory-journal-mcp) [![Security](https://img.shields.io/badge/Security-Enhanced-green.svg)](https://github.com/neverinfamous/memory-journal-mcp/blob/main/SECURITY.md) [![GitHub Stars](https://img.shields.io/github/stars/neverinfamous/memory-journal-mcp?style=social)](https://github.com/neverinfamous/memory-journal-mcp) [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-blue.svg)](https://github.com/neverinfamous/memory-journal-mcp)
-![Coverage](https://img.shields.io/badge/Coverage-88.57%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-544%20passing%20%C2%B7%200%20skipped-blue.svg) ![Tests](https://img.shields.io/badge/Tests-4189_passed-brightgreen.svg) [![Benchmarks](https://img.shields.io/badge/Benchmarks-31_passed-brightgreen.svg)](https://github.com/neverinfamous/memory-journal-mcp/wiki/Performance) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
+![Coverage](https://img.shields.io/badge/Coverage-88.57%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-544%20passing%20%C2%B7%200%20skipped-blue.svg) ![Tests](https://img.shields.io/badge/Tests-4189_passed-brightgreen.svg) [![Benchmarks](https://img.shields.io/badge/Benchmarks-32_passed-brightgreen.svg)](https://github.com/neverinfamous/memory-journal-mcp/wiki/Performance) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
 
 **[GitHub](https://github.com/neverinfamous/memory-journal-mcp)** • **[Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/memory-journal-mcp/blob/main/CHANGELOG.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
@@ -89,10 +89,11 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | `essential` | Minimal footprint |
 | `codemode` | Code Mode sandbox only (`mj_execute_code`, `update_configuration`) |
 | `readonly` | Exposes `core`, `search`, `analytics`, `relationships`, `io`, `git`, `codemode`, dropping non-`readOnlyHint` tools (`update_configuration` and `mj_execute_code` stay registered). |
+| `-write` | Exclude all mutating tools (`+write` re-enables) |
 | `-github` | Exclude a group |
 | `-github,-analytics` | Exclude multiple groups |
 
-**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` (disable group) · `-tool` (disable tool) · `+tool` (re-enable after group disable)
+**Filter Syntax:** `shortcut` or `group` or `tool_name` (whitelist mode) · `-group` / `-write` (disable) · `-tool` (disable tool) · `+tool` / `+write` (re-enable)
 
 **Custom Selection:** List individual tool names to create your own whitelist: `--tool-filter "create_entry,search_entries,semantic_search"`
 
@@ -151,12 +152,14 @@ Code Mode (`mj_execute_code`) runs multi-step journal operations in one sandboxe
 docker pull writenotenow/memory-journal-mcp:latest
 ```
 
-The image sets `DB_PATH=/app/data/memory_journal.db` and `MCP_HOST=0.0.0.0`. A non-loopback bind still requires `MCP_AUTH_TOKEN` or OAuth.
+Or run with [Docker Compose](https://github.com/neverinfamous/memory-journal-mcp/blob/main/docker-compose.yml) (`docker compose up -d`). The image sets `DB_PATH=/app/data/memory_journal.db` and `MCP_HOST=0.0.0.0`; non-loopback binds still require `MCP_AUTH_TOKEN` or OAuth.
 
 ### 2. Create Data Directory
 
 ```bash
 mkdir data
+# On Linux/WSL2 bind mounts, match the non-root container UID/GID to avoid EACCES:
+chown 1001:1001 data
 ```
 
 ### 3. Add to Your MCP Client (Cursor, Antigravity, Windsurf)
@@ -315,7 +318,7 @@ For production deployments, enable full OAuth 2.1 support on the HTTP transport 
 
 ### 🛡️ Image Security, Tags & Permissions
 
-Multi-arch images (`linux/amd64`, `linux/arm64`) publish as `latest`, `v<version>`, and `sha-<short>` with SBOMs, build provenance, and Docker Scout CVE gating. Containers run as non-root `appuser:appgroup` (UID/GID `1001`) with mode `700` on `/app/data` and `/app/logs`.
+Multi-arch images (`linux/amd64`, `linux/arm64`) publish as `latest`, `v<version>`, and `sha-<short>` with SBOMs, build provenance, and Docker Scout CVE gating (pin `v<version>` in production rather than `:latest`). Containers run as non-root `appuser:appgroup` (UID/GID `1001`) with mode `700` on `/app/data` and `/app/logs`.
 
 ## 📄 License
 

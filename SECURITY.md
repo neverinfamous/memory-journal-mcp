@@ -391,9 +391,8 @@ chmod 700 /shared/team-data
 }
 ```
 
-- **NO sensitive data in env vars**
-- **NO API keys**
-- **NO credentials**
+- **Core local `stdio` operation requires no secrets** — no API keys, passwords, or tokens needed
+- **Inject optional secrets at runtime only** (`GITHUB_TOKEN`, `MCP_AUTH_TOKEN`, `MJ_DB_ENCRYPTION_KEY`/`DB_ENCRYPTION_KEY`) via `-e VAR`, `--env-file`, or Docker secrets — never bake secrets into images or commit them to config files
 
 ### **Secrets Management**
 

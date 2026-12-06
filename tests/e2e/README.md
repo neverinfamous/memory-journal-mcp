@@ -7,7 +7,7 @@
 - **Framework:** Playwright (`playwright.config.ts`)
 - **Purpose:** End-to-End (E2E) protocol, transport, and integration parity testing.
 - **Focus:** HTTP/SSE transport, sessions, CORS, security headers, rate limiting, and stateless mode.
-- **Database:** Uses dedicated per-worker isolated test databases (`.test-output/e2e/test-e2e-worker-{0..3}.db` and `.test-output/e2e/test-e2e-team-worker-{0..3}.db` across ports `3105–3108`).
+- **Database:** Uses dedicated per-worker isolated test databases (`.test-output/e2e/test-e2e-worker-{0..N}.db` and `.test-output/e2e/test-e2e-team-worker-{0..N}.db` across ports `3105–3108`; defaults to `3` workers on Windows [`3105–3107`] and `4` on Linux/macOS [`3105–3108`], overridable via `PLAYWRIGHT_WORKERS`).
 
 ## 🚨 AI Agent Testing Rules
 
@@ -20,7 +20,7 @@
 
 - Run via pnpm scripts: `pnpm run test:e2e`
 - For targeted test files: `pnpm exec playwright test tests/e2e/your-file.spec.ts`
-- Playwright automatically handles spinning up the development server via the `webServer` config in `playwright.config.ts`.
+- Playwright automatically handles spinning up the built server (`node dist/cli.js`) via the `webServer` config in `playwright.config.ts` (run `pnpm run build` first after `src/` or instruction edits).
 - Check output carefully to verify that the server started successfully before tests executed.
 
 ### 3. File Naming & Structure

@@ -54,6 +54,7 @@ flowchart LR
     Manual --> E2E
     Manual --> SU
     Manual --> DPD
+    Manual --> NPM
 ```
 
 ---
@@ -82,7 +83,7 @@ flowchart LR
 | File                                     | Trigger                                                                             | Purpose                                                                                                                                                |
 | ---------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [docker-publish.yml](docker-publish.yml) | `workflow_call` from gatekeeper (on `tag v*` pushes after all 5 gates pass)         | Docker Scout scan + smoke test → multi-arch Docker build (amd64 + arm64) + SBOM/provenance attestation → manifest merge + Docker Hub README update → npm publish handoff |
-| [publish-npm.yml](publish-npm.yml)       | `workflow_call` (from docker-publish)                                               | Publishes to npm with provenance attestation and version verification                                                                                  |
+| [publish-npm.yml](publish-npm.yml)       | `workflow_call` (from docker-publish) / manual                                        | Publishes to npm with provenance attestation and version verification                                                                                  |
 
 ---
 
@@ -104,7 +105,7 @@ push to main / tag v*
           publish-npm (npm publish with provenance)
 ```
 
-A release is a `v*` tag push (for example `v9.1.0`). `gatekeeper.yml` runs the five gates on every push to `main` and on every `v*` tag. It calls `docker-publish.yml` only when `github.ref` starts with `refs/tags/v` and all five gates succeed. Pushes to `main` do not publish.
+A release is a `v*` tag push (for example `v10.0.0`). `gatekeeper.yml` runs the five gates on every push to `main` and on every `v*` tag. It calls `docker-publish.yml` only when `github.ref` starts with `refs/tags/v` and all five gates succeed. Pushes to `main` do not publish.
 
 ---
 
