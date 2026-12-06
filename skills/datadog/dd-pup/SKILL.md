@@ -320,7 +320,10 @@ pup notebooks update <notebook-id> --file notebook.json
 pup notebooks edit <notebook-id> --file cells.json
 ```
 
-On `pup v2.x+`, `get`, `create`, `update`, and `edit` also accept `--markdown` to read or write a Markdown document instead of JSON cells (not supported in `pup 1.6.2`). That path calls `/api/unstable/notebooks` and only works for rich-text notebooks. Notebooks created through the cells API have no Markdown projection. `--name` is only valid with `create --markdown`.
+> [!NOTE]
+> **`pup v3.0.0+` Breaking Change (`notebooks`):** `pup v3.0.0` rewrote `pup notebooks` to document/resource commands (`update` is metadata-only, `edit` append moved to `append`, content commands use Markdown `--file` / `--output markdown`, and legacy cell JSON / `--markdown` flags are rejected). Run `pup notebooks --help` on `v3.0+`; the examples below reflect `v2.x` (`/api/unstable/notebooks`) and `v1.6.2` (JSON cells only).
+
+On `pup v2.x` (removed in `v3.0+`), `get`, `create`, `update`, and `edit` also accept `--markdown` to read or write a Markdown document instead of JSON cells (not supported in `pup 1.6.2`). That path calls `/api/unstable/notebooks` and only works for rich-text notebooks. Notebooks created through the cells API have no Markdown projection. `--name` is only valid with `create --markdown`.
 
 ```bash
 pup notebooks create --markdown --file doc.md

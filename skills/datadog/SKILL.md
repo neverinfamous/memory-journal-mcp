@@ -1,9 +1,9 @@
 ---
 name: datadog
-version: 3.0.0
-tags:
-  - "agent-skill"
-compatibility: "pup CLI (v2.x recommended), Node.js 22+ for npx @datadog/pup, Docker"
+metadata:
+  version: "3.1.0"
+  tags: "agent-skill"
+compatibility: "pup CLI (v3.0.1+ recommended), Node.js 22+ for npx @datadog/pup, Docker"
 description: |
   Datadog monitoring, dashboards, APM, logs, RUM, SLOs, Audit Trail, downtimes, Agent integration configs, and `pup` CLI workflows, including the Datadog dashboards and OpenMetrics integration shipped with memory-journal-mcp. Use when working with Datadog resources, `DD_API_KEY`, `pup`, Datadog app URLs, or Datadog container integrations. Do NOT trigger for generic observability/tracing without Datadog explicitly mentioned (use opentelemetry instead).
 references:
@@ -36,11 +36,11 @@ Guide for interacting with Datadog through the `pup` CLI, configuring Datadog Ag
 > - **Secrets**: Never log, echo, or commit `DD_API_KEY` or `DD_APP_KEY`; configure secrets via env vars or CI secret stores outside the agent session.
 > - **Agent Auto-Approval Hazard**: When `pup` detects an agent environment, it defaults to JSON output and auto-approves confirmation prompts unless `--no-agent` or `--read-only` is passed. Always pass `--read-only` for read-only investigations and obtain HITL approval before running mutating commands.
 
-Required auth env vars (when not using `pup auth login` OAuth2): `DD_API_KEY`, `DD_APP_KEY`, and `DD_SITE` (`datadoghq.com`, `datadoghq.eu`, `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `ddog-gov.com`).
+Required auth env vars (when not using `pup auth login` OAuth2): `DD_API_KEY`, `DD_APP_KEY`, and `DD_SITE` (`datadoghq.com`, `datadoghq.eu`, `us3.datadoghq.com`, `us5.datadoghq.com`, `ap1.datadoghq.com`, `ap2.datadoghq.com`, `uk1.datadoghq.com`, `ddog-gov.com`).
 
 ## 1. Using the `pup` CLI
 
-Run `pup --version` and `pup <command> --help` before assuming subcommand syntax; installed versions differ and some commands (`pup docs api`, `pup dashboards diff`, `pup logs patterns`, `pup logs saved-views`, `pup agent schema`, `pup setup`) exist only in `pup` v2.x.
+Run `pup --version` and `pup <command> --help` before assuming subcommand syntax; installed versions differ (`pup docs api`, `pup dashboards diff`, `pup logs patterns`, `pup logs saved-views`, `pup agent schema`, `pup setup` require `pup v2.x+`, while `v3.0.0+` introduces a breaking `pup notebooks` rewrite).
 
 - **Datadog App URLs**: Prefer `pup` over browser automation for Datadog links (notebooks, dashboards, monitors, logs, metrics, traces, SLOs, incidents, audit logs) unless visual UI inspection is explicitly requested.
 - **Discovery Order**: Check conversation context first -> run discovery (`list`/`search`) when IDs/tags are missing -> ask the user if ambiguous -> run the target command without speculative placeholders.
@@ -58,7 +58,7 @@ Run `pup --version` and `pup <command> --help` before assuming subcommand syntax
 - **Core Flags**: `-o json`, `--jq "<expr>"`, `--org <name>`, `--read-only` (blocks create/update/delete), `--no-agent`, `--trust-site`, and `-y` / `--yes`.
 - **Auth Lifecycle**: `pup auth login [--site <site>] [--org <name>]`, `pup auth status`, `pup auth refresh`, `pup auth test` (tokens last ~1h; `401` triggers refresh, `403` means a missing scope such as `--extra-scopes`).
 - **Cost Cloud Configs**: Always use `pup costs datadog <aws|azure|gcp>-config ...` (`cost` is an alias of `costs`; omitting `datadog` is invalid).
-- **Distribution**: `pup` ships via npm (`npx @datadog/pup`, requires **Node.js 22+**) alongside WASI and browser WASM artifacts.
+- **Distribution & `v2.7–v3.0.1` Changes**: `pup` ships via npm (`npx @datadog/pup`, requires **Node.js 22+**) alongside WASI and browser WASM artifacts. Recent releases add shared `--output markdown` (`v2.7.3`), `--read-only` blocking `clone` and unauthenticated local discovery (`v2.7.4`), `usage monthly-resources` (`v2.7.5`), and v2 AWS integration API (`v3.0.0`). **`v3.0.0` breaks `pup notebooks`**: legacy cell JSON payloads and `--markdown` flags are rejected (`update` is metadata-only, appending moved to `pup notebooks append`, and content commands use Markdown `--file` + `--output markdown`).
 
 ## 2. Dashboard Management
 
