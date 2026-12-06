@@ -188,6 +188,36 @@ function resolveBatchItemInheritance(
     return cloned
 }
 
+function extractValidEnvelopeSessionId(
+    obj: Record<string, unknown>
+): { key: 'session_id' | 'sessionId'; value: string } | undefined {
+    for (const key of ['session_id', 'sessionId'] as const) {
+        const raw = obj[key]
+        if (typeof raw === 'string') {
+            const trimmed = raw.trim()
+            if (trimmed.length > 0 && trimmed.length <= 255) {
+                return { key, value: trimmed }
+            }
+        }
+    }
+    return undefined
+}
+
+function applyEnvelopeSessionId(
+    original: Record<string, unknown>,
+    current: Record<string, unknown>,
+    sessionValue: string
+): Record<string, unknown> {
+    if (current['session_id'] !== undefined || current['sessionId'] !== undefined) {
+        return current
+    }
+    if (current === original) {
+        return { ...original, session_id: sessionValue }
+    }
+    current['session_id'] = sessionValue
+    return current
+}
+
 export function preprocessBatchCreateEntries(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (Array.isArray(val)) {
@@ -197,6 +227,7 @@ export function preprocessBatchCreateEntries(val: unknown): unknown {
 
     const needRootAlias = hasRootBatchAliases(val)
     const needEntriesAlias = val['entries'] === undefined && Array.isArray(val['items'])
+    const envelopeSession = extractValidEnvelopeSessionId(val)
     const rawEntries = needEntriesAlias ? val['items'] : val['entries']
     let rootClone: Record<string, unknown> | undefined
     const getRoot = (): Record<string, unknown> => (rootClone ??= { ...val })
@@ -209,6 +240,9 @@ export function preprocessBatchCreateEntries(val: unknown): unknown {
         obj['entries'] = obj['items']
         Reflect.deleteProperty(obj, 'items')
     }
+    if (envelopeSession !== undefined) {
+        Reflect.deleteProperty(getRoot(), envelopeSession.key)
+    }
     const activeRoot = rootClone ?? val
     if (Array.isArray(rawEntries)) {
         const rootWs = firstDefinedEntry(activeRoot, WORKSPACE_ALIAS_KEYS)
@@ -218,7 +252,11 @@ export function preprocessBatchCreateEntries(val: unknown): unknown {
             const e: unknown = rawEntries[i]
             let updated: unknown = e
             if (isRecord(e)) {
-                updated = resolveBatchItemInheritance(e, rootWs, rootProj, true, true)
+                let nextItem = resolveBatchItemInheritance(e, rootWs, rootProj, true, true)
+                if (envelopeSession !== undefined) {
+                    nextItem = applyEnvelopeSessionId(e, nextItem, envelopeSession.value)
+                }
+                updated = nextItem
                 if (updated !== e && mapped === undefined) {
                     mapped = rawEntries.slice(0, i)
                 }
@@ -249,6 +287,12 @@ export function preprocessBatchUpdates(val: unknown, propagateRootProject = true
     if (srcObj !== undefined) {
         if (hasRootBatchAliases(srcObj)) {
             normalizeRootBatchAliases(getRoot())
+        }
+        const envelopeSession = extractValidEnvelopeSessionId(srcObj)
+        if (envelopeSession !== undefined) {
+            // [INVARIANT] Strip caller thread `session_id` from batch update envelopes without
+            // overwriting individual entries' historical `session_id` ownership.
+            Reflect.deleteProperty(getRoot(), envelopeSession.key)
         }
         if (srcObj['updates'] === undefined && Array.isArray(srcObj['items'])) {
             const obj = getRoot()

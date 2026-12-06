@@ -7,6 +7,7 @@ import { sanitizeAuthor } from '../../../utils/security-utils.js'
 import { calcPerDbLimit, isTeamDbReady, mergeAndDedup, resolveAuthorizedIncludeTeam } from './helpers.js'
 import { decodeCompoundCursor, encodeCompoundCursor } from './fts.js'
 import { computeMergedCompoundCursor } from './merge-cursors.js'
+import { applyCompactAndTruncation } from './result-enrichment.js'
 import { SearchByDateRangeSchema, SearchByDateRangeSchemaMcp } from './schemas.js'
 import { EntriesListOutputSchema } from '../schemas.js'
 
@@ -96,10 +97,14 @@ function queryTeamDateRangeAndMerge(
         teamDegraded: false,
         encodeCompound: encodeCompoundCursor,
     })
+    const formatted = applyCompactAndTruncation(merged, {
+        compact: input.compact,
+        maxContentChars: input.max_content_chars,
+    })
     return {
         success: true,
-        entries: merged,
-        count: merged.length,
+        entries: formatted,
+        count: formatted.length,
         degraded: false,
         next_cursor: compoundNextCursor,
     }
@@ -174,10 +179,14 @@ function executeDateRangeSearch(
         )
     }
 
+    const formatted = applyCompactAndTruncation(
+        personalEntries.entries.map((e) => ({ ...e, source: 'personal' as const })),
+        { compact: input.compact, maxContentChars: input.max_content_chars }
+    )
     return {
         success: true,
-        entries: personalEntries.entries.map((e) => ({ ...e, source: 'personal' as const })),
-        count: personalEntries.entries.length,
+        entries: formatted,
+        count: formatted.length,
         degraded: false,
         next_cursor: personalEntries.nextCursor,
     }

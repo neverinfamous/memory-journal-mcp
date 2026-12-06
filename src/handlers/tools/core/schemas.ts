@@ -275,6 +275,8 @@ export const GetEntryByIdSchema = z.preprocess(
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
         source: z.enum(['personal', 'team']).optional(),
+        compact: z.boolean().optional().default(false),
+        max_content_chars: z.preprocess(coerceIntString, z.number().int().min(50).max(50_000)).optional(),
     }).strict()
 )
 
@@ -285,6 +287,8 @@ export const GetEntryByIdSchemaMcp = z.object({
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key. [ANTI-HALLUCINATION] If an entry returns RESOURCE_NOT_FOUND, it might belong to another workspace. Set workspace_id: "*" to search globally.'),
     source: z.string().optional().describe("Store to read from: 'personal' (default) or 'team' (delegates to team_get_entry_by_id with Team RBAC)"),
     uri: z.string().optional().describe('Optional MCP resource URI alias (e.g., "memory://entries/123")'),
+    compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
+    max_content_chars: relaxedNumber().optional().describe('Maximum content characters for the returned entry (50-50000)'),
 })
 
 export const EntryByIdOutputSchema = z

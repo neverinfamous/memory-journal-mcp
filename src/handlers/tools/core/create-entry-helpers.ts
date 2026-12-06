@@ -13,6 +13,7 @@ import {
     executeTeamGetEntryById,
 } from '../team/helpers.js'
 import { probeMatchingTeamEntry } from '../search/helpers.js'
+import { applyCompactAndTruncation } from '../search/result-enrichment.js'
 import { isDummyToolAllowedByFilter } from '../dummy-filter-helpers.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { GetEntryByIdSchema, type CreateEntrySchema } from './schemas.js'
@@ -31,6 +32,26 @@ export {
 
 type CreateEntryParams = z.infer<typeof CreateEntrySchema>
 type GetEntryByIdParams = z.infer<typeof GetEntryByIdSchema>
+
+function formatGetEntryByIdPayload(
+    entry: Record<string, unknown>,
+    compact: boolean,
+    maxContentChars: number | undefined
+): Record<string, unknown> {
+    if (!compact && maxContentChars === undefined) return entry
+    if (typeof entry['content'] !== 'string' || typeof entry['timestamp'] !== 'string') return entry
+    const hadSource = Object.hasOwn(entry, 'source')
+    const sourceVal = entry['source'] === 'team' ? 'team' : 'personal'
+    const [formatted] = applyCompactAndTruncation(
+        [{ ...entry, content: entry['content'], timestamp: entry['timestamp'], source: sourceVal }],
+        { compact, maxContentChars }
+    )
+    if (formatted === undefined) return entry
+    if (!hadSource) {
+        Reflect.deleteProperty(formatted, 'source')
+    }
+    return formatted
+}
 
 function delegateTeamGetEntryById(
     input: GetEntryByIdParams,
@@ -65,6 +86,13 @@ function delegateTeamGetEntryById(
         if ('breakdown' in rawImp && rawImp.breakdown !== undefined) {
             teamRes['importanceBreakdown'] = rawImp.breakdown
         }
+    }
+    if (isRecord(teamRes['entry'])) {
+        teamRes['entry'] = formatGetEntryByIdPayload(
+            teamRes['entry'],
+            input.compact,
+            input.max_content_chars
+        )
     }
     return teamRes
 }
@@ -106,7 +134,11 @@ export function executeGetEntryById(params: unknown, context: ToolContext): unkn
         }
     }
 
-    const result: Record<string, unknown> = { success: true, entry }
+    const formattedEntry =
+        input.compact || input.max_content_chars !== undefined
+            ? formatGetEntryByIdPayload({ ...entry }, input.compact, input.max_content_chars)
+            : entry
+    const result: Record<string, unknown> = { success: true, entry: formattedEntry }
     if (input.include_relationships) {
         result['relationships'] = context.db.getRelationships(input.entry_id, wsId)
     }

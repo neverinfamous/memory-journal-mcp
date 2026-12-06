@@ -220,6 +220,8 @@ export const SearchByDateRangeSchema = z.preprocess(
         .default(true)
         .describe('Include team entries in the search results'),
     include_archived: z.boolean().optional().default(false),
+    compact: z.boolean().optional().default(false).describe('Strip null metadata fields and truncate content (default 300 chars unless max_content_chars is set)'),
+    max_content_chars: z.preprocess(coerceIntString, z.number().int().min(50).max(50_000)).optional().describe('Surrogate-safe maximum content characters per entry (50-50000)'),
 }).strict())
 
 /** Relaxed schema — passed to SDK inputSchema so Zod errors reach the handler */
@@ -258,6 +260,8 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
         .optional()
         .describe('Include team entries in the search results (default: true)'),
     include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
+    compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
+    max_content_chars: relaxedNumber().optional().describe('Maximum content characters per entry (50-50000)'),
 }).strict())
 
 /** Strict schema — used inside handler for structured Zod errors */
