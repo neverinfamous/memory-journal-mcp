@@ -145,39 +145,12 @@ function localCwdPath(context: ResourceContext): { repoPath?: string | undefined
     return context.runtime?.networkTransport === true ? {} : { repoPath: process.cwd() }
 }
 
-function resolveExplicitRepoMapTarget(
+function resolveFallbackRepoMapTarget(
     context: ResourceContext,
     trimmed: string,
     registry: ReturnType<typeof loadProjectRegistryFromConfig>,
     hasRegistry: boolean
 ): ResolvedRepoTarget {
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            trimmed === '*'
-                ? "Wildcard '*' is not supported for memory://repo-map/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://repo-map/{+repo}.`
-        )
-    }
-
-    const numericTarget = /^#?(\d+)$/.exec(trimmed)
-    const parsedNum =
-        numericTarget?.[1] !== undefined ? parseCanonicalPositiveInt(numericTarget[1]) : undefined
-    const matched =
-        exactRegistryKey(trimmed, registry) ??
-        (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
-    if (matched !== undefined && registry !== undefined) {
-        const entry = registry[matched]
-        const projectNumber =
-            entry?.project_number ??
-            resolveOwnedDefaultProjectNumber(context.briefingConfig, matched, registry)
-        return {
-            workspaceId: matched,
-            ...(projectNumber !== undefined ? { projectNumber } : {}),
-            ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
-        }
-    }
-
     if (trimmed.toLowerCase() === 'default') {
         const projectNumber = resolveOwnedDefaultProjectNumber(
             context.briefingConfig,
@@ -227,6 +200,42 @@ function resolveExplicitRepoMapTarget(
     }
 
     return { workspaceId: trimmed, unresolvedRepo: trimmed }
+}
+
+function resolveExplicitRepoMapTarget(
+    context: ResourceContext,
+    trimmed: string,
+    registry: ReturnType<typeof loadProjectRegistryFromConfig>,
+    hasRegistry: boolean
+): ResolvedRepoTarget {
+    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            trimmed === '*'
+                ? "Wildcard '*' is not supported for memory://repo-map/{+repo}. Specify a concrete repository name."
+                : `Invalid repository name '${trimmed}' for memory://repo-map/{+repo}.`
+        )
+    }
+
+    const numericTarget = /^#?(\d+)$/.exec(trimmed)
+    const parsedNum =
+        numericTarget?.[1] !== undefined ? parseCanonicalPositiveInt(numericTarget[1]) : undefined
+    const matched =
+        exactRegistryKey(trimmed, registry) ??
+        (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
+    if (matched !== undefined && registry !== undefined) {
+        const entry = registry[matched]
+        const projectNumber =
+            entry?.project_number ??
+            resolveOwnedDefaultProjectNumber(context.briefingConfig, matched, registry)
+        return {
+            workspaceId: matched,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
+        }
+    }
+
+    return resolveFallbackRepoMapTarget(context, trimmed, registry, hasRegistry)
 }
 
 function resolveRepoMapTarget(

@@ -19,6 +19,7 @@ import { isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
 import { getSanitizedGitEnv } from '../../../tools/git-workdir.js'
 import { clipPreview } from './preview-helpers.js'
+import { isPathContained } from '../../repo-map/scanner.js'
 import { CODE_MAP_CANDIDATES } from '../../repo-map/types.js'
 import type { GitHistorySummary } from './system-section.js'
 
@@ -215,15 +216,37 @@ export async function fetchGitHistoryFromRepoAsync(
     return parseGitCommitLines(stdout, commitCount)
 }
 
+async function isSafeCodeMapCandidateAsync(
+    canonicalRoot: string,
+    relPath: string
+): Promise<string | null> {
+    const segments = relPath.split('/')
+    let currentPath = canonicalRoot
+    try {
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i]
+            if (seg === undefined) return null
+            currentPath = path.join(currentPath, seg)
+            // eslint-disable-next-line no-await-in-loop -- sequential prefix walk rejects intermediate symlinked dirs before leaf check
+            const stat = await fsPromises.lstat(currentPath)
+            if (stat.isSymbolicLink()) return null
+            const isLeaf = i === segments.length - 1
+            if (isLeaf ? !stat.isFile() : !stat.isDirectory()) return null
+        }
+        const realCandidate = await fsPromises.realpath(currentPath)
+        return isPathContained(canonicalRoot, realCandidate) ? relPath : null
+    } catch {
+        return null
+    }
+}
+
 /** Probe standard code-map locations under `root`, returning the first matching relative POSIX path. */
 export async function readCodeMapPathAsync(root: string | null): Promise<string | null> {
     if (root === null) return null
+    const canonicalRoot = await fsPromises.realpath(root).catch(() => null)
+    if (canonicalRoot === null) return null
     const checks = await Promise.all(
-        CODE_MAP_CANDIDATES.map((relPath) =>
-            fsPromises
-                .lstat(path.join(root, ...relPath.split('/')))
-                .then((stat) => (!stat.isSymbolicLink() && stat.isFile() ? relPath : null), () => null)
-        )
+        CODE_MAP_CANDIDATES.map((relPath) => isSafeCodeMapCandidateAsync(canonicalRoot, relPath))
     )
     return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null
 }

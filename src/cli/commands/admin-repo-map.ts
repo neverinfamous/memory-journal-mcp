@@ -57,9 +57,12 @@ function resolveDefaultCliRepoTarget(
         if (entry?.path === undefined || entry.path.trim() === '') {
             throw new Error(`Registered project '${matchedDefault}' has no local 'path' configured.`)
         }
+        const projectNumber =
+            entry.project_number ??
+            resolveOwnedDefaultProjectNumber(serverOptions, matchedDefault, registry)
         return {
             workspaceId: matchedDefault,
-            ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
             repoPath: entry.path,
         }
     }
@@ -108,19 +111,32 @@ export function resolveCliRepoTarget(
             if (entry?.path === undefined || entry.path.trim() === '') {
                 throw new Error(`Registered project '${matched}' has no local 'path' configured.`)
             }
+            const projectNumber =
+                entry.project_number ??
+                resolveOwnedDefaultProjectNumber(serverOptions, matched, registry)
             return {
                 workspaceId: matched,
-                ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
+                ...(projectNumber !== undefined ? { projectNumber } : {}),
                 repoPath: entry.path,
             }
         }
         if (requested.toLowerCase() === 'default') {
-            return { workspaceId: 'default', repoPath: process.cwd() }
+            const projectNumber = resolveOwnedDefaultProjectNumber(serverOptions, 'default', registry)
+            return {
+                workspaceId: 'default',
+                ...(projectNumber !== undefined ? { projectNumber } : {}),
+                repoPath: process.cwd(),
+            }
         }
         if (registry !== undefined && Object.keys(registry).length > 0) {
             throw new Error(`Project '${requested}' is not registered in projectRegistry.`)
         }
-        return { workspaceId: requested, repoPath: process.cwd() }
+        const projectNumber = resolveOwnedDefaultProjectNumber(serverOptions, requested, registry)
+        return {
+            workspaceId: requested,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+            repoPath: process.cwd(),
+        }
     }
 
     return resolveDefaultCliRepoTarget(serverOptions)
@@ -169,6 +185,9 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
             },
             anchors,
             skipCache: true,
+            ...(serverOptions.allowedIoRoots !== undefined
+                ? { allowedIoRoots: serverOptions.allowedIoRoots }
+                : {}),
         })
 
         if (options.json === true) {

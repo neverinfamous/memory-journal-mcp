@@ -474,7 +474,9 @@ src/
     │   ├── template-helpers.ts           # Template URI parameter & project resolution helpers
     │   ├── tools-catalog.ts              # memory://tools/available catalog resource
     │   ├── repo-map/                     # Live repository map resource (memory://repo-map/{+repo})
-    │   │   ├── index.ts                  # Resource handler, target resolver, and 60s bounded LRU scan cache
+    │   │   ├── index.ts                  # Resource handler, target resolver, and query option parser
+    │   │   ├── generator.ts              # Core Markdown generator decoupled from MCP resource/tool-filter wiring
+    │   │   ├── cache.ts                  # Bounded 60s LRU TTL cache for tree scans and per-root static metadata
     │   │   ├── scanner.ts                # Bounded filesystem scanner, realpath containment, secret exclusion
     │   │   ├── async-scanner.ts          # Async bounded filesystem scanner for memory://repo-map
     │   │   ├── labels.ts                 # AGENT_README.md tree labels + deterministic header fallback extractor

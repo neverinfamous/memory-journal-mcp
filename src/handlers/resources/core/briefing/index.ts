@@ -20,7 +20,7 @@ import {
 } from '../../shared.js'
 import { sanitizeDisplayIdentifier } from '../../fencing-helpers.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
-import type { InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
+import type { BriefingConfig, InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
 import { buildGitHubSection } from './github-section.js'
 import {
     safeBuildJournalContext,
@@ -337,6 +337,33 @@ function resolveSystemRepoPath(
     return activeRepoPath ?? (suppressSystemCwd ? null : undefined)
 }
 
+function buildBriefingSyncSections(
+    context: ResourceContext,
+    config: BriefingConfig,
+    activeProjectNumber: number | undefined,
+    activeWorkspaceId: string | undefined
+): {
+    journal: JournalContext
+    team: ReturnType<typeof buildTeamContext> | undefined
+    insights: ReturnType<typeof buildInsightsSection> | null
+} {
+    const journal = safeBuildJournalContext(context, config, activeProjectNumber, activeWorkspaceId)
+    const team = config.includeTeam
+        ? buildTeamContext(
+              context,
+              config,
+              activeProjectNumber,
+              activeWorkspaceId,
+              journal.mirrorCandidates
+          )
+        : undefined
+    const insights =
+        config.insights !== false && hasBriefingJournalData(journal)
+            ? buildInsightsSection(context, activeWorkspaceId, { includeTopImportance: false })
+            : null
+    return { journal, team, insights }
+}
+
 async function buildBriefingData(
     context: ResourceContext,
     targetRepo?: string,
@@ -381,20 +408,12 @@ async function buildBriefingData(
         ),
     ])
     await gate.wait()
-    const journal = safeBuildJournalContext(context, config, activeProjectNumber, activeWorkspaceId)
-    const team = config.includeTeam
-        ? buildTeamContext(
-              context,
-              config,
-              activeProjectNumber,
-              activeWorkspaceId,
-              journal.mirrorCandidates
-          )
-        : undefined
-    const insights =
-        config.insights !== false && hasBriefingJournalData(journal)
-            ? buildInsightsSection(context, activeWorkspaceId, { includeTopImportance: false })
-            : null
+    const { journal, team, insights } = buildBriefingSyncSections(
+        context,
+        config,
+        activeProjectNumber,
+        activeWorkspaceId
+    )
     const [githubSettled, systemSettled] = await settledPromise
     const github = settleBriefingGitHubSection(githubSettled)
     const system = settleBriefingSystemSection(
