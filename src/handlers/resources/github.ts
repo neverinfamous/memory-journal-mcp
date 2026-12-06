@@ -6,7 +6,7 @@
 
 import { ICON_GITHUB } from '../../constants/icons.js'
 import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type { GitHubIssue, GitHubPullRequest, GitHubWorkflowRun, GitHubMilestone } from '../../types/index.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
@@ -353,7 +353,7 @@ export function getGitHubResourceDefinitions(): InternalResourceDef[] {
                 'Compact GitHub status: repository, branch, CI, issues, PRs, Kanban summary',
             mimeType: 'application/json',
             icons: [ICON_GITHUB],
-            annotations: withPriority(0.7, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
             handler: handleGitHubStatusResource,
         },
         ...createGitHubMilestoneResources(RESOURCE_MILESTONE_LIMIT),

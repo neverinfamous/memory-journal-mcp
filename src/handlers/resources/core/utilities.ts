@@ -200,7 +200,7 @@ export const rulesResource: InternalResourceDef = {
     description: 'Contents of the configured RULES_FILE_PATH (agent rules / GEMINI.md)',
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.7, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
     handler: async (_uri: string, context: ResourceContext): Promise<ResourceResult> => {
         const rawRulesPath = context.briefingConfig?.rulesFilePath ?? process.env['RULES_FILE_PATH']
         const rulesPath = rawRulesPath?.trim()
@@ -251,7 +251,7 @@ export const workflowsResource: InternalResourceDef = {
         'Configured agent workflow summary string (from --workflow-summary, workflowSummary, or MEMORY_JOURNAL_WORKFLOW_SUMMARY)',
     mimeType: 'application/json',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
         // Prefer briefingConfig.workflowSummary (set via CLI --workflow-summary or
         // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in cli.ts). Fall back to env var

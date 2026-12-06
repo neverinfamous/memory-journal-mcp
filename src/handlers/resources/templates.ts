@@ -8,7 +8,7 @@
  */
 
 import { ICON_ISSUE, ICON_PR } from '../../constants/icons.js'
-import { ASSISTANT_FOCUSED, MEDIUM_PRIORITY } from '../../utils/resource-annotations.js'
+import { ASSISTANT_FOCUSED, MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext } from './shared.js'
 import {
     fenceUntrustedInline,
@@ -347,7 +347,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Activity Timeline',
             description: 'Project activity timeline',
             mimeType: 'application/json',
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleProjectTimelineResource,
         },
         {
@@ -357,7 +357,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             description: 'All entries linked to a specific issue',
             mimeType: 'application/json',
             icons: [ICON_ISSUE],
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleIssueEntriesResource,
         },
         {
@@ -367,7 +367,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             description: 'All entries linked to a specific pull request',
             mimeType: 'application/json',
             icons: [ICON_PR],
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handlePrEntriesResource,
         },
         {
@@ -377,7 +377,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             description: 'Combined PR + journal timeline with live PR metadata',
             mimeType: 'application/json',
             icons: [ICON_PR],
-            annotations: ASSISTANT_FOCUSED,
+            annotations: withCacheHints(0, 'none', ASSISTANT_FOCUSED),
             handler: handlePrTimelineResource,
         },
         {
@@ -386,7 +386,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Commits from Summaries',
             description: 'Aggregates all commit SHAs from session summary auto_context',
             mimeType: 'application/json',
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleProjectCommitsResource,
         },
         {
@@ -395,7 +395,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Commits Grouped by Issue',
             description: 'Groups project commits by referenced GitHub issues',
             mimeType: 'application/json',
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleCommitsByIssueResource,
         },
         {
@@ -404,7 +404,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Commits Grouped by PR',
             description: 'Groups project commits by referenced GitHub pull requests',
             mimeType: 'application/json',
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleCommitsByPrResource,
         },
         // Kanban board resources (GitHub Projects v2) — extracted to templates-kanban.ts

@@ -6,7 +6,7 @@
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { MEDIUM_PRIORITY } from '../../utils/resource-annotations.js'
+import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import { ValidationError } from '../../types/errors.js'
 import {
     activeProjectRegistry,
@@ -149,7 +149,7 @@ export function getKanbanTemplateDefinitions(): InternalResourceDef[] {
             title: 'GitHub Project Kanban Board',
             description: 'View a GitHub Project v2 as a Kanban board with items grouped by Status',
             mimeType: 'application/json',
-            annotations: { ...MEDIUM_PRIORITY, audience: ['assistant'] },
+            annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleKanbanResource,
         },
     ]

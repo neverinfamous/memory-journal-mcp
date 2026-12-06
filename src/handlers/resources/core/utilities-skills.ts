@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { logger } from '../../../utils/logger.js'
-import { ASSISTANT_FOCUSED, withPriority } from '../../../utils/resource-annotations.js'
+import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../../utils/resource-annotations.js'
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import {
     assertSafeDirectoryPath,
@@ -374,6 +374,6 @@ export const skillsResource: InternalResourceDef = {
     description: 'Index of available agent skills (shipped + user-configured via SKILLS_DIR_PATH)',
     mimeType: 'application/json',
     icons: [ICON_BRIEFING],
-    annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: handleSkillsResource,
 }
