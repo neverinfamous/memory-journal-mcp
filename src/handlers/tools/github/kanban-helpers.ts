@@ -21,6 +21,7 @@ export const MISSING_PROJECT_NUMBER_ERROR = {
     error: 'project_number is required and could not be resolved from registry. Please supply it explicitly.',
     code: 'VALIDATION_ERROR',
     category: 'validation',
+    suggestion: 'Pass project_number explicitly or register the workspace in projectRegistry.',
     recoverable: true,
 }
 

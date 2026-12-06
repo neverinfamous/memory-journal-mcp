@@ -219,6 +219,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
                             error: 'No anchors were updated',
                             code: 'RESOURCE_NOT_FOUND',
                             category: 'resource',
+                            suggestion: 'Verify the entry IDs and workspace_id/project_number, then retry.',
                             recoverable: true,
                             updated_count: 0,
                             ...(missingIds.length > 0 ? { not_found_ids: missingIds } : {}),

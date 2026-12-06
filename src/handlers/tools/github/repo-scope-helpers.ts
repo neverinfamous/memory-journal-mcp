@@ -44,6 +44,7 @@ export function githubScopeValidationError(error: string): {
             error,
             code: 'VALIDATION_ERROR',
             category: 'validation',
+            suggestion: 'Provide valid owner/repo/workspace_id/project_number parameters and retry.',
             recoverable: true,
         },
     }
@@ -59,6 +60,7 @@ export function rejectWildcardWorkspaceWrite(
         error: `workspace_id '*' is a read-only wildcard and cannot be used to ${action}.`,
         code: 'VALIDATION_ERROR',
         category: 'validation',
+        suggestion: 'Specify a concrete workspace_id or project_number instead of "*".',
         recoverable: true,
     }
 }

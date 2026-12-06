@@ -80,6 +80,7 @@ function buildPruneAbortResponse(
         error,
         code: 'INTERNAL_ERROR',
         category: 'internal',
+        suggestion: 'Check backup directory permissions and disk space, then retry run_auto_prune.',
         recoverable: true,
         archivedCount: counts.archivedCount,
         prunedCount: counts.prunedCount,

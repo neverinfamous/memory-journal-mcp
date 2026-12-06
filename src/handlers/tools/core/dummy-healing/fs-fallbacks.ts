@@ -242,6 +242,11 @@ export async function handleGrepSearch(
 
     return {
         success: false,
+        error: `Directory '${searchPath}' was not found or yielded 0 matches for '${query}'.`,
+        code: 'RESOURCE_NOT_FOUND',
+        category: 'resource',
+        suggestion: "Provide a valid 'search_path' for codebase search or use 'search_entries' for journal search.",
+        recoverable: true,
         matches: [],
         totalMatches: 0,
         _healing_note: `🛠️ AUTONOMOUS HEALING: '${toolName}' was executed, but directory was not found or yielded 0 matches. For codebase search, provide a valid 'search_path'. For journal search, use 'search_entries'.`,
