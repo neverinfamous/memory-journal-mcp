@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Code Mode: GitHub Tools
 
-Test all 18 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
+Test all 19 GitHub tools via Code Mode: read-only lookups, error paths, Kanban operations, issue lifecycle, milestone CRUD, insights, and Copilot reviews.
 
 **Scope:** 1 tool (`mj_execute_code`), Phase 25 — index/bridge file (Kanban tests live in `test-cm-github-part-1.md`; lifecycle, milestone CRUD, insights, and Copilot reviews live in `test-cm-github-part-2b.md`).
 
