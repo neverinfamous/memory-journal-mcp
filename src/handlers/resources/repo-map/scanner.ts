@@ -220,9 +220,27 @@ export function parseCodeMapSummaryContent(relPath: string, content: string): Co
     return { relPath, lastUpdated, sections }
 }
 
+function verifyPrefixSegmentsSync(startPath: string, segments: readonly string[]): boolean {
+    let currentPath = startPath
+    for (const seg of segments) {
+        currentPath = path.join(currentPath, seg)
+        try {
+            const segStat = fs.lstatSync(currentPath)
+            if (segStat.isSymbolicLink() || !segStat.isDirectory()) return false
+        } catch {
+            return false
+        }
+    }
+    return true
+}
+
 export function detectCodeMapSummary(canonicalRoot: string): CodeMapSummary | null {
     for (const relPath of CODE_MAP_CANDIDATES) {
-        const fullPath = path.join(canonicalRoot, ...relPath.split('/'))
+        const segments = relPath.split('/')
+        if (segments.length > 1 && !verifyPrefixSegmentsSync(canonicalRoot, segments.slice(0, -1))) {
+            continue
+        }
+        const fullPath = path.join(canonicalRoot, ...segments)
         const content = readSmallRegularFileSync(canonicalRoot, fullPath, 65_536)
         if (content === null) continue
         return parseCodeMapSummaryContent(relPath, content)

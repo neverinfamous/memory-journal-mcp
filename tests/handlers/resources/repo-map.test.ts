@@ -10,7 +10,10 @@ import { DatabaseAdapter } from '../../../src/database/sqlite-adapter/index.js'
 import { readCodeMapPathAsync } from '../../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { formatUserMessage } from '../../../src/handlers/resources/core/briefing/user-message.js'
 import { readResource } from '../../../src/handlers/resources/index.js'
-import { resolveSafeSubpathAsync } from '../../../src/handlers/resources/repo-map/async-scanner.js'
+import {
+    detectCodeMapSummaryAsync,
+    resolveSafeSubpathAsync,
+} from '../../../src/handlers/resources/repo-map/async-scanner.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
     clearRepoMapCache,
@@ -18,6 +21,7 @@ import {
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
 import {
+    detectCodeMapSummary,
     isSecretFileName,
     isStillContainedDirectory,
     resolveSafeSubpath,
@@ -663,11 +667,17 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 path.join(os.tmpdir(), `mj-code-map-ext-${crypto.randomUUID()}-`)
             )
             const symlinkedTestServer = path.join(canonicalRoot, 'test-server')
+            const symlinkedDocs = path.join(canonicalRoot, 'docs')
             try {
                 fs.writeFileSync(path.join(externalCodeMapDir, 'code-map.md'), '# External\n', 'utf8')
+                fs.writeFileSync(path.join(canonicalRoot, '.ssh', 'code-map.md'), '## Secret\n', 'utf8')
                 fs.symlinkSync(externalCodeMapDir, symlinkedTestServer, linkType)
+                fs.symlinkSync(path.join(canonicalRoot, '.ssh'), symlinkedDocs, linkType)
                 await expect(readCodeMapPathAsync(canonicalRoot)).resolves.toBeNull()
+                expect(detectCodeMapSummary(canonicalRoot)).toBeNull()
+                await expect(detectCodeMapSummaryAsync(canonicalRoot)).resolves.toBeNull()
             } finally {
+                fs.rmSync(symlinkedDocs, { recursive: true, force: true })
                 fs.rmSync(symlinkedTestServer, { recursive: true, force: true })
                 fs.rmSync(externalCodeMapDir, { recursive: true, force: true })
             }

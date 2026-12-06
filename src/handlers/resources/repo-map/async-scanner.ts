@@ -186,7 +186,15 @@ export async function detectCodeMapSummaryAsync(
 ): Promise<CodeMapSummary | null> {
     const results = await Promise.all(
         CODE_MAP_CANDIDATES.map(async (relPath) => {
-            const fullPath = path.join(canonicalRoot, ...relPath.split('/'))
+            const segments = relPath.split('/')
+            if (segments.length > 1) {
+                const dirsOk = await verifyPrefixSegmentsAsync(
+                    canonicalRoot,
+                    segments.slice(0, -1)
+                ).catch(() => false)
+                if (!dirsOk) return null
+            }
+            const fullPath = path.join(canonicalRoot, ...segments)
             const content = await readSmallRegularFileAsync(canonicalRoot, fullPath, 65_536)
             return content !== null ? parseCodeMapSummaryContent(relPath, content) : null
         })
