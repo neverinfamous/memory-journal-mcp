@@ -6,7 +6,7 @@ Complete reference of all tools organized by logical tool groups. Each group aut
 >
 > Use [Tool Filtering](#-tool-filtering) to select the groups you need. See [Code Mode](#-recommended-code-mode-maximum-token-savings) for the `mj.*` API that exposes every tool below through sandboxed JavaScript.
 
-> **Note**: When updating schemas or validation logic, please refer to the `/zod` skill for best practices on Standard Schema and Safe Parsing.
+> **Note**: When updating schemas or validation logic, follow Zod 4 Standard Schema and safe parsing best practices.
 
 ---
 

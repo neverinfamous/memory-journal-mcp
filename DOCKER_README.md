@@ -44,8 +44,7 @@
 Memory Journal supports multi-tenancy out of the box via the `workspace_id` construct, acting as a strict isolation barrier for multiple journals sharing the same SQLite database file.
 
 - **Auto-Resolution:** When `workspace_id` is omitted, the server automatically resolves the target workspace by matching `project_number` against `PROJECT_REGISTRY` or inspecting `process.cwd()`, before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
-- **Data Partitioning & Cross-Workspace Queries:** Core CRUD, soft-delete/restore, FTS5, semantic search, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` rejects `*` (`VALIDATION_ERROR`); `update_entry` (`*` + `target_workspace_id`) moves entries; `delete_entry`/`restore_entry`/batch deletes match by ID when `*` is passed.
-- **Controlled Migration:** `workspace_id` is set on creation and moved only via `update_entry` (`*` + `target_workspace_id`).
+- **Data Partitioning & Cross-Workspace Queries:** Core CRUD, soft-delete/restore, FTS5, semantic search, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` rejects `*` (`VALIDATION_ERROR`); `update_entry` (`*` + `target_workspace_id`) moves entries (set on creation); `delete_entry`/`restore_entry`/batch deletes match by ID when `*` is passed.
 - **Server Config:** Set `--default-workspace-id` (`DEFAULT_WORKSPACE_ID`) to override the default fallback (`default`).
 
 ---
