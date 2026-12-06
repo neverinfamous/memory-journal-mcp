@@ -246,6 +246,7 @@ function buildSecurityErrorResult(
         error,
         code,
         category: 'validation',
+        suggestion: 'Remove blocked patterns or disallowed APIs from the Code Mode script and retry.',
         recoverable: false,
         project_id: undefined,
         executionTimeMs: 0,

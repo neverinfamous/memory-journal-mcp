@@ -173,6 +173,12 @@ async function finalizeClosedIssueEntry(
         const kanbanMsg = kanbanResult?.error ?? 'Kanban move did not run.'
         return {
             success: false,
+            error: kanbanMsg,
+            code: 'GITHUB_API_ERROR',
+            category: 'github',
+            suggestion:
+                'Move the linked Kanban item manually via move_kanban_item once the Project v2 board and item ID are verified.',
+            recoverable: true,
             warning: vectorWarning !== undefined ? `${kanbanMsg}; ${vectorWarning}` : kanbanMsg,
             issue: closedIssue,
             journalEntry,
