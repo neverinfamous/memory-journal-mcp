@@ -136,13 +136,20 @@ describe('Pass 148 performance audit regressions', () => {
         expect(mj['core']).toBe(mj['core'])
     })
 
-    it('B-L1: applyEntryAndSearchInterceptions clones canonical search input at most once', () => {
-        const input = { query: 'sqlite', workspace_id: 'default', limit: 10 }
-        const res = applyEntryAndSearchInterceptions('searchEntries', [input])
-        expect('args' in res).toBe(true)
-        if ('args' in res) {
-            expect(res.args[0]).toEqual(input)
-            expect(res.args[0]).not.toBe(input)
+    it('B-L1: applyEntryAndSearchInterceptions avoids cloning canonical search input and clones at most once on aliases', () => {
+        const canonical = { query: 'sqlite', workspace_id: 'default', limit: 10 }
+        const cleanRes = applyEntryAndSearchInterceptions('searchEntries', [canonical])
+        expect('args' in cleanRes).toBe(true)
+        if ('args' in cleanRes) {
+            expect(cleanRes.args[0]).toBe(canonical)
+        }
+
+        const aliased = { q: 'sqlite', workspace_id: 'default', limit: '10', exact_match: true }
+        const aliasedRes = applyEntryAndSearchInterceptions('searchEntries', [aliased])
+        expect('args' in aliasedRes).toBe(true)
+        if ('args' in aliasedRes) {
+            expect(aliasedRes.args[0]).not.toBe(aliased)
+            expect(aliasedRes.args[0]).toMatchObject({ query: 'sqlite', limit: 10, fuzzy_match: false })
         }
     })
 
