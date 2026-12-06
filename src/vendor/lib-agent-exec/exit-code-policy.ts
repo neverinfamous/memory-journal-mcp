@@ -354,10 +354,34 @@ function stderrBlocksOutdated(stderr: string): boolean {
   return stderr.length > 0 && STDERR_OUTDATED_RE.test(stderr);
 }
 
+function hasGitCheckIgnoreQuietFlag(args: readonly string[]): boolean {
+  let seenSubcommand = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === undefined) continue;
+    if (arg === '--') return false;
+    if (!seenSubcommand) {
+      if (GIT_GLOBAL_VALUE_FLAGS.has(arg)) { i++; continue; }
+      if (arg.startsWith('-')) continue;
+      if (arg.toLowerCase() !== 'check-ignore') return false;
+      seenSubcommand = true;
+      continue;
+    }
+    if (arg === '--quiet') return true;
+    if (arg.startsWith('-') && !arg.startsWith('--') && arg.includes('q')) return true;
+  }
+  return false;
+}
+
 function matchesGrep(target: { tool: string; args: string[] } | null): boolean {
   if (target === null) return false;
   if (GREP_BASENAMES.has(target.tool)) return true;
-  if (target.tool === 'git' || target.tool === 'git.exe') return extractGitSubcommand(target.args) === 'grep';
+  if (target.tool === 'git' || target.tool === 'git.exe') {
+    const sub = extractGitSubcommand(target.args);
+    if (sub === 'grep') return true;
+    // [INVARIANT]: `git check-ignore -q/--quiet` suppresses stdout so exit 1 is the sole boolean channel; never rewrite to 0.
+    return sub === 'check-ignore' && !hasGitCheckIgnoreQuietFlag(target.args);
+  }
   return false;
 }
 
@@ -395,7 +419,7 @@ export function isGracefulExitAnalysis(analysis: ExitCodeAnalysis): boolean {
 }
 
 /**
- * [INVARIANT]: Only exit code 1 from grep, egrep, rg, git grep, diff, git diff, and npm/pnpm outdated
+ * [INVARIANT]: Only exit code 1 from grep, egrep, rg, git grep, git check-ignore, diff, git diff, and npm/pnpm outdated
  * is a non-match or informational success. Exit codes >= 2 are never rewritten.
  */
 export function analyzeExitCode1(

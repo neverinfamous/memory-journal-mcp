@@ -30,7 +30,7 @@ export const REGEX_SINGLE_CHAR_ESCAPES: ReadonlySet<string> = new Set([
   'b', 'B', 'd', 'D', 's', 'S', 'w', 'W', 'n', 'r', 't', 'f', 'v', 'A', 'Z', 'z', 'G', 'K', 'R',
 ]);
 
-const ROOT_REL_WIN_PATH_RE = /^[a-zA-Z0-9_-]+[\\/]/;
+const ROOT_REL_WIN_PATH_RE = /^\\[a-zA-Z0-9_-]+[\\/]/;
 const STRIPPED_PATH_ESC_RE = /\\(?:[.*+?^${}()|[\]\\"'`~<>:;!@#%&=,\-_/wWdDsSbB0-9])/g;
 const PATH_QUOTE_META_RE = /[|<>"`']/;
 const DRIVE_SLASH_PREFIX_RE = /^[a-zA-Z]:\\/i;
@@ -127,9 +127,10 @@ export function hasOddPrecedingBackslashes(s: string, idx: number, minIdx = 0): 
 }
 
 function startsWithUnescapedBackslash(s: string): boolean {
-  if (!s.startsWith('\\') || s.startsWith('\\\\')) return false;
+  // [INVARIANT]: `\"` is an escaped double-quote fragment (e.g. `\" + name + \"`), never a standalone closing-quote `\`.
+  if (!s.startsWith('\\') || s.startsWith('\\\\') || s.startsWith('\\"')) return false;
   // Ignore root-relative Windows directory paths like \Windows\System32 or \Users\
-  return !ROOT_REL_WIN_PATH_RE.test(s.slice(1));
+  return !ROOT_REL_WIN_PATH_RE.test(s);
 }
 
 function strippedPathSeparators(s: string): string {

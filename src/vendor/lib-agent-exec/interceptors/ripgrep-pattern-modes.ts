@@ -251,6 +251,20 @@ function mayContainNewlinePattern(pat: string): boolean {
   return pat.includes('\\n') || pat.includes('\\x') || pat.includes('\\u') || pat.includes('\\U');
 }
 
+/**
+ * [INTENT]: Strictly linear-time O(N) scanner detecting backslash-escaped non-ASCII characters
+ * (e.g. `\…`, `\—`, `\“`) which Rust's `regex` engine rejects with exit code 2 (`unrecognized escape sequence`)
+ * while PCRE2 (`--pcre2`) accepts them as literal character matches.
+ */
+export function containsNonAsciiEscape(pattern: string): boolean {
+  let i = pattern.indexOf('\\');
+  while (i !== -1 && i < pattern.length - 1) {
+    if (pattern.charCodeAt(i + 1) >= 128) return true;
+    i = pattern.indexOf('\\', i + 2);
+  }
+  return false;
+}
+
 function mayNeedFlatCharClassPcre2(pat: string): boolean {
   const first = pat.indexOf('[');
   return first !== -1 && pat.indexOf('[', first + 1) !== -1;
@@ -264,36 +278,51 @@ export function healRipgrepPatternModes(
   patternIdx: number,
 ): number {
   if (hasHelpOrVersion || hasFiles) return 0;
+  let patterns: readonly string[];
+  let mayLookaround: boolean;
+  let mayFlatClass: boolean;
+  let mayNewline: boolean;
+  let needsLookaround: boolean;
+  let needsFlatClass: boolean;
+  let needsNonAsciiEscape: boolean;
   if (!hasPatternFlag) {
     const singlePat = patternIdx !== -1 ? ctx.args[patternIdx] : undefined;
-    if (
-      singlePat === undefined
-      || (!singlePat.includes('(?') && !mayNeedFlatCharClassPcre2(singlePat) && !mayContainNewlinePattern(singlePat))
-    ) {
-      return 0;
-    }
+    if (singlePat === undefined) return 0;
+    mayLookaround = singlePat.includes('(?');
+    mayFlatClass = mayNeedFlatCharClassPcre2(singlePat);
+    mayNewline = mayContainNewlinePattern(singlePat);
+    needsLookaround = mayLookaround && containsPcre2Lookaround(singlePat);
+    needsFlatClass = !needsLookaround && mayFlatClass && needsPcre2ForFlatCharClass(singlePat);
+    needsNonAsciiEscape = !needsLookaround && !needsFlatClass && containsNonAsciiEscape(singlePat);
+    if (!needsLookaround && !needsFlatClass && !needsNonAsciiEscape && !mayNewline) return 0;
+    patterns = [singlePat];
+  } else {
+    patterns = collectRipgrepPatterns(ctx.args, hasPatternFlag, patternIdx);
+    if (patterns.length === 0) return 0;
+    mayLookaround = patterns.some((pat) => pat.includes('(?'));
+    mayFlatClass = patterns.some(mayNeedFlatCharClassPcre2);
+    const mayNonAsciiEscape = patterns.some((pat) => pat.includes('\\'));
+    mayNewline = patterns.some(mayContainNewlinePattern);
+    if (!mayLookaround && !mayFlatClass && !mayNonAsciiEscape && !mayNewline) return 0;
+    needsLookaround = mayLookaround && patterns.some((pat) => pat.includes('(?') && containsPcre2Lookaround(pat));
+    needsFlatClass = !needsLookaround && mayFlatClass && patterns.some((pat) => mayNeedFlatCharClassPcre2(pat) && needsPcre2ForFlatCharClass(pat));
+    needsNonAsciiEscape = !needsLookaround && !needsFlatClass && mayNonAsciiEscape && patterns.some(containsNonAsciiEscape);
+    if (!needsLookaround && !needsFlatClass && !needsNonAsciiEscape && !mayNewline) return 0;
   }
-  const patterns = collectRipgrepPatterns(ctx.args, hasPatternFlag, patternIdx);
-  if (patterns.length === 0) return 0;
-  const mayLookaround = patterns.some((pat) => pat.includes('(?'));
-  const mayFlatClass = patterns.some(mayNeedFlatCharClassPcre2);
-  const mayNewline = patterns.some(mayContainNewlinePattern);
-  if (!mayLookaround && !mayFlatClass && !mayNewline) return 0;
-  const needsLookaround = mayLookaround && patterns.some((pat) => pat.includes('(?') && containsPcre2Lookaround(pat));
-  const needsFlatClass = !needsLookaround && mayFlatClass && patterns.some((pat) => mayNeedFlatCharClassPcre2(pat) && needsPcre2ForFlatCharClass(pat));
-  if (!needsLookaround && !needsFlatClass && !mayNewline) return 0;
   const modeFlags = scanRipgrepModeFlags(ctx.args);
   if (modeFlags.fixedStrings) return 0;
   let shifted = 0;
   let effectivePcre2 = modeFlags.pcre2;
-  if ((needsLookaround || needsFlatClass) && !modeFlags.pcre2 && !modeFlags.engineOverride) {
+  if ((needsLookaround || needsFlatClass || needsNonAsciiEscape) && !modeFlags.pcre2 && !modeFlags.engineOverride) {
     ctx.args.unshift('--pcre2');
     shifted++;
     effectivePcre2 = true;
     if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
     const reason = needsLookaround
       ? "Detected PCRE2 look-around syntax in 'rg' pattern"
-      : "Detected PCRE2-style unescaped '[' inside character class in 'rg' pattern";
+      : needsFlatClass
+        ? "Detected PCRE2-style unescaped '[' inside character class in 'rg' pattern"
+        : "Detected backslash-escaped non-ASCII character in 'rg' pattern";
     console.error(`\n   🛠️ AUTONOMOUS HEALING: ${reason}. Automatically injecting '--pcre2'... (Frictionless Recovery)`);
   }
   if (mayNewline && !modeFlags.multiline && patterns.some((pat) => containsRipgrepLiteralNewline(pat, effectivePcre2))) {
