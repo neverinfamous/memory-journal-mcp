@@ -151,7 +151,7 @@ These prompts manage local git repository interactions.
 These prompts execute deep, parallelized audits using subagents.
 
 ### `adversarial-plan-review`
-**Description**: Comprehensive architectural review.
+**Description**: Comprehensive architectural review with Shift-Left Design Gates (schema, SQLite, security, watch-list boundaries).
 - **Arguments**:
   - `topic` (optional) - The topic or feature to review.
   - `depth` (optional) - Review depth profile (`light` | `standard` | `deep`, default: `standard`).
@@ -160,7 +160,7 @@ These prompts execute deep, parallelized audits using subagents.
   - `project_number` (optional) - Target GitHub project number for prior review context.
 
 ### `adversarial-audit-code-quality`
-**Description**: Deep code quality audit.
+**Description**: Deep code quality audit with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
@@ -168,7 +168,7 @@ These prompts execute deep, parallelized audits using subagents.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-security`
-**Description**: Deep security audit.
+**Description**: Deep security audit with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
@@ -176,7 +176,7 @@ These prompts execute deep, parallelized audits using subagents.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-performance`
-**Description**: Deep performance audit.
+**Description**: Deep performance audit with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).

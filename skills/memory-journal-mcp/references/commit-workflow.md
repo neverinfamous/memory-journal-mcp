@@ -31,6 +31,7 @@ memory-journal-mcp commit \
 | `--confidence <0.0-1.0>` | Yes | Verification rigor score (no default; `--trust` is deprecated). |
 | `--validation <passed\|none\|failed>` | Yes | Gate outcome (`pass`→`passed`, `fail`→`failed`, `skip`→`none`). |
 | `--add <path>` | Recommended | Repeatable explicit paths to stage (never `--add .`, `git add .`, or `git commit -a`). |
+| `--add-file <path>` | Optional | Read newline-delimited explicit paths to stage from a file outside the repo (useful for large diffs). |
 | `--history`, `--history-file`, `--no-history` | Recommended | Narrative for `History-Entry` trailer & journal body. Write multi-line narratives to a temp file outside the repo and pass `--history-file`; pass `--no-history` on trivial commits to avoid missing-history warnings. |
 | `--journal` | Optional | Auto-create a `commit-narrative` journal entry with file `anchors` and `auto_link: true`. Resolves `workspace_id` & `project_number` from `PROJECT_REGISTRY`, `MEMORY_JOURNAL_CONFIG`, `./memory-journal.config.{yaml,yml,json}`, `~/.gemini/config/memory-journal.config.{json,yaml}`, or `~/.memory-journal/config.json`. |
 | `--journal-project <id>` | Optional | Assert/override numeric project ID (auto-enables `--journal`; rejects cross-workspace conflicts). |

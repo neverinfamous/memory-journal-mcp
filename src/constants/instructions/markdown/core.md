@@ -107,20 +107,20 @@ Create relationships via `relationships: [{ targetId, relationType }]` (prefer c
 
 Only link truly related entries. Do NOT create bulk relationships between unrelated entries that happen to share tags.
 - **Opportunistic Superseding (Awake Contradiction Resolution)**: When creating a `project_decision`, `bug_fix`, or `technical_note` that invalidates or replaces an earlier entry surfaced in your briefing or search results, immediately link the new entry to the superseded entry via `evolves_from` or `resolved` so the knowledge graph reflects the superseding chain in real time. When `create_entry` omits `relationships`, pass `auto_link: true` (`--auto-link` in CLI) to auto-link up to 2 high-confidence `same-session`/`shared-anchor` targets, or omit `auto_link` to receive up to 3 `suggested_links` (`same-session`, `shared-anchor`, `semantic`) in the response (opt out in CLI via `--no-auto-link`; preview via `--dry-run-links`).
-- **Reading Team vs. Personal Entries**: Pass `source: "team"` to `get_entry_by_id` to query the team database directly with Team RBAC; in Code Mode (`mj.core.getEntryById`), omitted `source` auto-routes missing personal entries that exist in Team DB silently (`_healed: { routedTo: 'team' }`).
+- **Reading Team vs. Personal Entries**: Pass `source: "team"` to `get_entry_by_id` to query the team database directly with Team RBAC (`get_entry_by_id` also supports `compact: true` and `max_content_chars`, `50–50000`, across personal and team entries); in Code Mode (`mj.core.getEntryById`), omitted `source` auto-routes missing personal entries that exist in Team DB silently (`_healed: { routedTo: 'team' }`).
 - **File & Symbol Anchors**: Attach `anchors: [{ anchor_path, anchor_type, status? }]` when entries document specific files or symbols, and manage stale anchors with `mark_anchors_stale({ updates: [{ id, status }], workspace_id?, project_number? })` (where `id` is `entry_anchors.id`, not `entry_id`; setting `status: 'valid'` acknowledges a review and stamps `reviewed_at`, so later `check_entry_staleness` runs count semantic commits only since that review instead of since entry creation).
 
 ### Git Commit Standards
 
 When committing changes to a repository:
 
-- **Commit Journaling**: Record a corresponding `commit-narrative` journal entry containing `auto_context: { "commits": ["<sha>"] }` along with accurate heuristic scores (`impact_score`, `trust_score`, `validation_status`). Use `memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> --confidence <0.0-1.0> --validation <passed|none|failed> --add <path> [--no-history | --history "<why>" | --history-file <path>] --journal` (or a repo-local `scripts/commit.ts` wrapper when present) to enforce pre-stage guards and automate journaling; otherwise use standard `git commit` and log the entry via `mj_execute_code`, `create_entry`, or `memory-journal-mcp entry create`.
+- **Commit Journaling**: Record a corresponding `commit-narrative` journal entry containing `auto_context: { "commits": ["<sha>"] }` along with accurate heuristic scores (`impact_score`, `trust_score`, `validation_status`). Use `memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> --confidence <0.0-1.0> --validation <passed|none|failed> --add <path> [--add-file <path>] [--no-history | --history "<why>" | --history-file <path>] --journal` (or a repo-local `scripts/commit.ts` wrapper when present) to enforce pre-stage guards and automate journaling; otherwise use standard `git commit` and log the entry via `mj_execute_code`, `create_entry`, or `memory-journal-mcp entry create`.
 - **Scoring**: Provide accurate scores (`0.0-1.0`) for blast radius (`impact_score` / `--impact`) and verification level (`trust_score` / `--confidence`). **NEVER "rubber stamp" 1.0** without rigorous validation; accurately reflect verification.
 - **Validation**: Provide `validation_status` / `--validation` (`passed`, `failed`, or `none`).
 
 ## Available Tools
 
-- **Entry Lifecycle**: `create_entry`, `get_entry_by_id`, `get_recent_entries` (supports `exclude_tags`), `get_entry_history`
+- **Entry Lifecycle**: `create_entry`, `get_entry_by_id` (supports `compact`/`max_content_chars`), `get_recent_entries` (supports `exclude_tags`), `get_entry_history`
 - **Taxonomy & Graph**: `list_tags`, `mark_anchors_stale`
 - **Testing Tools**: `test_simple`, `test_error_handling`, `trigger_progress`
 
