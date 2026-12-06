@@ -53,6 +53,7 @@ const UNSUPPORTED_MEMBER_RESPONSE = {
     error: 'Database adapter does not support team membership',
     code: 'UNSUPPORTED',
     category: 'configuration',
+    suggestion: 'Use a team database adapter with RBAC membership support enabled.',
     recoverable: false,
 } as const
 

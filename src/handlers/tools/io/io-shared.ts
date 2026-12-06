@@ -15,6 +15,7 @@ export function wildcardWriteRejection(workspaceId: string | undefined): Record<
         error: "workspace_id '*' cannot be used for a single-directory import or export.",
         code: 'VALIDATION_ERROR',
         category: 'validation',
+        suggestion: 'Specify a concrete workspace_id or project_number instead of "*".',
         recoverable: true,
     }
 }

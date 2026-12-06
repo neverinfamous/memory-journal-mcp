@@ -136,6 +136,7 @@ async function executeRunAutoPrune(
                 error: 'Team database is not configured.',
                 code: 'CONFIGURATION_ERROR',
                 category: 'configuration',
+                suggestion: 'Set TEAM_DB_PATH or --team-db before running team auto-prune.',
                 recoverable: false,
             }
         }
@@ -224,6 +225,7 @@ function executeOptimizeDatabase(
                 error: 'Team database is not configured.',
                 code: 'CONFIGURATION_ERROR',
                 category: 'configuration',
+                suggestion: 'Set TEAM_DB_PATH or --team-db before optimizing the team database.',
                 recoverable: false,
             }
         }

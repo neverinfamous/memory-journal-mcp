@@ -347,6 +347,7 @@ export function tryResolveEntryResourceUri(
                 ),
                 code: 'RESOURCE_ERROR',
                 category: 'resource',
+                suggestion: 'Verify the resource URI or pass a numeric entry_id to get_entry_by_id.',
                 recoverable: true,
             }
         }

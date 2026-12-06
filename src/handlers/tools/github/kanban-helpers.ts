@@ -391,6 +391,7 @@ export async function handleAddKanbanItem(
                 error: `Issue or PR #${String(input.issue_number)} not found or lacks a nodeId`,
                 code: 'RESOURCE_NOT_FOUND',
                 category: 'resource',
+                suggestion: 'Verify the issue or PR number exists in the target repository and retry.',
                 recoverable: true,
             }
         }
@@ -401,6 +402,7 @@ export async function handleAddKanbanItem(
                 error: `Project #${String(projectNum)} not found`,
                 code: 'RESOURCE_NOT_FOUND',
                 category: 'resource',
+                suggestion: 'Verify the GitHub Project v2 number and owner, then retry.',
                 recoverable: true,
             }
         }

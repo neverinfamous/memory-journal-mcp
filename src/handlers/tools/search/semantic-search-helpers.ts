@@ -140,6 +140,7 @@ function buildPersonalSemanticSearch(
                 error: `Entry ${String(input.entry_id)} not found`,
                 code: 'RESOURCE_NOT_FOUND',
                 category: 'resource',
+                suggestion: 'Verify the entry_id, workspace_id, and project_number, then retry.',
                 recoverable: true,
                 ...(input.query !== undefined ? { query: input.query } : {}),
             },

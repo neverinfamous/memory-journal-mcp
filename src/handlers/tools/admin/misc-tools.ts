@@ -240,6 +240,7 @@ async function executeSearchAuditLog(
                 error: 'Audit logging is disabled or not configured on this server.',
                 code: 'CONFIGURATION_ERROR',
                 category: 'configuration',
+                suggestion: 'Enable audit logging via --audit-log or server configuration before querying audit logs.',
                 recoverable: false,
                 results: [],
                 count: 0,

@@ -405,6 +405,7 @@ export function resolveTeamImportContextAuthor(
                     error: `Access denied: author '${authorResult.author}' (role '${role ?? 'denied'}') lacks permission to import team entries.`,
                     code: 'PERMISSION_DENIED',
                     category: 'auth',
+                    suggestion: 'Request contributor or admin role via team_add_member / team_update_member_role before importing.',
                     recoverable: false,
                 },
             }
