@@ -26,7 +26,7 @@ import { logger } from '../../../../utils/logger.js'
 import { createNullProtoRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
 import type { ResourceContext } from '../../shared.js'
-import { extractPreview } from './preview-helpers.js'
+import { clipPreview, extractPreview } from './preview-helpers.js'
 
 /** Recency window (days) for active threads and the unlinked rate. */
 export const GRAPH_PIVOT_WINDOW_DAYS = 14
@@ -111,12 +111,78 @@ export function previewLabel(content: string): string {
     return sliceUntrustedInline(previewLabelText(content), THREAD_PREVIEW_LENGTH + 1)
 }
 
+/** Maximum raw first-line length inspected before active-thread dedup normalization. */
+const ACTIVE_THREAD_DEDUP_SCAN_LENGTH = 240
 const BACKTICK_HEX_SHA_RE = /`([0-9a-f]{4,40})(…?)`/g
 const WORD_HEX_TOKEN_RE = /\b[0-9a-f]{7,40}\b/g
 const ASCII_DIGIT_RE = /\d/
+const PROVENANCE_SEGMENT_SET = new Set<string>([
+    '#',
+    '##',
+    'commit #',
+    'commits #',
+    'sha #',
+    'entry ##',
+    'journal ##',
+    'linked to ##',
+    '#-#-#',
+])
 
-function normalizeActiveThreadDedupKey(content: string): string {
-    return previewLabelText(content)
+function isProvenanceParenSegment(rawSegment: string, workspaceLower: string): boolean {
+    const cleaned = rawSegment
+        .replaceAll('`', '')
+        .replace(/…+$/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    if (cleaned === '') return false
+    if (PROVENANCE_SEGMENT_SET.has(cleaned)) return true
+    if (cleaned === '#-#-#-audit-pass#') return true
+    return workspaceLower !== '' && workspaceLower !== 'default' && cleaned === workspaceLower
+}
+
+/**
+ * Strip a trailing `(...)` parenthetical in linear `O(N)` time only when every delimited segment
+ * is provenance metadata (commit SHA, entry ref, date, or active workspace name), preserving
+ * semantic qualifiers such as `(oauth #.#)` vs `(session cookies)`.
+ */
+function stripTrailingProvenanceParens(text: string, workspaceLower: string): string {
+    const trimmed = text.replace(/:+$/, '').trimEnd()
+    if (!trimmed.endsWith(')')) return trimmed
+    let openIdx = -1
+    for (let i = trimmed.length - 2; i >= 0; i--) {
+        const ch = trimmed[i]
+        if (ch === ')') return trimmed
+        if (ch === '(') {
+            openIdx = i
+            break
+        }
+    }
+    if (openIdx <= 0) return trimmed
+    const prefix = trimmed.slice(0, openIdx).trimEnd()
+    if (prefix.length === 0) return trimmed
+    const segments = trimmed.slice(openIdx + 1, -1).split(/[,;/]/)
+    for (const seg of segments) {
+        if (!isProvenanceParenSegment(seg, workspaceLower)) return trimmed
+    }
+    return prefix
+}
+
+function stripClippedTrailingEllipsis(clipped: string): string {
+    if (clipped.endsWith('…')) return clipped.slice(0, -1).trimEnd()
+    let tickEnd = clipped.length
+    while (tickEnd > 0 && clipped.charCodeAt(tickEnd - 1) === 96) tickEnd--
+    if (tickEnd < clipped.length && tickEnd > 0 && clipped[tickEnd - 1] === '…') {
+        return `${clipped.slice(0, tickEnd - 1)}${clipped.slice(tickEnd)}`
+    }
+    return clipped
+}
+
+function normalizeActiveThreadDedupKey(content: string, workspaceId?: string): string {
+    const rawFirstLine = extractPreview(content, ACTIVE_THREAD_DEDUP_SCAN_LENGTH, {
+        firstLineOnly: true,
+    })
+    if (rawFirstLine === '') return ''
+    const masked = rawFirstLine
         .toLowerCase()
         .replace(BACKTICK_HEX_SHA_RE, (full, hex: string, ellipsis: string) =>
             hex.length >= 7 || (ellipsis === '…' && ASCII_DIGIT_RE.test(hex))
@@ -127,17 +193,22 @@ function normalizeActiveThreadDedupKey(content: string): string {
         .replace(/\d+/g, '#')
         .replace(/\s+/g, ' ')
         .trim()
+    const wsLower = (workspaceId ?? '').trim().toLowerCase()
+    const stripped = stripTrailingProvenanceParens(masked, wsLower)
+    return stripClippedTrailingEllipsis(clipPreview(stripped, THREAD_PREVIEW_LENGTH))
 }
 
 /**
  * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs not already shown in
- * `Latest:`/`Summary:` and collapsing hubs whose normalized previews match after hex commit SHAs
- * and digit runs are masked (e.g. `Pass 128 … (\`191eafa\`)` / `Pass 127 … (\`372ebca\`)`,
- * `Round N`, `[CMS-0N]` series) to the first-ordered one.
+ * `Latest:`/`Summary:` and collapsing hubs whose normalized pre-clip previews match after hex
+ * commit SHAs, digit runs, and trailing provenance-only parentheticals are masked/stripped
+ * (e.g. `Pass 128 … (\`191eafa\`)` / `Pass 126 … (\`repo\`, commit \`429ecef\`)`, `Round N`,
+ * `[CMS-0N]` series) to the first-ordered one.
  */
 function selectActiveThreads(
     rawThreads: readonly ActiveThreadRow[],
-    shownIds: ReadonlySet<number>
+    shownIds: ReadonlySet<number>,
+    workspaceId?: string
 ): ActiveThreadRow[] {
     const ordered = [
         ...rawThreads.filter((t) => !shownIds.has(t.entryId)),
@@ -146,7 +217,7 @@ function selectActiveThreads(
     const seenPreviews = new Set<string>()
     const selected: ActiveThreadRow[] = []
     for (const thread of ordered) {
-        const key = normalizeActiveThreadDedupKey(thread.content)
+        const key = normalizeActiveThreadDedupKey(thread.content, workspaceId)
         if (key.length > 0) {
             if (seenPreviews.has(key)) continue
             seenPreviews.add(key)
@@ -305,7 +376,7 @@ export function buildGraphPivots(
     let threadsOk = false
     try {
         const rawThreads = db.getActiveThreads(since, ACTIVE_THREAD_LIMIT * 2 + shownIds.size, ws)
-        const selected = selectActiveThreads(rawThreads, shownIds)
+        const selected = selectActiveThreads(rawThreads, shownIds, ws)
         activeThreads = selected.map((t) => ({
             id: t.entryId,
             type: t.entryType,

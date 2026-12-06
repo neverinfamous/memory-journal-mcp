@@ -200,5 +200,106 @@ describe('Session Briefing Audit — Round 12', () => {
             const wordPivots = buildGraphPivots({ db: wordDb }, 'ws-r19-words', [], [])
             expect(wordPivots?.activeThreads.map((t) => t.id)).toEqual([301, 302])
         })
+
+        it('collapses mixed-length provenance parentheticals and digit-width boundaries while keeping semantic qualifiers separate', () => {
+            const mixedProvenanceDb = {
+                getRelationshipDegrees: vi.fn().mockReturnValue(new Map()),
+                getActiveThreads: vi.fn().mockReturnValue([
+                    {
+                        entryId: 17949,
+                        entryType: 'project_decision',
+                        content:
+                            '# Pass 138 Full-Repository Adversarial Performance Audit (`b73e46b`)',
+                        recentLinks: 3,
+                    },
+                    {
+                        entryId: 17904,
+                        entryType: 'project_decision',
+                        content: '# Pass 128 Code-Quality Audit Remediation (`191eafa`)',
+                        recentLinks: 3,
+                    },
+                    {
+                        entryId: 17897,
+                        entryType: 'project_decision',
+                        content:
+                            '## Pass 126 Code-Quality Audit Remediation (`memory-journal-mcp`, commit `429ecef`)',
+                        recentLinks: 3,
+                    },
+                    {
+                        entryId: 17835,
+                        entryType: 'project_decision',
+                        content:
+                            '# Search Architecture Upgrade (Phases 1–4): Trigram Cascade, Structural Filters, Compact/Neighbors, & Chunk-Pooled Embeddings',
+                        recentLinks: 4,
+                    },
+                ]),
+                getRecentLinkageStats: vi
+                    .fn()
+                    .mockReturnValue({ recentEntries: 20, unlinkedEntries: 0 }),
+            } as unknown as NonNullable<ResourceContext['db']>
+
+            const mixedPivots = buildGraphPivots(
+                { db: mixedProvenanceDb },
+                'memory-journal-mcp',
+                [],
+                []
+            )
+            expect(mixedPivots?.activeThreads.map((t) => t.id)).toEqual([17949, 17904, 17835])
+
+            // Digit-width boundary (`Pass 99` vs `Pass 100`) masks before 60-char clipping so word boundaries stay aligned
+            const boundaryDb = {
+                getRelationshipDegrees: vi.fn().mockReturnValue(new Map()),
+                getActiveThreads: vi.fn().mockReturnValue([
+                    {
+                        entryId: 401,
+                        entryType: 'project_decision',
+                        content:
+                            '# Pass 100 Full-Repository Adversarial Performance Audit Summary Notes On SQLite',
+                        recentLinks: 3,
+                    },
+                    {
+                        entryId: 402,
+                        entryType: 'project_decision',
+                        content:
+                            '# Pass 99 Full-Repository Adversarial Performance Audit Summary Notes On SQLite',
+                        recentLinks: 3,
+                    },
+                ]),
+                getRecentLinkageStats: vi
+                    .fn()
+                    .mockReturnValue({ recentEntries: 10, unlinkedEntries: 0 }),
+            } as unknown as NonNullable<ResourceContext['db']>
+            const boundaryPivots = buildGraphPivots({ db: boundaryDb }, 'ws-r20-boundary', [], [])
+            expect(boundaryPivots?.activeThreads.map((t) => t.id)).toEqual([401])
+
+            // Semantic parenthetical qualifiers (`(OAuth 2.1)` vs `(session cookies)`) must NOT collapse
+            const semanticParenDb = {
+                getRelationshipDegrees: vi.fn().mockReturnValue(new Map()),
+                getActiveThreads: vi.fn().mockReturnValue([
+                    {
+                        entryId: 501,
+                        entryType: 'bug_fix',
+                        content: 'Fix auth middleware (OAuth 2.1)',
+                        recentLinks: 2,
+                    },
+                    {
+                        entryId: 502,
+                        entryType: 'bug_fix',
+                        content: 'Fix auth middleware (session cookies)',
+                        recentLinks: 2,
+                    },
+                ]),
+                getRecentLinkageStats: vi
+                    .fn()
+                    .mockReturnValue({ recentEntries: 10, unlinkedEntries: 0 }),
+            } as unknown as NonNullable<ResourceContext['db']>
+            const semanticPivots = buildGraphPivots(
+                { db: semanticParenDb },
+                'ws-r20-semantic',
+                [],
+                []
+            )
+            expect(semanticPivots?.activeThreads.map((t) => t.id)).toEqual([501, 502])
+        })
     })
 })
