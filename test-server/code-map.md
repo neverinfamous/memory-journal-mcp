@@ -26,6 +26,7 @@ src/
 ├── cli/                                  # CLI entry point
 │   ├── index.ts                          # Main CLI execution and command logic
 │   ├── program.ts                        # Commander.js program factory, option grouping, and Zod validation wrapper
+│   ├── program-argv-helpers.ts           # CLI argv normalization, short-flag cluster scanning, and help flag helpers
 │   ├── option-groups.ts                  # Grouped Commander.js CLI option definitions
 │   ├── schemas.ts                        # Zod validation schemas for CLI command options
 │   ├── default-paths.ts                  # Default DB and team DB path constants
@@ -200,7 +201,7 @@ src/
 │   ├── constants/                        # Code Mode parameter examples & method aliases
 │   │   ├── examples-and-params.ts        # Example payloads & required params
 │   │   └── method-aliases.ts             # Legacy/hallucinated method alias maps
-│   ├── normalizers/                      # Domain & generic tool argument normalizers (analytics-interceptions.ts, batch-mutation-interceptions.ts, domain-tool-interceptions.ts, domain-tool-method-sets.ts, entry-and-search-interceptions.ts, entry-mutation-synthesis.ts, execute-code-aliases.ts, generic-field-aliases.ts, generic-interceptions.ts, github-and-backup-interceptions.ts, project-alias-helpers.ts, shared-utils.ts, staleness-repo-interceptions.ts)
+│   ├── normalizers/                      # Domain & generic tool argument normalizers (analytics-interceptions.ts, backup-interceptions.ts, batch-mutation-interceptions.ts, domain-tool-interceptions.ts, domain-tool-method-sets.ts, entry-and-search-interceptions.ts, entry-mutation-synthesis.ts, execute-code-aliases.ts, generic-field-aliases.ts, generic-interceptions.ts, github-and-backup-interceptions.ts, project-alias-helpers.ts, shared-utils.ts, staleness-repo-interceptions.ts)
 │   ├── worker/                           # Worker isolate internals (api-proxy-trap.ts, execution-rpc-bridge.ts, mj-shim-db-domains.ts, mj-shim-domains.ts, mj-shim-proxy.ts, namespace-shims.ts, nested-exec-payload.ts, nested-exec-runner.ts, nested-exec-scope.ts, nested-exec-snapshot-helpers.ts, nested-exec-validation.ts, node-shims.ts, prewarmed-context.ts, prototype-hardening.ts, registry-state.ts, result-compactor.ts, result-proxy-aliases.ts, sandbox-globals.ts, sandbox-process-shims.ts, script-and-metadata-cache.ts, sql-statement-shim.ts, worker-api-proxy-core.ts)
 │   ├── api/                              # Unified mj.* API bridge factory (index.ts, cross-group-aliases.ts, git-api.ts, group-factory.ts, journal-api.ts, journal-api-aliases.ts, key-normalizer.ts, key-normalizer-postprocess.ts, param-normalizer.ts, project-registry-ops.ts, sandbox-bindings.ts, schema-help.ts, types.ts)
 │   ├── api-constants.ts                  # API bridge constants, method→group map, JSON-RPC codes
