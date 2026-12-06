@@ -21,6 +21,10 @@ const RATE_LIMIT_WINDOW_MS = 60_000
 const DEFAULT_BLOCKED_FAST_RE =
     /\b(?:require|import|process|global|globalThis|eval|Function|__proto__|constructor|getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__|Reflect|Symbol|Proxy|with|child_process|fs|net|http|https)\b/i
 
+const MAX_VALIDATE_CODE_CACHE = 256
+const MAX_VALIDATE_CACHE_CODE_LEN = 16_384
+const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
+
 // =============================================================================
 // Security Manager
 // =============================================================================
@@ -32,6 +36,23 @@ export function validateSandboxCode(
     code: string,
     config: SecurityConfig = DEFAULT_SECURITY_CONFIG
 ): ValidationResult {
+    const useCache =
+        config.maxCodeLength === DEFAULT_SECURITY_CONFIG.maxCodeLength &&
+        config.blockedPatterns === DEFAULT_SECURITY_CONFIG.blockedPatterns &&
+        code.length <= MAX_VALIDATE_CACHE_CODE_LEN
+    if (useCache) {
+        const cached = VALIDATE_CODE_CACHE.get(code)
+        if (cached !== undefined) {
+            VALIDATE_CODE_CACHE.delete(code)
+            VALIDATE_CODE_CACHE.set(code, cached)
+            return {
+                valid: cached.valid,
+                errors: [...cached.errors],
+                ...(cached.strippedCode !== undefined ? { strippedCode: cached.strippedCode } : {}),
+            }
+        }
+    }
+
     if (Buffer.byteLength(code, 'utf-8') > config.maxCodeLength) {
         return {
             valid: false,
@@ -68,11 +89,23 @@ export function validateSandboxCode(
         }
     }
 
-    return {
+    const result: ValidationResult = {
         valid: errors.length === 0,
         errors,
         strippedCode,
     }
+    if (useCache) {
+        if (VALIDATE_CODE_CACHE.size >= MAX_VALIDATE_CODE_CACHE) {
+            const oldestKey = VALIDATE_CODE_CACHE.keys().next().value
+            if (oldestKey !== undefined) VALIDATE_CODE_CACHE.delete(oldestKey)
+        }
+        VALIDATE_CODE_CACHE.set(code, {
+            valid: result.valid,
+            errors: [...result.errors],
+            strippedCode,
+        })
+    }
+    return result
 }
 
 const MAX_CODEMODE_RATE_LIMIT_ENTRIES = 10_000

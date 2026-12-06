@@ -302,14 +302,9 @@ function createGroupNamespaceProxy(ctx: GroupProxyContext, meta: CachedGroupMeta
 function attachVirtualNamespaces(
     api: Record<string, unknown>,
     methods: Record<string, string[]>,
-    safeRpcCall: (group: string, method: string, args: unknown[]) => Promise<unknown>,
-    invokeRpc: (group: string, method: string, args: unknown[]) => Promise<unknown>,
-    contextObj: Record<string, unknown> | undefined,
-    isAlreadyDeepFrozen: boolean,
     healingEnabled: boolean,
     rootRef: { current?: Record<string, unknown> }
 ): void {
-    api['schema'] = createSchemaProxy(safeRpcCall)
     api['help'] = () => {
         const groups = getCanonicalHelpGroups(methods)
         let totalMethods = 0
@@ -323,26 +318,9 @@ function attachVirtualNamespaces(
     api['describe'] = api['help']
 
     if (!healingEnabled) {
-        api['context'] = createContextProxy(contextObj, isAlreadyDeepFrozen, false)
         return
     }
 
-    const projectsProxy = createProjectsProxy(methods, invokeRpc)
-    api['projects'] = projectsProxy
-    api['project'] = projectsProxy
-
-    const tagsProxy = createTagsProxy(methods, invokeRpc)
-    api['tags'] = tagsProxy
-    api['tag'] = tagsProxy
-
-    const systemProxy = createSystemProxy(methods, invokeRpc)
-    api['system'] = systemProxy
-    api['adapters'] = systemProxy
-
-    const { contextProxy, getContextRpc } = createContextNamespaceProxy(contextObj, isAlreadyDeepFrozen)
-    api['context'] = contextProxy
-    api['getContext'] = getContextRpc
-    api['get_context'] = getContextRpc
     const getRoot = (): Record<string, unknown> => rootRef.current ?? api
     api['getDatabase'] = getRoot
     api['get_database'] = getRoot
@@ -381,6 +359,54 @@ function createMethodProxyFactory(
     }
 }
 
+function createVirtualPropResolver(
+    methods: Record<string, string[]>,
+    safeRpcCall: (group: string, method: string, args: unknown[]) => Promise<unknown>,
+    invokeRpc: (group: string, method: string, args: unknown[]) => Promise<unknown>,
+    contextObj: Record<string, unknown> | undefined,
+    isAlreadyDeepFrozen: boolean,
+    healingEnabled: boolean
+): (prop: string, cache: Map<string, unknown>) => unknown {
+    return (prop, cache) => {
+        if (prop === 'schema') {
+            const s = createSchemaProxy(safeRpcCall)
+            cache.set('schema', s)
+            return s
+        }
+        if (prop === 'context' || prop === 'getContext' || prop === 'get_context') {
+            if (!healingEnabled) {
+                const c = createContextProxy(contextObj, isAlreadyDeepFrozen, false)
+                cache.set('context', c)
+                return c
+            }
+            const ns = createContextNamespaceProxy(contextObj, isAlreadyDeepFrozen)
+            cache.set('context', ns.contextProxy)
+            cache.set('getContext', ns.getContextRpc)
+            cache.set('get_context', ns.getContextRpc)
+            return cache.get(prop)
+        }
+        if (prop === 'projects' || prop === 'project') {
+            const p = createProjectsProxy(methods, invokeRpc)
+            cache.set('projects', p)
+            cache.set('project', p)
+            return p
+        }
+        if (prop === 'tags' || prop === 'tag') {
+            const t = createTagsProxy(methods, invokeRpc)
+            cache.set('tags', t)
+            cache.set('tag', t)
+            return t
+        }
+        if (prop === 'system' || prop === 'adapters') {
+            const sys = createSystemProxy(methods, invokeRpc)
+            cache.set('system', sys)
+            cache.set('adapters', sys)
+            return sys
+        }
+        return undefined
+    }
+}
+
 /**
  * Build the `mj.*` API proxy from method and schema lists without eagerly pulling host normalizers.
  */
@@ -396,10 +422,8 @@ export function buildWorkerApiProxyCore(
 ): Record<string, unknown> {
     const api = createNullProtoRecord()
     const { methodToGroup, groups, topLevelMethods, topLevelSet } = getOrBuildWorkerMethodsMeta(methods)
-
     const safeRpcCall = (group: string, method: string, args: unknown[]): Promise<unknown> =>
         rpcCall(group, method, args).catch(formatRpcExecutionError)
-
     const invokeRpc = (g: string, m: string, args: unknown[]): Promise<unknown> => {
         try {
             if (!healingEnabled || interceptRpcArgs === undefined) {
@@ -415,42 +439,19 @@ export function buildWorkerApiProxyCore(
             return wrapPromise(Promise.resolve(wrapResult(formatRpcExecutionError(err))), m)
         }
     }
-
     const createMethodProxyFn = createMethodProxyFactory(schemas, invokeRpc)
     const rootRef: { current?: Record<string, unknown> } = {}
-
     const resolveGroupProxy = (group: string): unknown => {
         const methodNames = methods[group]
         if (!Array.isArray(methodNames) || group === '_topLevel') return undefined
         const meta = groups.get(group)
         if (meta === undefined) return undefined
         return createGroupNamespaceProxy(
-            {
-                group,
-                methodNames,
-                methods,
-                methodToGroup,
-                schemas,
-                api: rootRef.current ?? api,
-                readonlyMode,
-                healingEnabled,
-                createMethodProxyFn,
-            },
+            { group, methodNames, methods, methodToGroup, schemas, api: rootRef.current ?? api, readonlyMode, healingEnabled, createMethodProxyFn },
             meta
         )
     }
-
-    attachVirtualNamespaces(api, methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen, healingEnabled, rootRef)
-    return wrapRootApiProxy(
-        api,
-        methods,
-        schemas,
-        readonlyMode,
-        topLevelMethods,
-        topLevelSet,
-        createMethodProxyFn,
-        healingEnabled,
-        resolveGroupProxy,
-        rootRef
-    )
+    const resolveVirtualProp = createVirtualPropResolver(methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen, healingEnabled)
+    attachVirtualNamespaces(api, methods, healingEnabled, rootRef)
+    return wrapRootApiProxy(api, methods, schemas, readonlyMode, topLevelMethods, topLevelSet, createMethodProxyFn, healingEnabled, resolveGroupProxy, rootRef, resolveVirtualProp)
 }

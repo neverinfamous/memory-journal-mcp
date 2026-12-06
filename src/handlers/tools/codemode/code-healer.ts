@@ -376,17 +376,47 @@ function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthes
  * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads,
  * reporting whether SQL, prepared-statement, JSON, or nested-executeCode NL synthesis occurred.
  */
-export function healCodeModeScriptWithMeta(
-    code: string,
-    parsedJsonRecord?: Record<string, unknown>
-): {
+interface HealScriptMetaResult {
     code: string
     synthesized: boolean
     jsonRecovered: boolean
-} {
+}
+
+const MAX_HEAL_SCRIPT_CACHE = 256
+const MAX_HEAL_CACHE_CODE_LEN = 16_384
+const HEAL_SCRIPT_CACHE = new Map<string, HealScriptMetaResult>()
+
+export function healCodeModeScriptWithMeta(
+    code: string,
+    parsedJsonRecord?: Record<string, unknown>
+): HealScriptMetaResult {
     if (Buffer.byteLength(code, 'utf-8') > 50 * 1024) {
         return { code, synthesized: false, jsonRecovered: false }
     }
+    const useCache = parsedJsonRecord === undefined && code.length <= MAX_HEAL_CACHE_CODE_LEN
+    if (useCache) {
+        const cached = HEAL_SCRIPT_CACHE.get(code)
+        if (cached !== undefined) {
+            HEAL_SCRIPT_CACHE.delete(code)
+            HEAL_SCRIPT_CACHE.set(code, cached)
+            return { ...cached }
+        }
+    }
+    const result = computeHealedCodeModeScript(code, parsedJsonRecord)
+    if (useCache) {
+        if (HEAL_SCRIPT_CACHE.size >= MAX_HEAL_SCRIPT_CACHE) {
+            const oldestKey = HEAL_SCRIPT_CACHE.keys().next().value
+            if (oldestKey !== undefined) HEAL_SCRIPT_CACHE.delete(oldestKey)
+        }
+        HEAL_SCRIPT_CACHE.set(code, { ...result })
+    }
+    return result
+}
+
+function computeHealedCodeModeScript(
+    code: string,
+    parsedJsonRecord?: Record<string, unknown>
+): HealScriptMetaResult {
     let executionCode = code
 
     const healedSql = extractAndRecoverSqlCode(executionCode)

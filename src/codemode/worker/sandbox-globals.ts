@@ -197,11 +197,15 @@ function exposeApiMethodsOnSandbox(
                 ? (Reflect.get(groupMethodsMap, key) as unknown)
                 : undefined
         if (bareFilter !== undefined && Array.isArray(metaMethodsRaw)) {
-            const metaMethods = metaMethodsRaw.filter((m): m is string => typeof m === 'string')
-            const candidateMethods = isTeamGroup ? getTeamGlobalMethods(metaMethods) : metaMethods
+            const candidateMethods = isTeamGroup ? getTeamGlobalMethods(metaMethodsRaw) : metaMethodsRaw
             let anyAllowed = false
             for (const m of candidateMethods) {
-                if (!(m in sandbox) && !Object.hasOwn(lazyDescriptors, m) && bareFilter(m)) {
+                if (
+                    typeof m === 'string' &&
+                    !(m in sandbox) &&
+                    !Object.hasOwn(lazyDescriptors, m) &&
+                    bareFilter(m)
+                ) {
                     anyAllowed = true
                     break
                 }
