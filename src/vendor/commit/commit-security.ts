@@ -20,6 +20,11 @@ const SAFE_ENV_BASENAMES: ReadonlySet<string> = new Set([
 ]);
 const PRIVATE_KEY_EXT_RE = /\.(?:pem|key|p12|pfx)$/;
 const PRIVATE_KEY_NAMES: ReadonlySet<string> = new Set(['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa']);
+const GLOB_META_RE = /[*?[\]]/;
+
+export function isGlobTarget(p: string): boolean {
+  return GLOB_META_RE.test(p);
+}
 
 const BEARER_TOKEN_RE = /\b(?:Bearer|Basic|ApiKey)[ \t]+(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s"',;}{]+)|\bToken[ \t]+(?=[A-Za-z0-9._\-+/=]*(?:\d|[._\-+/=]))[A-Za-z0-9._\-+/=]+/gi;
 const URL_CREDENTIAL_RE = /(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/(?:[^:@\s/]*:)?)[^@\s/]+(@)/gi;
@@ -186,32 +191,37 @@ export function cleanupPrivateTempDir(dirPath: string): void {
   }
 }
 
-export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536): string {
-  assertSafeCliPath(resolvedPath, '--history-file');
+function readBoundedRegularFile(
+  resolvedPath: string,
+  flagName: string,
+  maxBytes: number,
+  knownLstat?: fs.Stats
+): string {
+  assertSafeCliPath(resolvedPath, flagName);
   if (isSensitiveRepoPath(resolvedPath)) {
-    throw new Error(`Refusing to read sensitive file for --history-file: ${resolvedPath}`);
+    throw new Error(`Refusing to read sensitive file for ${flagName}: ${resolvedPath}`);
   }
-  const lstat = fs.lstatSync(resolvedPath, { throwIfNoEntry: false });
+  const lstat = knownLstat ?? fs.lstatSync(resolvedPath, { throwIfNoEntry: false });
   if (lstat === undefined) {
-    throw new Error(`History file not found: ${resolvedPath}`);
+    throw new Error(`File not found for ${flagName}: ${resolvedPath}`);
   }
   if (lstat.isSymbolicLink() || !lstat.isFile()) {
-    throw new Error(`--history-file must point to a regular non-symlink file: ${resolvedPath}`);
+    throw new Error(`${flagName} must point to a regular non-symlink file: ${resolvedPath}`);
   }
   const realTarget = fs.realpathSync.native(resolvedPath);
   const canonicalTarget = path.join(path.dirname(realTarget), path.basename(resolvedPath));
   if (isSensitiveRepoPath(canonicalTarget) || isSensitiveRepoPath(realTarget)) {
-    throw new Error(`Refusing to read sensitive file for --history-file: ${resolvedPath}`);
+    throw new Error(`Refusing to read sensitive file for ${flagName}: ${resolvedPath}`);
   }
   if (lstat.size > maxBytes) {
-    throw new Error(`--history-file exceeds maximum size of ${String(maxBytes)} bytes.`);
+    throw new Error(`${flagName} exceeds maximum size of ${String(maxBytes)} bytes.`);
   }
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
   const fd = fs.openSync(realTarget, flags);
   try {
     const fstat = fs.fstatSync(fd);
     if (!fstat.isFile() || fstat.size > maxBytes) {
-      throw new Error(`--history-file failed regular-file/size verification (${String(maxBytes)} byte limit).`);
+      throw new Error(`${flagName} failed regular-file/size verification (${String(maxBytes)} byte limit).`);
     }
     const buf = Buffer.allocUnsafe(Math.min(maxBytes + 1, 8192));
     const chunks: Buffer[] = [];
@@ -221,7 +231,7 @@ export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536): 
       if (bytesRead === 0) break;
       total += bytesRead;
       if (total > maxBytes) {
-        throw new Error(`--history-file exceeds maximum size of ${String(maxBytes)} bytes.`);
+        throw new Error(`${flagName} exceeds maximum size of ${String(maxBytes)} bytes.`);
       }
       chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
     }
@@ -229,6 +239,14 @@ export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536): 
   } finally {
     fs.closeSync(fd);
   }
+}
+
+export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536): string {
+  return readBoundedRegularFile(resolvedPath, '--history-file', maxBytes);
+}
+
+export function readBoundedAddFile(resolvedPath: string, maxBytes = 262_144, knownLstat?: fs.Stats): string {
+  return readBoundedRegularFile(resolvedPath, '--add-file', maxBytes, knownLstat);
 }
 
 export function redactSensitiveText(text: string): string {
@@ -246,7 +264,8 @@ export function redactSensitiveText(text: string): string {
 
 export function parseStagedStatus(
   status: string,
-  isScratchPath: (filepath: string) => boolean
+  isScratchPath: (filepath: string) => boolean,
+  allowedRepoRelPaths?: ReadonlySet<string>
 ): {
   hasStagedFiles: boolean;
   stagedScratchFiles: string[];
@@ -281,12 +300,15 @@ export function parseStagedStatus(
     if (isUnmerged) {
       unmergedFiles.push(filepath);
     } else if (indexStatus !== ' ' && indexStatus !== '?') {
-      hasStagedFiles = true;
-      stagedFiles.push(filepath);
-      // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed; R/C entries consume two NUL-separated records below.
-      if (indexStatus !== 'D') {
-        if (isScratchPath(filepath)) stagedScratchFiles.push(filepath);
-        else if (isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
+      const normalizedKey = (process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/');
+      if (allowedRepoRelPaths !== undefined && !allowedRepoRelPaths.has(normalizedKey)) {
+        // Excluded from --only bulk commit scope
+      } else {
+        hasStagedFiles = true;
+        stagedFiles.push(filepath);
+        // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed; R/C entries consume two NUL-separated records below.
+        if (indexStatus !== 'D' && isScratchPath(filepath)) stagedScratchFiles.push(filepath);
+        else if (indexStatus !== 'D' && isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
       }
     }
 

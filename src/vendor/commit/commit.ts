@@ -6,8 +6,9 @@ import { generateHistoryEntry, createJournalEntry, resolveJournalTarget } from '
 import {
   CANONICAL_RELATION_TYPES, CONVENTIONAL_COMMIT_REGEX, cliSchema, fatalError, getErrorMessage, parseArguments,
 } from './commit-cli-schema.js';
+import { resolveAddFilePaths } from './commit-cli-normalize.js';
 import {
-  abortIfScratchPaths, anyPathTargetsDir, findAlreadyStagedDeletionMap, findAlreadyStagedDeletions,
+  abortIfScratchPaths, anyPathTargetsDir, exceedsCliPathspecBudget, findAlreadyStagedDeletionMap, findAlreadyStagedDeletions,
   findScratchInDirOrGlobTargets, findTrackedIndexPathMap, findTrackedIndexPaths, findUnmergedPaths,
   getValidatedRepoRelPath, hasGitDirEnvOverride, isAlreadyStagedDeletion, isGlobTarget, isScratchRepoPath,
   normalizeAddPathForGit, normalizeRelGitPath, resolveCanonicalPath, resolveGitDir, resolveRepoRootForGuard,
@@ -92,10 +93,11 @@ function assertPreStageTargetsSafe(
       ? knownPathInfo.lstats.get(absTarget)
       : fs.lstatSync(absTarget, { throwIfNoEntry: false });
     const symlinkReal = resolveSymlinkRealRelPath(absTarget, repoRoot, knownPathInfo?.realpaths);
-    if (isSensitiveRepoPath(p) || (rel !== null && isSensitiveRepoPath(rel)) || (symlinkReal !== null && isSensitiveRepoPath(symlinkReal))) {
+    const hasDistinctReal = symlinkReal !== null && symlinkReal !== rel;
+    if (isSensitiveRepoPath(p) || (rel !== null && isSensitiveRepoPath(rel)) || (hasDistinctReal && isSensitiveRepoPath(symlinkReal))) {
       fatalError(`Refusing to stage sensitive file '${p}'. Remove it from --add.`);
     }
-    const blockedRel = (rel !== null && isScratchRepoPath(rel)) ? rel : (symlinkReal !== null && isScratchRepoPath(symlinkReal) ? symlinkReal : null);
+    const blockedRel = (rel !== null && isScratchRepoPath(rel)) ? rel : (hasDistinctReal && isScratchRepoPath(symlinkReal) ? symlinkReal : null);
     if (blockedRel !== null) {
       candidateScratch.push({ raw: p, rel: blockedRel, missingOnDisk: lstat === undefined });
     }
@@ -157,7 +159,16 @@ function stageExplicitFiles(
       abortIfScratchPaths(nestedBlocked);
     }
     try {
-      execFileSync('git', ['add', '--', ...pathsToStage], { stdio: 'inherit', cwd, windowsHide: true });
+      if (exceedsCliPathspecBudget(pathsToStage)) {
+        execFileSync('git', ['add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+          input: pathsToStage.join('\0'),
+          stdio: ['pipe', 'inherit', 'inherit'],
+          cwd,
+          windowsHide: true,
+        });
+      } else {
+        execFileSync('git', ['add', '--', ...pathsToStage], { stdio: 'inherit', cwd, windowsHide: true });
+      }
     } catch (e) {
       fatalError(`Error adding files: ${getErrorMessage(e)}`);
     }
@@ -185,13 +196,25 @@ function ensureStagedFiles(
     stageExplicitFiles(cwd, filesToAdd, resolvedGitDir, repoRoot, precomputedStagedDeletions, precomputedCheckedNotStaged, knownPathInfo);
   }
 
+  const targetsRoot = addTargetsRepoRootArg ?? (filesToAdd !== undefined && filesToAdd.length > 0 && anyPathTargetsDir(cwd, filesToAdd, repoRoot));
+  const useBulkStatus = filesToAdd !== undefined && filesToAdd.length > 0 && !targetsRoot && exceedsCliPathspecBudget(filesToAdd);
+  let allowedRepoRelPaths: Set<string> | undefined;
+  const statusArgs = ['status', '-z'];
+  if (filesToAdd && filesToAdd.length > 0 && !targetsRoot && !useBulkStatus) {
+    statusArgs.push('-uno', '--', ...filesToAdd);
+  } else if (useBulkStatus) {
+    statusArgs.push('-uno');
+    const hasDirOrGlob = filesToAdd.some((f) => isGlobTarget(f) || (knownPathInfo?.lstats.get(path.resolve(cwd, f))?.isDirectory() ?? false));
+    if (!hasDirOrGlob) {
+      allowedRepoRelPaths = new Set<string>();
+      for (const f of filesToAdd) {
+        const rel = getValidatedRepoRelPath(repoRoot, path.resolve(cwd, f));
+        if (rel !== null) allowedRepoRelPaths.add(process.platform === 'win32' ? rel.toLowerCase() : rel);
+      }
+    }
+  }
   let status: string;
   try {
-    const statusArgs = ['status', '-z'];
-    const targetsRoot = addTargetsRepoRootArg ?? (filesToAdd !== undefined && filesToAdd.length > 0 && anyPathTargetsDir(cwd, filesToAdd, repoRoot));
-    if (filesToAdd && filesToAdd.length > 0 && !targetsRoot) {
-      statusArgs.push('-uno', '--', ...filesToAdd);
-    }
     status = execFileSync('git', statusArgs, { encoding: 'utf-8', cwd, windowsHide: true });
   } catch (e) {
     fatalError(`Not a git repository or git command failed.\n${getErrorMessage(e)}`);
@@ -199,7 +222,8 @@ function ensureStagedFiles(
 
   const { hasStagedFiles, stagedScratchFiles, stagedSensitiveFiles, stagedFiles, unmergedFiles } = parseStagedStatus(
     status,
-    isScratchRepoPath
+    isScratchRepoPath,
+    allowedRepoRelPaths
   );
 
   if (unmergedFiles.length > 0) {
@@ -247,10 +271,15 @@ function executeCommit(
     const absCwd = path.resolve(cwd ?? process.cwd());
     const isolationRoot = repoRoot ?? absCwd;
     const targetsRoot = addTargetsRepoRootArg ?? (onlyFiles !== undefined && onlyFiles.length > 0 && anyPathTargetsDir(absCwd, onlyFiles, isolationRoot));
-    if (onlyFiles && onlyFiles.length > 0 && !targetsRoot) {
-      commitArgs.push('--only', '--', ...onlyFiles);
+    if (onlyFiles && !targetsRoot && exceedsCliPathspecBudget(onlyFiles)) {
+      commitArgs.push('--only', '--pathspec-from-file=-', '--pathspec-file-nul');
+      execFileSync('git', commitArgs, { input: onlyFiles.join('\0'), stdio: ['pipe', 'inherit', 'inherit'], cwd, windowsHide: true });
+    } else {
+      if (onlyFiles && onlyFiles.length > 0 && !targetsRoot) {
+        commitArgs.push('--only', '--', ...onlyFiles);
+      }
+      execFileSync('git', commitArgs, { stdio: 'inherit', cwd, windowsHide: true });
     }
-    execFileSync('git', commitArgs, { stdio: 'inherit', cwd, windowsHide: true });
   } finally {
     cleanupPrivateTempDir(msgDir);
   }
@@ -270,7 +299,8 @@ function resolveExplicitAddPaths(
   repoRoot: string,
   resolvedGitDir?: string | null,
   allowSpaceSplit = true,
-  precomputedCanonRoot?: string | null
+  precomputedCanonRoot?: string | null,
+  noSpaceSplitPaths?: ReadonlySet<string>
 ): {
   paths: string[];
   knownStagedDeletions: Set<string>;
@@ -292,7 +322,8 @@ function resolveExplicitAddPaths(
     const resolved = normalizeAddPathForGit(cwd, repoRoot, p, canonRoot, isGlob ? undefined : probe);
     const lstat = isGlob ? undefined : (probe.hasLstat === true ? probe.lstat : fs.lstatSync(resolved, { throwIfNoEntry: false }));
     const isMissing = !isGlob && lstat === undefined;
-    classified.push({ isMissing, hasSpace: allowSpaceSplit && p.includes(' '), raw: p, resolved, lstat, realPath: probe.realPath });
+    const canSpaceSplit = allowSpaceSplit && p.includes(' ') && !(noSpaceSplitPaths?.has(p) ?? false);
+    classified.push({ isMissing, hasSpace: canSpaceSplit, raw: p, resolved, lstat, realPath: probe.realPath });
     if (isMissing) missingRaw.push(p);
   }
 
@@ -392,8 +423,12 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
     let knownStagedDeletions: Set<string> | undefined;
     let checkedNotStagedDeletions: Set<string> | undefined;
     let knownPathInfo: KnownAddPathInfo | undefined;
-    if (args.add) {
-      const resolvedAdd = resolveExplicitAddPaths(cwd, args.add, repoRoot, resolvedGitDir);
+    const addFilePaths = args['add-file'] !== undefined ? resolveAddFilePaths(args['add-file'], cwd, repoRoot) : [];
+    const noSpaceSplitPaths = addFilePaths.length > 0 ? new Set(addFilePaths) : undefined;
+    const rawAdd = [...(args.add ?? []), ...addFilePaths];
+    if (rawAdd.length > 0) {
+      const dedupedAdd = Array.from(new Set(rawAdd));
+      const resolvedAdd = resolveExplicitAddPaths(cwd, dedupedAdd, repoRoot, resolvedGitDir, true, undefined, noSpaceSplitPaths);
       args.add = resolvedAdd.paths;
       knownStagedDeletions = resolvedAdd.knownStagedDeletions;
       checkedNotStagedDeletions = resolvedAdd.checkedNotStagedDeletions;

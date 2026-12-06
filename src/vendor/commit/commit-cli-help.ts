@@ -151,6 +151,7 @@ Options:
   --significance <string> Significance type (${CANONICAL_SIGNIFICANCE_TYPES.map((t) => `'${t}'`).join(' | ')}).
   --category <string>    Explicit category override (e.g. 'Added', 'Fixed').
   --add <path>           Explicitly stage these files before committing. Can be used multiple times (or provide as additional positional arguments).
+  --add-file <path>      Path to a file listing explicit file paths to stage (one per line; avoids CLI length limits on large commits).
   --cwd <path>           Explicit working directory for the git command.
   --journal              Automatically create a memory journal entry for this commit (auto-populates file anchors).
   --journal-project <id> Specify the project ID for the journal entry (auto-resolved from projectRegistry if omitted).
