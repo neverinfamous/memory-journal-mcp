@@ -8,6 +8,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Command } from 'commander'
 import { postProcessNormalizedKeys } from '../../src/codemode/api/key-normalizer-postprocess.js'
+import { applyGithubAndBackupInterceptions } from '../../src/codemode/normalizers/github-and-backup-interceptions.js'
 import { normalizeCliArgv } from '../../src/cli/program.js'
 import { normalizeSearchAnchorPath } from '../../src/database/sqlite-adapter/entries/search/filter-clauses.js'
 import { normalizeAnchorFilePath } from '../../src/database/sqlite-adapter/repo-map-anchors.js'
@@ -142,5 +143,15 @@ describe('Pass 147 Code-Quality Audit Regressions', () => {
         }
         expect(failed).toBe(true)
         expect(stderr).toContain('Usage:')
+    })
+
+    it('Pass 2 L2: applyGithubAndBackupInterceptions promotes journal_content -> entry_content without text/message/description', () => {
+        const res = applyGithubAndBackupInterceptions('create_github_issue_with_entry', [
+            { title: 't', journal_content: 'body' },
+        ])
+        expect('args' in res).toBe(true)
+        if ('args' in res) {
+            expect(res.args[0]).toEqual({ title: 't', entry_content: 'body' })
+        }
     })
 })

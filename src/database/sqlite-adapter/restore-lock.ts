@@ -8,7 +8,9 @@ const activeInProcessLocks = new Map<string, string>()
 
 function normalizeLockDirKey(lockDir: string): string {
     const resolved = path.resolve(lockDir)
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+    return process.platform === 'win32' || process.platform === 'darwin'
+        ? resolved.toLowerCase()
+        : resolved
 }
 
 /** Read pid/nonce metadata from an OS restore lock file on disk, or null if absent/invalid. */
