@@ -233,11 +233,13 @@ function scanGhInvocation(args: readonly string[]): GhInvocationScan {
     if (arg === '--json' || arg.startsWith('--json=')) state.sawJson = true;
     else if (arg === '--jq' || arg.startsWith('--jq=') || arg === '-q' || arg.startsWith('-q=')) state.sawJq = true;
     checkGhWebOption(arg, posArgs.length, isRunListNow, state);
-    const clusterStep = scanGhClusterFlags(arg, posArgs, isRepoHomeNow, isRunListNow, state);
-    if (clusterStep.matched) {
-      if (state.hasHelp) return { posArgs, ...state, ddIdx };
-      if (clusterStep.consumesNext && i + 1 < args.length) i++;
-      continue;
+    if (!arg.startsWith('--') && arg.length >= 3) {
+      const clusterStep = scanGhClusterFlags(arg, posArgs, isRepoHomeNow, isRunListNow, state);
+      if (clusterStep.matched) {
+        if (state.hasHelp) return { posArgs, ...state, ddIdx };
+        if (clusterStep.consumesNext && i + 1 < args.length) i++;
+        continue;
+      }
     }
     if (isRunListNow && arg === '-w' && !(args[i + 1] ?? '').startsWith('-')) { i++; continue; }
     const isGistFile = posArgs[0] === 'gist' && posArgs[1] === 'create' && arg === '-f';

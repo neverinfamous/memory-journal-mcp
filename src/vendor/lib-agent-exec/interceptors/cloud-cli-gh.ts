@@ -72,15 +72,18 @@ function stepGhShortCluster(
   return false;
 }
 
+const NOOP_FLAG_CB = (): void => undefined;
+
 export function scanGhShortCluster(
   arg: string,
   posArgs: readonly string[],
   collectFlags: boolean,
 ): { flags: string[]; consumesNext: boolean } | null {
+  if (!arg.startsWith('-') || arg.startsWith('--') || arg.length < 3) return null;
   const flags: string[] = collectFlags ? [] : EMPTY_GH_FLAGS;
   const consumesNext = stepGhShortCluster(
     arg, posArgs,
-    collectFlags ? (f): void => { flags.push(f); } : (): void => undefined,
+    collectFlags ? (f): void => { flags.push(f); } : NOOP_FLAG_CB,
     collectFlags ? (): void => { flags.pop(); } : undefined,
   );
   return consumesNext === null ? null : { flags, consumesNext };

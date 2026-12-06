@@ -144,6 +144,8 @@ function scanRunnerWatchContext(baseNoExt: string, args: readonly string[]): { p
   return { pos0: sawEvalFlag ? undefined : pos0, pos1, sawPreWatch };
 }
 
+const RUNNER_WATCH_FAST_RE = /watch|--hot|nodemon|ts-node-dev|\brepl\b/i;
+
 export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   const { cmdBasename, args, envOverrides, payload } = ctx;
   const lower = cmdBasename.toLowerCase();
@@ -152,7 +154,7 @@ export function checkPriorityWatchAndShellGuards(ctx: ExecutionContext): void {
   if (WATCH_NODE_BIN_SET.has(lower)) {
     blockWatchExecution(`'${cmdBasename}' runs indefinitely in watch mode. Blocking execution.`);
   }
-  if (RUNNER_CMDS_FOR_WATCH.has(baseNoExt)) {
+  if (RUNNER_CMDS_FOR_WATCH.has(baseNoExt) && args.some((a) => RUNNER_WATCH_FAST_RE.test(a))) {
     const { pos0, pos1, sawPreWatch } = scanRunnerWatchContext(baseNoExt, args);
     if (WATCH_SUBCMD_TOOLS.has(baseNoExt) && (pos0 === 'watch' || sawPreWatch)) {
       blockWatchExecution(`'${baseNoExt} ${sawPreWatch && pos0 !== 'watch' ? '--watch' : 'watch'}' runs indefinitely. Blocking execution.`);

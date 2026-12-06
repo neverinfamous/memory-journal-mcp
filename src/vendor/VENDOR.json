@@ -180,8 +180,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-06T08:27:43.113Z",
-      "syncedFromCommit": "bf5e5a4b67d2e72c5ed93168ce11abbb2cad4785"
+      "syncedAt": "2026-12-06T18:37:26.075Z",
+      "syncedFromCommit": "d23dd7e54ceb2a3dcd2e3924850ca381f2385749"
     },
     "commit": {
       "source": ".agents/scripts",

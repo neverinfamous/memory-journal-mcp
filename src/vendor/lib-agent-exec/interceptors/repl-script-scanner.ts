@@ -443,8 +443,8 @@ function scanShellBody(ctx: ExecutionContext, rawBody: string, label: string, de
   const isPosixShellCmd = ctx.payload.type === 'command'
     && POSIX_CMD_SHELL_SET.has(ctx.cmdBasename.toLowerCase().replace(POSIX_SHELL_EXT_RE, ''));
   const isWslTarget = ctx.payload.target === 'wsl2' || isPosixShellCmd;
-  const watchBody = dbSanitized !== sanitized || hasBslash ? getUnwrappedDb() : body;
   if ((watchBits & BODY_FAST_BIT_WATCH_SHELL) !== 0) {
+    const watchBody = dbSanitized !== sanitized || hasBslash ? getUnwrappedDb() : body;
     const hitRule = findTriggeredShellBodyRule(watchBody, SHELL_BODY_BLOCK_RULES, isWslTarget, isPwsh, resolveBodyInv)
       ?? (watchBody !== dbSanitized && (hasBslash || dbSanitized.includes('<'))
         ? findTriggeredShellBodyRule(dbSanitized, SHELL_BODY_BLOCK_RULES, isWslTarget, isPwsh, resolveBodyInv) : null);

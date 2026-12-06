@@ -61,7 +61,7 @@ const FAST_BODY_TOKEN_BITS: ReadonlyMap<string, number> = (() => {
   for (const c of ['pdb', 'mpdb', 'inspect']) add(c, BODY_FAST_BIT_REPL);
   for (const c of ['sudo', 'doas', 'su', 'mysql', 'psql', 'sqlite', 'sqlite3', 'mongo', 'mongosh', 'ssh', 'sftp', 'ftp', 'telnet']) add(c, BODY_FAST_BIT_DB_SSH);
   for (const c of ['nodemon', 'watch']) add(c, BODY_FAST_BIT_PM_WATCH);
-  for (const c of ['watch', 'tail', 'journalctl', 'docker', 'podman', 'kubectl', 'hot', 'nodemon', 'tsx', 'vitest', 'pm2', 'repl', 'bun', 'deno', 'pause', 'pwsh', 'powershell', 'bash', 'sh', 'zsh', 'ash', 'dash', 'cmd', 'wsl']) add(c, BODY_FAST_BIT_WATCH_SHELL);
+  for (const c of ['watch', 'tail', 'journalctl', 'logs', 'hot', 'nodemon', 'pm2', 'repl', 'pause', 'pwsh', 'powershell', 'bash', 'sh', 'zsh', 'ash', 'dash', 'cmd', 'wsl']) add(c, BODY_FAST_BIT_WATCH_SHELL);
   add('ssh', BODY_FAST_BIT_SSH);
   return map;
 })();
@@ -85,9 +85,10 @@ export function scanBodyFastFlags(text: string): number {
       const prev = start > 0 ? text.charCodeAt(start - 1) : 0;
       if ((prev !== 45 && prev !== 47) || (prev === 47 && start > 1 && text.charCodeAt(start - 2) > 32)) bits |= BODY_FAST_BIT_REPL;
     }
-    if (word.includes('ssh')) bits |= BODY_FAST_BIT_SSH;
-    if (word.includes('journalctl')) bits |= BODY_FAST_BIT_WATCH_SHELL;
-    if (word.includes('watch')) bits |= BODY_FAST_BIT_WATCH_SHELL;
+    if ((bits & BODY_FAST_BIT_SSH) === 0 && word.length > 3 && word.includes('ssh')) bits |= BODY_FAST_BIT_SSH;
+    if ((bits & BODY_FAST_BIT_WATCH_SHELL) === 0 && word.length >= 5 && (word.includes('watch') || (word.length >= 10 && word.includes('journalctl')))) {
+      bits |= BODY_FAST_BIT_WATCH_SHELL;
+    }
     if (start > 0 && text.charCodeAt(start - 1) === 45) {
       if (word.startsWith('noe') && 'noexit'.startsWith(word)) bits |= BODY_FAST_BIT_WATCH_SHELL;
       if (word === 'inspect' || word === 'debug_port' || (word === 'port' && start >= 6 && text.slice(start - 6, start).toLowerCase() === 'debug-')) bits |= BODY_FAST_BIT_REPL;
@@ -118,8 +119,9 @@ export function summarizeBodyFastFlags(
   hasAttachedSwitch: boolean,
 ): BodyFastFlagSummary {
   const bodyBits = scanBodyFastFlags(body);
-  const dbBits = dbSanitized === body ? bodyBits : scanBodyFastFlags(dbSanitized);
-  const unwrappedDbBits = (dbBits & (BODY_FAST_BIT_TUI | BODY_FAST_BIT_REPL | BODY_FAST_BIT_WATCH_SHELL)) !== 0 || (!hasBslash && dbSanitized === sanitized)
+  // [INVARIANT]: `dbSanitized` only replaces quoted spans in `sanitized` with `__arg__`, which cannot set any fast-flag bit.
+  const dbBits = (dbSanitized === body || (body === sanitized && !hasBslash)) ? bodyBits : scanBodyFastFlags(dbSanitized);
+  const unwrappedDbBits = (dbBits & (BODY_FAST_BIT_TUI | BODY_FAST_BIT_REPL | BODY_FAST_BIT_WATCH_SHELL)) !== 0 || (!hasBslash && body === sanitized)
     ? dbBits
     : (getUnwrappedDb() === dbSanitized ? dbBits : scanBodyFastFlags(getUnwrappedDb()));
   const checkTui = ((bodyBits | dbBits | unwrappedDbBits) & BODY_FAST_BIT_TUI) !== 0
@@ -167,13 +169,13 @@ export interface ShellBodyBlockRule {
 
 export const SHELL_BODY_BLOCK_RULES: readonly ShellBodyBlockRule[] = [
   { ruleId: 'watch', re: WATCH_REGEX, fastRe: /\bwatch\b/i, hint: "You passed 'watch' inside {label}.", detail: 'Continuous watch commands will hang indefinitely.' },
-  { ruleId: 'tail-follow', re: TAIL_F_REGEX, fastRe: /\btail\b/i, hint: "You passed 'tail -f' inside {label}." },
-  { ruleId: 'journalctl-follow', re: JOURNALCTL_FOLLOW_REGEX, fastRe: /journalctl/i, hint: "'journalctl -f' runs indefinitely. Blocking execution." },
+  { ruleId: 'tail-follow', re: TAIL_F_REGEX, fastRe: /\btail\b/i, secondFastRe: /(?:^|[\s;|&(])(?:[-+][a-zA-Z0-9]*[fF]|--f)/i, hint: "You passed 'tail -f' inside {label}." },
+  { ruleId: 'journalctl-follow', re: JOURNALCTL_FOLLOW_REGEX, fastRe: /journalctl/i, secondFastRe: /(?:^|[\s;|&(])(?:-[a-zA-Z]*f|--follow\b)/i, hint: "'journalctl -f' runs indefinitely. Blocking execution." },
   { ruleId: 'docker-logs-follow', re: DOCKER_LOGS_REGEX, fastRe: /\b(?:docker|docker-compose|podman|podman-compose|kubectl)\b/i, secondFastRe: /\blogs\b/i, hint: "'docker logs -f' runs indefinitely. Blocking execution." },
   { ruleId: 'node-watch', re: NODE_WATCH_REGEX, fastRe: /--(?:watch|hot)/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
   { ruleId: 'watch-tool', re: WATCH_TOOL_REGEX, fastRe: /\b(?:nodemon|ts-node-dev)\b/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
   { ruleId: 'tsx-watch', re: TSX_WATCH_REGEX, fastRe: /(?:watch|--hot)/i, secondFastRe: /\b(?:tsx|vitest)\b/i, hint: 'Node watch mode runs indefinitely. Blocking execution.' },
-  { ruleId: 'pm2-interactive', re: PM2_INTERACTIVE_REGEX, fastRe: /\bpm2\b/i, hint: "'pm2' is interactive/runs indefinitely. Blocking execution." },
+  { ruleId: 'pm2-interactive', re: PM2_INTERACTIVE_REGEX, fastRe: /\bpm2\b/i, secondFastRe: /\b(?:logs|monit|dash)\b/i, hint: "'pm2' is interactive/runs indefinitely. Blocking execution." },
   { ruleId: 'bun-repl', re: BUN_REPL_REGEX, fastRe: /\brepl\b/i, secondFastRe: /\b(?:bun|deno)\b/i, hint: "'bun repl' is interactive and will hang indefinitely. Blocking execution." },
   { ruleId: 'cmd-pause', re: CMD_PAUSE_REGEX, fastRe: /\bpause\b/i, hint: "'pause' in cmd waits for a keypress and will hang indefinitely. Blocking execution." },
   { ruleId: 'pwsh-no-exit', re: PWSH_NO_EXIT_REGEX, fastRe: /-noe(?:x(?:it?)?)?\b/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },

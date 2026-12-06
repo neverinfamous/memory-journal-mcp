@@ -98,7 +98,7 @@ function translateToBunArgs(args: string[], subCmd: string | undefined, firstPos
 
 function platformPmBinary(base: 'pnpm' | 'bun', target: ExecutionContext['payload']['target']): string {
   if (process.platform === 'win32' && target !== 'wsl2') {
-    return base === 'bun' ? 'bun.exe' : 'pnpm.cmd';
+    return base === 'bun' ? 'bun.exe' : 'pnpm';
   }
   return base;
 }

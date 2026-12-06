@@ -26,6 +26,10 @@ function findStrictQuotedEnd(input: string, openIdx: number, quote: string): num
   return -1;
 }
 
+function isAsciiWs(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+}
+
 /**
  * [INTENT]: Escape-aware quote-strict shell segment tokenizer so \" and nested quotes never lose delimiters across rewrites.
  */
@@ -34,10 +38,10 @@ export function tokenizeShellSpansStrict(input: string): Array<{ raw: string; st
   let i = 0;
   const len = input.length;
   while (i < len) {
-    while (i < len && /\s/.test(input[i] ?? '')) i++;
+    while (i < len && isAsciiWs(input.charCodeAt(i))) i++;
     if (i >= len) break;
     const start = i;
-    while (i < len && !/\s/.test(input[i] ?? '')) {
+    while (i < len && !isAsciiWs(input.charCodeAt(i))) {
       const ch = input[i];
       if (ch === '"' || ch === "'" || ch === '`') {
         const end = findStrictQuotedEnd(input, i, ch);

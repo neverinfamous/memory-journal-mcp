@@ -431,7 +431,7 @@ export function createInteractiveMatcher(replBaseSet: ReadonlySet<string>): Shel
   };
 }
 
-const INTERACTIVE_SHORT_I_FAST_RE = /(?:^|[\s;|&(])-[a-zA-Z]*i/;
+const INTERACTIVE_SHORT_I_FAST_RE = /(?:^|[\s;|&(])-[a-hj-zA-Z]*i/;
 const INTERACTIVE_LONG_FAST_RE = /--(?:interactive|inspect|debug[_-]port)|(?:-[a-zA-Z]*m|\b)pdb\b/i;
 const NODE_INSPECT_FAST_RE = /\binspect\b/i;
 const INVOCATION_PM_CACHE = new WeakMap<BodyInvocation, PmDelegationResult | null>();

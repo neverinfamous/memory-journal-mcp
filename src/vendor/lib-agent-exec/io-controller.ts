@@ -270,6 +270,7 @@ export class IOController {
   }
 
   private processEnvelopeStreaming(decoded: string): string {
+    const prevLen = this.pendingStdout.length;
     this.pendingStdout += decoded;
     if (this.pendingStdout.length > PENDING_STDOUT_LIMIT) {
       const full = this.pendingStdout;
@@ -278,7 +279,9 @@ export class IOController {
       this.consumedEnvelopeIsLatest = false;
       return full;
     }
-    const lastNl = this.pendingStdout.lastIndexOf('\n');
+    // [INVARIANT]: `pendingStdout` held zero '\n' before appending `decoded`, so scanning `decoded` avoids O(N^2) rescans.
+    const chunkLastNl = decoded.lastIndexOf('\n');
+    const lastNl = chunkLastNl !== -1 ? prevLen + chunkLastNl : -1;
     const outParts: string[] = [];
     const clearLastEnvelope = (): void => { this._lastParsedEnvelope = null; this.consumedEnvelopeIsLatest = false; };
     if (lastNl !== -1) {

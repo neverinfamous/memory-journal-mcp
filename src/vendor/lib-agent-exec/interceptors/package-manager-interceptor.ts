@@ -394,7 +394,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
   }
   if (cmdBasename.startsWith('npx') && runnerTarget === 'tsx') {
     const prefixFlags = collectPnpmCompatPrefixFlags(args, firstNonFlagIdx);
-    ctx.cmdBasename = process.platform === 'win32' && ctx.payload.target !== 'wsl2' ? 'pnpm.cmd' : 'pnpm';
+    ctx.cmdBasename = 'pnpm';
     args.splice(0, firstNonFlagIdx, ...prefixFlags, 'exec');
     if ('command' in ctx.payload) {
       ctx.payload.command = ctx.cmdBasename;
@@ -436,31 +436,44 @@ const ALL_PM_INTERCEPTOR_CMDS: ReadonlySet<string> = new Set([
   'uv', 'uv.exe', 'uvx', 'uvx.exe',
 ]);
 
+const PM_AGENT_EXEC_RE = /agent-exec/i;
+const PM_COMMIT_OR_RUN_RE = /^(?:run|exec)$|commit/i;
+
+function scanJsPmArgHints(args: readonly string[]): { hasLeadingFlag: boolean; hasAgentExec: boolean; hasAgentsScript: boolean; hasCommitOrRun: boolean; hasHelpOrVer: boolean } {
+  let hasLeadingFlag = false; let hasAgentExec = false; let hasAgentsScript = false; let hasCommitOrRun = false; let hasHelpOrVer = false; let seenPos = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') break;
+    if (!seenPos && a.startsWith('-')) hasLeadingFlag = true;
+    else if (!a.startsWith('-')) seenPos = true;
+    if (!hasAgentExec && PM_AGENT_EXEC_RE.test(a)) hasAgentExec = true;
+    if (!hasAgentsScript && a.includes('.agents')) hasAgentsScript = true;
+    if (!hasCommitOrRun && PM_COMMIT_OR_RUN_RE.test(a)) hasCommitOrRun = true;
+    if (!hasHelpOrVer && (a === 'help' || a.startsWith('-h') || a.startsWith('--help') || a.startsWith('-v') || a.startsWith('-V') || a.startsWith('--version'))) hasHelpOrVer = true;
+  }
+  return { hasLeadingFlag, hasAgentExec, hasAgentsScript, hasCommitOrRun, hasHelpOrVer };
+}
+
 export function packageManagerInterceptor(ctx: ExecutionContext): void {
   const { cmdBasename, envOverrides, args } = ctx;
   const cmdLower = cmdBasename.toLowerCase();
   if (!ALL_PM_INTERCEPTOR_CMDS.has(cmdLower)) return;
 
-  const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
-    ? ctx.payload.cwd
-    : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
-  const isPosixWslCwd = ctx.payload.target === 'wsl2'
-    && baseCwdCandidate !== undefined
-    && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
-  const projectDir = baseCwdCandidate !== undefined
-    ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(toHostFsPathIfWin32(baseCwdCandidate)))
-    : process.cwd();
-  let targetProjectDir: string | undefined;
-  let isAgentExecSelfCall = false;
   if (ALL_JS_PM_CMDS.has(cmdLower)) {
-    targetProjectDir = toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, cmdLower));
-    isAgentExecSelfCall = args.some(a => a.toLowerCase().includes('agent-exec')) && nestedAgentExec(args, 0, cmdLower);
-    if (!isAgentExecSelfCall) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload, cmdLower);
-    if (tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
+    const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0 ? ctx.payload.cwd : (ctx.cwd !== undefined && ctx.cwd.length > 0 ? ctx.cwd : undefined);
+    const isPosixWslCwd = ctx.payload.target === 'wsl2' && baseCwdCandidate !== undefined && (baseCwdCandidate.startsWith('/') || baseCwdCandidate.startsWith('~'));
+    const projectDir = baseCwdCandidate !== undefined ? (isPosixWslCwd ? baseCwdCandidate : path.resolve(toHostFsPathIfWin32(baseCwdCandidate))) : process.cwd();
+    const hints = scanJsPmArgHints(args);
+    const targetProjectDir = hints.hasLeadingFlag ? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, cmdLower)) : toHostFsPathIfWin32(projectDir);
+    const isAgentExecSelfCall = hints.hasAgentExec && nestedAgentExec(args, 0, cmdLower);
+    if (!isAgentExecSelfCall && hints.hasAgentsScript) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload, cmdLower);
+    if (hints.hasCommitOrRun && tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
+    if (hints.hasHelpOrVer && hasPackageManagerHelpFlag(args, cmdLower)) return;
+    if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
+    if (RUNNER_CMDS.has(cmdLower)) { handleRunnerPm(ctx, cmdLower, args, projectDir, targetProjectDir); return; }
+  } else if (hasPackageManagerHelpFlag(args, cmdLower)) {
+    return;
   }
-  if (hasPackageManagerHelpFlag(args, cmdLower)) return;
-  if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
-  if (RUNNER_CMDS.has(cmdLower)) { handleRunnerPm(ctx, cmdLower, args, projectDir, targetProjectDir); return; }
 
   applySystemPackageFlags(ctx, cmdLower, args, envOverrides);
 

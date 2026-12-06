@@ -81,8 +81,12 @@ function quoteUnquotedObjectKeys(source: string): string {
   return lastCopied === 0 ? source : out + source.slice(lastCopied);
 }
 
+const SINGLE_QUOTED_ESCAPE_RE = /\\(.)/g;
+const STRAY_BACKSLASH_RE = /\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|\\/g;
+const HEX_ESCAPE_RE = /\\\\|\\x([0-9a-fA-F]{2})/g;
+
 function decodeSingleQuotedInterior(raw: string): string {
-  return raw.replace(/\\(.)/g, (_m, ch: string) => {
+  return raw.replace(SINGLE_QUOTED_ESCAPE_RE, (_m, ch: string) => {
     switch (ch) {
       case '\\': return '\\';
       case "'": return "'";
@@ -154,7 +158,7 @@ function healHexEscape(match: string, hex: string): string {
 // [INVARIANT]: Never synthesize NUL bytes: '\0' and '\x00' are left for the invalid-backslash pass, which keeps them
 // as literal backslash sequences (PayloadSchema rejects NULs).
 function escapeStrayBackslashes(input: string): string {
-  return input.replace(/\\(["\\/bfnrt]|u[0-9a-fA-F]{4})|\\/g, (match, validEscape) => (
+  return input.replace(STRAY_BACKSLASH_RE, (match, validEscape) => (
     validEscape !== undefined ? match : '\\\\'
   ));
 }
@@ -167,7 +171,7 @@ function healJsonStringInner(inner: string): string {
   const ctrlHealed = inner.replace(JSON_INNER_CTRL_RE, (m) => (m === '\t' ? '\\t' : '\\n'));
   if (!inner.includes('\\')) return ctrlHealed;
   const hexHealed = ctrlHealed.includes('\\x')
-    ? ctrlHealed.replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
+    ? ctrlHealed.replace(HEX_ESCAPE_RE, (m, hex: string | undefined) => (
       hex === undefined ? m : healHexEscape(m, hex)
     ))
     : ctrlHealed;
@@ -200,7 +204,7 @@ function healQuotedJsonStrings(source: string): string {
 
 function tryHealLooseEscapes(trimmed: string): unknown {
   const hexHealed = trimmed.includes('\\x')
-    ? trimmed.replace(/\\\\|\\x([0-9a-fA-F]{2})/g, (m, hex: string | undefined) => (
+    ? trimmed.replace(HEX_ESCAPE_RE, (m, hex: string | undefined) => (
       hex === undefined ? m : healHexEscape(m, hex)
     ))
     : trimmed;

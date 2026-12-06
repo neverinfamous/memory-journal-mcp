@@ -304,7 +304,7 @@ export function ensureSafeTempDir(dirPath: string): void {
   } else {
     fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
   }
-  const postStat = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+  const postStat = preStat ?? fs.lstatSync(dirPath, { throwIfNoEntry: false });
   if (postStat === undefined || postStat.isSymbolicLink() || !postStat.isDirectory()) {
     throw new Error(`Unsafe temp directory after creation: ${dirPath}`);
   }
@@ -385,7 +385,7 @@ export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string
   } else {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  const postDirStat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  const postDirStat = preDirStat ?? fs.lstatSync(dir, { throwIfNoEntry: false });
   if (postDirStat === undefined || postDirStat.isSymbolicLink() || !postDirStat.isDirectory()) {
     throw new Error(`Unsafe output parent directory: ${dir}`);
   }

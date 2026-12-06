@@ -39,7 +39,9 @@ function looksLikeRegexStart(source: string, index: number): boolean {
     return beforePrev !== prev;
   }
   if (prev === '' || '(=,[!&|?:;~^*/{(\n'.includes(prev)) return true;
-  const before = source.slice(Math.max(0, index - 16), index).trimEnd();
+  const prevCode = source.charCodeAt(prevIdx);
+  if (prevCode < 97 || prevCode > 122) return false;
+  const before = source.slice(Math.max(0, prevIdx - 11), prevIdx + 1);
   return REGEX_PREV_KW_RE.test(before);
 }
 

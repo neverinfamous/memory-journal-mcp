@@ -13,16 +13,32 @@ export interface EvalExecutionTarget {
   hasTopLevelReturnHint?: boolean;
 }
 
-const SHELL_INTERPRETERS = new Set([
-  'bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe',
-  'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe',
-  'cmd', 'cmd.exe', 'bat',
-]);
+const SHELL_INTERPRETERS = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe', 'bat']);
 
 const JS_ESM_IMPORT_RE = /^import(?:\s*\(|\s*\.meta\b|\s+(?:type\s+)?(?:['"*{]|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\}))?\s+from\s+['"]))/;
 const JS_DIRECT_STMT_RE = /^(?:export\s|console\.(?:log|error|warn|info|dir|trace)\b|const\s|let\s|var\s|async\s+function|function\*?\s|process\.(?:exit|env|cwd|version|argv)\b|require\s*\()/;
 const JS_CONSTRUCT_RE = /\b(?:console\.(?:log|error|warn|info|dir|trace)\s*\(|require\s*\(['"][^'"]+['"]\)|JSON\.(?:stringify|parse)\s*\(|process\.(?:exit|env|cwd|version)\b)/g;
-const SHELL_COMMANDS_RE = /^(?:echo|cat|rm|mkdir|touch|cd|ls|dir|git|apt|apt-get|pnpm|npm|yarn|bun|node|python|python3|which|where|curl|wget|chmod|chown|source|rg|grep|egrep|fgrep|find|sed|awk|gawk|jq|printf|docker|gh|kubectl)\s(?![ \t]*=)|^(?:export\s+[A-Za-z_][A-Za-z0-9_]*=)/;
+const SHELL_COMMANDS_SET: ReadonlySet<string> = new Set([
+  'echo', 'cat', 'rm', 'mkdir', 'touch', 'cd', 'ls', 'dir', 'git', 'apt', 'apt-get', 'pnpm', 'npm', 'yarn', 'bun', 'node', 'python', 'python3', 'which', 'where',
+  'curl', 'wget', 'chmod', 'chown', 'source', 'rg', 'grep', 'egrep', 'fgrep', 'find', 'sed', 'awk', 'gawk', 'jq', 'printf', 'docker', 'gh', 'kubectl',
+]);
+const EXPORT_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+function isShellCommandLine(source: string, start: number, end: number): boolean {
+  let wEnd = start;
+  const maxWordEnd = Math.min(end, start + 8);
+  while (wEnd < maxWordEnd) {
+    const ch = source.charCodeAt(wEnd);
+    if ((ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch === 45) wEnd++; else break;
+  }
+  if (wEnd === start || wEnd >= end) return false;
+  const wsCh = source.charCodeAt(wEnd);
+  if (wsCh !== 32 && wsCh !== 9) return false;
+  const word = source.slice(start, wEnd);
+  let afterWs = wEnd + 1;
+  while (afterWs < end && (source.charCodeAt(afterWs) === 32 || source.charCodeAt(afterWs) === 9)) afterWs++;
+  return word === 'export' ? (afterWs < end && EXPORT_ASSIGN_RE.test(source.slice(afterWs, end))) : (SHELL_COMMANDS_SET.has(word) && (afterWs >= end || source.charCodeAt(afterWs) !== 61));
+}
 const SHELL_TS_INDICATOR_RE = /\b(?:type|interface|enum|class)\s+[A-Z]/;
 const SHELL_OPERATORS_RE = /(?:&&|\|\||(?<![|<>=!])\|(?![|=])|(?:^|\s)\d*>{1,2}\s+\S)/;
 const PYTHON_CODE_RE = /^(?:import\s+[a-zA-Z0-9_]+|from\s+[a-zA-Z0-9_]+\s+import|def\s+[a-zA-Z0-9_]+\s*\(|class\s+[a-zA-Z0-9_]+[:(]|print\s*\()/;
@@ -68,10 +84,12 @@ function classifyShellPsAndJsWithSpans(
 ): { res: EvalClassification; spans?: readonly CodeSpan[] } {
   const trimmed = code.trim();
   const fc = trimmed.charCodeAt(0);
+  let checkedFirstLineStart = -1;
   if (fc >= 97 && fc <= 122) {
     const nl = trimmed.indexOf('\n');
     const [, end1] = trimLineBounds(trimmed, 0, nl === -1 ? trimmed.length : nl);
-    if (SHELL_COMMANDS_RE.test(end1 === trimmed.length ? trimmed : trimmed.slice(0, end1))) {
+    checkedFirstLineStart = code.indexOf(trimmed.charAt(0));
+    if (isShellCommandLine(trimmed, 0, end1)) {
       const res: EvalClassification = { isShell: true, isPs: false, isJs: false, isPy: false };
       return precomputedSpans !== undefined ? { res, spans: precomputedSpans } : { res };
     }
@@ -83,7 +101,7 @@ function classifyShellPsAndJsWithSpans(
   while (lineStart <= len) {
     const nlIdx = code.indexOf('\n', lineStart);
     const [s, e] = trimLineBounds(code, lineStart, nlIdx === -1 ? len : nlIdx);
-    if (s < e && code.charCodeAt(s) >= 97 && code.charCodeAt(s) <= 122 && !isIndexInSpans(spans, s) && SHELL_COMMANDS_RE.test(code.slice(s, e))) {
+    if (s < e && s !== checkedFirstLineStart && code.charCodeAt(s) >= 97 && code.charCodeAt(s) <= 122 && !isIndexInSpans(spans, s) && isShellCommandLine(code, s, e)) {
       return { res: { isShell: true, isPs: false, isJs: false, isPy: false }, spans };
     }
     if (nlIdx === -1) break;
@@ -430,12 +448,9 @@ export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: str
 }
 
 const INTERPRETER_EXT_MAP: Readonly<Record<string, string>> = {
-  python: '.py', python3: '.py', py: '.py',
-  pwsh: '.ps1', powershell: '.ps1', ps1: '.ps1',
-  bash: '.sh', sh: '.sh', zsh: '.sh',
-  cmd: '.bat', bat: '.bat',
-  node: '.js', nodejs: '.js', js: '.js', javascript: '.js',
-  bun: '.ts', tsx: '.ts', ts: '.ts', typescript: '.ts',
+  python: '.py', python3: '.py', py: '.py', pwsh: '.ps1', powershell: '.ps1', ps1: '.ps1',
+  bash: '.sh', sh: '.sh', zsh: '.sh', cmd: '.bat', bat: '.bat',
+  node: '.js', nodejs: '.js', js: '.js', javascript: '.js', bun: '.ts', tsx: '.ts', ts: '.ts', typescript: '.ts',
 };
 
 function mapInterpreterExtension(interp: string, fallback: string): string {
@@ -464,23 +479,16 @@ export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval
     if (!classified.isShell) {
       const orig = effectiveInterpreter ?? (p.target === 'wsl2' ? 'bash' : 'bun');
       if (classified.isPs && (p.target === 'wsl2' || currentInterp === 'bash' || currentInterp === 'sh')) {
-        effectiveInterpreter = 'pwsh';
-        p.interpreter = 'pwsh';
-        p.target = 'windows';
-        console.error(`\n   💡 AGENT HINT: PowerShell cmdlet/code detected in eval payload with shell interpreter '${orig}'.`);
-        console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'pwsh' and target to 'windows'... (Frictionless Recovery)\x1b[0m`);
+        effectiveInterpreter = 'pwsh'; p.interpreter = 'pwsh'; p.target = 'windows';
+        console.error(`\n   💡 AGENT HINT: PowerShell cmdlet/code detected in eval payload with shell interpreter '${orig}'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'pwsh' and target to 'windows'... (Frictionless Recovery)\x1b[0m`);
       } else if (!classified.isPs && !(p.target !== 'wsl2' && isPwsh(p.interpreter ?? '')) && (classified.isJs || (checkedTopLevelReturn = hasTopLevelReturn(p.code)))) {
         const needsWindowsTarget = p.target === 'wsl2' && (/\bbetter-sqlite3\b|(?<![A-Za-z0-9_:])[a-zA-Z]:[/\\]/.test(p.code));
-        effectiveInterpreter = 'bun';
-        p.interpreter = 'bun';
+        effectiveInterpreter = 'bun'; p.interpreter = 'bun';
         if (needsWindowsTarget) p.target = 'windows';
-        console.error(`\n   💡 AGENT HINT: JavaScript/TypeScript code detected in eval payload with shell interpreter '${orig}'.`);
-        console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bun'${needsWindowsTarget ? " and target to 'windows'" : ''}... (Frictionless Recovery)\x1b[0m`);
+        console.error(`\n   💡 AGENT HINT: JavaScript/TypeScript code detected in eval payload with shell interpreter '${orig}'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bun'${needsWindowsTarget ? " and target to 'windows'" : ''}... (Frictionless Recovery)\x1b[0m`);
       } else if (classified.isPy) {
-        effectiveInterpreter = 'python';
-        p.interpreter = 'python';
-        console.error(`\n   💡 AGENT HINT: Python code detected in eval payload with shell interpreter '${orig}'.`);
-        console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)\x1b[0m`);
+        effectiveInterpreter = 'python'; p.interpreter = 'python';
+        console.error(`\n   💡 AGENT HINT: Python code detected in eval payload with shell interpreter '${orig}'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)\x1b[0m`);
       }
     }
   }
@@ -488,9 +496,5 @@ export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval
   const ext = effectiveInterpreter !== undefined ? mapInterpreterExtension(effectiveInterpreter, defaultExt) : defaultExt;
   const finalInterpreter = effectiveInterpreter ?? (p.target === 'wsl2' ? 'bash' : 'bun');
   p.interpreter = finalInterpreter;
-  return {
-    effectiveInterpreter: finalInterpreter,
-    ext,
-    ...(checkedTopLevelReturn !== undefined ? { hasTopLevelReturnHint: checkedTopLevelReturn } : {}),
-  };
+  return { effectiveInterpreter: finalInterpreter, ext, ...(checkedTopLevelReturn !== undefined ? { hasTopLevelReturnHint: checkedTopLevelReturn } : {}) };
 }
