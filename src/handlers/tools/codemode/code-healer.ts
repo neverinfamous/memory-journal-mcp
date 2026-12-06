@@ -393,7 +393,7 @@ export function healCodeModeScriptWithMeta(
     if (Buffer.byteLength(code, 'utf-8') > 50 * 1024) {
         return { code, synthesized: false, jsonRecovered: false }
     }
-    const useCache = parsedJsonRecord === undefined && code.length <= MAX_HEAL_CACHE_CODE_LEN
+    const useCache = parsedJsonRecord === undefined && code.length <= MAX_HEAL_CACHE_CODE_LEN && !code.trimStart().startsWith('{')
     if (useCache) {
         const cached = HEAL_SCRIPT_CACHE.get(code)
         if (cached !== undefined) {
@@ -403,7 +403,7 @@ export function healCodeModeScriptWithMeta(
         }
     }
     const result = computeHealedCodeModeScript(code, parsedJsonRecord)
-    if (useCache) {
+    if (useCache && !result.jsonRecovered) {
         if (HEAL_SCRIPT_CACHE.size >= MAX_HEAL_SCRIPT_CACHE) {
             const oldestKey = HEAL_SCRIPT_CACHE.keys().next().value
             if (oldestKey !== undefined) HEAL_SCRIPT_CACHE.delete(oldestKey)
@@ -442,9 +442,7 @@ function computeHealedCodeModeScript(
     return { code: finalCode, synthesized: rewritten.synthesized, jsonRecovered: false }
 }
 
-/**
- * Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads.
- */
+/** Auto-heals common syntax, template literal, and LLM formatting errors in Code Mode execution payloads. */
 export function healCodeModeScript(code: string): string {
     return healCodeModeScriptWithMeta(code).code
 }

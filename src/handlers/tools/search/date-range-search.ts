@@ -110,6 +110,33 @@ function queryTeamDateRangeAndMerge(
     }
 }
 
+function queryPersonalDateRange(
+    db: ToolContext['db'],
+    input: ReturnType<typeof SearchByDateRangeSchema.parse>,
+    wsId: string,
+    projectNumber: number | undefined,
+    perDbLimit: number,
+    personalCursor: string | undefined,
+    personalExhausted: boolean
+): ReturnType<ToolContext['db']['searchByDateRange']> {
+    if (personalExhausted) return { entries: [] }
+    return db.searchByDateRange(input.start_date, input.end_date, {
+        entryType: input.entry_type,
+        tags: input.tags,
+        excludeTags: input.exclude_tags,
+        isPersonal: input.is_personal,
+        projectNumber,
+        issueNumber: input.issue_number,
+        prNumber: input.pr_number,
+        workflowRunId: input.workflow_run_id,
+        limit: perDbLimit,
+        sortBy: input.sort_by,
+        cursor: personalCursor,
+        includeArchived: input.include_archived,
+        workspaceId: wsId,
+    })
+}
+
 function executeDateRangeSearch(
     params: unknown,
     context: ToolContext
@@ -148,24 +175,15 @@ function executeDateRangeSearch(
     const { personalCursor, teamCursor, personalExhausted, teamExhausted } =
         resolveDateRangeCursors(input.cursor, hasReadyTeamDb)
     const perDbLimit = calcPerDbLimit(input.limit, hasReadyTeamDb)
-    const emptyPage: ReturnType<typeof db.searchByDateRange> = { entries: [] }
-    const personalEntries = personalExhausted
-        ? emptyPage
-        : db.searchByDateRange(input.start_date, input.end_date, {
-              entryType: input.entry_type,
-              tags: input.tags,
-              excludeTags: input.exclude_tags,
-              isPersonal: input.is_personal,
-              projectNumber,
-              issueNumber: input.issue_number,
-              prNumber: input.pr_number,
-              workflowRunId: input.workflow_run_id,
-              limit: perDbLimit,
-              sortBy: input.sort_by,
-              cursor: personalCursor,
-              includeArchived: input.include_archived,
-              workspaceId: wsId,
-          })
+    const personalEntries = queryPersonalDateRange(
+        db,
+        input,
+        wsId,
+        projectNumber,
+        perDbLimit,
+        personalCursor,
+        personalExhausted
+    )
 
     if (hasReadyTeamDb && isTeamDbReady(teamDb)) {
         return queryTeamDateRangeAndMerge(

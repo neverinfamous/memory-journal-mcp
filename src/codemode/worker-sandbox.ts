@@ -13,9 +13,11 @@ import {
     DEFAULT_SANDBOX_OPTIONS,
     type SandboxOptions,
     type SandboxResult,
-    type RpcRequest,
 } from './types.js'
-import { getAllowedMethodMetadata, handleRpcRequest } from './worker-rpc-handler.js'
+import {
+    createHostRpcMessageHandler,
+    getAllowedMethodMetadata,
+} from './worker-rpc-handler.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import {
     resolveEffectiveMaxResultSize,
@@ -329,27 +331,16 @@ export class WorkerSandbox {
             ...(useTestDbMode === true ? { useTestDb: true } : {}),
             ...(interceptArgs ? { interceptArgs: true } : {}),
         }
-        hostPort.on('message', (msg: RpcRequest) => {
-            void handleRpcRequest(
-                msg,
+        hostPort.on(
+            'message',
+            createHostRpcMessageHandler(
                 apiBindings,
                 hostPort,
                 methodSets,
                 maxToolInputElements,
                 hostBaselineFlags
-            ).catch(
-                (err: unknown) => {
-                    try {
-                        hostPort.postMessage({
-                            id: typeof msg?.id === 'number' ? msg.id : 0,
-                            error: err instanceof Error ? err.message : String(err),
-                        })
-                    } catch {
-                        // Port already closed
-                    }
-                }
             )
-        })
+        )
     }
 
     /**

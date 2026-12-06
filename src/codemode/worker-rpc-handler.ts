@@ -16,6 +16,10 @@ import { isCallable } from './worker/result-proxy-aliases.js'
 import { METHOD_ALIASES } from './constants/method-aliases.js'
 import { applyArgInterceptions } from './param-normalizer.js'
 import { markFreshNormalizedRecord } from './api/key-normalizer.js'
+import { checkSerializedByteLimit } from './serialized-byte-bounds.js'
+
+export const MAX_CONCURRENT_RPC_CALLS = 32
+export const MAX_RPC_ARGS_BYTES = 5 * 1024 * 1024
 
 function safePostRpcResponse(hostPort: MessagePort, response: RpcResponse): void {
     try {
@@ -192,6 +196,23 @@ function prepareSafeRpcArgs(
             },
         }
     }
+    const byteLimitErr = checkSerializedByteLimit(
+        rawArgs,
+        MAX_RPC_ARGS_BYTES,
+        `Tool input exceeds maximum serialized size of ${String(MAX_RPC_ARGS_BYTES)} bytes.`
+    )
+    if (byteLimitErr !== null) {
+        return {
+            ok: false,
+            result: {
+                success: false,
+                error: byteLimitErr,
+                code: 'VALIDATION_ERROR',
+                category: 'validation',
+                recoverable: false,
+            },
+        }
+    }
     if (rawArgs.length === 1 && rawArgs[0] !== null && typeof rawArgs[0] === 'object') {
         markValidatedToolInput(rawArgs[0], maxElements)
         markFreshNormalizedRecord(rawArgs[0])
@@ -253,4 +274,48 @@ export async function handleRpcRequest(
         response.error = sanitizeErrorForLogging(err instanceof Error ? err.message : String(err))
     }
     safePostRpcResponse(hostPort, response)
+}
+
+export function createHostRpcMessageHandler(
+    apiBindings: Record<string, unknown>,
+    hostPort: MessagePort,
+    methodList: Record<string, string[] | ReadonlySet<string>>,
+    configuredMaxToolInputElements?: number,
+    hostBaselineFlags?: HostBaselineRpcFlags
+): (msg: RpcRequest) => void {
+    let inFlightCount = 0
+    return (msg: RpcRequest): void => {
+        if (typeof msg !== 'object' || msg === null || typeof msg.id !== 'number') return
+        if (inFlightCount >= MAX_CONCURRENT_RPC_CALLS) {
+            safePostRpcResponse(hostPort, {
+                id: msg.id,
+                result: {
+                    success: false,
+                    error: `Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests`,
+                    code: 'VALIDATION_ERROR',
+                    category: 'validation',
+                    recoverable: true,
+                },
+            })
+            return
+        }
+        inFlightCount++
+        void handleRpcRequest(
+            msg,
+            apiBindings,
+            hostPort,
+            methodList,
+            configuredMaxToolInputElements,
+            hostBaselineFlags
+        )
+            .catch((err: unknown) => {
+                safePostRpcResponse(hostPort, {
+                    id: msg.id,
+                    error: sanitizeErrorForLogging(err instanceof Error ? err.message : String(err)),
+                })
+            })
+            .finally(() => {
+                inFlightCount = Math.max(0, inFlightCount - 1)
+            })
+    }
 }

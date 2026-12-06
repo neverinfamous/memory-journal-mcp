@@ -8,6 +8,8 @@ import type { RpcRequest, RpcResponse } from '../types.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
 import { createScopedRpcCall } from './nested-exec-runner.js'
 
+export const MAX_CONCURRENT_RPC_CALLS = 32
+
 export interface ExecutionRpcBridge {
     sendRpcRequest: (payload: Omit<RpcRequest, 'id'>) => Promise<unknown>
     rpcCall: (group: string, method: string, args: unknown[]) => Promise<unknown>
@@ -49,6 +51,14 @@ export function createExecutionRpcBridge(
                     executionLifecycle.postCloseActivity = true
                 }
                 reject(new Error('Sandbox execution has already ended'))
+                return
+            }
+            if (pendingRpcRequests.size >= MAX_CONCURRENT_RPC_CALLS) {
+                reject(
+                    new Error(
+                        `Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests`
+                    )
+                )
                 return
             }
             const id = ++rpcIdCounter
