@@ -272,14 +272,18 @@ function applyBatchItemSessionDefaults(
     ) {
         nextItem['project_number'] = projectId
     }
+    const itemSessionVal = nextItem['session_id'] ?? nextItem['sessionId']
+    const itemSessionMissingOrBlank =
+        itemSessionVal === undefined ||
+        (typeof itemSessionVal === 'string' && itemSessionVal.trim() === '')
     if (
         batchArrayKey === 'entries' &&
         ctx.sessionId !== undefined &&
         ctx.sessionId !== '' &&
-        nextItem['session_id'] === undefined &&
-        nextItem['sessionId'] === undefined
+        itemSessionMissingOrBlank
     ) {
         nextItem['session_id'] = ctx.sessionId
+        if (nextItem['sessionId'] !== undefined) Reflect.deleteProperty(nextItem, 'sessionId')
     }
 }
 

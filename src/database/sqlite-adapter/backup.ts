@@ -149,11 +149,16 @@ export class BackupManager {
             return []
         }
 
+        // [INVARIANT] Guard the zero-readdirSync stat fast-path against coarse-timer racy-stat
+        // windows (e.g. NTFS ~15.6ms clock quantum where unlinkSync/writeFileSync can share the
+        // same dir mtimeNs/ctimeNs); fall through to readdirSync when dir mtime is within 50ms.
+        const dirMtimeMs = Number(dirStats.mtimeNs / 1_000_000n)
         if (
             this.cachedBackups !== null &&
             this.cachedBackupsDir === backupsDir &&
             this.cachedBackupsDirMtimeNs === dirStats.mtimeNs &&
-            this.cachedBackupsDirCtimeNs === dirStats.ctimeNs
+            this.cachedBackupsDirCtimeNs === dirStats.ctimeNs &&
+            Date.now() - dirMtimeMs >= 50
         ) {
             return this.cachedBackups.slice()
         }
