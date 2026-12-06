@@ -5,6 +5,7 @@ import {
     ICON_BRIEFING,
 } from '../../../constants/icons.js'
 import {
+    withCacheHints,
     withPriority,
     ASSISTANT_FOCUSED,
 } from '../../../utils/resource-annotations.js'
@@ -38,7 +39,7 @@ export const recentResource: InternalResourceDef = {
     description: '10 most recent journal entries',
     mimeType: 'application/json',
     icons: [ICON_CLOCK],
-    annotations: withPriority(0.8, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.8, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
         const wsId = resourceWorkspace(context)
         const projNum = resourceProjectNumber(context, wsId)
@@ -69,7 +70,7 @@ export const significantResource: InternalResourceDef = {
     description: 'Significant milestones and breakthroughs',
     mimeType: 'application/json',
     icons: [ICON_STAR],
-    annotations: withPriority(0.7, ASSISTANT_FOCUSED),
+    annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext) => {
         // Importance weights mirror importance.ts constants (significance 0.3, relationships 0.35, causal 0.2, recency 0.15)
         const wsId = resourceWorkspace(context)

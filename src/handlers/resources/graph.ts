@@ -70,7 +70,7 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
             description: 'Recent workflow runs with CI status',
             mimeType: 'application/json',
             icons: [ICON_GITHUB],
-            annotations: ASSISTANT_FOCUSED,
+            annotations: withCacheHints(0, 'none', ASSISTANT_FOCUSED),
             handler: async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
                 const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
                 const rawTarget =

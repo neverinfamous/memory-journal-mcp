@@ -87,6 +87,12 @@ export function standardizeCodemodePrompts(ctx) {
     fixedContent = fixedContent.replace(/metadata: \{ framework: 'nextjs' \}/g, "new_name: 'test-codemode-project-updated'");
     fixedContent = applySharedProjectParamFixes(fixedContent);
     fixedContent = fixedContent.replace(/All (?:16|18) GitHub tools callable/g, 'All 19 GitHub tools callable');
+    if (file === 'test-cm-github-part-1.md') {
+      fixedContent = fixedContent
+        .replace(/Test all 18 GitHub tools/g, 'Test all 19 GitHub tools')
+        .replace(/~18 test cases/g, '~19 test cases')
+        .replace(/\(18 tools\)/g, '(19 tools)');
+    }
 
     fixedContent = stripLegacyUseTestDbCallouts(fixedContent);
     fixedContent = fixedContent.replace(/project_number: pNum/g, 'name: pNum');

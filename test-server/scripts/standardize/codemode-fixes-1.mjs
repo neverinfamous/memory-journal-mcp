@@ -1,53 +1,113 @@
 import { normalizeLatencyPercentileKeys } from './helpers.mjs';
 
 export function applyCodemodeFixes1(file, fixedContent) {
-  if (file === 'test-cm-github-part-2b.md' && !fixedContent.includes('createGithubProject')) {
+  if (file === 'test-cm-github-part-2b.md') {
+    const cm4ProjectSection = [
+      '### 25.4b Project v2 Creation (`createGithubProject`) & Manual UI Cleanup Reminder',
+      '',
+      '```javascript',
+      '// 1. Strict boundaries & validation errors:',
+      'const blankErr = await mj.github.createGithubProject({ title: "   " })',
+      'const badTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 0 })',
+      'const missingTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 99999 })',
+      '',
+      '// 2. Live creation with template cloning + param aliases:',
+      'const created = await mj.github.createGithubProject({',
+      '  title: "[TEST] CM4 Board",',
+      '  template_project_number: 5,',
+      '  description: "Disposable Code Mode test board",',
+      '  public: false,',
+      '})',
+      '// Verify method & param aliases (name, short_description, template_project, template, link_repo: false):',
+      'const aliasCreated = await mj.github.createProject({',
+      '  name: "[TEST] CM4 Alias Board",',
+      '  short_description: "Disposable alias test board",',
+      '  template_project: 5,',
+      '  link_repo: false,',
+      '})',
+      '',
+      'return {',
+      '  blankErrCode: blankErr.code,',
+      '  badTplCode: badTplErr.code,',
+      '  missingTplCode: missingTplErr.code,',
+      '  createdProject: created.success ? { number: created.projectNumber, title: created.title, url: created.url, copiedFrom: created.copiedFromProjectNumber, statusCount: created.statusOptions?.length ?? 0, hasNextStep: !!created.nextStep } : created,',
+      '  aliasProject: aliasCreated.success ? { number: aliasCreated.projectNumber, title: aliasCreated.title, url: aliasCreated.url, linkedToRepo: aliasCreated.linkedToRepo } : aliasCreated,',
+      '}',
+      '```',
+      '',
+      '> [!IMPORTANT]',
+      '> **GitHub UI Cleanup Reminder:** Record the `title`, `#projectNumber`, and `url` of EVERY disposable test project created by `createGithubProject` / `createProject` (e.g., `[TEST] CM4 Board`, `[TEST] CM4 Alias Board`) and **explicitly remind the user in your final summary to delete those test project(s) in the GitHub UI** (do NOT rely on `gh project delete` or leave them unreported).',
+      '',
+      '### 25.5 Repo Insights & Copilot Reviews',
+    ].join('\n');
+    if (/### 25\.4b[\s\S]*?(?=### 25\.5 Repo Insights & Copilot Reviews)/.test(fixedContent)) {
+      fixedContent = fixedContent.replace(
+        /### 25\.4b[\s\S]*?(?=### 25\.5 Repo Insights & Copilot Reviews)/,
+        cm4ProjectSection.replace(/### 25\.5 Repo Insights & Copilot Reviews$/, '')
+      );
+    } else {
+      fixedContent = fixedContent.replace(/### 25\.5 Repo Insights & Copilot Reviews/, cm4ProjectSection);
+    }
     fixedContent = fixedContent.replace(
-      /### 25\.5 Repo Insights & Copilot Reviews/,
-      [
-        '### 25.4b Project v2 Creation Validation & Optional Live Check',
-        '',
-        '```javascript',
-        '// Validate strict boundaries & alias healing without creating a stray board:',
-        'const blankErr = await mj.github.createGithubProject({ title: "   " })',
-        'const badTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 0 })',
-        'const missingTplErr = await mj.github.createGithubProject({ title: "X", template_project_number: 99999 })',
-        'return {',
-        '  blankErrCode: blankErr.code,',
-        '  badTplCode: badTplErr.code,',
-        '  missingTplCode: missingTplErr.code,',
-        '}',
-        '```',
-        '',
-        '> [!CAUTION]',
-        '> If exercising live `mj.github.createGithubProject({ title: "[TEST] CM4 Board", template_project_number: 5 })`, immediately delete the disposable project afterward with `gh project delete <N> --owner neverinfamous`.',
-        '',
-        '### 25.5 Repo Insights & Copilot Reviews',
-      ].join('\n')
+      /(Run after all Phase 25 tests\. Check for any unclosed test issues or milestones\.)/,
+      'Run after all Phase 25 tests. Check for any unclosed test issues or milestones, and collect any disposable GitHub test projects (`title`, `#projectNumber`, `url`) for the final GitHub UI deletion reminder.'
     );
+    if (!fixedContent.includes('Disposable test projects recorded for GitHub UI deletion')) {
+      fixedContent = fixedContent.replace(
+        /- All test artifacts cleaned up/,
+        '- `createGithubProject` passes live creation, template cloning (`template_project_number: 5`), method/param aliases, and boundary error checks\n- Disposable test projects recorded for GitHub UI deletion (`title`, `#projectNumber`, `url`) and surfaced to the user in the final summary\n- All other test artifacts cleaned up'
+      );
+    }
   }
-  if (file === 'test-cm-kanban-lifecycle.md' && !fixedContent.includes('createGithubProject')) {
+  if (file === 'test-cm-kanban-lifecycle.md') {
     fixedContent = fixedContent.replace(
       /\*\*Scope:\*\* [^\n]+/,
-      '**Scope:** Phase 25.1 — Automates the testing of `mj.github` Kanban integrations (`addKanbanItem`, `moveKanbanItem`, `deleteKanbanItem`, `getKanbanBoard`, plus `createGithubProject` schema/boundary checks) natively via sandbox.'
+      '**Scope:** Phase 25.1 — Automates the testing of `mj.github` Kanban integrations (`addKanbanItem`, `moveKanbanItem`, `deleteKanbanItem`, `getKanbanBoard`, plus `createGithubProject` live creation, template cloning, aliases, and boundary checks) natively via sandbox.'
     );
-    fixedContent = fixedContent.replace(
-      /## Success Criteria/,
-      [
-        '### 25.1.2 `createGithubProject` Boundary Check',
-        '',
-        '```javascript',
-        'const emptyRes = await mj.github.createGithubProject({})',
-        'const badTpl = await mj.github.createGithubProject({ title: "CM6 Board", template_project_number: -1 })',
-        'return { emptyCode: emptyRes.code, badTplCode: badTpl.code }',
-        '```',
-        '',
-        '> [!CAUTION]',
-        '> If testing live `mj.github.createGithubProject({ title: "[TEST] CM6 Board", template_project_number: 5 })`, delete the created project afterward via `gh project delete <N> --owner neverinfamous`.',
-        '',
-        '## Success Criteria',
-      ].join('\n')
-    );
+    const cm6ProjectSection = [
+      '### 25.1.2 `createGithubProject` Live Creation, Aliases & Boundary Check',
+      '',
+      '```javascript',
+      'const emptyRes = await mj.github.createGithubProject({})',
+      'const badTpl = await mj.github.createGithubProject({ title: "CM6 Board", template_project_number: -1 })',
+      'const created = await mj.github.createGithubProject({',
+      '  title: "[TEST] CM6 Board",',
+      '  template_project_number: 5,',
+      '  description: "Disposable Kanban lifecycle board",',
+      '  public: false,',
+      '})',
+      'const aliasCheck = await mj.github.createKanbanBoard({',
+      '  name: "[TEST] CM6 Alias Board",',
+      '  template: 5,',
+      '  link_repo: false,',
+      '})',
+      'return {',
+      '  emptyCode: emptyRes.code,',
+      '  badTplCode: badTpl.code,',
+      '  created: created.success ? { projectId: created.projectId, projectNumber: created.projectNumber, title: created.title, url: created.url, copiedFromProjectNumber: created.copiedFromProjectNumber, statusFieldId: created.statusFieldId, statusOptions: created.statusOptions } : created,',
+      '  aliasCheck: aliasCheck.success ? { projectNumber: aliasCheck.projectNumber, title: aliasCheck.title, url: aliasCheck.url, linkedToRepo: aliasCheck.linkedToRepo } : aliasCheck,',
+      '}',
+      '```',
+      '',
+      '> [!IMPORTANT]',
+      '> **GitHub UI Cleanup Reminder:** Record the `title`, `#projectNumber`, and `url` of EVERY disposable test project created by `createGithubProject` / `createKanbanBoard` and **explicitly remind the user in your final summary to delete those test project(s) in the GitHub UI**.',
+      '',
+      '## Success Criteria',
+    ].join('\n');
+    if (/### 25\.1\.2[\s\S]*?(?=## Success Criteria)/.test(fixedContent)) {
+      fixedContent = fixedContent.replace(
+        /### 25\.1\.2[\s\S]*?(?=## Success Criteria)/,
+        cm6ProjectSection.replace(/## Success Criteria$/, '')
+      );
+    } else {
+      fixedContent = fixedContent.replace(/## Success Criteria/, cm6ProjectSection);
+    }
+    if (!fixedContent.includes('`createGithubProject` passes live creation')) {
+      fixedContent = fixedContent.replace(
+        /- The issue is safely restored back to default standalone status with no remnant project linkage\./,
+        '- The issue is safely restored back to default standalone status with no remnant project linkage.\n- `createGithubProject` passes live creation, template cloning, alias, and boundary checks, and any created disposable test project(s) (`title`, `#projectNumber`, `url`) are surfaced to the user for deletion in the GitHub UI.'
+      );
+    }
   }
 
   const PROJECT_5_KEEP_CODEMODE = new Set([

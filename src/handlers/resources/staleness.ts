@@ -1,7 +1,7 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { ICON_CLOCK } from '../../constants/icons.js'
-import { withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
+import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type {
     InternalResourceDef,
     ResourceContext,
@@ -339,7 +339,7 @@ export function getStalenessResourceDefinitions(): InternalResourceDef[] {
             description: 'Overview of project staleness based on recent journal entries.',
             mimeType: 'application/json',
             icons: [ICON_CLOCK],
-            annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
             handler: handleStalenessOverviewResource,
         },
         {
@@ -349,7 +349,7 @@ export function getStalenessResourceDefinitions(): InternalResourceDef[] {
             description: 'Detailed staleness breakdown for a single project.',
             mimeType: 'application/json',
             icons: [ICON_CLOCK],
-            annotations: withPriority(0.6, ASSISTANT_FOCUSED),
+            annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
             handler: handleProjectStalenessResource,
         },
     ]

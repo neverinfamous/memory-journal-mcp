@@ -156,6 +156,8 @@ export async function handleCreateGitHubProject(
                 error: 'GitHub project creation is not supported by the active GitHub integration.',
                 code: 'CONFIGURATION_ERROR',
                 category: 'configuration',
+                suggestion:
+                    'Ensure the server is configured with a GitHub integration adapter that supports Projects v2 creation (GITHUB_TOKEN with project scope).',
                 recoverable: true,
             }
         }

@@ -106,4 +106,4 @@ Execute all usability tests in `test-server/usability/` to fuzz the `memory-jour
 
 ## Finalization
 
-Once all subagents have completed their tests, run `pnpm run lint` and `pnpm run typecheck` to ensure no type errors or formatting issues were introduced by the optimization layers.
+Once all subagents have completed their tests, run `pnpm run lint` and `pnpm run typecheck` to ensure no type errors or formatting issues were introduced by the optimization layers. If any subagent created disposable GitHub test project(s) via `create_github_project`, include a prominent **GitHub UI Cleanup Reminder** in the final report listing every created project (`title`, `#projectNumber`, `url`) and reminding the user to delete them in the GitHub UI.

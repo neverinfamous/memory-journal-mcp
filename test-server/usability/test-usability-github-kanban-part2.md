@@ -10,6 +10,9 @@ Use the following tools in this test pass:
 
 `create_github_project`, `get_kanban_board`, `move_kanban_item`
 
+> [!IMPORTANT]
+> **GitHub UI Cleanup Reminder:** Whenever `create_github_project` creates a disposable GitHub test project during fuzzing, record its `title`, `#projectNumber`, and `url`, and explicitly remind the user in your final report to delete the test project(s) in the GitHub UI.
+
 **Instructions:**
 
 - Do not perfectly structure your initial calls. Act intuitively as an agent.

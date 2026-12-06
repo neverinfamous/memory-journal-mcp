@@ -102,6 +102,15 @@ export function standardizeUsabilityPrompts(ctx) {
     if (!file.startsWith('test-usability-github-')) {
       updatedContent = updatedContent.replace(/project #5/gi, 'workspace test-ws');
     }
+    if (
+      file === 'test-usability-github-kanban-part2.md' &&
+      !updatedContent.includes('GitHub UI Cleanup Reminder')
+    ) {
+      updatedContent = updatedContent.replace(
+        /\*\*Instructions:\*\*/,
+        `> [!IMPORTANT]${eol}> **GitHub UI Cleanup Reminder:** Whenever \`create_github_project\` creates a disposable GitHub test project during fuzzing, record its \`title\`, \`#projectNumber\`, and \`url\`, and explicitly remind the user in your final report to delete the test project(s) in the GitHub UI.${eol}${eol}**Instructions:**`
+      );
+    }
 
     updatedContent = syncUsabilityVerificationBlock(ctx, updatedContent, file, eol);
     updatedContent = applySharedProjectParamFixes(updatedContent);
