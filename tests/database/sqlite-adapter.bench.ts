@@ -126,6 +126,9 @@ beforeAll(async () => {
     if (readDb.getEntriesByIds(batch50Ids, 'default').size !== 50) {
         throw new Error('Benchmark pre-flight failed for getEntriesByIds (batch 50)')
     }
+    if (readDb.getNeighborSummariesForEntries(batch50Ids.slice(0, 20), { workspaceId: 'default', maxPerEntry: 5 }).size === 0) {
+        throw new Error('Benchmark pre-flight failed for getNeighborSummariesForEntries (batch 20)')
+    }
     if (updateDb.updateEntry(1, { content: 'Pre-flight update verification' }) === null) {
         throw new Error('Benchmark pre-flight failed for updateEntry')
     }
@@ -247,7 +250,9 @@ test('getNeighborSummariesForEntries (batch 20)', async ({ bench }) => {
     const sample20 = batch50Ids.slice(0, 20)
     await bench('getNeighborSummariesForEntries (batch 20)', () => {
         for (let i = 0; i < 200; i++) {
-            benchSink ^= readDb.getNeighborSummariesForEntries(sample20, { workspaceId: 'default', maxPerEntry: 5 }).size
+            const size = readDb.getNeighborSummariesForEntries(sample20, { workspaceId: 'default', maxPerEntry: 5 }).size
+            if (size === 0) throw new Error('getNeighborSummariesForEntries returned empty map')
+            benchSink ^= size
         }
     }).run()
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')

@@ -26,7 +26,7 @@ import {
 } from '../../utils/write-scope.js'
 import type { adminRepoMapOptionsSchema } from '../schemas.js'
 import { formatCliError } from './cli-output.js'
-import { getCliCommandDb as getDb } from './db-helper.js'
+import { getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
 
 type RepoMapCliOptions = z.infer<typeof adminRepoMapOptionsSchema>
 
@@ -162,14 +162,22 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         process.exit(1)
     }
 
-    const { db, serverOptions } = await getDb(options, command)
+    const includeGit = options.git !== false
+    const includeAnchors = options.anchors !== false
+    let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
+    let serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
+    if (includeAnchors) {
+        const opened = await getDb(options, command)
+        db = opened.db
+        serverOptions = opened.serverOptions
+    } else {
+        serverOptions = resolveCliServerOptions(options, command).serverOptions
+    }
     let exitCode = 0
     try {
         const target = resolveCliRepoTarget(options, serverOptions)
-        const includeGit = options.git !== false
-        const includeAnchors = options.anchors !== false
         const anchors =
-            includeAnchors && typeof db.getRepoMapAnchors === 'function'
+            includeAnchors && db !== undefined && typeof db.getRepoMapAnchors === 'function'
                 ? db.getRepoMapAnchors(target.workspaceId, target.projectNumber)
                 : null
 
@@ -204,7 +212,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         process.stderr.write(`Repo map failed: ${formatCliError(e)}\n`)
         exitCode = 1
     } finally {
-        db.close()
+        db?.close()
     }
     if (exitCode !== 0) {
         process.exit(exitCode)

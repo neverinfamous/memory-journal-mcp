@@ -221,52 +221,80 @@ test('getTools (filtered -team,-github)', async ({ bench }) => {
 })
 
 test('callTool get_recent_entries', async ({ bench }) => {
-    await bench('callTool get_recent_entries', async () => {
-        const res: unknown = await callTool(
-            'get_recent_entries',
-            { workspace_id: 'bench-ws', limit: 50 },
-            readDb,
-            undefined,
-            undefined,
-            readConfig
-        )
-        if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
-            throw new Error(`get_recent_entries bench failed: ${JSON.stringify(res)}`)
+    await bench('callTool get_recent_entries (x10)', async () => {
+        for (let i = 0; i < 10; i++) {
+            const res: unknown = await callTool(
+                'get_recent_entries',
+                { workspace_id: 'bench-ws', limit: 50 },
+                readDb,
+                undefined,
+                undefined,
+                readConfig
+            )
+            if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
+                throw new Error(`get_recent_entries bench failed: ${JSON.stringify(res)}`)
+            }
         }
     }).run()
 })
 
 test('callTool get_recent_entries (with progressToken)', async ({ bench }) => {
-    await bench('callTool get_recent_entries (with progressToken)', async () => {
-        const res: unknown = await callTool(
-            'get_recent_entries',
-            { workspace_id: 'bench-ws', limit: 50 },
-            readDb,
-            undefined,
-            undefined,
-            readConfig,
-            mockProgressContext
-        )
-        if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
-            throw new Error(`get_recent_entries (progressToken) bench failed: ${JSON.stringify(res)}`)
+    await bench('callTool get_recent_entries (with progressToken x10)', async () => {
+        for (let i = 0; i < 10; i++) {
+            const res: unknown = await callTool(
+                'get_recent_entries',
+                { workspace_id: 'bench-ws', limit: 50 },
+                readDb,
+                undefined,
+                undefined,
+                readConfig,
+                mockProgressContext
+            )
+            if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
+                throw new Error(`get_recent_entries (progressToken) bench failed: ${JSON.stringify(res)}`)
+            }
         }
     }).run()
 })
 
 let searchTermCursor = 0
 test('callTool search_entries', async ({ bench }) => {
-    await bench('callTool search_entries', async () => {
-        const query = BENCH_SEARCH_TERMS[searchTermCursor++ % BENCH_SEARCH_TERMS.length] ?? 'benchmark'
-        const res: unknown = await callTool(
-            'search_entries',
-            { workspace_id: 'bench-ws', query, limit: 20 },
-            readDb,
-            undefined,
-            undefined,
-            readConfig
+    await bench('callTool search_entries (x10)', async () => {
+        for (let i = 0; i < 10; i++) {
+            const query = BENCH_SEARCH_TERMS[searchTermCursor++ % BENCH_SEARCH_TERMS.length] ?? 'benchmark'
+            const res: unknown = await callTool(
+                'search_entries',
+                { workspace_id: 'bench-ws', query, limit: 20 },
+                readDb,
+                undefined,
+                undefined,
+                readConfig
+            )
+            if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
+                throw new Error(`search_entries bench failed: ${JSON.stringify(res)}`)
+            }
+        }
+    }).run()
+})
+
+test('callTool concurrent burst (10x read)', async ({ bench }) => {
+    await bench('callTool concurrent burst (10x read)', async () => {
+        const results: unknown[] = await Promise.all(
+            Array.from({ length: 10 }, () =>
+                callTool(
+                    'get_recent_entries',
+                    { workspace_id: 'bench-ws', limit: 20 },
+                    readDb,
+                    undefined,
+                    undefined,
+                    readConfig
+                )
+            )
         )
-        if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
-            throw new Error(`search_entries bench failed: ${JSON.stringify(res)}`)
+        for (const res of results) {
+            if (!isRecord(res) || res['success'] === false || !Array.isArray(res['entries']) || res['entries'].length === 0) {
+                throw new Error(`concurrent burst bench failed: ${JSON.stringify(res)}`)
+            }
         }
     }).run()
 })

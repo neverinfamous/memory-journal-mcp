@@ -268,10 +268,10 @@ export function appendCombinedTagFilters(
     skipPositive = false
 ): void {
     const expandedTags = !skipPositive && tags !== undefined && tags.length > 0 ? expandTagFilterValues(tags) : []
-    const expandedExcludedLen =
-        excludeTags !== undefined && excludeTags.length > 0 ? expandTagFilterValues(excludeTags).length : 0
+    const expandedExcluded =
+        excludeTags !== undefined && excludeTags.length > 0 ? expandTagFilterValues(excludeTags) : []
     const tagMaxInline =
-        expandedTags.length + expandedExcludedLen > MAX_COMBINED_INLINE_TAGS_BUDGET ? 0 : 240
+        expandedTags.length + expandedExcluded.length > MAX_COMBINED_INLINE_TAGS_BUDGET ? 0 : 240
     if (expandedTags.length > 0) {
         const membership = chunkedInPredicate(
             expandedTags,
@@ -283,7 +283,7 @@ export function appendCombinedTagFilters(
         conditions.push(membership.sql)
         params.push(...membership.params)
     }
-    appendExcludedTagFilters(conditions, params, excludeTags, tagMaxInline)
+    appendExcludedTagFiltersFromExpanded(conditions, params, expandedExcluded, tagMaxInline, 'e')
 }
 
 /**

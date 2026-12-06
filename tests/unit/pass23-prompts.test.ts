@@ -35,7 +35,7 @@ describe('P1-P7: adversarial prompt hardening, schemas, sanitizer, and scope val
 
             const cqResult = await Promise.resolve(codeQuality?.handler({}, db))
             const cqText = cqResult?.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-05-audit-pass146')
+            expect(cqText).toContain('Prompt revision: 2026-12-06-audit-pass148')
             expect(cqText).toContain('This prompt is shared by every project')
             expect(cqText).toContain('Audit executable tool calls')
             expect(cqText).toContain('.wrangler')
@@ -43,7 +43,7 @@ describe('P1-P7: adversarial prompt hardening, schemas, sanitizer, and scope val
 
             const secResult = await Promise.resolve(security?.handler({}, db))
             const secText = secResult?.messages[0]?.content.text ?? ''
-            expect(secText).toContain('Prompt revision: 2026-12-05-audit-pass146')
+            expect(secText).toContain('Prompt revision: 2026-12-06-audit-pass148')
             expect(secText).toContain('This prompt is shared by every project')
             expect(secText).toContain('ORDER BY')
         } finally {

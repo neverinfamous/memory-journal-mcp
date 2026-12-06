@@ -172,6 +172,7 @@ function buildNestedVmContextOptions(
     childTimers: Set<NodeJS.Timeout>,
     childLifecycle: ExecutionLifecycleState,
     nextDepth: number,
+    bareGlobalCode: string,
     overrides?: NestedExecIsolationOverrides
 ): { vmOpts: VmExecutionContextOptions; nextTimeout: number; nextMaxResult: number | undefined } {
     const nextWs = outerWs ?? overrides?.workspaceId
@@ -220,6 +221,7 @@ function buildNestedVmContextOptions(
             dryRunMode: nestedDryRun,
             useTestDbMode: nestedUseTestDb,
             ...(options.healingEnabled !== undefined ? { healingEnabled: options.healingEnabled } : {}),
+            bareGlobalCode,
             parentRpcOverrides: rpcOverrides,
             pinnedWorkspaceRaw: nextWs ?? options.pinnedWorkspaceRaw,
             pinnedProjectRaw: nextProj,
@@ -327,7 +329,7 @@ export function createIsolatedNestedRunner(
         const { vmOpts, nextTimeout, nextMaxResult } = buildNestedVmContextOptions(
             options, childSendRpcRequest, outerWs, outerProj,
             nestedReadonly, nestedDryRun, nestedUseTestDb,
-            childTimers, childLifecycle, nextDepth, overrides
+            childTimers, childLifecycle, nextDepth, wrapped, overrides
         )
         const nestedContext = buildVmContext(vmOpts)
         try {

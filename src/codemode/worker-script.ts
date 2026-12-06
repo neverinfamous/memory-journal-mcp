@@ -96,7 +96,6 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
         true,
         healingEnabled
     )
-    Object.freeze(mjApi)
 
     const safeFsShim = createSafeFsShim(frozenContextObj)
     const executeCodeFnRef: { current?: (...args: unknown[]) => Promise<unknown> } = {}

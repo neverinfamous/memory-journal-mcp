@@ -311,12 +311,12 @@ describe('Pass 45 Storage, Transport, Filter & CLI Regressions', () => {
             expect(zeroProjRes.success).toBe(false)
             expect(zeroProjRes.code).toBe('VALIDATION_ERROR')
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass148')
             const secPrompt = await Promise.resolve(
                 getSecurityAuditPromptDefinition().handler({ target: 'memory-journal-mcp' }, db)
             )
             const text = secPrompt.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-05-audit-pass146')
+            expect(text).toContain('Prompt revision: 2026-12-06-audit-pass148')
             expect(text).toContain('ISATAP')
             expect(text).not.toContain('invoke_subagent')
         } finally {

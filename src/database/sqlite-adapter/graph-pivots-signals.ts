@@ -62,12 +62,10 @@ export function notSessionSummarySql(alias: string): string {
  * (auto-anchored via `auto_context.commits` and already surfaced in `Summary:`) are excluded as noise.
  */
 const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
-const NOT_COMMIT_NARRATIVE_SQL = notCommitNarrativeSql('m')
-const NOT_SESSION_SUMMARY_SQL = notSessionSummarySql('m')
+const NOT_BRIEFING_NOISE_TAGS_SQL = `NOT EXISTS (SELECT 1 FROM entry_tags et CROSS JOIN tags t ON t.id = et.tag_id WHERE et.entry_id = m.id AND LOWER(t.name) IN ('commit-narrative', 'session-summary'))`
 const HIGH_SIGNAL_BRIEFING_ENTRY_SQL = `m.entry_type != 'maintenance'
                    AND ${HIGH_SIGNAL_ENTRY_SQL}
-                   AND ${NOT_COMMIT_NARRATIVE_SQL}
-                   AND ${NOT_SESSION_SUMMARY_SQL}`
+                   AND ${NOT_BRIEFING_NOISE_TAGS_SQL}`
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)

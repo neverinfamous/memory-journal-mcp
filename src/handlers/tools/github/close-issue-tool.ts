@@ -137,13 +137,6 @@ async function finalizeClosedIssueEntry(
     closedUrl: string
 ): Promise<Record<string, unknown>> {
     const { db } = context
-    const kanbanResult = await resolveKanbanMoveIfRequested(
-        context,
-        input,
-        resolved,
-        issueDetails.nodeId,
-        projectNumber
-    )
     const finalContent =
         `Closed GitHub issue #${String(input.issue_number)}: ${safeIssueTitle}\n\n` +
         `URL: ${issueDetails.url}\n` +
@@ -156,12 +149,10 @@ async function finalizeClosedIssueEntry(
         workspaceId,
     })
 
-    const indexStatus = await autoIndexEntry(
-        context.vectorManager,
-        db,
-        updatedEntry ?? entryId,
-        workspaceId
-    )
+    const [kanbanResult, indexStatus] = await Promise.all([
+        resolveKanbanMoveIfRequested(context, input, resolved, issueDetails.nodeId, projectNumber),
+        autoIndexEntry(context.vectorManager, db, updatedEntry ?? entryId, workspaceId),
+    ])
     const vectorWarning =
         indexStatus === 'failed' ? 'Journal entry saved, but vector indexing failed.' : undefined
 
@@ -205,7 +196,8 @@ async function executeCloseIssueMutation(
     context: ToolContext,
     input: CloseIssueInput,
     resolved: ResolvedCloseIssueRepo,
-    issueDetails: { title: string; url: string; nodeId?: string }
+    issueDetails: { title: string; url: string; nodeId?: string },
+    entryScope: { workspaceId: string; projectNumber: number | undefined }
 ): Promise<Record<string, unknown>> {
     const { db } = context
     const safeIssueTitle = unwrapFencedRemoteText(issueDetails.title)
@@ -213,16 +205,6 @@ async function executeCloseIssueMutation(
         `[PENDING] Closing GitHub issue #${String(input.issue_number)}: ${safeIssueTitle}\n` +
         (input.resolution_notes ? `\nResolution: ${input.resolution_notes}` : '')
 
-    const entryScope = resolveIssueEntryScope(
-        context,
-        resolved.repo,
-        input.workspace_id,
-        input.project_number,
-        'close issues and write journal entries',
-        resolved.owner,
-        resolved.detectedOwner
-    )
-    if ('errorResponse' in entryScope) return entryScope.errorResponse
     const { workspaceId, projectNumber } = entryScope
     const effectiveSessionId = input.session_id ?? getRequestContext()?.sessionId
     const entry = db.createEntry({
@@ -305,6 +287,17 @@ export function getCloseGitHubIssueTool(context: ToolContext): ToolDefinition {
                 const resolved = await resolveOwnerRepo(context, input)
                 if ('error' in resolved) return resolved.response
 
+                const entryScope = resolveIssueEntryScope(
+                    context,
+                    resolved.repo,
+                    input.workspace_id,
+                    input.project_number,
+                    'close issues and write journal entries',
+                    resolved.owner,
+                    resolved.detectedOwner
+                )
+                if ('errorResponse' in entryScope) return entryScope.errorResponse
+
                 const issueDetails = await resolved.github.getIssue(
                     resolved.owner,
                     resolved.repo,
@@ -332,7 +325,7 @@ export function getCloseGitHubIssueTool(context: ToolContext): ToolDefinition {
                     }
                 }
 
-                return await executeCloseIssueMutation(context, input, resolved, issueDetails)
+                return await executeCloseIssueMutation(context, input, resolved, issueDetails, entryScope)
             } catch (err) {
                 return formatHandlerError(err)
             }

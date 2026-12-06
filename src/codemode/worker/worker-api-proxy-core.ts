@@ -304,9 +304,10 @@ function attachVirtualNamespaces(
     methods: Record<string, string[]>,
     safeRpcCall: (group: string, method: string, args: unknown[]) => Promise<unknown>,
     invokeRpc: (group: string, method: string, args: unknown[]) => Promise<unknown>,
-    contextObj?: Record<string, unknown>,
-    isAlreadyDeepFrozen = false,
-    healingEnabled = true
+    contextObj: Record<string, unknown> | undefined,
+    isAlreadyDeepFrozen: boolean,
+    healingEnabled: boolean,
+    rootRef: { current?: Record<string, unknown> }
 ): void {
     api['schema'] = createSchemaProxy(safeRpcCall)
     api['help'] = () => {
@@ -342,12 +343,13 @@ function attachVirtualNamespaces(
     api['context'] = contextProxy
     api['getContext'] = getContextRpc
     api['get_context'] = getContextRpc
-    api['getDatabase'] = () => api
-    api['get_database'] = () => api
-    api['getDb'] = () => api
-    api['get_db'] = () => api
-    api['connectToDatabase'] = () => api
-    api['openDatabase'] = () => api
+    const getRoot = (): Record<string, unknown> => rootRef.current ?? api
+    api['getDatabase'] = getRoot
+    api['get_database'] = getRoot
+    api['getDb'] = getRoot
+    api['get_db'] = getRoot
+    api['connectToDatabase'] = getRoot
+    api['openDatabase'] = getRoot
 }
 
 function formatRpcExecutionError(err: unknown): Record<string, unknown> {
@@ -415,22 +417,30 @@ export function buildWorkerApiProxyCore(
     }
 
     const createMethodProxyFn = createMethodProxyFactory(schemas, invokeRpc)
+    const rootRef: { current?: Record<string, unknown> } = {}
 
-    for (const group in methods) {
-        if (!Object.hasOwn(methods, group)) continue
+    const resolveGroupProxy = (group: string): unknown => {
         const methodNames = methods[group]
-        if (!Array.isArray(methodNames)) continue
-        if (group === '_topLevel') continue
+        if (!Array.isArray(methodNames) || group === '_topLevel') return undefined
         const meta = groups.get(group)
-        if (meta !== undefined) {
-            api[group] = createGroupNamespaceProxy(
-                { group, methodNames, methods, methodToGroup, schemas, api, readonlyMode, healingEnabled, createMethodProxyFn },
-                meta
-            )
-        }
+        if (meta === undefined) return undefined
+        return createGroupNamespaceProxy(
+            {
+                group,
+                methodNames,
+                methods,
+                methodToGroup,
+                schemas,
+                api: rootRef.current ?? api,
+                readonlyMode,
+                healingEnabled,
+                createMethodProxyFn,
+            },
+            meta
+        )
     }
 
-    attachVirtualNamespaces(api, methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen, healingEnabled)
+    attachVirtualNamespaces(api, methods, safeRpcCall, invokeRpc, contextObj, isAlreadyDeepFrozen, healingEnabled, rootRef)
     return wrapRootApiProxy(
         api,
         methods,
@@ -439,6 +449,8 @@ export function buildWorkerApiProxyCore(
         topLevelMethods,
         topLevelSet,
         createMethodProxyFn,
-        healingEnabled
+        healingEnabled,
+        resolveGroupProxy,
+        rootRef
     )
 }

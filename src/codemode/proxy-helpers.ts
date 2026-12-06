@@ -206,6 +206,7 @@ export function createUnknownGroupRejectionProxy(prop: string, reason: string): 
 export const LAZY_GROUP_METHOD_NAMES = Symbol('lazyGroupMethodNames')
 export const LAZY_TOP_LEVEL_METHOD_NAMES = Symbol('lazyTopLevelMethodNames')
 export const API_OWN_KEYS = Symbol('apiOwnKeys')
+export const API_GROUP_METHODS = Symbol('apiGroupMethods')
 
 /**
  * [INVARIANT] Non-canonical virtual/alias/interceptor keys in `methods` that remain

@@ -4,7 +4,7 @@
  */
 
 import { type SafeFsShim, pathShim, consoleShim, createPreparedStatementShim } from './node-shims.js'
-import { API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES } from './worker-api-proxy-core.js'
+import { API_GROUP_METHODS, API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES } from '../proxy-helpers.js'
 import { isCallable } from './result-proxy-aliases.js'
 import {
     buildMemoryAndFactoryShims,
@@ -183,14 +183,33 @@ function exposeApiMethodsOnSandbox(
 ): void {
     const lazyDescriptors: PropertyDescriptorMap = {}
     const apiOwnKeysRaw = Reflect.get(mjApi, API_OWN_KEYS) as unknown
+    const groupMethodsRaw = Reflect.get(mjApi, API_GROUP_METHODS) as unknown
+    const groupMethodsMap =
+        typeof groupMethodsRaw === 'object' && groupMethodsRaw !== null ? groupMethodsRaw : undefined
     const isCustomRootKeys = Array.isArray(apiOwnKeysRaw)
     const rootKeys: readonly unknown[] = isCustomRootKeys ? apiOwnKeysRaw : Object.keys(mjApi)
     const rootKeySet = isCustomRootKeys ? getCachedRootKeySet(apiOwnKeysRaw) : undefined
     for (const key of rootKeys) {
         if (typeof key !== 'string') continue
+        const isTeamGroup = key === 'team'
+        const metaMethodsRaw =
+            groupMethodsMap !== undefined && Object.hasOwn(groupMethodsMap, key)
+                ? (Reflect.get(groupMethodsMap, key) as unknown)
+                : undefined
+        if (bareFilter !== undefined && Array.isArray(metaMethodsRaw)) {
+            const metaMethods = metaMethodsRaw.filter((m): m is string => typeof m === 'string')
+            const candidateMethods = isTeamGroup ? getTeamGlobalMethods(metaMethods) : metaMethods
+            let anyAllowed = false
+            for (const m of candidateMethods) {
+                if (!(m in sandbox) && !Object.hasOwn(lazyDescriptors, m) && bareFilter(m)) {
+                    anyAllowed = true
+                    break
+                }
+            }
+            if (!anyAllowed) continue
+        }
         const val = mjApi[key]
         if ((val === null || typeof val !== 'object') && typeof val !== 'function') continue
-        const isTeamGroup = key === 'team'
         const lazyNames = Reflect.get(val, LAZY_GROUP_METHOD_NAMES) as unknown
         if (Array.isArray(lazyNames)) {
             const namesToExpose = isTeamGroup ? getTeamGlobalMethods(lazyNames) : lazyNames

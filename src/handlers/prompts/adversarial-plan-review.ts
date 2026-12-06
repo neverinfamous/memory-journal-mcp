@@ -126,6 +126,32 @@ ${buildSubagentProtocolGuidance('general')}`
     return standardAndDeepGates
 }
 
+const PLAN_REVIEW_RUBRIC_AND_DISPOSITIONS = `#### Severity & Blocking Criteria
+- **Critical**: Design permits cross-tenant/workspace bypass, authz bypass, silent data corruption/loss, or arbitrary code/command execution.
+- **High**: Design permits false \`success: true\`, missing ingress cap/auth ordering, multi-token regex over non-regular grammar, unhandled failure/race, >500-line file growth, or unindexed/N+1 hot-path regression.
+- **Moderate**: Partial validation/parity gap, suboptimal allocation, or maintainability coupling with existing backstops intact.
+- **Low**: Minor naming, doc, or style debt.
+- **Blocking threshold**: Any unresolved **Critical** or **High** finding, or any scored dimension \`< 4\`, is a blocking issue.
+
+Produce a findings table:
+
+| # | Dimension | Severity | Finding | Remediation |
+| --- | --- | --- | --- | --- |
+
+List any **blocking issues** that must be addressed before proceeding.
+
+### Phase 3: Refinement & Re-Score (Agent A -> Agent B)
+
+Address every finding with a disposition:
+
+| Disposition | Meaning |
+| --- | --- |
+| **Accept** | Incorporate the suggestion |
+| **Reject** | Explain why it doesn't apply |
+| **Modify** | Accept the spirit, implement differently |
+
+After refinement, Agent B must re-score each dimension and confirm zero unresolved blocking issues remain.`
+
 function buildPlanReviewPromptText(
     topic: string,
     depth: ReviewDepth,
@@ -170,31 +196,7 @@ ${dimensionsTable}
 
 ${shiftLeftGates}
 
-#### Severity & Blocking Criteria
-- **Critical**: Design permits cross-tenant/workspace bypass, authz bypass, silent data corruption/loss, or arbitrary code/command execution.
-- **High**: Design permits false \`success: true\`, missing ingress cap/auth ordering, multi-token regex over non-regular grammar, unhandled failure/race, >500-line file growth, or unindexed/N+1 hot-path regression.
-- **Moderate**: Partial validation/parity gap, suboptimal allocation, or maintainability coupling with existing backstops intact.
-- **Low**: Minor naming, doc, or style debt.
-- **Blocking threshold**: Any unresolved **Critical** or **High** finding, or any scored dimension \`< 4\`, is a blocking issue.
-
-Produce a findings table:
-
-| # | Dimension | Severity | Finding | Remediation |
-| --- | --- | --- | --- | --- |
-
-List any **blocking issues** that must be addressed before proceeding.
-
-### Phase 3: Refinement & Re-Score (Agent A -> Agent B)
-
-Address every finding with a disposition:
-
-| Disposition | Meaning |
-| --- | --- |
-| **Accept** | Incorporate the suggestion |
-| **Reject** | Explain why it doesn't apply |
-| **Modify** | Accept the spirit, implement differently |
-
-After refinement, Agent B must re-score each dimension and confirm zero unresolved blocking issues remain.
+${PLAN_REVIEW_RUBRIC_AND_DISPOSITIONS}
 
 ### Phase 4: External Validation (Copilot — Opt-In)
 

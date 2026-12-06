@@ -254,6 +254,7 @@ async function handleProjectCommitsResource(
         workspaceId: scope.workspaceId,
         projectNumber,
         limit: 200,
+        skipImportanceAttachment: true,
     })
     const { rawUniqueCommits, metadata } = collectProjectCommitMetadata(entries)
     const enrichedCommits =
@@ -294,6 +295,7 @@ async function handleCommitsByIssueResource(
         workspaceId: scope.workspaceId,
         projectNumber,
         limit: 200,
+        skipImportanceAttachment: true,
     })
     const uniqueCommits = collectUniqueCommits(entries)
     const issues =
@@ -322,6 +324,7 @@ async function handleCommitsByPrResource(
         workspaceId: scope.workspaceId,
         projectNumber,
         limit: 200,
+        skipImportanceAttachment: true,
     })
     const uniqueCommits = collectUniqueCommits(entries)
     const pullRequests =

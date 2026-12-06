@@ -5,7 +5,7 @@ import type { Tag } from '../../types/index.js'
 import type { NativeConnectionManager } from './native-connection.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { MAX_TAG_LENGTH, TAG_ALIASES, TAG_CONTROL_CHAR_RE } from '../../types/entities.js'
-import { bucketInParams, runImmediateWriteTx } from './row-helpers.js'
+import { bucketInParams, runImmediateWriteTx, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 
 const hasDeletedAtCache = new WeakMap<Database, boolean>()
 
@@ -321,7 +321,7 @@ export class TagsManager {
         const db = this.db
         if (entryIds.length > 0) {
             let totalDeleted = 0
-            for (const { placeholders, params } of bucketInParams(entryIds)) {
+            for (const { placeholders, params } of bucketInParams(entryIds, SCOPED_IN_PARAM_BUCKETS)) {
                 const delResult = db
                     .prepare(
                         `DELETE FROM entry_tags WHERE tag_id = ? AND entry_id IN (${placeholders})`
@@ -336,9 +336,9 @@ export class TagsManager {
         }
 
         const remaining = db
-            .prepare<unknown[], { count: number }>('SELECT COUNT(*) as count FROM entry_tags WHERE tag_id = ?')
+            .prepare<unknown[], { '1': number }>('SELECT 1 FROM entry_tags WHERE tag_id = ? LIMIT 1')
             .get(sourceTagId)
-        const sourceDeleted = (remaining?.count ?? 0) === 0
+        const sourceDeleted = remaining === undefined
         if (sourceDeleted) {
             db.prepare('DELETE FROM tags WHERE id = ?').run(sourceTagId)
         }

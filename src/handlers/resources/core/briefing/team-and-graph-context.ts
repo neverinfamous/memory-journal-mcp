@@ -46,6 +46,7 @@ function fetchDistinctTeamBriefingEntries(
                       limit: fetchCap,
                       projectNumber,
                       workspaceId: teamWorkspace,
+                      skipImportanceAttachment: true,
                   })
               )
             : extractEntries(

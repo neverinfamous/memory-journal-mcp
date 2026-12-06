@@ -163,6 +163,7 @@ function handleStalenessOverviewResource(_uri: string, context: ResourceContext)
                           workspaceId: name,
                           limit: 1,
                           sortBy: 'timestamp',
+                          skipImportanceAttachment: true,
                       }).entries[0]
             const status = calculateStaleness(latestEntry?.timestamp, thresholds, now)
             const list = result[status] ?? []
@@ -290,6 +291,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
             workspaceId: resolvedWorkspace,
             limit: 5,
             sortBy: 'timestamp',
+            skipImportanceAttachment: true,
         })
         const facets = context.db.getSearchFacets('', {
             projectNumber,

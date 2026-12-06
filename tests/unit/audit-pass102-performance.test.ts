@@ -266,7 +266,7 @@ describe('Pass 102 Adversarial Performance Remediations', () => {
         expect(getRepoInfoSpy).not.toHaveBeenCalled()
 
         // AP1-AP4
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-05-audit-pass146')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass148')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },

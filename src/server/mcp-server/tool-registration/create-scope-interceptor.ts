@@ -126,7 +126,44 @@ function resolveBatchCreateScope(
         registry !== undefined && resolverConfig.projectRegistry === undefined
             ? { ...resolverConfig, projectRegistry: registry }
             : resolverConfig
+    let cachedDefaultScope:
+        | { workspaceId: string | undefined; projectNumber: number | null | undefined }
+        | null
+        | undefined
     for (const entry of entries) {
+        if (!isRecord(entry)) continue
+        if (entry['workspace_id'] === undefined && parsePositiveProjectNumber(entry['project_number']) === undefined) {
+            if (cachedDefaultScope === undefined) {
+                try {
+                    const resolved = resolveProjectContext(
+                        {
+                            ...(rawRootWs !== undefined ? { workspace_id: rawRootWs } : {}),
+                            ...(rootProj !== undefined ? { project_number: rootProj } : {}),
+                        },
+                        effectiveConfig
+                    )
+                    const paired = pairStoredScope(
+                        resolved.workspaceId,
+                        rootProj ?? resolved.projectNumber,
+                        registry
+                    )
+                    cachedDefaultScope = {
+                        workspaceId: paired.workspaceId,
+                        projectNumber: paired.projectNumber,
+                    }
+                } catch {
+                    cachedDefaultScope = null
+                }
+            }
+            const scope = cachedDefaultScope
+            if (scope !== null) {
+                entry['workspace_id'] = scope.workspaceId
+                if (scope.projectNumber !== undefined && scope.projectNumber !== null) {
+                    entry['project_number'] = scope.projectNumber
+                }
+            }
+            continue
+        }
         resolveBatchCreateItemScope(entry, rawRootWs, rootProj, registry, effectiveConfig)
     }
 }

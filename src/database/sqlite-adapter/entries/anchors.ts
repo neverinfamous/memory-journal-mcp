@@ -118,25 +118,43 @@ export function getRecentAnchoredEntries(
     if (trimmedSession !== undefined) {
         clauses.push('m.session_id = ?')
         params.push(trimmedSession)
+        params.push(limit)
+        return db
+            .prepare<unknown[], { id: number; timestamp: string }>(
+                `SELECT m.id AS id, m.timestamp AS timestamp
+                 FROM memory_journal m
+                 WHERE ${clauses.join(' AND ')}
+                 ORDER BY m.timestamp DESC, m.id DESC
+                 LIMIT ?`
+            )
+            .all(...params)
     }
+
+    // [INTENT] Drive unscoped/workspace-scoped anchor sweeps from covering index `idx_entry_anchors_entry_status_path`
+    // so sparse-anchor journals do O(A) PK lookups instead of scanning all live `memory_journal` rows with dual EXISTS probes.
+    const joinedClauses = clauses.filter(
+        (c) => c !== 'EXISTS (SELECT 1 FROM entry_anchors ea WHERE ea.entry_id = m.id)'
+    )
     params.push(limit)
-    const orderClause =
-        trimmedSession !== undefined
-            ? 'ORDER BY m.timestamp DESC, m.id DESC'
-            : `ORDER BY
-                   CASE
-                       WHEN EXISTS (SELECT 1 FROM entry_anchors ea2 WHERE ea2.entry_id = m.id AND ea2.status = 'stale') THEN 0
-                       WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 1
-                       ELSE 2
-                   END ASC,
-                   m.timestamp DESC,
-                   m.id DESC`
     return db
         .prepare<unknown[], { id: number; timestamp: string }>(
-            `SELECT m.id AS id, m.timestamp AS timestamp
-             FROM memory_journal m
-             WHERE ${clauses.join(' AND ')}
-             ${orderClause}
+            `WITH anchored AS (
+                 SELECT entry_id, MAX(CASE WHEN status = 'stale' THEN 1 ELSE 0 END) AS has_stale
+                 FROM entry_anchors
+                 GROUP BY entry_id
+             )
+             SELECT m.id AS id, m.timestamp AS timestamp
+             FROM anchored a
+             CROSS JOIN memory_journal m ON m.id = a.entry_id
+             WHERE ${joinedClauses.join(' AND ')}
+             ORDER BY
+                 CASE
+                     WHEN a.has_stale = 1 THEN 0
+                     WHEN m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7 THEN 1
+                     ELSE 2
+                 END ASC,
+                 m.timestamp DESC,
+                 m.id DESC
              LIMIT ?`
         )
         .all(...params)

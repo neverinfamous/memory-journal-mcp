@@ -17,9 +17,9 @@ import {
     loadProjectRegistryFromConfig,
     resolveCliQueryScope,
 } from '../../utils/workspace-resolver.js'
-import { CliExitError, getCliCommandDb } from './db-core.js'
+import { CliExitError, getCliCommandDb, resolveCliServerOptions } from './db-core.js'
 
-export { CliExitError, getCliCommandDb }
+export { CliExitError, getCliCommandDb, resolveCliServerOptions }
 
 export function enforceCliTeamRbac(
     db: IDatabaseAdapter,

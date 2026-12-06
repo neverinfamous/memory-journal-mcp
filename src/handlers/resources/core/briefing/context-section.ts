@@ -71,6 +71,7 @@ function fetchBriefingSummaries(
             tags: ['session-summary'],
             workspaceId: targetWs,
             sortBy: 'timestamp',
+            skipImportanceAttachment: true,
         })
     )
 
@@ -85,6 +86,7 @@ function fetchBriefingSummaries(
                       entryType: 'retrospective',
                       workspaceId: targetWs,
                       sortBy: 'timestamp',
+                      ...(threshold <= 0 ? { skipImportanceAttachment: true } : {}),
                   })
               )
             : []
@@ -290,6 +292,7 @@ function fetchRawRecentBriefingEntries(
             ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
             ...(config.commitCount > 0 ? { excludeTags: ['commit-narrative'] } : {}),
             sortBy: 'timestamp',
+            ...(importanceThreshold <= 0 ? { skipImportanceAttachment: true } : {}),
         })
     )
 }
@@ -308,6 +311,7 @@ function fetchCommitNarrativeBackfill(
             ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
             tags: ['commit-narrative'],
             sortBy: 'timestamp',
+            skipImportanceAttachment: true,
         })
     )
     if (backfill.length === 0) return [...existing]

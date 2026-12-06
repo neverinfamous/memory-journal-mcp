@@ -201,23 +201,25 @@ export function applyEntryAndSearchInterceptions(
     args: unknown[],
     options?: { deferTeamProjectCheck?: boolean; alreadyCloned?: boolean }
 ): { args: unknown[] } | { error: Record<string, unknown> } {
-    const alreadyCloned = options?.alreadyCloned === true
+    let cloned = options?.alreadyCloned === true
     if (SEARCH_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const target = alreadyCloned ? args[0] : { ...args[0] }
+        const target = cloned ? args[0] : { ...args[0] }
+        cloned = true
         const searchRes = applySearchQueryInterception(methodName, target)
         if ('error' in searchRes) return searchRes
         args[0] = searchRes.obj
     }
 
     if (EXACT_MATCH_SEARCH_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
-        const target = alreadyCloned ? args[0] : { ...args[0] }
+        const target = cloned ? args[0] : { ...args[0] }
+        cloned = true
         const exactRes = applyExactMatchSearchInterception(methodName, target, options)
         if ('error' in exactRes) return exactRes
         args[0] = exactRes.obj
     }
 
     if (SINGLE_ID_METHODS.has(methodName)) {
-        const singleRes = applySingleIdInterception(methodName, args, alreadyCloned)
+        const singleRes = applySingleIdInterception(methodName, args, cloned)
         if ('error' in singleRes) return singleRes
         args = singleRes.args
     }
@@ -225,7 +227,7 @@ export function applyEntryAndSearchInterceptions(
     const twoArgRes = normalizeTwoArgUpdateEntry(methodName, args)
     if ('error' in twoArgRes) return twoArgRes
 
-    return applyBatchAndMutationInterceptions(methodName, twoArgRes.args, alreadyCloned)
+    return applyBatchAndMutationInterceptions(methodName, twoArgRes.args, cloned)
 }
 
 function interceptRecordSingleId(
