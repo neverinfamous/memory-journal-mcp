@@ -523,5 +523,35 @@ describe('createGroupApi structured error propagation', () => {
         }
         expect(aliasRes.success).toBe(true)
         expect(aliasRes.params).toEqual({ title: 'Alias Board' })
+
+        const descRes = (await group['createGithubProject']!({
+            title: 'Board With Description',
+            description: 'Project description should not become body',
+        })) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(descRes.success).toBe(true)
+        expect(descRes.params).toEqual({
+            title: 'Board With Description',
+            description: 'Project description should not become body',
+        })
+
+        const shortDescRes = (await group['createProject']!({
+            name: 'Alias Board With Description',
+            description: 'Description preserved on createProject alias',
+            template_project_number: 5,
+            link_repo: false,
+        })) as {
+            success: boolean
+            params: Record<string, unknown>
+        }
+        expect(shortDescRes.success).toBe(true)
+        expect(shortDescRes.params).toEqual({
+            title: 'Alias Board With Description',
+            description: 'Description preserved on createProject alias',
+            template_project_number: 5,
+            link_repo: false,
+        })
     })
 })

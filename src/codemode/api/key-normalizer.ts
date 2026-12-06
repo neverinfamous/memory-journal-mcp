@@ -425,7 +425,9 @@ function resolveContentLikeKey(startKey: string, ctx: KeyContext): string {
             } else if (
                 snakeKey === 'description' &&
                 methodName !== undefined &&
-                (hasMethodToken(methodName, 'milestone') || hasMethodToken(methodName, 'milestones'))
+                (hasMethodToken(methodName, 'milestone') ||
+                    hasMethodToken(methodName, 'milestones') ||
+                    hasMethodToken(methodName, 'project'))
             ) {
                 snakeKey = 'description'
             } else if (
