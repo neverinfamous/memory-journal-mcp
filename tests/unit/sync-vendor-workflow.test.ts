@@ -66,11 +66,15 @@ function seedUpstreamAndDownstream(makeDir: (prefix: string) => string): { upstr
 describe('sync-vendor workflow enhancements', () => {
   const tempDirs: string[] = [];
   let templateRoot = '';
+  let templateEmptyGitDir = '';
   let templateUpstream = '';
   let templateDownstream = '';
 
   beforeAll(() => {
     templateRoot = mkdtempSync(path.join(os.tmpdir(), 'sync-wf-tpl-'));
+    const emptyGitRoot = mkdtempSync(path.join(templateRoot, 'empty-git-'));
+    runGit(emptyGitRoot, ['init', '--quiet']);
+    templateEmptyGitDir = path.join(emptyGitRoot, '.git');
     const seeded = seedUpstreamAndDownstream((prefix) => mkdtempSync(path.join(templateRoot, prefix)));
     templateUpstream = seeded.upstream;
     templateDownstream = seeded.downstream;
@@ -269,13 +273,13 @@ describe('sync-vendor workflow enhancements', () => {
     mkdirSync(path.join(upstreamA, 'src'), { recursive: true });
     writeFileSync(path.join(upstreamA, 'package.json'), '{"name":"lib-alpha","dependencies":{}}', 'utf8');
     writeFileSync(path.join(upstreamA, 'src', 'alpha.ts'), 'export const alpha = 1;\n', 'utf8');
-    runGit(upstreamA, ['init', '--quiet']);
+    cpSync(templateEmptyGitDir, path.join(upstreamA, '.git'), { recursive: true });
     commitAll(upstreamA, 'feat: alpha');
 
     mkdirSync(path.join(upstreamB, '.agents', 'scripts'), { recursive: true });
     writeFileSync(path.join(upstreamB, 'package.json'), '{"name":"host-tools","dependencies":{}}', 'utf8');
     writeFileSync(path.join(upstreamB, '.agents', 'scripts', 'helper.ts'), 'export const helper = true;\n', 'utf8');
-    runGit(upstreamB, ['init', '--quiet']);
+    cpSync(templateEmptyGitDir, path.join(upstreamB, '.git'), { recursive: true });
     commitAll(upstreamB, 'feat: helper');
 
     mkdirSync(path.join(downstream, 'src', 'vendor', 'lib-alpha'), { recursive: true });
@@ -296,7 +300,7 @@ describe('sync-vendor workflow enhancements', () => {
       ) + '\n',
       'utf8'
     );
-    runGit(downstream, ['init', '--quiet']);
+    cpSync(templateEmptyGitDir, path.join(downstream, '.git'), { recursive: true });
     commitAll(downstream, 'chore: init consumer');
 
     const logs: string[] = [];

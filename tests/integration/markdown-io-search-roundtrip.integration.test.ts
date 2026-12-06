@@ -6,36 +6,46 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 
-const { deterministicEmbedder } = vi.hoisted(() => {
-    const embed = (text: string): Promise<{ data: Float32Array }> => {
-        const vec = new Float32Array(16)
-        const lower = text.toLowerCase()
-        const keywords = [
-            'architecture', 'raft', 'consensus', 'vector', 'sqlite', 'quantum', 'telemetry', 'pipeline',
-            'security', 'oauth', 'graph', 'markdown', 'beta', 'alpha', 'team', 'cluster',
-        ]
-        for (let i = 0; i < keywords.length; i++) {
-            const kw = keywords[i]
-            vec[i] = kw !== undefined && lower.includes(kw) ? 1.0 : 0.05
-        }
-        let norm = 0
-        for (let i = 0; i < vec.length; i++) {
-            const val = vec[i] ?? 0
-            norm += val * val
-        }
-        norm = Math.sqrt(norm) || 1
-        for (let i = 0; i < vec.length; i++) {
-            vec[i] = (vec[i] ?? 0) / norm
-        }
-        return Promise.resolve({ data: vec })
+import {
+    resetTransformersModuleLoader,
+    setTransformersModuleLoader,
+} from '../../src/vector/vector-search-manager/model-cache.js'
+
+const deterministicEmbedder = (text: string): Promise<{ data: Float32Array }> => {
+    const vec = new Float32Array(16)
+    const lower = text.toLowerCase()
+    const keywords = [
+        'architecture', 'raft', 'consensus', 'vector', 'sqlite', 'quantum', 'telemetry', 'pipeline',
+        'security', 'oauth', 'graph', 'markdown', 'beta', 'alpha', 'team', 'cluster',
+    ]
+    for (let i = 0; i < keywords.length; i++) {
+        const kw = keywords[i]
+        vec[i] = kw !== undefined && lower.includes(kw) ? 1.0 : 0.05
     }
-    return { deterministicEmbedder: embed }
+    let norm = 0
+    for (let i = 0; i < vec.length; i++) {
+        const val = vec[i] ?? 0
+        norm += val * val
+    }
+    norm = Math.sqrt(norm) || 1
+    for (let i = 0; i < vec.length; i++) {
+        vec[i] = (vec[i] ?? 0) / norm
+    }
+    return Promise.resolve({ data: vec })
+}
+
+beforeAll(() => {
+    setTransformersModuleLoader(() =>
+        Promise.resolve({
+            pipeline: vi.fn().mockResolvedValue(deterministicEmbedder),
+            env: { allowRemoteModels: false, localModelPath: '' },
+        })
+    )
 })
 
-vi.mock('@huggingface/transformers', () => ({
-    pipeline: vi.fn().mockResolvedValue(deterministicEmbedder),
-    env: { allowRemoteModels: false, localModelPath: '' },
-}))
+afterAll(() => {
+    resetTransformersModuleLoader()
+})
 
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'

@@ -68,9 +68,9 @@ describe('Team IO tools strict validation, truncation, and wire contract coverag
         workDir = path.join(process.cwd(), '.test-output', 'unit-team-io-val', crypto.randomUUID())
         exportDir = path.join(workDir, 'exports')
         fs.mkdirSync(exportDir, { recursive: true })
-        db = new DatabaseAdapter(path.join(workDir, 'personal.db'))
+        db = new DatabaseAdapter(':memory:')
         await db.initialize()
-        teamDb = new DatabaseAdapter(path.join(workDir, 'team.db'))
+        teamDb = new DatabaseAdapter(':memory:')
         await teamDb.initialize()
         teamDb.applyTeamSchema()
         runtime = new ServerRuntime()
@@ -243,13 +243,15 @@ describe('Team IO tools strict validation, truncation, and wire contract coverag
 
     it('truncates team_export_entries >5MB, surfaces AGGREGATE_ERROR/VALIDATION_ERROR, and parses Notion/Obsidian/Logseq', async () => {
         const chunk = 'Y'.repeat(49_500)
-        for (let i = 0; i < 110; i++) {
-            teamDb.createEntry({
-                content: `${String(i)}:${chunk}`,
-                workspaceId: 'test-ws',
-                projectNumber: 999,
-            })
-        }
+        teamDb.executeInTransaction(() => {
+            for (let i = 0; i < 110; i++) {
+                teamDb.createEntry({
+                    content: `${String(i)}:${chunk}`,
+                    workspaceId: 'test-ws',
+                    projectNumber: 999,
+                })
+            }
+        })
 
         const largeExport = readPayload(
             await callTool(

@@ -1,10 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
 
-vi.mock('@huggingface/transformers', () => ({
-    pipeline: vi.fn(),
-    env: { allowRemoteModels: false, localModelPath: '' }
-}))
-
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 

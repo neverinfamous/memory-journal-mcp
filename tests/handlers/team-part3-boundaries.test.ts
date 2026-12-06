@@ -45,9 +45,9 @@ describe('Team Part 3 Suite 11 Schema & Handler Boundaries', () => {
     beforeEach(async () => {
         workDir = path.join(os.tmpdir(), `mj-team-part3-${crypto.randomUUID()}`)
         fs.mkdirSync(workDir, { recursive: true })
-        personalDb = new DatabaseAdapter(path.join(workDir, 'personal.db'))
+        personalDb = new DatabaseAdapter(':memory:')
         await personalDb.initialize()
-        teamDb = new DatabaseAdapter(path.join(workDir, 'team.db'))
+        teamDb = new DatabaseAdapter(':memory:')
         await teamDb.initialize()
         teamDb.applyTeamSchema()
         config = {

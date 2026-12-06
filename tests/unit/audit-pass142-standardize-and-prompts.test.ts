@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 import {
     AUDIT_PROMPT_REVISION,
     buildStandardAuditClosing,
@@ -61,14 +64,25 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
         expect(stderr).toContain('Unknown argument(s): --unknown-flag')
     })
 
-    it('standardize-prompts.mjs --check, check-counts.mjs, and validate-tools.mjs exit cleanly', () => {
-        for (const script of [
+    it('standardize-prompts.mjs --check, check-counts.mjs, and validate-tools.mjs exit cleanly', async () => {
+        const scripts = [
             'test-server/scripts/standardize-prompts.mjs',
             'test-server/scripts/check-counts.mjs',
             'test-server/scripts/validate-tools.mjs',
-        ]) {
-            const args = script.endsWith('standardize-prompts.mjs') ? [script, '--check'] : [script]
-            const out = execFileSync(process.execPath, args, { encoding: 'utf8' })
+        ]
+        const outputs = await Promise.all(
+            scripts.map(async (script) => {
+                const args = script.endsWith('standardize-prompts.mjs')
+                    ? [script, '--check']
+                    : [script]
+                const { stdout } = await execFileAsync(process.execPath, args, {
+                    encoding: 'utf8',
+                    windowsHide: true,
+                })
+                return stdout
+            })
+        )
+        for (const out of outputs) {
             expect(out.length).toBeGreaterThan(0)
         }
     })

@@ -67,7 +67,7 @@ describe('IO tools strict validation, truncation, and wire contract coverage', (
         workDir = path.join(process.cwd(), '.test-output', 'unit-io-val', crypto.randomUUID())
         exportDir = path.join(workDir, 'exports')
         fs.mkdirSync(exportDir, { recursive: true })
-        db = new DatabaseAdapter(path.join(workDir, 'test.db'))
+        db = new DatabaseAdapter(':memory:')
         await db.initialize()
         runtime = new ServerRuntime()
         config = {
@@ -205,13 +205,15 @@ describe('IO tools strict validation, truncation, and wire contract coverage', (
 
     it('truncates export_entries payloads exceeding 5MB and surfaces aggregated_errors on import_markdown failures', async () => {
         const chunk = 'X'.repeat(49_500)
-        for (let i = 0; i < 110; i++) {
-            db.createEntry({
-                content: `${String(i)}:${chunk}`,
-                workspaceId: 'memory-journal-mcp',
-                projectNumber: 5,
-            })
-        }
+        db.executeInTransaction(() => {
+            for (let i = 0; i < 110; i++) {
+                db.createEntry({
+                    content: `${String(i)}:${chunk}`,
+                    workspaceId: 'memory-journal-mcp',
+                    projectNumber: 5,
+                })
+            }
+        })
 
         const largeExport = readPayload(
             await callTool(

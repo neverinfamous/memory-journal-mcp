@@ -40,7 +40,29 @@ export function asNumberArrayLike(val: unknown): ArrayLike<number> | undefined {
     return undefined
 }
 
+export type TransformersModuleLoader = () => Promise<TransformersPipelineModule>
+
+let transformersModuleLoaderOverride: TransformersModuleLoader | null = null
+
+/**
+ * [INTENT] Test-only injection hook so unit/integration suites can stub
+ * `@huggingface/transformers` without module-level `vi.mock()` isolation.
+ */
+export function setTransformersModuleLoader(loader: TransformersModuleLoader | null): void {
+    transformersModuleLoaderOverride = loader
+}
+
+/**
+ * Restores the default dynamic `@huggingface/transformers` module loader.
+ */
+export function resetTransformersModuleLoader(): void {
+    transformersModuleLoaderOverride = null
+}
+
 export async function loadTransformersModule(): Promise<TransformersPipelineModule> {
+    if (transformersModuleLoaderOverride !== null) {
+        return transformersModuleLoaderOverride()
+    }
     // [INTENT] Keep dynamic specifier non-literal so tsc/eslint skip @huggingface/transformers .d.ts files
     const transformersModuleName = '@huggingface/transformers'
     const mod: unknown = await import(transformersModuleName)

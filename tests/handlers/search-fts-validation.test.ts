@@ -71,7 +71,7 @@ describe('search FTS, date-range, and semantic strict validation coverage', () =
     beforeEach(async () => {
         tmpDir = path.join(os.tmpdir(), `mj-search-fts-${crypto.randomUUID()}`)
         fs.mkdirSync(tmpDir, { recursive: true })
-        db = new DatabaseAdapter(path.join(tmpDir, 'test.db'))
+        db = new DatabaseAdapter(':memory:')
         await db.initialize()
         runtime = new ServerRuntime()
         config = {

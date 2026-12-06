@@ -379,13 +379,21 @@ describe('Phase 3 Retrieval-Quality Harness (Recall@5 & Recall@10)', () => {
     }, 60_000)
 
     it('improves Recall@5 and Recall@10 via anchor-enriched chunk pooling without short-entry or 6-chunk head dilution regressions', async () => {
+        const embeddingCache = new Map<string, Float32Array>()
+
         const embedBatch = async (
             texts: readonly string[]
         ): Promise<PromiseSettledResult<Float32Array>[]> => {
             const out: PromiseSettledResult<Float32Array>[] = []
             for (const t of texts) {
+                const cached = embeddingCache.get(t)
+                if (cached !== undefined) {
+                    out.push({ status: 'fulfilled', value: cached })
+                    continue
+                }
                 try {
                     const vec = await invokeSingleEmbeddingPipeline(pipeline, t)
+                    embeddingCache.set(t, vec)
                     out.push({ status: 'fulfilled', value: vec })
                 } catch (reason: unknown) {
                     out.push({ status: 'rejected', reason })

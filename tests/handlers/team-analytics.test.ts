@@ -81,10 +81,10 @@ describe('Team Analytics Tool Handlers', () => {
             if (fs.existsSync(teamDbPath)) fs.unlinkSync(teamDbPath)
         } catch {}
 
-        personalDb = new DatabaseAdapter(personalDbPath)
+        personalDb = new DatabaseAdapter(':memory:')
         await personalDb.initialize()
 
-        teamDb = new DatabaseAdapter(teamDbPath)
+        teamDb = new DatabaseAdapter(':memory:')
         await teamDb.initialize()
         teamDb.applyTeamSchema()
 
@@ -383,8 +383,8 @@ describe('Team Analytics Hardening, Boundaries & Resources', () => {
         ).toBe(123)
 
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-team-analytics-${crypto.randomUUID()}-`))
-        const personalDb = new DatabaseAdapter(path.join(tmpDir, 'personal.db'))
-        const teamDb = new DatabaseAdapter(path.join(tmpDir, 'team.db'))
+        const personalDb = new DatabaseAdapter(':memory:')
+        const teamDb = new DatabaseAdapter(':memory:')
         try {
             await personalDb.initialize()
             await teamDb.initialize()

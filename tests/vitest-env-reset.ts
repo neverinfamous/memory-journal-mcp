@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, vi } from 'vitest'
+import { resetTransformersModuleLoader } from '../src/vector/vector-search-manager/model-cache.js'
 
 const BASELINE_ENV_KEY = Symbol.for('memory-journal-mcp.vitest.baselineEnv')
 
@@ -43,5 +44,6 @@ afterAll(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
+    resetTransformersModuleLoader()
     restoreEnvSnapshot(baselineEnv)
 })
