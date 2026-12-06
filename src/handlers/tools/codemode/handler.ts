@@ -237,6 +237,13 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
     return execResult
 }
 
+const SANDBOX_EXECUTION_ERROR_FIELDS = {
+    code: 'SANDBOX_EXECUTION_ERROR',
+    category: 'internal',
+    suggestion: 'Inspect the sandbox error message, fix any script/API issues, and retry.',
+    recoverable: true,
+} as const
+
 function buildSecurityErrorResult(
     error: string,
     code = 'SECURITY_VIOLATION'
@@ -384,11 +391,13 @@ async function executeCodeModeHandler(
                       enrichDroppedContextError(execResult.error, input.context, executionCode, healingEnabled)
                   )
                 : execResult?.error
+        const isSuccess = Boolean(execResult?.success)
         return {
-            success: Boolean(execResult?.success),
+            success: isSuccess,
             executionTimeMs: Math.round((performance.now() - start) * 100) / 100,
             result: execResult?.result,
             error: sanitizedError,
+            ...(!isSuccess ? SANDBOX_EXECUTION_ERROR_FIELDS : {}),
             metrics: execResult?.metrics,
             simulated: finalIsDryRun || recoveredDryRun ? true : undefined,
             project_id: sessionRes.projectId,

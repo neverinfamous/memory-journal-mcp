@@ -195,7 +195,14 @@ async function executeRebuildVectorIndex(
             ...(isPartial ? { partial: true, warning: warningMsg } : {}),
             ...(failed > 0 ? { failedEntries: failed } : {}),
             ...(!success
-                ? { error: safeFirstError ?? 'All entries failed to generate embeddings' }
+                ? {
+                      error: safeFirstError ?? 'All entries failed to generate embeddings',
+                      code: 'VECTOR_INDEX_ERROR',
+                      category: 'internal',
+                      suggestion:
+                          'Check vector index configuration and retry rebuilding the index.',
+                      recoverable: true,
+                  }
                 : {}),
         }
     } catch (err) {

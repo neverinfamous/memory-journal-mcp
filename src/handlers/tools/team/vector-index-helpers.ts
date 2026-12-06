@@ -124,6 +124,11 @@ export async function executeTeamRebuildVectorIndex(
                           firstError !== undefined && firstError !== null
                               ? sanitizeErrorMessageForResponse(firstError)
                               : 'All entries failed to generate embeddings',
+                      code: 'VECTOR_INDEX_ERROR',
+                      category: 'internal',
+                      suggestion:
+                          'Check team vector index configuration and retry rebuilding the index.',
+                      recoverable: true,
                   }
                 : {}),
         }
