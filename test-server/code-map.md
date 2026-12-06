@@ -207,6 +207,7 @@ src/
 │   ├── api-constants.ts                  # API bridge constants, method→group map, JSON-RPC codes
 │   ├── security.ts                       # Code validation (blocked patterns, 50KB code size limit, injection prevention)
 │   ├── security-stripper.ts              # Lexical comment/regex/string stripper (+ security-stripper-async.ts, security-stripper-continuation.ts, security-stripper-delimiters.ts, security-stripper-escapes.ts, security-stripper-forof.ts, security-stripper-state.ts, security-stripper-ternary.ts, security-stripper-types.ts)
+│   ├── serialized-byte-bounds.ts         # Shared DAG-aware serialized byte-size & depth bounds for Code Mode payloads & RPC args
 │   ├── type-generator.ts                 # Zod schema-to-TypeScript declaration generator
 │   ├── types.ts                          # Sandbox TypeScript types
 │   └── index.ts                          # Barrel
