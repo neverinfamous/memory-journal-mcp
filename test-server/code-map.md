@@ -676,6 +676,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `context-section.ts`         | Journal context (entry count, recent entries, summaries, importance filtering)                       |
 | `team-and-graph-context.ts`  | Team context & narrow graph summary builders (`getGraphSummaryStats`, mirror dedup)                  |
 | `preview-helpers.ts`         | Entry preview extraction, path redaction, and safe truncation helpers                                |
+| `preview-markdown-helpers.ts`| Backtick-safe inline Markdown link/bold unwrapping & YAML frontmatter skipping helpers               |
 | `graph-pivots-section.ts`    | Cross-source graph pivots (degrees, active threads, commit refs) and mixed-preset tool hints         |
 | `graph-lines.ts`             | Graph row formatter (total links, hubs, recency-weighted active threads, 14d linkage)                |
 | `insights-section.ts`        | Insights section (digest summary, orphan stats, graph hubs, LRU live digest cache)                   |
@@ -687,7 +688,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `user-message-config-insights.ts` | Actionable Config & Insights briefing row builders                                                   |
 | `vector-notice.ts`                | Stale v1 vector index upgrade notice & 60s probe cache                                               |
 | `system-section.ts`               | System context (version, tool/resource/prompt counts, git history, LRU caches)                       |
-| `system-section-helpers.ts`  | Git history log parsing & unreleased commit helpers                                                  |
+| `system-section-helpers.ts`  | Git history log parsing, badge-noise filtering & repository indicator probes                         |
 
 ---
 
