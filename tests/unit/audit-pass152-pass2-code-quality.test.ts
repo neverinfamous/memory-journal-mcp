@@ -7,6 +7,7 @@ import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js
 import { applyGenericInterceptions } from '../../src/codemode/normalizers/generic-interceptions.js'
 import { healAutoContext } from '../../src/codemode/normalizers/shared-utils.js'
 import { WorkerSandboxPool } from '../../src/codemode/worker-sandbox-pool.js'
+import { createGetReadFindInterceptor } from '../../src/codemode/worker/mj-shim-domains.js'
 import { raceWithSandboxTimeout } from '../../src/codemode/worker/nested-exec-payload.js'
 import { buildUnverifiedSnippet } from '../../src/handlers/prompts/optimizer-snippets.js'
 import { resolveTopLevelScopeAliases } from '../../src/handlers/tools/codemode/session-alias-conflicts.js'
@@ -244,5 +245,34 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
         expect(res['success']).toBe(false)
         expect(String(res['error'])).not.toContain("'undefined'")
         expect(String(res['error'])).toContain("No 'search_path' was provided")
+    })
+
+    it('P4-L1: healAutoContext preserves canonical commits when undefined alias keys exist', () => {
+        const objResult: Record<string, unknown> = {
+            auto_context: { commits: ['abc123'], commit_shas: undefined },
+        }
+        healAutoContext(objResult)
+        expect(objResult['auto_context']).toEqual({ commits: ['abc123'] })
+
+        const strResult: Record<string, unknown> = {
+            auto_context: JSON.stringify({ commits: ['def456'], commit_sha: 'override' }),
+        }
+        healAutoContext(strResult)
+        expect(JSON.parse(String(strResult['auto_context']))).toEqual({
+            commits: ['def456'],
+            commit_sha: 'override',
+        })
+    })
+
+    it('P4-L2: createGetReadFindInterceptor routes { entry_id: undefined, query } to searchFn', () => {
+        const getFn = vi.fn(() => 'got')
+        const searchFn = vi.fn(() => 'searched')
+        const interceptor = createGetReadFindInterceptor(
+            { core: { getEntryById: getFn }, search: { searchEntries: searchFn } },
+            {}
+        )
+        expect(interceptor({ entry_id: undefined, query: 'foo' })).toBe('searched')
+        expect(searchFn).toHaveBeenCalledTimes(1)
+        expect(getFn).not.toHaveBeenCalled()
     })
 })

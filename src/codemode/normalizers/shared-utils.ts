@@ -291,8 +291,12 @@ export function healAutoContext(result: Record<string, unknown>): void {
             let changed = false
 
             for (const alias of ['commit_shas', 'shas', 'commit_sha', 'commitShas']) {
-                if (alias in parsed) {
+                if (!Object.hasOwn(parsed, alias)) continue
+                if (parsed['commits'] === undefined && parsed[alias] !== undefined) {
                     parsed['commits'] = parsed[alias]
+                    Reflect.deleteProperty(parsed, alias)
+                    changed = true
+                } else if (parsed['commits'] === undefined || parsed[alias] === undefined) {
                     Reflect.deleteProperty(parsed, alias)
                     changed = true
                 }
@@ -315,9 +319,14 @@ export function healAutoContext(result: Record<string, unknown>): void {
     } else if (isRecord(ac)) {
         let nextAc: Record<string, unknown> | undefined
         for (const alias of ['commit_shas', 'shas', 'commit_sha', 'commitShas']) {
-            if (alias in ac) {
+            if (!Object.hasOwn(ac, alias)) continue
+            const cur = nextAc ?? ac
+            if (cur['commits'] === undefined && cur[alias] !== undefined) {
                 nextAc ??= { ...ac }
                 nextAc['commits'] = nextAc[alias]
+                Reflect.deleteProperty(nextAc, alias)
+            } else if (cur['commits'] === undefined || cur[alias] === undefined) {
+                nextAc ??= { ...ac }
                 Reflect.deleteProperty(nextAc, alias)
             }
         }
