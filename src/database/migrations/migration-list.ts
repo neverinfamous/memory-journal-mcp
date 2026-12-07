@@ -32,6 +32,7 @@ import { Migration031AddWsDeletedAndAutocontextIndexes } from './031-add-ws-dele
 import { Migration032AddValidationRecentIndex } from './032-add-validation-recent-index.js'
 import { Migration033AddUnscopedWorkflowAndSignificantIndexes } from './033-add-unscoped-workflow-and-significant-indexes.js'
 import { Migration034AddAnchorReviewedAt } from './034-add-anchor-reviewed-at.js'
+import { Migration035CanonicalizeRelationshipsAndCoveringIndexes } from './035-canonicalize-relationships-and-covering-indexes.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -69,4 +70,5 @@ export const MIGRATIONS: Migration[] = [
     Migration032AddValidationRecentIndex,
     Migration033AddUnscopedWorkflowAndSignificantIndexes,
     Migration034AddAnchorReviewedAt,
+    Migration035CanonicalizeRelationshipsAndCoveringIndexes,
 ]

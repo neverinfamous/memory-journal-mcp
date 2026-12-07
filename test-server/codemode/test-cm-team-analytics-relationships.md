@@ -69,10 +69,32 @@ const dup = await mj.team.teamLinkEntries({
   to_entry_id: b,
   relationship_type: 'references',
 })
-const viz = await mj.team.teamVisualizeRelationships({ workspace_id: "test-ws", entry_id: a })
+const viz = await mj.team.teamVisualizeRelationships({
+  workspace_id: "test-ws",
+  project_number: 999,
+  entry_id: a,
+  relationship_type: 'references',
+  include_content: false,
+  format: 'both',
+})
 const vizTag = await mj.team.teamVisualizeRelationships({
   workspace_id: "test-ws",
+  project_number: 999,
   tag: 'codemode4-team-test',
+})
+const unlinked = await mj.team.teamUnlinkEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
+  from_entry_id: a,
+  to_entry_id: b,
+  relationship_type: 'relates_to',
+})
+const unlinkZero = await mj.team.teamUnlinkEntries({
+  workspace_id: "test-ws",
+  project_number: 999,
+  from_entry_id: a,
+  to_entry_id: b,
+  relationship_type: 'references',
 })
 
 return {
@@ -82,6 +104,8 @@ return {
   hasMermaid: typeof viz.mermaid === 'string' && viz.mermaid.length > 0,
   nodeCount: viz.nodeCount,
   tagVizHasMermaid: typeof vizTag.mermaid === 'string',
+  unlinkDeleted: unlinked.deleted === true && unlinked.deleted_count === 1,
+  unlinkIdempotent: unlinkZero.deleted === false && unlinkZero.deleted_count === 0,
 }
 ```
 
@@ -98,4 +122,5 @@ return {
 
 - `team_get_statistics` returns `totalEntries`, `entriesByType`, `authors`
 - `team_link_entries(workspace_id: "test-ws")` creates relationships with duplicate detection
-- `team_visualize_relationships(workspace_id: "test-ws")` returns Mermaid diagram with node/edge counts
+- `team_unlink_entries(workspace_id: "test-ws")` removes specific or all directed team edges idempotently (`deleted`, `deleted_count`)
+- `team_visualize_relationships(workspace_id: "test-ws")` returns Mermaid diagram (`graph LR` with typed arrows) and supports `relationship_type`, `include_content`, and `format`

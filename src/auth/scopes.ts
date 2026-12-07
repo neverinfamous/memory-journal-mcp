@@ -97,6 +97,7 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     create_entry: SCOPES.WRITE,
     create_entry_minimal: SCOPES.WRITE,
     link_entries: SCOPES.WRITE,
+    unlink_entries: SCOPES.WRITE,
     export_markdown: SCOPES.WRITE,
     cross_team_search: SCOPES.TEAM,
 

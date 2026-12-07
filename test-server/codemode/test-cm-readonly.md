@@ -44,6 +44,7 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 | Create entry blocked | `return await mj.core.createEntry({workspace_id: "test-ws", content: "should fail"});` | ⚠️ Verify: either method doesn't exist (TypeError) or returns error |
 | Update entry blocked | `return await mj.admin.updateEntry({entry_id: 1, content: "fail"});`       | ⚠️ Verify: blocked or error                                         |
 | Delete entry blocked | `return await mj.admin.deleteEntry({entry_id: 999999, expected_version: 1});` | ⚠️ Verify: blocked or error                                       |
+| Unlink entry blocked | `return await mj.relationships.unlinkEntries({workspace_id: "test-ws", from_entry_id: 1, to_entry_id: 2});` | ⚠️ Verify: blocked or error (`readOnlyHint: false`)               |
 
 ### 18.3 Default Mode Allows Writes
 
@@ -64,7 +65,7 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - `readonly: true` allows read operations (getRecentEntries, searchEntries, getStatistics)
-- `readonly: true` blocks or errors on write operations (createEntry, updateEntry, deleteEntry)
+- `readonly: true` blocks or errors on write operations (createEntry, updateEntry, deleteEntry, unlinkEntries)
 - `readonly: false` (default) allows both read and write operations
 - `mj.help()` still works in readonly mode
 - Test artifact created in 18.3 is successfully deleted in 18.4

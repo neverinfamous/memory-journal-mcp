@@ -30,11 +30,19 @@ export function cleanPreview(content: string | undefined | null, length: number)
     return extractPreview(content, length)
 }
 
+export interface BriefingEntryItem {
+    id: number
+    timestamp: string
+    type: string
+    preview: string
+    rawDedupText?: string | undefined
+}
+
 export interface JournalContext {
     totalEntries: number
-    latestEntries: { id: number; timestamp: string; type: string; preview: string }[]
-    latestSessionSummary?: { id: number; timestamp: string; type: string; preview: string } | undefined
-    sessionSummaries?: { id: number; timestamp: string; type: string; preview: string }[] | undefined
+    latestEntries: BriefingEntryItem[]
+    latestSessionSummary?: BriefingEntryItem | undefined
+    sessionSummaries?: BriefingEntryItem[] | undefined
     lastModified: string
     workspaceId?: string | undefined
     projectScoped?: boolean | undefined
@@ -164,9 +172,7 @@ function collectMirrorCandidates(
     return mirrorCandidates
 }
 
-function formatSummaryEntries(
-    summaryEntries: JournalEntry[]
-): { id: number; timestamp: string; type: string; preview: string }[] {
+function formatSummaryEntries(summaryEntries: JournalEntry[]): BriefingEntryItem[] {
     return summaryEntries.map((entry: JournalEntry) => {
         // [INTENT] First meaningful line: an H1 title, else the first Accomplished bullet (never a bare CMS-04 heading).
         const titleLine = extractPreview(entry.content, PREVIEW_LENGTH, { firstLineOnly: true })
@@ -175,6 +181,7 @@ function formatSummaryEntries(
             timestamp: entry.timestamp,
             type: entry.entryType,
             preview: sliceUntrustedInline(titleLine, PREVIEW_LENGTH + 1),
+            rawDedupText: extractPreview(entry.content, 240, { firstLineOnly: true }),
         }
     })
 }
@@ -218,7 +225,7 @@ function maintenanceTagSetKey(tags: readonly string[] | undefined): string | und
     return [...normalized].sort().join('\u0000')
 }
 
-function selectLatestBriefingEntries(
+export function selectLatestBriefingEntries(
     rawRecentEntries: readonly JournalEntry[],
     summaryIds: ReadonlySet<number>,
     filterImportant: (entries: JournalEntry[]) => JournalEntry[],
@@ -247,6 +254,7 @@ function selectLatestBriefingEntries(
     }
     const primary: JournalEntry[] = []
     const maintenance: JournalEntry[] = []
+    const testEntries: JournalEntry[] = []
     const seenMaintenanceTagKeys = new Set<string>()
     const commits: JournalEntry[] = []
     for (const e of candidates) {
@@ -261,11 +269,16 @@ function selectLatestBriefingEntries(
                 seenMaintenanceTagKeys.add(tagKey)
             }
             maintenance.push(e)
+        } else if (e.entryType === 'test_entry') {
+            testEntries.push(e)
         } else {
             primary.push(e)
         }
     }
-    return [...primary, ...maintenance, ...extraSummaries, ...commits].slice(0, entryCount)
+    return [...primary, ...maintenance, ...testEntries, ...extraSummaries, ...commits].slice(
+        0,
+        entryCount
+    )
 }
 
 function fetchRawRecentBriefingEntries(
@@ -427,6 +440,7 @@ export function buildJournalContext(
         timestamp: e.timestamp,
         type: e.entryType,
         preview: sliceUntrustedInline(cleanPreview(e.content, PREVIEW_LENGTH), PREVIEW_LENGTH + 1),
+        rawDedupText: extractPreview(e.content, 240, { firstLineOnly: true }),
     }))
 
     return {

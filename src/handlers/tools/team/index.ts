@@ -1,5 +1,5 @@
 /**
- * Team Tool Group - 39 tools
+ * Team Tool Group - 40 tools
  *
  * Barrel re-export composing all team tool sub-modules.
  *
@@ -10,7 +10,7 @@
  *                  team_batch_create_entries, team_batch_update_entries, team_batch_delete_entries,
  *                  team_merge_tags
  *   Analytics:     team_get_statistics, team_get_cross_project_insights, team_get_collaboration_matrix
- *   Relationships: team_link_entries, team_visualize_relationships
+ *   Relationships: team_link_entries, team_unlink_entries, team_visualize_relationships
  *   Export:        team_export_entries
  *   IO:            team_export_markdown, team_import_markdown, team_import_external
  *   Backup:        team_backup, team_list_backups
@@ -41,7 +41,7 @@ import { getTeamMemberTools } from './member-tools.js'
 import { getTeamAliasTools } from './alias-tools.js'
 
 /**
- * Get all team tool definitions (39 tools).
+ * Get all team tool definitions (40 tools).
  */
 export function getTeamTools(context: ToolContext): ToolDefinition[] {
     const tools = [

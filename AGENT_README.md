@@ -75,13 +75,13 @@ The server supports strict data isolation using `workspace_id`.
 - All CRUD, Search, and Analytics tools accept a `workspace_id`. 
 - If omitted, the server auto-resolves `workspace_id` from `project_number` (via `PROJECT_REGISTRY`) or `process.cwd()` before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
 - The `workspace_id` is assigned upon creation and cannot be overwritten directly on standard updates; cross-workspace entry migration uses `update_entry` with `workspace_id: '*'` and `target_workspace_id` (omitting `project_number` when `target_workspace_id` is registered so destination `project_number` resolves automatically without triggering source-project ownership rejection).
-- Read, search, and visualization tools accept `workspace_id: "*"` to query across all workspaces (`resolveWorkspaceId('*')` preserves wildcard sentinel `'*'`); `create_entry` rejects `workspace_id: '*'` with `VALIDATION_ERROR` and scopes creation-time `relationships` to the created entry's `workspace_id` and `project_number`. `update_entry`, `delete_entry`, `restore_entry`, `batch_update_entries`, and `batch_delete_entries` keep `'*'` as a cross-workspace caller scope, whereas `link_entries` (concrete `workspace_id` or `project_number`) and `team_link_entries` (concrete `workspace_id`) reject `'*'` and link entries within a single workspace. A stored workspace changes only when `target_workspace_id` is set and is not `'*'`.
+- Read, search, and visualization tools accept `workspace_id: "*"` to query across all workspaces (`resolveWorkspaceId('*')` preserves wildcard sentinel `'*'`); `create_entry` rejects `workspace_id: '*'` with `VALIDATION_ERROR` and scopes creation-time `relationships` to the created entry's `workspace_id` and `project_number`. `update_entry`, `delete_entry`, `restore_entry`, `batch_update_entries`, and `batch_delete_entries` keep `'*'` as a cross-workspace caller scope, whereas `link_entries` / `unlink_entries` (concrete `workspace_id` or `project_number`) and `team_link_entries` / `team_unlink_entries` (concrete `workspace_id`) reject `'*'` and verify live active-endpoint ownership within a single workspace. A stored workspace changes only when `target_workspace_id` is set and is not `'*'`.
 
 ### 4. Knowledge Graph Relationships & Parameter Healing
 
 - Tools creating entries (`create_entry`, `team_create_entry`, `batch_create_entries`, and `team_batch_create_entries`) accept a canonical `relationships: [{ targetId, relationType, description? }]` array (and both `create_entry` and `team_create_entry` support `auto_link: true` to auto-link up to 2 high-confidence `same-session`/`shared-anchor` entries when `relationships` is omitted).
 - File/symbol anchors use snake_case `anchors: [{ anchor_path, anchor_type: 'file' | 'symbol' }]` (unlike camelCase `relationships: [{ targetId, relationType }]`). On `mj_execute_code`, pass explicit `workspace_id` + `project_number`, multi-line Markdown via `context: { content }`, canonical `significance_type` (`'architecture' | 'decision' | 'milestone' | ...`), and omit `share_with_team` to keep routine entries in the Personal DB.
-- Autonomous agents frequently supply top-level relationship fields (`evolves_from`, `builds_on`, `references`, `implements`, `related_to`, `clarifies`, `response_to`, `blocked_by`, `resolved`, `resolves`, `caused`, `depends_on`, or their camelCase equivalents).
+- Autonomous agents frequently supply legacy relationship aliases or top-level relationship fields (`evolves_from`, `builds_on`, `continues`, `evolves`, `supersedes`, `references`, `relates_to`, `related_to`, `duplicates`, `implements`, `clarifies`, `response_to`, `blocked_by`, `depends_on`, `resolved`, `resolves`, `caused`, or their camelCase equivalents); all 9 legacy aliases (`relates_to`/`related_to`/`duplicates` → `references`, `depends_on` → `blocked_by`, `builds_on`/`continues`/`evolves`/`supersedes` → `evolves_from`, `resolves` → `resolved`) normalize identically across personal/team link, unlink, inline `create_entry`/`team_create_entry`, and CLI `entry create` surfaces.
 - `healAgentHallucinations` autonomously intercepts and translates top-level relationship parameters into the canonical `relationships` structure and purges the top-level keys before strict Zod validation, ensuring zero friction across single and batch creation flows.
 
 ---
@@ -95,7 +95,7 @@ When provided, the briefing contains:
 - This provides ~1k–1.4k tokens of high-value ambient context: GitHub CI status, active milestones, live `Map: memory://repo-map/{+repo}` and conditional `Code map:` pointers, recent git commits & `History-Impact` velocity, transient `Vector Maintenance` alerts (rendered only while `formatVersionStale && itemCount > 0 && !rebuildInProgress`, Team RBAC + tool-filter aware, disappearing once upgraded to v2), and compact graph pivots (degrees on recent/summary IDs, deduplicated active graph threads, unresolved `Blocked:` edges, `Stale anchors:`/`Dirty touches:` anchor pivots, commit→entry map, 14d linkage rate; disable via `--no-briefing-graph` / `BRIEFING_GRAPH=false` or `--no-briefing-insights` / `BRIEFING_INSIGHTS=false`). Server/DB health lives in `memory://health` (exposing personal and `teamDatabase.vectorIndex` `formatVersionStale`, `rebuildInProgress`, and `rebuildProgress`); upgrade large corpora without hitting Code Mode's 30s timeout via single-flight `rebuild_vector_index` / `team_rebuild_vector_index({ workspace_id: '*', background: true })` (fails closed on `MAINTENANCE_MODE`) or CLI `memory-journal-mcp admin rebuild-index [--team] --all-workspaces` (small corpora `<= 1,000` entries auto-upgrade 15s post-boot; opt large DBs in via `--auto-upgrade-vectors` / `AUTO_UPGRADE_VECTORS`).
 - A repo-scoped briefing read pins the session's active workspace/project scope; append `?pin_session=false` (e.g. `memory://briefing/{+repo}?pin_session=false`) to preview a secondary repo without re-pinning.
 
-Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://repo-map/{+repo}` (`?path=<dir>&depth=1-4`) for a live, read-only file tree with directory counts, single-pass cached git recency, live SQLite `entry_anchors`, curated/header labels, and `code-map.md` section discovery (also via `memory-journal-mcp admin repo-map`). For mid-session context recovery (project number, workspace, or agent ID), query `memory://agent-context` / `memory://agent-context/{+repo}` (append `?session_id=<conversation-id>` after context compaction to recover recent link targets), and read `memory://graph` / `memory://graph/{+repo}` to scan recent 14-day edges (default 15, `?limit=` up to 100) and unlinked IDs without fetching full entry bodies.
+Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://repo-map/{+repo}` (`?path=<dir>&depth=1-4`) for a live, read-only file tree with directory counts, single-pass cached git recency, live SQLite `entry_anchors`, curated/header labels, and `code-map.md` section discovery (also via `memory-journal-mcp admin repo-map`). For mid-session context recovery (project number, workspace, or agent ID), query `memory://agent-context` / `memory://agent-context/{+repo}` (append `?session_id=<conversation-id>` after context compaction to recover recent link targets), and read `memory://graph` / `memory://graph/{+repo}` to scan workspace-scoped 14-day `edges (prioritized, newest first)` (Tier 0 causal `blocked_by`/`caused`/`resolved` > Tier 1 non-narrative structural > Tier 2 `commit-narrative`, default 15, `?limit=` up to 100) and unlinked IDs without fetching full entry bodies.
 
 ---
 
@@ -167,10 +167,10 @@ memory-journal-mcp/
 │   ├── cli/ (36 files)                      # CLI option parsing, config loading, and admin subcommands
 │   ├── codemode/ (87 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (104 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (107 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (264 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (269 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (29 files)                   # MCP server factory, briefing, and capability wiring
@@ -184,7 +184,7 @@ memory-journal-mcp/
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
 │   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
-│   ├── scripts/ (21 files)                  # Prompt standardization generator and tool-map.json
+│   ├── scripts/ (22 files)                  # Prompt standardization generator and tool-map.json
 │   ├── standard/ (68 files)                 # Direct MCP tool manual test prompts and coordinator workflow
 │   ├── usability/ (69 files)                # Hallucination/fuzzing prompts and coordinator workflow
 │   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map
@@ -197,18 +197,18 @@ memory-journal-mcp/
 │   ├── auth/ (11 files)                     # OAuth 2.1 and scope middleware tests
 │   ├── codemode/ (11 files)                 # Code Mode sandbox isolation and mj.* tests
 │   ├── constants/ (1 file)                  # Instruction module and server-instructions tests
-│   ├── database/ (27 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
+│   ├── database/ (28 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
-│   ├── handlers/ (84 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (85 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (229 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (230 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

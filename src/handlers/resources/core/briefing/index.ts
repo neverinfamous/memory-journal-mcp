@@ -186,6 +186,17 @@ function buildBriefingGraphSection(
         localGit && !localGit.error && localGit.degraded !== true && !localGit.isClean
             ? localGit.dirtyPaths
             : undefined
+    const shownUnfencedTexts: string[] = []
+    for (const e of journal.latestEntries) {
+        if (typeof e.rawDedupText === 'string' && e.rawDedupText.length > 0) {
+            shownUnfencedTexts.push(e.rawDedupText)
+        }
+    }
+    for (const s of journal.sessionSummaries ?? []) {
+        if (typeof s.rawDedupText === 'string' && s.rawDedupText.length > 0) {
+            shownUnfencedTexts.push(s.rawDedupText)
+        }
+    }
     const graphPivots =
         config.graphPivots !== false
             ? buildGraphPivots(
@@ -197,7 +208,8 @@ function buildBriefingGraphSection(
                   ],
                   system.gitHistory?.commits.map((c) => c.hash) ?? [],
                   undefined,
-                  healthyDirtyPaths
+                  healthyDirtyPaths,
+                  shownUnfencedTexts
               )
             : undefined
     const graphStats = buildGraphContext(

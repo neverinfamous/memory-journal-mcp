@@ -58,6 +58,8 @@ const DESTRUCTIVE_ALLOWLIST = [
     'team_merge_tags',
     'team_remove_author_alias',
     'team_remove_member',
+    'team_unlink_entries',
+    'unlink_entries',
 ]
 
 const READ_ONLY_ALLOWLIST = [
@@ -145,8 +147,8 @@ describe('Tool Annotations Invariant', () => {
         else delete process.env['MJ_DB_ENCRYPTION_KEY']
     })
 
-    it('canonical tool inventory contains 110 tools', () => {
-        expect(canonicalTools).toHaveLength(110)
+    it('canonical tool inventory contains 112 tools', () => {
+        expect(canonicalTools).toHaveLength(112)
     })
 
     it('every registered tool has annotations, readOnlyHint, openWorldHint, unique name, and title', () => {

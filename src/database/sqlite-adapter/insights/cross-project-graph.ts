@@ -7,6 +7,11 @@ import {
 } from '../row-helpers.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
 import { expandTagFilterValues } from '../tags.js'
+import {
+    queryConnectedGraphEntries,
+    type GraphEntryRow,
+    type GraphScopeFilters,
+} from './connected-graph-bfs.js'
 
 interface GraphQueryOptions {
     entryId?: number
@@ -15,23 +20,6 @@ interface GraphQueryOptions {
     depth: number
     limit: number
     projectNumber?: number
-}
-
-interface GraphScopeFilters {
-    wsFilter: string
-    wsParam: string[]
-    nxWsFilter: string
-    projSql: string
-    nxProjFilter: string
-    projParam: number[]
-    hasRelType: boolean
-    relTypeSql: string
-    relTypeParam: string[]
-    hasTags: boolean
-    tagSubquery: string
-    tagParams: string[]
-    toPeerScope: string
-    fromPeerScope: string
 }
 
 function buildGraphScopeFilters(
@@ -102,74 +90,6 @@ function buildRelExistsClause(f: GraphScopeFilters): string {
             WHERE r.to_entry_id = mj.id AND r.from_entry_id != r.to_entry_id AND mj_from.deleted_at IS NULL${f.fromPeerScope}${f.relTypeSql}
         )
     )`
-}
-
-function queryConnectedGraphEntries(
-    connection: NativeConnectionManager,
-    entryId: number,
-    depth: number,
-    limit: number,
-    f: GraphScopeFilters
-): GraphEntryRow[] {
-    const sql = `
-        WITH RECURSIVE connected_entries(id, distance) AS (
-            SELECT id, 0 FROM memory_journal mj WHERE mj.id = ? AND mj.deleted_at IS NULL${f.wsFilter}${f.projSql}
-            UNION
-            SELECT DISTINCT
-                CASE
-                    WHEN r.from_entry_id = ce.id THEN r.to_entry_id
-                    ELSE r.from_entry_id
-                END,
-                ce.distance + 1
-            FROM connected_entries ce
-            JOIN relationships r ON r.from_entry_id = ce.id OR r.to_entry_id = ce.id
-            JOIN memory_journal nx ON nx.id = CASE
-                    WHEN r.from_entry_id = ce.id THEN r.to_entry_id
-                    ELSE r.from_entry_id
-                END
-            WHERE ce.distance < ? AND r.from_entry_id != r.to_entry_id AND nx.deleted_at IS NULL${f.nxWsFilter}${f.nxProjFilter}${f.relTypeSql}
-        ),
-        deduped_ce AS (
-            SELECT id, MIN(distance) AS distance
-            FROM connected_entries
-            GROUP BY id
-        ),
-        top_ids AS MATERIALIZED (
-            SELECT ce.id, ce.distance
-            FROM deduped_ce ce
-            CROSS JOIN memory_journal mj ON mj.id = ce.id
-            WHERE mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${f.tagSubquery}
-            ORDER BY ce.distance ASC, ce.id DESC
-            LIMIT ?
-        )
-        SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
-        FROM top_ids top
-        CROSS JOIN memory_journal mj ON mj.id = top.id
-        ORDER BY top.distance ASC, top.id DESC
-    `
-    return connection
-        .getNativeDb()
-        .prepare<unknown[], GraphEntryRow>(sql)
-        .all(
-            entryId,
-            ...f.wsParam,
-            ...f.projParam,
-            depth,
-            ...f.wsParam,
-            ...f.projParam,
-            ...f.relTypeParam,
-            ...f.wsParam,
-            ...f.projParam,
-            ...f.tagParams,
-            limit
-        )
-}
-
-interface GraphEntryRow {
-    id: number
-    entry_type: string
-    content: string
-    is_personal: number
 }
 
 function queryTaggedGraphEntries(

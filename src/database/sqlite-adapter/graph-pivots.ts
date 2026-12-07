@@ -11,6 +11,7 @@
 
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
+import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 import { notCommitNarrativeSql, notSessionSummarySql } from './graph-pivots-signals.js'
 export {
     queryAnchoredEntriesForPaths,
@@ -130,19 +131,20 @@ const ACTIVE_THREAD_DECAY_DAYS = '3.0'
 const ACTIVE_THREAD_INBOUND_CAP = '3.0'
 const ACTIVE_THREAD_OUTBOUND_CAP = '1.5'
 const ACTIVE_THREAD_NARRATIVE_INBOUND_WEIGHT = '0.35'
+const ACTIVE_THREAD_SUPERSEDED_INBOUND_WEIGHT = '0.35'
 const ACTIVE_THREAD_PRIORITY_MULT = '1.25'
 const ACTIVE_THREAD_MAINTENANCE_MULT = '0.25'
 const ACTIVE_THREAD_MIN_PEER_WEIGHT = '0.2'
 
 function buildActiveThreadsSql(fromWs: string, toWs: string): string {
     return `WITH recent_edges AS MATERIALIZED (
-                 SELECT r.from_entry_id, r.to_entry_id, r.created_at
+                 SELECT r.from_entry_id, r.to_entry_id, r.created_at, r.relationship_type
                  FROM relationships r
                  WHERE r.created_at >= ? AND julianday(r.created_at) >= julianday(?)
                    AND r.from_entry_id != r.to_entry_id
              ),
              scoped_edges AS MATERIALIZED (
-                 SELECT re.from_entry_id, re.to_entry_id, re.created_at, mt.timestamp AS to_ts,
+                 SELECT re.from_entry_id, re.to_entry_id, re.created_at, re.relationship_type, mt.timestamp AS to_ts,
                         ${notCommitNarrativeSql('mf')} AS from_non_narrative,
                         MAX(0.0, julianday(?) - julianday(re.created_at)) / ${ACTIVE_THREAD_DECAY_DAYS} AS age_scaled
                  FROM recent_edges re
@@ -154,7 +156,13 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
              ),
              hub_peers AS (
                  SELECT to_entry_id AS hub, from_entry_id AS peer,
-                        MAX((CASE WHEN from_non_narrative = 1 THEN 1.0 ELSE ${ACTIVE_THREAD_NARRATIVE_INBOUND_WEIGHT} END) / (1.0 + age_scaled * age_scaled)) AS weight,
+                        MAX(
+                            (CASE
+                                WHEN from_non_narrative = 0 THEN ${ACTIVE_THREAD_NARRATIVE_INBOUND_WEIGHT}
+                                WHEN relationship_type IN ('evolves_from', 'resolved') THEN ${ACTIVE_THREAD_SUPERSEDED_INBOUND_WEIGHT}
+                                ELSE 1.0
+                            END) / (1.0 + age_scaled * age_scaled)
+                        ) AS weight,
                         1 AS is_inbound
                  FROM scoped_edges
                  GROUP BY to_entry_id, from_entry_id
@@ -194,6 +202,39 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
              FROM top_ids top
              CROSS JOIN memory_journal m ON m.id = top.entry_id
              ORDER BY top.activity_score DESC, top.recent_links DESC, top.entry_id DESC`
+}
+
+/**
+ * Find live in-scope target entry IDs superseded (`evolves_from` or `resolved`) by any of `sourceIds`,
+ * probing covering `idx_relationships_from_to_type` so briefing `Active threads` can deprioritize
+ * older ancestors of decisions/fixes already shown in `Latest:` or `Summary:`.
+ */
+export function querySupersededTargets(
+    db: Database,
+    sourceIds: readonly number[],
+    workspaceId?: string
+): Set<number> {
+    const out = new Set<number>()
+    const cleanIds = [...new Set(sourceIds.filter((id) => Number.isInteger(id) && id > 0))]
+    if (cleanIds.length === 0) return out
+    const { scoped, id: ws } = scopeOf(workspaceId)
+    const wsClause = scoped ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
+    const wsParams = scoped ? [ws, ws] : []
+    for (const { placeholders, params } of bucketInParams(cleanIds, SCOPED_IN_PARAM_BUCKETS)) {
+        const rows = db
+            .prepare<unknown[], { target_id: number }>(
+                `SELECT DISTINCT r.to_entry_id AS target_id
+                 FROM relationships r
+                 CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
+                 CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL
+                 WHERE r.from_entry_id IN (${placeholders})
+                   AND r.relationship_type IN ('evolves_from', 'resolved')
+                   AND r.from_entry_id != r.to_entry_id${wsClause}`
+            )
+            .all(...params, ...wsParams)
+        for (const row of rows) out.add(row.target_id)
+    }
+    return out
 }
 
 export function queryActiveThreads(
@@ -347,7 +388,10 @@ export function queryRecentNeighborhood(
 
     const edgeRows = db
         .prepare<unknown[], { from_id: number; to_id: number; type: string }>(
-            `WITH recent AS MATERIALIZED (
+            `WITH cn_tag AS MATERIALIZED (
+                 SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+             ),
+             recent AS MATERIALIZED (
                  SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
              ),
              recent_rels AS (
@@ -365,7 +409,19 @@ export function queryRecentNeighborhood(
              FROM recent_rels r
              CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
              CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL${endpointWs}
-             ORDER BY r.id DESC
+             ORDER BY
+                 CASE
+                     WHEN r.relationship_type IN ('blocked_by', 'caused', 'resolved') THEN 0
+                     WHEN NOT EXISTS (
+                         SELECT 1 FROM cn_tag ct
+                         CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.id
+                     ) OR NOT EXISTS (
+                         SELECT 1 FROM cn_tag ct
+                         CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.id
+                     ) THEN 1
+                     ELSE 2
+                 END ASC,
+                 r.id DESC
              LIMIT ?`
         )
         .all(...(scoped ? [JSON.stringify(recentIds), ws, ws, edgeLimit] : [JSON.stringify(recentIds), edgeLimit]))

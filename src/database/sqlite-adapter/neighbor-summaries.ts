@@ -49,7 +49,10 @@ function buildNeighborSummarySql(
     // [INVARIANT] Defer entry_type, 512-byte content preview, timestamp, and author hydration
     // until after ROW_NUMBER() + WHERE rn <= ? caps hub edges to avoid copying wide strings into 3 temp B-trees.
     return `
-        WITH ranked AS (
+        WITH cn_tag AS MATERIALIZED (
+            SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+        ),
+        ranked AS (
             SELECT
                 anchor_id, peer_id, direction, relationship_type,
                 ROW_NUMBER() OVER (
@@ -58,9 +61,15 @@ function buildNeighborSummarySql(
                         WHEN 'blocked_by' THEN 0
                         WHEN 'caused' THEN 1
                         WHEN 'resolved' THEN 2
-                        WHEN 'evolves_from' THEN 3
-                        ELSE 4
-                    END ASC, rel_id DESC
+                        WHEN 'implements' THEN 3
+                        WHEN 'evolves_from' THEN 4
+                        ELSE 5
+                    END ASC,
+                    EXISTS (
+                        SELECT 1 FROM cn_tag ct
+                        CROSS JOIN entry_tags et ON et.entry_id = peer_id AND et.tag_id = ct.id
+                    ) ASC,
+                    rel_id DESC
                 ) AS rn
             FROM (
                 SELECT

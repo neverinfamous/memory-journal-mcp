@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: December 6, 2026
+> Last updated: December 7, 2026
 
 ---
 
@@ -219,8 +219,8 @@ src/
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   ├── vector-and-admin-interfaces.ts # Vector, insight, graph & backup interface contracts
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-034)
-│   │   ├── 001-init.ts ... 034-add-anchor-reviewed-at.ts
+│   ├── migrations/                       # Versioned database migrations (001-035)
+│   │   ├── 001-init.ts ... 035-canonicalize-relationships-and-covering-indexes.ts
 │   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry
@@ -240,7 +240,8 @@ src/
 │       ├── backup-ddl-validators.ts      # Strict SQLite DDL allowlist validators for backup restore
 │       ├── restore-lock.ts               # Maintenance lock coordination during DB restore
 │       ├── tags.ts                       # Tag CRUD and merge operations
-│       ├── relationships.ts              # Entry relationship operations
+│       ├── relationships.ts              # Entry relationship query & graph operations
+│       ├── relationship-mutations.ts     # Atomic idempotent relationship link & unlink mutations
 │       ├── graph-pivots.ts               # 14-day active threads, degrees, linkage & commit-ref SQL queries
 │       ├── graph-pivots-anchors.ts       # Shared-anchor peer lookup & ISO recency helpers
 │       ├── graph-pivots-signals.ts       # Conditional briefing signal queries (blockers, stale anchors, dirty-file overlap)
@@ -256,6 +257,7 @@ src/
 │       ├── schema-errors.ts              # SQLite constraint/schema error mapping
 │       ├── vector-operations.ts          # sqlite-vec storage & lookup operations
 │       ├── insights/                     # Insight query modules
+│       │   ├── connected-graph-bfs.ts    # Single-visit batched frontier BFS graph traversal
 │       │   ├── cross-project.ts          # Cross-project correlation queries
 │       │   ├── cross-project-graph.ts    # Cross-project graph traversal helpers
 │       │   ├── entry-digest-queries.ts   # Digest summary SQL queries
@@ -401,10 +403,12 @@ src/
     │   │   └── dummy-healing/            # Fallback handlers for hallucinated tool names (index.ts, alias-catalog.ts, cached-tool-lookup.ts, directory-search.ts, entry-fallbacks.ts, fs-fallbacks.ts, fs-view-helpers.ts, mcp-fallbacks.ts, mcp-prompt-fallbacks.ts, regex-safety.ts)
     │   ├── search/                       # Search tool group (index.ts, schemas.ts, helpers.ts, auto.ts, fts.ts, search-entries.ts, date-range-search.ts, semantic-search.ts, semantic-branch.ts, semantic-candidate-hydration.ts, semantic-search-helpers.ts, cross-team.ts, cross-team-schemas.ts, hybrid.ts, hybrid-branch.ts, merge-cursors.ts, result-enrichment.ts, team-search-access.ts, team-search-helpers.ts, misc-tools.ts)
     │   ├── analytics.ts                  # Analytics tool group
-    │   ├── relationships.ts              # Relationships tool group
+    │   ├── relationships.ts              # Relationships tool group (link_entries, unlink_entries, visualize_relationships)
     │   ├── relationship-linking.ts       # Relationship auto-linking & validation helpers
     │   ├── relationship-normalizers.ts   # Relationship alias & target normalization helpers
     │   ├── relationship-schemas.ts       # Relationships Zod input/output schemas
+    │   ├── relationship-unlink.ts        # unlink_entries tool handler & scope checks
+    │   ├── relationship-unlink-schemas.ts # unlink_entries Zod input/output schemas
     │   ├── io/                           # IO tool group
     │   │   ├── index.ts                  # Barrel
     │   │   ├── schemas.ts                # IO Zod input/output schemas
@@ -438,12 +442,14 @@ src/
     │   │   ├── rbac-scope-target.ts      # Team RBAC workspace/project target resolution
     │   │   ├── io-scope-helpers.ts       # Team IO workspace/project scoping helpers
     │   │   ├── schemas.ts                # Team schema barrel
-    │   │   ├── schemas/                  # Split team Zod schemas (admin-batch-schemas.ts, analytics-vector-schemas.ts, collaboration-schemas.ts, core-search-output-schemas.ts, core-search-schemas.ts, io-backup-schemas.ts, search-preprocessors.ts)
+    │   │   ├── schemas/                  # Split team Zod schemas (admin-batch-schemas.ts, analytics-vector-schemas.ts, collaboration-schemas.ts, core-search-output-schemas.ts, core-search-schemas.ts, io-backup-schemas.ts, relationship-schemas.ts, search-preprocessors.ts)
     │   │   ├── admin-tools/              # Team admin CRUD & batch tools (index.ts, crud.ts, batch.ts, batch-create-helpers.ts, batch-create-hydration.ts, batch-delete-helpers.ts, batch-prefetch-helpers.ts, batch-update-validation.ts, create-author-helper.ts, merge-tags-tool.ts, ownership-helper.ts, team-pk-scope-helpers.ts)
     │   │   ├── core-tools.ts             # Core team tools (create, get_by_id, get_recent, list_tags)
     │   │   ├── search-tools.ts           # Search team tools (search, search_by_date_range)
     │   │   ├── analytics-tools.ts        # Analytics team tools (get_statistics, cross_project_insights, collaboration_matrix)
-    │   │   ├── relationship-tools.ts     # Relationship team tools (link, visualize)
+    │   │   ├── relationship-tools.ts     # Relationship team tools (link, unlink, visualize)
+    │   │   ├── relationship-unlink-tools.ts # team_unlink_entries handler & author ownership guard
+    │   │   ├── relationship-visualize-helpers.ts # team_visualize_relationships filtering & typed Mermaid helpers
     │   │   ├── export-tools.ts           # Export team tool (export_entries + cap/markdown helpers)
     │   │   ├── io-tools.ts               # IO team tools (export_markdown, import_markdown, import_external)
     │   │   ├── backup-tools.ts           # Backup team tools (backup, list_backups)
@@ -569,9 +575,9 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | **GitHub** | `get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, `create_github_project`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, `get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`, `get_repo_insights`, `get_copilot_reviews` |
 | **IO** | `export_entries`, `export_markdown`, `import_markdown`, `import_external` |
 | **Journal Core** | `create_entry`, `get_entry_by_id`, `get_recent_entries`, `get_entry_history`, `list_tags`, `test_simple`, `trigger_progress`, `test_error_handling`, `mark_anchors_stale` |
-| **Relationships** | `link_entries`, `visualize_relationships` |
+| **Relationships** | `link_entries`, `unlink_entries`, `visualize_relationships` |
 | **Search** | `search_entries`, `search_by_date_range`, `semantic_search`, `get_vector_index_stats`, `list_deleted_entries`, `cross_team_search` |
-| **Team** | `team_create_entry`, `team_get_entry_by_id`, `team_get_recent`, `team_list_tags`, `team_search`, `team_search_by_date_range`, `team_list_deleted_entries`, `team_update_entry`, `team_delete_entry`, `team_restore_entry`, `team_merge_tags`, `team_batch_create_entries`, `team_batch_update_entries`, `team_batch_delete_entries`, `team_get_statistics`, `team_get_cross_project_insights`, `team_get_collaboration_matrix`, `team_link_entries`, `team_visualize_relationships`, `team_export_entries`, `team_export_markdown`, `team_import_markdown`, `team_import_external`, `team_backup`, `team_list_backups`, `team_semantic_search`, `team_get_vector_index_stats`, `team_rebuild_vector_index`, `team_add_to_vector_index`, `team_add_member`, `team_remove_member`, `team_update_member_role`, `team_list_members`, `team_get_member`, `team_add_author_alias`, `team_remove_author_alias`, `team_list_author_aliases`, `team_resolve_author`, `team_consolidate_authors` |
+| **Team** | `team_create_entry`, `team_get_entry_by_id`, `team_get_recent`, `team_list_tags`, `team_search`, `team_search_by_date_range`, `team_list_deleted_entries`, `team_update_entry`, `team_delete_entry`, `team_restore_entry`, `team_merge_tags`, `team_batch_create_entries`, `team_batch_update_entries`, `team_batch_delete_entries`, `team_get_statistics`, `team_get_cross_project_insights`, `team_get_collaboration_matrix`, `team_link_entries`, `team_unlink_entries`, `team_visualize_relationships`, `team_export_entries`, `team_export_markdown`, `team_import_markdown`, `team_import_external`, `team_backup`, `team_list_backups`, `team_semantic_search`, `team_get_vector_index_stats`, `team_rebuild_vector_index`, `team_add_to_vector_index`, `team_add_member`, `team_remove_member`, `team_update_member_role`, `team_list_members`, `team_get_member`, `team_add_author_alias`, `team_remove_author_alias`, `team_list_author_aliases`, `team_resolve_author`, `team_consolidate_authors` |
 <!-- END: TOOL_MAPPING -->
 
 ### Utility Files (no tools, shared helpers)
@@ -585,7 +591,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `error-fields-mixin.ts`                     | Re-export stub → `utils/errors/error-response-fields.ts` (canonical SSoT)                                                                     |
 | `../version.ts`                             | Version SSoT — reads `package.json`, exports `VERSION`                                                                                        |
 | `git-staleness.ts` / `git-schemas.ts`       | Anchor staleness resolution & evaluation helpers + Git History Zod schemas                                                                    |
-| `relationship-linking.ts` / `relationship-schemas.ts` | Relationship auto-linking & validation helpers + Relationships Zod schemas                                                          |
+| `relationship-linking.ts` / `relationship-schemas.ts` / `relationship-unlink-schemas.ts` | Relationship auto-linking & validation helpers + Relationships/Unlink Zod schemas |
 | `core/create-entry-helpers.ts` / `core/dummy-healing/` | Entry payload/vector/team-share helpers + hallucinated tool/fs fallback redirections                                               |
 | `admin/batch-create-helpers.ts` / `admin/batch-vector-helpers.ts` | Batch create validation/indexing + workspace-scoped batch delete & vector cleanup helpers                                       |
 | `team/admin-tools/batch-delete-helpers.ts`  | Team batch delete ownership enforcement, execution, and vector cleanup helpers                                                                |

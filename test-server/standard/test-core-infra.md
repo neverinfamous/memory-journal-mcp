@@ -38,7 +38,7 @@
 | Health team block  | Read `memory://health` | Includes `teamDatabase` block with `configured`, `database`, `backups` (requires `TEAM_DB_PATH`) |
 | Statistics         | `get_statistics(workspace_id: "test-ws", project_number: 999)` | Returns `structuredContent` with entry counts, types, periods           |
 | Enhanced analytics | `get_statistics(workspace_id: "test-ws", project_number: 999)` | Returns `decisionDensity`, `relationshipComplexity`, `activityTrend`, `causalMetrics` |
-| Database Indexes   | Verify via `tests/database/native-connection.test.ts` or SQLite `PRAGMA index_list('memory_journal')` | Active composite/partial indexes (`idx_memory_journal_recent`, `idx_memory_journal_ws_active_recent`, `idx_memory_journal_type_timestamp`, `idx_memory_journal_ws_recent`, `idx_memory_journal_ws_proj_recent`, `idx_memory_journal_project_recent`) exist; legacy `idx_memory_journal_active_timestamp` and `idx_memory_journal_active_recent` remain pruned |
+| Database Indexes   | Verify via `tests/database/native-connection.test.ts`, `tests/database/migration-035-relationships.test.ts`, or SQLite `PRAGMA index_list('memory_journal')` / `PRAGMA index_list('relationships')` | Active composite/partial/covering indexes (`idx_memory_journal_recent`, `idx_memory_journal_ws_active_recent`, `idx_memory_journal_type_timestamp`, `idx_memory_journal_ws_recent`, `idx_memory_journal_ws_proj_recent`, `idx_memory_journal_project_recent`, `idx_relationships_from_to_type`, `idx_relationships_to_from_type`, 5-col `idx_relationships_created_at`) exist; legacy `idx_memory_journal_active_timestamp`, `idx_memory_journal_active_recent`, `idx_relationships_from`, and `idx_relationships_to` remain pruned |
 | Repo Auto-Resolve  | `create_entry(content: "auto-resolve", repo: "memory-journal-mcp")` | `healAgentHallucinations` + `resolveProjectContext` resolve `"memory-journal-mcp"` to `workspaceId: "memory-journal-mcp"`, `projectNumber: 5` from `projectRegistry` (verify `repo`-only via Vitest when `PreToolUse` requires explicit scope; permanently delete any live disposable entry afterward) |
 | Latency resource   | Read `memory://metrics/latency` | Returns YAML per-tool percentile data (`p50_ms`, `p95_ms`, `p99_ms`, `min_ms`, `max_ms`, `count`) after prior tool calls, or graceful empty note if no tool calls have been recorded |
 
@@ -73,7 +73,7 @@ $env:PLAYWRIGHT_WORKERS='1'; pnpm exec playwright test --workers=1 --retries=0 t
 | Check               | Expected                                                             |
 | ------------------- | -------------------------------------------------------------------- |
 | Instruction levels  | `essential` (~1.4K) < `detailed` (~3.7K) < `full` (~7.0K tokens) via `--instruction-level` |
-| Tool annotations    | 110 tools, all with `annotations`                                    |
+| Tool annotations    | 112 tools, all with `annotations`                                    |
 | Filter instructions | Output confirms correct filtering of config sections                 |
 | Prompts API         | Successfully fetches and parses all 32 prompts                       |
 | Progress            | Both native and code-mode progress APIs successfully complete        |
@@ -102,7 +102,7 @@ $env:PLAYWRIGHT_WORKERS='1'; pnpm exec playwright test --workers=1 --retries=0 t
 - `memory://health` shows DB stats, vector index health, and `teamDatabase` block.
 - `memory://briefing` returns complete `text/markdown` table with expected context (respecting `BRIEFING_*` flags), while `memory://rules` and `memory://skills` serve rules/skills metadata.
 - Server instructions length respects `--instruction-level`: `essential` (~1.4K tokens) < `detailed` (~3.7K) < `full` (~7.0K).
-- 110 tools total registered and annotated correctly.
+- 112 tools total registered and annotated correctly.
 - `get_statistics` returns all 4 enhanced analytics metrics (`decisionDensity`, `relationshipComplexity`, `activityTrend`, `causalMetrics`).
 - `memory://github/status` returns compact JSON with CI, issues, PRs, Kanban summary, and milestones.
 - Verified that active composite and partial performance indexes exist (`idx_memory_journal_recent`, `idx_memory_journal_ws_active_recent`, `idx_memory_journal_type_timestamp`, etc.) and legacy shadowed indexes remain pruned.

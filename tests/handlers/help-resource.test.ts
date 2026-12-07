@@ -30,7 +30,7 @@ describe('Help Resource Handlers', () => {
 
         const result = (await rootHelp!.handler('memory://help', getContext())) as any
         expect(result.data.totalGroups).toBeGreaterThan(0)
-        expect(result.data.totalTools).toBe(110)
+        expect(result.data.totalTools).toBe(112)
         expect(result.data.staticTopics).toEqual(['gotchas', 'templates'])
         expect(result.data.groups.some((g: any) => g.name === 'core')).toBe(true)
         expect(result.data.groups.some((g: any) => g.name === 'search')).toBe(true)

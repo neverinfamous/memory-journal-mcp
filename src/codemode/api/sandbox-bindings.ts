@@ -162,6 +162,9 @@ function buildCoreNamespaceAndMethodBindings(
         mark_anchors_stale: api.core['markAnchorsStale'],
         semanticSearch: api.search['semanticSearch'],
         linkEntries: api.relationships['linkEntries'],
+        link_entries: api.relationships['linkEntries'],
+        unlinkEntries: api.relationships['unlinkEntries'],
+        unlink_entries: api.relationships['unlinkEntries'],
         mergeTags: api.admin['mergeTags'],
         exportEntries: api.io['exportEntries'],
 

@@ -196,7 +196,7 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 | `core`          | Entry creation/read/history, tags, resource & briefing helpers, anchor staleness, test                                                                                                              |
 | `search`        | Text search, date range, semantic, vector stats, deleted entries, cross-team                                                                                                                        |
 | `analytics`     | Statistics, cross-project insights                                                                                                                                                                  |
-| `relationships` | Link entries, visualize graphs                                                                                                                                                                      |
+| `relationships` | Link/unlink entries, visualize graphs                                                                                                                                                               |
 | `io`            | JSON/Markdown export, Markdown directory import/export, and external knowledge base import (Notion, Obsidian, Logseq)                                                                               |
 | `admin`         | Update configuration, project registry management, entry update/delete/restore, rebuild/add to vector index, merge tags, search audit log, auto-prune, database optimization (`optimize_database`), bulk operations (batch create/update/delete) |
 | `github`        | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews**                                                                                                |
@@ -549,7 +549,7 @@ For production deployments, enable OAuth 2.1 authentication on the HTTP transpor
 | Scope   | Tool Groups                                                                                                                                                    |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness), admin (get_project, list_projects)` |
-| `write` | `github (+ all read groups and create_entry / link_entries / mark_anchors_stale / check_entry_staleness / import_external / import_markdown / export_markdown)` |
+| `write` | `github (+ all read groups and create_entry / link_entries / unlink_entries / mark_anchors_stale / check_entry_staleness / import_external / import_markdown / export_markdown)` |
 | `team`  | `team (non-admin), cross_team_search (dedicated team collaboration scope; combine with read/write for personal journal access)`                                |
 | `audit` | `memory://audit`, `search_audit_log`, `memory://metrics/users`, OAuth `GET /metrics`, and Prometheus per-user metrics (included in admin/full) |
 | `admin` | `admin (except get_project / list_projects / search_audit_log), backup, codemode, team admin tools (+ all read/write/team/audit groups)`                     |

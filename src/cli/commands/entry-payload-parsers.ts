@@ -24,7 +24,11 @@ const CLI_RELATION_TYPE_ALIASES: Readonly<Record<string, RelationshipType>> = {
     depends_on: 'blocked_by',
     relates_to: 'references',
     related_to: 'references',
+    duplicates: 'references',
     builds_on: 'evolves_from',
+    continues: 'evolves_from',
+    evolves: 'evolves_from',
+    supersedes: 'evolves_from',
 }
 
 /** Enforce 1..50,000 non-empty content bounds matching MCP Create/UpdateEntrySchema. */

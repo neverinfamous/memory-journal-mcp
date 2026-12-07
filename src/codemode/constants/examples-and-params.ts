@@ -36,6 +36,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     ],
     relationships: [
         'mj.relationships.linkEntries({ from_entry_id: 1, to_entry_id: 2, relationship_type: "implements" })',
+        'mj.relationships.unlinkEntries({ from_entry_id: 1, to_entry_id: 2, relationship_type: "implements" })',
         'mj.relationships.visualizeRelationships({ entry_id: 1 })',
     ],
     io: [
@@ -126,6 +127,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     // Relationships
     linkEntries: ['from_entry_id', 'to_entry_id', 'relationship_type'],
     link_entries: ['from_entry_id', 'to_entry_id', 'relationship_type'],
+    unlinkEntries: ['from_entry_id', 'to_entry_id', 'relationship_type'],
+    unlink_entries: ['from_entry_id', 'to_entry_id', 'relationship_type'],
     visualizeRelationships: 'entry_id',
     visualize_relationships: 'entry_id',
 
@@ -192,6 +195,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     teamBatchUpdateEntries: 'updates',
     teamBatchDeleteEntries: 'entry_ids',
     teamLinkEntries: ['from_entry_id', 'to_entry_id', 'relationship_type'],
+    teamUnlinkEntries: ['from_entry_id', 'to_entry_id', 'relationship_type'],
     teamVisualizeRelationships: 'entry_id',
     teamExportEntries: 'format',
     teamExportMarkdown: 'output_dir',

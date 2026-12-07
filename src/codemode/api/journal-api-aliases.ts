@@ -374,11 +374,16 @@ function wireSilentTeamFallbackRouting(deps: ProjectAndTeamAliasDeps): void {
                     : typeof p['tag'] === 'string'
                       ? p['tag']
                       : undefined
+            const relType = p['relationship_type'] ?? p['relationshipType']
+            const includeContent = p['include_content'] ?? p['includeContent']
             return {
                 ...(p['entry_id'] !== undefined ? { entry_id: p['entry_id'] } : {}),
                 ...(firstTag !== undefined ? { tag: firstTag } : {}),
+                ...(relType !== undefined ? { relationship_type: relType } : {}),
                 ...(p['depth'] !== undefined ? { depth: p['depth'] } : {}),
                 ...(p['limit'] !== undefined ? { limit: p['limit'] } : {}),
+                ...(includeContent !== undefined ? { include_content: includeContent } : {}),
+                ...(p['format'] !== undefined ? { format: p['format'] } : {}),
                 ...(p['session_id'] !== undefined ? { session_id: p['session_id'] } : {}),
                 ...(p['workspace_id'] !== undefined ? { workspace_id: p['workspace_id'] } : {}),
                 ...(p['project_number'] !== undefined ? { project_number: p['project_number'] } : {}),

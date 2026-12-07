@@ -149,7 +149,7 @@ return {
 - search_entries gracefully falls back to fuzzy Levenshtein matching via Code Mode when fuzzy_match is true and FTS yields zero results
 - search_entries filters work: issue_number, pr_status, workflow_run_id, workspace_id, is_personal, tags, entry_type, start_date, end_date, anchor_path, exclude_invalidated_anchors, min_trust_score, validation_status, session_id
 - mj_execute_code top-level session_id does NOT auto-filter inner searchEntries / teamSearch / crossTeamSearch calls (explicit session_id filter still narrows)
-- search_entries supports compact, max_content_chars, include_neighbors, universal include_highlights, and surfaces matchStrategy
+- search_entries supports compact, max_content_chars, include_neighbors (ranking causal > `implements` > `evolves_from` and non-`commit-narrative` peers first), universal include_highlights, and surfaces matchStrategy
 - get_vector_index_stats returns available, itemCount, modelName, dimensions, and formatVersionStale
 - Cross-DB search returns entries with source: 'personal' and source: 'team'
 - search_by_date_range with filters (entry_type, tags, is_personal) works

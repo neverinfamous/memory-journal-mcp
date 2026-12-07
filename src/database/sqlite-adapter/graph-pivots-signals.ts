@@ -99,7 +99,7 @@ export function queryOpenBlockers(
                AND NOT EXISTS (
                    SELECT 1 FROM relationships res
                    CROSS JOIN memory_journal rm ON rm.id = res.from_entry_id AND rm.deleted_at IS NULL${resWs}
-                   WHERE res.relationship_type IN ('resolved', 'resolves')
+                   WHERE res.relationship_type = 'resolved'
                      AND res.from_entry_id != res.to_entry_id
                      AND (res.to_entry_id = r.from_entry_id OR res.to_entry_id = r.to_entry_id)
                )

@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Relationships Tool Group
 
-**Scope:** Deterministic verification of the Relationships tool group (`link_entries`) against strict error handling constraints.
+**Scope:** Deterministic verification of the Relationships tool group (`link_entries`, `unlink_entries`) against strict error handling constraints.
 
 **Prerequisites:**
 
@@ -22,13 +22,15 @@
 
 ## 1. Zod Boundary & Type Mismatch Matrix
 
-| Tool                      | Happy Path         | Domain Error Test                                                       | Zod Empty Param (`{}`)            | Zod Type Mismatch             |
-| ------------------------- | ------------------ | ----------------------------------------------------------------------- | --------------------------------- | ----------------------------- |
-| `link_entries`            | Link valid entries | `from_entry_id: 999999` (not found)                                     | ⚠️ Should return validation error | `from_entry_id: "abc"`        |
+| Tool                      | Happy Path                                                         | Domain Error Test                                                                                           | Zod Empty Param (`{}`)            | Zod Type Mismatch             |
+| ------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------- | ----------------------------- |
+| `link_entries`            | Link valid entries (`workspace_id: "test-ws", project_number: 999`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"` (`VALIDATION_ERROR`)          | ⚠️ Should return validation error | `from_entry_id: "abc"`        |
+| `unlink_entries`          | Unlink specific type & all directed edges (`deleted`, `deleted_count`) | `from_entry_id: 999999` (`RESOURCE_NOT_FOUND`), self-loop, `workspace_id: "*"` (`VALIDATION_ERROR`)          | ⚠️ Should return validation error | `from_entry_id: "abc"`        |
 
 ### Specific Domain Checks
 
-- **Duplicate Links**: Ensure calling `link_entries` with exactly the same parameters twice correctly returns `duplicate: true`.
+- **Duplicate Links**: Ensure calling `link_entries` with the same `(from_entry_id, to_entry_id, relationship_type)` twice returns atomic `{ success: true, duplicate: true }` and all 9 legacy synonyms normalize cleanly.
+- **Idempotent Unlinks**: Ensure calling `unlink_entries` on a missing edge returns `{ success: true, deleted: false, deleted_count: 0 }` and omitting `relationship_type` deletes all directed edges `(from -> to)` while preserving reverse `(to -> from)`.
 - **Visualize Tags**: Ensure `visualize_relationships` gracefully handles valid queries using tags instead of entry IDs.
 
 ## Success Criteria
@@ -36,4 +38,4 @@
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - Unknown entries gracefully rejected without raw `-32602` crashes.
-- Duplicate detection triggers reliably.
+- Duplicate detection and idempotent `unlink_entries` (`deleted`, `deleted_count`) trigger reliably.

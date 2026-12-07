@@ -53,9 +53,9 @@
 | Commits by Issue   | `memory://commits/5/by-issue`                                   | `{ projectNumber: 5, issues, _meta }` grouped by referenced GitHub issue                                                            |
 | Commits by PR      | `memory://commits/5/by-pr`                                      | `{ projectNumber: 5, pullRequests, _meta }` grouped by referenced GitHub PR                                                         |
 | Staleness project  | `memory://staleness/5`                                          | `{ project_number: 5, status, last_5_entries, tag_breakdown, type_breakdown, weekly_trend, _meta }`                                 |
-| Graph by repo      | `memory://graph/memory-journal-mcp`                             | Repo-scoped 14-day Markdown relationship neighborhood, degrees (`↔N`), and unlinked IDs                                             |
+| Graph by repo      | `memory://graph/memory-journal-mcp`                             | Repo-scoped 14-day Markdown relationship neighborhood (`edges (prioritized, newest first)`), degrees (`↔N`), and unlinked IDs                                       |
 | Repo map by repo   | `memory://repo-map/memory-journal-mcp`                          | Repo-scoped Markdown directory tree, live file counts, cached git recency, code-map summary, and SQLite entry anchors               |
-| Help group detail  | `memory://help/<group>`                                         | Test all 11 API groups (`core`..`codemode`, JSON), `export` alias (`io`), and static topics (`gotchas`, `templates`, `text/markdown`) |
+| Help group detail  | `memory://help/<group>`                                         | Test all 11 API groups (`core`..`codemode`, JSON, including `relationships` 3 tools w/ `unlink_entries` and `team` 40 tools w/ `team_unlink_entries`), `export` alias (`io`), and static topics (`gotchas`, `templates`, `text/markdown`) |
 
 ### 1.3 Template Resources — Error & Boundary Paths
 

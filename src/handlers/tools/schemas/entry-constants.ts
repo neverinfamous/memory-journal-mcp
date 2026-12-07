@@ -178,13 +178,19 @@ const RELATIONSHIP_SOURCE_KEYS = [
 ] as const
 
 export const RELATIONSHIP_TYPE_SYNONYMS: Readonly<Record<string, string>> = {
+    builds_on: 'evolves_from',
     continues: 'evolves_from',
     evolves: 'evolves_from',
+    supersedes: 'evolves_from',
     follows_up: 'evolves_from',
     documents: 'clarifies',
     explains: 'clarifies',
     summarizes: 'clarifies',
-    related_to: 'relates_to',
+    relates_to: 'references',
+    related_to: 'references',
+    duplicates: 'references',
+    depends_on: 'blocked_by',
+    resolves: 'resolved',
 }
 
 /** Normalize common relationship type synonyms (preserving `'caused_by'` so targeted guidance fires). */

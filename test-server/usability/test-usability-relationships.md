@@ -8,7 +8,7 @@ This prompt instructs you to organically test the structural boundaries, data in
 
 Use the following tools in this test pass:
 
-`link_entries`, `visualize_relationships`
+`link_entries`, `unlink_entries`, `visualize_relationships`
 
 **Instructions:**
 

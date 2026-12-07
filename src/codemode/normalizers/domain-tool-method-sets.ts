@@ -62,6 +62,10 @@ export const LINK_METHODS: ReadonlySet<string> = new Set([
     'link_entries', 'linkEntries', 'team_link_entries', 'teamLinkEntries',
 ])
 
+export const UNLINK_METHODS: ReadonlySet<string> = new Set([
+    'unlink_entries', 'unlinkEntries', 'team_unlink_entries', 'teamUnlinkEntries',
+])
+
 export const RECENT_METHODS: ReadonlySet<string> = new Set([
     'get_recent_entries', 'getRecentEntries', 'team_get_recent', 'teamGetRecent',
 ])

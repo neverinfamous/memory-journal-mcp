@@ -10,10 +10,13 @@ import { isRecord } from '../../utils/type-guards.js'
 const REL_SYNONYMS: Record<string, string> = {
     resolves: 'resolved',
     relates_to: 'references',
+    related_to: 'references',
+    duplicates: 'references',
     depends_on: 'blocked_by',
     builds_on: 'evolves_from',
     continues: 'evolves_from',
     evolves: 'evolves_from',
+    supersedes: 'evolves_from',
 }
 
 function normalizeRelType(raw: unknown): unknown {
@@ -124,6 +127,73 @@ export function normalizeLinkEntriesInput(raw: unknown): unknown {
     if (relVal !== undefined) out['relationship_type'] = relVal
     const descVal = raw['description'] ?? raw['message'] ?? raw['text']
     if (descVal !== undefined) out['description'] = descVal
+    if (raw['project_number'] !== undefined) {
+        out['project_number'] = coercePositiveId(raw['project_number'])
+    }
+    return out
+}
+
+const UNLINK_ALIASES = [
+    'from',
+    'to',
+    'from_id',
+    'to_id',
+    'source_id',
+    'target_id',
+    'type',
+    'rel',
+] as const
+
+const UNLINK_ALIAS_SET = new Set<string>(UNLINK_ALIASES)
+
+export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
+    if (!isRecord(raw)) return raw
+    const needsNorm =
+        hasAnyKey(raw, UNLINK_ALIASES) ||
+        typeof raw['from_entry_id'] === 'string' ||
+        typeof raw['to_entry_id'] === 'string' ||
+        typeof raw['project_number'] === 'string' ||
+        (typeof raw['relationship_type'] === 'string' && Object.hasOwn(REL_SYNONYMS, raw['relationship_type']))
+    if (!needsNorm) return raw
+
+    const fromCandidates = [raw['from_entry_id'], raw['from_id'], raw['from'], raw['source_id']].map(
+        coercePositiveId
+    )
+    if (raw['from_id'] !== undefined || raw['from'] !== undefined || raw['source_id'] !== undefined) {
+        assertNoDefinedConflict(
+            fromCandidates,
+            "Conflicting values provided for 'from_entry_id' and its aliases."
+        )
+    }
+    const toCandidates = [raw['to_entry_id'], raw['to_id'], raw['to'], raw['target_id']].map(
+        coercePositiveId
+    )
+    if (raw['to_id'] !== undefined || raw['to'] !== undefined || raw['target_id'] !== undefined) {
+        assertNoDefinedConflict(
+            toCandidates,
+            "Conflicting values provided for 'to_entry_id' and its aliases."
+        )
+    }
+    const relCandidates = [raw['relationship_type'], raw['type'], raw['rel']].map((v) =>
+        v !== undefined ? normalizeRelType(v) : undefined
+    )
+    if (raw['type'] !== undefined || raw['rel'] !== undefined) {
+        assertNoDefinedConflict(
+            relCandidates,
+            "Conflicting values provided for 'relationship_type' and its aliases."
+        )
+    }
+
+    const out: Record<string, unknown> = {}
+    for (const k in raw) {
+        if (Object.hasOwn(raw, k) && !UNLINK_ALIAS_SET.has(k)) out[k] = raw[k]
+    }
+    const fromVal = fromCandidates.find((v) => v !== undefined)
+    if (fromVal !== undefined) out['from_entry_id'] = fromVal
+    const toVal = toCandidates.find((v) => v !== undefined)
+    if (toVal !== undefined) out['to_entry_id'] = toVal
+    const relVal = relCandidates.find((v) => v !== undefined)
+    if (relVal !== undefined) out['relationship_type'] = relVal
     if (raw['project_number'] !== undefined) {
         out['project_number'] = coercePositiveId(raw['project_number'])
     }

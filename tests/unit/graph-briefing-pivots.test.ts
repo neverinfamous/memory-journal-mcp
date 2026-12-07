@@ -1001,7 +1001,7 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )
         const planText = (planRows[0]?.values ?? []).map((row) => String(row[3] ?? '')).join('\n')
         expect(planText).toContain('SEARCH m USING INDEX')
-        expect(planText).toContain('SEARCH r USING INDEX idx_relationships_from')
+        expect(planText).toContain('idx_relationships_from_to_type')
         expect(planText).not.toContain('SCAN r')
     })
 

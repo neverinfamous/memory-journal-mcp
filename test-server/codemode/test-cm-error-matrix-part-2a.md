@@ -84,6 +84,7 @@ return {
 ```javascript
 // Test code:
 const linkEmpty = await mj.relationships.linkEntries({})
+const unlinkEmpty = await mj.relationships.unlinkEntries({})
 const vizEmpty = await mj.relationships.visualizeRelationships({})
 
 const linkBadSource = await mj.relationships.linkEntries({
@@ -101,13 +102,19 @@ const linkBadType = await mj.relationships.linkEntries({
   to_entry_id: 2,
   relationship_type: 'invalid_type',
 })
+const unlinkSelfLoop = await mj.relationships.unlinkEntries({
+  from_entry_id: 1,
+  to_entry_id: 1,
+})
 
 return {
   linkEmptyError: linkEmpty.success === false,
+  unlinkEmptyError: unlinkEmpty.success === false,
   vizEmptyHandled: typeof vizEmpty.mermaid === 'string' || vizEmpty.success === false,
   linkBadSourceError: linkBadSource.success === false,
   linkBadTargetError: linkBadTarget.success === false,
   linkBadTypeError: linkBadType.success === false,
+  unlinkSelfLoopError: unlinkSelfLoop.success === false,
 }
 ```
 

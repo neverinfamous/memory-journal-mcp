@@ -1,9 +1,12 @@
 import type { Database } from 'better-sqlite3'
 import type { Relationship, RelationshipType } from '../../types/index.js'
-import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import type { NativeConnectionManager } from './native-connection.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
-import { bucketInParams, DUAL_IN_PARAM_BUCKETS, runImmediateWriteTx } from './row-helpers.js'
+import { bucketInParams, DUAL_IN_PARAM_BUCKETS } from './row-helpers.js'
+import {
+    executeLinkEntriesMutation,
+    executeUnlinkEntriesMutation,
+} from './relationship-mutations.js'
 import {
     queryActiveThreads,
     queryAnchoredEntriesForPaths,
@@ -15,6 +18,7 @@ import {
     queryRecentNeighborhood,
     queryRelationshipDegrees,
     queryStaleAnchorSummary,
+    querySupersededTargets,
     type ActiveThreadRow,
     type OpenBlockerEdge,
     type RecentLinkageStats,
@@ -53,62 +57,37 @@ export class RelationshipsManager {
         description?: string,
         workspaceId?: string
     ): Relationship {
-        if (fromEntryId === toEntryId) {
-            throw new ValidationError(
-                'Cannot create a self-referential relationship (from_entry_id === to_entry_id).'
-            )
-        }
-        const db = this.db
-
-        // [INVARIANT] A supplied workspace, including '', scopes both endpoints ('' is default).
-        // Omitted workspace stays unscoped so both endpoints must share one workspace. '*' stays unscoped.
-        const scopeId = workspaceId === undefined ? undefined : effectiveWorkspace(workspaceId)
-        const scoped = scopeId !== undefined && scopeId !== '*'
-        const createdAt = new Date().toISOString()
-        const performInsert = (): number => {
-            const rows = db
-                .prepare<unknown[], { id: number; workspace_id: string }>(
-                    `SELECT id, workspace_id FROM memory_journal WHERE id IN (?, ?) AND deleted_at IS NULL${scoped ? ' AND workspace_id = ?' : ''}`
-                )
-                .all(...(scoped ? [fromEntryId, toEntryId, scopeId] : [fromEntryId, toEntryId]))
-            let fromRowWs: string | undefined
-            let toRowWs: string | undefined
-            for (const row of rows) {
-                if (row.id === fromEntryId) fromRowWs = row.workspace_id
-                if (row.id === toEntryId) toRowWs = row.workspace_id
-            }
-            if (fromRowWs === undefined) {
-                throw new ResourceNotFoundError('Entry', String(fromEntryId))
-            }
-            if (toRowWs === undefined || (workspaceId === undefined && fromRowWs !== toRowWs)) {
-                throw new ResourceNotFoundError('Entry', String(toEntryId))
-            }
-
-            const result = db
-                .prepare(
-                    `INSERT INTO relationships (from_entry_id, to_entry_id, relationship_type, description, created_at)
-                     VALUES (?, ?, ?, ?, ?)`
-                )
-                .run(fromEntryId, toEntryId, relationshipType, description ?? null, createdAt)
-
-            return Number(result.lastInsertRowid)
-        }
-        const id = db.inTransaction
-            ? performInsert()
-            : typeof db.transaction === 'function'
-              ? runImmediateWriteTx(db, performInsert)
-              : performInsert()
-
-        this.ctx.scheduleSave()
-
-        return {
-            id,
+        const inserted = executeLinkEntriesMutation(
+            this.db,
             fromEntryId,
             toEntryId,
             relationshipType,
-            description: description ?? null,
-            createdAt,
+            description,
+            workspaceId
+        )
+        if (inserted.duplicate !== true) {
+            this.ctx.scheduleSave()
         }
+        return inserted
+    }
+
+    unlinkEntries(
+        fromEntryId: number,
+        toEntryId: number,
+        relationshipType?: RelationshipType,
+        workspaceId?: string
+    ): { deletedCount: number } {
+        const res = executeUnlinkEntriesMutation(
+            this.db,
+            fromEntryId,
+            toEntryId,
+            relationshipType,
+            workspaceId
+        )
+        if (res.deletedCount > 0) {
+            this.ctx.scheduleSave()
+        }
+        return res
     }
 
     /**
@@ -313,6 +292,10 @@ export class RelationshipsManager {
 
     getActiveThreads(sinceIso: string, limit: number, workspaceId?: string): ActiveThreadRow[] {
         return queryActiveThreads(this.db, sinceIso, limit, workspaceId)
+    }
+
+    getSupersededTargets(sourceIds: readonly number[], workspaceId?: string): Set<number> {
+        return querySupersededTargets(this.db, sourceIds, workspaceId)
     }
 
     getRecentLinkageStats(sinceIso: string, workspaceId?: string): RecentLinkageStats {

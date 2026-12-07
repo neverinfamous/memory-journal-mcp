@@ -112,3 +112,4 @@ return {
 - `mj.team.teamListMembers` includes the newly added member in the output array.
 - `mj.team.teamRemoveMember` permanently deletes the member from the database.
 - `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).
+- `mj.team.teamUnlinkEntries` enforces directed-edge author ownership (`member` can unlink edges originating from own `from_entry_id`, `admin` can unlink any edge, `viewer` is denied).

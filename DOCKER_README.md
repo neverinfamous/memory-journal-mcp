@@ -110,7 +110,7 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | `core` | Entry creation/read/history, tags, resource & briefing helpers, anchor staleness, test |
 | `search` | Text search, date range, semantic, vector stats, deleted entries, cross-team |
 | `analytics` | Statistics, cross-project insights |
-| `relationships` | Link entries, visualize graphs (`include_content: false` default, `source: "team"`) |
+| `relationships` | Link/unlink entries, visualize graphs (`include_content: false` default, `source: "team"`) |
 | `io` | JSON/Markdown export, Markdown directory import/export, and external import (Notion, Obsidian, Logseq) |
 | `admin` | Update configuration, project registry, update, delete, restore, rebuild/add to vector index, merge tags, audit log, auto-prune, optimize_database, bulk ops |
 | `github` | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews** |

@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "totalTools": 110,
-    "testedTools": 110,
+    "totalTools": 112,
+    "testedTools": 112,
     "missingTools": 0,
     "percentage": "100.00%"
   },
@@ -978,6 +978,14 @@
       "test-tool-group-team-part4.md",
       "test-usability-team-vector-part2.md"
     ],
+    "team_unlink_entries": [
+      "test-cm-error-matrix-part-4a.md",
+      "test-cm-team-analytics-relationships.md",
+      "test-cm-team-rbac.md",
+      "test-team-relationships.md",
+      "test-tool-group-team-part4.md",
+      "test-usability-team-relationships-part2.md"
+    ],
     "team_update_entry": [
       "test-cm-error-matrix-part-4a.md",
       "test-cm-error-matrix-part-4b.md",
@@ -1029,6 +1037,14 @@
       "test-core-infra.md",
       "test-tool-group-core-part2.md",
       "test-usability-core-misc-part2.md"
+    ],
+    "unlink_entries": [
+      "test-cm-error-matrix-part-2a.md",
+      "test-cm-readonly.md",
+      "test-cm-relationships.md",
+      "test-core-relationships.md",
+      "test-tool-group-relationships-part1.md",
+      "test-usability-relationships.md"
     ],
     "update_configuration": [
       "test-cm-admin-core.md",
