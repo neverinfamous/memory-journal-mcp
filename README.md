@@ -49,7 +49,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 | Feature                       | Description                                                                                                          |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | **Session Intelligence**      | Auto-query project history, create checkpoints, and hand off context between sessions automatically.                 |
-| **Cognitive Automations**     | Consolidate episodic notes nightly (`CMS-02`), audit soft-deletions, and self-heal recurring tool friction (`CMS-04`). |
+| **Cognitive Automations**     | Consolidate episodic notes nightly (`CMS-02`), audit soft-deletions (`CMS-04`), and triage tagged `agent-friction` (`CMS-11` host pattern). |
 | **GitHub Integration**        | Manage Issues, PRs, Actions, Kanban boards, and milestones. Access Copilot reviews and repository insights.          |
 | **Dynamic Project Routing**   | Switch contexts seamlessly and access CI/Issue tracking across multiple repositories from a single server instance.  |
 | **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually using Mermaid diagrams.                                |
