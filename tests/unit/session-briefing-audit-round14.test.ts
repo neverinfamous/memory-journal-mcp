@@ -223,7 +223,7 @@ describe('Session Briefing Audit — Round 14', () => {
                 .map((r) => r.detail)
                 .join('\n')
 
-            expect(plan).toMatch(/SEARCH et USING .*INDEX.*\(entry_id=\?\)/i)
+            expect(plan).toMatch(/SEARCH et USING .*INDEX.*\(entry_id=\?(?:\s+AND\s+tag_id=\?)?\)/i)
             expect(plan).not.toMatch(/SCAN et\b/i)
         } finally {
             rawDb.close()
@@ -306,7 +306,7 @@ describe('Session Briefing Audit — Round 14', () => {
                 .join('\n')
 
             expect(plan).toMatch(/SEARCH ea USING .*INDEX idx_entry_anchors_path/i)
-            expect(plan).toMatch(/SEARCH et USING .*INDEX.*\(entry_id=\?\)/i)
+            expect(plan).toMatch(/SEARCH et USING .*INDEX.*\(entry_id=\?(?:\s+AND\s+tag_id=\?)?\)/i)
             expect(plan).not.toMatch(/SCAN memory_journal\b/i)
             expect(plan).not.toMatch(/SCAN entry_anchors\b/i)
             expect(plan).not.toMatch(/SCAN et\b/i)

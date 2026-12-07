@@ -152,13 +152,25 @@ export function deepCamelToSnake(
     if (depth > 12) return obj
     if (Array.isArray(obj)) {
         if (depth === 0 && !needsSnakeCaseNormalization(obj, 0, opaqueTopLevelKeys)) return obj
-        return obj.map((item) => deepCamelToSnake(item, depth + 1))
+        let outArr: unknown[] | undefined
+        for (let i = 0; i < obj.length; i++) {
+            const item: unknown = obj[i]
+            const next = deepCamelToSnake(item, depth + 1)
+            if (next !== item) {
+                outArr ??= obj.slice()
+                outArr[i] = next
+            }
+        }
+        return outArr ?? obj
     }
     if (!isPlainRecord(obj)) return obj
     if (depth === 0 && !needsSnakeCaseNormalization(obj, 0, opaqueTopLevelKeys)) return obj
+    if (depth > 0 && !needsSnakeCaseNormalization(obj, depth)) return obj
 
     const newObj: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(obj)) {
+    for (const k in obj) {
+        if (!Object.hasOwn(obj, k)) continue
+        const v = obj[k]
         if (FORBIDDEN_KEYS.has(k)) continue
         if (depth <= 2 && handleControlFlagKey(obj, newObj, k, v)) {
             continue

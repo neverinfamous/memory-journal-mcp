@@ -15,17 +15,20 @@ function readFsCode(err: unknown): string | undefined {
  */
 export function readSafeRegularConfigTextSync(
     filePath: string,
-    maxBytes = MAX_CONFIG_FILE_BYTES
+    maxBytes = MAX_CONFIG_FILE_BYTES,
+    options?: { skipPreLstat?: boolean }
 ): { content: string; stat: fs.Stats } | undefined {
-    let linkStat: fs.Stats
-    try {
-        linkStat = fs.lstatSync(filePath)
-    } catch (err: unknown) {
-        if (readFsCode(err) === 'ENOENT') return undefined
-        throw err
-    }
-    if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
-        throw new Error(`Refusing to read symlink or non-regular config file: ${filePath}`)
+    if (options?.skipPreLstat !== true) {
+        let linkStat: fs.Stats
+        try {
+            linkStat = fs.lstatSync(filePath)
+        } catch (err: unknown) {
+            if (readFsCode(err) === 'ENOENT') return undefined
+            throw err
+        }
+        if (linkStat.isSymbolicLink() || !linkStat.isFile()) {
+            throw new Error(`Refusing to read symlink or non-regular config file: ${filePath}`)
+        }
     }
 
     let fd: number

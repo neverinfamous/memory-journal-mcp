@@ -301,6 +301,7 @@ export class VectorSearchManager {
             initialize: () => this.initialize(),
             generateEmbedding: (text) => this.generateEmbedding(text),
             isDisposed: () => this.disposed,
+            isInitialized: () => this.isInitialized(),
             disposedErrorMessage: DISPOSED_MANAGER_ERROR,
         })
     }

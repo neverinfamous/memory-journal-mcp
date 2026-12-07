@@ -12,7 +12,11 @@
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
-import { notCommitNarrativeSql, notSessionSummarySql } from './graph-pivots-signals.js'
+import {
+    CN_TAG_CTE_SQL,
+    notInTagCteSql,
+    SS_TAG_CTE_SQL,
+} from './graph-pivots-signals.js'
 export {
     queryAnchoredEntriesForPaths,
     queryOpenBlockers,
@@ -137,7 +141,9 @@ const ACTIVE_THREAD_MAINTENANCE_MULT = '0.25'
 const ACTIVE_THREAD_MIN_PEER_WEIGHT = '0.2'
 
 function buildActiveThreadsSql(fromWs: string, toWs: string): string {
-    return `WITH recent_edges AS MATERIALIZED (
+    return `WITH ${CN_TAG_CTE_SQL},
+             ${SS_TAG_CTE_SQL},
+             recent_edges AS MATERIALIZED (
                  SELECT r.from_entry_id, r.to_entry_id, r.created_at, r.relationship_type
                  FROM relationships r
                  WHERE r.created_at >= ? AND julianday(r.created_at) >= julianday(?)
@@ -145,14 +151,14 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
              ),
              scoped_edges AS MATERIALIZED (
                  SELECT re.from_entry_id, re.to_entry_id, re.created_at, re.relationship_type, mt.timestamp AS to_ts,
-                        ${notCommitNarrativeSql('mf')} AS from_non_narrative,
+                        ${notInTagCteSql('mf', 'cn_tag')} AS from_non_narrative,
                         MAX(0.0, julianday(?) - julianday(re.created_at)) / ${ACTIVE_THREAD_DECAY_DAYS} AS age_scaled
                  FROM recent_edges re
                  CROSS JOIN memory_journal mf ON mf.id = re.from_entry_id
                    AND mf.deleted_at IS NULL AND mf.is_archived = 0${fromWs}
                  CROSS JOIN memory_journal mt ON mt.id = re.to_entry_id
                    AND mt.deleted_at IS NULL AND mt.is_archived = 0${toWs}
-                   AND ${notCommitNarrativeSql('mt')}
+                   AND ${notInTagCteSql('mt', 'cn_tag')}
              ),
              hub_peers AS (
                  SELECT to_entry_id AS hub, from_entry_id AS peer,
@@ -179,22 +185,28 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
                  FROM hub_peers
                  GROUP BY hub, peer
              ),
-             top_ids AS MATERIALIZED (
+             hub_scores AS (
                  SELECT dp.hub AS entry_id,
                         COUNT(*) AS recent_links,
-                        (MIN(${ACTIVE_THREAD_INBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END))
-                          + MIN(${ACTIVE_THREAD_OUTBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)))
+                        MIN(${ACTIVE_THREAD_INBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 1 THEN dp.peer_weight ELSE 0.0 END))
+                          + MIN(${ACTIVE_THREAD_OUTBOUND_CAP}, SUM(CASE WHEN dp.has_inbound = 0 THEN dp.peer_weight ELSE 0.0 END)) AS base_score
+                 FROM dedup_peers dp
+                 GROUP BY dp.hub
+                 HAVING SUM(CASE WHEN dp.peer_weight >= ${ACTIVE_THREAD_MIN_PEER_WEIGHT} THEN 1 ELSE 0 END) >= 2
+             ),
+             top_ids AS MATERIALIZED (
+                 SELECT hs.entry_id,
+                        hs.recent_links,
+                        hs.base_score
                           * CASE
                               WHEN mh.entry_type IN ('project_decision', 'bug_fix', 'feature_implementation', 'planning') THEN ${ACTIVE_THREAD_PRIORITY_MULT}
                               WHEN mh.entry_type = 'maintenance' THEN ${ACTIVE_THREAD_MAINTENANCE_MULT}
                               ELSE 1.0
                             END AS activity_score
-                 FROM dedup_peers dp
-                 CROSS JOIN memory_journal mh ON mh.id = dp.hub
-                 WHERE ${notSessionSummarySql('mh')}
-                 GROUP BY dp.hub
-                 HAVING SUM(CASE WHEN dp.peer_weight >= ${ACTIVE_THREAD_MIN_PEER_WEIGHT} THEN 1 ELSE 0 END) >= 2
-                 ORDER BY activity_score DESC, recent_links DESC, dp.hub DESC
+                 FROM hub_scores hs
+                 CROSS JOIN memory_journal mh ON mh.id = hs.entry_id
+                 WHERE ${notInTagCteSql('mh', 'ss_tag')}
+                 ORDER BY activity_score DESC, hs.recent_links DESC, hs.entry_id DESC
                  LIMIT ?
              )
              SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content,
@@ -378,13 +390,17 @@ export function queryRecentNeighborhood(
         return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
     }
 
-    const recentIds: number[] = []
+    const linkedIds: number[] = []
     const unlinkedIds: number[] = []
     for (const r of windowRows) {
-        recentIds.push(r.id)
         if (r.is_linked === 0) unlinkedIds.push(r.id)
+        else linkedIds.push(r.id)
     }
     unlinkedIds.sort((a, b) => b - a)
+
+    if (linkedIds.length === 0) {
+        return { nodes: [], edges: [], unlinkedIds, recentEntries: windowRows.length }
+    }
 
     const edgeRows = db
         .prepare<unknown[], { from_id: number; to_id: number; type: string }>(
@@ -424,7 +440,7 @@ export function queryRecentNeighborhood(
                  r.id DESC
              LIMIT ?`
         )
-        .all(...(scoped ? [JSON.stringify(recentIds), ws, ws, edgeLimit] : [JSON.stringify(recentIds), edgeLimit]))
+        .all(...(scoped ? [JSON.stringify(linkedIds), ws, ws, edgeLimit] : [JSON.stringify(linkedIds), edgeLimit]))
     const edges = edgeRows.map((r) => ({ from: r.from_id, to: r.to_id, type: r.type }))
     const nodes = fetchEdgeEndpointNodes(db, edges)
     return { nodes, edges, unlinkedIds, recentEntries: windowRows.length }

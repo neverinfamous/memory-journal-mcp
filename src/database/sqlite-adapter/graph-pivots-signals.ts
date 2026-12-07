@@ -26,6 +26,25 @@ const MAX_DIRTY_PATH_LOOKUP = 20
 /** Recency window (days) applied to `MAX(m.timestamp, COALESCE(ea.reviewed_at, ''))` in `Stale anchors:`. */
 export const STALE_ANCHOR_WINDOW_DAYS = 14
 
+export const CN_TAG_CTE_SQL = `cn_tag AS MATERIALIZED (
+    SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+)`
+
+export const SS_TAG_CTE_SQL = `ss_tag AS MATERIALIZED (
+    SELECT id FROM tags WHERE LOWER(name) = 'session-summary'
+)`
+
+const BRIEFING_NOISE_TAGS_CTE_SQL = `noise_tags AS MATERIALIZED (
+    SELECT id FROM tags WHERE LOWER(name) IN ('commit-narrative', 'session-summary')
+)`
+
+export function notInTagCteSql(alias: string, cteName: string): string {
+    return `NOT EXISTS (
+                    SELECT 1 FROM ${cteName} ct
+                    CROSS JOIN entry_tags et ON et.entry_id = ${alias}.id AND et.tag_id = ct.id
+                )`
+}
+
 /**
  * [INVARIANT] Shared case-insensitive tag exclusion predicate (`tagName` must be a compile-time lowercase literal).
  */
@@ -62,10 +81,9 @@ export function notSessionSummarySql(alias: string): string {
  * (auto-anchored via `auto_context.commits` and already surfaced in `Summary:`) are excluded as noise.
  */
 const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
-const NOT_BRIEFING_NOISE_TAGS_SQL = `NOT EXISTS (SELECT 1 FROM entry_tags et CROSS JOIN tags t ON t.id = et.tag_id WHERE et.entry_id = m.id AND LOWER(t.name) IN ('commit-narrative', 'session-summary'))`
 const HIGH_SIGNAL_BRIEFING_ENTRY_SQL = `m.entry_type != 'maintenance'
                    AND ${HIGH_SIGNAL_ENTRY_SQL}
-                   AND ${NOT_BRIEFING_NOISE_TAGS_SQL}`
+                   AND ${notInTagCteSql('m', 'noise_tags')}`
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
@@ -125,7 +143,8 @@ export function queryOpenBlockers(
  */
 export function buildStaleAnchorSummarySql(scoped: boolean): string {
     const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
-    return `SELECT sub.entry_id AS entry_id, COUNT(*) OVER() AS total_cnt
+    return `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL}
+             SELECT sub.entry_id AS entry_id, COUNT(*) OVER() AS total_cnt
              FROM (
                  SELECT DISTINCT ea.entry_id AS entry_id,
                         CASE WHEN m.entry_type = 'project_decision' THEN 0 ELSE 1 END AS prio
@@ -177,7 +196,8 @@ function normalizeDirtyPath(raw: string): string {
  */
 export function buildAnchoredEntriesForPathsSql(scoped: boolean): string {
     const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
-    return `WITH paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
+    return `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL},
+             paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
              matched_entries(entry_id) AS (
                  SELECT ea.entry_id
                  FROM paths

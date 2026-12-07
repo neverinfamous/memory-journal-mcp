@@ -31,26 +31,28 @@ Static operational anchor for `memory-journal-mcp` Code Mode (`mj_execute_code`)
   ```javascript
   // FTS: tokens containing . / : @ auto-quote as phrases; bare hyphenated tokens split into separate AND terms,
   // so wrap them in double quotes for an exact phrase match (e.g., '"memory-journal-mcp"')
-  const hits = await mj.search.searchEntries({
-    query: 'search sanitizer regression',
-    mode: 'hybrid',
-    exclude_tags: ['commit-narrative'],
-    workspace_id: 'my-repo', // Pass "*" for cross-repo pattern recall
-  });
-  const decisions = await mj.search.searchEntries({
-    query: 'search sanitizer',
-    entry_type: 'project_decision',
-    workspace_id: 'my-repo',
-  });
+  const [hits, decisions] = await Promise.all([
+    mj.search.searchEntries({
+      query: 'search sanitizer regression',
+      mode: 'hybrid',
+      exclude_tags: ['commit-narrative'],
+      workspace_id: 'my-repo', // Pass "*" for cross-repo pattern recall
+    }),
+    mj.search.searchEntries({
+      query: 'search sanitizer',
+      entry_type: 'project_decision',
+      workspace_id: 'my-repo',
+    }),
+  ]);
   const top = hits.entries[0] ?? decisions.entries[0];
   // Direct MCP tools: pass source: top.source ('personal' | 'team') or call teamGetEntryById / teamVisualizeRelationships;
   // Code Mode mj.core.getEntryById / mj.relationships.visualizeRelationships auto-route missing personal IDs to Team DB.
-  const full = !top
-    ? null
-    : await mj.core.getEntryById({ entry_id: top.id, workspace_id: 'my-repo', ...(top.source ? { source: top.source } : {}) });
-  const graph = !top
-    ? null
-    : await mj.relationships.visualizeRelationships({ entry_id: top.id, depth: 2, workspace_id: 'my-repo', ...(top.source ? { source: top.source } : {}) });
+  const [full, graph] = !top
+    ? [null, null]
+    : await Promise.all([
+        mj.core.getEntryById({ entry_id: top.id, workspace_id: 'my-repo', ...(top.source ? { source: top.source } : {}) }),
+        mj.relationships.visualizeRelationships({ entry_id: top.id, depth: 2, workspace_id: 'my-repo', ...(top.source ? { source: top.source } : {}) }),
+      ]);
   return { hits, decisions, full, graph };
   ```
   - Search tag `"copilot-finding"` before opening PRs to prevent recurring review regressions.

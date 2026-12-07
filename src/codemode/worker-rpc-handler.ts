@@ -164,6 +164,7 @@ function isRpcMethodAllowed(
 }
 
 function canReuseRpcBoundsMark(rawArg: unknown, interceptedArg: unknown): boolean {
+    if (rawArg === interceptedArg) return true
     if (!isRecord(rawArg) || !isRecord(interceptedArg)) return false
     if (Object.keys(interceptedArg).length > Object.keys(rawArg).length) return false
     for (const k in interceptedArg) {
@@ -223,10 +224,10 @@ function prepareSafeRpcArgs(
         deferTeamProjectCheck: true,
     })
     if ('error' in intercept) return { ok: false, result: intercept.error }
-    if (intercept.args.length === 1 && canReuseRpcBoundsMark(rawArgs[0], intercept.args[0])) {
-        markValidatedToolInput(intercept.args[0], maxElements)
-    }
-    if (intercept.args.length === 1) {
+    if (intercept.args.length === 1 && intercept.args[0] !== rawArgs[0]) {
+        if (canReuseRpcBoundsMark(rawArgs[0], intercept.args[0])) {
+            markValidatedToolInput(intercept.args[0], maxElements)
+        }
         markFreshNormalizedRecord(intercept.args[0])
     }
     return { ok: true, args: intercept.args }

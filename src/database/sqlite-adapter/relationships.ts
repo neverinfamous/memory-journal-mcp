@@ -26,7 +26,7 @@ import {
     type SharedAnchorPeer,
     type StaleAnchorSummary,
 } from './graph-pivots.js'
-import { notCommitNarrativeSql } from './graph-pivots-signals.js'
+import { CN_TAG_CTE_SQL, notInTagCteSql } from './graph-pivots-signals.js'
 import {
     queryRepoMapAnchors,
     type RepoMapAnchorSummary,
@@ -205,7 +205,7 @@ export class RelationshipsManager {
     ): { entryId: number; content: string; totalLinks: number }[] {
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
-        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0 AND ${notCommitNarrativeSql('endpoint')}`
+        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0 AND ${notInTagCteSql('endpoint', 'cn_tag')}`
         const peerFilter = scoped
             ? `${baseActiveFilter} AND endpoint.workspace_id = ? AND peer.workspace_id = ?`
             : baseActiveFilter
@@ -226,7 +226,8 @@ export class RelationshipsManager {
             : [limit]
         const rows = this.db
             .prepare<unknown[], { entry_id: number; total_links: number; content: string }>(
-                `WITH top AS MATERIALIZED (
+                `WITH ${CN_TAG_CTE_SQL},
+                 top AS MATERIALIZED (
                      SELECT counts.entry_id, SUM(counts.link_count) as total_links
                      FROM (
                          ${linkFrom}

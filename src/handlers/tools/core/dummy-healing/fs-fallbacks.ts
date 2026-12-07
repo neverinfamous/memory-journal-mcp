@@ -49,7 +49,8 @@ async function runFilesystemGrepSearch(
     filePattern: string | undefined,
     caseInsensitive: boolean,
     isRegex: boolean,
-    allowedRoots: string[]
+    allowedRoots: string[],
+    alreadyValidatedDir = false
 ): Promise<unknown> {
     let stat: fs.Stats | null
     try {
@@ -81,7 +82,9 @@ async function runFilesystemGrepSearch(
                 isRegex,
             })
         } else {
-            await assertSafeDirectoryPathAsync(searchPath, allowedRoots)
+            if (!alreadyValidatedDir) {
+                await assertSafeDirectoryPathAsync(searchPath, allowedRoots)
+            }
             matches = await searchDirectoryAsync(searchPath, query, {
                 filePattern,
                 caseInsensitive,
@@ -233,7 +236,8 @@ export async function handleGrepSearch(
             filePattern,
             caseInsensitive,
             isRegex,
-            allowedRoots
+            allowedRoots,
+            true
         )
     }
 
@@ -335,7 +339,6 @@ export async function handleListDir(
     }
 
     try {
-        await fs.promises.stat(dirToRead)
         const entries = await listBoundedDirectoryEntries(dirToRead)
         return {
             success: true,

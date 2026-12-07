@@ -70,12 +70,11 @@ export async function readLatestGitTag(cwd: string): Promise<string | null> {
     }
 }
 
-async function pathExistsAsync(targetPath: string): Promise<boolean> {
+async function tryRealpathAsync(targetPath: string): Promise<string | undefined> {
     try {
-        await fs.promises.access(targetPath)
-        return true
+        return await fs.promises.realpath(targetPath)
     } catch {
-        return false
+        return undefined
     }
 }
 
@@ -353,7 +352,11 @@ export async function evaluateWorkspaceAnchors(options: {
     } = options
     const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
     const registryPath = registry?.[canonicalWs]?.path
-    if (registryPath === undefined || registryPath.length === 0 || !(await pathExistsAsync(registryPath))) {
+    const precomputedRealRoot =
+        registryPath !== undefined && registryPath.length > 0
+            ? await tryRealpathAsync(path.resolve(registryPath))
+            : undefined
+    if (registryPath === undefined || registryPath.length === 0 || precomputedRealRoot === undefined) {
         if (rawWs?.trim() === '*') return { rows: [], skipped: true }
         throw new ValidationError(
             registryPath !== undefined && registryPath.length > 0
@@ -363,10 +366,6 @@ export async function evaluateWorkspaceAnchors(options: {
     }
 
     const resolvedRoot = path.resolve(registryPath)
-    const [precomputedRealRoot, companionWiki] = await Promise.all([
-        fs.promises.realpath(resolvedRoot).catch(() => resolvedRoot),
-        resolveCompanionWikiRoot(resolvedRoot),
-    ])
     const targets = collectStalenessTargetsForWorkspace(
         db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
     )
@@ -386,6 +385,7 @@ export async function evaluateWorkspaceAnchors(options: {
         }
     }
 
+    const companionWiki = anchorJobs.length > 0 ? await resolveCompanionWikiRoot(resolvedRoot) : undefined
     const fastLookup = await resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince)
     const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
     const wikiFallback: CompanionWikiFallback | undefined =

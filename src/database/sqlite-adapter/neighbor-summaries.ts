@@ -32,6 +32,37 @@ interface RawNeighborRow {
     author?: string | null
 }
 
+function buildNeighborUnionSql(
+    placeholders: string,
+    wsClause: string,
+    projClause: string,
+    outArch: string,
+    inArch: string
+): string {
+    return `
+                SELECT
+                    r.id AS rel_id, r.from_entry_id AS anchor_id, mt.id AS peer_id,
+                    'outgoing' AS direction, r.relationship_type
+                FROM relationships r
+                CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
+                CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
+                WHERE r.from_entry_id IN (${placeholders})
+                  AND r.from_entry_id != r.to_entry_id
+                  AND mf.deleted_at IS NULL AND mt.deleted_at IS NULL
+                  AND mf.workspace_id = mt.workspace_id${wsClause}${projClause}${outArch}
+                UNION ALL
+                SELECT
+                    r.id AS rel_id, r.to_entry_id AS anchor_id, mf.id AS peer_id,
+                    'incoming' AS direction, r.relationship_type
+                FROM relationships r
+                CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
+                CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
+                WHERE r.to_entry_id IN (${placeholders})
+                  AND r.from_entry_id != r.to_entry_id
+                  AND mf.deleted_at IS NULL AND mt.deleted_at IS NULL
+                  AND mf.workspace_id = mt.workspace_id${wsClause}${projClause}${inArch}`
+}
+
 function buildNeighborSummarySql(
     placeholders: string,
     flags: {
@@ -79,28 +110,7 @@ function buildNeighborSummarySql(
                     ${narrativeOrder}
                     rel_id DESC
                 ) AS rn
-            FROM (
-                SELECT
-                    r.id AS rel_id, r.from_entry_id AS anchor_id, mt.id AS peer_id,
-                    'outgoing' AS direction, r.relationship_type
-                FROM relationships r
-                CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
-                CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
-                WHERE r.from_entry_id IN (${placeholders})
-                  AND r.from_entry_id != r.to_entry_id
-                  AND mf.deleted_at IS NULL AND mt.deleted_at IS NULL
-                  AND mf.workspace_id = mt.workspace_id${wsClause}${projClause}${outArch}
-                UNION ALL
-                SELECT
-                    r.id AS rel_id, r.to_entry_id AS anchor_id, mf.id AS peer_id,
-                    'incoming' AS direction, r.relationship_type
-                FROM relationships r
-                CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id
-                CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id
-                WHERE r.to_entry_id IN (${placeholders})
-                  AND r.from_entry_id != r.to_entry_id
-                  AND mf.deleted_at IS NULL AND mt.deleted_at IS NULL
-                  AND mf.workspace_id = mt.workspace_id${wsClause}${projClause}${inArch}
+            FROM (${buildNeighborUnionSql(placeholders, wsClause, projClause, outArch, inArch)}
             )
         ),
         top_neighbors AS MATERIALIZED (

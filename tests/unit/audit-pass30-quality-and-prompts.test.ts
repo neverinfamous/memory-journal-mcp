@@ -147,7 +147,7 @@ describe('Pass 30 Quality, Prompts & Appendix B Regressions', () => {
     })
 
     it('AP1-AP6: verifies Pass 30 prompt revision, parameterized Topic preamble, detectors, and plan_draft recall', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass153')
 
         const cqText = (await getCodeQualityAuditPromptDefinition().handler({}, db)).messages[0]?.content.text ?? ''
 

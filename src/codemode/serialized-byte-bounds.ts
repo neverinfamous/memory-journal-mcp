@@ -26,9 +26,7 @@ export function estimateSerializedByteBounds(
     if (seen.has(val)) return { lowerBytes: 0, exactBytes: null, circular: true }
     seen.add(val)
 
-    const record: { toJSON?: unknown } =
-        typeof val === 'object' && val !== null && 'toJSON' in val ? val : {}
-    if (typeof record.toJSON === 'function') {
+    if ('toJSON' in val && typeof Reflect.get(val, 'toJSON') === 'function') {
         seen.delete(val)
         return { lowerBytes: 0, exactBytes: null }
     }

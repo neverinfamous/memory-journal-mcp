@@ -220,7 +220,7 @@ describe('Pass 104 Adversarial Performance Remediations', () => {
     })
 
     it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass104 and embeds Pass 104 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass153')
         const perfDef = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
             perfDef.handler(
@@ -229,6 +229,6 @@ describe('Pass 104 Adversarial Performance Remediations', () => {
             )
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass151')
+        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass153')
     })
 })

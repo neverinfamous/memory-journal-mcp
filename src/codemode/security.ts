@@ -23,8 +23,9 @@ const DEFAULT_BLOCKED_FAST_RE =
 
 const MAX_VALIDATE_CODE_CACHE = 256
 const MAX_VALIDATE_CACHE_CODE_LEN = 16_384
-const DEFAULT_MAX_CODE_LENGTH = DEFAULT_SECURITY_CONFIG.maxCodeLength
-const DEFAULT_BLOCKED_PATTERNS = DEFAULT_SECURITY_CONFIG.blockedPatterns
+const CACHED_DEFAULT_SECURITY_CONFIG = DEFAULT_SECURITY_CONFIG
+const DEFAULT_MAX_CODE_LENGTH = CACHED_DEFAULT_SECURITY_CONFIG.maxCodeLength
+const DEFAULT_BLOCKED_PATTERNS = CACHED_DEFAULT_SECURITY_CONFIG.blockedPatterns
 const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
 // =============================================================================
@@ -38,7 +39,7 @@ export function validateSandboxCode(
     code: string,
     config?: SecurityConfig
 ): ValidationResult {
-    const resolvedConfig = config ?? DEFAULT_SECURITY_CONFIG
+    const resolvedConfig = config ?? CACHED_DEFAULT_SECURITY_CONFIG
     const useCache =
         (config === undefined ||
             (resolvedConfig.maxCodeLength === DEFAULT_MAX_CODE_LENGTH &&

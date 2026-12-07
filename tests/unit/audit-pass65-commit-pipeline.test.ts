@@ -129,7 +129,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
     })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to pass65 and embeds Pass 65 performance and code-quality checks', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass153')
 
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
@@ -139,7 +139,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-07-audit-pass151')
+            expect(perfText).toContain('Prompt revision: 2026-12-07-audit-pass153')
             expect(perfText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const cqRes = await getCodeQualityAuditPromptDefinition().handler(
@@ -147,7 +147,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass151')
+            expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass153')
             expect(cqText).toContain('--cwd ""')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
 
@@ -156,7 +156,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
                 adapter
             )
             const secText = secRes.messages[0]?.content.text ?? ''
-            expect(secText).toContain('Prompt revision: 2026-12-07-audit-pass151')
+            expect(secText).toContain('Prompt revision: 2026-12-07-audit-pass153')
             expect(secText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()
