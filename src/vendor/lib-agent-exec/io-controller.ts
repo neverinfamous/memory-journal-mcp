@@ -27,19 +27,33 @@ export class IOController {
   private _tuiCheckedStderrTail = '';
   private _lastParsedEnvelope: Record<string, unknown> | null = null;
   private consumedEnvelopeIsLatest = false;
-  private pendingStdout = '';
+  private pendingStdoutChunks: string[] = [];
+  private pendingStdoutLen = 0;
+  private pendingStartsWithBrace = false;
   private _lastDataTime = Date.now();
   
   public get stdoutTail(): string { return this._stdoutTail; }
   public get stderrTail(): string { return this._stderrTail; }
   public get lastDataTime(): number { return this._lastDataTime; }
-  
+
+  private peekPendingStdout(): string { return this.pendingStdoutChunks.length <= 1 ? (this.pendingStdoutChunks[0] ?? '') : this.pendingStdoutChunks.join(''); }
+  private drainPendingStdout(): string {
+    const joined = this.peekPendingStdout();
+    this.pendingStdoutChunks.length = 0; this.pendingStdoutLen = 0; this.pendingStartsWithBrace = false;
+    return joined;
+  }
+  // [BOUNDARY]: Compatibility accessor for direct test harness assignments (`io.pendingStdout = ...`).
+  private get pendingStdout(): string { return this.peekPendingStdout(); }
+  private set pendingStdout(val: string) {
+    this.pendingStdoutChunks = val.length > 0 ? [val] : []; this.pendingStdoutLen = val.length;
+    this.pendingStartsWithBrace = val.length > 0 && this.firstNonWhitespaceCharCode(val) === 123;
+  }
   public getParsedEnvelope(): Record<string, unknown> | null {
     if (!this.payload.expectJsonEnvelope) return null;
-    
+    const pending = this.pendingStdout;
     const tailToParse = this.consumedEnvelopeIsLatest
-      ? this.pendingStdout
-      : (this.pendingStdout || this._envelopeTail || this._stdoutTail);
+      ? pending
+      : (pending || this._envelopeTail || this._stdoutTail);
     if (tailToParse.trim().length > 0) {
       const current = parseEnvelopeFromTail(tailToParse);
       if (current !== null) return current;
@@ -52,32 +66,25 @@ export class IOController {
   // [INVARIANT]: Validates envelope shape via extractEnvelope/isEnvelopeObject; non-envelope stdout is returned verbatim to the caller.
   private finalizeStdout(decoded: string): string {
     if (!this.payload.expectJsonEnvelope) return decoded;
-    this.pendingStdout += decoded;
-    if (this.firstNonWhitespaceCharCode(this.pendingStdout) === -1) {
-      const res = this.pendingStdout;
-      this.pendingStdout = '';
-      return res;
-    }
-    
-    if (this.pendingStdout.length > PENDING_STDOUT_LIMIT) {
+    let pending = this.drainPendingStdout() + decoded;
+    if (this.firstNonWhitespaceCharCode(pending) === -1) return pending;
+    if (pending.length > PENDING_STDOUT_LIMIT) {
       this._lastParsedEnvelope = null;
       this.consumedEnvelopeIsLatest = false;
-      const res = this.pendingStdout;
-      this.pendingStdout = '';
-      return res;
+      return pending;
     }
 
     let parsedEnvelope = false;
-    const result = extractEnvelope(this.pendingStdout);
+    const result = extractEnvelope(pending);
     if (result !== null) {
        const idx = result.start;
-       const afterEnv = this.pendingStdout.slice(result.end);
+       const afterEnv = pending.slice(result.end);
        if (afterEnv.trim().length === 0) {
           parsedEnvelope = true;
           this._lastParsedEnvelope = result.parsed;
           this.consumedEnvelopeIsLatest = true;
-          const beforeEnv = this.pendingStdout.slice(0, idx);
-          this.pendingStdout = beforeEnv.trim().length === 0
+          const beforeEnv = pending.slice(0, idx);
+          pending = beforeEnv.trim().length === 0
             ? ''
             : (beforeEnv.endsWith('\n') ? beforeEnv : `${beforeEnv}\n`);
        }
@@ -86,9 +93,7 @@ export class IOController {
       this._lastParsedEnvelope = null;
       this.consumedEnvelopeIsLatest = false;
     }
-    const res = this.pendingStdout;
-    this.pendingStdout = '';
-    return res;
+    return pending;
   }
   
   private outStream?: fs.WriteStream | Writable | undefined;
@@ -203,6 +208,8 @@ export class IOController {
 
   private evaluatePromptStall(): void {
     if (this.payload.bypassInterceptors) return;
+    // [INTENT]: O(1) reference-gated TUI check for direct evaluatePromptStall() callers (e.g. bypass-interceptors-runtime.test.ts);
+    // processData() updates _tuiChecked*Tail immediately before calling here so live streaming pays zero extra regex work.
     const checkStdoutTui = this._stdoutTail !== this._tuiCheckedStdoutTail;
     const checkStderrTui = this._stderrTail !== this._tuiCheckedStderrTail;
     if (
@@ -270,31 +277,38 @@ export class IOController {
   }
 
   private processEnvelopeStreaming(decoded: string): string {
-    const prevLen = this.pendingStdout.length;
-    this.pendingStdout += decoded;
-    if (this.pendingStdout.length > PENDING_STDOUT_LIMIT) {
-      const full = this.pendingStdout;
-      this.pendingStdout = '';
+    if (decoded.length === 0) return '';
+    if (this.pendingStdoutLen + decoded.length > PENDING_STDOUT_LIMIT) {
       this._lastParsedEnvelope = null;
       this.consumedEnvelopeIsLatest = false;
-      return full;
+      return this.drainPendingStdout() + decoded;
     }
-    // [INVARIANT]: `pendingStdout` held zero '\n' before appending `decoded`, so scanning `decoded` avoids O(N^2) rescans.
+    // [INVARIANT]: `pendingStdoutChunks` holds zero '\n'; accumulating chunks avoids O(N^2) JSRopeString flattening.
     const chunkLastNl = decoded.lastIndexOf('\n');
-    const lastNl = chunkLastNl !== -1 ? prevLen + chunkLastNl : -1;
+    if (chunkLastNl === -1) {
+      if (this.pendingStartsWithBrace) { this.pendingStdoutChunks.push(decoded); this.pendingStdoutLen += decoded.length; return ''; }
+      const firstCh = this.firstNonWhitespaceCharCode(decoded);
+      if (firstCh === 123 || firstCh === -1) {
+        if (firstCh === 123) this.pendingStartsWithBrace = true;
+        this.pendingStdoutChunks.push(decoded);
+        this.pendingStdoutLen += decoded.length;
+        return '';
+      }
+      this._lastParsedEnvelope = null;
+      this.consumedEnvelopeIsLatest = false;
+      return this.drainPendingStdout() + decoded;
+    }
     const outParts: string[] = [];
     const clearLastEnvelope = (): void => { this._lastParsedEnvelope = null; this.consumedEnvelopeIsLatest = false; };
-    if (lastNl !== -1) {
-      this.consumeCompletedEnvelopeLines(this.pendingStdout.slice(0, lastNl), clearLastEnvelope, outParts);
-      this.pendingStdout = this.pendingStdout.slice(lastNl + 1);
-    }
-    if (this.pendingStdout.length > 0) {
-      const firstCh = this.firstNonWhitespaceCharCode(this.pendingStdout);
-      if (firstCh !== 123) {
-        if (firstCh !== -1) clearLastEnvelope();
-        outParts.push(this.pendingStdout);
-        this.pendingStdout = '';
-      }
+    this.consumeCompletedEnvelopeLines(this.drainPendingStdout() + decoded.slice(0, chunkLastNl), clearLastEnvelope, outParts);
+    const trailing = decoded.slice(chunkLastNl + 1);
+    if (trailing.length > 0) {
+      const firstCh = this.firstNonWhitespaceCharCode(trailing);
+      if (firstCh === 123 || firstCh === -1) {
+        if (firstCh === 123) this.pendingStartsWithBrace = true;
+        this.pendingStdoutChunks.push(trailing);
+        this.pendingStdoutLen = trailing.length;
+      } else { clearLastEnvelope(); outParts.push(trailing); }
     }
     return outParts.join('');
   }
@@ -316,21 +330,21 @@ export class IOController {
 
   private enforceBufferLimits(): boolean {
     if (this.payload.maxBuffer !== undefined) {
-      const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdout.length + this.streamManager.getBufferedLength(true);
+      const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdoutLen + this.streamManager.getBufferedLength(true);
       if (totalLen > this.payload.maxBuffer) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${this.payload.maxBuffer} bytes.`); return false; }
       return true;
     }
     const maxTruncatedCombined = 100 * 1024 * 1024;
     if (this.payload.truncateOutputLength !== undefined && this.payload.truncateOutputLength > 0) {
       const limit = Math.max(DEFAULT_MAX_BUFFER, Math.min(this.payload.truncateOutputLength * 2, maxTruncatedCombined));
-      const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdout.length + this.streamManager.getBufferedLength(true);
+      const totalLen = this.streamManager.getBufferedLength(false) + this.pendingStdoutLen + this.streamManager.getBufferedLength(true);
       if (totalLen > limit) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${limit} bytes.`); return false; }
       return true;
     }
     const outMax = this.outStream !== undefined ? INFINITE_MAX_BUFFER : DEFAULT_MAX_BUFFER;
     const errMax = this.errStream !== undefined ? INFINITE_MAX_BUFFER : DEFAULT_MAX_BUFFER;
     const combinedMax = (this.outStream !== undefined || this.errStream !== undefined) ? (outMax + errMax) : DEFAULT_MAX_BUFFER;
-    const outLen = this.streamManager.getBufferedLength(false) + this.pendingStdout.length;
+    const outLen = this.streamManager.getBufferedLength(false) + this.pendingStdoutLen;
     const errLen = this.streamManager.getBufferedLength(true);
     const exceededLimit = outLen > outMax ? outMax : (errLen > errMax ? errMax : ((outLen + errLen) > combinedMax ? combinedMax : undefined));
     if (exceededLimit !== undefined) { this.aborted = true; this.onMaxBuffer(`Output exceeded maxBuffer of ${exceededLimit} bytes.`); return false; }
@@ -452,7 +466,7 @@ export class IOController {
     this.clearAllTimers();
 
     if (this.child.stdout) {
-      if (this.pendingStdout) {
+      if (this.pendingStdoutLen > 0) {
         const finalStr = this.finalizeStdout('');
         if (finalStr) {
           this._stdoutTail = appendOutputTail(this._stdoutTail, finalStr);

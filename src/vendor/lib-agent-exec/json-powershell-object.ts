@@ -137,13 +137,26 @@ function scanPowershellPairs(content: string, knownKeySet: ReadonlySet<string>):
         i = match.index;
       }
     }
+    if (scan.inString !== false) {
+      let q = content.indexOf(scan.inString, i);
+      while (q !== -1) {
+        let bs = 0;
+        for (let k = q - 1; k >= i && content.charCodeAt(k) === 92; k--) bs++;
+        if ((bs & 1) === 0) break;
+        q = content.indexOf(scan.inString, q + 1);
+      }
+      if (q === -1) break;
+      scan.inString = false;
+      i = q;
+      continue;
+    }
     const code = content.charCodeAt(i);
     if (code === 92) {
       scan.index = i;
       handleBackslash(scan);
       continue;
     }
-    if (scan.inString !== false || code === 34 || code === 39 || code === 96) {
+    if (code === 34 || code === 39 || code === 96) {
       if (consumeStringDelimiter(scan, content[i] ?? '')) continue;
     }
     if (code === 123 || code === 91 || code === 40 || code === 125 || code === 93 || code === 41) {

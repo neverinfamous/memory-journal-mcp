@@ -51,14 +51,13 @@ const WRAPPED_SHELL_BASES: ReadonlySet<string> = new Set(['bash', 'sh', 'pwsh', 
 
 function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string[], positionalArgs: readonly string[]): boolean {
   const base = cmd.toLowerCase().replace(/\.exe$/, '');
-  const ddIdx = args.indexOf('--');
-  const flags = ddIdx === -1 ? args : args.slice(0, ddIdx);
   const isSedOrAwk = base === 'sed' || base === 'awk' || base === 'gawk';
   const toolFlags = Object.hasOwn(FLAGS_WITH_ARG_SET_BY_TOOL, base) ? FLAGS_WITH_ARG_SET_BY_TOOL[base] : undefined;
   let hasHelpOrVersion = false;
-  for (let i = 0; i < flags.length; i++) {
-    const a = flags[i];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
     if (a === undefined) continue;
+    if (a === '--') break;
     if ((base === 'jq' || base === 'yq') && JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
     if ((base === 'jq' || base === 'yq' || base === 'sed') && (a === '-h' || a === '--help' || a === '--version' || a === '-V')) {
       hasHelpOrVersion = true;
@@ -67,7 +66,7 @@ function isAwkSedJqSafeWithoutMorePositionals(cmd: string, args: readonly string
       && (
         a === '-V' || a === '--version' || a === '--help'
         || a === '-Wversion' || a === '-Whelp'
-        || (a === '-W' && (flags[i + 1] === 'version' || flags[i + 1] === 'help'))
+        || (a === '-W' && (args[i + 1] === 'version' || args[i + 1] === 'help'))
       )
     ) {
       hasHelpOrVersion = true;

@@ -123,7 +123,8 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
     const hasTruthyAutoApprove = preDd.some((a) => {
       const low = a.toLowerCase();
-      return low === '-auto-approve' || (low.startsWith('-auto-approve=') && low !== '-auto-approve=false' && low !== '-auto-approve=0');
+      const norm = low.startsWith('--auto-approve') ? low.slice(1) : low;
+      return norm === '-auto-approve' || (norm.startsWith('-auto-approve=') && norm !== '-auto-approve=false' && norm !== '-auto-approve=0');
     });
     if (!hasTruthyAutoApprove) {
       args.splice(ddIdx === -1 ? args.length : ddIdx, 0, '-auto-approve');
@@ -165,6 +166,7 @@ interface GhInvocationScan {
   ddIdx: number;
   sawJson: boolean;
   sawJq: boolean;
+  needsJsonOrJqNorm: boolean;
 }
 
 function scanGhClusterFlags(
@@ -212,9 +214,46 @@ function checkGhWebOption(
   }
 }
 
+function jsonValNeedsNorm(val: string): boolean {
+  return val.length === 0 || val.startsWith(',') || val.endsWith(',') || val.includes(',,') || /\s/.test(val);
+}
+
+function recordGhJsonOrJqFlag(
+  arg: string,
+  args: readonly string[],
+  i: number,
+  state: { sawJson: boolean; sawJq: boolean; needsJsonOrJqNorm: boolean },
+): void {
+  if (arg === '--json') {
+    state.sawJson = true;
+    const next = args[i + 1];
+    const next2 = args[i + 2];
+    if (next !== undefined && (jsonValNeedsNorm(next) || (next2 !== undefined && next2 !== '--' && !next2.startsWith('-') && !next.includes(',')))) {
+      state.needsJsonOrJqNorm = true;
+    }
+    return;
+  }
+  if (arg.startsWith('--json=')) {
+    state.sawJson = true;
+    const val = arg.slice(7);
+    const next = args[i + 1];
+    if (jsonValNeedsNorm(val) || (next !== undefined && next !== '--' && !next.startsWith('-') && !val.includes(','))) {
+      state.needsJsonOrJqNorm = true;
+    }
+    return;
+  }
+  if (arg === '--jq' || arg === '-q') {
+    state.sawJq = true;
+    if ((args[i + 1] ?? '').includes('\\"')) state.needsJsonOrJqNorm = true;
+  } else if (arg.startsWith('--jq=') || arg.startsWith('-q=')) {
+    state.sawJq = true;
+    if (arg.includes('\\"')) state.needsJsonOrJqNorm = true;
+  }
+}
+
 function scanGhInvocation(args: readonly string[]): GhInvocationScan {
   const posArgs: string[] = [];
-  const state = { hasHelp: false, hasWeb: false, sawJson: false, sawJq: false, sawEarlyShortH: false, sawEarlyW: false };
+  const state = { hasHelp: false, hasWeb: false, sawJson: false, sawJq: false, needsJsonOrJqNorm: false, sawEarlyShortH: false, sawEarlyW: false };
   let ddIdx = -1;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -230,14 +269,16 @@ function scanGhInvocation(args: readonly string[]): GhInvocationScan {
       if (i + 1 < args.length && !(args[i + 1] ?? '').startsWith('-')) i++;
       continue;
     }
-    if (arg === '--json' || arg.startsWith('--json=')) state.sawJson = true;
-    else if (arg === '--jq' || arg.startsWith('--jq=') || arg === '-q' || arg.startsWith('-q=')) state.sawJq = true;
+    recordGhJsonOrJqFlag(arg, args, i, state);
     checkGhWebOption(arg, posArgs.length, isRunListNow, state);
     if (!arg.startsWith('--') && arg.length >= 3) {
       const clusterStep = scanGhClusterFlags(arg, posArgs, isRepoHomeNow, isRunListNow, state);
       if (clusterStep.matched) {
         if (state.hasHelp) return { posArgs, ...state, ddIdx };
-        if (clusterStep.consumesNext && i + 1 < args.length) i++;
+        if (clusterStep.consumesNext && i + 1 < args.length) {
+          state.needsJsonOrJqNorm = state.needsJsonOrJqNorm || (state.sawJq && (args[i + 1] ?? '').includes('\\"'));
+          i++;
+        }
         continue;
       }
     }
@@ -251,7 +292,7 @@ function scanGhInvocation(args: readonly string[]): GhInvocationScan {
   const finalRunList = posArgs[0] === 'run' && posArgs[1] === 'list';
   if (state.sawEarlyShortH && !finalRepoHome) state.hasHelp = true;
   if (state.sawEarlyW && !finalRunList) state.hasWeb = true;
-  return { posArgs, hasHelp: state.hasHelp, hasWeb: state.hasWeb, ddIdx, sawJson: state.sawJson, sawJq: state.sawJq };
+  return { posArgs, hasHelp: state.hasHelp, hasWeb: state.hasWeb, ddIdx, sawJson: state.sawJson, sawJq: state.sawJq, needsJsonOrJqNorm: state.needsJsonOrJqNorm };
 }
 
 function hasPreDashHelpFlag(args: readonly string[], valueFlags: ReadonlySet<string>, allowSingleDashHelp = false): boolean {
@@ -380,9 +421,9 @@ export function cloudCliInterceptor({ cmdBasename, args, envOverrides, payload }
       const ghPosArgs = ghScan.posArgs;
       const apiHealed = ghPosArgs[0] === 'api' && healFragmentedGhApiPlaceholders(safeArgs, syncArgs);
       const activePosArgs = apiHealed ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : ghPosArgs;
-      const jsonNorm = (ghScan.sawJson || ghScan.sawJq)
+      const jsonNorm = ghScan.needsJsonOrJqNorm
         ? normalizeGhJsonAndJqArgs(safeArgs, syncArgs, activePosArgs, apiHealed ? undefined : ghScan.ddIdx)
-        : { spliced: false, sawJson: false, nextDdIdx: apiHealed ? safeArgs.indexOf('--') : ghScan.ddIdx };
+        : { spliced: false, sawJson: ghScan.sawJson, nextDdIdx: apiHealed ? safeArgs.indexOf('--') : ghScan.ddIdx };
       const finalPosArgs = jsonNorm.spliced ? collectCliSubcommands(safeArgs, GH_VALUE_FLAGS) : activePosArgs;
       handleGhCommandGuards(safeArgs, finalPosArgs, payload.stdin, syncArgs, jsonNorm.sawJson, jsonNorm.nextDdIdx);
     }

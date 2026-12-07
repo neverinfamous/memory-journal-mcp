@@ -361,6 +361,8 @@ function scanWindowsPathDirs(cmd: string, pathEnv: string, pathEntry: WindowsPat
         pathEntry.dirExists.set(p, exists);
       }
       if (!exists) continue;
+    } else if (pathEntry.dirExists.get(p) === false) {
+      continue;
     }
     for (const ext of extsToCheck) {
       const fullPath = path.join(p, cmd + ext);

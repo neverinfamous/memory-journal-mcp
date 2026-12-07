@@ -186,11 +186,13 @@ export function windowsCommandProfile(
       isKnownDeterministic: false, isBackupConversations: false, isQuality: false, isCoverage: false, nonInlineArgs: args,
     };
   }
-  let isBackupConversations = BACKUP_CONV_SCRIPT_RE.test(cmdBasename);
   let isKnownDeterministic = KNOWN_DET_SCRIPT_RE.test(cmdBasename);
+  let isBackupConversations = isKnownDeterministic && BACKUP_CONV_SCRIPT_RE.test(cmdBasename);
   for (const arg of args) {
-    if (!isBackupConversations && BACKUP_CONV_SCRIPT_RE.test(arg)) isBackupConversations = true;
-    if (!isKnownDeterministic && KNOWN_DET_SCRIPT_RE.test(arg)) isKnownDeterministic = true;
+    if ((!isKnownDeterministic || !isBackupConversations) && KNOWN_DET_SCRIPT_RE.test(arg)) {
+      isKnownDeterministic = true;
+      if (!isBackupConversations && BACKUP_CONV_SCRIPT_RE.test(arg)) isBackupConversations = true;
+    }
   }
   const isDockerBin = DOCKER_BIN_RE.test(cmdBasename);
   if (isKnownDeterministic && !isDockerBin) {

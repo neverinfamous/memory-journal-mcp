@@ -319,10 +319,41 @@ export function expandAttachedWrapperTokens(tokens: readonly string[]): readonly
   return out ?? tokens;
 }
 
-const UNWRAP_SEG_RE = /(^|[;\n|{}()`]|(?<![<>])&(?!>))((?:[^;\n&|{}()`]|(?<=[<>])&|&(?=>))+)/g;
 const UNWRAP_PREFIX_FAST_RE = /(?:(?:^|[;\n&|{}()`\s])(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;\n&|{}()`]*[ \t]+[^\s;\n&|{}()`]|![ \t]|(?:[0-9]+|&)?(?:>>?|<>|<&|>&|<<<?|<(?!\()))|\b(?:sudo|env|su|doas|time|timeout|stdbuf|nohup|exec|wsl|nice|ionice|setsid|eval|chrt|taskset|if|then|elif|else|do|while|until|command|builtin)\b)/i;
 const LEADING_WS_RE = /^[ \t]*/;
 const FIRST_WS_RE = /\s/;
+const SPLIT_WS_RE = /\s+/;
+
+function isSegSepCode(text: string, idx: number): boolean {
+  const code = text.charCodeAt(idx);
+  if (code === 59 || code === 10 || code === 124 || code === 123 || code === 125 || code === 40 || code === 41 || code === 96) return true;
+  if (code !== 38) return false;
+  const prev = idx > 0 ? text.charCodeAt(idx - 1) : 0;
+  const next = idx + 1 < text.length ? text.charCodeAt(idx + 1) : 0;
+  return prev !== 60 && prev !== 62 && next !== 62;
+}
+
+function rewriteSingleUnwrapSegment(
+  seg: string,
+  findCmdIdx: (tokens: readonly string[]) => number,
+  preserveBackslashes: boolean,
+  preserveLeadingStdinRedir: boolean,
+): string | null {
+  const trimmed = seg.trim();
+  const hasBs = !preserveBackslashes && trimmed.includes('\\');
+  const sp = trimmed.search(FIRST_WS_RE);
+  if (trimmed.length === 0 || (sp === -1 && !hasBs)) return null;
+  const firstTok = sp === -1 ? trimmed : trimmed.slice(0, sp);
+  if (!hasBs && !(firstTok.includes('=') && ENV_ASSIGN_RE.test(firstTok)) && !SHELL_BODY_WRAPPERS.has(wrapperBase(firstTok)) && !SHELL_BODY_CONTROL_PREFIXES.has(firstTok) && !SHELL_BODY_REDIR_RE.test(firstTok)) return null;
+  const lead = LEADING_WS_RE.exec(seg)?.[0] ?? '';
+  const tokens = expandAttachedWrapperTokens(trimmed.split(SPLIT_WS_RE).filter(Boolean));
+  const cmdIdx = findCmdIdx(tokens);
+  if (cmdIdx >= tokens.length) return null;
+  const tailTokens = hasBs ? tokens.slice(cmdIdx).map(normalizeShellCmdToken) : tokens.slice(cmdIdx);
+  if (cmdIdx === 0 && (!hasBs || tailTokens.every((t, i) => t === tokens[i]))) return null;
+  const redirMarker = preserveLeadingStdinRedir && cmdIdx > 0 && hasStdinRedirection(tokens.slice(0, cmdIdx).join(' ')) ? ' <' : '';
+  return `${lead}${tailTokens.join(' ')}${redirMarker}`;
+}
 
 export function unwrapSegmentPrefixes(
   text: string,
@@ -331,22 +362,26 @@ export function unwrapSegmentPrefixes(
   preserveLeadingStdinRedir = false,
 ): string {
   if (!UNWRAP_PREFIX_FAST_RE.test(text) && (preserveBackslashes || !text.includes('\\'))) return text;
-  return text.replace(UNWRAP_SEG_RE, (full, sep: string, seg: string) => {
-    const trimmed = seg.trim();
-    const hasBs = !preserveBackslashes && trimmed.includes('\\');
-    const sp = trimmed.search(FIRST_WS_RE);
-    if (trimmed.length === 0 || (sp === -1 && !hasBs)) return full;
-    const firstTok = sp === -1 ? trimmed : trimmed.slice(0, sp);
-    if (!hasBs && !(firstTok.includes('=') && ENV_ASSIGN_RE.test(firstTok)) && !SHELL_BODY_WRAPPERS.has(wrapperBase(firstTok)) && !SHELL_BODY_CONTROL_PREFIXES.has(firstTok) && !SHELL_BODY_REDIR_RE.test(firstTok)) return full;
-    const lead = LEADING_WS_RE.exec(seg)?.[0] ?? '';
-    const tokens = expandAttachedWrapperTokens(trimmed.split(/\s+/).filter(Boolean));
-    const cmdIdx = findCmdIdx(tokens);
-    if (cmdIdx >= tokens.length) return full;
-    const tailTokens = hasBs ? tokens.slice(cmdIdx).map(normalizeShellCmdToken) : tokens.slice(cmdIdx);
-    if (cmdIdx === 0 && (!hasBs || tailTokens.every((t, i) => t === tokens[i]))) return full;
-    const redirMarker = preserveLeadingStdinRedir && cmdIdx > 0 && hasStdinRedirection(tokens.slice(0, cmdIdx).join(' ')) ? ' <' : '';
-    return `${sep}${lead}${tailTokens.join(' ')}${redirMarker}`;
-  });
+  const len = text.length;
+  let out: string[] | null = null;
+  let cursor = 0;
+  let i = 0;
+  while (i < len) {
+    while (i < len && isSegSepCode(text, i)) i++;
+    const segStart = i;
+    while (i < len && !isSegSepCode(text, i)) i++;
+    if (i === segStart) continue;
+    const rewritten = rewriteSingleUnwrapSegment(text.slice(segStart, i), findCmdIdx, preserveBackslashes, preserveLeadingStdinRedir);
+    if (rewritten !== null) {
+      if (out === null) out = [];
+      if (segStart > cursor) out.push(text.slice(cursor, segStart));
+      out.push(rewritten);
+      cursor = i;
+    }
+  }
+  if (out === null) return text;
+  if (cursor < len) out.push(text.slice(cursor));
+  return out.join('');
 }
 
 export function isUnescapedDollarSuffix(text: string): boolean {

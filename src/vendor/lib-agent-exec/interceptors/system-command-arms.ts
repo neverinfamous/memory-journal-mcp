@@ -24,7 +24,7 @@ import { isPwshFileFlag, isPwshInlineStopFlag, stripExeForWsl } from './system-c
 import { PM_EVAL_WRAPPER_BASES, guardPmSegmentCallAndShellMode, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { handleListArm } from './system-list-arm.js';
 import type { ExecutionContext } from './types.js';
-import { hasPreDoubleDashHelpOrVersion, scanJqExternalFlags } from './utils.js';
+import { findJqDoubleDashIndex, hasPreDoubleDashHelpOrVersion, scanJqExternalFlags } from './utils.js';
 
 const WRAPPER_SHELL_SET: ReadonlySet<string> = new Set(['sh', 'bash', 'pwsh', 'powershell', 'cmd']);
 const CAT_ORIG_SET: ReadonlySet<string> = new Set(['cat', 'cat.exe', 'get-content']);
@@ -337,23 +337,22 @@ function routeWindowsJq(ctx: ExecutionContext): void {
   }
   if (!ctx.args.some(a => a.includes('/') && MNT_SUBSTR_RE.test(a))) return;
   const exempt = collectWslPathExemptIndices(ctx.cmdBasename, ctx.args);
+  const ddIdx = findJqDoubleDashIndex(ctx.args);
   let out: string[] | null = null;
   for (let idx = 0; idx < ctx.args.length; idx++) {
     const arg = ctx.args[idx] ?? '';
+    const preDd = ddIdx === -1 || idx < ddIdx;
     let nextArg = arg;
-    if (!exempt.has(idx) && (arg.startsWith('--from-file=') || arg.startsWith('--library-path='))) {
+    if (!exempt.has(idx) && preDd && (arg.startsWith('--from-file=') || arg.startsWith('--library-path='))) {
       const eqIdx = arg.indexOf('=');
-      const flagHead = arg.slice(0, eqIdx + 1);
       const val = arg.slice(eqIdx + 1);
-      if (POSIX_MNT_ARG_RE.test(val)) nextArg = `${flagHead}${convertToWindowsPath(val)}`;
-    } else if (!exempt.has(idx) && !arg.startsWith('--')) {
+      if (POSIX_MNT_ARG_RE.test(val)) nextArg = `${arg.slice(0, eqIdx + 1)}${convertToWindowsPath(val)}`;
+    } else if (!exempt.has(idx) && preDd && !arg.startsWith('--')) {
       const cluster = parseShortOptionCluster(arg, JQ_SHORT_VAL_SET);
       if (cluster !== null && JQ_SHORT_VAL_SET.has(cluster.terminalChar) && cluster.attachedValue !== undefined && POSIX_MNT_ARG_RE.test(cluster.attachedValue)) {
         nextArg = `-${cluster.prefixFlags.join('')}${cluster.terminalChar}${convertToWindowsPath(cluster.attachedValue)}`;
-      } else if (POSIX_MNT_ARG_RE.test(arg)) {
-        nextArg = convertToWindowsPath(arg);
-      }
-    }
+      } else if (POSIX_MNT_ARG_RE.test(arg)) nextArg = convertToWindowsPath(arg);
+    } else if (!exempt.has(idx) && !preDd && POSIX_MNT_ARG_RE.test(arg)) nextArg = convertToWindowsPath(arg);
     if (nextArg !== arg && out === null) out = ctx.args.slice(0, idx);
     if (out !== null) out.push(nextArg);
   }

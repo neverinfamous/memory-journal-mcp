@@ -40,7 +40,6 @@ export const PWSH_UI_CMDLETS: readonly string[] = ['Get-Credential', 'Show-Comma
 /** [INTENT]: Preserved linear POSIX pre-`-c` option pattern export for regression-suite compatibility; runtime scanning uses `parsePosixShellInvocation`. */
 export const POSIX_PRE_C_FLAGS = `(?:[ \\t]+(?:--(?:rcfile|init-file)[ \\t]+[^\\s;|&]+|--(?!(?:command|interactive|rcfile|init-file)\\b)[a-zA-Z0-9_.-]+(?:=[^\\s;|&]+)?|[+-][a-bd-np-zA-BD-NP-Z]*[oO][a-bd-zA-BD-Z]*[ \\t]+[^\\s;|&]+|[-+][a-bd-np-zA-BD-NP-Z]+))*`;
 
-export const TUI_FAST_REGEX = new RegExp(`\\b(?:${BASE_TUI_COMMANDS.map((c) => c.replace(/\./g, '\\.')).join('|')})\\b`, 'i');
 const REPL_FAST_NAMES = REPL_COMMANDS
   .filter((c) => !DB_CLIENT_BASE_NAMES.has(c.toLowerCase().replace(/\.exe$/, '')) && !c.includes('.') && c.length > 1)
   .map((c) => c.replace(/\./g, '\\.'));
@@ -77,8 +76,15 @@ export function scanBodyFastFlags(text: string): number {
   while (i < len) {
     if (!isWordCode(text.charCodeAt(i))) { i++; continue; }
     const start = i;
-    while (i < len && isWordCode(text.charCodeAt(i))) i++;
-    const word = text.slice(start, i).toLowerCase();
+    let hasUpper = false;
+    while (i < len) {
+      const code = text.charCodeAt(i);
+      if (!isWordCode(code)) break;
+      if (code >= 65 && code <= 90) hasUpper = true;
+      i++;
+    }
+    const rawWord = text.slice(start, i);
+    const word = hasUpper ? rawWord.toLowerCase() : rawWord;
     const hit = FAST_BODY_TOKEN_BITS.get(word);
     if (hit !== undefined) bits |= hit;
     if (word.length === 1 && (word === 'q' || word === 'r')) {
@@ -89,9 +95,10 @@ export function scanBodyFastFlags(text: string): number {
     if ((bits & BODY_FAST_BIT_WATCH_SHELL) === 0 && word.length >= 5 && (word.includes('watch') || (word.length >= 10 && word.includes('journalctl')))) {
       bits |= BODY_FAST_BIT_WATCH_SHELL;
     }
-    if (start > 0 && text.charCodeAt(start - 1) === 45) {
+    const prevCode = start > 0 ? text.charCodeAt(start - 1) : 0;
+    if (prevCode === 45 || prevCode === 47) {
       if (word.startsWith('noe') && 'noexit'.startsWith(word)) bits |= BODY_FAST_BIT_WATCH_SHELL;
-      if (word === 'inspect' || word === 'debug_port' || (word === 'port' && start >= 6 && text.slice(start - 6, start).toLowerCase() === 'debug-')) bits |= BODY_FAST_BIT_REPL;
+      if (prevCode === 45 && (word === 'inspect' || word === 'debug_port' || (word === 'port' && start >= 6 && text.slice(start - 6, start).toLowerCase() === 'debug-'))) bits |= BODY_FAST_BIT_REPL;
     }
     if (word === 'credential' || word === 'gridview' || word === 'promptforchoice' || (word === 'command' && start >= 5 && text.slice(start - 5, start).toLowerCase() === 'show-') || (word === 'host' && start >= 5 && text.slice(start - 5, start).toLowerCase() === 'read-')) bits |= BODY_FAST_BIT_WATCH_SHELL;
     if (word === 'dev' && start >= 8 && text.slice(start - 8, start).toLowerCase() === 'ts-node-') bits |= BODY_FAST_BIT_WATCH_SHELL | BODY_FAST_BIT_PM_WATCH;
@@ -178,16 +185,11 @@ export const SHELL_BODY_BLOCK_RULES: readonly ShellBodyBlockRule[] = [
   { ruleId: 'pm2-interactive', re: PM2_INTERACTIVE_REGEX, fastRe: /\bpm2\b/i, secondFastRe: /\b(?:logs|monit|dash)\b/i, hint: "'pm2' is interactive/runs indefinitely. Blocking execution." },
   { ruleId: 'bun-repl', re: BUN_REPL_REGEX, fastRe: /\brepl\b/i, secondFastRe: /\b(?:bun|deno)\b/i, hint: "'bun repl' is interactive and will hang indefinitely. Blocking execution." },
   { ruleId: 'cmd-pause', re: CMD_PAUSE_REGEX, fastRe: /\bpause\b/i, hint: "'pause' in cmd waits for a keypress and will hang indefinitely. Blocking execution." },
-  { ruleId: 'pwsh-no-exit', re: PWSH_NO_EXIT_REGEX, fastRe: /-noe(?:x(?:it?)?)?\b/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },
+  { ruleId: 'pwsh-no-exit', re: PWSH_NO_EXIT_REGEX, fastRe: /[-/]noe(?:x(?:it?)?)?\b/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },
   { ruleId: 'pwsh-ui', re: PWSH_UI_REGEX, fastRe: /(?:get-credential|show-command|out-gridview|read-host|promptforchoice)/i, hint: 'PowerShell -NoExit or UI cmdlets will hang headlessly. Blocking execution.' },
   { ruleId: 'inline-shell', re: INLINE_SHELL_REGEX, fastRe: /\b(?:pwsh|powershell|bash|sh|zsh|ash|dash|cmd|wsl)\b/i, hint: 'You attempted to run an inline shell command inside an eval/script payload. This is an agent hallucination.', detail: 'Please use the proper execution payloads (type: "command" or type: "eval" with target: "wsl2") instead of nesting shell wrappers.', nonWslOnly: true },
   { ruleId: 'implicit-pwsh', re: IMPLICIT_PWSH_REGEX, fastRe: /\b(?:pwsh|powershell)\b/i, hint: 'You attempted to run an inline shell command implicitly via powershell.', detail: 'This bypasses the agent-exec robustness interceptors and risks hanging the process.', nonWslOnly: true },
 ];
-
-export const WATCH_AND_SHELL_FAST_RE = new RegExp(
-  SHELL_BODY_BLOCK_RULES.flatMap((rule) => (rule.fastRe !== undefined ? [rule.fastRe.source] : [])).join('|'),
-  'i',
-);
 
 export function isAdbShellInteractive(restArgs: readonly string[]): boolean {
   let sawShell = false;

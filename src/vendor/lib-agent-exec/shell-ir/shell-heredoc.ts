@@ -333,7 +333,7 @@ export function stripShellCommentsAndContinuations(
   source: string,
   dialect: ShellDialect,
   skipContinuations = false,
-): { clean: string; commentSpans: readonly ShellSpan[] } {
+): { clean: string; commentSpans: readonly ShellSpan[]; heredocs?: readonly PosixHeredocSpan[] } {
   const contStripped = skipContinuations
     ? source
     : (dialect === 'pwsh'
@@ -404,5 +404,6 @@ export function stripShellCommentsAndContinuations(
   return {
     clean: last === 0 ? contStripped : `${out}${contStripped.slice(last)}`,
     commentSpans,
+    ...(!isPwsh ? { heredocs } : {}),
   };
 }

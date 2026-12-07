@@ -78,6 +78,10 @@ export interface EvalClassification {
 
 const EVAL_CLASSIFY_BY_PAYLOAD = new WeakMap<ExecPayload, { code: string; res: EvalClassification; spans?: readonly CodeSpan[] }>();
 
+function computeEvalNonCodeSpans(code: string): readonly CodeSpan[] {
+  return SPAN_DELIM_RE.test(code) ? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false }) : EMPTY_SPANS;
+}
+
 function classifyShellPsAndJsWithSpans(
   code: string,
   precomputedSpans?: readonly CodeSpan[],
@@ -94,34 +98,36 @@ function classifyShellPsAndJsWithSpans(
       return precomputedSpans !== undefined ? { res, spans: precomputedSpans } : { res };
     }
   }
-  // [INTENT]: One shared span scan covers JS constructs and PS cmdlets/vars alongside active-line extraction.
-  const spans = precomputedSpans ?? (SPAN_DELIM_RE.test(code) ? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false }) : EMPTY_SPANS);
+  // [INTENT]: Lazily compute shared non-code spans only when a candidate shell/PS/JS construct actually needs span filtering.
+  let computedSpans: readonly CodeSpan[] | undefined = precomputedSpans;
+  const getSpans = (): readonly CodeSpan[] => (computedSpans ??= computeEvalNonCodeSpans(code));
+  const wrapRes = (res: EvalClassification): { res: EvalClassification; spans?: readonly CodeSpan[] } => (computedSpans !== undefined ? { res, spans: computedSpans } : { res });
   let lineStart = 0;
   const len = code.length;
   while (lineStart <= len) {
     const nlIdx = code.indexOf('\n', lineStart);
     const [s, e] = trimLineBounds(code, lineStart, nlIdx === -1 ? len : nlIdx);
-    if (s < e && s !== checkedFirstLineStart && code.charCodeAt(s) >= 97 && code.charCodeAt(s) <= 122 && !isIndexInSpans(spans, s) && isShellCommandLine(code, s, e)) {
-      return { res: { isShell: true, isPs: false, isJs: false, isPy: false }, spans };
+    if (s < e && s !== checkedFirstLineStart && code.charCodeAt(s) >= 97 && code.charCodeAt(s) <= 122 && isShellCommandLine(code, s, e) && !isIndexInSpans(getSpans(), s)) {
+      return wrapRes({ isShell: true, isPs: false, isJs: false, isPy: false });
     }
     if (nlIdx === -1) break;
     lineStart = nlIdx + 1;
   }
-  if (isPowerShellCode(code, spans)) return { res: { isShell: false, isPs: true, isJs: false, isPy: false }, spans };
-  if (isJavaScriptOrTypeScriptCode(code, spans)) return { res: { isShell: false, isPs: false, isJs: true, isPy: false }, spans };
-  if (PYTHON_CODE_RE.test(trimmed)) return { res: { isShell: false, isPs: false, isJs: false, isPy: true }, spans };
-  if (SHELL_TS_INDICATOR_RE.test(trimmed) || trimmed.includes('=>')) return { res: { isShell: false, isPs: false, isJs: false, isPy: false }, spans };
-  if (!code.includes('|') && !code.includes('&') && !code.includes('>')) return { res: { isShell: false, isPs: false, isJs: false, isPy: false }, spans };
+  if (isPowerShellCode(code, computedSpans)) return wrapRes({ isShell: false, isPs: true, isJs: false, isPy: false });
+  if (isJavaScriptOrTypeScriptCode(code, computedSpans)) return wrapRes({ isShell: false, isPs: false, isJs: true, isPy: false });
+  if (PYTHON_CODE_RE.test(trimmed)) return wrapRes({ isShell: false, isPs: false, isJs: false, isPy: true });
+  if (SHELL_TS_INDICATOR_RE.test(trimmed) || trimmed.includes('=>')) return wrapRes({ isShell: false, isPs: false, isJs: false, isPy: false });
+  if (!code.includes('|') && !code.includes('&') && !code.includes('>')) return wrapRes({ isShell: false, isPs: false, isJs: false, isPy: false });
   for (lineStart = 0; lineStart <= len;) {
     const nlIdx = code.indexOf('\n', lineStart);
     const [s, e] = trimLineBounds(code, lineStart, nlIdx === -1 ? len : nlIdx);
-    if (s < e && code.charCodeAt(s) !== 35 && !(code.charCodeAt(s) === 47 && (code.charCodeAt(s + 1) === 47 || code.charCodeAt(s + 1) === 42)) && !isIndexInSpans(spans, s) && SHELL_OPERATORS_RE.test(code.slice(s, e))) {
-      return { res: { isShell: true, isPs: false, isJs: false, isPy: false }, spans };
+    if (s < e && code.charCodeAt(s) !== 35 && !(code.charCodeAt(s) === 47 && (code.charCodeAt(s + 1) === 47 || code.charCodeAt(s + 1) === 42)) && SHELL_OPERATORS_RE.test(code.slice(s, e)) && !isIndexInSpans(getSpans(), s)) {
+      return wrapRes({ isShell: true, isPs: false, isJs: false, isPy: false });
     }
     if (nlIdx === -1) break;
     lineStart = nlIdx + 1;
   }
-  return { res: { isShell: false, isPs: false, isJs: false, isPy: false }, spans };
+  return wrapRes({ isShell: false, isPs: false, isJs: false, isPy: false });
 }
 
 export function classifyEvalCodeCached(payload: ExecPayload, code: string, precomputedSpans?: readonly CodeSpan[]): EvalClassification {
@@ -130,24 +136,15 @@ export function classifyEvalCodeCached(payload: ExecPayload, code: string, preco
     const { res, spans } = classifyShellPsAndJsWithSpans(code, precomputedSpans);
     entry = spans !== undefined ? { code, res, spans } : { code, res };
     EVAL_CLASSIFY_BY_PAYLOAD.set(payload, entry);
-  } else if (entry.spans === undefined && precomputedSpans !== undefined) {
-    entry.spans = precomputedSpans;
-  }
+  } else if (entry.spans === undefined && precomputedSpans !== undefined) { entry.spans = precomputedSpans; }
   return entry.res;
 }
-
 export function getCachedEvalClassificationSpans(payload: ExecPayload, code: string): readonly CodeSpan[] | undefined {
   const entry = EVAL_CLASSIFY_BY_PAYLOAD.get(payload);
   return entry !== undefined && entry.code === code ? entry.spans : undefined;
 }
-
-export function isShellCommandScript(code: string): boolean {
-  return classifyShellPsAndJsWithSpans(code).res.isShell;
-}
-
-export function isPythonCode(code: string): boolean {
-  return PYTHON_CODE_RE.test(code.trim());
-}
+export function isShellCommandScript(code: string): boolean { return classifyShellPsAndJsWithSpans(code).res.isShell; }
+export function isPythonCode(code: string): boolean { return PYTHON_CODE_RE.test(code.trim()); }
 
 const PS_CMDLET_REGEX = /(?:^|[;\n|&({])[ \t]*(?:Get|Set|New|Remove|Start|Stop|Restart|Select|Test|Invoke|Clear|Copy|Move|Write|Add|Enter|Exit|Find|Format|Measure|Read|Reset|Resume|Search|Show|Split|Switch|Wait)-(?:[A-Za-z]+)\b/g;
 
@@ -155,20 +152,17 @@ export function isPowerShellCode(code: string, precomputedSpans?: readonly CodeS
   const checkCmdlet = code.includes('-');
   const checkVar = code.includes('$');
   if (!checkCmdlet && !checkVar) return false;
-  const spans = precomputedSpans ?? (SPAN_DELIM_RE.test(code) ? buildNonCodeSpans(code, { includeHashComments: true, includeSlashComments: true, includeRegexLiterals: false }) : EMPTY_SPANS);
+  let spans = precomputedSpans;
+  const getSpans = (): readonly CodeSpan[] => (spans ??= computeEvalNonCodeSpans(code));
   if (checkCmdlet) {
     PS_CMDLET_REGEX.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = PS_CMDLET_REGEX.exec(code)) !== null) {
-      if (!isIndexInSpans(spans, m.index)) return true;
-    }
+    while ((m = PS_CMDLET_REGEX.exec(code)) !== null) { if (!isIndexInSpans(getSpans(), m.index)) return true; }
   }
   if (checkVar) {
     PS_VAR_REGEX.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = PS_VAR_REGEX.exec(code)) !== null) {
-      if (!isIndexInSpans(spans, m.index)) return true;
-    }
+    while ((m = PS_VAR_REGEX.exec(code)) !== null) { if (!isIndexInSpans(getSpans(), m.index)) return true; }
   }
   return false;
 }

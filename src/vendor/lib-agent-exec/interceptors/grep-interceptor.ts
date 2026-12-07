@@ -278,12 +278,14 @@ function convertGrepPathsForWsl(ctx: ExecutionContext): void {
   const exempt = new Set<number>();
   let seenDoubleDash = false;
   let patternSuppliedByFlag = false;
+  let ddIdx = -1;
   let foundPattern = false;
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i];
     if (arg === undefined) continue;
     if (!seenDoubleDash && arg === '--') {
       seenDoubleDash = true;
+      ddIdx = i;
       if (foundPattern || patternSuppliedByFlag) break;
       continue;
     }
@@ -318,7 +320,8 @@ function convertGrepPathsForWsl(ctx: ExecutionContext): void {
     const arg = ctx.args[i] ?? '';
     let converted = arg;
     if (!exempt.has(i)) {
-      const shortInfo = !arg.startsWith('--') && arg.startsWith('-') && arg.length > 2
+      const isPreDd = ddIdx === -1 || i < ddIdx;
+      const shortInfo = isPreDd && !arg.startsWith('--') && arg.startsWith('-') && arg.length > 2
         ? inspectCombinedShortFlag(base, arg, valueFlags)
         : null;
       converted = shortInfo !== null && shortInfo.hasAttachedValue && shortInfo.tailChar === 'f'

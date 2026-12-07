@@ -88,8 +88,11 @@ const SPECIAL_SHELL_META_RE = /[{}`;|"'<>:$()*?&!`]/;
 const ESCAPED_SHELL_META_RE = /\\[$()*?&!`]/;
 const WIN_DRIVE_PREFIX_RE = /^[a-zA-Z]:[/\\]/;
 
-function transformWinDriveToWsl(p: string): string {
-  return p.replace(WIN_DRIVE_PATH_RE, (_match, drive: string, rest: string) => `/mnt/${drive.toLowerCase()}/${rest.includes('\\') ? rest.replace(/\\+/g, '/') : rest}`);
+function tryTransformWinDriveToWsl(p: string): string | null {
+  const m = WIN_DRIVE_PATH_RE.exec(p);
+  if (m?.[1] === undefined || m[2] === undefined) return null;
+  const rest = m[2];
+  return `/mnt/${m[1].toLowerCase()}/${rest.includes('\\') ? rest.replace(/\\+/g, '/') : rest}`;
 }
 
 export function convertToWslPath(winPath: string): string {
@@ -101,15 +104,14 @@ export function convertToWslPath(winPath: string): string {
     return winPath;
   }
 
-  if (WIN_DRIVE_PATH_RE.test(winPath)) {
-    return transformWinDriveToWsl(winPath);
-  }
+  const directWsl = tryTransformWinDriveToWsl(winPath);
+  if (directWsl !== null) return directWsl;
 
   if (winPath.length > 2 && ((winPath.startsWith('"') && winPath.endsWith('"')) || (winPath.startsWith("'") && winPath.endsWith("'")))) {
-    const inner = winPath.slice(1, -1);
-    if (WIN_DRIVE_PATH_RE.test(inner)) {
+    const innerWsl = tryTransformWinDriveToWsl(winPath.slice(1, -1));
+    if (innerWsl !== null) {
       const q = winPath[0] ?? '"';
-      return `${q}${transformWinDriveToWsl(inner)}${q}`;
+      return `${q}${innerWsl}${q}`;
     }
   }
 
@@ -119,15 +121,14 @@ export function convertToWslPath(winPath: string): string {
     const value = kvMatch[2];
 
     if (value.length > 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
-      const inner = value.slice(1, -1);
-      if (WIN_DRIVE_PATH_RE.test(inner)) {
+      const innerWsl = tryTransformWinDriveToWsl(value.slice(1, -1));
+      if (innerWsl !== null) {
         const q = value[0] ?? '"';
-        return `${prefix}${q}${transformWinDriveToWsl(inner)}${q}`;
+        return `${prefix}${q}${innerWsl}${q}`;
       }
     }
-    if (WIN_DRIVE_PATH_RE.test(value)) {
-      return `${prefix}${transformWinDriveToWsl(value)}`;
-    }
+    const valWsl = tryTransformWinDriveToWsl(value);
+    if (valWsl !== null) return `${prefix}${valWsl}`;
     if (value.includes('\\')) {
       if (SPECIAL_SHELL_META_RE.test(value) || ESCAPED_SHELL_META_RE.test(value)) return winPath;
       const trimmedVal = value.trim();

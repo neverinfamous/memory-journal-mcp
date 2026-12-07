@@ -192,13 +192,14 @@ function isAttachedLongRgNonPathFlag(arg: string): boolean {
   return eqIdx > 2 && RG_NON_PATH_ATTACHED_KEY_SET.has(arg.slice(0, eqIdx));
 }
 
-function collectRgNonPathIndices(args: readonly string[], patternIdx: number): Set<number> {
+function collectRgNonPathIndices(args: readonly string[], patternIdx: number): { exempt: Set<number>; doubleDashIdx: number } {
   const exempt = new Set<number>();
+  let doubleDashIdx = -1;
   if (patternIdx !== -1) exempt.add(patternIdx);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    if (arg === '--') break;
+    if (arg === '--') { doubleDashIdx = i; break; }
     if (!arg.startsWith('-')) continue;
     const shortInfo = inspectCombinedShortFlag('rg', arg, RG_VALUE_FLAG_SET);
     const tail = shortInfo.tailChar;
@@ -212,7 +213,7 @@ function collectRgNonPathIndices(args: readonly string[], patternIdx: number): S
       exempt.add(i);
     }
   }
-  return exempt;
+  return { exempt, doubleDashIdx };
 }
 
 const RG_ATTACHED_PATH_PREFIXES = ['--file=', '--ignore-file='] as const;
@@ -255,13 +256,13 @@ function preferNativeOrWslRipgrep(ctx: ExecutionContext, patternIdx: number): vo
     }
   }
   if (!hasPotentialPosixPath) return;
-  const exempt = collectRgNonPathIndices(ctx.args, patternIdx);
+  const { exempt, doubleDashIdx } = collectRgNonPathIndices(ctx.args, patternIdx);
   let nextArgs: string[] | undefined;
   for (let i = 0; i < ctx.args.length; i++) {
     if (exempt.has(i)) continue;
     const arg = ctx.args[i];
     if (arg === undefined) continue;
-    const attached = arg.startsWith('-') ? splitAttachedRgPathFlag(arg) : null;
+    const attached = (doubleDashIdx === -1 || i < doubleDashIdx) && arg.startsWith('-') ? splitAttachedRgPathFlag(arg) : null;
     const candidate = attached !== null ? attached.val : arg;
     if (candidate.startsWith('/') && !candidate.startsWith('//') && !WIN_MNT_PREFIX_RE.test(candidate)) {
       ctx.payload.target = 'wsl2';
@@ -297,8 +298,8 @@ function appendRipgrepDefaultTarget(
   emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'rg' missing target directory argument. Auto-appending '.' as target directory... (Frictionless Recovery)`);
 }
 
-function convertRgArgToWsl(arg: string): string {
-  const attached = splitAttachedRgPathFlag(arg);
+function convertRgArgToWsl(arg: string, isPreDd: boolean): string {
+  const attached = isPreDd ? splitAttachedRgPathFlag(arg) : null;
   const candidate = attached !== null ? attached.val : arg;
   if (hasUnsafeWin32PathSyntax(candidate)) return arg;
   return attached !== null ? `${attached.prefix}${convertToWslPath(candidate)}` : convertToWslPath(candidate);
@@ -313,11 +314,11 @@ function finalizeRipgrepArgs(ctx: ExecutionContext, unbundledFlags: boolean, has
       if (a !== undefined && (a.includes(':') || a.includes('\\'))) { hasWinPathCandidate = true; break; }
     }
     if (hasWinPathCandidate) {
-      const exempt = collectRgNonPathIndices(ctx.args, patternIdx);
+      const { exempt, doubleDashIdx } = collectRgNonPathIndices(ctx.args, patternIdx);
       let out: string[] | null = null;
       for (let i = 0; i < ctx.args.length; i++) {
         const arg = ctx.args[i] ?? '';
-        const converted = (!exempt.has(i) && (arg.includes(':') || arg.includes('\\'))) ? convertRgArgToWsl(arg) : arg;
+        const converted = (!exempt.has(i) && (arg.includes(':') || arg.includes('\\'))) ? convertRgArgToWsl(arg, doubleDashIdx === -1 || i < doubleDashIdx) : arg;
         if (converted !== arg && out === null) out = ctx.args.slice(0, i);
         if (out !== null) out.push(converted);
       }

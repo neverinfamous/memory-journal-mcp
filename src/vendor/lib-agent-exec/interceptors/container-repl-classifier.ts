@@ -243,18 +243,27 @@ function hasContainerPhpInteractiveFlag(args: readonly string[]): boolean {
 function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: readonly string[], hasStdin: boolean): boolean {
   const ddIdx = containerCmdArgs.indexOf('--');
   const limit = ddIdx === -1 ? containerCmdArgs.length : ddIdx;
+  const isBunOrDeno = baseCmd === 'bun' || baseCmd === 'deno';
   let firstPos: string | undefined;
   let hasOkFlag = false;
   let sawEvalFlag = false;
   for (let i = 0; i < limit; i++) {
     const a = containerCmdArgs[i];
     if (a === undefined) continue;
+    if (!a.startsWith('-')) {
+      if (firstPos === undefined) {
+        firstPos = a;
+        if ((baseCmd === 'node' && firstPos !== 'inspect') || (baseCmd !== 'node' && !CONTAINER_JS_SUBCMDS.has(firstPos))) {
+          break;
+        }
+      }
+      continue;
+    }
     const eqIdx = a.indexOf('=');
     const rawFlag = (eqIdx === -1 ? a : a.slice(0, eqIdx)).toLowerCase();
     const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
     const eqVal = eqIdx === -1 ? '' : a.slice(eqIdx + 1).toLowerCase();
     const watchEnabled = eqIdx === -1 || (eqVal !== 'false' && eqVal !== '0' && eqVal !== 'no' && eqVal !== 'off');
-    const isBunOrDeno = baseCmd === 'bun' || baseCmd === 'deno';
     const shortCluster = inspectJsShortCluster(a, isBunOrDeno);
     if (
       (watchEnabled && (normFlag === '--watch' || normFlag === '--watch-path' || normFlag === '--watch-hmr' || normFlag === '--watchall' || normFlag === '--hot'))
@@ -270,14 +279,7 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
       sawEvalFlag = true;
     }
     if (!hasOkFlag && matchesContainerFlagOrPrefix(a, JS_RUNTIME_OK_FLAGS)) hasOkFlag = true;
-    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || (isBunOrDeno && a === '-c') || jsShortClusterConsumesNext(a, baseCmd))) { i++; continue; }
-    if (a.startsWith('-')) continue;
-    if (firstPos === undefined) {
-      firstPos = a;
-      if ((baseCmd === 'node' && firstPos !== 'inspect') || (baseCmd !== 'node' && !CONTAINER_JS_SUBCMDS.has(firstPos))) {
-        break;
-      }
-    }
+    if (eqIdx === -1 && (JS_RUNTIME_VALUE_FLAGS.has(a) || JS_RUNTIME_VALUE_FLAGS.has(normFlag) || (isBunOrDeno && a === '-c') || jsShortClusterConsumesNext(a, baseCmd))) { i++; }
   }
   if (!sawEvalFlag && ((baseCmd === 'bun' && firstPos === 'repl') || (baseCmd === 'deno' && firstPos === 'repl') || (baseCmd === 'tsx' && firstPos === 'watch') || (baseCmd === 'node' && firstPos === 'inspect'))) {
     return false;

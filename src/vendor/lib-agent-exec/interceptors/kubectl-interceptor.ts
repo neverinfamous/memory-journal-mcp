@@ -29,9 +29,10 @@ export function extractKubectlSubcommand(args: readonly string[]): { subCmd: str
 export const KUBECTL_INTERACTIVE_SUBCMDS: ReadonlySet<string> = new Set(['edit', 'attach', 'debug']);
 const KUBECTL_FOLLOW_EQ_FALSY_RE = /^-f=(?:false|0)$/i;
 const KUBECTL_FALSY_VAL_RE = /^(?:false|0)$/i;
+const UNCHANGED_KUBECTL_CLUSTER: { readonly changed: false; readonly nextTok: null } = Object.freeze({ changed: false, nextTok: null });
 
-function stripFollowFromKubectlShortCluster(arg: string): { changed: boolean; nextTok: string | null } {
-  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return { changed: false, nextTok: arg };
+function stripFollowFromKubectlShortCluster(arg: string): { readonly changed: boolean; readonly nextTok: string | null } {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return UNCHANGED_KUBECTL_CLUSTER;
   const eqIdx = arg.indexOf('=');
   const head = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
   const eqVal = eqIdx === -1 ? '' : arg.slice(eqIdx + 1);
@@ -40,19 +41,19 @@ function stripFollowFromKubectlShortCluster(arg: string): { changed: boolean; ne
   for (let j = 1; j < head.length; j++) {
     const ch = head[j] ?? '';
     if (ch !== 'f' && KUBECTL_SHORT_VALUE_CHARS.has(ch)) {
-      return stripped ? { changed: true, nextTok: `-${kept}${arg.slice(j)}` } : { changed: false, nextTok: arg };
+      return stripped ? { changed: true, nextTok: `-${kept}${arg.slice(j)}` } : UNCHANGED_KUBECTL_CLUSTER;
     }
     if (ch !== 'f') {
       kept += ch;
       continue;
     }
     if (eqIdx !== -1 && j === head.length - 1) {
-      if (KUBECTL_FALSY_VAL_RE.test(eqVal)) return { changed: false, nextTok: arg };
+      if (KUBECTL_FALSY_VAL_RE.test(eqVal)) return UNCHANGED_KUBECTL_CLUSTER;
       return { changed: true, nextTok: kept.length > 0 ? `-${kept}` : null };
     }
     stripped = true;
   }
-  if (!stripped) return { changed: false, nextTok: arg };
+  if (!stripped) return UNCHANGED_KUBECTL_CLUSTER;
   const suffix = eqIdx === -1 ? '' : arg.slice(eqIdx);
   return { changed: true, nextTok: kept.length > 0 ? `-${kept}${suffix}` : null };
 }

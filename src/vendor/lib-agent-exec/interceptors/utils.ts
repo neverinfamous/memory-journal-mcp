@@ -402,4 +402,14 @@ export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
   return false;
 }
 
+export function findJqDoubleDashIndex(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    if (a === '--') return i;
+    if (JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
+    if (a === '-f' || a === '--from-file' || a === '-L' || a === '--library-path') i += 1;
+  }
+  return -1;
+}
+
 export { hasSshKeygenNonInteractiveFlags } from './repl-db-ssh-parsers.js';

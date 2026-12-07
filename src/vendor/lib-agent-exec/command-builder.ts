@@ -292,10 +292,14 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
   const wasWsl = payload.target === 'wsl2';
   const origCmdBeforeWinResolve = cmd;
   let resolvedWinCmd: string | null = null;
+  let deferredWinResolve = false;
   let cmdBaseLower = params.cmdBaseLower ?? path.basename(cmd).toLowerCase();
   if (!wasWsl) {
     if (BUNX_NAMES.has(cmdBaseLower)) { cmd = 'bun'; args = ['x', ...args]; cmdBaseLower = 'bun'; }
-    if (!BUILT_IN_SET.has(cmd.toLowerCase())) {
+    const cmdBaseNoExe = cmdBaseLower.endsWith('.exe') ? cmdBaseLower.slice(0, -4) : cmdBaseLower;
+    if (!callerBypassedInterceptors && (cmdBaseNoExe === 'docker' || cmdBaseNoExe === 'docker-compose')) {
+      deferredWinResolve = true;
+    } else if (!BUILT_IN_SET.has(cmd.toLowerCase())) {
       const candidate = resolveWindowsCommand(cmd, cwd, payload.env);
       if (candidate !== cmd) { resolvedWinCmd = candidate; cmd = candidate; cmdBaseLower = path.basename(cmd).toLowerCase(); }
     }
@@ -319,9 +323,9 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
     cmd = ctx.cmdBasename;
   }
   let finalCmdBaseLower = cmd === preInterceptorCmd ? cmdBasename : undefined;
-  if (cmd !== preInterceptorCmd || payload.target !== preInterceptorTarget) {
+  if (cmd !== preInterceptorCmd || payload.target !== preInterceptorTarget || (deferredWinResolve && payload.target !== 'wsl2')) {
     assertSafePayloadCwd(payload, exitWithError);
-    if (payload.target !== 'wsl2' && !BUILT_IN_SET.has(cmd.toLowerCase()) && (cmd !== preInterceptorCmd || preInterceptorTarget === 'wsl2')) {
+    if (payload.target !== 'wsl2' && !BUILT_IN_SET.has(cmd.toLowerCase()) && (cmd !== preInterceptorCmd || preInterceptorTarget === 'wsl2' || deferredWinResolve)) {
       if (BUNX_NAMES.has(path.basename(cmd).toLowerCase())) {
         cmd = 'bun';
         ctx.args = ['x', ...ctx.args];

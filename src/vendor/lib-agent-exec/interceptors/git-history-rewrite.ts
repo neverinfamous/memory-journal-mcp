@@ -57,10 +57,16 @@ export function resolveHistoryScript(targetCwd: string, rawCwd: string, cwd: str
   const envOverride = isValidEnvScriptPath(process.env['AGENT_EXEC_GIT_HISTORY_SCRIPT']);
   if (envOverride !== null) return envOverride;
   const bypass = process.env['BENCHMARK'] !== 'true' && (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test');
-  const cacheKey = `${normalizeWinKey(targetCwd)}\0${normalizeWinKey(rawCwd)}\0${normalizeWinKey(cwd)}`;
+  let cacheKey = '';
   const now = bypass ? 0 : Date.now();
-  const hit = !bypass ? HISTORY_SCRIPT_CACHE.get(cacheKey) : undefined;
-  if (hit !== undefined && hit.expiresAt > now) return hit.value;
+  if (!bypass) {
+    const targetKey = normalizeWinKey(targetCwd);
+    const rawKey = rawCwd === targetCwd ? targetKey : normalizeWinKey(rawCwd);
+    const cwdKey = cwd === targetCwd ? targetKey : (cwd === rawCwd ? rawKey : normalizeWinKey(cwd));
+    cacheKey = `${targetKey}\0${rawKey}\0${cwdKey}`;
+    const hit = HISTORY_SCRIPT_CACHE.get(cacheKey);
+    if (hit !== undefined && hit.expiresAt > now) return hit.value;
+  }
   let resolved: string | null = null;
   const checked = new Set<string>();
   for (const dir of [targetCwd, rawCwd, cwd]) {
@@ -379,7 +385,8 @@ function prewarmGitPathCache(
   }
   if (needRefProbe.length === 1) {
     const single = needRefProbe[0];
-    if (single !== undefined) knownPathCache.set(single, !resolvesAsGitRef(single, getProbeCwd()));
+    const probeCwd = getProbeCwd();
+    if (single !== undefined) knownPathCache.set(single, probeCwd !== undefined && !resolvesAsGitRef(single, probeCwd));
   } else if (needRefProbe.length >= 2) {
     for (const [argStr, isRef] of batchProbeGitRefs(needRefProbe, getProbeCwd())) knownPathCache.set(argStr, !isRef);
   }

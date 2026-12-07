@@ -218,12 +218,18 @@ function startsWithInlineFlag(arg: string, isShell: boolean, cmdLower: string): 
 
 const STANDALONE_REDIR_TOKENS = new Set(['>>', '<<', '<<<', '2>', '1>', '2>>', '1>>', '&>', '&>>', '2>&1', '1>&2', '|&']);
 const ATTACHED_REDIR_RE = /^(?:[12&]?>>?|<<?<?|\|&)|(?:2>&1|1>&2|\|&)/;
+const ANGLE_PLACEHOLDER_RE = /<[^<>]+>/g;
+const FAT_ARROW_RE = /=>/g;
+const THIN_ARROW_RE = /->/g;
+const LEFT_ARROW_RE = /<-/g;
+const UNSPACED_GT_RE = /[^\s=\->]>[^\s=]/;
+const ENV_ASSIGN_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 function unquotedContainsOperator(arg: string, isShell: boolean, isPkgMgr: boolean): boolean {
   const trimmed = arg.trim();
   if (EXACT_SHELL_CHAR_SET.has(trimmed) || STANDALONE_REDIR_TOKENS.has(trimmed)) return true;
-  if (!/[|><&;]/.test(arg)) return false;
-  const strippedAngle = getUnquoted(arg).replace(/<[^<>]+>/g, ''); // codeql[js/incomplete-multi-character-sanitization]
+  if (!SHELL_OP_ANY_RE.test(arg)) return false;
+  const strippedAngle = getUnquoted(arg).replace(ANGLE_PLACEHOLDER_RE, ''); // codeql[js/incomplete-multi-character-sanitization]
   return EXACT_SHELL_CHARS.some(op => operatorIsUnsafe(strippedAngle, op, isShell, isPkgMgr));
 }
 
@@ -231,10 +237,10 @@ function operatorIsUnsafe(strippedAngle: string, op: string, isShell: boolean, i
   if (!strippedAngle.includes(op)) return false;
   let checkStr = strippedAngle;
   if (op === '>') {
-    checkStr = checkStr.replace(/=>/g, '').replace(/->/g, '');
+    checkStr = checkStr.replace(FAT_ARROW_RE, '').replace(THIN_ARROW_RE, '');
     if (!checkStr.includes(op)) return false;
   } else if (op === '<') {
-    checkStr = checkStr.replace(/<-/g, '');
+    checkStr = checkStr.replace(LEFT_ARROW_RE, '');
     if (!checkStr.includes(op)) return false;
   }
   const hasSpacesAround = checkStr.includes(` ${op} `) || checkStr.startsWith(`${op} `) || checkStr.endsWith(` ${op}`);
@@ -250,10 +256,10 @@ function unspacedOperatorIsUnsafe(op: string, checkStr: string): boolean {
   if (op === '|') return checkStr.includes('|&');
   if (op === '&&' || op === '||') return true;
   if (op === '>' || op === '<') {
-    return ATTACHED_REDIR_RE.test(checkStr) || (op === '>' && /[^\s=\->]>[^\s=]/.test(checkStr));
+    return ATTACHED_REDIR_RE.test(checkStr) || (op === '>' && UNSPACED_GT_RE.test(checkStr));
   }
   if (op === ';') {
-    return checkStr.startsWith(';') || (!checkStr.startsWith('-') && !checkStr.startsWith('/') && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(checkStr));
+    return checkStr.startsWith(';') || (!checkStr.startsWith('-') && !checkStr.startsWith('/') && !ENV_ASSIGN_PREFIX_RE.test(checkStr));
   }
   return false;
 }
