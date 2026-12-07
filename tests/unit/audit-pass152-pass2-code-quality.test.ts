@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { repoMapAction } from '../../src/cli/commands/admin-repo-map.js'
 import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
 import { applyGenericInterceptions } from '../../src/codemode/normalizers/generic-interceptions.js'
+import { healAutoContext } from '../../src/codemode/normalizers/shared-utils.js'
+import { WorkerSandboxPool } from '../../src/codemode/worker-sandbox-pool.js'
 import { raceWithSandboxTimeout } from '../../src/codemode/worker/nested-exec-payload.js'
 import { buildUnverifiedSnippet } from '../../src/handlers/prompts/optimizer-snippets.js'
 import { resolveTopLevelScopeAliases } from '../../src/handlers/tools/codemode/session-alias-conflicts.js'
+import { handleGrepSearch } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
 import { normalizeVisualizeRelationshipsInput } from '../../src/handlers/tools/relationship-normalizers.js'
 import { formatHostForUrl } from '../../src/transports/http/security.js'
 import { sanitizeIssueInput } from '../../src/utils/issue-logger.js'
@@ -179,5 +182,67 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
             'Failed to fetch unverified entries for snippet',
             expect.objectContaining({ error: expect.any(Error) })
         )
+    })
+
+    it('P3-M1: resolveTopLevelScopeAliases rejects numeric-string project conflicting with project_number', () => {
+        const conflict = resolveTopLevelScopeAliases(
+            { code: 'return 1', project: '5', project_number: 6 } as never,
+            {}
+        )
+        expect(conflict).toHaveProperty('errorResponse')
+
+        const ok = resolveTopLevelScopeAliases(
+            { code: 'return 1', project: '5' } as never,
+            {}
+        )
+        expect(ok).toEqual({
+            workspaceInput: undefined,
+            repoInput: undefined,
+            projectInput: '5',
+        })
+    })
+
+    it('P3-L1: healAutoContext copy-on-write clones caller-owned auto_context objects', () => {
+        const frozen = Object.freeze({ commit_sha: 'abc123' })
+        const result: Record<string, unknown> = { auto_context: frozen }
+        healAutoContext(result)
+        expect(frozen).toEqual({ commit_sha: 'abc123' })
+        expect(result['auto_context']).toEqual({ commits: ['abc123'] })
+    })
+
+    it('P3-L2: WorkerSandboxPool.lifecycleSweep skips workers in reservedSandboxes', () => {
+        const pool = new WorkerSandboxPool({ minInstances: 0, maxWorkerAgeMs: 1, idleTimeoutMs: 1 })
+        try {
+            const disposeSpy = vi.fn()
+            const fakeWorker = {
+                isDisposed: false,
+                isBusy: false,
+                createdAt: 0,
+                lastUsedAt: 0,
+                dispose: disposeSpy,
+            }
+            const internal = pool as unknown as {
+                pool: unknown[]
+                reservedSandboxes: Set<unknown>
+                lifecycleSweep: () => void
+            }
+            internal.pool.push(fakeWorker)
+            internal.reservedSandboxes.add(fakeWorker)
+            internal.lifecycleSweep()
+            expect(disposeSpy).not.toHaveBeenCalled()
+            expect(internal.pool).toContain(fakeWorker)
+        } finally {
+            pool.dispose()
+        }
+    })
+
+    it('P3-L3: handleGrepSearch omits undefined interpolation when search_path is absent', async () => {
+        const res = (await handleGrepSearch('grep_search', { query: 'needle' })) as Record<
+            string,
+            unknown
+        >
+        expect(res['success']).toBe(false)
+        expect(String(res['error'])).not.toContain("'undefined'")
+        expect(String(res['error'])).toContain("No 'search_path' was provided")
     })
 })

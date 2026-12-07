@@ -313,14 +313,21 @@ export function healAutoContext(result: Record<string, unknown>): void {
             })
         }
     } else if (isRecord(ac)) {
+        let nextAc: Record<string, unknown> | undefined
         for (const alias of ['commit_shas', 'shas', 'commit_sha', 'commitShas']) {
             if (alias in ac) {
-                ac['commits'] = ac[alias]
-                Reflect.deleteProperty(ac, alias)
+                nextAc ??= { ...ac }
+                nextAc['commits'] = nextAc[alias]
+                Reflect.deleteProperty(nextAc, alias)
             }
         }
-        if ('commits' in ac && typeof ac['commits'] === 'string') {
-            ac['commits'] = [ac['commits']]
+        const curCommits = (nextAc ?? ac)['commits']
+        if (typeof curCommits === 'string') {
+            nextAc ??= { ...ac }
+            nextAc['commits'] = [curCommits]
+        }
+        if (nextAc !== undefined) {
+            result['auto_context'] = nextAc
         }
     }
 }

@@ -242,7 +242,7 @@ export async function handleGrepSearch(
 
     return {
         success: false,
-        error: `Directory '${searchPath}' was not found or yielded 0 matches for '${query}'.`,
+        error: `No 'search_path' was provided and journal search fallback was unavailable or yielded 0 matches for '${query}'.`,
         code: 'RESOURCE_NOT_FOUND',
         category: 'resource',
         suggestion: "Provide a valid 'search_path' for codebase search or use 'search_entries' for journal search.",

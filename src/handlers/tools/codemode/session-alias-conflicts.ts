@@ -343,7 +343,10 @@ function collectNumericProjectAliases(
         if (typeof rawProject === 'number') {
             const norm = canonicalProjectAliasComparable(rawProject)
             if (norm !== undefined) numDefined.push({ raw: rawProject, norm })
-        } else if (typeof rawProject !== 'string') {
+        } else if (typeof rawProject === 'string') {
+            const numericProj = parseCanonicalPositiveInt(rawProject.trim())
+            if (numericProj !== undefined) numDefined.push({ raw: rawProject, norm: String(numericProj) })
+        } else {
             return conflictError("Invalid value for 'project'.")
         }
     }
@@ -368,8 +371,10 @@ export function resolveTopLevelScopeAliases(
     if ('errorResponse' in numRes) return numRes
     const { numDefined } = numRes
 
+    const isNumericProjectStr =
+        typeof rec['project'] === 'string' && parseCanonicalPositiveInt(rec['project'].trim()) !== undefined
     const nameKeys =
-        typeof rec['project'] === 'string'
+        typeof rec['project'] === 'string' && !isNumericProjectStr
             ? (['project_name', 'projectName', 'project'] as const)
             : (['project_name', 'projectName'] as const)
     const nameRes = resolveNonConflictingStringAlias(rec, nameKeys, "'project_name'")
@@ -384,7 +389,9 @@ export function resolveTopLevelScopeAliases(
                 return conflictError(`Project alias '${nameRes.value}' conflicts with workspace_id '${wsRes.value}'.`)
             }
         }
-        const resolvedNum = resolveLookupProjectNum(effectiveRegistry, nameRes.value)
+        const resolvedNum =
+            resolveLookupProjectNum(effectiveRegistry, nameRes.value) ??
+            parseCanonicalPositiveInt(nameRes.value.trim())
         if (numDefined[0] !== undefined && resolvedNum !== undefined) {
             const firstNum = parseCanonicalPositiveInt(numDefined[0].norm)
             if (firstNum !== undefined && firstNum !== resolvedNum) {
