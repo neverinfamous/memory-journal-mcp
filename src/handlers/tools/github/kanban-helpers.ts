@@ -260,14 +260,10 @@ async function resolveProjectIdForOwner(
             : (await resolved.github.getProjectKanban(resolved.owner, projectNum, effectiveRepo))?.projectId ?? null
     if (projectId === null || projectId === '') {
         return {
-            errorResponse: {
-                success: false,
-                error: `Project #${String(projectNum)} not found`,
-                code: 'RESOURCE_NOT_FOUND',
-                category: 'resource',
-                suggestion: 'Verify the project number and owner.',
-                recoverable: true,
-            },
+            errorResponse: kanbanNotFound(
+                `Project #${String(projectNum)} not found`,
+                'Verify the project number and owner.'
+            ),
         }
     }
 
@@ -310,21 +306,14 @@ export async function handleMoveKanbanItem(
         )
         if (!statusOption) {
             return {
-                success: false,
-                error: `Status "${trimmedTargetStatus}" not found`,
+                success: false, error: `Status "${trimmedTargetStatus}" not found`,
                 availableStatuses: board.statusOptions.map((o) => fenceKanbanStatus(o.name)),
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                suggestion: 'Use one of the available status column names.',
-                recoverable: true,
+                code: 'VALIDATION_ERROR', category: 'validation',
+                suggestion: 'Use one of the available status column names.', recoverable: true,
             }
         }
-
         const result = await github.moveProjectItem(
-            board.projectId,
-            input.item_id,
-            board.statusFieldId,
-            statusOption.id
+            board.projectId, input.item_id, board.statusFieldId, statusOption.id
         )
         const fencedStatus = fenceKanbanStatus(statusOption.name)
         if (!result.success) {
@@ -334,15 +323,36 @@ export async function handleMoveKanbanItem(
             )
         }
         return {
-            success: true,
-            itemId: input.item_id,
-            newStatus: fencedStatus,
-            projectNumber: projectNum,
-            message: `Moved item to "${fencedStatus}"`,
+            success: true, itemId: input.item_id, newStatus: fencedStatus,
+            projectNumber: projectNum, message: `Moved item to "${fencedStatus}"`,
         }
     } catch (err) {
         return formatHandlerError(err)
     }
+}
+
+function kanbanNotFound(error: string, suggestion: string): Record<string, unknown> {
+    return { success: false, error, code: 'RESOURCE_NOT_FOUND', category: 'resource', suggestion, recoverable: true }
+}
+
+async function resolveAddKanbanTargets(
+    github: NonNullable<ToolContext['github']>,
+    owner: string,
+    repo: string,
+    issueNumber: number,
+    projectNum: number
+): Promise<{ nodeId: string | undefined; projectId: string | null }> {
+    const [issueDetails, projectId] = await Promise.all([
+        github.getIssue(owner, repo, issueNumber),
+        typeof github.getProjectId === 'function'
+            ? github.getProjectId(owner, projectNum, repo)
+            : github.getProjectKanban(owner, projectNum, repo).then((b) => b?.projectId ?? null),
+    ])
+    let nodeId = issueDetails?.nodeId
+    if (!nodeId) {
+        nodeId = (await github.getPullRequest(owner, repo, issueNumber))?.nodeId
+    }
+    return { nodeId, projectId }
 }
 
 export async function handleAddKanbanItem(
@@ -351,10 +361,7 @@ export async function handleAddKanbanItem(
 ): Promise<unknown> {
     try {
         const input = AddKanbanItemSchema.parse(params)
-        const wildcardErr = rejectWildcardWorkspaceWrite(
-            input.workspace_id,
-            'add Kanban items'
-        )
+        const wildcardErr = rejectWildcardWorkspaceWrite(input.workspace_id, 'add Kanban items')
         if (wildcardErr !== undefined) return wildcardErr
 
         const resolved = await resolveOwnerRepo(context, input)
@@ -369,57 +376,35 @@ export async function handleAddKanbanItem(
         )
         if (projectNum === undefined) return MISSING_PROJECT_NUMBER_ERROR
 
-        const [issueDetails, projectId] = await Promise.all([
-            resolved.github.getIssue(resolved.owner, resolved.repo, input.issue_number),
-            typeof resolved.github.getProjectId === 'function'
-                ? resolved.github.getProjectId(resolved.owner, projectNum, resolved.repo)
-                : resolved.github
-                      .getProjectKanban(resolved.owner, projectNum, resolved.repo)
-                      .then((b) => b?.projectId ?? null),
-        ])
-        let nodeId = issueDetails?.nodeId
+        const { nodeId, projectId } = await resolveAddKanbanTargets(
+            resolved.github,
+            resolved.owner,
+            resolved.repo,
+            input.issue_number,
+            projectNum
+        )
         if (!nodeId) {
-            const prDetails = await resolved.github.getPullRequest(
-                resolved.owner,
-                resolved.repo,
-                input.issue_number
+            return kanbanNotFound(
+                `Issue or PR #${String(input.issue_number)} not found or lacks a nodeId`,
+                'Verify the issue or PR number exists in the target repository and retry.'
             )
-            nodeId = prDetails?.nodeId
         }
-        if (!nodeId) {
-            return {
-                success: false,
-                error: `Issue or PR #${String(input.issue_number)} not found or lacks a nodeId`,
-                code: 'RESOURCE_NOT_FOUND',
-                category: 'resource',
-                suggestion: 'Verify the issue or PR number exists in the target repository and retry.',
-                recoverable: true,
-            }
-        }
-
         if (projectId === null || projectId === '') {
-            return {
-                success: false,
-                error: `Project #${String(projectNum)} not found`,
-                code: 'RESOURCE_NOT_FOUND',
-                category: 'resource',
-                suggestion: 'Verify the GitHub Project v2 number and owner, then retry.',
-                recoverable: true,
-            }
+            return kanbanNotFound(
+                `Project #${String(projectNum)} not found`,
+                'Verify the GitHub Project v2 number and owner, then retry.'
+            )
         }
 
         const result = await resolved.github.addProjectItem(projectId, nodeId)
         if (!result.success) {
             return kanbanMutationError(
-                result.error ??
-                    `Failed to add Issue/PR #${String(input.issue_number)} to Project #${String(projectNum)}`,
+                result.error ?? `Failed to add Issue/PR #${String(input.issue_number)} to Project #${String(projectNum)}`,
                 { projectNumber: projectNum }
             )
         }
         return {
-            success: true,
-            itemId: result.itemId,
-            projectNumber: projectNum,
+            success: true, itemId: result.itemId, projectNumber: projectNum,
             message: `Added Issue/PR #${String(input.issue_number)} to Project #${projectNum}`,
         }
     } catch (err) {
@@ -443,8 +428,7 @@ export async function handleDeleteKanbanItem(
         const result = await github.deleteProjectItem(projectId, input.item_id)
         if (!result.success) {
             return kanbanMutationError(
-                result.error ??
-                    `Failed to delete item ${input.item_id} from Project #${String(projectNum)}`,
+                result.error ?? `Failed to delete item ${input.item_id} from Project #${String(projectNum)}`,
                 { itemId: input.item_id, projectNumber: projectNum }
             )
         }

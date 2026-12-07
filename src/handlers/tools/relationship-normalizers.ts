@@ -21,7 +21,7 @@ const REL_SYNONYMS: Record<string, string> = {
 
 function normalizeRelType(raw: unknown): unknown {
     if (typeof raw !== 'string') return raw
-    return REL_SYNONYMS[raw] ?? raw
+    return Object.hasOwn(REL_SYNONYMS, raw) ? (REL_SYNONYMS[raw] ?? raw) : raw
 }
 
 function coerceRelaxedScalar(v: unknown): unknown {

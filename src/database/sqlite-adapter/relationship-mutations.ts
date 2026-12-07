@@ -4,7 +4,7 @@
 
 import type { Database } from 'better-sqlite3'
 import type { Relationship, RelationshipType } from '../../types/index.js'
-import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
+import { QueryError, ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
@@ -87,6 +87,9 @@ export function executeLinkEntriesMutation(
             if (existing !== undefined) {
                 return { ...existing, duplicate: true }
             }
+            throw new QueryError(
+                `Failed to insert or locate relationship (${String(fromEntryId)} -> ${String(toEntryId)}, ${relationshipType})`
+            )
         }
 
         return {

@@ -10,6 +10,58 @@ import type { Migration } from './migration.js'
  * [INVARIANT] Runs inside the migration manager's `.immediate()` transaction and guards
  * `sqlite_master` + `PRAGMA table_info(relationships)` for partial retrofit schemas.
  */
+function buildRelationshipCanonicalizationSql(descOrder: string): string {
+    return `
+        DELETE FROM relationships WHERE from_entry_id = to_entry_id;
+
+        UPDATE relationships
+        SET relationship_type = CASE relationship_type
+            WHEN 'relates_to' THEN 'references'
+            WHEN 'related_to' THEN 'references'
+            WHEN 'duplicates' THEN 'references'
+            WHEN 'depends_on' THEN 'blocked_by'
+            WHEN 'builds_on' THEN 'evolves_from'
+            WHEN 'continues' THEN 'evolves_from'
+            WHEN 'evolves' THEN 'evolves_from'
+            WHEN 'supersedes' THEN 'evolves_from'
+            WHEN 'resolves' THEN 'resolved'
+            ELSE relationship_type
+        END
+        WHERE relationship_type IN (
+            'relates_to',
+            'related_to',
+            'duplicates',
+            'depends_on',
+            'builds_on',
+            'continues',
+            'evolves',
+            'supersedes',
+            'resolves'
+        );
+
+        DELETE FROM relationships
+        WHERE id IN (
+            SELECT id FROM (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY from_entry_id, to_entry_id, relationship_type
+                           ORDER BY ${descOrder}
+                       ) AS rn
+                FROM relationships
+            )
+            WHERE rn > 1
+        );
+
+        DROP INDEX IF EXISTS idx_relationships_from;
+        DROP INDEX IF EXISTS idx_relationships_to;
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_relationships_from_to_type
+            ON relationships(from_entry_id, to_entry_id, relationship_type);
+        CREATE INDEX IF NOT EXISTS idx_relationships_to_from_type
+            ON relationships(to_entry_id, from_entry_id, relationship_type);
+    `
+}
+
 export const Migration035CanonicalizeRelationshipsAndCoveringIndexes: Migration = {
     version: 35,
     name: '035-canonicalize-relationships-and-covering-indexes',
@@ -34,56 +86,7 @@ export const Migration035CanonicalizeRelationshipsAndCoveringIndexes: Migration 
                 const descOrder = cols.has('description')
                     ? 'CASE WHEN description IS NOT NULL THEN 0 ELSE 1 END, id ASC'
                     : 'id ASC'
-
-                db.exec(`
-                    DELETE FROM relationships WHERE from_entry_id = to_entry_id;
-
-                    UPDATE relationships
-                    SET relationship_type = CASE relationship_type
-                        WHEN 'relates_to' THEN 'references'
-                        WHEN 'related_to' THEN 'references'
-                        WHEN 'duplicates' THEN 'references'
-                        WHEN 'depends_on' THEN 'blocked_by'
-                        WHEN 'builds_on' THEN 'evolves_from'
-                        WHEN 'continues' THEN 'evolves_from'
-                        WHEN 'evolves' THEN 'evolves_from'
-                        WHEN 'supersedes' THEN 'evolves_from'
-                        WHEN 'resolves' THEN 'resolved'
-                        ELSE relationship_type
-                    END
-                    WHERE relationship_type IN (
-                        'relates_to',
-                        'related_to',
-                        'duplicates',
-                        'depends_on',
-                        'builds_on',
-                        'continues',
-                        'evolves',
-                        'supersedes',
-                        'resolves'
-                    );
-
-                    DELETE FROM relationships
-                    WHERE id IN (
-                        SELECT id FROM (
-                            SELECT id,
-                                   ROW_NUMBER() OVER (
-                                       PARTITION BY from_entry_id, to_entry_id, relationship_type
-                                       ORDER BY ${descOrder}
-                                   ) AS rn
-                            FROM relationships
-                        )
-                        WHERE rn > 1
-                    );
-
-                    DROP INDEX IF EXISTS idx_relationships_from;
-                    DROP INDEX IF EXISTS idx_relationships_to;
-
-                    CREATE UNIQUE INDEX IF NOT EXISTS idx_relationships_from_to_type
-                        ON relationships(from_entry_id, to_entry_id, relationship_type);
-                    CREATE INDEX IF NOT EXISTS idx_relationships_to_from_type
-                        ON relationships(to_entry_id, from_entry_id, relationship_type);
-                `)
+                db.exec(buildRelationshipCanonicalizationSql(descOrder))
 
                 if (cols.has('created_at')) {
                     db.exec(`

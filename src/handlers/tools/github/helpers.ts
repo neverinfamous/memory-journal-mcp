@@ -324,6 +324,32 @@ export async function resolveOwner(
     return { owner, detectedOwner, repo, github: toolGithub }
 }
 
+function missingRepoError(
+    detectedOwner: string | null,
+    detectedRepo: string | null,
+    entityLabel?: string
+): { error: true; response: Record<string, unknown> } {
+    return {
+        error: true,
+        response: {
+            success: false,
+            error: 'STOP: Could not auto-detect repository. DO NOT GUESS. You MUST ask the user to provide the GitHub owner and repository name.',
+            code: 'CONFIGURATION_ERROR',
+            category: 'configuration',
+            suggestion: 'Ask the user for owner/repo or pass workspace_id/project_number explicitly.',
+            recoverable: true,
+            requiresUserInput: true,
+            detectedOwner,
+            detectedRepo,
+            ...(entityLabel
+                ? {
+                      instruction: `Ask the user: "What GitHub repository ${entityLabel}? Please provide the owner and repo name (e.g., owner/repo)."`,
+                  }
+                : {}),
+        },
+    }
+}
+
 /**
  * Resolve owner + repo (both required)
  */
@@ -381,25 +407,7 @@ export async function resolveOwnerRepo(
         undefined
 
     if (!owner || !repo) {
-        return {
-            error: true,
-            response: {
-                success: false,
-                error: 'STOP: Could not auto-detect repository. DO NOT GUESS. You MUST ask the user to provide the GitHub owner and repository name.',
-                code: 'CONFIGURATION_ERROR',
-                category: 'configuration',
-                suggestion: 'Ask the user for owner/repo or pass workspace_id/project_number explicitly.',
-                recoverable: true,
-                requiresUserInput: true,
-                detectedOwner,
-                detectedRepo,
-                ...(entityLabel
-                    ? {
-                          instruction: `Ask the user: "What GitHub repository ${entityLabel}? Please provide the owner and repo name (e.g., owner/repo)."`,
-                      }
-                    : {}),
-            },
-        }
+        return missingRepoError(detectedOwner, detectedRepo, entityLabel)
     }
 
     if (!isValidGitHubSlugPart(owner) || !isValidGitHubSlugPart(repo)) {

@@ -30,6 +30,41 @@ type TeamSemanticSearchInput = z.infer<typeof TeamSemanticSearchSchema>
 type TeamDbInstance = NonNullable<ToolContext['teamDb']>
 type TeamVectorInstance = NonNullable<ToolContext['teamVectorManager']>
 
+async function runTeamEntryIdVectorQuery(
+    teamDb: TeamDbInstance,
+    teamVectorManager: TeamVectorInstance,
+    input: TeamSemanticSearchInput,
+    entryId: number,
+    internalLimit: number,
+    threshold: number,
+    wsId: string,
+    projectNumber: number | undefined
+): Promise<{ results: SemanticSearchResult[]; alreadyFiltered: boolean } | { errorResponse: Record<string, unknown> }> {
+    const seed = teamDb.getEntryById(entryId, wsId)
+    if (!seed || (projectNumber !== undefined && seed.projectNumber !== projectNumber)) {
+        return {
+            errorResponse: {
+                success: false,
+                error: `Entry ${String(entryId)} not found`,
+                code: 'RESOURCE_NOT_FOUND',
+                category: 'resource',
+                suggestion: 'Verify the team entry_id, workspace_id, and project_number, then retry.',
+                recoverable: true,
+                ...(input.query !== undefined ? { query: input.query } : {}),
+            },
+        }
+    }
+    const results = await teamVectorManager.searchByEntryId(
+        entryId,
+        internalLimit,
+        threshold,
+        wsId,
+        projectNumber,
+        seed
+    )
+    return { results, alreadyFiltered: false }
+}
+
 async function runTeamVectorQuery(
     teamDb: TeamDbInstance,
     teamVectorManager: TeamVectorInstance,
@@ -52,29 +87,16 @@ async function runTeamVectorQuery(
     const threshold = input.similarity_threshold ?? 0.25
 
     if (input.entry_id !== undefined) {
-        const seed = teamDb.getEntryById(input.entry_id, wsId)
-        if (!seed || (projectNumber !== undefined && seed.projectNumber !== projectNumber)) {
-            return {
-                errorResponse: {
-                    success: false,
-                    error: `Entry ${String(input.entry_id)} not found`,
-                    code: 'RESOURCE_NOT_FOUND',
-                    category: 'resource',
-                    suggestion: 'Verify the team entry_id, workspace_id, and project_number, then retry.',
-                    recoverable: true,
-                    ...(input.query !== undefined ? { query: input.query } : {}),
-                },
-            }
-        }
-        const results = await teamVectorManager.searchByEntryId(
+        return runTeamEntryIdVectorQuery(
+            teamDb,
+            teamVectorManager,
+            input,
             input.entry_id,
             internalLimit,
             threshold,
             wsId,
-            projectNumber,
-            seed
+            projectNumber
         )
-        return { results, alreadyFiltered: false }
     }
 
     const query = input.query ?? ''

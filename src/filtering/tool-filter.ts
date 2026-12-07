@@ -273,7 +273,7 @@ export function calculateTokenSavings(
     avgTokensPerTool = 150
 ): { reduction: number; savedTokens: number } {
     const savedTokens = (totalTools - enabledTools) * avgTokensPerTool
-    const reduction = ((totalTools - enabledTools) / totalTools) * 100
+    const reduction = totalTools > 0 ? ((totalTools - enabledTools) / totalTools) * 100 : 0
     return { reduction, savedTokens }
 }
 

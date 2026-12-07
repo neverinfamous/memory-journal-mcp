@@ -104,8 +104,8 @@ export function buildStatsSnippet(
                 if (typeof totalEntries === 'number' && totalEntries > 0) {
                     orphanDensity = Math.round((orphanCount / totalEntries) * 100) + '%'
                 }
-            } catch {
-                // fallback
+            } catch (orphanErr) {
+                logger.debug('Failed to fetch orphan count for health snippet', { error: orphanErr })
             }
         }
 

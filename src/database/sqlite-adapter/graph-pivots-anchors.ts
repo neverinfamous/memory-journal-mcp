@@ -25,7 +25,8 @@ function scopeOf(workspaceId?: string): { scoped: boolean; id: string } {
 }
 
 function utcDateFloor(iso: string): string {
-    return iso.slice(0, 10)
+    const ms = Date.parse(iso)
+    return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : iso.slice(0, 10)
 }
 
 /** ISO timestamp `days` days before now (UTC). */
