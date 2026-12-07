@@ -283,7 +283,7 @@ async function executeCode(
         // untrusted [Symbol.toPrimitive]/toString() hooks on thrown sandbox values.
         teardownSandboxExecution(executionLifecycle, activeTimers)
         bridge.closeBridge('Sandbox execution failed')
-        return formatVmErrorResult(err, startTime, startCpu)
+        return formatVmErrorResult(err, startTime, startCpu, contextObj, msgScope?.healingEnabled)
     } finally {
         teardownSandboxExecution(executionLifecycle, activeTimers)
         setActiveProjectRegistry(undefined)

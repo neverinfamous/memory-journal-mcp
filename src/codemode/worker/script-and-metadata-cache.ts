@@ -61,6 +61,7 @@ export function isExecuteMessage(msg: unknown): msg is ExecuteWorkerMessage {
 }
 
 const MAX_ERROR_STRING_CHARS = 16_384
+const REFERENCE_NOT_DEFINED_RE = /^([A-Za-z_$][A-Za-z0-9_$]*) is not defined$/
 
 function boundErrorText(text: string): string {
     return text.length > MAX_ERROR_STRING_CHARS
@@ -98,13 +99,29 @@ export function safeFormatSandboxError(reason: unknown): { message: string; stac
 export function formatVmErrorResult(
     err: unknown,
     startTime: number,
-    startCpu: NodeJS.CpuUsage
+    startCpu: NodeJS.CpuUsage,
+    contextObj?: Record<string, unknown>,
+    healingEnabled?: boolean
 ): SandboxResult {
     const endTime = performance.now()
     const endCpu = process.cpuUsage(startCpu)
     const formatted = safeFormatSandboxError(err)
     let message = formatted.message
+    const refMatch =
+        healingEnabled !== false && contextObj !== undefined
+            ? REFERENCE_NOT_DEFINED_RE.exec(message)
+            : null
+    const missingIdent = refMatch?.[1]
     if (
+        missingIdent !== undefined &&
+        !missingIdent.startsWith('__mj_') &&
+        contextObj !== undefined &&
+        Object.hasOwn(contextObj, missingIdent)
+    ) {
+        message = boundErrorText(
+            `🛠️ AUTONOMOUS HEALING: '${missingIdent}' is not a top-level global — it was passed inside the \`context\` parameter. Reference it as \`context.${missingIdent}\` (or destructure \`const { ${missingIdent} } = context\`).`
+        )
+    } else if (
         message.includes('missing ) after argument list') ||
         message.includes('is not a function') ||
         message.includes('Invalid or unexpected token') ||
