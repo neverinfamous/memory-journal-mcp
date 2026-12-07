@@ -44,7 +44,7 @@ describe('CMS-04 REM Healing (2026-11-26): relationships description & builds_on
             },
             {
                 targetId: 16413,
-                relationType: 'builds_on',
+                relationType: 'evolves_from',
                 description: 'Follow-up dynamic audit pass',
             },
         ])
@@ -86,7 +86,7 @@ describe('CMS-04 REM Healing (2026-11-26): relationships description & builds_on
         expect(strictParsed.relationships).toEqual([
             {
                 targetId: 42,
-                relationType: 'builds_on',
+                relationType: 'evolves_from',
                 description: 'Extends prior architecture decision',
             },
         ])

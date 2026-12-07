@@ -94,8 +94,8 @@ describe('Session Briefing Audit — Round 12', () => {
             } as unknown as NonNullable<ResourceContext['db']>
 
             const pivots = buildGraphPivots({ db: mockDb }, 'ws-r12-threads', [1, 2], [])
-            // ACTIVE_THREAD_LIMIT (3) * 2 + shownIds.size (2) = 8
-            expect(getActiveThreads).toHaveBeenCalledWith(expect.any(String), 8, 'ws-r12-threads')
+            // ACTIVE_THREAD_LIMIT (3) * 3 + shownIds.size (2) = 11
+            expect(getActiveThreads).toHaveBeenCalledWith(expect.any(String), 11, 'ws-r12-threads')
             expect(pivots?.activeThreads.map((t) => t.id)).toEqual([101, 102, 104])
         })
 

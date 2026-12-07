@@ -1,6 +1,7 @@
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { bucketInParams, DUAL_IN_PARAM_BUCKETS } from './row-helpers.js'
+import { isMissingTableError } from './schema-errors.js'
 
 export interface NeighborSummary {
     id: number
@@ -38,20 +39,30 @@ function buildNeighborSummarySql(
         scopedWs: boolean
         scopedProject: boolean
         excludeArchived: boolean
-    }
+    },
+    includeTagCte = true
 ): string {
     const wsClause = flags.scopedWs ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
     const projClause = flags.scopedProject ? ' AND mf.project_number = ? AND mt.project_number = ?' : ''
     const authorCol = flags.isTeamStore ? ', p.author AS author' : ''
     const outArch = flags.excludeArchived ? ' AND mt.is_archived = 0' : ''
     const inArch = flags.excludeArchived ? ' AND mf.is_archived = 0' : ''
+    const cnCte = includeTagCte
+        ? `cn_tag AS MATERIALIZED (
+            SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+        ),`
+        : ''
+    const narrativeOrder = includeTagCte
+        ? `EXISTS (
+                        SELECT 1 FROM cn_tag ct
+                        CROSS JOIN entry_tags et ON et.entry_id = peer_id AND et.tag_id = ct.id
+                    ) ASC,`
+        : ''
 
     // [INVARIANT] Defer entry_type, 512-byte content preview, timestamp, and author hydration
     // until after ROW_NUMBER() + WHERE rn <= ? caps hub edges to avoid copying wide strings into 3 temp B-trees.
     return `
-        WITH cn_tag AS MATERIALIZED (
-            SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
-        ),
+        WITH ${cnCte}
         ranked AS (
             SELECT
                 anchor_id, peer_id, direction, relationship_type,
@@ -65,10 +76,7 @@ function buildNeighborSummarySql(
                         WHEN 'evolves_from' THEN 4
                         ELSE 5
                     END ASC,
-                    EXISTS (
-                        SELECT 1 FROM cn_tag ct
-                        CROSS JOIN entry_tags et ON et.entry_id = peer_id AND et.tag_id = ct.id
-                    ) ASC,
+                    ${narrativeOrder}
                     rel_id DESC
                 ) AS rn
             FROM (
@@ -139,15 +147,24 @@ export function queryNeighborSummariesForEntries(
     if (scopedProject) extraParams.push(opts.projectNumber, opts.projectNumber)
 
     for (const { placeholders, params } of bucketInParams(uniqueIds, DUAL_IN_PARAM_BUCKETS)) {
-        const sql = buildNeighborSummarySql(placeholders, {
+        const flags = {
             isTeamStore,
             scopedWs,
             scopedProject,
             excludeArchived,
-        })
-        const rows = db
-            .prepare<unknown[], RawNeighborRow>(sql)
-            .all(...params, ...extraParams, ...params, ...extraParams, maxPerEntry)
+        }
+        const queryArgs = [...params, ...extraParams, ...params, ...extraParams, maxPerEntry]
+        let rows: RawNeighborRow[]
+        try {
+            rows = db
+                .prepare<unknown[], RawNeighborRow>(buildNeighborSummarySql(placeholders, flags, true))
+                .all(...queryArgs)
+        } catch (error) {
+            if (!isMissingTableError(error)) throw error
+            rows = db
+                .prepare<unknown[], RawNeighborRow>(buildNeighborSummarySql(placeholders, flags, false))
+                .all(...queryArgs)
+        }
 
         for (const row of rows) {
             const list = result.get(row.anchor_id) ?? []

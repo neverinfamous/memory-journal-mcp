@@ -71,6 +71,7 @@ describe('scope-map', () => {
                             'create_entry',
                             'create_entry_minimal',
                             'link_entries',
+                            'unlink_entries',
                             'export_markdown',
                             'import_external',
                             'mark_anchors_stale',
