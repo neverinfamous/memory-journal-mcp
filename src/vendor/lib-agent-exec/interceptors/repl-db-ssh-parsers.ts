@@ -240,7 +240,7 @@ export function collectSshPositionals(args: readonly string[], cmdBase = ''): st
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === undefined) continue;
-    // OpenSSH stops parsing ssh flags at the destination host so remote command flags like -f/-i/-n stay intact.
+    // [INVARIANT]: OpenSSH stops parsing ssh flags at the destination host so remote command flags like -f/-i/-n stay intact.
     if (positionals.length > 0 && !isSftp) { positionals.push(...args.slice(i)); break; }
     if (arg === '--') { positionals.push(...args.slice(i + 1)); break; }
     if (arg.startsWith('-')) { if (isSshConsumingShortArg(arg, isSftp) && i + 1 < args.length) i++; continue; }

@@ -243,6 +243,7 @@ function registerProcessCleanup(cleanupFn: () => void): void {
     process.off('uncaughtException', onUncaught);
   };
   const onSignal = (sig: NodeJS.Signals): void => {
+    // [AGENT-HINT]: Reachable inside process.once because Node removes the once listener before invoking it, so 0 means sole listener and safely re-raises sig.
     if (process.listenerCount(sig) === 0) {
       releaseAll();
       process.kill(process.pid, sig);

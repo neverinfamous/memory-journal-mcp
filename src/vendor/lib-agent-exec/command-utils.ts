@@ -76,7 +76,7 @@ function parseNodeCmdShimContent(content: string, shimDir: string): NodeCmdShimR
 
 /**
  * [INTENT]: Resolve standard npm/pnpm/corepack Node `.cmd` shims directly to `node.exe <script>` so Windows
- * execution avoids spawning `pwsh.exe -> cmd.exe -> node.exe` wrappers.
+ * execution avoids spawning `cmd.exe -> node.exe` wrappers.
  */
 export function resolveNodeCmdShim(cmd: string): NodeCmdShimResolution | null {
   if (process.platform !== 'win32' || !cmd.toLowerCase().endsWith('.cmd')) return null;

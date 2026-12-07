@@ -412,6 +412,7 @@ export function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
 
 export function handleRipgrepInterception(ctx: ExecutionContext, hasStdin: boolean): void {
   const effectiveHasStdin = hasStdin || typeof ctx.payload.stdin === 'string';
+  // [INVARIANT]: Re-check unsafe ripgrep exec flags at all 3 stages (pre-stat fail-fast, post-unbundle, and post-rewrite) so refactors never drop early or post-rewrite guards.
   assertNoUnsafeRipgrepExecFlags(ctx.args);
   let kindCache: Map<string, 'dir' | 'file' | 'none'> | undefined;
   const getKindCache = (): Map<string, 'dir' | 'file' | 'none'> => (kindCache ??= new Map<string, 'dir' | 'file' | 'none'>());

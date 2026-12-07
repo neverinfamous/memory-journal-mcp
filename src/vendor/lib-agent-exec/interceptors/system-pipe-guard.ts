@@ -229,7 +229,7 @@ function unquotedContainsOperator(arg: string, isShell: boolean, isPkgMgr: boole
   const trimmed = arg.trim();
   if (EXACT_SHELL_CHAR_SET.has(trimmed) || STANDALONE_REDIR_TOKENS.has(trimmed)) return true;
   if (!SHELL_OP_ANY_RE.test(arg)) return false;
-  const strippedAngle = getUnquoted(arg).replace(ANGLE_PLACEHOLDER_RE, ''); // codeql[js/incomplete-multi-character-sanitization]
+  const strippedAngle = getUnquoted(arg).replace(ANGLE_PLACEHOLDER_RE, ''); // codeql[js/incomplete-multi-character-sanitization] -- fail-closed operator detector (residual < or > conservatively blocks), not an output sanitizer
   return EXACT_SHELL_CHARS.some(op => operatorIsUnsafe(strippedAngle, op, isShell, isPkgMgr));
 }
 

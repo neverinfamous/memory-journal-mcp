@@ -1,6 +1,7 @@
 // @ts-nocheck
+import { scanArgv } from './argv/argv-scanner.js';
 import { findPwshInlineScriptStartIndexFromArgs } from './argv/shell-cli-parsers.js';
-import { normalizeToolBasename } from './argv/tool-specs.js';
+import { getToolArgvSpec, normalizeToolBasename } from './argv/tool-specs.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
   findPatternExprIndex,
@@ -15,6 +16,13 @@ import { recordAgentIssue } from './utils.js';
 const EMPTY_INDEX_SET: ReadonlySet<number> = new Set();
 const POSIX_INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'ash', 'dash']);
 const SEARCH_BASENAMES = new Set(['grep', 'egrep', 'fgrep', 'rg']);
+const GH_SKIP_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  '-f', '-F', '--field', '--raw-field', '-H', '--header', '-X', '--method',
+  '--input', '-R', '--repo', '-b', '--body', '-t', '--template', '--title',
+  '--json', '--limit', '--state', '--label', '--assignee', '--author',
+  '--base', '--head', '--hostname', '--cache', '--preview', '--workflow',
+  '--event', '--branch', '--commit', '--user', '--status',
+]);
 
 export function findWslShellInlineScriptIndex(cmdName: string, cmdArgs: readonly string[]): number {
   const base = normalizeToolBasename(cmdName);
@@ -73,12 +81,68 @@ export function collectSearchLiteralQuoteExemptIndices(
   return exempt;
 }
 
+export function collectJqFilterQuoteExemptIndices(cmd: string, args: readonly string[]): ReadonlySet<number> {
+  const base = normalizeToolBasename(cmd);
+  if (base === 'gh') {
+    if (!args.some((a) => a === '--jq' || a === '-q')) return EMPTY_INDEX_SET;
+    let out: Set<number> | null = null;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === undefined || a === '--') break;
+      if ((a === '--jq' || a === '-q') && i + 1 < args.length) {
+        (out ??= new Set()).add(i + 1);
+        i++;
+        continue;
+      }
+      if (GH_SKIP_VALUE_FLAGS.has(a)) i++;
+    }
+    return out ?? EMPTY_INDEX_SET;
+  }
+  if (base === 'jq') {
+    const spec = getToolArgvSpec('jq');
+    if (spec === undefined) return EMPTY_INDEX_SET;
+    const tokens = scanArgv(args, spec);
+    for (const token of tokens) {
+      if (
+        token.kind === 'flag' &&
+        !(token.isQuotedRaw && token.raw.startsWith('"')) &&
+        (token.canonicalKey === '-f' || token.canonicalKey === '--from-file')
+      ) {
+        return EMPTY_INDEX_SET;
+      }
+    }
+    for (const token of tokens) {
+      if (token.kind === 'positional' || (token.kind === 'flag' && token.isQuotedRaw && token.raw.startsWith('"'))) {
+        return new Set([token.rawIndex]);
+      }
+    }
+  }
+  return EMPTY_INDEX_SET;
+}
+
 export function stripRedundantArgQuotes(cmd: string, args: string[], payload?: ExecPayload): string[] {
-  if (!args.some((a) => a.length >= 2 && (a[0] === '"' || a[0] === "'"))) return args;
-  const exemptArgJson = collectArgJsonValueIndices(cmd, args);
-  const exemptSearchPattern = collectSearchLiteralQuoteExemptIndices(cmd, args);
-  const inlineScriptIdx = findWslShellInlineScriptIndex(cmd, args);
-  const pwshInlineStart = findPwshInlineScriptStartIndex(cmd, args);
+  let hasBalancedQuote = false;
+  let hasDoubleQuoted = false;
+  for (const a of args) {
+    if (a.length < 2) continue;
+    const c0 = a[0];
+    if ((c0 === '"' || c0 === "'") && a[a.length - 1] === c0) {
+      hasBalancedQuote = true;
+      if (c0 === '"') {
+        hasDoubleQuoted = true;
+        break;
+      }
+    }
+  }
+  if (!hasBalancedQuote) return args;
+  const base = normalizeToolBasename(cmd);
+  const exemptArgJson = base === 'jq' || base === 'yq' ? collectArgJsonValueIndices(base, args) : EMPTY_INDEX_SET;
+  const exemptJqFilter = hasDoubleQuoted && (base === 'gh' || base === 'jq')
+    ? collectJqFilterQuoteExemptIndices(base, args)
+    : EMPTY_INDEX_SET;
+  const exemptSearchPattern = SEARCH_BASENAMES.has(base) ? collectSearchLiteralQuoteExemptIndices(base, args) : null;
+  const inlineScriptIdx = POSIX_INLINE_SHELLS.has(base) ? findWslShellInlineScriptIndex(base, args) : -1;
+  const pwshInlineStart = isPwsh(base) ? findPwshInlineScriptStartIndex(base, args) : -1;
   let cleaned: string[] | null = null;
   for (let idx = 0; idx < args.length; idx++) {
     const arg = args[idx] ?? '';
@@ -91,7 +155,11 @@ export function stripRedundantArgQuotes(cmd: string, args: string[], payload?: E
       arg.length >= 2
     ) {
       const q = arg[0];
-      if ((q === '"' || q === "'") && arg.indexOf(q, 1) === arg.length - 1) {
+      if (
+        (q === '"' || q === "'") &&
+        !(q === '"' && exemptJqFilter.has(idx)) &&
+        arg.indexOf(q, 1) === arg.length - 1
+      ) {
         nextArg = arg.slice(1, -1);
         if (cleaned === null) cleaned = args.slice(0, idx);
       }

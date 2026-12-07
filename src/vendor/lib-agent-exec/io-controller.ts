@@ -209,7 +209,7 @@ export class IOController {
   private evaluatePromptStall(): void {
     if (this.payload.bypassInterceptors) return;
     // [INTENT]: O(1) reference-gated TUI check for direct evaluatePromptStall() callers (e.g. bypass-interceptors-runtime.test.ts);
-    // processData() updates _tuiChecked*Tail immediately before calling here so live streaming pays zero extra regex work.
+    // processData() updates _tuiChecked*Tail immediately before calling here so live streaming pays zero extra TUI scan work.
     const checkStdoutTui = this._stdoutTail !== this._tuiCheckedStdoutTail;
     const checkStderrTui = this._stderrTail !== this._tuiCheckedStderrTail;
     if (

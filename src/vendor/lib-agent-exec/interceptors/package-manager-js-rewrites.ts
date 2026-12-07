@@ -28,6 +28,7 @@ function resolveTargetProjectDir(baseDir: string, nextDir: string): string {
   return path.resolve(baseDir, normalizedNext);
 }
 
+// [INVARIANT]: Keyed by ctx.payload object identity; shallow-cloning ctx.payload instead of mutating in place breaks downstream wrapper unwrapping.
 export const pmExecRewrittenToBunPayloads = new WeakSet<object>();
 
 export function resolvePackageProjectDir(args: readonly string[], defaultDir: string, cmdOrBase = 'pnpm'): string {

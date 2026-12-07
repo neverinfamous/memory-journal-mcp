@@ -125,7 +125,7 @@ function hasValidCommitBundleDirs(repoRoot: string, scriptDir: string, scriptsDi
 
 /**
  * [INTENT]: Resolve a fresh precompiled `dist/vendor/commit/commit.js` bundle for `scripts/commit.ts`
- * so `pnpm [exec] tsx scripts/commit.ts` bypasses `pwsh` + `pnpm.cmd` + `tsx` compilation overhead.
+ * so `pnpm [exec] tsx scripts/commit.ts` bypasses `pnpm.cmd` + `tsx` compilation overhead.
  */
 export function resolveFreshCompiledCommitBundle(
   rawScriptArg: string,

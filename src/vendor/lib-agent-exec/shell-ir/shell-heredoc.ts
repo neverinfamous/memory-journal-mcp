@@ -1,7 +1,6 @@
 // @ts-nocheck
 /**
- * [INTENT]: POSIX heredoc span discovery, PowerShell `<# ... #>` block-comment helpers,
- * and O(N) dialect line-continuation & comment strippers for `src/shell-ir/`.
+ * [INTENT]: POSIX heredoc span discovery and O(N) dialect line-continuation & comment strippers for `src/shell-ir/`.
  */
 import {
   type ShellDialect,
