@@ -36,8 +36,8 @@ memory-journal-mcp commit \
 | `--journal` | Optional | Auto-create a `commit-narrative` journal entry with file `anchors` and `auto_link: true`. Resolves `workspace_id` & `project_number` from `PROJECT_REGISTRY`, `MEMORY_JOURNAL_CONFIG`, `./memory-journal.config.{yaml,yml,json}`, `~/.gemini/config/memory-journal.config.{json,yaml}`, or `~/.memory-journal/config.json`. |
 | `--journal-project <id>` | Optional | Assert/override numeric project ID (auto-enables `--journal`; rejects cross-workspace conflicts). |
 | `--session-id <id>` | Optional | Attach conversation/session ID to the automated journal entry. |
-| `--tags <tag>` / `--tag <tag>` | Optional | Additional journal tags (repeatable or comma-separated; <= 100 chars each). |
-| `--relate <id[:type]>` | Optional | Link to existing entries (`evolves_from`, `references`, `implements`, `clarifies`, `response_to`, `blocked_by`, `resolved`, `caused`; aliases `resolves`, `depends_on`, `relates_to`, `related_to`, `builds_on`). |
+| `--tags <tag>` / `--tag <tag>` | Optional | Additional journal tags (repeatable or comma-separated; <= 100 chars each). Use `--tags agent-friction` to flag recurring tooling/CLI/hook/skill/rule/MCP friction for triage. |
+| `--relate <id[:type]>` | Optional | Link to existing entries (`evolves_from`, `references`, `implements`, `clarifies`, `response_to`, `blocked_by`, `resolved`, `caused`; aliases `resolves`, `depends_on`, `relates_to`, `related_to`, `builds_on`). Use `--relate <id>:resolved` when committing a same-workspace fix for an `agent-friction` entry. |
 | `--significance <type>` | Optional | Canonical types when `--journal` is set: `milestone`, `breakthrough`, `decision`, `architecture`, `lesson_learned`, `blocker_resolved`, `release`, `security`. |
 | `--category <cat>` | Optional | Override `History-Category` (`Added`, `Changed`, `Fixed`, `Removed`, `Security`, `Deprecated`). |
 | `--cwd <path>` | Optional | Run git operations in an explicit repository directory. |

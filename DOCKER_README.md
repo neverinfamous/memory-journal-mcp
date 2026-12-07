@@ -28,7 +28,7 @@
 | Feature | Description |
 | --- | --- |
 | **Session Intelligence** | Auto-query history, hand off context via adaptive briefings, and browse live repo/code maps (`memory://repo-map/{+repo}`). |
-| **Cognitive Automations** | Consolidate episodic notes nightly (`CMS-02`), audit soft-deletions, and self-heal recurring agent friction (`CMS-04`). |
+| **Cognitive Automations** | Consolidate episodic notes nightly (`CMS-02`), audit soft-deletions (`CMS-04`), and triage tagged `agent-friction` (`CMS-11` host pattern). |
 | **GitHub Integration** | Manage Issues, PRs, Actions, Kanban boards, and milestones. Switch contexts across multiple repositories seamlessly. |
 | **Knowledge & Search** | Find entries instantly using hybrid search and visualize relationships with Mermaid graphs. Auto-prune low-value entries to maintain search relevance. |
 | **Code Mode** | Execute multi-step operations efficiently in a secure sandbox to drastically reduce token usage. |
@@ -269,7 +269,7 @@ Restart Cursor or your MCP client and start journaling!
 - **`MCP_AGENT_HEALING` / `--no-agent-healing`**: Set `MCP_AGENT_HEALING=false` (or `--no-agent-healing`) to disable autonomous tool/parameter healing.
 - **`MAX_TOOL_INPUT_ELEMENTS` / `--max-tool-input-elements`**: Max array/object elements in tool inputs (default: `25000`, `0` or `Infinity` = disabled).
 - **`AUDIT_LOG_PATH` / `AUDIT_REDACT` / `AUDIT_READS` / `AUDIT_LOG_MAX_SIZE`** (`--audit-log`, `--no-audit-redact`, `--audit-reads`, `--audit-log-max-size`): JSONL audit log path (or `stderr`), redaction, read logging, and rotation size.
-- **`ARCHIVE_OLDER_THAN_DAYS` / `PRUNE_OLDER_THAN_DAYS` / `HARD_DELETE_OLDER_THAN_DAYS` / `PRUNE_IMPORTANCE_THRESHOLD` / `PRUNE_EXCLUDE_TAGS` / `PRUNE_DRY_RUN`**: Control startup and `admin prune` auto-prune lifecycle. Test rules safely with `--prune-dry-run`.
+- **`ARCHIVE_OLDER_THAN_DAYS` / `PRUNE_OLDER_THAN_DAYS` / `HARD_DELETE_OLDER_THAN_DAYS` / `PRUNE_IMPORTANCE_THRESHOLD` / `PRUNE_EXCLUDE_TAGS` / `PRUNE_DRY_RUN`**: Control startup and `admin prune` auto-prune lifecycle (exempt `agent-friction,agent-friction-deferred` for triage). Test safely with `--prune-dry-run`.
 - **`AUTO_UPGRADE_VECTORS` / `--auto-upgrade-vectors`**: Opt large (>1,000 entry) databases into throttled post-boot v1→v2 vector upgrades (`false`; small corpora <=1,000 entries auto-upgrade 15s post-boot).
 
 For all environment variables and routing docs, see the **[Configuration Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration)**.
@@ -281,6 +281,7 @@ For all environment variables and routing docs, see the **[Configuration Wiki](h
 3. **Nightly Cognitive Maintenance (`CMS-02` & `CMS-04`)** → schedule or run native MCP prompts in **Cursor**, **Google Antigravity**, **Claude Code**, or **Windsurf**:
    - `/mcp:memory-journal-mcp:optimize-journal mode="full" autoRun="true" limit="0"` (`CMS-02`: backups, unassigned migration, Git/GitHub & staleness checks, compaction, tag/graph defrag, auto-prune, vector parity, `optimize_database`, closed-loop fixes)
    - `/mcp:memory-journal-mcp:cms-rem-supervisor lookbackHours="24" autoRestore="true"` (`CMS-04`: soft-delete safety rollback, issue-log mining, and self-healing)
+   - **Optional `CMS-11` host pattern**: tag recurring tooling/CLI/hook/skill/MCP friction via `commit --tags agent-friction` (or `technical_note` / `session-summary`), protect with `PRUNE_EXCLUDE_TAGS`, and append `agent-friction-resolved` / `agent-friction-deferred` per concrete workspace.
 
 **[Complete Automations, Hooks & Scheduling Guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
 

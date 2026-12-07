@@ -487,7 +487,7 @@ memory-journal-mcp --transport http --port 3000 --stateless --allowed-io-roots /
 Startup auto-prune enforces two-stage data lifecycle hygiene automatically on boot (`0` = disabled), and one-shot `admin` CLI subcommands handle database maintenance (`backup`, `restore`, `vacuum`, `prune`, `rebuild-index`) without running a background scheduler inside the MCP server.
 
 > [!NOTE]
-> For recurring automation across IDE sessions, use client-driven **[Nightly CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) or OS-level scheduling (`cron`, Windows Task Scheduler) invoking `memory-journal-mcp admin <command>` or `mj_execute_code` tools directly.
+> For recurring automation across IDE sessions, use client-driven **[Nightly CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`, plus optional host-side `CMS-11` friction triage) or OS-level scheduling (`cron`, Windows Task Scheduler) invoking `memory-journal-mcp admin <command>` or `mj_execute_code` tools directly.
 
 ```bash
 memory-journal-mcp --archive-older-than-days 90 \
@@ -508,7 +508,7 @@ memory-journal-mcp admin rebuild-index --all-workspaces   # add --team for share
 | `--hard-delete-older-than-days <days>` | 0 (off) | Permanently purge soft-deleted entries older than N days on startup / prune        |
 | `--prune-importance-threshold <score>` | 0.15    | Max importance score (`0.0`–`1.0`) eligible for archiving/pruning                  |
 | `--prune-dry-run`                      | false   | Log auto-prune candidates without mutating entries                                 |
-| `--prune-exclude-tags <tags>`          | —       | Comma-separated tags exempt from auto-prune (default: `[]` — only tags passed here are exempt; `is_archived = 1` skips re-archiving while soft-delete selects by age and importance) |
+| `--prune-exclude-tags <tags>`          | —       | Comma-separated tags exempt from auto-prune (default: `[]` — only tags passed here are exempt; e.g., `architecture,important,keep,never-prune,reference,agent-friction,agent-friction-deferred` so open/deferred friction survives short retention windows; `is_archived = 1` skips re-archiving while soft-delete selects by age and importance) |
 
 ### Integrate Seamlessly with GitHub
 
@@ -594,6 +594,7 @@ Keep project memory self-cleaning, drift-free, and self-healing across stdio and
 - **Session Hooks & Issue Telemetry** — Pair client `SessionStart` / `PostToolUse` hooks (Google Antigravity `hooks.json`, Cursor `.cursor/hooks.json`) with built-in server error telemetry (`logs/agent-issues.jsonl`) to inject `workspace_id` + `project_number` context at startup and capture validation friction automatically.
 - **`CMS-02`: NREM Memory Consolidation (`optimize-journal`)** — Unattended closed-loop, self-improving NREM curation: timestamped backups, unassigned entry migration, Git/GitHub ground-truth & anchor staleness checks, episodic-to-semantic compaction, tag/graph defrag, auto-pruning, vector index parity, physical SQLite optimization (`optimize_database`), and proactive prompt/code/doc fixes behind a conditional targeted gate.
 - **`CMS-04`: REM Meta-Cognitive Supervisor (`cms-rem-supervisor`)** — Meta-Plane closed-loop supervisor: automatic restoration of erroneously soft-deleted high-value entries, `logs/agent-issues.jsonl` telemetry mining, and proactive code/schema/prompt/doc healing behind a Targeted Code-vs-Docs Single-Pass Validation Gate.
+- **`CMS-11` (Optional Host Extension): Cross-Repo Agent Friction Triage** — Experience-Plane pattern built on Memory Journal tags: capture recurring tooling/CLI/hook/skill/rule/MCP friction via `memory-journal-mcp commit --tags agent-friction` (or `entry create` / `mj.core.createEntry` on `technical_note` / `session-summary`), exempt `agent-friction,agent-friction-deferred` in `--prune-exclude-tags`, and triage daily by appending `agent-friction-resolved` or `agent-friction-deferred` (preserving existing tags via concrete `(workspace_id, project_number)` `updateEntry` / `batchUpdateEntries({ auto_index: false })`, linking same-workspace fixes via `commit --relate <id>:resolved`, or logging a brief resolution note in the entry's own workspace for cross-workspace/host-config fixes).
 
 Trigger either workflow on demand or via scheduled background agents in **Cursor**, **Google Antigravity**, **Claude Code**, or **Windsurf**:
 
@@ -817,7 +818,7 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 - **[GitHub Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** - Complete documentation
 - **[Session Briefings Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** - Adaptive briefing anatomy, 14-day graph pivots, stale-anchor lifecycle, and zero-waste tuning
 - **[Examples & Deployment Templates](examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak 26.8.2 OAuth 2.1, and YAML config
-- **[Automations Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** - Nightly CMS consolidation (`CMS-02`), REM self-healing supervisor (`CMS-04`), and cross-client scheduling
+- **[Automations Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** - Nightly CMS consolidation (`CMS-02`), REM self-healing supervisor (`CMS-04`), optional Experience-Plane friction triage (`CMS-11`), and cross-client scheduling
 - **[Deployment Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Deployment)** - CI/CD pipeline, environments, and version bump checklist
 - **[Docker Hub](https://hub.docker.com/r/writenotenow/memory-journal-mcp)** - Container images
 - **[npm Package](https://www.npmjs.com/package/memory-journal-mcp)** - Node.js distribution
