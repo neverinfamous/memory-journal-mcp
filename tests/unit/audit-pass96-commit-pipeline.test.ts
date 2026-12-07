@@ -83,7 +83,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass97 and embeds Pass 96 portable rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass150')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
 
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
@@ -93,7 +93,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-07-audit-pass150')
+            expect(perfText).toContain('Prompt revision: 2026-12-07-audit-pass151')
             expect(perfText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const cqRes = await getCodeQualityAuditPromptDefinition().handler(
@@ -101,7 +101,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass150')
+            expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass151')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const secRes = await getSecurityAuditPromptDefinition().handler(
@@ -109,7 +109,7 @@ describe('Pass 96 Commit Pipeline Hardening & Portable Prompts (PERF-M1, CQ-L5, 
                 adapter
             )
             const secText = secRes.messages[0]?.content.text ?? ''
-            expect(secText).toContain('Prompt revision: 2026-12-07-audit-pass150')
+            expect(secText).toContain('Prompt revision: 2026-12-07-audit-pass151')
             expect(secText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

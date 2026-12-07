@@ -13,9 +13,9 @@ import {
 } from '../../src/handlers/prompts/adversarial-code-quality.js'
 
 describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gates', () => {
-    it('bumps AUDIT_PROMPT_REVISION to 2026-12-07-audit-pass150 and embeds AP1-AP2 rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass150')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass150')
+    it('bumps AUDIT_PROMPT_REVISION to 2026-12-07-audit-pass151 and embeds AP1-AP2 rules', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
 
         const mockDb = { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         const def = getCodeQualityAuditPromptDefinition()
@@ -24,7 +24,7 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
             mockDb
         )) as { messages: { content: { text: string } }[] }
         const text = result.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass150')
+        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass151')
         // AP1: trailing \b after closing quote literal and non-idempotent rewriter checks
         // AP2: explicit non-default target directory scoping for SCAN_OK and COMPLEXITY_OK
     })

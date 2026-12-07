@@ -341,8 +341,8 @@ describe('Pass 78 Audit — Code Mode, Server Interceptor, Scope & Prompts', () 
             sandbox.dispose()
         }
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass150')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass150')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass151')
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRendered = await cqDef.handler(
             { target: 'src', copilot: 'false' },
@@ -350,6 +350,6 @@ describe('Pass 78 Audit — Code Mode, Server Interceptor, Scope & Prompts', () 
         )
         const cqText =
             (cqRendered as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass150')
+        expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass151')
     })
 })
