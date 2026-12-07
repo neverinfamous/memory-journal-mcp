@@ -324,12 +324,12 @@ describe('Pass 125 Code-Quality Audit Regressions', () => {
         expect(classifyQuery('how does this work?')).toBe('hybrid')
         expect(classifyQuery('three word query')).toBe('hybrid')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass150')
         const mockDb = { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         const res = (await getCodeQualityAuditPromptDefinition().handler({}, mockDb)) as {
             messages: { content: { text: string } }[]
         }
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-06-audit-pass149')
+        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass150')
     })
 })

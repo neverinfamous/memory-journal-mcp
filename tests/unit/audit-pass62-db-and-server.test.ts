@@ -271,7 +271,7 @@ describe('Pass 62 Code-Quality Audit — DB, Lock, Sanitizers, Server & Prompts'
     })
 
     it('AP1–AP4: bumps AUDIT_PROMPT_REVISION to 2026-11-21-audit-pass67 and embeds Pass 62 detector rules cleanly', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass150')
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = def.handler({ target: 'memory-journal-mcp' }, {
             searchEntries: () => ({ entries: [] }),
@@ -279,7 +279,7 @@ describe('Pass 62 Code-Quality Audit — DB, Lock, Sanitizers, Server & Prompts'
             getRecentEntries: () => [],
         } as never) as { messages: { content: { text: string } }[] }
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-06-audit-pass149')
+        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass150')
         expect(text).toContain('+ 1` pagination lookahead')
     })
 })
