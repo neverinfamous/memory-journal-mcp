@@ -1,7 +1,7 @@
 import { isRecord } from './shared-utils.js'
 import { applyBackupInterceptions } from './backup-interceptions.js'
 
-const GITHUB_METHODS: ReadonlySet<string> = new Set([
+export const GITHUB_METHODS: ReadonlySet<string> = new Set([
     'get_github_issues',
     'getGithubIssues',
     'get_github_prs',

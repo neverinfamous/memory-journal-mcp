@@ -18,6 +18,7 @@ import {
     checkRateLimit,
     buildAllowedHostHeaders,
     isLoopbackHost,
+    formatHostForUrl,
 } from '../security.js'
 import {
     handleHealthCheck,
@@ -367,7 +368,7 @@ export class HttpTransport {
                         module: 'HTTP',
                         port,
                         host,
-                        endpoint: `http://${host}:${String(port)}/mcp`,
+                        endpoint: `http://${formatHostForUrl(host)}:${String(port)}/mcp`,
                     }
                 )
                 resolve()

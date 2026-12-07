@@ -173,7 +173,8 @@ export function buildUnverifiedSnippet(
                 unverifiedSnippet = `${unverifiedSnippet.slice(0, MAX_OPTIMIZER_SNIPPET_CHARS)}\n... [additional entries truncated]`
             }
         }
-    } catch {
+    } catch (err) {
+        logger.debug('Failed to fetch unverified entries for snippet', { error: err })
         unverifiedSnippet = '_Could not fetch unverified entries_'
     }
     return unverifiedSnippet

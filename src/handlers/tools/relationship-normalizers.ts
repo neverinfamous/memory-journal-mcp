@@ -226,7 +226,7 @@ function needsVisualizeNorm(raw: Record<string, unknown>): boolean {
 
 function resolveVisualTagAlias(raw: Record<string, unknown>): unknown {
     const queryAliases = [raw['q'], raw['text'], raw['message'], raw['description']].filter(
-        (v): v is string => v !== undefined
+        (v) => v !== undefined
     )
     if (queryAliases.length > 0) {
         assertNoDefinedConflict(queryAliases, 'Conflicting tag filter query aliases.')

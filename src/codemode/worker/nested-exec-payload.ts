@@ -408,6 +408,7 @@ export async function raceWithSandboxTimeout<T>(
             if (handle !== undefined) activeTimers?.delete(handle)
             reject(new Error(`Script execution timed out after ${String(timeoutMs)}ms`))
         }, timeoutMs)
+        handle.unref()
         activeTimers?.add(handle)
     })
     try {

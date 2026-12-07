@@ -74,6 +74,28 @@ function resolveDefaultCliRepoTarget(
     }
 }
 
+export function assertMatchingDefaultProject(
+    defaultProject: number | undefined,
+    matched: string,
+    entryProjectNumber: number | undefined,
+    registry: Record<string, { path?: string | undefined; project_number?: number | undefined }>
+): void {
+    if (defaultProject === undefined) return
+    if (entryProjectNumber !== undefined && defaultProject !== entryProjectNumber) {
+        throw new Error(
+            `Conflicting --default-project ${String(defaultProject)} for registered project '${matched}' (registered as project #${String(entryProjectNumber)}).`
+        )
+    }
+    if (entryProjectNumber === undefined) {
+        const ownerWs = uniqueWorkspaceForProject(defaultProject, registry)
+        if (ownerWs !== undefined && ownerWs !== matched) {
+            throw new Error(
+                `Conflicting --default-project ${String(defaultProject)}: already assigned to '${ownerWs}'.`
+            )
+        }
+    }
+}
+
 export function resolveCliRepoTarget(
     options: RepoMapCliOptions,
     serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
@@ -111,6 +133,7 @@ export function resolveCliRepoTarget(
             if (entry?.path === undefined || entry.path.trim() === '') {
                 throw new Error(`Registered project '${matched}' has no local 'path' configured.`)
             }
+            assertMatchingDefaultProject(options.defaultProject, matched, entry.project_number, registry)
             const projectNumber =
                 entry.project_number ??
                 resolveOwnedDefaultProjectNumber(serverOptions, matched, registry)
@@ -172,6 +195,10 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         serverOptions = opened.serverOptions
     } else {
         serverOptions = resolveCliServerOptions(options, command).serverOptions
+        if (options.dumpConfig === true) {
+            const { dumpConfigAndExit } = await import('../dump-config.js')
+            dumpConfigAndExit(serverOptions)
+        }
     }
     let exitCode = 0
     try {

@@ -3,23 +3,10 @@
  * Worker-thread safe (no host DB, config-file, or external npm imports).
  */
 
-import {
-    isRecord,
-    TAG_ALIASES,
-    ENTRY_TYPE_ALIASES,
-    healSessionSummaryContent,
-    healAutoContext,
-} from '../normalizers/shared-utils.js'
+import { isRecord, TAG_ALIASES, ENTRY_TYPE_ALIASES, healSessionSummaryContent, healAutoContext } from '../normalizers/shared-utils.js'
 import { healAnchorsField, healSortByField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
-import {
-    RELATIONSHIP_TARGET_KEYS,
-    RELATIONSHIP_TYPE_KEYS,
-    pickRecordField,
-} from '../../handlers/tools/schemas/entry-constants.js'
-import {
-    classifyControlFlagAlias,
-    type ControlFlagAliasInfo,
-} from '../../utils/use-test-db-key.js'
+import { RELATIONSHIP_TARGET_KEYS, RELATIONSHIP_TYPE_KEYS, pickRecordField } from '../../handlers/tools/schemas/entry-constants.js'
+import { classifyControlFlagAlias, type ControlFlagAliasInfo } from '../../utils/use-test-db-key.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { READ_ONLY_PROJECT_FILTER_METHODS } from '../normalizers/generic-field-aliases.js'
 
@@ -235,7 +222,12 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
                 tags = tags !== undefined && tags !== null ? [tags] : []
                 result['tags'] = tags
             }
-            if (Array.isArray(tags) && !tags.includes('session-summary')) tags.push('session-summary')
+            if (Array.isArray(tags)) {
+                const tagArr: unknown[] = tags
+                if (!tagArr.includes('session-summary')) {
+                    result['tags'] = [...tagArr, 'session-summary']
+                }
+            }
         }
     }
 

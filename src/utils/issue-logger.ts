@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from './security-utils.js'
 import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from './sanitize-value-helpers.js'
-import { getErrnoCode, isRecord } from './type-guards.js'
+import { createNullProtoRecord, getErrnoCode, isRecord } from './type-guards.js'
 import { getRequestContext } from './request-context.js'
 
 const SENSITIVE_CLI_FLAG_RE =
@@ -92,7 +92,7 @@ export function sanitizeIssueInput(
             return sanitizeIssueInput(jsonRes.value, depth + 1, seen, budget)
         }
         if (!isRecord(value)) return '[Unserializable]'
-        const clean: Record<string, unknown> = {}
+        const clean = createNullProtoRecord()
         let count = 0
         let extra = 0
         for (const k in value) {
