@@ -1236,6 +1236,30 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         ).toEqual({ workspaceId: 'secret-repo' })
         expect(
             extractAuditScopeFromUri(
+                'memory://repo-map/secret-repo?project_number=1',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'secret-repo' })
+        expect(
+            extractAuditScopeFromUri(
+                'memory://briefing/secret-repo?workspace_id=benign-repo&project_number=1',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'secret-repo' })
+        expect(
+            extractAuditScopeFromUri(
+                'memory://briefing/my-repo?project_number=16',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'my-repo', projectNumber: 16 })
+        expect(
+            extractAuditScopeFromUri(
                 'memory://journal/repo-map/demo-repo?depth=1',
                 undefined,
                 undefined,

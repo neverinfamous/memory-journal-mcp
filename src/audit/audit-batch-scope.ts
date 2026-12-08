@@ -151,7 +151,7 @@ export function* iterAuditUriEntries(
     }
 }
 
-function normalizeJournalResourceTarget(parsed: URL): { host: string; stripped: string } {
+export function normalizeJournalResourceTarget(parsed: URL): { host: string; stripped: string } {
     const rawHost = parsed.hostname.toLowerCase()
     const rawStripped = parsed.pathname.replace(/^\/+/, '').trim()
     if (rawHost !== 'journal') return { host: rawHost, stripped: rawStripped }

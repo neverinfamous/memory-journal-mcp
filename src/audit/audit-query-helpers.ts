@@ -24,6 +24,7 @@ import {
     firstDefinedNonBlank,
     firstNonEmptyString,
     iterAuditUriEntries,
+    normalizeJournalResourceTarget,
 } from './audit-batch-scope.js'
 export {
     AUDIT_URI_KEYS,
@@ -301,6 +302,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
 
     try {
         const parsed = new URL(uri)
+        const { host: resourceHost } = normalizeJournalResourceTarget(parsed)
         const decodedRepo = decodeResourceRepoSegment(extractRepoPathFromResourceUrl(parsed))
         const trimmedRepo = decodedRepo?.trim()
         const hasConcretePathRepo =
@@ -313,6 +315,10 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
         }
         const wsParam = parsed.searchParams.get('workspace_id')
+        const hasConflictingWsParam =
+            hasConcretePathRepo &&
+            wsParam !== null &&
+            wsParam.trim().toLowerCase() !== trimmedRepo.toLowerCase()
         if (!hasConcretePathRepo && !explicitWildcardWorkspace && wsParam !== null) {
             const trimmedWs = wsParam.trim()
             if (trimmedWs.length === 0) explicitBlankWorkspace = true
@@ -323,6 +329,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
         }
         const pathProject = extractProjectNumberFromResourceUrl(parsed)
+        const allowQueryProject = resourceHost !== 'repo-map' && !hasConflictingWsParam
         const projParam = parsed.searchParams.get('project_number')
         const trimmedProj = projParam?.trim()
         if (trimmedProj === '0') {
@@ -330,7 +337,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             explicitInvalidProject = true
         } else if (projParam !== null && trimmedProj !== '') {
             const n = parseCanonicalPositiveInt(projParam)
-            if (n !== undefined) projectNumber = pathProject ?? (!hasConcretePathRepo ? n : undefined)
+            if (n !== undefined) projectNumber = pathProject ?? (allowQueryProject ? n : undefined)
             else {
                 explicitInvalidProject = true
                 rawProjectParam = projParam
