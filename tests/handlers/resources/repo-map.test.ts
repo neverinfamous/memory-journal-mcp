@@ -27,7 +27,10 @@ import {
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
-import { isSecretFileName } from '../../../src/handlers/resources/repo-map/scanner.js'
+import {
+    isSecretFileName,
+    parseCodeMapSummaryContent,
+} from '../../../src/handlers/resources/repo-map/scanner.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../../src/utils/maintenance-lock.js'
 import {
@@ -1095,6 +1098,51 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             exitSpy.mockRestore()
             getDbSpy.mockRestore()
             resolveOptsSpy.mockRestore()
+        }
+    })
+
+    it('omits blank or control-only Last updated metadata and bounds echoed nonexistent subpaths', async () => {
+        const blankSummary = parseCodeMapSummaryContent(
+            'test-server/code-map.md',
+            '> Last updated:   \n## Overview\n'
+        )
+        expect(blankSummary.lastUpdated).toBeNull()
+
+        const mdControlUpdated = renderRepoMapMarkdown({
+            workspaceId: 'demo-repo',
+            scan: {
+                canonicalRoot: repoDir,
+                relSubpath: '',
+                nodes: [],
+                totalFiles: 0,
+                walkTruncated: false,
+                codeMap: {
+                    relPath: 'test-server/code-map.md',
+                    lastUpdated: '\u0007\u001b\t ',
+                    sections: ['Overview'],
+                },
+                staticLabelSource: null,
+                headerLabelsUsed: 0,
+            },
+            options: {
+                depth: 1,
+                maxEntries: 20,
+                includeGit: false,
+                includeAnchors: false,
+            },
+            gitRecency: null,
+            anchors: null,
+        })
+        expect(mdControlUpdated).toContain('sections: Overview')
+        expect(mdControlUpdated).not.toContain('updated ')
+
+        const longMissing = `${'missing-segment/'.repeat(8)}leaf`
+        const missingResult = await resolveSafeSubpathAsync(repoDir, longMissing)
+        expect(missingResult.ok).toBe(false)
+        if (!missingResult.ok) {
+            expect(missingResult.error).toContain("Requested subpath '")
+            expect(missingResult.error.length).toBeLessThan(120)
+            expect(missingResult.error).not.toContain(longMissing)
         }
     })
 })

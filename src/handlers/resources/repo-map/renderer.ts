@@ -107,7 +107,10 @@ function renderNodes(
 function renderCodeMapLine(codeMap: CodeMapSummary): string {
     const details: string[] = []
     if (codeMap.lastUpdated !== null) {
-        details.push(`updated ${sanitizeInlineFragment(codeMap.lastUpdated, 40)}`)
+        const safeUpdated = sanitizeInlineFragment(codeMap.lastUpdated, 40)
+        if (safeUpdated !== '') {
+            details.push(`updated ${safeUpdated}`)
+        }
     }
     if (codeMap.sections.length > 0) {
         const safeSections = codeMap.sections

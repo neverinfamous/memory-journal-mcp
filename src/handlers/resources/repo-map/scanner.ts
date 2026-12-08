@@ -74,7 +74,7 @@ const SAFE_MCP_CONFIG_TEMPLATE_RE = /^mcp_config[._-](?:example|sample|template)
 const SECRET_MCP_CONFIG_RE = /^mcp_config(?:[._-].+)?\.json$/i
 const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/i
 const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./i
-const CODE_MAP_UPDATED_RE = /Last updated:\s*([^\r\n]+)/i
+const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^\r\n]*)/i
 const CODE_MAP_H2_RE = /^##\s+(.+)$/gm
 
 export function isSecretFileName(fileName: string): boolean {
@@ -117,7 +117,8 @@ export function hasRestrictedSegments(segments: readonly string[]): boolean {
 
 export function parseCodeMapSummaryContent(relPath: string, content: string): CodeMapSummary {
     const updatedMatch = CODE_MAP_UPDATED_RE.exec(content)
-    const lastUpdated = updatedMatch?.[1]?.trim() ?? null
+    const rawUpdated = updatedMatch?.[1]?.trim()
+    const lastUpdated = rawUpdated !== undefined && rawUpdated !== '' ? rawUpdated : null
     const sections: string[] = []
     CODE_MAP_H2_RE.lastIndex = 0
     let match: RegExpExecArray | null

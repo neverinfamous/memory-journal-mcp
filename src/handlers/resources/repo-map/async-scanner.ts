@@ -8,6 +8,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
     hasRestrictedSegments,
     IGNORED_DIR_NAMES,
@@ -114,7 +115,10 @@ export async function resolveSafeSubpathAsync(
             relPosix: resolvedRel !== '' ? resolvedRel : parsed.segments.join('/'),
         }
     } catch {
-        return { ok: false, error: `Requested subpath '${parsed.normalized}' does not exist.` }
+        return {
+            ok: false,
+            error: `Requested subpath '${sanitizeDisplayIdentifier(parsed.normalized, 64)}' does not exist.`,
+        }
     }
 }
 
