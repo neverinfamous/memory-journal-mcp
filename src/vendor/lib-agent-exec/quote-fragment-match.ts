@@ -265,6 +265,7 @@ function matchNextFragment(
       && !DRIVE_SLASH_PREFIX_RE.test(next)
       && !REL_SLASH_PREFIX_RE.test(next)
       && !isUncOrDevicePath(next)
+      && !(next.startsWith('\\\\') && next.length >= 3 && LEADING_QUOTE_ESC_CLOSE_CHARS.has(next[2] ?? ''))
       && !strippedPathSeparators(next).includes('\\')
       && !checkIsPath(next)
     ) {
