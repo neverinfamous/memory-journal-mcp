@@ -125,7 +125,7 @@ Specialized workflow prompts for session briefing, standup & retro prep, goal tr
 
 ### 📡 **Resources**
 
-Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, metrics/latency, and more) plus dynamic repo variants for cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`). **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)**
+Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, metrics/latency, and more) plus dynamic repo variants for cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`). **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)**
 
 ### ⚡ Cut Token Usage with Code Mode
 
@@ -241,7 +241,7 @@ The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) wi
 
 Set `RULES_FILE_PATH` and `SKILLS_DIR_PATH` to surface agent rules and skills as companion resources. In multi-repo setups, agents read `memory://briefing/{+repo}` for repo-scoped context.
 
-**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
+**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config array above):
 
