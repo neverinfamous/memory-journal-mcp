@@ -143,7 +143,7 @@ export function createExecutionRpcBridge(
             if (pendingRpcRequests.size >= MAX_CONCURRENT_RPC_CALLS) {
                 reject(
                     new Error(
-                        `Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests`
+                        `🛠️ AUTONOMOUS HEALING: Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`
                     )
                 )
                 return

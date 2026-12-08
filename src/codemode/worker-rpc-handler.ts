@@ -292,7 +292,7 @@ export function createHostRpcMessageHandler(
                 id: msg.id,
                 result: {
                     success: false,
-                    error: `Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests`,
+                    error: `🛠️ AUTONOMOUS HEALING: Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`,
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,

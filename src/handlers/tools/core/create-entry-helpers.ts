@@ -33,24 +33,36 @@ export {
 type CreateEntryParams = z.infer<typeof CreateEntrySchema>
 type GetEntryByIdParams = z.infer<typeof GetEntryByIdSchema>
 
-function formatGetEntryByIdPayload(
+export function formatCompactEntryPayload(
     entry: Record<string, unknown>,
     compact: boolean,
-    maxContentChars: number | undefined
+    maxContentChars: number | undefined,
+    maxContentBytes?: number
 ): Record<string, unknown> {
-    if (!compact && maxContentChars === undefined) return entry
+    if (!compact && maxContentChars === undefined && maxContentBytes === undefined) return entry
     if (typeof entry['content'] !== 'string' || typeof entry['timestamp'] !== 'string') return entry
     const hadSource = Object.hasOwn(entry, 'source')
     const sourceVal = entry['source'] === 'team' ? 'team' : 'personal'
     const [formatted] = applyCompactAndTruncation(
         [{ ...entry, content: entry['content'], timestamp: entry['timestamp'], source: sourceVal }],
-        { compact, maxContentChars }
+        { compact, maxContentChars, maxContentBytes }
     )
     if (formatted === undefined) return entry
-    if (!hadSource) {
-        Reflect.deleteProperty(formatted, 'source')
+    if (hadSource) return formatted
+    const withoutSource: Record<string, unknown> = {}
+    for (const key in formatted) {
+        if (key === 'source' || !Object.hasOwn(formatted, key)) continue
+        withoutSource[key] = formatted[key]
     }
-    return formatted
+    return withoutSource
+}
+
+function formatGetEntryByIdPayload(
+    entry: Record<string, unknown>,
+    compact: boolean,
+    maxContentChars: number | undefined
+): Record<string, unknown> {
+    return formatCompactEntryPayload(entry, compact, maxContentChars)
 }
 
 function delegateTeamGetEntryById(
