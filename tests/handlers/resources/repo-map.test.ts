@@ -408,6 +408,10 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(isSecretFileName('.env.local')).toBe(true)
         expect(isSecretFileName('secrets.env')).toBe(true)
         expect(isSecretFileName('mcp_config.json')).toBe(true)
+        expect(isSecretFileName('mcp_config_reserve.json')).toBe(true)
+        expect(isSecretFileName('mcp_config.local.json')).toBe(true)
+        expect(isSecretFileName('mcp-config-example.json')).toBe(false)
+        expect(isSecretFileName('mcp_config.example.json')).toBe(false)
         expect(isSecretFileName('id_ed25519')).toBe(true)
         expect(isSecretFileName('.env.example')).toBe(false)
         expect(isSecretFileName('.env.template')).toBe(false)
@@ -722,6 +726,25 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             }
         )
         expect(registeredNoProj.projectNumber).toBe(7)
+
+        expect(() =>
+            resolveCliRepoTarget(
+                { defaultProject: 99 },
+                {
+                    defaultWorkspaceId: 'demo-repo',
+                    projectRegistry: { 'demo-repo': { path: repoDir, project_number: 42 } },
+                }
+            )
+        ).toThrow(/Conflicting --default-project/)
+
+        const matchingDefault = resolveCliRepoTarget(
+            { defaultProject: 42 },
+            {
+                defaultWorkspaceId: 'demo-repo',
+                projectRegistry: { 'demo-repo': { path: repoDir, project_number: 42 } },
+            }
+        )
+        expect(matchingDefault.projectNumber).toBe(42)
     })
 
     it('parses 16-char and 64-char SHA-256 commit hashes in git recency output (F5)', () => {

@@ -31,7 +31,8 @@ import { getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.j
 type RepoMapCliOptions = z.infer<typeof adminRepoMapOptionsSchema>
 
 function resolveDefaultCliRepoTarget(
-    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
+    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions'],
+    explicitDefaultProject?: number
 ): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
     const registry = serverOptions.projectRegistry
     const explicitDefaultWs = serverOptions.defaultWorkspaceId?.trim()
@@ -57,6 +58,12 @@ function resolveDefaultCliRepoTarget(
         if (entry?.path === undefined || entry.path.trim() === '') {
             throw new Error(`Registered project '${matchedDefault}' has no local 'path' configured.`)
         }
+        assertMatchingDefaultProject(
+            explicitDefaultProject,
+            matchedDefault,
+            entry.project_number,
+            registry
+        )
         const projectNumber =
             entry.project_number ??
             resolveOwnedDefaultProjectNumber(serverOptions, matchedDefault, registry)
@@ -162,7 +169,7 @@ export function resolveCliRepoTarget(
         }
     }
 
-    return resolveDefaultCliRepoTarget(serverOptions)
+    return resolveDefaultCliRepoTarget(serverOptions, options.defaultProject)
 }
 
 export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {

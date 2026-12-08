@@ -70,6 +70,8 @@ const SECRET_EXACT_NAMES = new Set([
 ])
 
 const SAFE_ENV_TEMPLATE_RE = /^\.(?:env|dev\.vars)\.(?:example|sample|template)$/i
+const SAFE_MCP_CONFIG_TEMPLATE_RE = /^mcp_config[._-](?:example|sample|template)\.json$/i
+const SECRET_MCP_CONFIG_RE = /^mcp_config(?:[._-].+)?\.json$/i
 const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/i
 const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./i
 const CODE_MAP_UPDATED_RE = /Last updated:\s*([^\r\n]+)/i
@@ -78,9 +80,11 @@ const CODE_MAP_H2_RE = /^##\s+(.+)$/gm
 export function isSecretFileName(fileName: string): boolean {
     const lower = fileName.toLowerCase()
     if (SAFE_ENV_TEMPLATE_RE.test(lower)) return false
+    if (SAFE_MCP_CONFIG_TEMPLATE_RE.test(lower)) return false
     if (SECRET_EXACT_NAMES.has(lower)) return true
     if (lower.startsWith('.env.') || lower.startsWith('.dev.vars.')) return true
     if (lower.endsWith('.secrets.env')) return true
+    if (SECRET_MCP_CONFIG_RE.test(lower)) return true
     if (SECRET_EXT_RE.test(lower)) return true
     if (SECRET_KEY_PREFIX_RE.test(lower)) return true
     return false
