@@ -3,7 +3,14 @@
  * `json-entry-structured.ts` to keep every Code Mode helper file well under 500 lines.
  */
 
-import { firstDefinedAlias } from './json-entry-scope.js'
+import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
+import {
+    firstDefinedAlias,
+    hasUseTestDbFlag,
+    parseExpectedVersionValue,
+    readProjectNumber,
+    readWorkspaceId,
+} from './json-entry-scope.js'
 
 export interface PayloadSignals {
     hasContent: boolean
@@ -97,4 +104,75 @@ export function collectEntryTags(
         tags.push(projRaw.trim())
     }
     return tags
+}
+
+const PROJECT_NUMBER_KEYS = ['project_number', 'projectNumber', 'project_id', 'projectId'] as const
+const AUTO_CONTEXT_FIELDS = [
+    'task', 'status', 'changes', 'notes', 'details',
+    'action', 'component', 'pr_link', 'issue_link', 'validation_status',
+] as const
+
+export function collectAutoContext(target: Record<string, unknown>): Record<string, unknown> {
+    const autoContext: Record<string, unknown> = {}
+    for (const key of AUTO_CONTEXT_FIELDS) if (target[key] !== undefined) autoContext[key] = target[key]
+    return autoContext
+}
+
+export function copyOptionalEntryFields(
+    target: Record<string, unknown>,
+    entryParams: Record<string, unknown>,
+    fallback?: Record<string, unknown>,
+    isUpdate = false
+): void {
+    const wsId = readWorkspaceId(target)
+    if (wsId !== undefined) entryParams['workspace_id'] = wsId
+    const projNum = readProjectNumber(target)
+    if (projNum !== undefined) entryParams['project_number'] = projNum
+    else if (isUpdate && firstDefinedAlias(target, undefined, PROJECT_NUMBER_KEYS) === null) entryParams['project_number'] = null
+    for (const [outKey, aliases, nonBlank, nullableOnUpdate] of [
+        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], true, false],
+        ['session_id', ['session_id', 'sessionId'], false, true],
+        ['validation_status', ['validation_status', 'validationStatus'], false, false],
+        ['significance_type', ['significance_type', 'significanceType'], false, true],
+    ] as const) {
+        const raw = firstDefinedAlias(target, fallback, aliases)
+        if (raw === null && isUpdate && nullableOnUpdate) {
+            entryParams[outKey] = null
+        } else if (typeof raw === 'string' && (!nonBlank || raw.trim() !== '')) {
+            entryParams[outKey] = nonBlank ? raw.trim() : raw
+        }
+    }
+    for (const [outKey, aliases] of [
+        ['impact_score', ['impact_score', 'impactScore', 'impact']],
+        ['trust_score', ['trust_score', 'trustScore', 'trust']],
+    ] as const) {
+        const raw = firstDefinedAlias(target, fallback, aliases)
+        if (typeof raw === 'number') entryParams[outKey] = raw
+    }
+    for (const [outKey, aliases] of [
+        ['is_personal', ['is_personal', 'isPersonal']],
+        ['share_with_team', ['share_with_team', 'shareWithTeam']],
+        ['is_archived', ['is_archived', 'isArchived']],
+        ['auto_link', ['auto_link', 'autoLink']],
+    ] as const) {
+        const raw = firstDefinedAlias(target, fallback, aliases)
+        if (typeof raw === 'boolean') entryParams[outKey] = raw
+    }
+    if (hasUseTestDbFlag(target, fallback)) entryParams['use_test_db'] = true
+    const rawExpectedVersion = firstDefinedAlias(target, fallback, ['expected_version', 'expectedVersion'])
+    if (rawExpectedVersion !== undefined) {
+        entryParams['expected_version'] = parseExpectedVersionValue(rawExpectedVersion)
+    }
+    if (entryParams['auto_context'] === undefined) {
+        const rawAutoCtx = firstDefinedAlias(target, fallback, ['auto_context', 'autoContext'])
+        if (rawAutoCtx === null && isUpdate) {
+            entryParams['auto_context'] = null
+        } else if ((typeof rawAutoCtx === 'string' && rawAutoCtx.trim() !== '') || isRecord(rawAutoCtx)) {
+            entryParams['auto_context'] = rawAutoCtx
+        }
+    }
+    for (const arrKey of ['relationships', 'anchors'] as const) {
+        const raw = firstDefinedAlias(target, fallback, [arrKey])
+        if (Array.isArray(raw)) entryParams[arrKey] = raw
+    }
 }

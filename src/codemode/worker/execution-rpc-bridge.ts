@@ -11,6 +11,18 @@ import { createScopedRpcCall } from './nested-exec-runner.js'
 
 export const MAX_CONCURRENT_RPC_CALLS = 32
 const MAX_UNWRAP_DEPTH = 64
+const MAX_UNWRAP_ELEMENTS = 25_000
+
+interface UnwrapBudget {
+    count: number
+}
+
+function consumeUnwrapBudget(budget: UnwrapBudget, delta: number): void {
+    if (delta > MAX_UNWRAP_ELEMENTS || budget.count + delta > MAX_UNWRAP_ELEMENTS) {
+        throw new RangeError('RPC argument exceeds maximum element limit')
+    }
+    budget.count += delta
+}
 
 function isPassthroughObject(val: object): boolean {
     if (ArrayBuffer.isView(val)) return true
@@ -29,7 +41,8 @@ function isPassthroughObject(val: object): boolean {
 function deepUnwrapResultProxies(
     val: unknown,
     seen = new WeakMap<object, unknown>(),
-    depth = 0
+    depth = 0,
+    budget: UnwrapBudget = { count: 0 }
 ): unknown {
     if (val === null || typeof val !== 'object') return val
     const unwrapped = unwrapResultProxy(val)
@@ -41,24 +54,27 @@ function deepUnwrapResultProxies(
 
     if (Array.isArray(unwrapped)) {
         const arr: unknown[] = unwrapped
+        consumeUnwrapBudget(budget, arr.length)
         const out: unknown[] = new Array<unknown>(arr.length)
         seen.set(unwrapped, out)
         let changed = unwrapped !== val
         for (let i = 0; i < arr.length; i++) {
             const item = arr[i]
-            const next = deepUnwrapResultProxies(item, seen, depth + 1)
+            const next = deepUnwrapResultProxies(item, seen, depth + 1, budget)
             if (next !== item) changed = true
             out[i] = next
         }
         return changed ? out : unwrapped
     }
 
+    const keys = Object.keys(unwrapped)
+    consumeUnwrapBudget(budget, keys.length)
     const out: Record<string, unknown> = {}
     seen.set(unwrapped, out)
     let changed = unwrapped !== val
-    for (const k of Object.keys(unwrapped)) {
+    for (const k of keys) {
         const propVal: unknown = Reflect.get(unwrapped, k)
-        const next = deepUnwrapResultProxies(propVal, seen, depth + 1)
+        const next = deepUnwrapResultProxies(propVal, seen, depth + 1, budget)
         if (next !== propVal) changed = true
         Object.defineProperty(out, k, {
             value: next,

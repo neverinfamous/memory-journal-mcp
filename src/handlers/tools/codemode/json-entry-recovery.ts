@@ -8,14 +8,19 @@ import {
     resolveRepoWorkspace,
 } from './json-entry-structured.js'
 import {
+    extractBalancedArrayBlock,
     findBalancedDelimitedBlockEnd,
+    parseRelaxedAutoContext,
+    parseRelaxedJsonArray,
     scanFallbackContentField,
     scanQuotedFieldLinear,
     stripJsCommentsPreservingStrings,
     stripNestedPropBlocks,
     stripNonKeyStringLiterals,
+    unescapeQuotes,
     type FieldMatchSpan,
 } from './json-entry-field-scanner.js'
+import { safeJsonForJs } from './safe-json-js.js'
 import { stripCommentsAndStrings } from '../../../codemode/security.js'
 import {
     parseCanonicalPositiveInt,
@@ -67,38 +72,19 @@ function detectRecoverableEntryCall(
     return { isUpdate, isLegacyUpdateAlias, isTeamCall }
 }
 
-function unescapeQuotes(value: string): string {
-    return value.replace(/\\+'/g, "'").replace(/\\+"/g, '"').replace(/\\`/g, '`')
-}
-
 const MAX_FUZZY_ENTRY_RECOVERY_LENGTH = 32_768
 const MAX_ENTRY_FIELD_CANDIDATES = 16
-
-function regexToSpan(content: string, match: RegExpExecArray): { content: string; span: FieldMatchSpan } {
-    return {
-        content,
-        span: { content, start: match.index, end: match.index + match[0].length },
-    }
-}
 
 function extractContentField(
     code: string
 ): { content: string; span: FieldMatchSpan } | null {
-    const backtickMatch =
-        /\bcontent\s*:\s*`((?:[^`\\]|\\[\s\S])*)`(?=\s*(?:(?:,\s*|\s+)[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/i.exec(
-            code
-        )
-    if (backtickMatch?.[1] !== undefined) return regexToSpan(backtickMatch[1], backtickMatch)
-    const singleMatch =
-        /\bcontent\s*:\s*'((?:[^'\\]|\\[\s\S])*)'(?=\s*(?:(?:,\s*|\s+)[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/i.exec(
-            code
-        )
-    if (singleMatch?.[1] !== undefined) return regexToSpan(singleMatch[1], singleMatch)
-    const doubleMatch =
-        /\bcontent\s*:\s*"((?:[^"\\]|\\[\s\S])*)"(?=\s*(?:(?:,\s*|\s+)[a-zA-Z_$][\w$]*\s*:|,\s*\}|\}|\)))/i.exec(
-            code
-        )
-    if (doubleMatch?.[1] !== undefined) return regexToSpan(doubleMatch[1], doubleMatch)
+    const quotedSpan = scanQuotedFieldLinear(
+        code,
+        /\bcontent\s*:\s*(['"`])/i,
+        'prop-brace-or-paren',
+        true
+    )
+    if (quotedSpan !== null) return { content: quotedSpan.content, span: quotedSpan }
 
     const fallbackSpan = scanFallbackContentField(code)
     if (fallbackSpan !== null) return { content: fallbackSpan.content, span: fallbackSpan }
@@ -160,60 +146,13 @@ function extractRecoveredEntryContentAndTitle(
     }
 }
 
-function toUnknownArray(arr: readonly unknown[]): unknown[] {
-    const out: unknown[] = []
-    for (const item of arr) out.push(item)
-    return out
-}
-
-function parseRelaxedJsonArray(rawArr: string): unknown[] | undefined {
-    try {
-        const parsed: unknown = JSON.parse(rawArr)
-        if (Array.isArray(parsed)) return toUnknownArray(parsed)
-    } catch {
-        try {
-            const normalized = rawArr
-                .replace(/'([^']*)'/g, '"$1"')
-                .replace(/([{,]\s*)([a-zA-Z0-9_$]+)\s*:/g, '$1"$2":')
-            const parsed: unknown = JSON.parse(normalized)
-            if (Array.isArray(parsed)) return toUnknownArray(parsed)
-        } catch {
-            return undefined
-        }
-    }
-    return undefined
-}
-
-function parseRelaxedAutoContext(rawAutoContext: string): unknown {
-    try {
-        return JSON.parse(rawAutoContext)
-    } catch {
-        try {
-            const normalized = rawAutoContext.replace(/([{,]\s*)([a-zA-Z0-9_$]+)\s*:/g, '$1"$2":')
-            return JSON.parse(normalized)
-        } catch {
-            return undefined
-        }
-    }
-}
-
-function extractBalancedArrayBlock(
-    source: string,
-    candidateRe: RegExp,
-    startRe: RegExp
-): string | undefined {
-    const candidates = source.match(candidateRe)
-    if (candidates !== null && candidates.length > MAX_ENTRY_FIELD_CANDIDATES) return undefined
-    const m = startRe.exec(source)
-    if (m === null) return undefined
-    const openIdx = m.index + m[0].length - 1
-    const endIdx = findBalancedDelimitedBlockEnd(source, openIdx, '[', ']')
-    const candidateSlice = source.slice(openIdx, endIdx)
-    return candidateSlice.endsWith(']') ? candidateSlice : undefined
-}
-
 function populateRecoveredTags(payload: Record<string, unknown>, topLevelScanCode: string): void {
-    const rawTagsBlock = extractBalancedArrayBlock(topLevelScanCode, /\btags\s*:/gi, /\btags\s*:\s*\[/i)
+    const rawTagsBlock = extractBalancedArrayBlock(
+        topLevelScanCode,
+        /\btags\s*:/gi,
+        /\btags\s*:\s*\[/i,
+        MAX_ENTRY_FIELD_CANDIDATES
+    )
     if (rawTagsBlock === undefined) return
     const parsedTags = parseRelaxedJsonArray(rawTagsBlock)
     if (parsedTags?.every((t): t is string => typeof t === 'string') === true) {
@@ -252,7 +191,7 @@ function populateRecoveredArrayAndContextFields(
         ['anchors', /\banchors\s*:/gi, /\banchors\s*:\s*\[/i],
     ] as const
     for (const [key, candRe, startRe] of arraySpecs) {
-        const rawArr = extractBalancedArrayBlock(scanCode, candRe, startRe)
+        const rawArr = extractBalancedArrayBlock(scanCode, candRe, startRe, MAX_ENTRY_FIELD_CANDIDATES)
         if (rawArr === undefined) continue
         const parsed = parseRelaxedJsonArray(rawArr)
         if (parsed !== undefined) payload[key] = parsed
@@ -491,5 +430,5 @@ export function extractAndRecoverEntryCode(code: string): string | null {
     const fnName = isUpdate
         ? detected.isTeamCall ? 'mj.team.teamUpdateEntry' : 'mj.updateEntry'
         : detected.isTeamCall ? 'mj.team.teamCreateEntry' : 'mj.createEntry'
-    return `return await ${fnName}(${JSON.stringify(payload)});`
+    return `return await ${fnName}(${safeJsonForJs(payload)});`
 }

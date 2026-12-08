@@ -17,13 +17,13 @@ import {
 } from '../../utils/project-registry-guards.js'
 import { validateProjectRegistryObject } from '../server-options-parsers.js'
 import { buildServerOptions } from '../server-options-builder.js'
-import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { dumpConfigAndExit } from '../dump-config.js'
 import { formatCliError } from './cli-output.js'
 import {
     extractStoredProjectRegistry,
     loadAndValidateProjectRegistry,
+    parsePositiveCliProjectNumber,
     resolveProjectConfigPath,
     syncCliTopLevelDefaults,
     withIsolatedProjectConfigEnv,
@@ -64,15 +64,6 @@ function loadConfig(options?: Record<string, unknown>): Record<string, unknown> 
 
 function saveConfig(config: Record<string, unknown>, options?: Record<string, unknown>): void {
     writeProjectRegistryFile(resolveProjectConfigPath(options), config)
-}
-
-function parsePositiveCliProjectNumber(raw: unknown): number {
-    const parsed = parsePositiveProjectNumber(typeof raw === 'string' ? raw.trim() : raw)
-    if (parsed === undefined || (typeof raw === 'string' && !/^[1-9]\d*$/.test(raw.trim()))) {
-        process.stderr.write('Invalid project number.\n')
-        process.exit(1)
-    }
-    return parsed
 }
 
 export function projectListAction(options: Record<string, unknown>, command: Command): void {
@@ -191,7 +182,7 @@ function validateAndRegisterProjectEntry(
         validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
     } catch (e: unknown) {
         process.stderr.write(
-            `Invalid project registry entry: ${e instanceof Error ? e.message : String(e)}\n`
+            `Invalid project registry entry: ${formatCliError(e)}\n`
         )
         process.exit(1)
     }
@@ -401,7 +392,7 @@ export function projectUpdateAction(name: string, options: Record<string, unknow
         validateProjectRegistryObject(config['projectRegistry'])
     } catch (e: unknown) {
         process.stderr.write(
-            `Invalid project registry entry: ${e instanceof Error ? e.message : String(e)}\n`
+            `Invalid project registry entry: ${formatCliError(e)}\n`
         )
         process.exit(1)
     }

@@ -6,20 +6,20 @@ import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adv
 
 describe('Audit Prompt Pass 119 Hardening (AP1-AP2)', () => {
     it('bumps AUDIT_PROMPT_REVISION to 2026-11-30-audit-pass120 and embeds AP1/AP2 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass153')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
         const mockDb = { searchByDateRange: vi.fn().mockReturnValue([]) } as never
 
         const secRes = (await getSecurityAuditPromptDefinition().handler({}, mockDb)) as {
             messages: { content: { text: string } }[]
         }
         const secText = secRes.messages[0]?.content.text ?? ''
-        expect(secText).toContain('Prompt revision: 2026-12-07-audit-pass153')
+        expect(secText).toContain('Prompt revision: 2026-12-07-audit-pass154')
 
         const perfRes = (await getPerformanceAuditPromptDefinition().handler({}, mockDb)) as {
             messages: { content: { text: string } }[]
         }
         const perfText = perfRes.messages[0]?.content.text ?? ''
-        expect(perfText).toContain('Prompt revision: 2026-12-07-audit-pass153')
+        expect(perfText).toContain('Prompt revision: 2026-12-07-audit-pass154')
     })
 
     it('encourages updating/pruning comments and adding AOC notes during audit fixes', async () => {

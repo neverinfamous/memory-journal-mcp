@@ -2,6 +2,7 @@
  * Script syntax healing and AST/regex normalization for Code Mode execution payloads.
  */
 
+import { safeJsonForJs } from './safe-json-js.js'
 import { extractAndRecoverJsonCode, extractAndRecoverRecordCode } from './json-entry-recovery.js'
 import { extractAndRecoverSqlCode, extractAndRecoverPreparedStatementCode } from './sql-recovery.js'
 import {
@@ -143,7 +144,7 @@ function unwrapNestedExecuteCode(src: string): { code: string; synthesized: bool
             .trim()
         const title = firstLine.length > 0 && firstLine.length < 80 ? firstLine : 'Journal Entry'
         return {
-            code: `return await mj.core.createEntry({\n  title: ${JSON.stringify(title)},\n  content: ${JSON.stringify(inner)},\n  entry_type: "technical_note"\n});`,
+            code: `return await mj.core.createEntry({\n  title: ${safeJsonForJs(title)},\n  content: ${safeJsonForJs(inner)},\n  entry_type: "technical_note"\n});`,
             synthesized: true,
         }
     }

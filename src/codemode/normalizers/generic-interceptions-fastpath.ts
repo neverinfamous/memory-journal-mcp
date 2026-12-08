@@ -90,7 +90,14 @@ function isCleanCreateWorkspaceScope(obj: Record<string, unknown>): boolean {
     if (wsTrim.toLowerCase() === 'default') return obj['project_number'] === undefined
     const proj = obj['project_number']
     const reg = getActiveProjectRegistry()
-    return reg !== undefined && typeof proj === 'number' && Number.isSafeInteger(proj) && proj > 0 && reg[wsTrim]?.project_number === proj
+    return (
+        reg !== undefined &&
+        typeof proj === 'number' &&
+        Number.isSafeInteger(proj) &&
+        proj > 0 &&
+        Object.hasOwn(reg, wsTrim) &&
+        reg[wsTrim]?.project_number === proj
+    )
 }
 
 function isCleanCanonicalMutationRecord(obj: Record<string, unknown>, isUpdate: boolean): boolean {

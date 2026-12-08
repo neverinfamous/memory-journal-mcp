@@ -3,6 +3,11 @@
  */
 
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import {
+    checkJsonStringStructuralBounds,
+    MAX_CONTEXT_JSON_DEPTH,
+    MAX_CONTEXT_JSON_ELEMENTS,
+} from '../shared-context-parsers.js'
 
 export { isRecord }
 
@@ -271,6 +276,33 @@ export function healSessionSummaryContent(
     return healed.trim()
 }
 
+function parseBoundedAutoContextString(trimmed: string): unknown {
+    const bounds = checkJsonStringStructuralBounds(
+        trimmed,
+        MAX_CONTEXT_JSON_DEPTH,
+        MAX_CONTEXT_JSON_ELEMENTS
+    )
+    if (bounds.overDepth || bounds.overElements) {
+        logNormalizerDebug('Skipped auto_context JSON exceeding structural bounds', {
+            module: 'CodeMode',
+            reason: bounds.overDepth ? 'exceeds max depth' : 'exceeds max elements',
+        })
+        return undefined
+    }
+    try {
+        return JSON.parse(trimmed) as unknown
+    } catch {
+        const normalized = trimmed.replace(/'/g, '"')
+        const normBounds = checkJsonStringStructuralBounds(
+            normalized,
+            MAX_CONTEXT_JSON_DEPTH,
+            MAX_CONTEXT_JSON_ELEMENTS
+        )
+        if (normBounds.overDepth || normBounds.overElements) return undefined
+        return JSON.parse(normalized) as unknown
+    }
+}
+
 /**
  * Heal auto_context 'commits' hallucination (e.g. passing a string instead of an array, or using 'commit_shas').
  */
@@ -281,12 +313,7 @@ export function healAutoContext(result: Record<string, unknown>): void {
         const trimmed = ac.trim()
         if (!trimmed.startsWith('{')) return
         try {
-            let parsed: unknown
-            try {
-                parsed = JSON.parse(trimmed) as unknown
-            } catch {
-                parsed = JSON.parse(trimmed.replace(/'/g, '"')) as unknown
-            }
+            const parsed = parseBoundedAutoContextString(trimmed)
             if (!isRecord(parsed)) return
             let changed = false
 

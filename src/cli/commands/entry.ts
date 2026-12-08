@@ -46,7 +46,7 @@ function handleCliEntryError(e: unknown, actionLabel: 'create' | 'update'): numb
                 `Validation Error:\n${issues.map((err) => `- ${err.path.join('.')}: ${err.message}`).join('\n')}\n`
             )
         } else {
-            process.stderr.write(`Validation Error:\n${e.message}\n`)
+            process.stderr.write(`Validation Error:\n${formatCliError(e)}\n`)
         }
     } else if (e instanceof Error && e.message.includes('FOREIGN KEY constraint failed')) {
         process.stderr.write(

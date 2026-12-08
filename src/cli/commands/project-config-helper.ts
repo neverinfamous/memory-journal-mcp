@@ -5,11 +5,23 @@ import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
 import { ConfigurationError } from '../../types/errors.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { formatCliError } from './cli-output.js'
+import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { validateProjectRegistryObject } from '../server-options-parsers.js'
 
 export interface StoredProjectEntry {
     path: string
     project_number?: number
+}
+
+/** Parse a strictly positive integer CLI `--number` flag or exit with status 1. */
+export function parsePositiveCliProjectNumber(raw: unknown): number {
+    const parsed = parsePositiveProjectNumber(typeof raw === 'string' ? raw.trim() : raw)
+    if (parsed === undefined || (typeof raw === 'string' && !/^[1-9]\d*$/.test(raw.trim()))) {
+        process.stderr.write('Invalid project number.\n')
+        process.exit(1)
+    }
+    return parsed
 }
 
 /** Narrow a raw `projectRegistry` object into validated entries, dropping forbidden keys. */
@@ -151,7 +163,7 @@ export function loadAndValidateProjectRegistry(
             validateProjectRegistryObject(rawRegistry)
         } catch (e: unknown) {
             process.stderr.write(
-                `Invalid project registry entry: ${e instanceof Error ? e.message : String(e)}\n`
+                `Invalid project registry entry: ${formatCliError(e)}\n`
             )
             process.exit(1)
         }

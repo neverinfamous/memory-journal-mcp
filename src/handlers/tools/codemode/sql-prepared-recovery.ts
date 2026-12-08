@@ -4,6 +4,7 @@
 
 import { parseSqlStatement } from '../../../codemode/sql-positional-binder.js'
 import { stripCommentsAndStrings } from '../../../codemode/security-stripper.js'
+import { safeJsonForJs } from './safe-json-js.js'
 import {
     buildNonCodeSpans,
     isOffsetInNonCodeSpan,
@@ -328,5 +329,5 @@ export function extractAndRecoverPreparedStatementCode(code: string): string | n
     const { action, params } = parseSqlStatement(rawSql, parsedArgs)
     const target = PREPARED_ACTION_TARGETS[action]
     if (target === undefined) return null
-    return `return await ${target}(${JSON.stringify(params)});`
+    return `return await ${target}(${safeJsonForJs(params)});`
 }

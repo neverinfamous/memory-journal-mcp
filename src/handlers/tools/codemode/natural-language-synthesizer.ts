@@ -10,14 +10,10 @@ import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import type { ExecuteCodeSchema } from './schemas.js'
 import { hasStructuredDiscriminator, resolveRepoWorkspace } from './json-entry-structured.js'
 import { isValidJsScript } from './code-healer.js'
+import { JS_CODE_ALIAS_KEYS } from './context-payload-recovery.js'
+import { safeJsonForJs } from './safe-json-js.js'
 
 export type ExecuteCodeInput = z.infer<typeof ExecuteCodeSchema>
-
-const JS_CODE_ALIAS_KEYS = [
-    'code', 'script', 'js', 'javascript', 'eval', 'source', 'expression', 'fn', 'exec', 'command',
-    'executionCode', 'execution_code', 'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock', 'code_block',
-    'script_content', 'js_code', 'code_string',
-] as const
 
 const NATURAL_VERB_PATTERN =
     /^(write|document|create|include|record|summary|log|add|added|please|here\s+is|this\s+is|note|task|fix|fixed|implement|implemented|refactor|refactored|update|updated|change|changed|feat|feature|bug|bugfix|chore|perf|test|tests|tested|docs|cleanup|resolved|resolve|remove|removed|hotfix|patch|replace|replaced|migrate|migrated|upgrade|upgraded|enhance|enhanced|improve|improved|delete|deleted|extract|extracted|prevent|prevented|handle|handled|verify|verified|configure|configured|switch|switched|align|aligned|adjust|adjusted|simplify|simplified|rewrite|rewrote|optimize|optimized|investigate|investigated|evaluate|evaluated|eliminate|eliminated|diagnose|diagnosed)\b/i
@@ -326,7 +322,7 @@ function buildSynthesizedEntryPayload(
 
     const fnName = isUpdate ? 'mj.updateEntry' : 'mj.createEntry'
     appendSharedEntryFlags(payload, entryObj, rawObj)
-    return `return await ${fnName}(${JSON.stringify(payload)});`
+    return `return await ${fnName}(${safeJsonForJs(payload)});`
 }
 
 function assignMergedAutoContext(

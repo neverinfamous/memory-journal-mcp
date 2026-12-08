@@ -49,7 +49,7 @@ describe('Pass 25 Prompt Hardening & Attribution', () => {
     it('renders hardened audit prompt with valid Method 2 JS syntax and zero banned strings', async () => {
         const def = getCodeQualityAuditPromptDefinition()
         const text = getPromptText(await def.handler({}, db))
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass153')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
         expect(text).toContain('memory://agent-context/')
         expect(text).toContain('mj.core.createEntry')
         expect(text).toContain('node <file>')
