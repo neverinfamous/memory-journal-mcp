@@ -10,12 +10,15 @@ import { DatabaseAdapter } from '../../../src/database/sqlite-adapter/index.js'
 import { readCodeMapPathAsync } from '../../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { formatUserMessage } from '../../../src/handlers/resources/core/briefing/user-message.js'
 import { readResource } from '../../../src/handlers/resources/index.js'
+import * as asyncScannerModule from '../../../src/handlers/resources/repo-map/async-scanner.js'
 import {
     detectCodeMapSummaryAsync,
     isStillContainedDirectoryAsync,
     resolveSafeSubpathAsync,
     scanRepositoryTreeAsync,
 } from '../../../src/handlers/resources/repo-map/async-scanner.js'
+import { getOrCreateInflightGitRecency } from '../../../src/handlers/resources/repo-map/cache.js'
+import * as gitRecencyModule from '../../../src/handlers/resources/repo-map/git-recency.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
     clearRepoMapCache,
@@ -838,5 +841,160 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             anchors: null,
         })
         expect(md).toContain('... (+4 omitted at max_entries=2)')
+    })
+
+    it('does not negative-cache gitAvailable:false, coalesces concurrent git calls, and reuses scan cache across include_git toggles (M1)', async () => {
+        clearRepoMapCache()
+        let inflightFactoryCalls = 0
+        let resolveInflight!: (value: gitRecencyModule.GitRecencyResult) => void
+        const inflightPromise = new Promise<gitRecencyModule.GitRecencyResult>((resolve) => {
+            resolveInflight = resolve
+        })
+        const c1 = getOrCreateInflightGitRecency('repo-key', () => {
+            inflightFactoryCalls += 1
+            return inflightPromise
+        })
+        const c2 = getOrCreateInflightGitRecency('repo-key', () => {
+            inflightFactoryCalls += 1
+            return inflightPromise
+        })
+        expect(c1).toBe(c2)
+        expect(inflightFactoryCalls).toBe(1)
+        resolveInflight({
+            gitAvailable: false,
+            byFile: new Map(),
+            byDirDate: new Map(),
+        })
+        await Promise.all([c1, c2])
+
+        let gitCalls = 0
+        const scanSpy = vi.spyOn(asyncScannerModule, 'scanRepositoryTreeAsync')
+        const gitSpy = vi
+            .spyOn(gitRecencyModule, 'fetchGitRecencyAsync')
+            .mockImplementation(() => {
+                gitCalls += 1
+                if (gitCalls === 1) {
+                    return Promise.resolve({
+                        gitAvailable: false,
+                        byFile: new Map(),
+                        byDirDate: new Map(),
+                    })
+                }
+                return Promise.resolve({
+                    gitAvailable: true,
+                    byFile: new Map([['src/core/engine.ts', { sha: 'abc1234', date: '2026-12-08' }]]),
+                    byDirDate: new Map([['src', '2026-12-08']]),
+                })
+            })
+
+        try {
+            const r1 = await readResource(
+                'memory://repo-map/demo-repo?depth=2&include_git=true',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+            expect(gitSpy).toHaveBeenCalledTimes(1)
+            expect(String(r1.data)).toContain('Git: unavailable')
+
+            // Transient gitAvailable:false was NOT cached for 60s; next call recovers live git recency
+            // and reuses the cached tree scan without re-walking FS
+            const scansAfterCold = scanSpy.mock.calls.length
+            const r2 = await readResource(
+                'memory://repo-map/demo-repo?depth=2&include_git=true',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+            expect(gitSpy).toHaveBeenCalledTimes(2)
+            expect(scanSpy).toHaveBeenCalledTimes(scansAfterCold)
+            expect(String(r2.data)).not.toContain('Git: unavailable')
+            expect(String(r2.data)).toContain('2026-12-08')
+
+            // Toggling include_git=false reuses the cached scan without re-walking FS
+            const r3 = await readResource(
+                'memory://repo-map/demo-repo?depth=2&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+            expect(scanSpy).toHaveBeenCalledTimes(scansAfterCold)
+            expect(String(r3.data)).not.toContain('2026-12-08')
+        } finally {
+            vi.restoreAllMocks()
+            clearRepoMapCache()
+        }
+    })
+
+    it('bounds drillTarget in footer and strips triple-backtick/HTML comment delimiters in header labels (L1/L2)', async () => {
+        const longDir = 'a'.repeat(70)
+        const md = renderRepoMapMarkdown({
+            workspaceId: 'demo-repo',
+            scan: {
+                canonicalRoot: '/tmp/demo-repo',
+                relSubpath: '',
+                totalFiles: 1,
+                walkTruncated: false,
+                codeMap: null,
+                staticLabelSource: null,
+                headerLabelsUsed: 0,
+                nodes: [
+                    {
+                        name: longDir,
+                        relPath: longDir,
+                        isDirectory: true,
+                        fileCount: 1,
+                        label: null,
+                        labelSource: null,
+                        children: [],
+                    },
+                ],
+            },
+            options: { depth: 1, maxEntries: 50, includeGit: false, includeAnchors: false },
+            gitRecency: null,
+            anchors: null,
+        })
+        expect(md).toContain('Drill down: `memory://repo-map/demo-repo?depth=2`')
+        expect(md).not.toContain(`?path=${longDir}`)
+
+        const labelDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-repo-map-label-${crypto.randomUUID()}-`)
+        )
+        try {
+            fs.mkdirSync(path.join(labelDir, 'src'), { recursive: true })
+            fs.writeFileSync(
+                path.join(labelDir, 'src', 'fence.md'),
+                '# Title ```text``` <!-- comment --> end\n',
+                'utf8'
+            )
+            const res = await readResource(
+                'memory://repo-map/label-repo?depth=2&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    projectRegistry: {
+                        'label-repo': { path: labelDir, project_number: 91 },
+                    },
+                }
+            )
+            const rendered = String(res.data)
+            expect(rendered).toContain('# Title text end')
+            expect(rendered).not.toContain('```text```')
+            expect(rendered).not.toContain('<!--')
+        } finally {
+            fs.rmSync(labelDir, { recursive: true, force: true })
+        }
     })
 })

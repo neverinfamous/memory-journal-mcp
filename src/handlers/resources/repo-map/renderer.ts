@@ -182,10 +182,15 @@ export function renderRepoMapMarkdown(input: RepoMapRenderInput): string {
     }
 
     const drillTarget = selectDrillTarget(input.scan.nodes, input.scan.relSubpath)
-    const safeDrillTarget = encodeURIComponent(drillTarget).replace(/%2F/g, '/')
-    out.push(
-        '',
-        `Drill down: \`memory://repo-map/${ws}?path=${safeDrillTarget}&depth=2\` · Graph: \`memory://graph/${ws}\``
-    )
+    const boundedDrillTarget = /^[A-Za-z0-9._/-]{1,64}$/.test(drillTarget)
+        ? drillTarget
+        : /^[A-Za-z0-9._/-]{1,64}$/.test(input.scan.relSubpath)
+          ? input.scan.relSubpath
+          : null
+    const drillUri =
+        boundedDrillTarget !== null
+            ? `memory://repo-map/${ws}?path=${encodeURIComponent(boundedDrillTarget).replace(/%2F/g, '/')}&depth=2`
+            : `memory://repo-map/${ws}?depth=2`
+    out.push('', `Drill down: \`${drillUri}\` · Graph: \`memory://graph/${ws}\``)
     return out.join('\n')
 }
