@@ -118,13 +118,14 @@ describe('Pass 152 Code-Quality Remediation', () => {
                     timestamp TEXT NOT NULL,
                     workspace_id TEXT NOT NULL,
                     project_number INTEGER,
-                    deleted_at TEXT
+                    deleted_at TEXT,
+                    is_archived INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE entry_anchors (
                     entry_id INTEGER NOT NULL,
                     anchor_path TEXT NOT NULL
                 );
-                INSERT INTO memory_journal VALUES
+                INSERT INTO memory_journal (id, entry_type, content, timestamp, workspace_id, project_number, deleted_at) VALUES
                     (1, 'technical_note', 'seed', '2026-06-01T00:00:00Z', 'ws', 5, NULL),
                     (2, 'technical_note', 'late-may-utc', '2026-05-31T21:00:00Z', 'ws', 5, NULL);
                 INSERT INTO entry_anchors VALUES (1, 'src/a.ts'), (2, 'src/a.ts');

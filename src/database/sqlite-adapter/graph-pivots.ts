@@ -169,19 +169,22 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
                                 ELSE 1.0
                             END) / (1.0 + age_scaled * age_scaled)
                         ) AS weight,
-                        1 AS is_inbound
+                        1 AS is_inbound,
+                        MAX(from_non_narrative) AS has_non_narrative
                  FROM scoped_edges
                  GROUP BY to_entry_id, from_entry_id
                  UNION ALL
                  SELECT from_entry_id AS hub, to_entry_id AS peer,
                         MAX(0.5 / (1.0 + age_scaled * age_scaled)) AS weight,
-                        0 AS is_inbound
+                        0 AS is_inbound,
+                        1 AS has_non_narrative
                  FROM scoped_edges
                  WHERE from_non_narrative = 1 AND to_ts >= ? AND julianday(to_ts) >= julianday(?)
                  GROUP BY from_entry_id, to_entry_id
              ),
              dedup_peers AS (
-                 SELECT hub, peer, MAX(weight) AS peer_weight, MAX(is_inbound) AS has_inbound
+                 SELECT hub, peer, MAX(weight) AS peer_weight, MAX(is_inbound) AS has_inbound,
+                        MAX(has_non_narrative) AS is_non_narrative
                  FROM hub_peers
                  GROUP BY hub, peer
              ),
@@ -193,6 +196,7 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
                  FROM dedup_peers dp
                  GROUP BY dp.hub
                  HAVING SUM(CASE WHEN dp.peer_weight >= ${ACTIVE_THREAD_MIN_PEER_WEIGHT} THEN 1 ELSE 0 END) >= 2
+                    AND SUM(CASE WHEN dp.is_non_narrative = 1 AND dp.peer_weight >= ${ACTIVE_THREAD_MIN_PEER_WEIGHT} THEN 1 ELSE 0 END) >= 1
              ),
              top_ids AS MATERIALIZED (
                  SELECT hs.entry_id,

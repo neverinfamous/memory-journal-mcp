@@ -98,7 +98,7 @@ function buildSingleSharedAnchorsSql(
                  FROM entry_anchors mine
                  CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
                  CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
-                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${scope.entryWs}
+                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${scope.entryWs}
                  WHERE mine.entry_id = ?
                    AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
                  GROUP BY m.id
@@ -124,6 +124,7 @@ export function queryEntriesSharingAnchors(
     workspaceId?: string,
     projectNumber?: number
 ): { entryId: number; entryType: string; content: string; sharedAnchors: number }[] {
+    if (limit <= 0) return []
     const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
     if (scope.invalidProject) return []
     const params: unknown[] = [
@@ -188,7 +189,7 @@ function buildBatchSharedAnchorsSql(
                 CROSS JOIN entry_anchors mine ON mine.entry_id = s.id
                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
-                CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${scope.entryWs}
+                CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${scope.entryWs}
                 WHERE m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
                 GROUP BY mine.entry_id, m.id
             )
@@ -216,6 +217,7 @@ export function queryEntriesSharingAnchorsBatch(
     if (entryIds.length === 0) return out
     const uniqueIds = Array.from(new Set(entryIds))
     for (const id of uniqueIds) out.set(id, [])
+    if (limit <= 0) return out
     const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
     if (scope.invalidProject) return out
     const params: unknown[] = [
