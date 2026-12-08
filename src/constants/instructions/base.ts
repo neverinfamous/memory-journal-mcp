@@ -48,7 +48,7 @@ export const CODE_MODE_INSTRUCTIONS = `
 
 API: \`tool_name\` → \`mj.group.action()\` (e.g., \`search_entries\` → \`mj.search.searchEntries()\`)
 Top-Level Contract: \`mj_execute_code({ code, workspace_id, project_number, repo, session_id, context, readonly, dry_run, auto_version, max_result_size, timeout })\`
-Globals: \`createEntry()\`, \`find()\`, \`recent()\`, \`searchEntries()\`, \`deleteEntry()\`, \`help()\` work without the \`mj.\` prefix.
+Globals: \`createEntry()\`, \`find()\`, \`recent()\`, \`searchEntries()\`, \`deleteEntry()\`, \`linkEntries()\`, \`unlinkEntries()\`, \`help()\` work without the \`mj.\` prefix.
 Positional: \`createEntry("note")\`, \`searchEntries("performance")\`
 Aliases: Common parameter hallucinations auto-normalize (\`q\`/\`search\`/\`term\`/\`keyword\`→\`query\`, \`path\`→\`source_dir\` on import / \`output_dir\` on export, \`keep\`→\`keep_count\`, \`user\`/\`assignee\`→\`target_user\`, \`project\`/\`proj\`→\`project_number\`, \`workspace\`/\`repo\`/\`repo_name\`→\`workspace_id\` on core tools or \`repo\` on GitHub/git, \`team\`→\`share_with_team\`, \`author\` on team member tools).
 Discovery: \`mj.help()\` → \`{ groups, totalMethods, usage }\`, \`mj.core.help()\`, and \`await mj.<group>.<method>.schema()\` (works even when \`readonly: true\`).
