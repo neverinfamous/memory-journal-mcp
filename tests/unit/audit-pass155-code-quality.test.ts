@@ -28,6 +28,7 @@ import { CreateEntrySchema } from '../../src/handlers/tools/core/schemas.js'
 import { raceWithSandboxTimeout } from '../../src/codemode/worker/nested-exec-payload.js'
 import { parseRelaxedJsonArray } from '../../src/handlers/tools/codemode/json-entry-field-scanner.js'
 import { normalizeRelaxedJsonString } from '../../src/codemode/normalizers/relaxed-json.js'
+import { TeamGetMemberSchema } from '../../src/handlers/tools/team/member-schemas.js'
 
 describe('Pass 155 Code-Quality Audit Regressions', () => {
     afterEach(() => {
@@ -205,5 +206,15 @@ describe('Pass 155 Code-Quality Audit Regressions', () => {
 
         const normAc = normalizeRelaxedJsonString('{"note": "don\'t break", \'commits\': [\'abc\']}', false)
         expect(JSON.parse(normAc)).toEqual({ note: "don't break", commits: ['abc'] })
+    })
+
+    it('Pass 3 D3-L1: TeamGetMemberSchema.safeParse rejects workspace_id without throwing', () => {
+        const res = TeamGetMemberSchema.safeParse({ author: 'alice', workspace_id: 'ws' })
+        expect(res.success).toBe(false)
+        if (!res.success) {
+            expect(res.error.issues.map((i) => i.message).join(' ')).toContain(
+                'workspace_id is not accepted. Team membership is global and has no workspace column.'
+            )
+        }
     })
 })
