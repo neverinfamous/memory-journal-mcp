@@ -151,6 +151,8 @@ test.describe('E2E Resource Reads: Template Resources', () => {
     test('memory://repo-map/default returns valid markdown response', async () => {
         const text = await readTemplateResource('memory://repo-map/default?depth=1&include_git=false')
         expect(text).toContain('# Repo Map ·')
+        expect(text).toMatch(/<untrusted_remote_content_[0-9a-f]{32}>/)
+        expect(text).not.toContain('<untrusted_remote_content>')
     })
 
     test('memory://help/gotchas and memory://help/templates return text/markdown mimeType', async () => {

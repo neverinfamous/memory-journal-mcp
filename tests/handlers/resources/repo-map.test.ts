@@ -4,8 +4,10 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Command } from 'commander'
 import { extractAuditScopeFromUri } from '../../../src/audit/audit-query-helpers.js'
-import { resolveCliRepoTarget } from '../../../src/cli/commands/admin-repo-map.js'
+import { repoMapAction, resolveCliRepoTarget } from '../../../src/cli/commands/admin-repo-map.js'
+import * as dbHelperModule from '../../../src/cli/commands/db-helper.js'
 import { DatabaseAdapter } from '../../../src/database/sqlite-adapter/index.js'
 import { readCodeMapPathAsync } from '../../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { formatUserMessage } from '../../../src/handlers/resources/core/briefing/user-message.js'
@@ -28,6 +30,11 @@ import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/
 import { isSecretFileName } from '../../../src/handlers/resources/repo-map/scanner.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../../src/utils/maintenance-lock.js'
+import {
+    clearActiveSessionProject,
+    getActiveSessionProject,
+    setActiveSessionProject,
+} from '../../../src/utils/workspace-resolver.js'
 
 describe('memory://repo-map & memory://repo-map/{+repo}', () => {
     let tmpRoot: string
@@ -995,6 +1002,101 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(rendered).not.toContain('<!--')
         } finally {
             fs.rmSync(labelDir, { recursive: true, force: true })
+        }
+    })
+
+    it('keeps memory://repo-map/{+repo} strictly read-only without mutating sticky session scope', async () => {
+        const runtime = new ServerRuntime()
+        setActiveSessionProject('pinned-ws', 11, runtime)
+        try {
+            const config: BriefingConfig = {
+                projectRegistry: {
+                    'pinned-ws': { path: repoDir, project_number: 11 },
+                    'other-ws': { path: repoDir, project_number: 42 },
+                },
+            }
+            const res = await readResource(
+                'memory://repo-map/other-ws?depth=1&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                config,
+                undefined,
+                undefined,
+                runtime
+            )
+            expect(String(res.data)).toContain('# Repo Map · other-ws · root')
+            expect(getActiveSessionProject(runtime)).toEqual({
+                workspaceId: 'pinned-ws',
+                projectNumber: 11,
+            })
+        } finally {
+            clearActiveSessionProject(runtime)
+        }
+    })
+
+    it('exercises repoMapAction --no-anchors (skips DB open), --json envelope, and fail-closed validation', async () => {
+        const dummyCmd = new Command()
+        const getDbSpy = vi.spyOn(dbHelperModule, 'getCliCommandDb')
+        const resolveOptsSpy = vi.spyOn(dbHelperModule, 'resolveCliServerOptions').mockReturnValue({
+            serverOptions: {
+                projectRegistry: {
+                    'cli-repo': { path: repoDir, project_number: 42 },
+                },
+            },
+            configPath: undefined,
+        } as unknown as ReturnType<typeof dbHelperModule.resolveCliServerOptions>)
+        const stdoutChunks: string[] = []
+        const stderrChunks: string[] = []
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+            stdoutChunks.push(String(chunk))
+            return true
+        })
+        const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
+            throw new Error(`EXIT:${String(code ?? 0)}`)
+        })
+
+        try {
+            await repoMapAction(
+                { repo: 'cli-repo', depth: 1, git: false, anchors: false, json: true },
+                dummyCmd
+            )
+            expect(getDbSpy).not.toHaveBeenCalled()
+            expect(resolveOptsSpy).toHaveBeenCalledTimes(1)
+            const payload = JSON.parse(stdoutChunks.join('')) as {
+                workspaceId: string
+                markdown: string
+            }
+            expect(payload.workspaceId).toBe('cli-repo')
+            expect(payload.markdown).toContain('# Repo Map · cli-repo · root')
+
+            await expect(repoMapAction({ path: '   ', anchors: false }, dummyCmd)).rejects.toThrow(
+                'EXIT:1'
+            )
+            expect(stderrChunks.join('')).toContain("Invalid --path ''")
+
+            await expect(repoMapAction({ depth: 9, anchors: false }, dummyCmd)).rejects.toThrow(
+                'EXIT:1'
+            )
+            expect(stderrChunks.join('')).toContain("Invalid --depth '9'")
+
+            await expect(
+                repoMapAction({ maxEntries: 999, anchors: false }, dummyCmd)
+            ).rejects.toThrow('EXIT:1')
+            expect(stderrChunks.join('')).toContain("Invalid --max-entries '999'")
+            expect(exitSpy).toHaveBeenCalledWith(1)
+        } finally {
+            stdoutSpy.mockRestore()
+            stderrSpy.mockRestore()
+            exitSpy.mockRestore()
+            getDbSpy.mockRestore()
+            resolveOptsSpy.mockRestore()
         }
     })
 })

@@ -15,7 +15,7 @@ import type { GitRecencyEntry, GitRecencyResult } from './types.js'
 const execFileAsync = promisify(execFile)
 
 const GIT_LOG_COMMIT_WINDOW = '100'
-const GIT_TIMEOUT_MS = 5_000
+const GIT_TIMEOUT_MS = 8_000
 const GIT_MAX_BUFFER_BYTES = 2 * 1024 * 1024
 const COMMIT_HEADER_RE = /^COMMIT:([0-9a-f]{7,64})\t(\d{4}-\d{2}-\d{2})$/i
 
@@ -78,6 +78,7 @@ export async function fetchGitRecencyAsync(repoRoot: string): Promise<GitRecency
                 'core.quotepath=false',
                 'log',
                 '--no-color',
+                '--no-renames',
                 '--name-only',
                 '--format=COMMIT:%h%x09%cs',
                 '-n',

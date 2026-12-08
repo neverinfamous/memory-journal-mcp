@@ -145,7 +145,13 @@ describe('Per-response 128-bit nonce untrusted-content fencing', () => {
 
     it('binds per-response 128-bit nonces across tools/call, resources/read, prompts/get, and mj_execute_code', async () => {
         const tmpDir = path.join(os.tmpdir(), `mj-nonce-${crypto.randomUUID()}`)
-        fs.mkdirSync(tmpDir, { recursive: true })
+        fs.mkdirSync(path.join(tmpDir, 'src'), { recursive: true })
+        fs.writeFileSync(
+            path.join(tmpDir, 'code-map.md'),
+            '# Code Map\n**Last Updated**: Dec 8, 2026\n\n## Overview\nSummary\n',
+            'utf8'
+        )
+        fs.writeFileSync(path.join(tmpDir, 'src', 'index.ts'), '// [INTENT] Entry point\n', 'utf8')
         const db = new DatabaseAdapter(':memory:')
         const teamDb = new DatabaseAdapter(':memory:')
         await db.initialize()
@@ -259,6 +265,17 @@ describe('Per-response 128-bit nonce untrusted-content fencing', () => {
             })
             const graphQueryText = (graphQueryRes.contents[0] as { text: string }).text
             expect(graphQueryText).toMatch(/<untrusted_remote_content_[0-9a-f]{32}>/)
+
+            const repoMapRes = await client.readResource({
+                uri: 'memory://repo-map/nonce-ws?depth=2&include_git=false',
+            })
+            const repoMapText = (repoMapRes.contents[0] as { text: string }).text
+            const repoMapNonces = [
+                ...repoMapText.matchAll(/<untrusted_remote_content_([0-9a-f]{32})>/g),
+            ].map((m) => m[1])
+            expect(repoMapNonces.length).toBeGreaterThanOrEqual(2)
+            expect(new Set(repoMapNonces).size).toBe(1)
+            expect(repoMapText).not.toMatch(/<untrusted_remote_content>/)
 
             // 3. prompts/get (`session-summary`)
             const promptRes = await client.getPrompt({
