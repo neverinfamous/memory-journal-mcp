@@ -122,7 +122,7 @@
   "overrides": {
     "adm-zip": "^0.6.0",
     "@hono/node-server": "2.1.11",
-    "hono": "4.13.23",
+    "hono": "5.0.0",
     "axios": "^1.13.6",
     "diff": "9.0.0",
     "onnxruntime-web": "npm:empty-npm-package@1.0.0",
