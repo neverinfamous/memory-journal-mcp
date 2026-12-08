@@ -6,6 +6,7 @@ import { buildNonCodeSpans, createCodeScanState, isIndexInSpans, stepCodeScanSta
 import type { ExecPayload } from './schema.js';
 
 export { createCodeScanState, stepCodeScanState, type CodeScanState };
+export { healStrippedSqlTemplateLiterals } from './eval-sql-healer.js';
 
 export interface EvalExecutionTarget {
   effectiveInterpreter: string;
@@ -22,7 +23,25 @@ const SHELL_COMMANDS_SET: ReadonlySet<string> = new Set([
   'echo', 'cat', 'rm', 'mkdir', 'touch', 'cd', 'ls', 'dir', 'git', 'apt', 'apt-get', 'pnpm', 'npm', 'yarn', 'bun', 'node', 'python', 'python3', 'which', 'where',
   'curl', 'wget', 'chmod', 'chown', 'source', 'rg', 'grep', 'egrep', 'fgrep', 'find', 'sed', 'awk', 'gawk', 'jq', 'printf', 'docker', 'gh', 'kubectl',
 ]);
-const EXPORT_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const EXPORT_ASSIGN_RE = /[A-Za-z_][A-Za-z0-9_]*=/y;
+const POSIX_SHELL_SHEBANG_RE = /^#![ \t]*\/[^\r\n]*(?:\/(?:ba|z|da|a)?sh|\benv[ \t]+(?:ba|z|da|a)?sh)\b/;
+
+function findFirstNonWsIdx(source: string): number {
+  let i = 0;
+  while (i < source.length) {
+    const c = source.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 11 && c !== 12) return i;
+    i++;
+  }
+  return source.length;
+}
+
+function hasPosixShellShebangAt(source: string, startIdx: number): boolean {
+  if (startIdx >= source.length || !source.startsWith('#!', startIdx)) return false;
+  const nlIdx = source.indexOf('\n', startIdx);
+  const lineEnd = nlIdx === -1 ? Math.min(source.length, startIdx + 256) : Math.min(nlIdx, startIdx + 256);
+  return POSIX_SHELL_SHEBANG_RE.test(source.slice(startIdx, lineEnd));
+}
 
 function isShellCommandLine(source: string, start: number, end: number): boolean {
   let wEnd = start;
@@ -37,7 +56,12 @@ function isShellCommandLine(source: string, start: number, end: number): boolean
   const word = source.slice(start, wEnd);
   let afterWs = wEnd + 1;
   while (afterWs < end && (source.charCodeAt(afterWs) === 32 || source.charCodeAt(afterWs) === 9)) afterWs++;
-  return word === 'export' ? (afterWs < end && EXPORT_ASSIGN_RE.test(source.slice(afterWs, end))) : (SHELL_COMMANDS_SET.has(word) && (afterWs >= end || source.charCodeAt(afterWs) !== 61));
+  if (word === 'export') {
+    if (afterWs >= end) return false;
+    EXPORT_ASSIGN_RE.lastIndex = afterWs;
+    return EXPORT_ASSIGN_RE.test(source);
+  }
+  return SHELL_COMMANDS_SET.has(word) && (afterWs >= end || source.charCodeAt(afterWs) !== 61);
 }
 const SHELL_TS_INDICATOR_RE = /\b(?:type|interface|enum|class)\s+[A-Z]/;
 const SHELL_OPERATORS_RE = /(?:&&|\|\||(?<![|<>=!])\|(?![|=])|(?:^|\s)\d*>{1,2}\s+\S)/;
@@ -86,6 +110,11 @@ function classifyShellPsAndJsWithSpans(
   code: string,
   precomputedSpans?: readonly CodeSpan[],
 ): { res: EvalClassification; spans?: readonly CodeSpan[] } {
+  const firstNonWs = findFirstNonWsIdx(code);
+  if (hasPosixShellShebangAt(code, firstNonWs)) {
+    const res: EvalClassification = { isShell: true, isPs: false, isJs: false, isPy: false };
+    return precomputedSpans !== undefined ? { res, spans: precomputedSpans } : { res };
+  }
   const trimmed = code.trim();
   const fc = trimmed.charCodeAt(0);
   let checkedFirstLineStart = -1;
@@ -316,129 +345,32 @@ export function wrapCodeInAsyncIife(code: string): string {
   return `${imports}(async () => {\n${body}\n})().then(res => {\n  if (res !== undefined) console.log(typeof res === 'object' ? JSON.stringify(res, null, 2) : res);\n}).catch(err => {\n  console.error(err);\n  process.exit(1);\n});`;
 }
 
-const UNQUOTED_SQL_START_REGEX = /^(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA|WITH|ATTACH|DETACH|VACUUM|REINDEX|REPLACE|EXPLAIN)\s+(?:[A-Za-z_*('"[]|--|\/\*)/i;
-
-function findMatchingSqlCloseParen(code: string, startIdx: number, maxEndIdx = code.length): number {
-  let depth = 1;
-  let inSingle = false;
-  let inDouble = false;
-  let inLineComment = false;
-  let inBlockComment = false;
-  const limit = Math.min(code.length, maxEndIdx);
-  for (let i = startIdx; i < limit; i++) {
-    const ch = code[i];
-    const next = code[i + 1];
-    if (inLineComment) { if (ch === '\n') inLineComment = false; continue; }
-    if (inBlockComment) { if (ch === '*' && next === '/') { inBlockComment = false; i++; } continue; }
-    if (inSingle) {
-      if ((ch === "'" && next === "'") || ch === '\\') { i++; continue; }
-      if (ch === "'") inSingle = false;
-      continue;
+/**
+ * [INTENT]: Strictly detect shell command scripts (POSIX shell shebang or first non-comment line
+ * starting with a known shell command like `echo ...` / `docker ...`) when `eval` omitted `interpreter`,
+ * avoiding false positives on bare JS/TS bitwise `|` expressions.
+ */
+function hasLeadingShellCommandOrShebang(code: string): boolean {
+  const firstNonWs = findFirstNonWsIdx(code);
+  if (firstNonWs >= code.length) return false;
+  if (hasPosixShellShebangAt(code, firstNonWs)) return true;
+  let lineStart = firstNonWs;
+  while (lineStart < code.length) {
+    const nlIdx = code.indexOf('\n', lineStart);
+    const [s, e] = trimLineBounds(code, lineStart, nlIdx === -1 ? code.length : nlIdx);
+    if (s < e) {
+      if (code.charCodeAt(s) === 35) {
+        if (nlIdx === -1) return false;
+        lineStart = nlIdx + 1;
+        continue;
+      }
+      const fc = code.charCodeAt(s);
+      return fc >= 97 && fc <= 122 && isShellCommandLine(code, s, e);
     }
-    if (inDouble) {
-      if ((ch === '"' && next === '"') || ch === '\\') { i++; continue; }
-      if (ch === '"') inDouble = false;
-      continue;
-    }
-    if (ch === '-' && next === '-') { inLineComment = true; i++; continue; }
-    if (ch === '/' && next === '*') { inBlockComment = true; i++; continue; }
-    if (ch === "'") { inSingle = true; continue; }
-    if (ch === '"') { inDouble = true; continue; }
-    if (ch === '(') { depth++; continue; }
-    if (ch === ')') { depth--; if (depth === 0) return i; }
+    if (nlIdx === -1) break;
+    lineStart = nlIdx + 1;
   }
-  return -1;
-}
-
-interface HealedSqlCall {
-  openParenIdx: number;
-  closeParenIdx: number;
-  sqlLiteral: string;
-}
-
-const SQL_METHOD_RE = /(exec|prepare)\s*\(/y;
-const SQL_AFTER_KW_BAD_RE = /^(?:as|satisfies|in|instanceof)\b|^[,)=:?;+-]/i;
-const SQL_LEADING_SLASH_RE = /^(\s*)\\/;
-const SQL_TRAILING_SLASH_RE = /(?<!\\)(\\+)(\s*)$/;
-const SQL_ESCAPE_BACKTICK_RE = /(?<!\\)(\\*)(`|\$\{)/g;
-const SQL_KW_STRIP_RE = /^[A-Za-z]+\s+/;
-
-function skipSqlWs(code: string, start: number, limit: number): number {
-  let p = start;
-  while (p < limit) {
-    const c = code.charCodeAt(p);
-    if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 11 && c !== 12) break;
-    p++;
-  }
-  return p;
-}
-
-function tryHealSqlCallAt(
-  code: string,
-  dotIdx: number,
-  maxSqlScanIdx?: number,
-): HealedSqlCall | null {
-  const nextCh = code[dotIdx + 1];
-  if (nextCh !== 'e' && nextCh !== 'p') return null;
-  SQL_METHOD_RE.lastIndex = dotIdx + 1;
-  const methodMatch = SQL_METHOD_RE.exec(code);
-  if (methodMatch === null || methodMatch[0] === undefined) return null;
-  const openParenIdx = dotIdx + methodMatch[0].length;
-  const scanLimit = Math.min(code.length, openParenIdx + 256);
-  let pos = skipSqlWs(code, openParenIdx + 1, scanLimit);
-  if (pos < scanLimit && code.charCodeAt(pos) === 92) {
-    pos = skipSqlWs(code, pos + 1, scanLimit);
-  }
-  if (pos >= scanLimit) return null;
-  const firstCode = code.charCodeAt(pos);
-  if (firstCode === 39 || firstCode === 34 || firstCode === 96) return null;
-  const candidateStart = code.slice(pos, scanLimit);
-  if (!UNQUOTED_SQL_START_REGEX.test(candidateStart)) return null;
-  if (SQL_AFTER_KW_BAD_RE.test(candidateStart.replace(SQL_KW_STRIP_RE, ''))) return null;
-  const closeParenIdx = findMatchingSqlCloseParen(code, openParenIdx + 1, maxSqlScanIdx);
-  if (closeParenIdx === -1) return null;
-  const rawBody = code.slice(openParenIdx + 1, closeParenIdx)
-    .replace(SQL_LEADING_SLASH_RE, '$1')
-    .replace(SQL_TRAILING_SLASH_RE, (m, slashes: string, ws: string) => (slashes.length % 2 === 1 ? `${slashes.slice(0, -1)}${ws}` : m))
-    .replace(SQL_ESCAPE_BACKTICK_RE, (_m, slashes: string, tok: string) => (slashes.length % 2 === 1 ? `${slashes}${tok}` : `${slashes}\\${tok}`));
-  return { openParenIdx, closeParenIdx, sqlLiteral: `\`${rawBody}\`` };
-}
-
-const SQL_HEAL_JUMP_RE = /[{}'"`/]|\.(?:exec|prepare)\b/g;
-
-// [INTENT]: Restores backtick template literals around unquoted SQL statements inside .exec(...) and .prepare(...) when PowerShell double-quoting stripped the backticks.
-export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: string[]): string {
-  if (!code.includes('.exec') && !code.includes('.prepare')) return code;
-  let result = '';
-  let lastCopied = 0;
-  let healedCount = 0;
-  const scanState = createCodeScanState();
-  const lastCloseParenIdx = code.lastIndexOf(')');
-  let totalSqlScanBudget = 16_384;
-  SQL_HEAL_JUMP_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = SQL_HEAL_JUMP_RE.exec(code)) !== null) {
-    const i = m.index;
-    const nextScanIdx = stepCodeScanState(code, i, scanState);
-    if (nextScanIdx !== null) { SQL_HEAL_JUMP_RE.lastIndex = nextScanIdx + 1; continue; }
-    if (m[0].charCodeAt(0) !== 46) continue;
-    if (lastCloseParenIdx <= i || totalSqlScanBudget <= 0) break;
-    const healedCall = tryHealSqlCallAt(code, i, Math.min(code.length, i + totalSqlScanBudget));
-    if (healedCall === null) {
-      totalSqlScanBudget -= Math.min(code.length - i, 512);
-      continue;
-    }
-    result += code.slice(lastCopied, healedCall.openParenIdx + 1) + healedCall.sqlLiteral;
-    lastCopied = healedCall.closeParenIdx;
-    SQL_HEAL_JUMP_RE.lastIndex = healedCall.closeParenIdx;
-    healedCount++;
-  }
-  if (healedCount === 0) return code;
-  result += code.slice(lastCopied);
-  const banner = `\n   🛠️ AUTONOMOUS HEALING: Detected unquoted SQL inside .exec()/.prepare() from PowerShell backtick stripping. Restoring template literals... (Frictionless Recovery)\x1b[0m`;
-  if (deferredLogs !== undefined) deferredLogs.push(banner);
-  else console.error(banner);
-  return result;
+  return false;
 }
 
 const INTERPRETER_EXT_MAP: Readonly<Record<string, string>> = {
@@ -485,6 +417,12 @@ export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval
         console.error(`\n   💡 AGENT HINT: Python code detected in eval payload with shell interpreter '${orig}'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)\x1b[0m`);
       }
     }
+  } else if (effectiveInterpreter === undefined && p.target !== 'wsl2' && hasLeadingShellCommandOrShebang(p.code)) {
+    effectiveInterpreter = 'bash';
+    p.interpreter = 'bash';
+    const switchedToWsl = process.platform === 'win32';
+    if (switchedToWsl) p.target = 'wsl2';
+    console.error(`\n   💡 AGENT HINT: Shell command script detected in eval payload without an explicit interpreter.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bash'${switchedToWsl ? " and target to 'wsl2'" : ''}... (Frictionless Recovery)\x1b[0m`);
   }
   const defaultExt = p.target === 'wsl2' ? '.sh' : '.ts';
   const ext = effectiveInterpreter !== undefined ? mapInterpreterExtension(effectiveInterpreter, defaultExt) : defaultExt;

@@ -35,6 +35,11 @@ const STRIPPED_PATH_ESC_RE = /\\(?:[.*+?^${}()|[\]\\"'`~<>:;!@#%&=,\-_/wWdDsSbB0
 const PATH_QUOTE_META_RE = /[|<>"`']/;
 const DRIVE_SLASH_PREFIX_RE = /^[a-zA-Z]:\\/i;
 const REL_SLASH_PREFIX_RE = /^\.\.?\\/;
+const UNC_OR_DEVICE_PATH_RE = /^\\\\(?:[?.]|[A-Za-z0-9._-]+)\\[^\\*?<>|"]/;
+
+function isUncOrDevicePath(s: string): boolean {
+  return s.startsWith('\\\\') && UNC_OR_DEVICE_PATH_RE.test(s);
+}
 const MULTI_QUOTE_RE = /^([^\\]+)\\(.+)$/;
 const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,}\]].*|\\[)\]}|].*)$/;
 const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,}\]].*|\\[)\]}|].*)$/;
@@ -150,7 +155,7 @@ export function isPathWithTrailingSlash(s: string, getBaseCwd: () => string | nu
   if (PATH_QUOTE_META_RE.test(s) || s.includes('===') || s.includes('!==')) {
     return false;
   }
-  if (DRIVE_SLASH_PREFIX_RE.test(s) || REL_SLASH_PREFIX_RE.test(s) || s.startsWith('\\\\')) {
+  if (DRIVE_SLASH_PREFIX_RE.test(s) || REL_SLASH_PREFIX_RE.test(s) || isUncOrDevicePath(s)) {
     return true;
   }
   if (s.includes('{{') || s.includes('}}')) {
@@ -259,7 +264,7 @@ function matchNextFragment(
       internalSplit === null
       && !DRIVE_SLASH_PREFIX_RE.test(next)
       && !REL_SLASH_PREFIX_RE.test(next)
-      && !next.startsWith('\\\\')
+      && !isUncOrDevicePath(next)
       && !strippedPathSeparators(next).includes('\\')
       && !checkIsPath(next)
     ) {

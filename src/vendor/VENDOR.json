@@ -50,6 +50,7 @@
         "cwd-module-resolver.mjs",
         "environment.ts",
         "eval-healer.ts",
+        "eval-sql-healer.ts",
         "execution-engine.ts",
         "exit-code-policy.ts",
         "help.ts",
@@ -180,8 +181,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-07T08:30:55.026Z",
-      "syncedFromCommit": "a0725d05df4b65c01b372f79174d6edc790fe938"
+      "syncedAt": "2026-12-08T08:35:34.242Z",
+      "syncedFromCommit": "9bf9fd7eb7da2fd4abcd53f02bce89188d4e3567"
     },
     "commit": {
       "source": ".agents/scripts",

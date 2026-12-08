@@ -439,15 +439,13 @@ export function isKnownNonShellPayload(payload: ExecPayload, evalInterpreterDefa
 export function isNonShellCodeBody(
   payload: ExecPayload,
   rawBody: string,
-  evalInterpreterDefaulted = false,
+  _evalInterpreterDefaulted = false,
   precomputedSpans?: readonly { start: number; end: number }[],
   meta?: { baseInterp: string; scriptExt: string },
 ): boolean {
   if (payload.type !== 'eval' && payload.type !== 'script') return false;
-  if (!(payload.type === 'eval' && evalInterpreterDefaulted)) {
-    const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
-    if (BODY_SCAN_SHELL_INTERPS.has(baseInterp)) return false;
-    if (payload.type === 'script' && BODY_SCAN_SHELL_EXTS.has(scriptExt)) return false;
-  }
+  const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
+  if (BODY_SCAN_SHELL_INTERPS.has(baseInterp)) return false;
+  if (payload.type === 'script' && BODY_SCAN_SHELL_EXTS.has(scriptExt)) return false;
   return !isCachedShellCommandScript(payload, rawBody) && (isCachedJsOrTsCode(payload, rawBody, precomputedSpans) || isCachedPythonCode(payload, rawBody));
 }
