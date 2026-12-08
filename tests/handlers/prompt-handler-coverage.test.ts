@@ -83,7 +83,6 @@ describe('Prompt Handlers - Coverage', () => {
                 'adversarial-audit-seo',
                 'adversarial-audit-skill',
                 'adversarial-build-skill',
-                'adversarial-audit-workflow',
             ]
 
             for (const name of adversarialNames) {
@@ -121,11 +120,12 @@ describe('Prompt Handlers - Coverage', () => {
                     name === 'adversarial-audit-performance' ||
                     name === 'adversarial-audit-seo' ||
                     name === 'adversarial-audit-skill' ||
-                    name === 'adversarial-build-skill' ||
-                    name === 'adversarial-audit-workflow'
+                    name === 'adversarial-build-skill'
                 ) {
-                    if (name === 'adversarial-audit-workflow') {
+                    if (name === 'adversarial-audit-skill') {
                         expect(defaultText).toContain('generalPurpose')
+                        expect(defaultText).toContain('sequential clarity')
+                        expect(defaultText).toContain('infinite-loop / retry-bound prevention')
                     }
                     expect(defaultText).not.toContain('invoke_subagent')
                     expect(defaultText).not.toContain('bun path/to/commit.ts')

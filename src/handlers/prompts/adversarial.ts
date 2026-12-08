@@ -3,7 +3,7 @@
  *
  * Prompts: adversarial-plan-review, adversarial-audit-code-quality,
  * adversarial-audit-security, adversarial-audit-performance,
- * adversarial-audit-seo, adversarial-audit-skill, adversarial-build-skill, adversarial-audit-workflow
+ * adversarial-audit-seo, adversarial-audit-skill, adversarial-build-skill
  */
 
 import type { InternalPromptDef } from './index.js'
@@ -50,7 +50,7 @@ ${buildSharedAuditPreamble(target, 'skill')}
 1. **Subagent Research Phase**: Use the host's web search tool for official docs, release notes, and credible write-ups of the latest practices and version changes for external-technology skills (for repo-local workflow skills, audit the live backing scripts, schemas, and automation configs directly instead of requiring web search). In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\` when the skill tree is large; on any other host use that host's read-only subagent tool. Wait for those findings.
 ${buildSubagentProtocolGuidance('general')}
 2. **Gap Analysis**: Compare the subagent research findings against the current skill's contents to identify missing context, outdated information, or new version features.
-3. **Structural Evaluation**: Evaluate the agent skill for trigger reliability, safety gates (including explicit separation of interactive HITL approval vs. scheduled autonomous-mode authorization), markdown frontmatter compliance, **subagent lifecycle safety** (for any prompt or skill that orchestrates child agents, verify pre-launch active-child checks, conditional timeout watchdogs, explicit per-child termination with detached-child cleanup, and crash/interrupt recovery that reconciles or terminates detached children instead of awaiting them blindly), and **closed-loop self-improvement** (for workflow skills, scheduled automations, and wrapped starter prompts, verify the canonical prompt/skill instructs agents running it to reflect post-run and proactively refine the executing automation/sidecar prompt, canonical prompt, companion skill, and backing scripts whenever friction, edge cases, or streamlining opportunities surface).
+3. **Structural Evaluation**: Evaluate the agent skill for trigger reliability, safety gates (including explicit separation of interactive HITL approval vs. scheduled autonomous-mode authorization), markdown frontmatter compliance, **sequential clarity and infinite-loop / retry-bound prevention** (unambiguous step ordering, prerequisites, bounded retry caps, convergence/exit criteria, and non-polling waits for workflow skills and starter prompts), **subagent lifecycle safety** (for any prompt or skill that orchestrates child agents, verify pre-launch active-child checks, conditional timeout watchdogs, explicit per-child termination with detached-child cleanup, and crash/interrupt recovery that reconciles or terminates detached children instead of awaiting them blindly), and **closed-loop self-improvement** (for workflow skills, scheduled automations, and wrapped starter prompts, verify the canonical prompt/skill instructs agents running it to reflect post-run and proactively refine the executing automation/sidecar prompt, canonical prompt, companion skill, and backing scripts whenever friction, edge cases, or streamlining opportunities surface).
 4. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 5. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SK1\`–\`SKn\`)**: Reflect on every pass across (a) newly discovered Agent Skills (\`agentskills.io\`) or harness frontmatter, trigger-eval, or security-gate criteria, (b) false-positive traps or ambiguous grading rules encountered during the audit, and (c) research, subagent, or validation friction. Include a concise **Self-Improvement Proposals** table in the report (or explicitly state \`None needed\` when clean):
    - **\`AP1\`–\`APn\` (\`adversarial-audit-skill\` & companion \`adversarial-build-skill\`)**: Concise, net-compact, strictly portable refinements (no machine-local paths or host-specific tool names; prune stale guidance; note \`AUDIT_PROMPT_REVISION\` and prompt-coverage test updates whenever applied).
@@ -95,21 +95,6 @@ ${buildSubagentProtocolGuidance('general')}
 ${priorAuditSection}`,
 })
 
-const workflowAudit = buildAuditPromptDefinition({
-    name: 'adversarial-audit-workflow',
-    description: 'Multi-pass adversarial workflow audit (clarity, safety gates, loop prevention) Optional parameters: target, copilot, workspace_id, project_number',
-    tag: 'workflow-audit',
-    heading: 'Prior workflow audits',
-    copilotCommand: (t) =>
-        `gh copilot -- -p "Evaluate the workflow ${t} for sequential clarity, human-in-the-loop safety gates, and infinite loop prevention." --allow-all`,
-    body: ({ target, copilotInstruction, priorAuditSection }) => `# Adversarial Workflow Audit
-${buildSharedAuditPreamble(target, 'workflow')}
-
-1. Evaluate the workflow for sequential clarity, human-in-the-loop safety gates, and infinite loop prevention. For a large workflow tree, spawn read-only subagents. In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\`; on any other host use that host's read-only subagent tool.
-${buildSubagentProtocolGuidance('general')}
-${buildStandardAuditClosing(copilotInstruction, priorAuditSection)}`,
-})
-
 /**
  * Get adversarial planning prompt definitions
  */
@@ -122,6 +107,5 @@ export function getAdversarialPromptDefinitions(): InternalPromptDef[] {
         seoAudit,
         skillAudit,
         skillBuild,
-        workflowAudit,
     ]
 }

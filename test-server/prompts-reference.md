@@ -207,14 +207,6 @@ These prompts execute deep, parallelized audits using subagents.
   - `workspace_id` (optional) - Target workspace ID for prior skill-build context.
   - `project_number` (optional) - Target GitHub project number for prior skill-build context.
 
-### `adversarial-audit-workflow`
-**Description**: Audit an agent workflow configuration.
-- **Arguments**:
-  - `target` (optional) - The workflow to audit.
-  - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
-  - `workspace_id` (optional) - Target workspace ID for prior audit context.
-  - `project_number` (optional) - Target GitHub project number for prior audit context.
-
 ---
 
 ## 6. Optimizer & Cognitive Management System (CMS) Prompts
