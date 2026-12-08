@@ -1023,8 +1023,6 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 undefined,
                 undefined,
                 config,
-                undefined,
-                undefined,
                 runtime
             )
             expect(String(res.data)).toContain('# Repo Map · other-ws · root')
