@@ -139,7 +139,7 @@ memory-journal-mcp/
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
-├── releases/ (47 files)                     # Release notes archive
+├── releases/ (48 files)                     # Release notes archive
 ├── scripts/                                 # Codegen, vendor sync, DB encryption, and QA automation scripts
 │   ├── check-orphans.mjs                    # Scans readonly SQLite DB for orphaned journal entries
 │   ├── check-unassigned-entries.ts          # Audits DB entries missing workspace/project assignment
@@ -167,18 +167,18 @@ memory-journal-mcp/
 │   ├── cli/ (36 files)                      # CLI option parsing, config loading, and admin subcommands
 │   ├── codemode/ (89 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (107 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (108 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (270 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (273 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (29 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
-│   ├── utils/ (42 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── utils/ (44 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (178 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (179 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
