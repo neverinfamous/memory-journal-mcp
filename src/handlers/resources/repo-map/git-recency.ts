@@ -77,6 +77,7 @@ export async function fetchGitRecencyAsync(repoRoot: string): Promise<GitRecency
                 '-c',
                 'core.quotepath=false',
                 'log',
+                '--relative',
                 '--no-color',
                 '--no-renames',
                 '--name-only',

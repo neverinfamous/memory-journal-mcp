@@ -87,6 +87,14 @@ function parseStrictBoolParam(
     )
 }
 
+const ALLOWED_REPO_MAP_QUERY_KEYS = new Set([
+    'path',
+    'depth',
+    'max_entries',
+    'include_git',
+    'include_anchors',
+])
+
 export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
     const hashIdx = uri.indexOf('#')
     const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
@@ -101,6 +109,22 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
         }
     }
     const params = new URLSearchParams(withoutHash.slice(queryIdx + 1))
+    const seenKeys = new Set<string>()
+    for (const key of params.keys()) {
+        if (!ALLOWED_REPO_MAP_QUERY_KEYS.has(key)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for memory://repo-map. Supported parameters: path, depth, max_entries, include_git, include_anchors.`
+            )
+        }
+        if (seenKeys.has(key)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                `Duplicate '${key}' query parameter for memory://repo-map.`
+            )
+        }
+        seenKeys.add(key)
+    }
     const rawPath = params.get('path')
     if (rawPath !== null && rawPath.trim() === '') {
         throw new ProtocolError(
@@ -178,7 +202,7 @@ function resolveFallbackRepoMapTarget(
         return {
             workspaceId: configuredDefaultWs,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
-            ...localCwdPath(context),
+            ...(hasRegistry ? {} : localCwdPath(context)),
         }
     }
 
@@ -269,7 +293,7 @@ function resolveRepoMapTarget(
         return {
             workspaceId: ws,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
-            ...localCwdPath(context),
+            ...(hasRegistry && ws.toLowerCase() !== 'default' ? {} : localCwdPath(context)),
         }
     }
 

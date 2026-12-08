@@ -17,7 +17,10 @@ import {
     normalizePromptAliasForScope, TEAM_PROMPT_NAMES,
 } from '../auth/scope-map.js'
 import {
+    decodeResourceRepoSegment,
     extractBatchArgsScope,
+    extractProjectNumberFromResourceUrl,
+    extractRepoPathFromResourceUrl,
     firstDefinedNonBlank,
     firstNonEmptyString,
     iterAuditUriEntries,
@@ -275,67 +278,6 @@ export function extractAuditScopeFromArgs(
     return applyActiveSessionScopeFallback(baseScope, reqCtx, explicitWildcardWorkspace, runtime, explicitZeroProject)
 }
 
-/** Extract the repository path segment from a scoped `memory://` resource URL. */
-function extractRepoPathFromResourceUrl(parsed: URL): string | undefined {
-    const host = parsed.hostname.toLowerCase()
-    const stripped = parsed.pathname.replace(/^\/+/, '').trim()
-    if (stripped.length === 0) return undefined
-    if (
-        host === 'briefing' ||
-        host === 'agent-context' ||
-        host === 'agent-id' ||
-        host === 'graph' ||
-        host === 'repo-map'
-    ) {
-        return stripped
-    }
-    if (host === 'actions' && stripped.startsWith('recent/')) {
-        const repo = stripped.slice('recent/'.length).trim()
-        return repo.length > 0 ? repo : undefined
-    }
-    if (host === 'github') {
-        for (const prefix of ['status/', 'milestones/']) {
-            if (stripped.startsWith(prefix)) {
-                const repo = stripped.slice(prefix.length).trim()
-                return repo.length > 0 ? repo : undefined
-            }
-        }
-    }
-    if (host === 'milestones' || host === 'kanban') {
-        const lastSlash = stripped.lastIndexOf('/')
-        if (lastSlash > 0 && /^\d+$/.test(stripped.slice(lastSlash + 1))) {
-            const repo = stripped.slice(0, lastSlash).trim()
-            return repo.length > 0 ? repo : undefined
-        }
-    }
-    return undefined
-}
-
-function extractProjectNumberFromResourceUrl(parsed: URL): number | undefined {
-    const host = parsed.hostname.toLowerCase()
-    const segments = parsed.pathname.replace(/^\/+/, '').trim().split('/').filter(Boolean)
-    const first = segments[0]
-    if (first === undefined) return undefined
-    if (host === 'projects' && segments.length === 2 && segments[1] === 'timeline') {
-        return parseCanonicalPositiveInt(first)
-    }
-    if (
-        host === 'commits' &&
-        (segments.length === 1 ||
-            (segments.length === 2 && (segments[1] === 'by-issue' || segments[1] === 'by-pr')))
-    ) {
-        return parseCanonicalPositiveInt(first)
-    }
-    if (host === 'staleness' && segments.length === 1) {
-        return parseCanonicalPositiveInt(first)
-    }
-    if (host === 'kanban') {
-        const lastSegment = segments[segments.length - 1]
-        if (lastSegment !== undefined) return parseCanonicalPositiveInt(lastSegment)
-    }
-    return undefined
-}
-
 export interface UriAuditScopeDetails {
     scope: AuditScopeMetadata
     explicitWildcardWorkspace: boolean
@@ -359,13 +301,28 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
 
     try {
         const parsed = new URL(uri)
+        const decodedRepo = decodeResourceRepoSegment(extractRepoPathFromResourceUrl(parsed))
+        const trimmedRepo = decodedRepo?.trim()
+        const hasConcretePathRepo =
+            trimmedRepo !== undefined &&
+            trimmedRepo.length > 0 &&
+            trimmedRepo !== '*' &&
+            trimmedRepo.toLowerCase() !== 'default'
+        if (trimmedRepo === '*') explicitWildcardWorkspace = true
+        else if (hasConcretePathRepo && decodedRepo !== undefined) {
+            workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
+        }
         const wsParam = parsed.searchParams.get('workspace_id')
-        if (wsParam !== null) {
+        if (!hasConcretePathRepo && !explicitWildcardWorkspace && wsParam !== null) {
             const trimmedWs = wsParam.trim()
             if (trimmedWs.length === 0) explicitBlankWorkspace = true
             else if (trimmedWs === '*') explicitWildcardWorkspace = true
             else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
         }
+        if (workspaceId === undefined && !explicitWildcardWorkspace && decodedRepo !== undefined && trimmedRepo) {
+            workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
+        }
+        const pathProject = extractProjectNumberFromResourceUrl(parsed)
         const projParam = parsed.searchParams.get('project_number')
         const trimmedProj = projParam?.trim()
         if (trimmedProj === '0') {
@@ -373,7 +330,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             explicitInvalidProject = true
         } else if (projParam !== null && trimmedProj !== '') {
             const n = parseCanonicalPositiveInt(projParam)
-            if (n !== undefined) projectNumber = n
+            if (n !== undefined) projectNumber = pathProject ?? (!hasConcretePathRepo ? n : undefined)
             else {
                 explicitInvalidProject = true
                 rawProjectParam = projParam
@@ -382,22 +339,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             explicitBlankProject = true
             rawProjectParam = projParam
         }
-        if (workspaceId === undefined && !explicitWildcardWorkspace) {
-            const rawRepo = extractRepoPathFromResourceUrl(parsed)
-            if (rawRepo !== undefined) {
-                let decodedRepo = rawRepo
-                try {
-                    decodedRepo = decodeURIComponent(rawRepo)
-                } catch {
-                    decodedRepo = rawRepo
-                }
-                if (decodedRepo.trim() === '*') explicitWildcardWorkspace = true
-                else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
-            }
-        }
-        if (projectNumber === undefined && !explicitInvalidProject) {
-            projectNumber = extractProjectNumberFromResourceUrl(parsed)
-        }
+        if (projectNumber === undefined && !explicitInvalidProject) projectNumber = pathProject
     } catch {
         // Ignore malformed URI strings during audit extraction
     }

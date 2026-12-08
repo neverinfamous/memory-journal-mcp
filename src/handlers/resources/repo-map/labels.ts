@@ -25,7 +25,7 @@ const COMMENT_SPLIT_RE = /\s+#\s+(.+)$/
 const COUNT_SUFFIX_RE = /\s+\(\d+\s+files?\)$/i
 const TODO_LABEL_RE = /^TODO(?:\s*:|\b)/i
 const MD_H1_RE = /^#\s+(.+)$/m
-const INTENT_TAG_RE = /\[INTENT\]:?\s*([^\r\n*]+)/i
+const INTENT_TAG_RE = /\[INTENT\]:?[ \t]*([^\r\n]+)/i
 const JSDOC_BLOCK_RE = /^\/\*\*([\s\S]*?)\*\//
 const PKG_DESC_RE = /"description"\s*:\s*"((?:[^"\\\r\n]|\\.)+)"/
 const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
@@ -89,11 +89,22 @@ function extractTreeBlockText(markdown: string): string | null {
 function parseTreeCommentLabels(treeText: string): Map<string, string> {
     const labels = new Map<string, string>()
     const stack: string[] = []
+    let baseDepth: number | null = null
+    let invalidParentDepth: number | null = null
     for (const rawLine of treeText.split(/\r?\n/)) {
         const match = TREE_LINE_RE.exec(rawLine)
         if (!match) continue
         const indentPrefix = match[1] ?? ''
-        const depth = Math.floor(indentPrefix.length / 4)
+        const rawDepth = Math.floor(indentPrefix.length / 4)
+        if (baseDepth === null || rawDepth < baseDepth) {
+            baseDepth = rawDepth
+        }
+        const depth = rawDepth - baseDepth
+        if (invalidParentDepth !== null) {
+            if (depth > invalidParentDepth) continue
+            invalidParentDepth = null
+        }
+        if (depth > stack.length) continue
         const rest = (match[2] ?? '').trim()
         const commentMatch = COMMENT_SPLIT_RE.exec(rest)
         const rawEntry = (
@@ -103,11 +114,12 @@ function parseTreeCommentLabels(treeText: string): Map<string, string> {
         const entryName = cleanEntry.replace(/\/+$/, '').trim()
         if (entryName === '' || entryName.includes(' ')) {
             stack.length = depth
+            invalidParentDepth = depth
             continue
         }
         stack.length = depth
         stack[depth] = entryName
-        const relPosix = stack.slice(0, depth + 1).join('/')
+        const relPosix = stack.join('/')
         if (commentMatch?.[1] !== undefined) {
             const label = sanitizeLabel(commentMatch[1])
             if (label !== null && !TODO_LABEL_RE.test(label)) {
@@ -196,13 +208,22 @@ function extractCodeHeader(head: string): string | null {
     const trimmed = head.replace(/^\uFEFF/, '').replace(/^#![^\r\n]*\r?\n/, '').trimStart()
     const intentMatch = INTENT_TAG_RE.exec(trimmed)
     if (intentMatch?.[1] !== undefined) {
-        return sanitizeLabel(intentMatch[1])
+        const intentBody = intentMatch[1].replace(/\s*\*+\/\s*$/, '')
+        const label = sanitizeLabel(intentBody)
+        if (label !== null) return label
     }
     const jsdocMatch = JSDOC_BLOCK_RE.exec(trimmed)
     if (jsdocMatch?.[1] !== undefined) {
         for (const rawLine of jsdocMatch[1].split(/\r?\n/)) {
             const line = rawLine.replace(/^\s*\*?\s?/, '').trim()
-            if (line === '' || line.startsWith('@') || /^[=\-*#]+$/.test(line)) continue
+            if (
+                line === '' ||
+                line.startsWith('@') ||
+                /^[=\-*#]+$/.test(line) ||
+                /^\[INTENT\]:?$/i.test(line)
+            ) {
+                continue
+            }
             return sanitizeLabel(line)
         }
     }

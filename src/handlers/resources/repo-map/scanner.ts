@@ -5,9 +5,13 @@
  * content parser used by `async-scanner.ts` and briefing helpers.
  */
 
+import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import type { CodeMapSummary } from './types.js'
+
+const CONTROL_CHAR_RE = /\p{Cc}/u
+const WIN_DRIVE_RE = /^[A-Za-z]:/
 
 export const NAME_COLLATOR = new Intl.Collator('en')
 
@@ -113,6 +117,84 @@ export function hasRestrictedSegments(segments: readonly string[]): boolean {
         }
     }
     return false
+}
+
+export function validateRelativeSegments(
+    rawSubpath: string | undefined
+):
+    | { kind: 'root' }
+    | { kind: 'error'; error: string }
+    | { kind: 'segments'; normalized: string; segments: string[] } {
+    if (rawSubpath === undefined || rawSubpath === '') return { kind: 'root' }
+    const trimmed = rawSubpath.trim()
+    if (trimmed === '' || trimmed === '.' || trimmed === './') return { kind: 'root' }
+    if (
+        CONTROL_CHAR_RE.test(trimmed) ||
+        trimmed.startsWith('/') ||
+        trimmed.startsWith('\\') ||
+        WIN_DRIVE_RE.test(trimmed) ||
+        trimmed.includes(':')
+    ) {
+        return { kind: 'error', error: 'Invalid path parameter: must be a relative repository subpath.' }
+    }
+    const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/g, '')
+    const segments = normalized.split('/')
+    for (const seg of segments) {
+        if (seg === '' || seg === '.' || seg === '..') {
+            return {
+                kind: 'error',
+                error: 'Invalid path parameter: traversal or empty path segment rejected.',
+            }
+        }
+    }
+    if (hasRestrictedSegments(segments)) {
+        return { kind: 'error', error: 'Requested subpath targets an ignored or restricted directory.' }
+    }
+    return { kind: 'segments', normalized, segments }
+}
+
+export async function verifyPrefixSegmentsAsync(
+    startPath: string,
+    segments: readonly string[]
+): Promise<boolean> {
+    let currentPath = startPath
+    for (const seg of segments) {
+        currentPath = path.join(currentPath, seg)
+        // eslint-disable-next-line no-await-in-loop -- sequential prefix walk rejects symlinked/non-dir segments before descent
+        const segStat = await fs.promises.lstat(currentPath)
+        if (segStat.isSymbolicLink() || !segStat.isDirectory()) return false
+    }
+    return true
+}
+
+export async function verifyContainedUnrestrictedDirAsync(
+    canonicalRoot: string,
+    dirPath: string
+): Promise<boolean> {
+    if (!isPathContained(canonicalRoot, dirPath)) return false
+    const relInput = path.relative(canonicalRoot, dirPath).replace(/\\/g, '/')
+    if (relInput !== '') {
+        const inputSegments = relInput.split('/')
+        if (hasRestrictedSegments(inputSegments)) return false
+        const allRegularDirs = await verifyPrefixSegmentsAsync(canonicalRoot, inputSegments)
+        if (!allRegularDirs) return false
+    }
+    const realDir = await fs.promises.realpath(dirPath)
+    if (!isPathContained(canonicalRoot, realDir)) return false
+    const relReal = path.relative(canonicalRoot, realDir).replace(/\\/g, '/')
+    return relReal === '' || !hasRestrictedSegments(relReal.split('/'))
+}
+
+export function isVerifiedDirContainedAsync(
+    canonicalRoot: string,
+    dirPath: string,
+    verifiedDirs: Map<string, Promise<boolean>>
+): Promise<boolean> {
+    const cached = verifiedDirs.get(dirPath)
+    if (cached !== undefined) return cached
+    const check = verifyContainedUnrestrictedDirAsync(canonicalRoot, dirPath).catch(() => false)
+    verifiedDirs.set(dirPath, check)
+    return check
 }
 
 export function parseCodeMapSummaryContent(relPath: string, content: string): CodeMapSummary {
