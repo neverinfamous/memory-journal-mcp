@@ -214,7 +214,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false
     const { serverOptions } = resolveCliServerOptions(options, command)
-    if (!includeAnchors && options.dumpConfig === true) {
+    if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
         dumpConfigAndExit(serverOptions)
     }

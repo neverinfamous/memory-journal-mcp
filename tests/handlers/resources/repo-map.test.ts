@@ -1372,23 +1372,37 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         const getDbSpy = vi.spyOn(dbHelperModule, 'getCliCommandDb')
         const resolveOptsSpy = vi.spyOn(dbHelperModule, 'resolveCliServerOptions').mockReturnValue({
             serverOptions: {
+                defaultWorkspaceId: 'remote-only-default',
                 projectRegistry: {
                     'demo-repo': { path: repoDir, project_number: 42 },
+                    'remote-only-default': { project_number: 99 },
                 },
             },
             configPath: undefined,
         } as unknown as ReturnType<typeof dbHelperModule.resolveCliServerOptions>)
+        const stdoutChunks: string[] = []
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+            stdoutChunks.push(String(chunk))
+            return true
+        })
         const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
             throw new Error(`EXIT:${String(code ?? 0)}`)
         })
         try {
             await expect(
+                repoMapAction({ dumpConfig: true, anchors: true }, dummyCmd)
+            ).rejects.toThrow('EXIT:0')
+            expect(stdoutChunks.join('')).toContain('remote-only-default')
+            expect(getDbSpy).not.toHaveBeenCalled()
+
+            await expect(
                 repoMapAction({ repo: 'nonexistent-repo', anchors: true }, dummyCmd)
             ).rejects.toThrow('EXIT:1')
             expect(getDbSpy).not.toHaveBeenCalled()
         } finally {
             exitSpy.mockRestore()
+            stdoutSpy.mockRestore()
             stderrSpy.mockRestore()
             resolveOptsSpy.mockRestore()
             getDbSpy.mockRestore()
