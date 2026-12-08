@@ -23,7 +23,7 @@ If you find issues during code review, use `create_entry` with tag `copilot-find
 ## Tooling Standards
 
 - **Copilot CLI**: Always reference and use `gh copilot`, NOT the deprecated binary.
-- **Package Manager**: Always use `pnpm`. Do not use npm or yarn for install, build, or test. Existing CI exceptions: `npm install -g pnpm@12.25.1`, `npm view` in `publish-npm.yml`, and `npx playwright install --with-deps` in `e2e.yml`. Do not add new npm or npx usage.
+- **Package Manager**: Always use `pnpm`. Do not use npm or yarn for install, build, or test. Existing CI exceptions: `npm install -g pnpm@12.26.0`, `npm view` in `publish-npm.yml`, and `npx playwright install --with-deps` in `e2e.yml`. Do not add new npm or npx usage.
 
 ## Coding Standards
 

@@ -136,7 +136,7 @@ memory-journal-mcp/
 ├── .github/ (19 files)                      # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
 ├── examples/                                # Portable monitoring, Keycloak OAuth, and YAML config templates
 │   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
-│   ├── oauth-keycloak/ (3 files)            # Local Keycloak 26.8.2 OAuth 2.1 Compose stack and realm export
+│   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
 ├── releases/ (47 files)                     # Release notes archive
@@ -152,7 +152,7 @@ memory-journal-mcp/
 │   ├── run-checks.ts                        # Runs sequential lint, line-limit, and typecheck gates
 │   ├── sync-vendor-guards.ts                # Safety lock and path-neutrality checks for vendor sync
 │   ├── sync-vendor-workflow.ts              # Drift detection, manifest reconciliation, orphan pruning, and verify gates for vendor sync
-│   ├── sync-vendor.ts                       # Syncs lib-agent-exec/lib-git-history/commit from upstream
+│   ├── sync-vendor.ts                       # Syncs vendored exec/git-history/commit packages from upstream
 │   ├── test-import.ts                       # Smoke checks compiled tool, resource, and prompt imports
 │   ├── update-badges-commit.ts              # Stages and commits updated README badge changes
 │   ├── update-badges-metrics.ts             # Parses coverage and Playwright E2E metrics for README badges
