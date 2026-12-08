@@ -225,6 +225,32 @@ async function runWithBoundToolContext(
     )
 }
 
+function dispatchUnknownToolWithNonce(
+    unknownToolName: string,
+    rawArgs: unknown,
+    healingEnabled: boolean,
+    prompts: PromptDefinition[],
+    context: ServerContext,
+    options: ServerOptions,
+    allTools: ToolRegistration[],
+    allToolNames: Set<string>,
+    customToolHandlerConfig: ToolHandlerConfig
+): Promise<unknown> {
+    const normalizedToolArgs = isRecord(rawArgs) ? rawArgs : {}
+    const existingUnknownCtx = getRequestContext()
+    const runUnknown = (): Promise<unknown> =>
+        handleUnknownTool(
+            unknownToolName, normalizedToolArgs, healingEnabled, prompts,
+            context, options, allTools, allToolNames, customToolHandlerConfig
+        )
+    return isValidFenceNonce(existingUnknownCtx?.fenceNonce)
+        ? runUnknown()
+        : requestContextStorage.run(
+              { ...(existingUnknownCtx ?? {}), fenceNonce: generateFenceNonce() },
+              runUnknown
+          )
+}
+
 async function executeInterceptedToolCall(
     request: unknown,
     extra: unknown,
@@ -276,20 +302,10 @@ async function executeInterceptedToolCall(
         applyCreateWorkspaceScope(params, customToolHandlerConfig, liveBriefing, context.runtime)
 
         if (params?.name !== undefined && params.name !== '' && !allToolNames.has(params.name)) {
-            const unknownToolName = params.name
-            const normalizedToolArgs = isRecord(params.arguments) ? params.arguments : {}
-            const existingUnknownCtx = getRequestContext()
-            const runUnknown = (): Promise<unknown> =>
-                handleUnknownTool(
-                    unknownToolName, normalizedToolArgs, healingEnabled, prompts,
-                    context, options, allTools, allToolNames, customToolHandlerConfig
-                )
-            return isValidFenceNonce(existingUnknownCtx?.fenceNonce)
-                ? await runUnknown()
-                : await requestContextStorage.run(
-                      { ...(existingUnknownCtx ?? {}), fenceNonce: generateFenceNonce() },
-                      runUnknown
-                  )
+            return await dispatchUnknownToolWithNonce(
+                params.name, params.arguments, healingEnabled, prompts,
+                context, options, allTools, allToolNames, customToolHandlerConfig
+            )
         }
 
         markPreCheckedToolRequest(extra, params?.name, context, customToolHandlerConfig, healingEnabled)

@@ -330,12 +330,12 @@ describe('Pass 44 Audit — Team Fencing, Vector Scope, HTTP DoS, Path Safety & 
         }
 
         // Prompt revision check
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
         const secDef = getSecurityAuditPromptDefinition()
         const rendered = await Promise.resolve(
             secDef.handler({ target: 'memory-journal-mcp' }, db)
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass154')
+        expect(text).toContain('Prompt revision: 2026-12-08-audit-pass155')
     })
 })

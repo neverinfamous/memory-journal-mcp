@@ -201,7 +201,7 @@ describe('Pass 49 Security Audit Regressions', () => {
 
     describe('AP1–AP3: Audit prompt revision & portable controls', () => {
         it('bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass49 and includes Pass 49 guidance', async () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
             const def = getSecurityAuditPromptDefinition()
             const mockDb = {
                 searchEntries: vi.fn().mockReturnValue([]),
@@ -212,7 +212,7 @@ describe('Pass 49 Security Audit Regressions', () => {
                 mockDb
             )
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-07-audit-pass154')
+            expect(text).toContain('Prompt revision: 2026-12-08-audit-pass155')
         })
     })
 })

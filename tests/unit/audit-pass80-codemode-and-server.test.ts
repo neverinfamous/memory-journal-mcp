@@ -403,14 +403,14 @@ describe('Pass 80 Audit — Code Mode, ReDoS, Authz Ordering, Importer & CLI', (
         expect(encSrc).toContain('randomBytes')
         expect(encSrc).toContain('O_EXCL')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRes = await cqDef.handler(
             { target: 'src', copilot: 'false' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof cqDef.handler>[1]
         )
         const cqText = (cqRes as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass154')
+        expect(cqText).toContain('Prompt revision: 2026-12-08-audit-pass155')
     })
 })

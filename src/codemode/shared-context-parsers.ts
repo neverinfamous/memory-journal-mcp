@@ -219,6 +219,15 @@ const OPTIONAL_QUERY_SEARCH_FIELDS = [
     'auto_correct',
     'min_importance',
     'session_id',
+    'compact',
+    'max_content_chars',
+    'max_content_bytes',
+    'anchor_path',
+    'exclude_invalidated_anchors',
+    'min_trust_score',
+    'validation_status',
+    'include_highlights',
+    'include_neighbors',
 ] as const
 
 const QUERY_SEARCH_CAMEL_ALIASES: readonly (readonly [string, string])[] = [
@@ -237,6 +246,14 @@ const QUERY_SEARCH_CAMEL_ALIASES: readonly (readonly [string, string])[] = [
     ['autoCorrect', 'auto_correct'],
     ['minImportance', 'min_importance'],
     ['sessionId', 'session_id'],
+    ['maxContentChars', 'max_content_chars'],
+    ['maxContentBytes', 'max_content_bytes'],
+    ['anchorPath', 'anchor_path'],
+    ['excludeInvalidatedAnchors', 'exclude_invalidated_anchors'],
+    ['minTrustScore', 'min_trust_score'],
+    ['validationStatus', 'validation_status'],
+    ['includeHighlights', 'include_highlights'],
+    ['includeNeighbors', 'include_neighbors'],
 ]
 
 /** Forwards supported `searchEntries` filters and explicit `limit` onto a synthesized query payload. */

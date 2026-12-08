@@ -239,7 +239,7 @@ describe('Pass 70 Audit — Schemas, Recovery, Scope Dispatch, CLI Visualize, Cy
         expect(readFromBaselines).toBe(readFromHelpers)
         expect('searchAuditFileBackward' in auditQueryHelpers).toBe(false)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
         const promptDb = new DatabaseAdapter(':memory:')
         await promptDb.initialize()
         let cqText: string
@@ -252,6 +252,6 @@ describe('Pass 70 Audit — Schemas, Recovery, Scope Dispatch, CLI Visualize, Cy
         } finally {
             promptDb.close()
         }
-        expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass154')
+        expect(cqText).toContain('Prompt revision: 2026-12-08-audit-pass155')
     })
 })

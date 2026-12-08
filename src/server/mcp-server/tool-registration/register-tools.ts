@@ -313,6 +313,55 @@ function registerAllToolsOnServer(
     }
 }
 
+function handleSubscribeRequest(
+    server: McpServer,
+    context: ServerContext,
+    options: ServerOptions,
+    uri: string,
+    extra: unknown
+): Record<string, never> {
+    const sessionId =
+        isRecord(extra) && typeof extra['sessionId'] === 'string'
+            ? extra['sessionId']
+            : undefined
+    const transportSessionId =
+        sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
+
+    const liveBriefing = resolveActiveBriefingConfig(
+        context.configManager.getConfig().briefingConfig,
+        context.allowedIoRoots
+    )
+    try {
+        validateResourceSubscription(
+            uri,
+            context.runtime,
+            context.teamDb ?? undefined,
+            liveBriefing
+        )
+    } catch (error) {
+        if (error instanceof ResourceNotFoundError) {
+            throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
+        }
+        throw error
+    }
+
+    if (
+        (options.transport === 'http' || options.statelessHttp === true) &&
+        (sessionId === undefined || sessionId === '')
+    ) {
+        return {}
+    }
+
+    globalSubscriptionManager.registerServer(transportSessionId, server)
+    if (!globalSubscriptionManager.subscribe(uri, transportSessionId)) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidRequest,
+            'Resource subscription limit reached'
+        )
+    }
+    return {}
+}
+
 function attachResourceAndSubscriptionHandlers(
     server: McpServer,
     context: ServerContext,
@@ -323,43 +372,9 @@ function attachResourceAndSubscriptionHandlers(
     registerResources(server, resources, handleResourceRead, context.runtime)
     if (options.statelessHttp === true) return
 
-    server.server.setRequestHandler('resources/subscribe', (request, extra) => {
-        const sessionId =
-            isRecord(extra) && typeof extra.sessionId === 'string'
-                ? extra.sessionId
-                : undefined
-        const transportSessionId =
-            sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
-
-        const liveBriefing = resolveActiveBriefingConfig(
-            context.configManager.getConfig().briefingConfig,
-            context.allowedIoRoots
-        )
-        try {
-            validateResourceSubscription(
-                request.params.uri,
-                context.runtime,
-                context.teamDb ?? undefined,
-                liveBriefing
-            )
-        } catch (error) {
-            if (error instanceof ResourceNotFoundError) {
-                throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
-            }
-            throw error
-        }
-
-        if (
-            (options.transport === 'http' || options.statelessHttp === true) &&
-            (sessionId === undefined || sessionId === '')
-        ) {
-            return {}
-        }
-
-        globalSubscriptionManager.registerServer(transportSessionId, server)
-        globalSubscriptionManager.subscribe(request.params.uri, transportSessionId)
-        return {}
-    })
+    server.server.setRequestHandler('resources/subscribe', (request, extra) =>
+        handleSubscribeRequest(server, context, options, request.params.uri, extra)
+    )
 
     server.server.setRequestHandler('resources/unsubscribe', (request, extra) => {
         if (Buffer.byteLength(request.params.uri, 'utf8') > 8192) {

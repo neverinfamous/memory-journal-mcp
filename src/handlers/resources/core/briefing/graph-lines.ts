@@ -68,6 +68,28 @@ function formatDecisionConflictsText(
         .join(', ')
 }
 
+function buildCausalAndSignalLine(
+    graphSummary: GraphSummary,
+    pivots: BriefingGraphPivots
+): string {
+    const causalParts = [`Causal: ${escapeCell(causalText(graphSummary))}`]
+    if (pivots.openBlockers && pivots.openBlockers.length > 0) {
+        const blockerText = pivots.openBlockers
+            .map((b) => `#${String(b.blockedId)} ← #${String(b.blockerId)}`)
+            .join(', ')
+        causalParts.push(`Blocked: ${blockerText}`)
+    }
+    if (pivots.decisionConflicts && pivots.decisionConflicts.length > 0) {
+        causalParts.push(`Decision conflicts: ${formatDecisionConflictsText(pivots.decisionConflicts)}`)
+    }
+    if (pivots.staleAnchors && pivots.staleAnchors.totalStaleEntries > 0) {
+        const ids = pivots.staleAnchors.entryIds.map((id) => `#${String(id)}`).join(', ')
+        const idSuffix = ids.length > 0 ? ` (${ids})` : ''
+        causalParts.push(`Stale anchors: ${String(pivots.staleAnchors.totalStaleEntries)}${idSuffix}`)
+    }
+    return causalParts.join(' · ')
+}
+
 export function buildGraphLines(
     graphSummary: GraphSummary | undefined,
     opts: GraphLineOptions = {}
@@ -120,24 +142,7 @@ export function buildGraphLines(
         lines.push(`Hubs (all-time): ${escapeCell(hubsText(graphSummary))}`)
     }
 
-    const causalParts = [`Causal: ${escapeCell(causalText(graphSummary))}`]
-    if (pivots.openBlockers && pivots.openBlockers.length > 0) {
-        const blockerText = pivots.openBlockers
-            .map((b) => `#${String(b.blockedId)} ← #${String(b.blockerId)}`)
-            .join(', ')
-        causalParts.push(`Blocked: ${blockerText}`)
-    }
-    if (pivots.decisionConflicts && pivots.decisionConflicts.length > 0) {
-        causalParts.push(`Decision conflicts: ${formatDecisionConflictsText(pivots.decisionConflicts)}`)
-    }
-    if (pivots.staleAnchors && pivots.staleAnchors.totalStaleEntries > 0) {
-        const ids = pivots.staleAnchors.entryIds.map((id) => `#${String(id)}`).join(', ')
-        const idSuffix = ids.length > 0 ? ` (${ids})` : ''
-        causalParts.push(
-            `Stale anchors: ${String(pivots.staleAnchors.totalStaleEntries)}${idSuffix}`
-        )
-    }
-    lines.push(causalParts.join(' · '))
+    lines.push(buildCausalAndSignalLine(graphSummary, pivots))
     const neighborhoodUri =
         opts.workspaceId !== undefined && opts.workspaceId !== '' && opts.workspaceId !== '*'
             ? `\`memory://graph/${sanitizeDisplayIdentifier(opts.workspaceId)}\``

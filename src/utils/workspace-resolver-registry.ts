@@ -33,7 +33,7 @@ function isTestRunner(): boolean {
 }
 
 function getConfigPath(): string {
-    const override = process.env['MEMORY_JOURNAL_CONFIG']
+    const override = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
     if (override !== undefined && override !== '') {
         return path.resolve(override)
     }

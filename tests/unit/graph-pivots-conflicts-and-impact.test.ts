@@ -399,6 +399,7 @@ describe('Decision conflicts, downstream anchor impact, and EXPLAIN QUERY PLAN i
                     2,
                     'ws-a',
                     'ws-a',
+                    '[1,2]',
                     12,
                 ])
                 expect(impactScopedPlan).not.toMatch(noTableScanRe)
@@ -410,6 +411,7 @@ describe('Decision conflicts, downstream anchor impact, and EXPLAIN QUERY PLAN i
                     2,
                     1,
                     2,
+                    '[1,2]',
                     12,
                 ])
                 expect(impactGlobalPlan).not.toMatch(noTableScanRe)

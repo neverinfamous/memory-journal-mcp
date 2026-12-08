@@ -251,6 +251,47 @@ function safeLoadDirtyTouchedDecisions(
     }
 }
 
+function safeLoadActiveThreads(
+    db: NonNullable<ResourceContext['db']>,
+    since: string,
+    ws: string,
+    entryIds: readonly number[],
+    shownIds: Set<number>,
+    shownUnfencedTexts: readonly string[] | undefined
+): { activeThreads: BriefingActiveThread[]; ok: boolean } {
+    if (typeof db.getActiveThreads !== 'function') {
+        return { activeThreads: [], ok: false }
+    }
+    try {
+        const supersededIds =
+            entryIds.length > 0 && typeof db.getSupersededTargets === 'function'
+                ? db.getSupersededTargets(entryIds, ws)
+                : undefined
+        const fetchLimit =
+            ACTIVE_THREAD_LIMIT * 3 + shownIds.size + (supersededIds?.size ?? 0)
+        const rawThreads = db.getActiveThreads(since, fetchLimit, ws)
+        const selected = selectActiveThreads(
+            rawThreads,
+            shownIds,
+            ws,
+            shownUnfencedTexts,
+            supersededIds
+        )
+        return {
+            activeThreads: selected.map((t) => ({
+                id: t.entryId,
+                type: t.entryType,
+                preview: previewLabel(t.content),
+                links: t.recentLinks,
+            })),
+            ok: true,
+        }
+    } catch (error) {
+        logPivotSubqueryError('graph-pivots-threads', error)
+        return { activeThreads: [], ok: false }
+    }
+}
+
 /**
  * Compute graph pivots for the briefing. Returns undefined when the adapter lacks the
  * pivot queries (e.g. test mocks) or every core pivot query fails, so the briefing
@@ -281,34 +322,14 @@ export function buildGraphPivots(
     const { degrees, ok: degreesOk, attempted: degreesAttempted } = safeLoadDegrees(db, entryIds, ws)
     const commitRefs = safeLoadCommitRefs(db, commitHashes, ws)
     const shownIds = new Set(entryIds)
-
-    let activeThreads: BriefingActiveThread[] = []
-    let threadsOk = false
-    try {
-        const supersededIds =
-            entryIds.length > 0 && typeof db.getSupersededTargets === 'function'
-                ? db.getSupersededTargets(entryIds, ws)
-                : undefined
-        const fetchLimit =
-            ACTIVE_THREAD_LIMIT * 3 + shownIds.size + (supersededIds?.size ?? 0)
-        const rawThreads = db.getActiveThreads(since, fetchLimit, ws)
-        const selected = selectActiveThreads(
-            rawThreads,
-            shownIds,
-            ws,
-            shownUnfencedTexts,
-            supersededIds
-        )
-        activeThreads = selected.map((t) => ({
-            id: t.entryId,
-            type: t.entryType,
-            preview: previewLabel(t.content),
-            links: t.recentLinks,
-        }))
-        threadsOk = true
-    } catch (error) {
-        logPivotSubqueryError('graph-pivots-threads', error)
-    }
+    const { activeThreads, ok: threadsOk } = safeLoadActiveThreads(
+        db,
+        since,
+        ws,
+        entryIds,
+        shownIds,
+        shownUnfencedTexts
+    )
 
     let stats = { recentEntries: 0, unlinkedEntries: 0 }
     let statsOk = false

@@ -123,7 +123,7 @@ export function queryDecisionConflicts(
     workspaceId?: string,
     nowMs: number = Date.now()
 ): DecisionConflictPair[] {
-    if (limit <= 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const sinceIso = new Date(nowMs - DECISION_CONFLICT_WINDOW_DAYS * 86_400_000).toISOString()
     const sinceFloor = sinceIso.slice(0, 10)
@@ -207,6 +207,7 @@ export function buildDownstreamImpactSql(placeholders: string, scoped: boolean):
             CROSS JOIN memory_journal ms
               ON ms.id = imp.source_entry_id
              AND ms.deleted_at IS NULL${srcWs}
+            WHERE imp.entry_id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
             ORDER BY imp.entry_id DESC, imp.source_entry_id DESC, imp.relationship_type ASC
             LIMIT ?`
 }
@@ -221,12 +222,11 @@ export function queryDownstreamImpact(
     workspaceId?: string,
     limit = 10
 ): DownstreamImpactEntry[] {
-    if (limit <= 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const cleanIds = [...new Set(sourceEntryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (cleanIds.length === 0) return []
-    const sourceSet = new Set<number>(cleanIds)
+    const cleanIdsJson = JSON.stringify(cleanIds)
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const perBucketFetchLimit = limit + cleanIds.length
     const seen = new Set<string>()
     const collected: DownstreamImpactEntry[] = []
 
@@ -234,9 +234,8 @@ export function queryDownstreamImpact(
         const wsParams = scoped ? [ws, ws] : []
         const rows = db
             .prepare<unknown[], DownstreamImpactEntry>(buildDownstreamImpactSql(placeholders, scoped))
-            .all(...params, ...params, ...wsParams, perBucketFetchLimit)
+            .all(...params, ...params, ...wsParams, cleanIdsJson, limit)
         for (const row of rows) {
-            if (sourceSet.has(row.entry_id)) continue
             const key = `${String(row.entry_id)}:${row.relationship_type}:${String(row.source_entry_id)}`
             if (seen.has(key)) continue
             seen.add(key)

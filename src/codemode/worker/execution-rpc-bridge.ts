@@ -92,6 +92,17 @@ export interface ExecutionRpcBridge {
     closeBridge: (reason: string) => void
 }
 
+function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest, 'id'> {
+    if (payload.args.length === 0) return payload
+    const unwrapBudget: UnwrapBudget = { count: 0 }
+    return {
+        ...payload,
+        args: payload.args.map((arg) =>
+            deepUnwrapResultProxies(arg, new WeakMap<object, unknown>(), 0, unwrapBudget)
+        ),
+    }
+}
+
 export function createExecutionRpcBridge(
     port: MessagePort,
     executionLifecycle?: ExecutionLifecycleState
@@ -140,22 +151,7 @@ export function createExecutionRpcBridge(
             const id = ++rpcIdCounter
             pendingRpcRequests.set(id, { resolve, reject })
             try {
-                const unwrapBudget: UnwrapBudget = { count: 0 }
-                const safePayload: Omit<RpcRequest, 'id'> =
-                    payload.args.length > 0
-                        ? {
-                              ...payload,
-                              args: payload.args.map((arg) =>
-                                  deepUnwrapResultProxies(
-                                      arg,
-                                      new WeakMap<object, unknown>(),
-                                      0,
-                                      unwrapBudget
-                                  )
-                              ),
-                          }
-                        : payload
-                port.postMessage({ id, ...safePayload })
+                port.postMessage({ id, ...unwrapRpcPayloadArgs(payload) })
             } catch (err: unknown) {
                 pendingRpcRequests.delete(id)
                 reject(err instanceof Error ? err : new Error(String(err)))

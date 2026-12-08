@@ -78,27 +78,31 @@ export class SubscriptionManager {
 
     /**
      * Subscribe a session to a resource URI.
+     * Returns `false` when per-session or global subscription limits reject the request.
      */
-    public subscribe(uri: string, sessionId?: string): void {
+    public subscribe(uri: string, sessionId?: string): boolean {
         if (!sessionId) {
             sessionId = 'stdio' // Fallback for stateless transports or stdio
         }
 
         let urisForSession = this.sessionUris.get(sessionId)
         if (urisForSession?.has(uri) === true) {
-            return
+            return true
         }
         if ((urisForSession?.size ?? 0) >= SubscriptionManager.MAX_SUBSCRIPTIONS_PER_SESSION) {
             logger.warning(`Session ${sessionId} reached maximum resource subscription limit`, {
                 module: 'SubscriptionManager',
             })
-            return
+            return false
         }
 
         let sessions = this.subscriptions.get(uri)
         if (!sessions) {
             if (this.subscriptions.size >= SubscriptionManager.MAX_TRACKED_SESSIONS) {
-                return
+                logger.warning('SubscriptionManager reached maximum tracked URI limit', {
+                    module: 'SubscriptionManager',
+                })
+                return false
             }
             sessions = new Set<string>()
             this.subscriptions.set(uri, sessions)
@@ -114,6 +118,7 @@ export class SubscriptionManager {
         logger.debug(`Session ${sessionId} subscribed to resource ${uri}`, {
             module: 'SubscriptionManager',
         })
+        return true
     }
 
     /**
