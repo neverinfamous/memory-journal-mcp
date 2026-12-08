@@ -3,6 +3,7 @@
  */
 
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { normalizeRelaxedJsonString } from './relaxed-json.js'
 import {
     checkJsonStringStructuralBounds,
     MAX_CONTEXT_JSON_DEPTH,
@@ -292,7 +293,7 @@ function parseBoundedAutoContextString(trimmed: string): unknown {
     try {
         return JSON.parse(trimmed) as unknown
     } catch {
-        const normalized = trimmed.replace(/'/g, '"')
+        const normalized = normalizeRelaxedJsonString(trimmed, false)
         const normBounds = checkJsonStringStructuralBounds(
             normalized,
             MAX_CONTEXT_JSON_DEPTH,

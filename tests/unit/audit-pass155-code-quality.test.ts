@@ -25,6 +25,9 @@ import { buildSandboxGlobals } from '../../src/codemode/worker/sandbox-globals.j
 import { SubscriptionManager } from '../../src/server/subscription-manager.js'
 import { loadProjectRegistryFromConfig } from '../../src/utils/workspace-resolver-registry.js'
 import { CreateEntrySchema } from '../../src/handlers/tools/core/schemas.js'
+import { raceWithSandboxTimeout } from '../../src/codemode/worker/nested-exec-payload.js'
+import { parseRelaxedJsonArray } from '../../src/handlers/tools/codemode/json-entry-field-scanner.js'
+import { normalizeRelaxedJsonString } from '../../src/codemode/normalizers/relaxed-json.js'
 
 describe('Pass 155 Code-Quality Audit Regressions', () => {
     afterEach(() => {
@@ -175,5 +178,32 @@ describe('Pass 155 Code-Quality Audit Regressions', () => {
             expect(msg).toContain('mj.core.createEntry')
             expect(msg).not.toContain('mj.core.create_entry')
         }
+    })
+
+    it('Pass 2 C2-M1: raceWithSandboxTimeout attaches side-branch catch so post-timeout rejection is handled', async () => {
+        vi.useFakeTimers()
+        try {
+            let rejectLater!: (err: Error) => void
+            const delayedReject = new Promise<never>((_resolve, reject) => {
+                rejectLater = reject
+            })
+            const racePromise = expect(raceWithSandboxTimeout(delayedReject, 5)).rejects.toThrow(
+                /timed out/i
+            )
+            await vi.advanceTimersByTimeAsync(10)
+            await racePromise
+            rejectLater(new Error('late rejection'))
+            await Promise.resolve()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('Pass 2 C2-L1 / C2-L2: normalizeRelaxedJsonString and parseRelaxedJsonArray preserve apostrophes and {key: inside strings', () => {
+        const parsedArr = parseRelaxedJsonArray("[{targetId: 1, description: 'it\\'s {foo: bar}'}]")
+        expect(parsedArr).toEqual([{ targetId: 1, description: "it's {foo: bar}" }])
+
+        const normAc = normalizeRelaxedJsonString('{"note": "don\'t break", \'commits\': [\'abc\']}', false)
+        expect(JSON.parse(normAc)).toEqual({ note: "don't break", commits: ['abc'] })
     })
 })

@@ -411,6 +411,7 @@ export async function raceWithSandboxTimeout<T>(
         handle.unref()
         activeTimers?.add(handle)
     })
+    void promise.catch(() => undefined)
     try {
         return await Promise.race([promise, timeoutPromise])
     } finally {
