@@ -6,8 +6,8 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - **Top-Level \`mj_execute_code\` Parameters:** Pass \`workspace_id\` (or \`repository\`), \`project_number\`, optional \`repo\` (only needed when overriding an unregistered \`git\`/\`github\` target — registered repos resolve automatically from \`workspace_id\` + \`project_number\`), \`session_id\` (active conversation UUID) — tags created entries and telemetry (inheriting into \`batchCreateEntries\`/\`teamBatchCreateEntries\` items with missing/blank \`session_id\`) without auto-filtering \`searchEntries\`/\`teamSearch\`/\`crossTeamSearch\`/\`checkEntryStaleness\` or overwriting \`session_id\` on \`updateEntry\`/\`teamUpdateEntry\` (and stripped from \`batchUpdateEntries\`/\`teamBatchUpdateEntries\` envelopes) unless passed explicitly in inner args — \`context\` (JSON object, array, or auto-parsed JSON string — e.g. \`{ content }\`, \`{ entry }\`, or \`JSON.stringify({ plan: [...] })\` for nested arrays to avoid MCP client null coercion), \`readonly\`, \`dry_run\`, \`auto_version\` (default \`true\`), \`max_result_size\`, and \`timeout\` alongside \`code\`.
 - **Schema Introspection:** Call \`await mj.<group>.<method>.schema()\` (e.g. \`await mj.core.createEntry.schema()\`) at any time — including when \`readonly: true\` — to inspect parameter definitions before calling unfamiliar methods. Call \`mj.help()\` (\`{ groups, totalMethods, usage }\`) or \`mj.<group>.help()\` for namespace discovery.
 - **Network:** Disabled. \`fetch()\` is blocked and returns a 403 \`VALIDATION_ERROR\` response object. Node network modules are stripped.
-- **Native Modules & Shims:** \`child_process\`, \`require()\`, \`import\`, and real disk I/O are blocked. A deterministic \`path\` shim and a read-only virtual \`fs\` (\`context.content\`) exist, while \`fs\` write calls throw \`VALIDATION_ERROR\`. Pass file contents or external markdown via \`context\` (accessible inside JS code as \`context\` or \`ctx\`).
-- **Globals:** \`createEntry()\`, \`find()\`, \`recent()\`, \`searchEntries()\`, \`deleteEntry()\`, \`help()\` work without the \`mj.\` prefix.
+- **Native Modules & Shims:** \`child_process\`, \`require()\`, \`import\`, and real disk I/O are blocked. A deterministic \`path\` shim and a read-only virtual \`fs\` (\`context.content\`) exist, while \`fs\` write calls throw \`VALIDATION_ERROR\`. Pass file contents or external markdown via \`context\` (accessible inside JS code as \`context\` or \`ctx\`). Keys inside \`context\` are not bare top-level globals — access \`context.<key>\` / \`ctx.<key>\` (or destructure \`const { content } = context\`).
+- **Globals:** \`createEntry()\`, \`find()\`, \`recent()\`, \`searchEntries()\`, \`deleteEntry()\`, \`linkEntries()\`, \`unlinkEntries()\`, \`help()\` work without the \`mj.\` prefix.
 - **Positional Arguments:** \`createEntry("note")\`, \`searchEntries("performance")\`, \`mj.backup.backupJournal("snapshot")\`.
 - **Anchors & Team Discovery:** Attach canonical file/symbol anchors \`anchors: [{ anchor_path: "src/foo.ts", anchor_type: "file" }]\` on \`mj.core.createEntry\` / \`mj.team.teamCreateEntry\` / \`mj.team.teamBatchCreateEntries\` (plus \`auto_link\`), or replace \`anchors\` (triggering vector re-indexing) on \`mj.admin.updateEntry\` / \`mj.admin.batchUpdateEntries\` and \`mj.team.teamUpdateEntry\` / \`mj.team.teamBatchUpdateEntries\`. Omit \`share_with_team\` to keep routine entries in the Personal DB (pass \`share_with_team: true\` only when intentionally publishing team-shared entries). Discover valid team IDs via \`mj.team.teamGetRecent\` or \`mj.team.teamSearch\` instead of probing sequential IDs. (Parameter alias healing is summarized under \`Aliases:\` in the server instructions.)
 - **Arrays & Methods:** Proxies seamlessly support native array properties/methods (e.g., \`.length\`, \`[0]\`, \`.map()\`, \`.filter()\`, \`.includes()\`, \`.slice()\`, \`.concat()\`, \`.sort()\`, \`.reverse()\`). Calling an unsupported method returns an actionable \`VALIDATION_ERROR\` rather than crashing.
@@ -43,6 +43,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 
 ### \`mj.relationships\`
 - \`linkEntries(params)\`
+- \`unlinkEntries(params)\`
 - \`visualizeRelationships(params)\`
 
 ### \`mj.io\`
@@ -110,7 +111,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - \`teamCreateEntry(params)\`, \`teamGetEntryById(params)\` (or \`read()\`), \`teamGetRecent(params)\`, \`teamListTags(params)\`
 - \`teamSearch(params)\`, \`teamSearchByDateRange(params)\`, \`teamSemanticSearch(params)\`
 - \`teamUpdateEntry(params)\`, \`teamDeleteEntry(params)\`, \`teamRestoreEntry(params)\`, \`teamListDeletedEntries(params)\` (or \`trash()\`)
-- \`teamMergeTags(params)\`, \`teamLinkEntries(params)\`, \`teamVisualizeRelationships(params)\`
+- \`teamMergeTags(params)\`, \`teamLinkEntries(params)\`, \`teamUnlinkEntries(params)\`, \`teamVisualizeRelationships(params)\`
 - \`teamBatchCreateEntries(params)\`, \`teamBatchUpdateEntries(params)\`, \`teamBatchDeleteEntries(params)\`
 - \`teamGetStatistics(params)\` (or \`stats()\`), \`teamGetCrossProjectInsights(params)\`, \`teamGetCollaborationMatrix(params)\`
 - \`teamExportEntries(params)\` (or \`export()\`), \`teamExportMarkdown(params)\`, \`teamImportMarkdown(params)\` (or \`importMd()\`), \`teamImportExternal(params)\`

@@ -92,12 +92,14 @@ export function preprocessSemanticSearchQuery(val: unknown): unknown {
     return foldFirstQueryAlias(healSearchPayload(val), TEAM_SEMANTIC_QUERY_ALIASES)
 }
 
-/** Map legacy relationship aliases used in team_link_entries to canonical relationship types. */
+/** Map legacy relationship aliases used in team_link_entries / team_unlink_entries to canonical relationship types. */
 export function normalizeTeamLinkRelationshipType(val: unknown): unknown {
     if (val === 'resolves') return 'resolved'
-    if (val === 'relates_to') return 'references'
+    if (val === 'relates_to' || val === 'related_to' || val === 'duplicates') return 'references'
     if (val === 'depends_on') return 'blocked_by'
-    if (val === 'builds_on') return 'evolves_from'
+    if (val === 'builds_on' || val === 'continues' || val === 'evolves' || val === 'supersedes') {
+        return 'evolves_from'
+    }
     return val
 }
 
@@ -162,21 +164,41 @@ export function preprocessTeamLinkEntries(val: unknown): unknown {
     return cloned ?? val
 }
 
-/** Preprocessor for TeamVisualizeRelationshipsSchema: coerces and clamps `limit` (1-500) while preserving unknown keys for `.strict()`. */
+/** Preprocessor for TeamUnlinkEntriesSchema & TeamUnlinkEntriesSchemaMcp: normalizes endpoint and relationship_type aliases. */
+export function preprocessTeamUnlinkEntries(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
+    if (!isRecord(val)) return val
+    let cloned: Record<string, unknown> | undefined
+    const getTarget = (): Record<string, unknown> => (cloned ??= { ...val })
+    normalizeAliasGroup(val, getTarget, 'from_entry_id', ['from_id', 'from', 'source_id'], coerceLinkEndpointId)
+    normalizeAliasGroup(val, getTarget, 'to_entry_id', ['to_id', 'to', 'target_id'], coerceLinkEndpointId)
+    normalizeAliasGroup(val, getTarget, 'relationship_type', ['type', 'rel'], normalizeTeamLinkRelationshipType)
+    return cloned ?? val
+}
+
+/** Preprocessor for TeamVisualizeRelationshipsSchema: coerces and clamps `limit` (1-500), normalizes `format`, and canonicalizes `relationship_type` aliases while preserving unknown keys for `.strict()`. */
 export function preprocessTeamVisualizeRelationships(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
-    const obj = val
-    const rawLimit = obj['limit']
-    if (rawLimit === undefined) return val
+    let cloned: Record<string, unknown> | undefined
+    const getTarget = (): Record<string, unknown> => (cloned ??= { ...val })
 
+    normalizeAliasGroup(val, getTarget, 'relationship_type', ['type', 'rel'], normalizeTeamLinkRelationshipType)
+    if (typeof val['format'] === 'string') {
+        const cleanFmt = val['format'].trim().toLowerCase()
+        if (cleanFmt !== val['format']) {
+            getTarget()['format'] = cleanFmt
+        }
+    }
+
+    const rawLimit = val['limit']
     if (typeof rawLimit === 'string') {
         const parsed = parseCanonicalPositiveInt(rawLimit.trim())
-        if (parsed === undefined) return val
-        return { ...obj, limit: Math.min(parsed, 500) }
+        if (parsed !== undefined) {
+            getTarget()['limit'] = Math.min(parsed, 500)
+        }
+    } else if (typeof rawLimit === 'number' && Number.isSafeInteger(rawLimit) && rawLimit > 500) {
+        getTarget()['limit'] = 500
     }
-    if (typeof rawLimit === 'number' && Number.isSafeInteger(rawLimit) && rawLimit >= 1) {
-        return rawLimit > 500 ? { ...obj, limit: 500 } : val
-    }
-    return val
+    return cloned ?? val
 }

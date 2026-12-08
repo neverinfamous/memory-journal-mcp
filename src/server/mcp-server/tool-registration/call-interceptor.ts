@@ -157,12 +157,15 @@ function handleInterceptedCallError(error: unknown, request: unknown): unknown {
             reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined
         const action = typeof reqParams?.['name'] === 'string' ? reqParams['name'] : 'unknown'
         const input = isRecord(reqParams?.['arguments']) ? reqParams['arguments'] : {}
-        logAgentIssue({
-            source: 'MCP',
-            action,
-            input,
-            error: errorResult.error,
-        })
+        logAgentIssue(
+            {
+                source: 'MCP',
+                action,
+                input,
+                error: errorResult.error,
+            },
+            error
+        )
         return formatTokenEstimatedError(errorResult, true)
     }
     throw error

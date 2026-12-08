@@ -104,24 +104,31 @@ function parseExpectedContainers() {
 }
 
 async function checkHttpEndpoint(label, url, fallbackContainer = null, fallbackArgs = []) {
-    try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
-        if (res.ok) {
-            console.log(`✅ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
-            return { ok: true, usedFallback: false };
-        }
-        console.log(`❌ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
-        return { ok: false, usedFallback: false };
-    } catch (err) {
-        if (fallbackContainer && fallbackArgs.length > 0) {
-            const out = execDocker(['exec', fallbackContainer, ...fallbackArgs], true);
-            if (out !== null) {
-                console.log(`✅ ${label.padEnd(24)} : OK via docker exec (${fallbackContainer})`);
-                return { ok: true, usedFallback: true };
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+            if (res.ok) {
+                console.log(`✅ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
+                return { ok: true, usedFallback: false };
             }
+            if (res.status === 503 && attempt < maxAttempts) {
+                await new Promise((r) => setTimeout(r, 1000));
+                continue;
+            }
+            console.log(`❌ ${label.padEnd(24)} : HTTP ${res.status} (${url})`);
+            return { ok: false, usedFallback: false };
+        } catch (err) {
+            if (fallbackContainer && fallbackArgs.length > 0) {
+                const out = execDocker(['exec', fallbackContainer, ...fallbackArgs], true);
+                if (out !== null) {
+                    console.log(`✅ ${label.padEnd(24)} : OK via docker exec (${fallbackContainer})`);
+                    return { ok: true, usedFallback: true };
+                }
+            }
+            console.log(`❌ ${label.padEnd(24)} : Unreachable (${err instanceof Error ? err.message : String(err)})`);
+            return { ok: false, usedFallback: false };
         }
-        console.log(`❌ ${label.padEnd(24)} : Unreachable (${err instanceof Error ? err.message : String(err)})`);
-        return { ok: false, usedFallback: false };
     }
 }
 

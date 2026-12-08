@@ -33,6 +33,7 @@ import {
 } from '../../src/codemode/worker/mj-shim-domains.js'
 import { createShimMjProxy } from '../../src/codemode/worker/mj-shim-proxy.js'
 import { buildSandboxGlobals } from '../../src/codemode/worker/sandbox-globals.js'
+import { buildWorkerApiProxyCore } from '../../src/codemode/worker/worker-api-proxy-core.js'
 
 describe('Code Mode Worker Proxies & Globals', () => {
     it('should route calls through namespace shims, domain proxies, shimMj, and sandbox globals', async () => {
@@ -354,5 +355,37 @@ describe('Code Mode Worker Proxies & Globals', () => {
             exitCode: 0,
             error: 'process.exit is disabled in the sandbox',
         })
+    })
+
+    it('exposes lazy group methods on callable (function) group proxies as top-level globals', async () => {
+        const unlinkFn = vi.fn().mockResolvedValue({ success: true, deleted: true, deleted_count: 1 })
+        const mjApi = buildWorkerApiProxyCore(
+            async (group, method, args) => {
+                if (group === 'relationships' && method === 'unlinkEntries') {
+                    return unlinkFn(...args)
+                }
+                return { ok: true }
+            },
+            { relationships: ['unlinkEntries', 'linkEntries'] },
+            undefined,
+            false,
+            {}
+        )
+        expect(typeof mjApi['relationships']).toBe('function')
+
+        const globals = buildSandboxGlobals({
+            mjApi,
+            shimMj: mjApi,
+            safeFsShim: createSafeFsShim({}),
+            frozenContext: {},
+            executeCodeFn: (arg) => Promise.resolve(arg),
+            updateMemoryFn: () => undefined,
+            bareGlobalCode: 'await unlinkEntries(1, 2)',
+        })
+
+        expect(typeof globals['unlinkEntries']).toBe('function')
+        const res = await (globals['unlinkEntries'] as (a: number, b: number) => Promise<unknown>)(1, 2)
+        expect(unlinkFn).toHaveBeenCalledWith(1, 2)
+        expect(res).toEqual({ success: true, deleted: true, deleted_count: 1 })
     })
 })

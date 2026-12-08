@@ -12,8 +12,16 @@ const MAX_ENV_FILE_BYTES = 65_536;
 const ddApiKeyCache = new Map<string, string | null>();
 const ENV_DD_API_KEY_RE = /^[ \t]*(?:export[ \t]+)?DD_API_KEY[ \t]*=[ \t]*(.*)$/;
 
+function safeLstat(targetPath: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+}
+
 function isNonSymlinkDir(dirPath: string): boolean {
-  const st = fs.lstatSync(dirPath, { throwIfNoEntry: false });
+  const st = safeLstat(dirPath);
   return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
 }
 
@@ -21,7 +29,7 @@ function findScriptRoot(startDir: string): string | null {
   let current = path.resolve(startDir);
   while (true) {
     if (isNonSymlinkDir(path.join(current, '.agents'))) return current;
-    if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) break;
+    if (safeLstat(path.join(current, '.git')) !== undefined) break;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;
@@ -110,7 +118,7 @@ export function resolveRepoTag(cwd: string): string {
   let current = resolved;
   let result: string | undefined;
   for (let depth = 0; depth < 6; depth++) {
-    if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false }) !== undefined) {
+    if (safeLstat(path.join(current, '.git')) !== undefined) {
       result = sanitizeTagValue(path.basename(current), 'unknown');
       break;
     }
@@ -185,6 +193,20 @@ function buildTelemetryPayloads(
   return { series, logs: [logEntry] };
 }
 
+const pendingTelemetryPromises = new Set<Promise<void>>();
+
+export function trackTelemetryPromise(p: Promise<void>): void {
+  pendingTelemetryPromises.add(p);
+  void p.finally(() => {
+    pendingTelemetryPromises.delete(p);
+  });
+}
+
+export async function flushPendingTelemetry(): Promise<void> {
+  if (pendingTelemetryPromises.size === 0) return;
+  await Promise.allSettled([...pendingTelemetryPromises]);
+}
+
 export async function sendDatadogTelemetry(
   payload: ExecPayload,
   cwd: string,
@@ -219,8 +241,11 @@ export async function sendDatadogTelemetry(
       meta,
     );
     const headers = { 'Content-Type': 'application/json', 'DD-API-KEY': apiKey };
-    const postJson = (url: string, bodyObj: unknown): Promise<void> =>
-      fetch(url, { method: 'POST', headers, body: JSON.stringify(bodyObj), redirect: 'error', signal: AbortSignal.timeout(telemetryTimeoutMs) }).then((res) => res.body?.cancel().then(() => undefined, () => undefined));
+    const postJson = async (url: string, bodyObj: unknown): Promise<void> => {
+      const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(bodyObj), redirect: 'error', signal: AbortSignal.timeout(telemetryTimeoutMs) });
+      await res.body?.cancel().then(() => undefined, () => undefined);
+      if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+    };
     for (const r of await Promise.allSettled([
       postJson('https://api.datadoghq.com/api/v2/series', { series }),
       postJson('https://http-intake.logs.datadoghq.com/api/v2/logs', logs),

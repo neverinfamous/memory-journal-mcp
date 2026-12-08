@@ -9,7 +9,7 @@ export type ToolGroup =
     | 'core' // Entry CRUD & session lifecycle: create_entry, get_entry_by_id, get_recent_entries, get_entry_history, list_tags, mark_anchors_stale
     | 'search' // Search: search_entries, search_by_date_range, semantic_search, get_vector_index_stats, list_deleted_entries, cross_team_search
     | 'analytics' // Analytics: get_statistics, get_cross_project_insights
-    | 'relationships' // Relationships: link_entries, visualize_relationships
+    | 'relationships' // Relationships: link_entries, unlink_entries, visualize_relationships
     | 'io' // IO: export_entries, export_markdown, import_markdown, import_external
     | 'admin' // Admin: update_entry, delete_entry, restore_entry, batch ops, project registry, vector index, audit, auto-prune
     | 'github' // GitHub: issues, PRs, context, Kanban board, milestones, repo insights, Copilot reviews
@@ -24,7 +24,7 @@ export type ToolGroup =
 export type MetaGroup =
     | 'starter' // core + search + codemode
     | 'essential' // core + codemode
-    | 'full' // all 11 groups (110 tools)
+    | 'full' // all 11 groups (112 tools)
     | 'readonly' // core + search + analytics + relationships + io + git + codemode
 
 /**

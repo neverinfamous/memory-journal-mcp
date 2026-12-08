@@ -12,6 +12,8 @@ import { scanPosixHeredocSpans } from './shell-heredoc.js';
 
 const STRIP_COMMENT_PREV_RE = /[\s;(|&)]/;
 const STRIP_PWSH_COMMENT_PREV_RE = /[\s;(|&){]/;
+const STRIP_POSIX_JUMP_RE = /['"`\\#$<>]/g;
+const STRIP_PWSH_JUMP_RE = /['"`<#$]/g;
 
 export function scanPwshSingleQuotedPiece(src: string, startQuoteIdx: number): { closeEnd: number; piece: string } {
   let cur = startQuoteIdx + 1;
@@ -54,12 +56,19 @@ function scanStripQuoteEnd(source: string, i: number, isPwsh: boolean): number |
 
 function stripCmdQuotedText(source: string): string {
   const len = source.length;
+  const hasCaret = source.includes('^');
   let out = '';
   let cursor = 0;
   for (let i = 0; i < len; i++) {
-    const ch = source[i];
-    if (ch === '^' && i + 1 < len) { i++; continue; }
-    if (ch !== '"') continue;
+    if (!hasCaret) {
+      const q = source.indexOf('"', i);
+      if (q === -1) break;
+      i = q;
+    } else {
+      const ch = source[i];
+      if (ch === '^' && i + 1 < len) { i++; continue; }
+      if (ch !== '"') continue;
+    }
     let end = i + 1;
     while (end < len) {
       const q = source.indexOf('"', end);
@@ -83,39 +92,41 @@ export function stripQuotedShellText(source: string, dialect: ShellDialect = 'po
   const isPwsh = dialect === 'pwsh';
   const escChar = isPwsh ? '`' : '\\';
   const commentPrevRe = isPwsh ? STRIP_PWSH_COMMENT_PREV_RE : STRIP_COMMENT_PREV_RE;
+  const jumpRe = isPwsh ? STRIP_PWSH_JUMP_RE : STRIP_POSIX_JUMP_RE;
   const heredocs = !isPwsh ? scanPosixHeredocSpans(source) : [];
   let hdIdx = 0;
   const len = source.length;
   let out = '';
   let cursor = 0;
-  for (let i = 0; i < len; i++) {
-    if (!isPwsh && heredocs[hdIdx] !== undefined && i === heredocs[hdIdx]?.start) {
-      const hd = heredocs[hdIdx];
-      hdIdx++;
-      if (hd !== undefined) { i = hd.end - 1; continue; }
-    }
+  let pos = 0;
+  while (pos < len) {
+    jumpRe.lastIndex = pos;
+    const match = jumpRe.exec(source);
+    if (match === null) break;
+    const i = match.index;
+    while (!isPwsh && heredocs[hdIdx] !== undefined && (heredocs[hdIdx]?.end ?? 0) <= i) hdIdx++;
+    const activeHd = !isPwsh ? heredocs[hdIdx] : undefined;
+    if (activeHd !== undefined && activeHd.start <= i) { hdIdx++; pos = activeHd.end; continue; }
     const ch = source[i];
-    if (ch === escChar) { i++; continue; }
+    if (ch === escChar) { pos = i + 2; continue; }
     if (isPwsh && ch === '<' && source[i + 1] === '#' && isPwshCommentBoundaryChar(i === 0 ? undefined : source[i - 1])) {
-      i = findPwshBlockCommentEnd(source, i) - 1;
-      continue;
+      pos = findPwshBlockCommentEnd(source, i); continue;
     }
     if (ch === '#' && (i === 0 || commentPrevRe.test(source[i - 1] ?? ''))) {
       const nl = source.indexOf('\n', i + 1);
       if (nl === -1) break;
-      i = nl;
-      continue;
+      pos = nl + 1; continue;
     }
-    if (!isPwsh && ch === '`') { i = findDoubleQuotedBacktickEnd(source, i + 1); continue; }
-    if (ch === '$' && source[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(source, i + 2, 0, isPwsh); continue; }
-    if (!isPwsh && ch === '$' && source[i + 1] === '{') { i = findDoubleQuotedParamSubstEnd(source, i + 2, 0, false); continue; }
-    if (!isPwsh && (ch === '<' || ch === '>') && source[i + 1] === '(') { i = findDoubleQuotedParenSubstEnd(source, i + 2, 0, false); continue; }
+    if (!isPwsh && ch === '`') { pos = findDoubleQuotedBacktickEnd(source, i + 1) + 1; continue; }
+    if (ch === '$' && source[i + 1] === '(') { pos = findDoubleQuotedParenSubstEnd(source, i + 2, 0, isPwsh) + 1; continue; }
+    if (!isPwsh && ch === '$' && source[i + 1] === '{') { pos = findDoubleQuotedParamSubstEnd(source, i + 2, 0, false) + 1; continue; }
+    if (!isPwsh && (ch === '<' || ch === '>') && source[i + 1] === '(') { pos = findDoubleQuotedParenSubstEnd(source, i + 2, 0, false) + 1; continue; }
     const quoteEnd = scanStripQuoteEnd(source, i, isPwsh);
-    if (quoteEnd === null) continue;
+    if (quoteEnd === null) { pos = i + 1; continue; }
     if (i === 0 && quoteEnd === len) return '';
     if (i > cursor) out += source.slice(cursor, i);
     cursor = quoteEnd;
-    i = quoteEnd - 1;
+    pos = quoteEnd;
   }
   return cursor === 0 ? source : (cursor < len ? `${out}${source.slice(cursor)}` : out);
 }

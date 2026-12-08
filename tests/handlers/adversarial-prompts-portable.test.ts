@@ -48,11 +48,11 @@ function renderPrompt(def: ReturnType<typeof getCodeQualityAuditPromptDefinition
 }
 
 describe('Portable adversarial audit prompts (Pass 146)', () => {
-    it('shares AUDIT_PROMPT_REVISION 2026-12-06-audit-pass149 across all 3 prompts', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
-        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
-        expect(SECURITY_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
+    it('shares AUDIT_PROMPT_REVISION 2026-12-07-audit-pass154 across all 3 prompts', () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(SECURITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
     })
 
     it('stays compact under size ceilings and free of memory-journal-mcp-specific symbols', () => {
@@ -65,7 +65,7 @@ describe('Portable adversarial audit prompts (Pass 146)', () => {
         expect(sec.length).toBeLessThanOrEqual(15_000)
 
         for (const text of [cq, perf, sec]) {
-            expect(text).toContain('Prompt revision: 2026-12-06-audit-pass149')
+            expect(text).toContain('Prompt revision: 2026-12-07-audit-pass154')
             expect(text).toContain('Shift-Left Graduation First')
             expect(text).toContain('NEVER append repo-specific symbol names')
             for (const sym of REPO_SPECIFIC_SYMBOLS) {

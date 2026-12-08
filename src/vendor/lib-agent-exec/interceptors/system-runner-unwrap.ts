@@ -18,6 +18,7 @@ import type { ExecutionContext } from './types.js';
 
 const PACKAGE_RUNNER_SET: ReadonlySet<string> = new Set(['bun', 'pnpm', 'npm', 'npx', 'yarn', 'bunx', 'pnpx', 'node', 'tsx', 'ts-node']);
 const DIRECT_SHELL_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd', 'bash', 'sh', 'zsh', 'ash', 'dash', 'wsl']);
+const RUNNER_AGENT_EXEC_HINT_RE = /agent-exec/i;
 
 export function healFragmentedQuoteArgs(ctx: ExecutionContext): void {
   const originalArgs = ctx.args;
@@ -64,7 +65,7 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
     }
     if (a === '-') return undefined;
     const low = a.toLowerCase();
-    if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || (isJsRuntime && (low === '-p' || isNodeShortEvalCluster(a, pkgBase === 'bun' || pkgBase === 'deno')))) {
+    if (low === '-e' || low === '--eval' || low === '--print' || low.startsWith('--eval=') || low.startsWith('--print=') || (isJsRuntime && (low === '-p' || isNodeShortEvalCluster(a, pkgBase === 'bun')))) {
       return undefined;
     }
     if (a === '--filter' || a === '-F' || a.startsWith('--filter=')) return undefined;
@@ -108,7 +109,7 @@ export function unwrapPackageRunnerShell(ctx: ExecutionContext): boolean | undef
     rebindPackageRunnerToShell(ctx, possibleShell, runIdx, targetDir);
     return undefined;
   }
-  if (ctx.args.some(a => a.toLowerCase().includes('agent-exec')) && nestedAgentExec(ctx.args, 0, ctx.cmdBasename)) {
+  if (ctx.args.some(a => RUNNER_AGENT_EXEC_HINT_RE.test(a)) && nestedAgentExec(ctx.args, 0, ctx.cmdBasename)) {
     extendNestedAgentExec(ctx);
     return true;
   }

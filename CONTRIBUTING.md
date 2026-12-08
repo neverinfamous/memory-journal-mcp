@@ -160,7 +160,7 @@ When reporting bugs, please include:
 5. **Relevant logs** or error messages
 6. **Database state** (if applicable)
 
-Use our [Bug Report template](.github/ISSUE_TEMPLATE/bug_report.md) for consistency.
+Use our [Bug Report template](./.github/ISSUE_TEMPLATE/bug_report.md) for consistency.
 
 ## 💡 Feature Requests
 
@@ -172,7 +172,7 @@ For new features, please provide:
 4. **Alternatives considered** — What other approaches did you think about?
 5. **Implementation notes** — Any technical considerations
 
-Use our [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.md).
+Use our [Feature Request template](./.github/ISSUE_TEMPLATE/feature_request.md).
 
 ## 🔄 Pull Request Process
 
@@ -252,7 +252,7 @@ skills/                         # Bundled agent skills (MCP & CLI, shipped with 
 
 ## 🤝 Community
 
-- **Be respectful** — Follow our [Code of Conduct](CODE_OF_CONDUCT.md)
+- **Be respectful** — Follow our [Code of Conduct](./CODE_OF_CONDUCT.md)
 - **Ask questions** — Use GitHub Discussions for help
 - **Share ideas** — Feature requests and feedback welcome
 - **Help others** — Answer questions and review PRs
@@ -261,7 +261,7 @@ skills/                         # Bundled agent skills (MCP & CLI, shipped with 
 
 - **GitHub Issues** — Bug reports and feature requests
 - **GitHub Discussions** — Questions and community chat
-- **Documentation** — Check [README.md](README.md), [Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki), and Docker guides first
+- **Documentation** — Check [README.md](./README.md), [Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki), and [DOCKER_README.md](./DOCKER_README.md) first
 
 ## 🏆 Recognition
 

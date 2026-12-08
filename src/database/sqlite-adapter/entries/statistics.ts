@@ -151,6 +151,26 @@ function getRelationshipCounts(
     }
 }
 
+function toCanonicalStatsRelKey(raw: string): string {
+    switch (raw) {
+        case 'resolves':
+            return 'resolved'
+        case 'relates_to':
+        case 'related_to':
+        case 'duplicates':
+            return 'references'
+        case 'depends_on':
+            return 'blocked_by'
+        case 'builds_on':
+        case 'continues':
+        case 'evolves':
+        case 'supersedes':
+            return 'evolves_from'
+        default:
+            return raw
+    }
+}
+
 function buildRelationshipBreakdown(relTypeRows: { relationship_type: string; count: number }[]): {
     causalMetrics: { blocked_by: number; resolved: number; caused: number }
     relationshipBreakdown: Record<string, number>
@@ -170,7 +190,7 @@ function buildRelationshipBreakdown(relTypeRows: { relationship_type: string; co
         relationshipBreakdown[relType] = 0
     }
     for (const row of relTypeRows) {
-        const canonicalKey = row.relationship_type === 'resolves' ? 'resolved' : row.relationship_type
+        const canonicalKey = toCanonicalStatsRelKey(row.relationship_type)
         relationshipBreakdown[canonicalKey] = (relationshipBreakdown[canonicalKey] ?? 0) + row.count
         if (canonicalKey === 'blocked_by' || canonicalKey === 'resolved' || canonicalKey === 'caused') {
             causalMetrics[canonicalKey] = (causalMetrics[canonicalKey] ?? 0) + row.count

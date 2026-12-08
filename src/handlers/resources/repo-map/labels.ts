@@ -8,7 +8,6 @@
 
 import * as path from 'node:path'
 
-import { readSmallRegularFileSync } from './scanner.js'
 import { readSmallRegularFileAsync } from './async-scanner.js'
 import {
     MAX_HEADER_BYTES,
@@ -112,24 +111,6 @@ function parseTreeCommentLabels(treeText: string): Map<string, string> {
         }
     }
     return labels
-}
-
-export function parseStaticTreeLabels(canonicalRoot: string): {
-    labels: Map<string, string>
-    source: string | null
-} {
-    for (const candidate of STATIC_LABEL_FILES) {
-        const fullPath = path.join(canonicalRoot, candidate)
-        const content = readSmallRegularFileSync(canonicalRoot, fullPath, MAX_STATIC_DOC_BYTES)
-        if (content === null) continue
-        const block = extractTreeBlockText(content)
-        if (block === null) continue
-        const labels = parseTreeCommentLabels(block)
-        if (labels.size > 0) {
-            return { labels, source: candidate }
-        }
-    }
-    return { labels: new Map<string, string>(), source: null }
 }
 
 export async function parseStaticTreeLabelsAsync(canonicalRoot: string): Promise<{
@@ -255,15 +236,6 @@ function classifyHeaderLabel(relPosix: string, head: string): string | null {
     return null
 }
 
-export function extractDeterministicFileLabel(
-    canonicalRoot: string,
-    relPosix: string
-): string | null {
-    const fullPath = path.join(canonicalRoot, ...relPosix.split('/'))
-    const head = readSmallRegularFileSync(canonicalRoot, fullPath, MAX_HEADER_BYTES)
-    return head !== null ? classifyHeaderLabel(relPosix, head) : null
-}
-
 export async function extractDeterministicFileLabelAsync(
     canonicalRoot: string,
     relPosix: string,
@@ -272,44 +244,6 @@ export async function extractDeterministicFileLabelAsync(
     const fullPath = path.join(canonicalRoot, ...relPosix.split('/'))
     const head = await readSmallRegularFileAsync(canonicalRoot, fullPath, MAX_HEADER_BYTES, verifiedDirs)
     return head !== null ? classifyHeaderLabel(relPosix, head) : null
-}
-
-export function hydrateNodeLabels(
-    canonicalRoot: string,
-    nodes: RepoMapNode[],
-    staticLabels: Map<string, string>,
-    maxHeaderReads = MAX_HEADER_READS
-): number {
-    let headerReads = 0
-    let headerLabelsUsed = 0
-
-    function visit(list: RepoMapNode[]): void {
-        for (const node of list) {
-            const curated = staticLabels.get(node.relPath)
-            if (curated !== undefined) {
-                node.label = curated
-                node.labelSource = 'static'
-            } else if (
-                !node.isDirectory &&
-                headerReads < maxHeaderReads &&
-                isHeaderExtractablePath(node.relPath)
-            ) {
-                headerReads += 1
-                const inferred = extractDeterministicFileLabel(canonicalRoot, node.relPath)
-                if (inferred !== null) {
-                    node.label = inferred
-                    node.labelSource = 'header'
-                    headerLabelsUsed += 1
-                }
-            }
-            if (node.children.length > 0) {
-                visit(node.children)
-            }
-        }
-    }
-
-    visit(nodes)
-    return headerLabelsUsed
 }
 
 const HEADER_READ_CONCURRENCY = 8

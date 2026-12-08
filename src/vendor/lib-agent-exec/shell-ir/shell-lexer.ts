@@ -356,6 +356,10 @@ function isWordSpecialChar(ch: string, isCmd: boolean): boolean {
   return ch === "'" || ch === '"' || ch === '$' || ch === '\\' || ch === '`' || ch === '<' || ch === '>';
 }
 
+// [INTENT]: ASCII bytes strictly outside whitespace, operators, quotes, escapes, braces, and cmd carets.
+const PLAIN_WORD_CHAR = new Uint8Array(128).fill(1);
+for (const ch of ' \t\n\r|&();<>{}"\'$\\`^#') PLAIN_WORD_CHAR[ch.charCodeAt(0)] = 0;
+
 function consumeWordToken(src: string, start: number, state: LexState): { token: ShellWordToken; nextPos: number } {
   let i = start;
   let plainStart = start;
@@ -365,6 +369,8 @@ function consumeWordToken(src: string, start: number, state: LexState): { token:
   let localBraceDepth = 0;
   const isCmd = state.dialect === 'cmd';
   while (i < src.length) {
+    const code = src.charCodeAt(i);
+    if (code < 128 && PLAIN_WORD_CHAR[code] === 1 && (i === start || !(code >= 48 && code <= 57))) { i++; continue; }
     if (i > start && shouldBreakWordAt(src, i, state, localBraceDepth)) break;
     const ch = src.charAt(i);
     if (isWordSpecialChar(ch, isCmd)) {

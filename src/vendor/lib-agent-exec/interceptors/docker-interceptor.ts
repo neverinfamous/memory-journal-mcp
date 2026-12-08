@@ -37,6 +37,7 @@ import { type ExecutionContext } from './types.js';
 const KUBECTL_CMD_SET: ReadonlySet<string> = new Set(['kubectl', 'kubectl.exe']);
 const MULTI_TARGET_SUBCMD_SET: ReadonlySet<string> = new Set(['inspect', 'stop', 'start', 'restart', 'rm', 'rmi', 'kill', 'pause', 'unpause']);
 const BUILDX_VALUE_FLAG_SET: ReadonlySet<string> = new Set(['--builder']);
+const SHORT_N_CLUSTER_RE = /^-[a-zA-Z]*n$/;
 
 function findComposeProgressSpan(scanSlice: readonly string[]): { idx: number; count: number } | null {
   for (let i = 0; i < scanSlice.length; i++) {
@@ -114,6 +115,7 @@ function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: Execution
   for (let i = startIdx; i < postLogsEnd; i++) {
     const a = args[i] ?? '';
     if (a === '--tail' || a.startsWith('--tail=') || a === '-n' || a.startsWith('-n=') || SHORT_N_DIGITS_RE.test(a) ||
+      (i + 1 < postLogsEnd && SHORT_N_CLUSTER_RE.test(a)) ||
       a === '--since' || a.startsWith('--since=') || a === '--until' || a.startsWith('--until=')) {
       hasTailOrLimit = true;
       break;
@@ -159,12 +161,16 @@ function guardDockerComposeSubcmd(
     const ddIdx = args.indexOf('--', subStart);
     const scanEnd = ddIdx === -1 ? args.length : ddIdx;
     let hasDetach = false;
+    let hasWatchCandidate = false;
     for (let i = subStart; i < scanEnd; i++) {
       const a = args[i] ?? '';
-      if (a === '-d' || a === '--detach' || a === '--detach=true' || (!a.startsWith('--') && DETACH_SHORT_RE.test(a))) {
+      if (!hasDetach && (a === '-d' || a === '--detach' || a === '--detach=true' || (!a.startsWith('--') && DETACH_SHORT_RE.test(a)))) {
         hasDetach = true;
-        break;
       }
+      if (!hasWatchCandidate && (a === '-w' || a === '--watch' || a.startsWith('--watch=') || (a.startsWith('-') && !a.startsWith('--') && a.includes('w')))) {
+        hasWatchCandidate = true;
+      }
+      if (hasDetach && hasWatchCandidate) break;
     }
     if (!hasDetach) {
       if (ddIdx !== -1) args.splice(ddIdx, 0, '-d');
@@ -172,11 +178,13 @@ function guardDockerComposeSubcmd(
       syncArgs();
       console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose up' was called without '-d' or '--detach'. Automatically appending '-d' flag to prevent indefinite blocking... (Frictionless Recovery)`);
     }
-    const postDdIdx = hasDetach ? ddIdx : (ddIdx === -1 ? -1 : ddIdx + 1);
-    const endIdx = postDdIdx === -1 ? args.length : postDdIdx;
-    if (stripWatchFromComposeUpArgs(args, composeSubIdx, endIdx)) {
-      syncArgs();
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose up --watch' runs indefinitely and will cause a timeout. Automatically stripping '--watch / -w' flag... (Frictionless Recovery)`);
+    if (hasWatchCandidate) {
+      const postDdIdx = hasDetach ? ddIdx : (ddIdx === -1 ? -1 : ddIdx + 1);
+      const endIdx = postDdIdx === -1 ? args.length : postDdIdx;
+      if (stripWatchFromComposeUpArgs(args, composeSubIdx, endIdx)) {
+        syncArgs();
+        console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose up --watch' runs indefinitely and will cause a timeout. Automatically stripping '--watch / -w' flag... (Frictionless Recovery)`);
+      }
     }
     return;
   }

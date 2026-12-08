@@ -119,8 +119,13 @@ const StatisticsOutputSchema = z
         relationshipComplexity: z
             .object({
                 totalRelationships: z.number(),
-                avgPerEntry: z.number(),
-                density: z.number().optional(),
+                avgPerEntry: z
+                    .number()
+                    .describe('Mean directed relationships per active entry (totalRelationships / totalEntries)'),
+                density: z
+                    .number()
+                    .optional()
+                    .describe('Linkage ratio in [0, 1] (linkedEntries / totalEntries)'),
             })
             .optional(),
         activityTrend: z

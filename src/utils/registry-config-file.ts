@@ -88,7 +88,7 @@ export function readCachedConfigObject(configPath: string): Record<string, unkno
 
     let safe: { content: string; stat: fs.Stats } | undefined
     try {
-        safe = readSafeRegularConfigTextSync(resolved)
+        safe = readSafeRegularConfigTextSync(resolved, undefined, { skipPreLstat: true })
     } catch (err) {
         throw new RegistryConfigError(
             `Refusing to load project registry from ${resolved}: ${err instanceof Error ? err.message : String(err)}`,

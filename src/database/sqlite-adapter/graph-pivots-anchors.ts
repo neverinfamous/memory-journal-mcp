@@ -6,6 +6,18 @@
 
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
+import { isMissingTableError } from './schema-errors.js'
+
+function runWithOptionalTagSchema<T>(execute: (includeTagCte: boolean) => T): T {
+    try {
+        return execute(true)
+    } catch (error) {
+        if (isMissingTableError(error)) {
+            return execute(false)
+        }
+        throw error
+    }
+}
 
 function scopeOf(workspaceId?: string): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
@@ -13,7 +25,8 @@ function scopeOf(workspaceId?: string): { scoped: boolean; id: string } {
 }
 
 function utcDateFloor(iso: string): string {
-    return iso.slice(0, 10)
+    const ms = Date.parse(iso)
+    return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : iso.slice(0, 10)
 }
 
 /** ISO timestamp `days` days before now (UTC). */
@@ -61,9 +74,47 @@ function buildSharedAnchorScopeSql(
     }
 }
 
+function buildSingleSharedAnchorsSql(
+    scope: ReturnType<typeof buildSharedAnchorScopeSql>,
+    includeTagCte: boolean
+): string {
+    const cnCte = includeTagCte
+        ? `cn_tag AS MATERIALIZED (
+                 SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+             ),`
+        : ''
+    const narrativeExpr = includeTagCte
+        ? `EXISTS (
+                            SELECT 1 FROM cn_tag ct
+                            CROSS JOIN entry_tags et ON et.entry_id = m.id AND et.tag_id = ct.id
+                        )`
+        : '0'
+    return `WITH ${cnCte}
+             top_ids AS MATERIALIZED (
+                 SELECT m.id AS entry_id,
+                        COUNT(DISTINCT other.anchor_path) AS shared,
+                        ${narrativeExpr} AS is_narrative,
+                        CASE WHEN m.entry_type IN ('project_decision', 'bug_fix') THEN 0 ELSE 1 END AS prio
+                 FROM entry_anchors mine
+                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
+                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
+                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${scope.entryWs}
+                 WHERE mine.entry_id = ?
+                   AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
+                 GROUP BY m.id
+                 ORDER BY is_narrative ASC, prio ASC, shared DESC, m.id DESC
+                 LIMIT ?
+             )
+             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content, top.shared
+             FROM top_ids top
+             CROSS JOIN memory_journal m ON m.id = top.entry_id
+             ORDER BY top.is_narrative ASC, top.prio ASC, top.shared DESC, top.entry_id DESC`
+}
+
 /**
  * Live in-scope entries (created on/after `sinceIso`) sharing at least one anchor path with
- * `entryId`, ranked by shared-anchor count then recency. Used for write-time link suggestions.
+ * `entryId`, prioritizing non-`commit-narrative` peers (`project_decision`/`bug_fix` first), then
+ * shared-anchor count and recency (backfilling with commit narratives when needed).
  */
 export function queryEntriesSharingAnchors(
     db: Database,
@@ -73,6 +124,7 @@ export function queryEntriesSharingAnchors(
     workspaceId?: string,
     projectNumber?: number
 ): { entryId: number; entryType: string; content: string; sharedAnchors: number }[] {
+    if (limit <= 0) return []
     const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
     if (scope.invalidProject) return []
     const params: unknown[] = [
@@ -85,35 +137,67 @@ export function queryEntriesSharingAnchors(
         ...(scope.hasProj ? [projectNumber] : []),
         limit,
     ]
-    const rows = db
-        .prepare<
-            unknown[],
-            { entry_id: number; entry_type: string; content: string; shared: number }
-        >(
-            `WITH top_ids AS MATERIALIZED (
-                 SELECT m.id AS entry_id, COUNT(DISTINCT other.anchor_path) AS shared
-                 FROM entry_anchors mine
-                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
-                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
-                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${scope.entryWs}
-                 WHERE mine.entry_id = ?
-                   AND m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
-                 GROUP BY m.id
-                 ORDER BY shared DESC, m.id DESC
-                 LIMIT ?
-             )
-             SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content, top.shared
-             FROM top_ids top
-             CROSS JOIN memory_journal m ON m.id = top.entry_id
-             ORDER BY top.shared DESC, top.entry_id DESC`
-        )
-        .all(...params)
+    const rows = runWithOptionalTagSchema((includeTagCte) =>
+        db
+            .prepare<
+                unknown[],
+                { entry_id: number; entry_type: string; content: string; shared: number }
+            >(buildSingleSharedAnchorsSql(scope, includeTagCte))
+            .all(...params)
+    )
     return rows.map((r) => ({
         entryId: r.entry_id,
         entryType: r.entry_type,
         content: r.content,
         sharedAnchors: r.shared,
     }))
+}
+
+function buildBatchSharedAnchorsSql(
+    scope: ReturnType<typeof buildSharedAnchorScopeSql>,
+    includeTagCte: boolean
+): string {
+    const cnCte = includeTagCte
+        ? `cn_tag AS MATERIALIZED (
+                SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+            ),`
+        : ''
+    const narrativeOrder = includeTagCte
+        ? `EXISTS (
+                                SELECT 1 FROM cn_tag ct
+                                CROSS JOIN entry_tags et ON et.entry_id = m.id AND et.tag_id = ct.id
+                            ) ASC,`
+        : ''
+    return `WITH ${cnCte}
+            seed_ids AS MATERIALIZED (
+                SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
+            ),
+            ranked AS (
+                SELECT
+                    mine.entry_id AS source_id,
+                    m.id AS entry_id,
+                    COUNT(DISTINCT other.anchor_path) AS shared,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY mine.entry_id
+                        ORDER BY
+                            ${narrativeOrder}
+                            CASE WHEN m.entry_type IN ('project_decision', 'bug_fix') THEN 0 ELSE 1 END ASC,
+                            COUNT(DISTINCT other.anchor_path) DESC,
+                            m.id DESC
+                    ) AS rn
+                FROM seed_ids s
+                CROSS JOIN entry_anchors mine ON mine.entry_id = s.id
+                CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
+                CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
+                CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${scope.entryWs}
+                WHERE m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
+                GROUP BY mine.entry_id, m.id
+            )
+            SELECT r.source_id, r.entry_id, m.entry_type AS entry_type, m.content AS content, r.shared, m.project_number AS project_number
+            FROM ranked r
+            CROSS JOIN memory_journal m ON m.id = r.entry_id
+            WHERE r.rn <= ?
+            ORDER BY r.source_id ASC, r.rn ASC`
 }
 
 /**
@@ -133,6 +217,7 @@ export function queryEntriesSharingAnchorsBatch(
     if (entryIds.length === 0) return out
     const uniqueIds = Array.from(new Set(entryIds))
     for (const id of uniqueIds) out.set(id, [])
+    if (limit <= 0) return out
     const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
     if (scope.invalidProject) return out
     const params: unknown[] = [
@@ -145,45 +230,21 @@ export function queryEntriesSharingAnchorsBatch(
         ...(scope.hasProj ? [projectNumber] : []),
         limit,
     ]
-    const rows = db
-        .prepare<
-            unknown[],
-            {
-                source_id: number
-                entry_id: number
-                entry_type: string
-                content: string
-                shared: number
-                project_number: number | null
-            }
-        >(
-            `WITH seed_ids AS MATERIALIZED (
-                 SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
-             ),
-             ranked AS (
-                 SELECT
-                     mine.entry_id AS source_id,
-                     m.id AS entry_id,
-                     COUNT(DISTINCT other.anchor_path) AS shared,
-                     ROW_NUMBER() OVER (
-                         PARTITION BY mine.entry_id
-                         ORDER BY COUNT(DISTINCT other.anchor_path) DESC, m.id DESC
-                     ) AS rn
-                 FROM seed_ids s
-                 CROSS JOIN entry_anchors mine ON mine.entry_id = s.id
-                 CROSS JOIN memory_journal me ON me.id = mine.entry_id AND me.deleted_at IS NULL${scope.mineWs}${scope.mineProj}
-                 CROSS JOIN entry_anchors other ON other.anchor_path = mine.anchor_path AND other.entry_id != mine.entry_id
-                 CROSS JOIN memory_journal m ON m.id = other.entry_id AND m.deleted_at IS NULL${scope.entryWs}
-                 WHERE m.timestamp >= ? AND julianday(m.timestamp) >= julianday(?)${scope.projClause}
-                 GROUP BY mine.entry_id, m.id
-             )
-             SELECT r.source_id, r.entry_id, m.entry_type AS entry_type, m.content AS content, r.shared, m.project_number AS project_number
-             FROM ranked r
-             CROSS JOIN memory_journal m ON m.id = r.entry_id
-             WHERE r.rn <= ?
-             ORDER BY r.source_id ASC, r.shared DESC, r.entry_id DESC`
-        )
-        .all(...params)
+    const rows = runWithOptionalTagSchema((includeTagCte) =>
+        db
+            .prepare<
+                unknown[],
+                {
+                    source_id: number
+                    entry_id: number
+                    entry_type: string
+                    content: string
+                    shared: number
+                    project_number: number | null
+                }
+            >(buildBatchSharedAnchorsSql(scope, includeTagCte))
+            .all(...params)
+    )
     for (const r of rows) {
         out.get(r.source_id)?.push({
             entryId: r.entry_id,

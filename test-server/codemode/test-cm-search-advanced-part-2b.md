@@ -96,7 +96,7 @@ return {
 - search_entries with sort_by: 'importance' returns entries sorted by importance with importanceScore field
 - get_recent_entries with sort_by: 'importance' returns entries sorted by importance with importanceScore field
 - search_by_date_range with sort_by: 'importance' returns entries sorted by importance with importanceScore field
-- Default `sort_by` (`timestamp`) produces zero overhead — no `importanceScore` field present
+- Default `sort_by` (`timestamp`) produces zero overhead on `get_recent_entries` and `search_by_date_range` — no `importanceScore` field present (`search_entries` always attaches `importanceScore`)
 - `search_entries` and `search_by_date_range` correctly respect the `include_archived` filter via Code Mode scripts
 - Keyset cursor pagination (`cursor` & `next_cursor`) works reliably across FTS, semantic, and date range searches via Code Mode scripts
 - `search_entries` with `include_highlights: true` returns snippets with FTS query terms highlighted via Code Mode

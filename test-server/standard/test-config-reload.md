@@ -52,7 +52,7 @@ It ensures that the `update_configuration` tool properly updates the configurati
 1. Read `memory://briefing` again:
    - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).
 2. Read `memory://health` (and re-inspect `tools/list` where supported):
-   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 93` out of `110`, since `update_configuration` stays always enabled).
+   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 95` out of `112`, since `update_configuration` stays always enabled).
 3. Call an excluded `-admin` tool directly (e.g. `list_projects({ use_test_db: true })`):
    - Fails with `TOOL_DISABLED` (`Tool 'list_projects' is disabled by the active --tool-filter configuration.`).
 
@@ -64,7 +64,7 @@ It ensures that the `update_configuration` tool properly updates the configurati
 ## Step 5: Restore Baseline Configuration
 
 1. Restore the live server back to baseline by calling `update_configuration({ use_test_db: true, briefing_graph: true, tool_filter: "full", briefing_entries: 10 })`.
-2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 110`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.
+2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 112`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.
 
 ---
 
@@ -74,6 +74,6 @@ It ensures that the `update_configuration` tool properly updates the configurati
 
 - `update_configuration` applies `tool_filter`, `briefing_entries`, and `briefing_graph` dynamically and rejects invalid/out-of-range inputs with `VALIDATION_ERROR`
 - `memory://briefing` reflects `briefing_entries: 5` and legacy `Graph` row when `briefing_graph: false`
-- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 93`) and excluded admin tools fail with `TOOL_DISABLED`
+- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 95`) and excluded admin tools fail with `TOOL_DISABLED`
 - Disk persistence and file-watcher hot-reload verified safely (via isolated temp `--config` or `tests/unit/config-and-project-tools.test.ts` + `tests/e2e/config-parsing.spec.ts`, without touching host config files)
-- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 110`)
+- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 112`)

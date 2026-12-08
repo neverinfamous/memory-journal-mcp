@@ -100,7 +100,7 @@ function renderNeighborhood(
     const ws = sanitizeDisplayIdentifier(rawWs)
     const lines: string[] = [
         `# Graph neighborhood · ${ws} · last ${String(days)}d`,
-        `${String(hood.nodes.length)} nodes · ${String(hood.edges.length)} edges (newest first) · unlinked ${String(hood.unlinkedIds.length)}/${String(hood.recentEntries)} recent entries`,
+        `${String(hood.nodes.length)} nodes · ${String(hood.edges.length)} edges (prioritized, newest first) · unlinked ${String(hood.unlinkedIds.length)}/${String(hood.recentEntries)} recent entries`,
     ]
     if (hood.edges.length > 0) {
         // [INTENT] One block fence around all node labels instead of ~53 chars of wrapper per node.

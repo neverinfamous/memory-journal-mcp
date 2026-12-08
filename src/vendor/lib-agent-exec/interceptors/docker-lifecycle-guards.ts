@@ -174,37 +174,38 @@ const DOCKER_SUBCMD_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--since', '--until', '--tail', '-n', '--format', '--filter', '-f', '--output', '-o', '--context',
 ]);
 const BODY_FALSY_RE = /^(?:false|0)$/i;
+const UNCHANGED_CLUSTER: { readonly changed: false; readonly nextTok: null } = Object.freeze({ changed: false, nextTok: null });
 
 export function stripShortBoolFlagCluster(
   arg: string,
   targetChar: string,
   allowedHeadRe: RegExp,
   stopBeforeChar?: string,
-): { changed: boolean; nextTok: string | null } {
-  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return { changed: false, nextTok: arg };
+): { readonly changed: boolean; readonly nextTok: string | null } {
+  if (arg.startsWith('--') || !arg.startsWith('-') || arg.length < 2) return UNCHANGED_CLUSTER;
   const eqIdx = arg.indexOf('=');
   const head = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
   const eqVal = eqIdx === -1 ? '' : arg.slice(eqIdx + 1);
   const stopIdx = stopBeforeChar !== undefined ? head.indexOf(stopBeforeChar, 1) : -1;
   const scanHead = stopIdx !== -1 ? head.slice(0, stopIdx) : head;
   if (scanHead.length < 2 || !allowedHeadRe.test(scanHead) || !scanHead.includes(targetChar)) {
-    return { changed: false, nextTok: arg };
+    return UNCHANGED_CLUSTER;
   }
   let kept = '';
   let stripped = false;
   for (let j = 1; j < head.length; j++) {
     const ch = head[j] ?? '';
     if (stopBeforeChar !== undefined && ch === stopBeforeChar) {
-      return stripped ? { changed: true, nextTok: `-${kept}${arg.slice(j)}` } : { changed: false, nextTok: arg };
+      return stripped ? { changed: true, nextTok: `-${kept}${arg.slice(j)}` } : UNCHANGED_CLUSTER;
     }
     if (ch !== targetChar) { kept += ch; continue; }
     if (eqIdx !== -1 && j === head.length - 1) {
-      if (BODY_FALSY_RE.test(eqVal)) return { changed: false, nextTok: arg };
+      if (BODY_FALSY_RE.test(eqVal)) return UNCHANGED_CLUSTER;
       return { changed: true, nextTok: kept.length > 0 ? `-${kept}` : null };
     }
     stripped = true;
   }
-  if (!stripped) return { changed: false, nextTok: arg };
+  if (!stripped) return UNCHANGED_CLUSTER;
   const suffix = eqIdx === -1 ? '' : arg.slice(eqIdx);
   return { changed: true, nextTok: kept.length > 0 ? `-${kept}${suffix}` : null };
 }

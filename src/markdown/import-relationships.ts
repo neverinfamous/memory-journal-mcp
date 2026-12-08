@@ -79,12 +79,13 @@ export function linkImportedRelationships(
             missingTargetsSet.add(targetId)
             continue
         }
-        if (workspaceId !== undefined) {
-            db.linkEntries(entryId, targetId, relType, undefined, workspaceId)
-        } else {
-            db.linkEntries(entryId, targetId, relType)
+        const created =
+            workspaceId !== undefined
+                ? db.linkEntries(entryId, targetId, relType, undefined, workspaceId)
+                : db.linkEntries(entryId, targetId, relType)
+        if (created?.duplicate !== true) {
+            linked++
         }
-        linked++
     }
     return {
         linked,

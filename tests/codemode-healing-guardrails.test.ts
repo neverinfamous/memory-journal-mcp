@@ -2786,7 +2786,7 @@ return { success: true, projectId };
             expect(parsed.relationships).toHaveLength(3)
             expect(parsed.relationships).toContainEqual({ targetId: 14522, relationType: 'evolves_from' })
             expect(parsed.relationships).toContainEqual({ targetId: 14605, relationType: 'references' })
-            expect(parsed.relationships).toContainEqual({ targetId: 14512, relationType: 'relates_to' })
+            expect(parsed.relationships).toContainEqual({ targetId: 14512, relationType: 'references' })
         })
 
         it('should fold non-numeric references text into content as markdown notes', async () => {

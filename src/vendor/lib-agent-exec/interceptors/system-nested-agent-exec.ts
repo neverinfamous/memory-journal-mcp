@@ -30,11 +30,19 @@ function isBareWrapperToken(arg: string): boolean {
   return !arg.includes('/') && !arg.includes('\\') && !arg.includes(':');
 }
 
+const AGENT_EXEC_HINT_RE = /agent-exec/i;
+
 export function findNestedAgentExecScript(
   args: readonly string[],
   startIdx = 0,
   outerCmdBasename?: string,
 ): { script: string; usedPackageFlag: boolean } | null {
+  let hasAgentExecHint = false;
+  for (let i = startIdx; i < args.length; i++) {
+    const a = args[i];
+    if (a !== undefined && AGENT_EXEC_HINT_RE.test(a)) { hasAgentExecHint = true; break; }
+  }
+  if (!hasAgentExecHint) return null;
   let sawSubcmd = false;
   let sawWrapper = false;
   let usedPackageFlag = false;

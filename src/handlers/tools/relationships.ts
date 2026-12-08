@@ -1,7 +1,7 @@
 /**
- * Relationships Tool Group - 2 tools
+ * Relationships Tool Group - 3 tools
  *
- * Tools: link_entries, visualize_relationships
+ * Tools: link_entries, unlink_entries, visualize_relationships
  */
 
 import type { ToolDefinition, ToolContext } from '../../types/index.js'
@@ -17,6 +17,7 @@ import { enforceTeamRbac, getCallerIdentity } from './team/rbac.js'
 import { executeTeamVisualizeRelationships } from './team/relationship-tools.js'
 import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { createUnlinkEntriesToolDefinition } from './relationship-unlink.js'
 import {
     normalizeLinkEntriesInput,
     normalizeVisualizeRelationshipsInput,
@@ -86,31 +87,29 @@ function executeLinkEntries(params: unknown, context: ToolContext): Record<strin
         if (targetError !== undefined) return targetError
 
         // Reverse direction (B->A when A->B exists) is intentionally allowed.
-        const { from_entry_id, to_entry_id, relationship_type } = input
-        const existing = db
-            .getRelationships(from_entry_id, wsId)
-            .find(
-                (r) =>
-                    r.fromEntryId === from_entry_id &&
-                    r.toEntryId === to_entry_id &&
-                    r.relationshipType === relationship_type
-            )
-        if (existing) {
-            return {
-                success: true,
-                relationship: existing,
-                duplicate: true,
-                message: 'Relationship already exists',
-            }
-        }
-        const relationship = db.linkEntries(
+        const rawRelationship = db.linkEntries(
             input.from_entry_id,
             input.to_entry_id,
             input.relationship_type,
             input.description,
             wsId
         )
-        return { success: true, relationship }
+        if (rawRelationship.duplicate === true) {
+            return {
+                success: true,
+                relationship: {
+                    id: rawRelationship.id,
+                    fromEntryId: rawRelationship.fromEntryId,
+                    toEntryId: rawRelationship.toEntryId,
+                    relationshipType: rawRelationship.relationshipType,
+                    description: rawRelationship.description,
+                    createdAt: rawRelationship.createdAt,
+                },
+                duplicate: true,
+                message: 'Relationship already exists',
+            }
+        }
+        return { success: true, relationship: rawRelationship }
     } catch (error) {
         if (input !== undefined) {
             const errMsg = error instanceof Error ? error.message : 'Unknown error'
@@ -217,51 +216,21 @@ function formatTeamVisualizePayload(
     input: VisualizeInput,
     teamRes: Record<string, unknown>
 ): Record<string, unknown> {
-    const rawNodes = parseTeamVisualizeNodes(teamRes['nodes'])
-    const rawEdges = parseTeamVisualizeEdges(teamRes['edges'])
-    const edges =
-        input.relationship_type !== undefined
-            ? rawEdges.filter((e) => e.type === input.relationship_type)
-            : rawEdges
-    let filteredNodes = rawNodes
-    if (input.relationship_type !== undefined) {
-        const connectedIds = new Set<number>()
-        for (const e of edges) {
-            connectedIds.add(e.from)
-            connectedIds.add(e.to)
-        }
-        if (input.entry_id !== undefined) {
-            connectedIds.add(input.entry_id)
-        }
-        filteredNodes = rawNodes.filter((n) => connectedIds.has(n.id))
-    }
-    const omitContent = !input.include_content
-    const nodes = omitContent
-        ? filteredNodes.map((n) => ({ id: n.id, label: `#${String(n.id)}` }))
-        : filteredNodes
+    const nodes = parseTeamVisualizeNodes(teamRes['nodes'])
+    const edges = parseTeamVisualizeEdges(teamRes['edges'])
+    const entryCount =
+        typeof teamRes['nodeCount'] === 'number' ? teamRes['nodeCount'] : nodes.length
+    const relationshipCount =
+        typeof teamRes['edgeCount'] === 'number' ? teamRes['edgeCount'] : edges.length
     const format = input.format
-    let mermaid: string | undefined
-    if (format !== 'edges') {
-        const needsRebuild = input.relationship_type !== undefined || omitContent
-        if (!needsRebuild && typeof teamRes['mermaid'] === 'string') {
-            mermaid = teamRes['mermaid']
-        } else {
-            const lines = ['graph LR']
-            for (const n of nodes) {
-                const nodeText = omitContent ? `#${String(n.id)}` : `#${String(n.id)}: ${n.label}`
-                lines.push(`  e${String(n.id)}["${nodeText}"]`)
-            }
-            for (const e of edges) {
-                const safeType = e.type.replace(/[\r\n`|]+/g, ' ')
-                lines.push(`  e${String(e.from)} -->|${safeType}| e${String(e.to)}`)
-            }
-            mermaid = `${lines.join('\n')}\n`
-        }
-    }
+    const mermaid =
+        format !== 'edges' && typeof teamRes['mermaid'] === 'string'
+            ? teamRes['mermaid']
+            : undefined
     return {
         success: true,
-        entry_count: nodes.length,
-        relationship_count: edges.length,
+        entry_count: entryCount,
+        relationship_count: relationshipCount,
         root_entry: input.entry_id ?? null,
         depth: input.depth,
         ...(mermaid !== undefined ? { mermaid } : {}),
@@ -291,7 +260,12 @@ function delegateTeamVisualizeRelationships(
         {
             ...(input.entry_id !== undefined ? { entry_id: input.entry_id } : {}),
             ...(input.tags?.[0] !== undefined ? { tag: input.tags[0] } : {}),
+            ...(input.relationship_type !== undefined
+                ? { relationship_type: input.relationship_type }
+                : {}),
             depth: input.depth,
+            include_content: input.include_content,
+            format: input.format,
             ...(input.project_number !== undefined ? { project_number: input.project_number } : {}),
             ...(input.workspace_id !== undefined ? { workspace_id: input.workspace_id } : {}),
         },
@@ -424,6 +398,7 @@ export function getRelationshipTools(context: ToolContext): ToolDefinition[] {
             },
             handler: (params: unknown) => executeLinkEntries(params, context),
         },
+        createUnlinkEntriesToolDefinition(context),
         {
             name: 'visualize_relationships',
             title: 'Visualize Relationships',

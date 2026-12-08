@@ -1,7 +1,6 @@
 // @ts-nocheck
 /**
- * [INTENT]: POSIX heredoc span discovery, PowerShell `<# ... #>` block-comment helpers,
- * and O(N) dialect line-continuation & comment strippers for `src/shell-ir/`.
+ * [INTENT]: POSIX heredoc span discovery and O(N) dialect line-continuation & comment strippers for `src/shell-ir/`.
  */
 import {
   type ShellDialect,
@@ -333,7 +332,7 @@ export function stripShellCommentsAndContinuations(
   source: string,
   dialect: ShellDialect,
   skipContinuations = false,
-): { clean: string; commentSpans: readonly ShellSpan[] } {
+): { clean: string; commentSpans: readonly ShellSpan[]; heredocs?: readonly PosixHeredocSpan[] } {
   const contStripped = skipContinuations
     ? source
     : (dialect === 'pwsh'
@@ -404,5 +403,6 @@ export function stripShellCommentsAndContinuations(
   return {
     clean: last === 0 ? contStripped : `${out}${contStripped.slice(last)}`,
     commentSpans,
+    ...(!isPwsh ? { heredocs } : {}),
   };
 }

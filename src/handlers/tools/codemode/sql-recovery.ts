@@ -19,6 +19,7 @@ import {
 import { cleanSqlText, parseSqlStatement } from '../../../codemode/sql-positional-binder.js'
 import { hasUnsupportedSqlTrailingClause } from '../../../codemode/sql-clause-validator.js'
 import { hasMultipleTopLevelSqlStatements } from '../../../codemode/sql-placeholder-helpers.js'
+import { safeJsonForJs } from './safe-json-js.js'
 import {
     parseCanonicalPositiveInt,
     parsePositiveProjectNumber,
@@ -181,23 +182,23 @@ function recoverSpecialTableSelect(
     if (tableName === 'relationships' || tableName === 'entry_relationships' || tableName === 'links') {
         const relParams: Record<string, unknown> = idVal !== undefined ? { entry_id: idVal, ...scopeFields } : { ...scopeFields }
         if (limitVal !== undefined) relParams['limit'] = limitVal
-        return `return await mj.relationships.visualizeRelationships(${JSON.stringify(relParams)});`
+        return `return await mj.relationships.visualizeRelationships(${safeJsonForJs(relParams)});`
     }
     if (tableName === 'audit_log' || tableName === 'audit' || tableName === 'audit_logs') {
         const auditParams: Record<string, unknown> = limitVal !== undefined ? { ...scopeFields, limit: limitVal } : scopeFields
-        return `return await mj.admin.searchAuditLog(${JSON.stringify(auditParams)});`
+        return `return await mj.admin.searchAuditLog(${safeJsonForJs(auditParams)});`
     }
     if (limitVal !== undefined) return null
     if (tableName === 'tags' || tableName === 'entry_tags' || tableName === 'journal_tags') {
-        return `return await mj.core.listTags(${JSON.stringify(scopeFields)});`
+        return `return await mj.core.listTags(${safeJsonForJs(scopeFields)});`
     }
     if (tableName === 'projects' || tableName === 'project_registry') {
-        return `return await mj.admin.listProjects(${JSON.stringify(scopeFields)});`
+        return `return await mj.admin.listProjects(${safeJsonForJs(scopeFields)});`
     }
     if (tableName === 'team_members' || tableName === 'members') {
-        return `return await mj.team.teamListMembers(${JSON.stringify(scopeFields)});`
+        return `return await mj.team.teamListMembers(${safeJsonForJs(scopeFields)});`
     }
-    return `return await mj.team.teamListAuthorAliases(${JSON.stringify(scopeFields)});`
+    return `return await mj.team.teamListAuthorAliases(${safeJsonForJs(scopeFields)});`
 }
 
 function hasAggregateSelectHead(cleanSql: string): boolean {
@@ -233,13 +234,13 @@ function recoverEntrySelect(
         if (Object.keys(scopeFields).length === 0) {
             return `return await mj.core.getEntryById({ entry_id: ${String(idVal)} });`
         }
-        return `return await mj.core.getEntryById(${JSON.stringify({ entry_id: idVal, ...scopeFields })});`
+        return `return await mj.core.getEntryById(${safeJsonForJs({ entry_id: idVal, ...scopeFields })});`
     }
     const searchQuery = extractTopLevelWhereLikeQuery(whereClause)
     if (searchQuery !== undefined) {
         const searchParams: Record<string, unknown> = { query: searchQuery, ...scopeFields }
         if (limitVal !== undefined) searchParams['limit'] = limitVal
-        return `return await mj.search.searchEntries(${JSON.stringify(searchParams)});`
+        return `return await mj.search.searchEntries(${safeJsonForJs(searchParams)});`
     }
     return null
 }
@@ -327,7 +328,7 @@ function recoverEntryUpdate(
         ...scopeFields,
         ...(whereProj !== undefined ? { project_number: whereProj } : {}),
     }
-    return `return await mj.admin.updateEntry(${JSON.stringify(updatePayload)});`
+    return `return await mj.admin.updateEntry(${safeJsonForJs(updatePayload)});`
 }
 
 /**
@@ -357,7 +358,7 @@ export function extractAndRecoverSqlCode(code: string): string | null {
     if (/^INSERT\s+INTO\b/i.test(cleanSql)) {
         const parsedInsert = parseSqlStatement(cleanSql, [])
         if (parsedInsert.action === 'create') {
-            return `return await mj.core.createEntry(${JSON.stringify(parsedInsert.params)});`
+            return `return await mj.core.createEntry(${safeJsonForJs(parsedInsert.params)});`
         }
         return null
     }
@@ -374,7 +375,7 @@ export function extractAndRecoverSqlCode(code: string): string | null {
         ) {
             return null
         }
-        return `return await mj.admin.deleteEntry(${JSON.stringify({ entry_id: idVal, ...scopeFields })});`
+        return `return await mj.admin.deleteEntry(${safeJsonForJs({ entry_id: idVal, ...scopeFields })});`
     }
     return null
 }

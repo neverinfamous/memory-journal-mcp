@@ -360,6 +360,9 @@ function resolveArrayForwarding(
 }
 
 function isInternalSlotBuiltin(val: unknown): boolean {
+    if (typeof val !== 'object' || val === null) return false
+    const proto: unknown = Object.getPrototypeOf(val)
+    if (proto === Object.prototype || proto === Array.prototype || proto === null) return false
     return (
         val instanceof Date ||
         val instanceof RegExp ||

@@ -198,29 +198,54 @@ function normalizeActiveThreadDedupKey(content: string, workspaceId?: string): s
     return stripClippedTrailingEllipsis(clipPreview(stripped, THREAD_PREVIEW_LENGTH))
 }
 
+/** Minimum normalized preview key length before cross-section `Latest:`/`Summary:` seeding suppresses active threads. */
+const ACTIVE_THREAD_CROSS_SECTION_MIN_KEY_LEN = 12
+
 /**
- * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs not already shown in
- * `Latest:`/`Summary:` and collapsing hubs whose normalized pre-clip previews match after hex
- * commit SHAs, digit runs, and trailing provenance-only parentheticals are masked/stripped
- * (e.g. `Pass 128 … (\`191eafa\`)` / `Pass 126 … (\`repo\`, commit \`429ecef\`)`, `Round N`,
- * `[CMS-0N]` series) to the first-ordered one.
+ * Pick up to `ACTIVE_THREAD_LIMIT` active threads, preferring hubs neither shown in
+ * `Latest:`/`Summary:` nor superseded (`evolves_from` / `resolved`) by a shown entry, and
+ * collapsing hubs whose normalized pre-clip previews match (`seenPreviews`, pre-seeded from
+ * unfenced `Latest:`/`Summary:` lines when `key.length >= 12`).
  */
-function selectActiveThreads(
+export function selectActiveThreads(
     rawThreads: readonly ActiveThreadRow[],
     shownIds: ReadonlySet<number>,
-    workspaceId?: string
+    workspaceId?: string,
+    shownUnfencedTexts?: readonly string[],
+    supersededIds?: ReadonlySet<number>
 ): ActiveThreadRow[] {
-    const ordered = [
-        ...rawThreads.filter((t) => !shownIds.has(t.entryId)),
-        ...rawThreads.filter((t) => shownIds.has(t.entryId)),
-    ]
-    const seenPreviews = new Set<string>()
+    const tier0: ActiveThreadRow[] = []
+    const tier1Superseded: ActiveThreadRow[] = []
+    const tier2Shown: ActiveThreadRow[] = []
+    for (const t of rawThreads) {
+        if (shownIds.has(t.entryId)) {
+            tier2Shown.push(t)
+        } else if (supersededIds?.has(t.entryId) === true) {
+            tier1Superseded.push(t)
+        } else {
+            tier0.push(t)
+        }
+    }
+    const ordered = [...tier0, ...tier1Superseded, ...tier2Shown]
+    const shownPreviewSeeds = new Set<string>()
+    if (shownUnfencedTexts !== undefined) {
+        for (const rawText of shownUnfencedTexts) {
+            const seedKey = normalizeActiveThreadDedupKey(rawText, workspaceId)
+            if (seedKey.length >= ACTIVE_THREAD_CROSS_SECTION_MIN_KEY_LEN) {
+                shownPreviewSeeds.add(seedKey)
+            }
+        }
+    }
+    const seenActivePreviews = new Set<string>()
     const selected: ActiveThreadRow[] = []
     for (const thread of ordered) {
         const key = normalizeActiveThreadDedupKey(thread.content, workspaceId)
         if (key.length > 0) {
-            if (seenPreviews.has(key)) continue
-            seenPreviews.add(key)
+            const isShownFallback = shownIds.has(thread.entryId)
+            if (seenActivePreviews.has(key) || (!isShownFallback && shownPreviewSeeds.has(key))) {
+                continue
+            }
+            seenActivePreviews.add(key)
         }
         selected.push(thread)
         if (selected.length >= ACTIVE_THREAD_LIMIT) break
@@ -353,7 +378,8 @@ export function buildGraphPivots(
     entryIds: readonly number[],
     commitHashes: readonly string[],
     now: number = Date.now(),
-    dirtyPaths?: readonly string[]
+    dirtyPaths?: readonly string[],
+    shownUnfencedTexts?: readonly string[]
 ): BriefingGraphPivots | undefined {
     const ctx: Partial<ResourceContext> | undefined = context
     const db = ctx?.db
@@ -375,8 +401,20 @@ export function buildGraphPivots(
     let activeThreads: BriefingActiveThread[] = []
     let threadsOk = false
     try {
-        const rawThreads = db.getActiveThreads(since, ACTIVE_THREAD_LIMIT * 2 + shownIds.size, ws)
-        const selected = selectActiveThreads(rawThreads, shownIds, ws)
+        const supersededIds =
+            entryIds.length > 0 && typeof db.getSupersededTargets === 'function'
+                ? db.getSupersededTargets(entryIds, ws)
+                : undefined
+        const fetchLimit =
+            ACTIVE_THREAD_LIMIT * 3 + shownIds.size + (supersededIds?.size ?? 0)
+        const rawThreads = db.getActiveThreads(since, fetchLimit, ws)
+        const selected = selectActiveThreads(
+            rawThreads,
+            shownIds,
+            ws,
+            shownUnfencedTexts,
+            supersededIds
+        )
         activeThreads = selected.map((t) => ({
             id: t.entryId,
             type: t.entryType,

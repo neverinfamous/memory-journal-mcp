@@ -65,6 +65,12 @@ export function applyCodemodeFixes2(file, fixedContent) {
       '| `searchTimestamp.hasScores`        | `true` — `search_entries` always includes `importanceScore` |'
     );
   }
+  if (file === 'test-cm-search-advanced-part-2b.md') {
+    fixedContent = fixedContent.replace(
+      /^- Default `sort_by` \(`timestamp`\) produces zero overhead — no `importanceScore` field present$/m,
+      '- Default `sort_by` (`timestamp`) produces zero overhead on `get_recent_entries` and `search_by_date_range` — no `importanceScore` field present (`search_entries` always attaches `importanceScore`)'
+    );
+  }
   if (file === 'test-cm-orchestration.md') {
     fixedContent = fixedContent.replace(
       /\/\/ Test code \(Execute with mj_execute_code repo parameter: 'memory-journal-mcp'\):/g,

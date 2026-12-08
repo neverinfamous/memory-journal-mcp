@@ -102,11 +102,12 @@ export function healEvalPayload(payload: ExecPayload, baseCwd?: string): void {
       healBroadFindEval(payload, getSplit);
       break;
     case 'rg':
-    case 'ripgrep':
+    case 'ripgrep': {
       unbundleQuotedSearchFlags(payload);
-      healUnquotedRgPattern(payload, getCwd, getSplit);
-      healEvalRgSegment(payload, getCwd, getSplit);
+      const rgTokens = healUnquotedRgPattern(payload, getCwd, getSplit);
+      healEvalRgSegment(payload, getCwd, getSplit, rgTokens);
       break;
+    }
     case 'grep':
     case 'egrep':
     case 'fgrep':
@@ -330,18 +331,18 @@ function healUnquotedRgPattern(
   payload: EvalPayload,
   getCwd: string | (() => string),
   getSplit: (code: string) => SplitSegment = splitFirstShellSegment,
-): void {
+): string[] | undefined {
   const { firstSegment, remainder } = getSplit(payload.code);
   const rgHead = firstSegment.trimStart().match(/^(?:rg|ripgrep)\s+(.*)$/i);
-  if (rgHead?.[1] === undefined) return;
+  if (rgHead?.[1] === undefined) return undefined;
   const tokens = shellTokens(rgHead[1]);
-  if (tokens === null) return;
+  if (tokens === null) return undefined;
   const flagTokens: string[] = [];
   const posTokens: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok === undefined || tok.length === 0) continue;
-    if (tok === '--' || SHELL_PIPE_OP_RE.test(tok)) return;
+    if (tok === '--' || SHELL_PIPE_OP_RE.test(tok)) return tokens;
     const shortPrefix = tok.startsWith('-') && !tok.startsWith('--') ? extractLeadingShortFlags('rg', tok) : '';
     const tailChar = shortPrefix.length > 1 ? shortPrefix[shortPrefix.length - 1] : '';
     if (
@@ -353,10 +354,10 @@ function healUnquotedRgPattern(
       tok.startsWith('--regexp=') ||
       tok.startsWith('--file=')
     ) {
-      return;
+      return tokens;
     }
     if (tok.startsWith('-')) {
-      if (posTokens.length > 0) return;
+      if (posTokens.length > 0) return tokens;
       flagTokens.push(tok);
       const takesSeparateVal = RG_EVAL_VALUE_FLAGS.has(tok)
         || (tok.length === shortPrefix.length && tailChar !== '' && RG_EVAL_VALUE_FLAGS.has(`-${tailChar}`));
@@ -369,14 +370,15 @@ function healUnquotedRgPattern(
     }
     posTokens.push(tok);
   }
-  if (posTokens.length < 3) return;
+  if (posTokens.length < 3) return tokens;
   const targetPath = posTokens[posTokens.length - 1];
   const wordTokens = posTokens.slice(0, -1);
-  if (targetPath === undefined || !RG_TARGET_PATH_LIKE_RE.test(targetPath)) return;
-  if (!wordTokens.every((w) => RG_PLAIN_WORD_RE.test(w)) || hasFileOrPathLikeWord(wordTokens, getCwd)) return;
+  if (targetPath === undefined || !RG_TARGET_PATH_LIKE_RE.test(targetPath)) return tokens;
+  if (!wordTokens.every((w) => RG_PLAIN_WORD_RE.test(w)) || hasFileOrPathLikeWord(wordTokens, getCwd)) return tokens;
   const flags = flagTokens.length > 0 ? `${flagTokens.join(' ')} ` : '';
   payload.code = `rg ${flags}"${wordTokens.join(' ')}" ${targetPath}${remainder}`;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Unquoted search pattern in eval 'rg' detected. Recombining into single quoted pattern... (Frictionless Recovery)\x1b[0m`);
+  return undefined;
 }
 
 function blockNativeEvalTools(trimmedCode: string): void {

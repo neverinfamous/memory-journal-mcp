@@ -55,6 +55,16 @@ const GIT_GUARD_LONG_VALUE_FLAGS: readonly string[] = [
   '--message', '--file', '--author', '--date', '--template', '--cleanup',
   '--trailer', '--fixup', '--reuse-message', '--reedit-message',
 ];
+const GIT_GUARD_LONG_VALUE_BY_PREFIX3: ReadonlyMap<string, readonly string[]> = (() => {
+  const m = new Map<string, string[]>();
+  for (const f of GIT_GUARD_LONG_VALUE_FLAGS) {
+    const k = f.slice(0, 3);
+    const list = m.get(k);
+    if (list !== undefined) list.push(f);
+    else m.set(k, [f]);
+  }
+  return m;
+})();
 const UNIFIED_FLAG_LIST: readonly string[] = ['--unified'];
 const SQUASH_FLAG_LIST: readonly string[] = ['--squash'];
 const SHORT_FLAG_RE_BY_CHARS: Readonly<Record<string, RegExp>> = {
@@ -106,7 +116,9 @@ function isGitGuardValueFlag(arg: string, booleanM: boolean, expectedCmd?: strin
   ) {
     return true;
   }
-  return matchesLongFlagOrPrefix(arg, GIT_GUARD_LONG_VALUE_FLAGS, 5);
+  if (!arg.startsWith('--') || arg.length < 5 || arg.includes('=')) return false;
+  const bucket = GIT_GUARD_LONG_VALUE_BY_PREFIX3.get(arg.slice(0, 3));
+  return bucket !== undefined && matchesLongFlagOrPrefix(arg, bucket, 5);
 }
 
 function findGitSubcmdFlagStart(args: readonly string[], expectedCmd?: string): number {
@@ -200,24 +212,33 @@ const RECEIVE_PACK_SUBCMDS: ReadonlySet<string> = new Set(['push', 'send-pack'])
 
 export function isDangerousTransportOrExecArg(arg: string, cmd: string): boolean {
   if (!arg.startsWith('-')) return false;
-  const eqIdx = arg.indexOf('=');
-  const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
-  const uploadMin = UPLOAD_PACK_SUBCMDS.has(cmd) ? '--u' : '--upl';
-  const receiveMin = RECEIVE_PACK_SUBCMDS.has(cmd) ? '--rec' : '--rece';
-  if (flagPart.startsWith(uploadMin) && '--upload-pack'.startsWith(flagPart)) return true;
-  if (flagPart.startsWith(receiveMin) && '--receive-pack'.startsWith(flagPart)) return true;
-  if (EXEC_SUBCMD_SET.has(cmd) && flagPart.startsWith('--e') && '--exec'.startsWith(flagPart)) return true;
-  if (cmd === 'rebase' && !arg.startsWith('--') && arg.length > 1) {
+  if (arg.startsWith('--')) {
+    const c2 = arg.charCodeAt(2);
+    if (c2 !== 117 && c2 !== 114 && c2 !== 101) return false;
+    const eqIdx = arg.indexOf('=');
+    const flagPart = eqIdx === -1 ? arg : arg.slice(0, eqIdx);
+    if (c2 === 117) {
+      const uploadMin = UPLOAD_PACK_SUBCMDS.has(cmd) ? '--u' : '--upl';
+      return flagPart.startsWith(uploadMin) && '--upload-pack'.startsWith(flagPart);
+    }
+    if (c2 === 114) {
+      const receiveMin = RECEIVE_PACK_SUBCMDS.has(cmd) ? '--rec' : '--rece';
+      return flagPart.startsWith(receiveMin) && '--receive-pack'.startsWith(flagPart);
+    }
+    return EXEC_SUBCMD_SET.has(cmd) && '--exec'.startsWith(flagPart);
+  }
+  if (arg.length <= 1) return false;
+  if (cmd === 'rebase') {
     const cut = arg.search(REBASE_INLINE_VAL_RE);
     const cluster = cut === -1 ? arg : arg.slice(0, cut);
     return cluster.includes('x');
   }
-  if (cmd === 'clone' && !arg.startsWith('--') && arg.length > 1) {
+  if (cmd === 'clone') {
     const cut = arg.search(CLONE_INLINE_VAL_RE);
     const cluster = cut === -1 ? arg : arg.slice(0, cut);
     return cluster.includes('u');
   }
-  if (cmd === 'ls-remote' && !arg.startsWith('--') && arg.length > 1) {
+  if (cmd === 'ls-remote') {
     const cut = arg.indexOf('o');
     const cluster = cut === -1 ? arg : arg.slice(0, cut);
     return cluster.includes('u');
@@ -232,21 +253,25 @@ function scanShortClusterGitFlags(
   checkShortE: boolean,
   checkInteractive: boolean,
   checkPatch: boolean,
-): { hasEdit: boolean; hasInteractive: boolean; hasPatch: boolean; consumesNext: boolean } {
+): { hasEdit: boolean; hasInteractive: boolean; hasPatch: boolean; consumesNext: boolean } | null {
   const reqValIdx = a.search(booleanM ? INLINE_F_RE : (INLINE_VAL_RE_BY_CMD.get(cmd) ?? (cmd === 'clone' ? CLONE_INLINE_VAL_RE : INLINE_DEFAULT_MF_RE)));
   const optValRe = booleanM ? undefined : INLINE_OPT_VAL_RE_BY_CMD.get(cmd);
   const optValIdx = optValRe !== undefined ? a.search(optValRe) : -1;
   const optWins = optValIdx !== -1 && (reqValIdx === -1 || optValIdx < reqValIdx);
   const cutIdx = optWins ? optValIdx : reqValIdx;
-  const shortCluster = cutIdx === -1 ? a : a.slice(0, cutIdx);
   const consumesNext = !optWins && reqValIdx === a.length - 1;
-  if (shortCluster.length <= 1) return { hasEdit: false, hasInteractive: false, hasPatch: false, consumesNext };
-  return {
-    hasEdit: checkShortE && SHORT_FLAG_RE_BY_CHARS['e']?.test(shortCluster) === true,
-    hasInteractive: checkInteractive && SHORT_FLAG_RE_BY_CHARS['i']?.test(shortCluster) === true,
-    hasPatch: checkPatch && SHORT_FLAG_RE_BY_CHARS['p']?.test(shortCluster) === true,
-    consumesNext,
-  };
+  if (!checkShortE && !checkInteractive && !checkPatch) {
+    return consumesNext ? { hasEdit: false, hasInteractive: false, hasPatch: false, consumesNext: true } : null;
+  }
+  const shortCluster = cutIdx === -1 ? a : a.slice(0, cutIdx);
+  if (shortCluster.length <= 1) {
+    return consumesNext ? { hasEdit: false, hasInteractive: false, hasPatch: false, consumesNext: true } : null;
+  }
+  const hasEdit = checkShortE && SHORT_FLAG_RE_BY_CHARS['e']?.test(shortCluster) === true;
+  const hasInteractive = checkInteractive && SHORT_FLAG_RE_BY_CHARS['i']?.test(shortCluster) === true;
+  const hasPatch = checkPatch && SHORT_FLAG_RE_BY_CHARS['p']?.test(shortCluster) === true;
+  if (!hasEdit && !hasInteractive && !hasPatch && !consumesNext) return null;
+  return { hasEdit, hasInteractive, hasPatch, consumesNext };
 }
 
 function scanGitSubcmdFlags(cmd: string | undefined, args: readonly string[], preSubcmdIdx?: number): GitSubcmdFlagScan {
@@ -281,10 +306,12 @@ function scanGitSubcmdFlags(cmd: string | undefined, args: readonly string[], pr
     }
     if (checkEdit && a === '-e') scan.hasEdit = true;
     const sc = scanShortClusterGitFlags(a, cmd, booleanM, checkShortE, checkInteractive, checkPatch);
-    if (sc.hasEdit) scan.hasEdit = true;
-    if (sc.hasInteractive) scan.hasInteractive = true;
-    if (sc.hasPatch) scan.hasPatch = true;
-    if (sc.consumesNext) i++;
+    if (sc !== null) {
+      if (sc.hasEdit) scan.hasEdit = true;
+      if (sc.hasInteractive) scan.hasInteractive = true;
+      if (sc.hasPatch) scan.hasPatch = true;
+      if (sc.consumesNext) i++;
+    }
   }
   return scan;
 }

@@ -38,6 +38,20 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         )
     }
 
+    unlinkEntries(
+        fromEntryId: number,
+        toEntryId: number,
+        relationshipType?: RelationshipType,
+        workspaceId?: string
+    ): { deletedCount: number } {
+        return this.relationshipsMgr.unlinkEntries(
+            fromEntryId,
+            toEntryId,
+            relationshipType,
+            workspaceId
+        )
+    }
+
     getRelationships(entryId: number, workspaceId?: string): Relationship[] {
         return this.relationshipsMgr.getRelationships(entryId, workspaceId)
     }
@@ -73,6 +87,10 @@ export class AdapterDelegates extends AdapterBaseDelegates {
 
     getActiveThreads(sinceIso: string, limit: number, workspaceId?: string): ActiveThreadRow[] {
         return this.relationshipsMgr.getActiveThreads(sinceIso, limit, workspaceId)
+    }
+
+    getSupersededTargets(sourceIds: readonly number[], workspaceId?: string): Set<number> {
+        return this.relationshipsMgr.getSupersededTargets(sourceIds, workspaceId)
     }
 
     getRecentLinkageStats(sinceIso: string, workspaceId?: string): RecentLinkageStats {

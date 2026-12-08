@@ -25,8 +25,8 @@
         "uncommitted.ts",
         "AGENT_README.md"
       ],
-      "syncedAt": "2026-12-03T01:45:49.823Z",
-      "syncedFromCommit": "77dcb1ebf2a3038df0f238c5942c0cccf6f907f9"
+      "syncedAt": "2026-12-08T10:21:41.662Z",
+      "syncedFromCommit": "9a2c012b39002ada4368aded9307e995f46ceba6"
     },
     "lib-agent-exec": {
       "source": "src",
@@ -50,6 +50,7 @@
         "cwd-module-resolver.mjs",
         "environment.ts",
         "eval-healer.ts",
+        "eval-sql-healer.ts",
         "execution-engine.ts",
         "exit-code-policy.ts",
         "help.ts",
@@ -180,8 +181,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-06T18:37:26.075Z",
-      "syncedFromCommit": "d23dd7e54ceb2a3dcd2e3924850ca381f2385749"
+      "syncedAt": "2026-12-08T10:21:41.662Z",
+      "syncedFromCommit": "ec6c2f0dcdd5f53a9981444c26aa7020529c5438"
     },
     "commit": {
       "source": ".agents/scripts",
@@ -197,8 +198,8 @@
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-06T11:37:06.243Z",
-      "syncedFromCommit": "e03e1bb45c514ede3627cb42ee92c4cfd13b8796"
+      "syncedAt": "2026-12-08T10:21:41.662Z",
+      "syncedFromCommit": "4186a6f046a87058b0e2b776a4565aa9616cf90b"
     }
   }
 }

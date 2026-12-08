@@ -26,13 +26,14 @@
 
 | Test                  | Command/Action                                                                                                                    | Expected Result                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Link entries          | `team_link_entries(workspace_id: "test-ws", from_entry_id: <A>, to_entry_id: <B>, relationship_type: "references")`                     | `success: true`, `relationship` object               |
-| Link with description | `team_link_entries(workspace_id: "test-ws", from_entry_id: <A>, to_entry_id: <B>, relationship_type: "implements", description: "...")` | Relationship created with `description`              |
-| Duplicate link        | Call `team_link_entries(workspace_id: "test-ws")` again with same params                                                                | `duplicate: true`, `message`                         |
-| Link nonexistent      | `team_link_entries(workspace_id: "test-ws", from_entry_id: 999999, to_entry_id: <B>, ...)`                                              | Structured error: `{ success: false, error: "..." }` |
-| Visualize by entry    | `team_visualize_relationships(workspace_id: "test-ws", entry_id: <A>)`                                                            | `mermaid` string, `nodeCount`, `edgeCount`           |
-| Visualize by tag      | `team_visualize_relationships(workspace_id: "test-ws", tag: "team-test")`                                                               | Mermaid diagram scoped to tag                        |
-| Visualize nonexistent | `team_visualize_relationships(workspace_id: "test-ws", entry_id: 999999)`                                                         | Structured error or empty diagram                    |
+| Link entries          | `team_link_entries(workspace_id: "test-ws", project_number: 999, from_entry_id: <A>, to_entry_id: <B>, relationship_type: "references")` | `success: true`, `relationship` object (all 9 aliases normalize) |
+| Link with description | `team_link_entries(workspace_id: "test-ws", project_number: 999, from_entry_id: <A>, to_entry_id: <B>, relationship_type: "implements", description: "...")` | Relationship created with `description`              |
+| Duplicate link        | Call `team_link_entries` again with same params                                                                                   | Atomic `duplicate: true`, `message`                  |
+| Unlink specific/all   | `team_unlink_entries(workspace_id: "test-ws", project_number: 999, from_entry_id: <A>, to_entry_id: <B>, relationship_type: "references")` (plus omitted `relationship_type` & repeat `0`-match) | `deleted: true, deleted_count: 1`, repeat `deleted: false, deleted_count: 0`, RBAC `member` own-entry vs `admin` |
+| Link/unlink missing   | `team_link_entries` / `team_unlink_entries` with `from_entry_id: 999999`                                                          | Structured error: `{ success: false, code: "RESOURCE_NOT_FOUND" }` |
+| Visualize by entry    | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: <A>, relationship_type: "implements", include_content: false, format: "both")` | `mermaid` string (`graph LR` with typed arrows), `nodeCount`, `edgeCount`, `nodes`, `edges` |
+| Visualize by tag      | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, tag: "team-test")`                                    | Mermaid diagram scoped to tag                        |
+| Visualize nonexistent | `team_visualize_relationships(workspace_id: "test-ws", project_number: 999, entry_id: 999999)`                                    | Structured `RESOURCE_NOT_FOUND` error                |
 
 ---
 

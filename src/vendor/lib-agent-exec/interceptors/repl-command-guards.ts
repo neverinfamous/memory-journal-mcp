@@ -419,6 +419,7 @@ export function guardDirectCommandMode(ctx: ExecutionContext, isSyntheticShellBo
   if ((targetCmd === 'lua' || targetCmd === 'lua.exe') && hasLuaInteractiveFlag(targetArgs)) {
     blockExecution(`You attempted to start ${targetCmd} with interactive flag (-i/--interactive).`, [`Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`]);
   }
+  // [INVARIANT]: Direct targets strip flags in-place, whereas wrapped/synthetic targetArgs is a detached copy that cannot mutate payload.args and must fail-closed.
   if (isDirectTarget && !isSyntheticShellBody) {
     stripNonSshInteractiveFlags(cmdBasename, args);
     payload.args = args;

@@ -10,7 +10,17 @@ import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 /** A relationship request as accepted by the create tools (after schema parsing). */
 interface RequestedRelationship {
     targetId: number
-    relationType: RelationshipType | 'resolves' | 'relates_to' | 'depends_on' | 'builds_on'
+    relationType:
+        | RelationshipType
+        | 'resolves'
+        | 'relates_to'
+        | 'related_to'
+        | 'duplicates'
+        | 'depends_on'
+        | 'builds_on'
+        | 'continues'
+        | 'evolves'
+        | 'supersedes'
     description?: string | undefined
 }
 
@@ -36,10 +46,15 @@ function toCanonicalRelationType(relationType: RequestedRelationship['relationTy
         case 'resolves':
             return 'resolved'
         case 'relates_to':
+        case 'related_to':
+        case 'duplicates':
             return 'references'
         case 'depends_on':
             return 'blocked_by'
         case 'builds_on':
+        case 'continues':
+        case 'evolves':
+        case 'supersedes':
             return 'evolves_from'
         case 'blocked_by':
         case 'caused':
@@ -68,6 +83,23 @@ function lookupTargetProjectNumber(
     return target?.projectNumber
 }
 
+function deduplicateRequestedRelationships(
+    relationships: readonly RequestedRelationship[]
+): RequestedRelationship[] {
+    const byPair = new Map<string, RequestedRelationship>()
+    for (const rel of relationships) {
+        const canonical = toCanonicalRelationType(rel.relationType)
+        const key = `${String(rel.targetId)}:${canonical}`
+        const existing = byPair.get(key)
+        if (existing === undefined) {
+            byPair.set(key, { ...rel, relationType: canonical })
+        } else if (existing.description === undefined && rel.description !== undefined) {
+            byPair.set(key, { ...existing, description: rel.description })
+        }
+    }
+    return Array.from(byPair.values())
+}
+
 /**
  * Link `entryId` to each requested target and return a warning per link that failed,
  * so the caller can report dropped relationships instead of claiming a clean success.
@@ -82,19 +114,20 @@ export function linkRequestedRelationships(
 ): string[] {
     const warnings: string[] = []
     if (relationships === undefined || relationships.length === 0) return warnings
+    const deduped = deduplicateRequestedRelationships(relationships)
 
     const prefetchedTargets =
         prefetchedTargetsOverride ??
         (projectNumber !== undefined &&
-        relationships.length > 1 &&
+        deduped.length > 1 &&
         typeof db.getEntriesByIds === 'function'
             ? db.getEntriesByIds(
-                  Array.from(new Set(relationships.map((rel) => rel.targetId))),
+                  Array.from(new Set(deduped.map((rel) => rel.targetId))),
                   workspaceId
               )
             : undefined)
 
-    for (const rel of relationships) {
+    for (const rel of deduped) {
         try {
             const targetProject =
                 projectNumber !== undefined

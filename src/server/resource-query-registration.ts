@@ -18,11 +18,11 @@ import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { getBaseUri } from '../handlers/resources/fencing-helpers.js'
 import type { ResourceDefinition, ResourceReadHandler } from './registration.js'
 
-const pendingResourceReadUriStorage = new AsyncLocalStorage<URL>()
-interface ResourceReadTelemetryState {
+interface ResourceReadRequestState {
+    uri?: URL
     recorded: boolean
 }
-const pendingResourceReadTelemetryStorage = new AsyncLocalStorage<ResourceReadTelemetryState>()
+const pendingResourceReadStorage = new AsyncLocalStorage<ResourceReadRequestState>()
 const wrappedResourceServers = new WeakSet()
 
 /**
@@ -30,7 +30,7 @@ const wrappedResourceServers = new WeakSet()
  * in `createResourceReadHandler` so `attachResourceQueryHandler` does not double-count.
  */
 export function markResourceReadTelemetryRecorded(): void {
-    const state = pendingResourceReadTelemetryStorage.getStore()
+    const state = pendingResourceReadStorage.getStore()
     if (state !== undefined) {
         state.recorded = true
     }
@@ -80,7 +80,7 @@ export function createAuditedResourceCallback(
                 'ServerRuntime is logically required for secure resource execution.'
             )
         }
-        const effectiveUri = pendingResourceReadUriStorage.getStore() ?? matchedUri
+        const effectiveUri = pendingResourceReadStorage.getStore()?.uri ?? matchedUri
         const auditLog = runtime.auditLogger
         enforceAccessBoundary(effectiveUri.href, 'resource', resDef.capabilities, auditLog)
         const forceAudit =
@@ -108,7 +108,7 @@ export function createAuditedResourceCallback(
 function recordUnrecordedResourceError(
     runtime: ServerRuntime | undefined,
     rawUri: string,
-    telemetryState: ResourceReadTelemetryState
+    telemetryState: ResourceReadRequestState
 ): void {
     if (
         runtime === undefined ||
@@ -127,14 +127,18 @@ async function executeResourceReadWithTelemetry(
     request: unknown,
     extra: unknown,
     rawUri: string,
-    runtime: ServerRuntime | undefined
+    runtime: ServerRuntime | undefined,
+    parsedUri?: URL
 ): Promise<unknown> {
-    const telemetryState: ResourceReadTelemetryState = { recorded: false }
-    return pendingResourceReadTelemetryStorage.run(telemetryState, async () => {
+    const requestState: ResourceReadRequestState = {
+        recorded: false,
+        ...(parsedUri !== undefined ? { uri: parsedUri } : {}),
+    }
+    return pendingResourceReadStorage.run(requestState, async () => {
         try {
             return await originalHandler(request, extra)
         } catch (error) {
-            recordUnrecordedResourceError(runtime, rawUri, telemetryState)
+            recordUnrecordedResourceError(runtime, rawUri, requestState)
             throw error
         }
     })
@@ -185,14 +189,13 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
                 uri: strippedUri,
             },
         }
-        return pendingResourceReadUriStorage.run(parsedUri, () =>
-            executeResourceReadWithTelemetry(
-                originalHandler,
-                sanitizedRequest,
-                extra,
-                rawUri,
-                runtime
-            )
+        return executeResourceReadWithTelemetry(
+            originalHandler,
+            sanitizedRequest,
+            extra,
+            rawUri,
+            runtime,
+            parsedUri
         )
     })
 }

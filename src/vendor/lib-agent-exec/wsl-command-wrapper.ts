@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   collectArgJsonValueIndices,
+  collectJqFilterQuoteExemptIndices,
   collectSearchLiteralQuoteExemptIndices,
   findWslShellInlineScriptIndex,
   stripRedundantArgQuotes,
@@ -235,6 +236,7 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
   const searchLiteralExempt = !hasOuterQuotes
     ? null
     : collectSearchLiteralQuoteExemptIndices(wslCmd, args, patternExprIdx);
+  const jqFilterExempt = !hasOuterQuotes ? null : collectJqFilterQuoteExemptIndices(wslCmd, args);
   const argJsonValues = baseNoExe === 'jq' || baseNoExe === 'yq' ? collectArgJsonValueIndices(wslCmd, args) : null;
   const inlineScriptIdx = findWslShellInlineScriptIndex(baseNoExe, args);
 
@@ -246,7 +248,7 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
     if (!((inlineScriptIdx !== -1 && idx === inlineScriptIdx) || argJsonValues?.has(idx) === true || searchLiteralExempt?.has(idx) === true)) {
       if (
         !alreadyStrippedQuotes && (
-          (next.startsWith('"') && hasBalancedWrappingQuotes(next, '"')) ||
+          (next.startsWith('"') && jqFilterExempt?.has(idx) !== true && hasBalancedWrappingQuotes(next, '"')) ||
           (next.startsWith("'") && hasBalancedWrappingQuotes(next, "'"))
         )
       ) {
@@ -458,6 +460,7 @@ export function wrapFinalWslCommand(
   ({ cmd: wslCmd, args: wslArgs } = rewriteWslShellEntrypoint(wslCmd, wslArgs, hasWslCmdSep, wslCmdBase, payload, tempScriptPath));
 
   const isTildeScript = payload.type === 'script' && tempScriptPath === null && payload.scriptPath.startsWith('~/');
+  // [INVARIANT]: Keep the tilde-subdir 'sh -c' literal identical to WSL_TILDE_SH_SCRIPT in process-manager.ts or WSL2 process-group reaping silently breaks.
   const finalArgs: string[] = isTildeSubdir
     ? ['--cd', wslCwd, '-e', 'sh', '-c', 'cd -- "$1" && shift && exec "$@"', '_', tildeSubdirRel, 'env']
     : ['--cd', wslCwd, '-e', 'env'];

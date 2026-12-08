@@ -41,6 +41,7 @@ const updateEmpty = await mj.team.teamUpdateEntry({ workspace_id: "test-ws" })
 const deleteEmpty = await mj.team.teamDeleteEntry({ workspace_id: "test-ws" })
 const mergeEmpty = await mj.team.teamMergeTags({ workspace_id: "test-ws" })
 const linkEmpty = await mj.team.teamLinkEntries({ workspace_id: "test-ws" })
+const unlinkEmpty = await mj.team.teamUnlinkEntries({ workspace_id: "test-ws" })
 const vizEmpty = await mj.team.teamVisualizeRelationships({ workspace_id: "test-ws" })
 const exportEmpty = await mj.team.teamExportEntries({ workspace_id: "test-ws" })
 const backupEmpty = await mj.team.teamBackup({})
@@ -74,6 +75,7 @@ return {
   deleteEmptyError: deleteEmpty.success === false,
   mergeEmptyError: mergeEmpty.success === false,
   linkEmptyError: linkEmpty.success === false,
+  unlinkEmptyError: unlinkEmpty.success === false,
   vizOk: vizEmpty.success === false || Array.isArray(vizEmpty.nodes),
   exportOk: exportEmpty.success === false || typeof exportEmpty.count === 'number',
   backupOk: backupEmpty.success === false || typeof backupEmpty.filename === 'string',

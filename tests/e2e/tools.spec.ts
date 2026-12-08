@@ -165,7 +165,7 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
         const listResponse = await client.listTools()
         const canonicalSet = new Set(getAllToolNames())
         const canonicalListed = listResponse.tools.filter((t) => canonicalSet.has(t.name))
-        expect(canonicalListed).toHaveLength(110)
+        expect(canonicalListed).toHaveLength(112)
 
         const codeModeTool = listResponse.tools.find((t) => t.name === 'mj_execute_code')
         expect(codeModeTool).toBeDefined()
@@ -182,7 +182,7 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
         const listResponse = await client.listTools()
         const canonicalSet = new Set(getAllToolNames())
         const canonicalListed = listResponse.tools.filter((t) => canonicalSet.has(t.name))
-        expect(canonicalListed).toHaveLength(110)
+        expect(canonicalListed).toHaveLength(112)
 
         for (const tool of listResponse.tools) {
             expect(

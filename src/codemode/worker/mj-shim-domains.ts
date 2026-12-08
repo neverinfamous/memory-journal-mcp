@@ -146,10 +146,10 @@ export function createGetReadFindInterceptor(
             }
         }
         if (arg !== null && typeof arg === 'object') {
-            if ('entry_id' in arg || 'id' in arg) {
+            if (Reflect.get(arg, 'entry_id') !== undefined || Reflect.get(arg, 'id') !== undefined) {
                 return isCallable(getFn) ? getFn(...args) : undefined
             }
-            if ('query' in arg || 'tags' in arg || 'search' in arg || 'text' in arg || 'q' in arg) {
+            if (['query', 'tags', 'search', 'text', 'q'].some((k) => Reflect.get(arg, k) !== undefined)) {
                 return isCallable(searchFn) ? searchFn(...args) : undefined
             }
         }

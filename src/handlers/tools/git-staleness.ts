@@ -20,6 +20,7 @@ import {
 import { resolveStalenessBaseline } from './git-staleness-noise.js'
 import {
     assertAnchorWithinRealWorkspaceRoot,
+    buildCachedCommitCounter,
     flushPendingAnchorUpdates,
     formatStalenessResponse,
     isOutsideRoot,
@@ -70,12 +71,11 @@ export async function readLatestGitTag(cwd: string): Promise<string | null> {
     }
 }
 
-async function pathExistsAsync(targetPath: string): Promise<boolean> {
+async function tryRealpathAsync(targetPath: string): Promise<string | undefined> {
     try {
-        await fs.promises.access(targetPath)
-        return true
+        return await fs.promises.realpath(targetPath)
     } catch {
-        return false
+        return undefined
     }
 }
 
@@ -311,25 +311,6 @@ async function runAnchorChunksSequentially(
     return rows
 }
 
-function buildCachedCommitCounter(
-    repoRoot: string,
-    countCommitsSince: (anchorPath: string, since: string, cwd: string) => Promise<number>,
-    fastLookup?: (anchorPath: string, since: string) => number | undefined
-): (anchorPath: string, since: string) => Promise<number> {
-    const cache = new Map<string, Promise<number>>()
-    return (anchorPath: string, since: string): Promise<number> => {
-        const fastCount = fastLookup?.(anchorPath, since)
-        if (fastCount !== undefined) return Promise.resolve(fastCount)
-        const key = `${anchorPath}\0${since}`
-        let pending = cache.get(key)
-        if (pending === undefined) {
-            pending = countCommitsSince(anchorPath, since, repoRoot)
-            cache.set(key, pending)
-        }
-        return pending
-    }
-}
-
 /** Evaluate all anchors in a single workspace and report whether it was skipped for missing a path. */
 export async function evaluateWorkspaceAnchors(options: {
     db: IDatabaseAdapter
@@ -340,6 +321,7 @@ export async function evaluateWorkspaceAnchors(options: {
     sessionId?: string | undefined
     includeInvalidated?: boolean | undefined
     registry: ToolHandlerConfig['projectRegistry'] | undefined
+    allowedIoRoots?: readonly string[] | undefined
     maxRecentEntries?: number | undefined
     maxCommitsPerAnchor?: number | undefined
     countCommitsSince: (anchorPath: string, since: string, cwd: string) => Promise<number>
@@ -348,12 +330,16 @@ export async function evaluateWorkspaceAnchors(options: {
         | undefined
 }): Promise<{ rows: StalenessCheckRow[]; skipped: boolean }> {
     const {
-        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false, registry, maxRecentEntries,
+        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false, registry, allowedIoRoots, maxRecentEntries,
         maxCommitsPerAnchor = 25, countCommitsSince, prefetchCommitsSince,
     } = options
     const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
     const registryPath = registry?.[canonicalWs]?.path
-    if (registryPath === undefined || registryPath.length === 0 || !(await pathExistsAsync(registryPath))) {
+    const precomputedRealRoot =
+        registryPath !== undefined && registryPath.length > 0
+            ? await tryRealpathAsync(path.resolve(registryPath))
+            : undefined
+    if (registryPath === undefined || registryPath.length === 0 || precomputedRealRoot === undefined) {
         if (rawWs?.trim() === '*') return { rows: [], skipped: true }
         throw new ValidationError(
             registryPath !== undefined && registryPath.length > 0
@@ -363,10 +349,6 @@ export async function evaluateWorkspaceAnchors(options: {
     }
 
     const resolvedRoot = path.resolve(registryPath)
-    const [precomputedRealRoot, companionWiki] = await Promise.all([
-        fs.promises.realpath(resolvedRoot).catch(() => resolvedRoot),
-        resolveCompanionWikiRoot(resolvedRoot),
-    ])
     const targets = collectStalenessTargetsForWorkspace(
         db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
     )
@@ -386,6 +368,7 @@ export async function evaluateWorkspaceAnchors(options: {
         }
     }
 
+    const companionWiki = anchorJobs.length > 0 ? await resolveCompanionWikiRoot(resolvedRoot, allowedIoRoots) : undefined
     const fastLookup = await resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince)
     const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
     const wikiFallback: CompanionWikiFallback | undefined =
@@ -398,14 +381,7 @@ export async function evaluateWorkspaceAnchors(options: {
             : undefined
     const pendingUpdates: { anchorId: number; status: AnchorStatus }[] = []
     const rows = await runAnchorChunksSequentially(
-        db,
-        anchorJobs,
-        registryPath,
-        cachedCountCommits,
-        wsId,
-        precomputedRealRoot,
-        pendingUpdates,
-        wikiFallback
+        db, anchorJobs, registryPath, cachedCountCommits, wsId, precomputedRealRoot, pendingUpdates, wikiFallback
     )
     flushPendingAnchorUpdates(db, wsId, pendingUpdates)
     return { rows, skipped: false }
@@ -446,6 +422,7 @@ export async function runCheckEntryStaleness(
                     includeInvalidated,
                     ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
                     registry,
+                    ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
                     maxRecentEntries,
                     maxCommitsPerAnchor,
                     countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),

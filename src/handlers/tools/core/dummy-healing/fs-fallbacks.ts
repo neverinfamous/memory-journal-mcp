@@ -49,7 +49,8 @@ async function runFilesystemGrepSearch(
     filePattern: string | undefined,
     caseInsensitive: boolean,
     isRegex: boolean,
-    allowedRoots: string[]
+    allowedRoots: string[],
+    alreadyValidatedDir = false
 ): Promise<unknown> {
     let stat: fs.Stats | null
     try {
@@ -81,7 +82,9 @@ async function runFilesystemGrepSearch(
                 isRegex,
             })
         } else {
-            await assertSafeDirectoryPathAsync(searchPath, allowedRoots)
+            if (!alreadyValidatedDir) {
+                await assertSafeDirectoryPathAsync(searchPath, allowedRoots)
+            }
             matches = await searchDirectoryAsync(searchPath, query, {
                 filePattern,
                 caseInsensitive,
@@ -233,7 +236,8 @@ export async function handleGrepSearch(
             filePattern,
             caseInsensitive,
             isRegex,
-            allowedRoots
+            allowedRoots,
+            true
         )
     }
 
@@ -242,7 +246,7 @@ export async function handleGrepSearch(
 
     return {
         success: false,
-        error: `Directory '${searchPath}' was not found or yielded 0 matches for '${query}'.`,
+        error: `No 'search_path' was provided and journal search fallback was unavailable or yielded 0 matches for '${query}'.`,
         code: 'RESOURCE_NOT_FOUND',
         category: 'resource',
         suggestion: "Provide a valid 'search_path' for codebase search or use 'search_entries' for journal search.",
@@ -335,7 +339,6 @@ export async function handleListDir(
     }
 
     try {
-        await fs.promises.stat(dirToRead)
         const entries = await listBoundedDirectoryEntries(dirToRead)
         return {
             success: true,

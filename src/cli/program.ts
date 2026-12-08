@@ -1,6 +1,7 @@
 import { Command, type Help, type Option } from 'commander'
 import type { ZodType } from 'zod'
 import { VERSION } from '../version.js'
+import { formatCliError } from './commands/cli-output.js'
 import {
     extractCommitForwardArgs,
     normalizeCliArgv,
@@ -219,7 +220,7 @@ export function withValidation<T>(
                 process.stderr.write(`\x1b[31mValidation Error:\x1b[0m\n`);
                 err.issues.forEach((e: { path: PropertyKey[]; message: string }) => {
                     const path = e.path.length > 0 ? e.path.map(String).join('.') + ': ' : '';
-                    process.stderr.write(`  - ${path}${e.message}\n`);
+                    process.stderr.write(`  - ${path}${formatCliError(e.message)}\n`);
                 });
                 process.stderr.write('\n');
                 command.help({ error: true });

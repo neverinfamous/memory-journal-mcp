@@ -31,7 +31,8 @@ import { getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.j
 type RepoMapCliOptions = z.infer<typeof adminRepoMapOptionsSchema>
 
 function resolveDefaultCliRepoTarget(
-    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
+    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions'],
+    explicitDefaultProject?: number
 ): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
     const registry = serverOptions.projectRegistry
     const explicitDefaultWs = serverOptions.defaultWorkspaceId?.trim()
@@ -57,6 +58,12 @@ function resolveDefaultCliRepoTarget(
         if (entry?.path === undefined || entry.path.trim() === '') {
             throw new Error(`Registered project '${matchedDefault}' has no local 'path' configured.`)
         }
+        assertMatchingDefaultProject(
+            explicitDefaultProject,
+            matchedDefault,
+            entry.project_number,
+            registry
+        )
         const projectNumber =
             entry.project_number ??
             resolveOwnedDefaultProjectNumber(serverOptions, matchedDefault, registry)
@@ -71,6 +78,28 @@ function resolveDefaultCliRepoTarget(
         workspaceId: defaultWs,
         ...(ownedDefaultProj !== undefined ? { projectNumber: ownedDefaultProj } : {}),
         repoPath: process.cwd(),
+    }
+}
+
+export function assertMatchingDefaultProject(
+    defaultProject: number | undefined,
+    matched: string,
+    entryProjectNumber: number | undefined,
+    registry: Record<string, { path?: string | undefined; project_number?: number | undefined }>
+): void {
+    if (defaultProject === undefined) return
+    if (entryProjectNumber !== undefined && defaultProject !== entryProjectNumber) {
+        throw new Error(
+            `Conflicting --default-project ${String(defaultProject)} for registered project '${matched}' (registered as project #${String(entryProjectNumber)}).`
+        )
+    }
+    if (entryProjectNumber === undefined) {
+        const ownerWs = uniqueWorkspaceForProject(defaultProject, registry)
+        if (ownerWs !== undefined && ownerWs !== matched) {
+            throw new Error(
+                `Conflicting --default-project ${String(defaultProject)}: already assigned to '${ownerWs}'.`
+            )
+        }
     }
 }
 
@@ -111,6 +140,7 @@ export function resolveCliRepoTarget(
             if (entry?.path === undefined || entry.path.trim() === '') {
                 throw new Error(`Registered project '${matched}' has no local 'path' configured.`)
             }
+            assertMatchingDefaultProject(options.defaultProject, matched, entry.project_number, registry)
             const projectNumber =
                 entry.project_number ??
                 resolveOwnedDefaultProjectNumber(serverOptions, matched, registry)
@@ -139,7 +169,7 @@ export function resolveCliRepoTarget(
         }
     }
 
-    return resolveDefaultCliRepoTarget(serverOptions)
+    return resolveDefaultCliRepoTarget(serverOptions, options.defaultProject)
 }
 
 export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
@@ -172,6 +202,10 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         serverOptions = opened.serverOptions
     } else {
         serverOptions = resolveCliServerOptions(options, command).serverOptions
+        if (options.dumpConfig === true) {
+            const { dumpConfigAndExit } = await import('../dump-config.js')
+            dumpConfigAndExit(serverOptions)
+        }
     }
     let exitCode = 0
     try {

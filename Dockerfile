@@ -2,7 +2,7 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-12-06 on node:26.13.1-alpine3.23
+# - Last Docker Scout scan: 2026-12-07 on node:26.13.1-alpine3.23
 #   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high.
 #   Previously recorded Alpine OS findings had no fixed package (accepted until fixed;
 #   re-check with `docker scout cves` on each base image or Alpine package update):

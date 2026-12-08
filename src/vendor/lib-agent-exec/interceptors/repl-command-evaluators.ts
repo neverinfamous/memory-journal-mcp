@@ -437,9 +437,10 @@ const NODE_INSPECT_FAST_RE = /\binspect\b/i;
 const INVOCATION_PM_CACHE = new WeakMap<BodyInvocation, PmDelegationResult | null>();
 
 function getCachedPmDelegation(inv: BodyInvocation): PmDelegationResult | null {
+  if (!PM_WRAPPER_BASES.has(inv.base)) return null;
   let cached = INVOCATION_PM_CACHE.get(inv);
   if (cached !== undefined) return cached;
-  cached = PM_WRAPPER_BASES.has(inv.base) ? inspectPmWrapperTokens(inv.base, inv.args, true) : null;
+  cached = inspectPmWrapperTokens(inv.base, inv.args, true);
   INVOCATION_PM_CACHE.set(inv, cached);
   return cached;
 }

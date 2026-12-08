@@ -167,6 +167,8 @@ export interface Relationship {
     relationshipType: RelationshipType
     description: string | null
     createdAt: string
+    /** Present and true when `linkEntries` matched an existing `(from, to, type)` edge idempotently. */
+    duplicate?: boolean | undefined
 }
 
 /**

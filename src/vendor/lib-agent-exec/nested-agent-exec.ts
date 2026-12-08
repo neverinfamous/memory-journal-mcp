@@ -46,6 +46,7 @@ function isBareExecutableToken(tok: string): boolean {
   return !tok.includes('/') && !tok.includes('\\') && !tok.includes(':');
 }
 
+// [BOUNDARY]: Security gate rejecting arbitrary-exec/cwd flags and requiring canonical absolute --filter paths to prevent relative-path hijacking.
 export function isNestedAgentExecArgs(cmdBasename: string, args: readonly string[], cwd: string): boolean {
   const outerBase = path.basename(cmdBasename).toLowerCase().replace(OUTER_BIN_EXT_RE, '');
   const isDirectJs = outerBase === 'node' || outerBase === 'tsx' || outerBase === 'ts-node';

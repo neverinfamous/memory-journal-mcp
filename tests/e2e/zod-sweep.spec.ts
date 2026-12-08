@@ -122,7 +122,7 @@ test.describe('Zod Sweep: Search', () => {
 // =============================================================================
 
 test.describe('Zod Sweep: Relationships', () => {
-    const tools = ['link_entries']
+    const tools = ['link_entries', 'unlink_entries']
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {
@@ -212,6 +212,7 @@ test.describe('Zod Sweep: Team', () => {
         'team_import_markdown',
         'team_merge_tags',
         'team_link_entries',
+        'team_unlink_entries',
         'team_semantic_search',
         'team_add_to_vector_index',
         'team_add_member',

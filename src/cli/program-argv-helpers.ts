@@ -38,6 +38,7 @@ const COMMIT_VALUE_FLAGS = [
     '--category',
     '--cwd',
     '--add',
+    '--add-file',
     '--journal-project',
     '--session-id',
     '--tags',

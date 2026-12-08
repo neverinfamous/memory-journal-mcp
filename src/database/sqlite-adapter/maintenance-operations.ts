@@ -66,7 +66,7 @@ function countDeadTags(db: Database): number {
     try {
         const row = db
             .prepare<unknown[], { c: number }>(
-                'SELECT COUNT(*) as c FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM entry_tags)'
+                'SELECT COUNT(*) as c FROM tags WHERE NOT EXISTS (SELECT 1 FROM entry_tags et WHERE et.tag_id = tags.id)'
             )
             .get()
         return row?.c ?? 0
@@ -136,7 +136,7 @@ function cleanDeadTagsAndReconcile(db: Database): { deadTagsPruned: number; tagC
     return runImmediateWriteTx(db, () => {
         try {
             const pruned = db
-                .prepare('DELETE FROM tags WHERE id NOT IN (SELECT DISTINCT tag_id FROM entry_tags)')
+                .prepare('DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM entry_tags et WHERE et.tag_id = tags.id)')
                 .run().changes
             const reconciled = db
                 .prepare(

@@ -8,6 +8,7 @@ import { IOController } from './io-controller.js';
 import { killProcessTree } from './process-manager.js';
 import { type ExecPayload } from './schema.js';
 import { sendWebhook, sendDatadogTelemetry, BUILT_INS, AUTONOMOUS_HEALING_MSG, setLastStderrTail, recordAgentIssue } from './utils.js';
+import { flushPendingTelemetry } from './telemetry-datadog.js';
 import { analyzeExitCode1, isGracefulExitAnalysis, type ExitCodeAnalysis } from './exit-code-policy.js';
 import { isErrnoException, logGracefulExitReason, printProcessSpawnHints, resolveFinalExitCode } from './process-exit-helpers.js';
 export { analyzeExitCode1 };
@@ -449,6 +450,13 @@ export class ProcessController {
       const webhookSuccess = isGraceful || computedCode === 0;
       const webhookTarget = webhookSuccess ? this.payload.onSuccess : this.payload.onFailure;
       const webhookCode = isGraceful ? 0 : computedCode;
+      const hasWebhookTarget = webhookTarget !== undefined && webhookTarget.length > 0;
+      const asyncTelemetry = process.env['AGENT_EXEC_TELEMETRY_ASYNC'] === '1';
+      // [INTENT]: Synchronous process.exit() in finishJsonMode/finishTextMode aborts unawaited sockets,
+      // so skip dispatching doomed telemetry when AGENT_EXEC_TELEMETRY_ASYNC=1 has no webhook to await.
+      if (asyncTelemetry && !hasWebhookTarget) {
+        return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
+      }
       const telemetryPromise = sendDatadogTelemetry(
         this.payload,
         this.cwd,
@@ -464,19 +472,14 @@ export class ProcessController {
           ...(this.timedOut ? { healingType: 'timeout' } : {}),
         },
       );
-      const asyncTelemetry = process.env['AGENT_EXEC_TELEMETRY_ASYNC'] === '1';
       if (asyncTelemetry) {
-        telemetryPromise.catch(() => undefined);
-        if (webhookTarget !== undefined) {
-          await this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData);
-        }
-      } else if (webhookTarget !== undefined) {
-        await Promise.allSettled([
-          telemetryPromise,
-          this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData),
-        ]);
+        await this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData);
       } else {
-        await telemetryPromise;
+        const pending: Promise<void>[] = [telemetryPromise, flushPendingTelemetry()];
+        if (hasWebhookTarget) {
+          pending.push(this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData));
+        }
+        await Promise.allSettled(pending);
       }
       return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
     };

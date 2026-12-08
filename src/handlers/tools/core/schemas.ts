@@ -87,8 +87,13 @@ export const CreateEntrySchema = z.preprocess(
                                     'resolves',
                                     'caused',
                                     'relates_to',
+                                    'related_to',
+                                    'duplicates',
                                     'depends_on',
                                     'builds_on',
+                                    'continues',
+                                    'evolves',
+                                    'supersedes',
                                 ],
                                 { error: relationshipTypeEnumError }
                             )

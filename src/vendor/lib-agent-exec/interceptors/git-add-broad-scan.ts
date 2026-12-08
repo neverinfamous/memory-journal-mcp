@@ -263,7 +263,12 @@ function extractCoreWorktreeVal(
   const key = kv.slice(0, eq).trim().replace(PATHSPEC_OUTER_QUOTES_RE, '').toLowerCase();
   if (key !== 'core.worktree') return undefined;
   const rhs = kv.slice(eq + 1).trim();
-  const rawVal = fromEnvConfig ? (payloadEnv?.[rhs] ?? process.env[rhs] ?? '') : rhs;
+  const envVal = fromEnvConfig
+    ? (payloadEnv !== undefined && Object.hasOwn(payloadEnv, rhs)
+      ? payloadEnv[rhs]
+      : (Object.hasOwn(process.env, rhs) ? process.env[rhs] : undefined))
+    : rhs;
+  const rawVal = typeof envVal === 'string' ? envVal : '';
   if (rawVal.length === 0) return undefined;
   return baseCwd !== undefined && !path.isAbsolute(rawVal) ? path.resolve(baseCwd, rawVal) : rawVal;
 }

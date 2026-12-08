@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import {
     ENTRY_TYPES,
-    RelationshipOutputSchema,
     relaxedNumber,
     coerceFiniteNumberString,
     coerceIntString,
@@ -10,16 +9,21 @@ import {
     StrictProjectNumberSchema,
     StrictTagNameSchema,
     StrictWorkspaceIdSchema,
-    relationshipTypeEnumError,
 } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { TeamEntryOutputSchema } from './core-search-schemas.js'
-import {
-    preprocessSemanticSearchQuery,
-    normalizeTeamLinkRelationshipType,
-    preprocessTeamLinkEntries,
-    preprocessTeamVisualizeRelationships,
-} from './search-preprocessors.js'
+import { preprocessSemanticSearchQuery } from './search-preprocessors.js'
+export {
+    TeamLinkEntriesSchema,
+    TeamLinkEntriesSchemaMcp,
+    TeamUnlinkEntriesSchema,
+    TeamUnlinkEntriesSchemaMcp,
+    TeamVisualizeRelationshipsSchema,
+    TeamVisualizeRelationshipsSchemaMcp,
+    TeamLinkEntriesOutputSchema,
+    TeamUnlinkEntriesOutputSchema,
+    TeamVisualizeOutputSchema,
+} from './relationship-schemas.js'
 
 /** team_get_statistics — strict */
 export const TeamGetStatisticsSchema = z
@@ -48,112 +52,6 @@ export const TeamGetStatisticsSchemaMcp = z
     })
     .loose()
 
-/** team_link_entries — strict */
-export const TeamLinkEntriesSchema = z.preprocess(
-    preprocessTeamLinkEntries,
-    z
-        .object({
-            from_entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
-            to_entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
-            relationship_type: z.preprocess(
-                normalizeTeamLinkRelationshipType,
-                z
-                    .enum(
-                        [
-                            'evolves_from',
-                            'references',
-                            'implements',
-                            'clarifies',
-                            'response_to',
-                            'blocked_by',
-                            'resolved',
-                            'caused',
-                        ],
-                        { error: relationshipTypeEnumError }
-                    )
-                    .optional()
-                    .default('references')
-            ),
-            description: z.string().max(2000).optional(),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: StrictWorkspaceIdSchema.optional(),
-            session_id: z.string().max(255).optional(),
-        })
-        .strict()
-)
-
-/** team_link_entries — relaxed */
-export const TeamLinkEntriesSchemaMcp = z.preprocess(
-    preprocessTeamLinkEntries,
-    z.object({
-        from_entry_id: relaxedNumber().optional().describe('Source entry ID'),
-        to_entry_id: relaxedNumber().optional().describe('Target entry ID'),
-        from: relaxedNumber().optional().describe('Alias for from_entry_id'),
-        to: relaxedNumber().optional().describe('Alias for to_entry_id'),
-        from_id: relaxedNumber().optional().describe('Alias for from_entry_id'),
-        to_id: relaxedNumber().optional().describe('Alias for to_entry_id'),
-        source_id: relaxedNumber().optional().describe('Alias for from_entry_id'),
-        target_id: relaxedNumber().optional().describe('Alias for to_entry_id'),
-        relationship_type: z
-            .string()
-            .optional()
-            .describe(
-                'Type of relationship (evolves_from, references, implements, clarifies, response_to, blocked_by, resolved, caused)'
-            ),
-        type: z.string().optional().describe('Alias for relationship_type'),
-        rel: z.string().optional().describe('Alias for relationship_type'),
-        description: z.string().optional().describe('Optional context describing the relationship'),
-        message: z.string().optional().describe('Alias for description'),
-        text: z.string().optional().describe('Alias for description'),
-        project_number: relaxedNumber().optional().describe('Numeric project ID'),
-        workspace_id: z
-            .string()
-            .optional()
-            .describe(
-                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-            ),
-        session_id: z.string().optional().describe('Agent session ID for thread isolation'),
-    })
-)
-
-/** team_visualize_relationships — strict */
-export const TeamVisualizeRelationshipsSchema = z.preprocess(
-    preprocessTeamVisualizeRelationships,
-    z
-        .object({
-            entry_id: z.preprocess(coerceIntString, z.number().int().positive()).optional(),
-            tag: StrictTagNameSchema.optional(),
-            depth: z.preprocess(coerceIntString, z.number().int().min(1).max(5)).optional().default(2),
-            limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional(),
-            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-            workspace_id: StrictWorkspaceIdSchema.optional().describe(
-                'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-            ),
-            session_id: z.string().max(255).optional(),
-        })
-        .strict()
-)
-
-/** team_visualize_relationships — relaxed */
-export const TeamVisualizeRelationshipsSchemaMcp = z.object({
-    entry_id: relaxedNumber().optional().describe('Root entry ID to traverse relationships from'),
-    tag: z.string().optional().describe('Filter visualization to entries containing this tag'),
-    depth: relaxedNumber().optional().describe('Traversal depth when entry_id is provided (1-5, default: 2)'),
-    limit: relaxedNumber()
-        .optional()
-        .describe(
-            'Maximum entries to include (1-500). Defaults when omitted: unbounded for entry_id traversal, 50 for tag, 20 for recent entries. Values > 500 are clamped to 500.'
-        ),
-    project_number: relaxedNumber().optional().describe('Project number to scope the team query to'),
-    workspace_id: z
-        .string()
-        .optional()
-        .describe(
-            'Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key.'
-        ),
-    session_id: z.string().optional().describe('Optional agent session ID for thread isolation'),
-})
-
 export const TeamStatisticsOutputSchema = z
     .object({
         success: z.boolean().optional(),
@@ -178,8 +76,13 @@ export const TeamStatisticsOutputSchema = z
         relationshipComplexity: z
             .object({
                 totalRelationships: z.number(),
-                avgPerEntry: z.number(),
-                density: z.number().optional(),
+                avgPerEntry: z
+                    .number()
+                    .describe('Mean directed relationships per active entry (totalRelationships / totalEntries)'),
+                density: z
+                    .number()
+                    .optional()
+                    .describe('Linkage ratio in [0, 1] (linkedEntries / totalEntries)'),
             })
             .optional(),
         activityTrend: z
@@ -204,39 +107,6 @@ export const TeamStatisticsOutputSchema = z
     .extend(ErrorFieldsMixin.shape)
     // [INTENT] getStatistics emits group-dependent keys (periods, breakdowns); keep them instead of stripping.
     .catchall(z.unknown())
-
-export const TeamLinkEntriesOutputSchema = z
-    .object({
-        success: z.boolean().optional(),
-        relationship: RelationshipOutputSchema.optional(),
-        duplicate: z.boolean().optional().describe('True if relationship already existed'),
-        message: z.string().optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
-
-const TeamVisualizeNodeSchema = z.object({
-    id: z.union([z.number(), z.string()]),
-    label: z.string(),
-})
-
-const TeamVisualizeEdgeSchema = z.object({
-    from: z.union([z.number(), z.string()]),
-    to: z.union([z.number(), z.string()]),
-    type: z.string(),
-})
-
-export const TeamVisualizeOutputSchema = z
-    .object({
-        success: z.boolean().optional(),
-        mermaid: z.string().optional(),
-        nodeCount: z.number().optional(),
-        edgeCount: z.number().optional(),
-        nodes: z.array(TeamVisualizeNodeSchema).optional(),
-        edges: z.array(TeamVisualizeEdgeSchema).optional(),
-        error: z.string().optional(),
-    })
-    .extend(ErrorFieldsMixin.shape)
 
 /** team_semantic_search — strict */
 export const TeamSemanticSearchSchema = z.preprocess(

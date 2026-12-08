@@ -353,13 +353,13 @@ describe('Audit Pass 48 — Team Search, Filter Parity, Linking, Analytics & Pro
         const db = new Database(':memory:')
         try {
             db.exec(`
-                CREATE TABLE memory_journal (id INTEGER PRIMARY KEY, entry_type TEXT, content TEXT, timestamp TEXT, workspace_id TEXT, project_number INTEGER, deleted_at TEXT);
+                CREATE TABLE memory_journal (id INTEGER PRIMARY KEY, entry_type TEXT, content TEXT, timestamp TEXT, workspace_id TEXT, project_number INTEGER, deleted_at TEXT, is_archived INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE entry_anchors (entry_id INTEGER, anchor_path TEXT);
             `)
             db.exec(`
-                INSERT INTO memory_journal VALUES (1, 'note', 'src', '2026-11-20T00:00:00Z', 'ws', 5, NULL);
-                INSERT INTO memory_journal VALUES (2, 'note', 'same', '2026-11-20T00:00:00Z', 'ws', 5, NULL);
-                INSERT INTO memory_journal VALUES (3, 'note', 'other', '2026-11-20T00:00:00Z', 'ws', 9, NULL);
+                INSERT INTO memory_journal (id, entry_type, content, timestamp, workspace_id, project_number, deleted_at) VALUES (1, 'note', 'src', '2026-11-20T00:00:00Z', 'ws', 5, NULL);
+                INSERT INTO memory_journal (id, entry_type, content, timestamp, workspace_id, project_number, deleted_at) VALUES (2, 'note', 'same', '2026-11-20T00:00:00Z', 'ws', 5, NULL);
+                INSERT INTO memory_journal (id, entry_type, content, timestamp, workspace_id, project_number, deleted_at) VALUES (3, 'note', 'other', '2026-11-20T00:00:00Z', 'ws', 9, NULL);
                 INSERT INTO entry_anchors VALUES (1, 'a.ts'), (2, 'a.ts'), (3, 'a.ts');
             `)
             const shared = queryEntriesSharingAnchors(db, 1, '2026-11-01T00:00:00Z', 10, 'ws', 5)
@@ -388,12 +388,12 @@ describe('Audit Pass 48 — Team Search, Filter Parity, Linking, Analytics & Pro
         } as never)
         expect(linesNull.join('\n')).not.toContain('https://github.com/null')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-06-audit-pass149')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
         const secDef = getSecurityAuditPromptDefinition()
         const promptRes = await secDef.handler(
             { target: 'all' },
             { searchByDateRange: () => [] } as unknown as IDatabaseAdapter
         )
-        expect(promptRes.messages[0]?.content.text).toContain('Prompt revision: 2026-12-06-audit-pass149')
+        expect(promptRes.messages[0]?.content.text).toContain('Prompt revision: 2026-12-07-audit-pass154')
     })
 })

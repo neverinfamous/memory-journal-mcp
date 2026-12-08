@@ -35,6 +35,11 @@ const STRIPPED_PATH_ESC_RE = /\\(?:[.*+?^${}()|[\]\\"'`~<>:;!@#%&=,\-_/wWdDsSbB0
 const PATH_QUOTE_META_RE = /[|<>"`']/;
 const DRIVE_SLASH_PREFIX_RE = /^[a-zA-Z]:\\/i;
 const REL_SLASH_PREFIX_RE = /^\.\.?\\/;
+const UNC_OR_DEVICE_PATH_RE = /^\\\\(?:[?.]|[A-Za-z0-9._-]+)\\[^\\*?<>|"]/;
+
+function isUncOrDevicePath(s: string): boolean {
+  return s.startsWith('\\\\') && UNC_OR_DEVICE_PATH_RE.test(s);
+}
 const MULTI_QUOTE_RE = /^([^\\]+)\\(.+)$/;
 const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,}\]].*|\\[)\]}|].*)$/;
 const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,}\]].*|\\[)\]}|].*)$/;
@@ -150,7 +155,7 @@ export function isPathWithTrailingSlash(s: string, getBaseCwd: () => string | nu
   if (PATH_QUOTE_META_RE.test(s) || s.includes('===') || s.includes('!==')) {
     return false;
   }
-  if (DRIVE_SLASH_PREFIX_RE.test(s) || REL_SLASH_PREFIX_RE.test(s) || s.startsWith('\\\\')) {
+  if (DRIVE_SLASH_PREFIX_RE.test(s) || REL_SLASH_PREFIX_RE.test(s) || isUncOrDevicePath(s)) {
     return true;
   }
   if (s.includes('{{') || s.includes('}}')) {
@@ -194,24 +199,73 @@ function captureInnerSplit(next: string, matchedType: FragmentKind, pattern: Reg
   return { matchedType, internalWord: matched[1], internalRest: matched[2] };
 }
 
+/**
+ * [INTENT]: Verify a trailing `\)` is an unpaired closing-quote backslash before `)`
+ * (e.g. `func(\"a b\")` -> `world\)`) rather than a regex-escaped literal `\(\)` pair
+ * (e.g. `vi\.resetModules\(\)`).
+ */
+function hasUnpairedTrailingEscapedParen(s: string): boolean {
+  if (!s.endsWith('\\)') || !hasOddPrecedingBackslashes(s, s.length - 1)) return false;
+  let escParenDepth = 0;
+  const limit = s.length - 2;
+  for (let i = 0; i < limit; i++) {
+    if (s.charCodeAt(i) !== 92) continue;
+    const nextCh = s[i + 1];
+    if (nextCh === '\\') {
+      i++;
+      continue;
+    }
+    if (nextCh === '(') {
+      escParenDepth++;
+      i++;
+      continue;
+    }
+    if (nextCh === ')') {
+      if (escParenDepth > 0) escParenDepth--;
+      i++;
+      continue;
+    }
+    i++;
+  }
+  return escParenDepth === 0;
+}
+
 function matchNextFragment(
   next: string,
   checkIsPath: (candidate: string) => boolean,
-  hasFollowingClose: () => boolean,
+  currentArgs: readonly string[],
+  j: number,
+  allowTrailingLookahead: boolean,
+  lookaheadState: { exhausted: boolean },
 ): FragmentBody | null {
   const hasTrailingSlash = endsWithUnescapedBackslash(next);
-  if (isLeadingClosingQuoteCandidate(next) && (!hasTrailingSlash || hasFollowingClose())) {
-    return { matchedType: 'leading-slash', internalWord: '', internalRest: '' };
+  if (isLeadingClosingQuoteCandidate(next)) {
+    if (!hasTrailingSlash) {
+      return { matchedType: 'leading-slash', internalWord: '', internalRest: '' };
+    }
+    if (allowTrailingLookahead) {
+      let hasFollowing = false;
+      if (next.length === 3 && next.charCodeAt(2) === 92) {
+        const imm = currentArgs[j + 1];
+        hasFollowing = imm !== undefined && (imm === '\\' || (isLeadingClosingQuoteCandidate(imm) && !endsWithUnescapedBackslash(imm)));
+      } else if (!lookaheadState.exhausted || currentArgs[j + 1]?.startsWith('-') === true) {
+        hasFollowing = findFragmentEnd(currentArgs, j, checkIsPath, false) !== null;
+        if (!hasFollowing) lookaheadState.exhausted = true;
+      }
+      if (hasFollowing) {
+        return { matchedType: 'leading-slash', internalWord: '', internalRest: '' };
+      }
+    }
   }
-  const allowSlashQuote = !next.includes('/') || isLeadingSlashTrailingBackslashQuote(next);
-  if (hasTrailingSlash && !next.startsWith('-') && allowSlashQuote) {
+  if (hasTrailingSlash && !next.startsWith('-') && (!next.includes('/') || isLeadingSlashTrailingBackslashQuote(next))) {
     const internalSplit = findInternalMultiQuoteSplit(next);
     if (internalSplit !== null && !checkIsPath(next)) return internalSplit;
     if (
       internalSplit === null
       && !DRIVE_SLASH_PREFIX_RE.test(next)
       && !REL_SLASH_PREFIX_RE.test(next)
-      && !next.startsWith('\\\\')
+      && !isUncOrDevicePath(next)
+      && !(next.startsWith('\\\\') && next.length >= 3 && LEADING_QUOTE_ESC_CLOSE_CHARS.has(next[2] ?? ''))
       && !strippedPathSeparators(next).includes('\\')
       && !checkIsPath(next)
     ) {
@@ -224,7 +278,7 @@ function matchNextFragment(
   if (internalClose !== null && (isLeadingSlashNonMnt(internalClose.internalWord) || !checkIsPath(next))) {
     return internalClose;
   }
-  if (next.endsWith('\\)') && hasOddPrecedingBackslashes(next, next.length - 1)) {
+  if (hasUnpairedTrailingEscapedParen(next)) {
     return { matchedType: 'escaped-paren', internalWord: '', internalRest: '' };
   }
   if (next.endsWith('/)')) {
@@ -233,8 +287,8 @@ function matchNextFragment(
   if (startsWithUnescapedBackslash(next)) {
     return { matchedType: 'leading-slash', internalWord: '', internalRest: '' };
   }
-  if (next.includes('\\ ')) {
-    const slashSpaceIdx = next.indexOf('\\ ');
+  const slashSpaceIdx = next.indexOf('\\ ');
+  if (slashSpaceIdx !== -1) {
     return {
       matchedType: 'internal-slash',
       internalWord: next.slice(0, slashSpaceIdx),
@@ -258,7 +312,7 @@ export function findFragmentEnd(
   checkIsPath: (candidate: string) => boolean,
   allowTrailingLookahead = true,
 ): FragmentMatch | null {
-  let lookaheadExhausted = false;
+  const lookaheadState = { exhausted: false };
   for (let j = start + 1; j < currentArgs.length; j++) {
     const next = currentArgs[j];
     if (next === undefined) break;
@@ -269,17 +323,7 @@ export function findFragmentEnd(
       }
       return null;
     }
-    const matched = matchNextFragment(next, checkIsPath, () => {
-      if (!allowTrailingLookahead) return false;
-      if (next.length === 3 && next.charCodeAt(2) === 92) {
-        const imm = currentArgs[j + 1];
-        return imm !== undefined && (imm === '\\' || (isLeadingClosingQuoteCandidate(imm) && !endsWithUnescapedBackslash(imm)));
-      }
-      if (lookaheadExhausted && currentArgs[j + 1]?.startsWith('-') !== true) return false;
-      const found = findFragmentEnd(currentArgs, j, checkIsPath, false) !== null;
-      if (!found) lookaheadExhausted = true;
-      return found;
-    });
+    const matched = matchNextFragment(next, checkIsPath, currentArgs, j, allowTrailingLookahead, lookaheadState);
     if (matched !== null) return { endIdx: j, ...matched };
   }
   return null;

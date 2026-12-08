@@ -437,10 +437,10 @@ const ALL_PM_INTERCEPTOR_CMDS: ReadonlySet<string> = new Set([
 ]);
 
 const PM_AGENT_EXEC_RE = /agent-exec/i;
-const PM_COMMIT_OR_RUN_RE = /^(?:run|exec)$|commit/i;
+const PM_COMMIT_HINT_RE = /commit/i;
 
-function scanJsPmArgHints(args: readonly string[]): { hasLeadingFlag: boolean; hasAgentExec: boolean; hasAgentsScript: boolean; hasCommitOrRun: boolean; hasHelpOrVer: boolean } {
-  let hasLeadingFlag = false; let hasAgentExec = false; let hasAgentsScript = false; let hasCommitOrRun = false; let hasHelpOrVer = false; let seenPos = false;
+function scanJsPmArgHints(args: readonly string[]): { hasLeadingFlag: boolean; hasAgentExec: boolean; hasAgentsScript: boolean; hasCommit: boolean; hasHelpOrVer: boolean } {
+  let hasLeadingFlag = false; let hasAgentExec = false; let hasAgentsScript = false; let hasCommit = false; let hasHelpOrVer = false; let seenPos = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? '';
     if (a === '--') break;
@@ -448,10 +448,10 @@ function scanJsPmArgHints(args: readonly string[]): { hasLeadingFlag: boolean; h
     else if (!a.startsWith('-')) seenPos = true;
     if (!hasAgentExec && PM_AGENT_EXEC_RE.test(a)) hasAgentExec = true;
     if (!hasAgentsScript && a.includes('.agents')) hasAgentsScript = true;
-    if (!hasCommitOrRun && PM_COMMIT_OR_RUN_RE.test(a)) hasCommitOrRun = true;
+    if (!hasCommit && PM_COMMIT_HINT_RE.test(a)) hasCommit = true;
     if (!hasHelpOrVer && (a === 'help' || a.startsWith('-h') || a.startsWith('--help') || a.startsWith('-v') || a.startsWith('-V') || a.startsWith('--version'))) hasHelpOrVer = true;
   }
-  return { hasLeadingFlag, hasAgentExec, hasAgentsScript, hasCommitOrRun, hasHelpOrVer };
+  return { hasLeadingFlag, hasAgentExec, hasAgentsScript, hasCommit, hasHelpOrVer };
 }
 
 export function packageManagerInterceptor(ctx: ExecutionContext): void {
@@ -467,7 +467,7 @@ export function packageManagerInterceptor(ctx: ExecutionContext): void {
     const targetProjectDir = hints.hasLeadingFlag ? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, cmdLower)) : toHostFsPathIfWin32(projectDir);
     const isAgentExecSelfCall = hints.hasAgentExec && nestedAgentExec(args, 0, cmdLower);
     if (!isAgentExecSelfCall && hints.hasAgentsScript) healMissingAgentScriptArgs(args, targetProjectDir, ctx.payload, cmdLower);
-    if (hints.hasCommitOrRun && tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
+    if (!cmdLower.startsWith('bun') && hints.hasCommit && tryAccelerateCommitForPm(ctx, cmdLower, args, targetProjectDir)) return;
     if (hints.hasHelpOrVer && hasPackageManagerHelpFlag(args, cmdLower)) return;
     if (CORE_JS_PM_CMDS.has(cmdLower)) { handleCoreJsPm(ctx, cmdLower, args, projectDir, targetProjectDir, isAgentExecSelfCall); return; }
     if (RUNNER_CMDS.has(cmdLower)) { handleRunnerPm(ctx, cmdLower, args, projectDir, targetProjectDir); return; }

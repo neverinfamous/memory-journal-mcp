@@ -199,6 +199,7 @@ export async function fetchGitHistoryFromRepoAsync(
     const { stdout } = await execFileAsync(
         'git',
         [
+            '--no-optional-locks',
             'log',
             '-n',
             String(fetchLimit),

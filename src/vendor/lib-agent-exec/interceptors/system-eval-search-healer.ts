@@ -158,13 +158,14 @@ export function healEvalRgSegment(
   payload: EvalPayload,
   baseCwd?: string | (() => string),
   getSplit: (code: string) => { firstSegment: string; remainder: string } = splitFirstShellSegment,
+  preTokens?: string[],
 ): void {
   const { firstSegment, remainder } = getSplit(payload.code);
   const trimmedSegment = firstSegment.trimStart();
   const rgMatch = EVAL_RG_PREFIX_RE.exec(trimmedSegment);
   if (rgMatch === null) return;
   const leadingWs = firstSegment.slice(0, firstSegment.length - trimmedSegment.length);
-  const rawTokens = shellTokens(trimmedSegment.slice(rgMatch[0].length));
+  const rawTokens = preTokens ?? shellTokens(trimmedSegment.slice(rgMatch[0].length));
   if (rawTokens === null) return;
   const banners: string[] = [];
   const { segment: updatedRgSegment0, tokens: postTokens } = rewriteRgExtendedFlag(trimmedSegment, rawTokens, banners);

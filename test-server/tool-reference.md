@@ -86,6 +86,7 @@ Link entries and visualize knowledge graphs.
 | Tool                      | Description                                                      |
 | ------------------------- | ---------------------------------------------------------------- |
 | `link_entries`            | Create a relationship between two journal entries.               |
+| `unlink_entries`          | Remove one or all directed relationships between two journal entries (`deleted`, `deleted_count`). |
 | `visualize_relationships` | Generate a Mermaid/edges visualization of entry relationships (`include_content: false` default, `format`, `source: "team"`). |
 
 ---
@@ -232,7 +233,8 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | Tool                           | Description                                                            |
 | ------------------------------ | ---------------------------------------------------------------------- |
 | `team_link_entries`            | Create a relationship between two team entries.                        |
-| `team_visualize_relationships` | Generate a Mermaid diagram showing relationships between team entries. |
+| `team_unlink_entries`          | Remove one or all directed relationships between two team entries (`member` own-entry `from_entry_id` or `admin`). |
+| `team_visualize_relationships` | Generate a Mermaid/edges visualization of team entry relationships (`relationship_type`, `include_content`, `format`). |
 
 ### IO
 

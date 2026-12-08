@@ -18,14 +18,14 @@ const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
     'createentry', 'createentryminimal', 'markanchorsstale', 'updateconfiguration',
     'updateentry', 'deleteentry', 'restoreentry', 'mergetags', 'runautoprune',
     'rebuildvectorindex', 'addtovectorindex', 'batchcreateentries', 'batchupdateentries',
-    'batchdeleteentries', 'registerproject', 'updateproject', 'deleteproject', 'linkentries',
+    'batchdeleteentries', 'registerproject', 'updateproject', 'deleteproject', 'linkentries', 'unlinkentries',
     'exportmarkdown', 'importmarkdown', 'importexternal', 'backupjournal', 'restorebackup',
     'cleanupbackups', 'checkentrystaleness', 'optimizedatabase', 'creategithubproject', 'creategithubissuewithentry',
     'closegithubissuewithentry', 'creategithubmilestone', 'updategithubmilestone',
     'deletegithubmilestone', 'movekanbanitem', 'addkanbanitem', 'deletekanbanitem',
     'teamcreateentry', 'teamupdateentry', 'teamdeleteentry', 'teamrestoreentry',
     'teammergetags', 'teambatchcreateentries', 'teambatchupdateentries',
-    'teambatchdeleteentries', 'teamlinkentries', 'teamexportmarkdown', 'teamimportmarkdown',
+    'teambatchdeleteentries', 'teamlinkentries', 'teamunlinkentries', 'teamexportmarkdown', 'teamimportmarkdown',
     'teamimportexternal', 'teambackup', 'teamrebuildvectorindex', 'teamaddtovectorindex',
     'teamaddmember', 'teamremovemember', 'teamupdatememberrole', 'teamconsolidateauthors',
     'teamaddauthoralias', 'teamremoveauthoralias', 'executecode', 'mjexecutecode',
@@ -324,25 +324,9 @@ export interface TopLevelScopeAliases {
     projectInput: number | string | undefined
 }
 
-export function resolveTopLevelScopeAliases(
-    input: ExecuteCodeInput,
-    effectiveRegistry: ProjectRegistry
-): TopLevelScopeAliases | { errorResponse: Record<string, unknown> } {
-    const rec: Record<string, unknown> = input
-    const wsRes = resolveNonConflictingStringAlias(
-        rec,
-        ['workspace_id', 'workspaceId', 'workspace'],
-        "'workspace_id'"
-    )
-    if ('errorResponse' in wsRes) return wsRes
-
-    const repoRes = resolveNonConflictingStringAlias(
-        rec,
-        ['repo', 'repo_name', 'repoName', 'repository'],
-        "'repo'"
-    )
-    if ('errorResponse' in repoRes) return repoRes
-
+function collectNumericProjectAliases(
+    rec: Record<string, unknown>
+): { numDefined: { raw: number | string; norm: string }[] } | { errorResponse: Record<string, unknown> } {
     const numKeys = ['project_number', 'projectNumber', 'project_id', 'projectId'] as const
     const numDefined: { raw: number | string; norm: string }[] = []
     for (const k of numKeys) {
@@ -354,15 +338,46 @@ export function resolveTopLevelScopeAliases(
         const norm = canonicalProjectAliasComparable(v)
         if (norm !== undefined) numDefined.push({ raw: v, norm })
     }
+    const rawProject = rec['project']
+    if (rawProject !== undefined && rawProject !== null) {
+        if (typeof rawProject === 'number') {
+            const norm = canonicalProjectAliasComparable(rawProject)
+            if (norm !== undefined) numDefined.push({ raw: rawProject, norm })
+        } else if (typeof rawProject === 'string') {
+            const numericProj = parseCanonicalPositiveInt(rawProject.trim())
+            if (numericProj !== undefined) numDefined.push({ raw: rawProject, norm: String(numericProj) })
+        } else {
+            return conflictError("Invalid value for 'project'.")
+        }
+    }
     if (numDefined.length > 1 && numDefined.some((d) => d.norm !== numDefined[0]?.norm)) {
         return conflictError("Conflicting values provided for 'project_number' / 'project_id' aliases.")
     }
+    return { numDefined }
+}
 
-    const nameRes = resolveNonConflictingStringAlias(
-        rec,
-        ['project_name', 'projectName', 'project'],
-        "'project_name'"
-    )
+export function resolveTopLevelScopeAliases(
+    input: ExecuteCodeInput,
+    effectiveRegistry: ProjectRegistry
+): TopLevelScopeAliases | { errorResponse: Record<string, unknown> } {
+    const rec: Record<string, unknown> = input
+    const wsRes = resolveNonConflictingStringAlias(rec, ['workspace_id', 'workspaceId', 'workspace'], "'workspace_id'")
+    if ('errorResponse' in wsRes) return wsRes
+
+    const repoRes = resolveNonConflictingStringAlias(rec, ['repo', 'repo_name', 'repoName', 'repository'], "'repo'")
+    if ('errorResponse' in repoRes) return repoRes
+
+    const numRes = collectNumericProjectAliases(rec)
+    if ('errorResponse' in numRes) return numRes
+    const { numDefined } = numRes
+
+    const isNumericProjectStr =
+        typeof rec['project'] === 'string' && parseCanonicalPositiveInt(rec['project'].trim()) !== undefined
+    const nameKeys =
+        typeof rec['project'] === 'string' && !isNumericProjectStr
+            ? (['project_name', 'projectName', 'project'] as const)
+            : (['project_name', 'projectName'] as const)
+    const nameRes = resolveNonConflictingStringAlias(rec, nameKeys, "'project_name'")
     if ('errorResponse' in nameRes) return nameRes
 
     let projectInput: number | string | undefined = numDefined[0]?.raw
@@ -371,12 +386,12 @@ export function resolveTopLevelScopeAliases(
         if (wsRes.value !== undefined && wsRes.value !== '*' && resolvedKey !== undefined) {
             const wsKey = findCanonicalRegistryKey(wsRes.value, effectiveRegistry) ?? wsRes.value
             if (wsKey.toLowerCase() !== resolvedKey.toLowerCase()) {
-                return conflictError(
-                    `Project alias '${nameRes.value}' conflicts with workspace_id '${wsRes.value}'.`
-                )
+                return conflictError(`Project alias '${nameRes.value}' conflicts with workspace_id '${wsRes.value}'.`)
             }
         }
-        const resolvedNum = resolveLookupProjectNum(effectiveRegistry, nameRes.value)
+        const resolvedNum =
+            resolveLookupProjectNum(effectiveRegistry, nameRes.value) ??
+            parseCanonicalPositiveInt(nameRes.value.trim())
         if (numDefined[0] !== undefined && resolvedNum !== undefined) {
             const firstNum = parseCanonicalPositiveInt(numDefined[0].norm)
             if (firstNum !== undefined && firstNum !== resolvedNum) {
@@ -388,9 +403,5 @@ export function resolveTopLevelScopeAliases(
         projectInput ??= resolvedNum ?? nameRes.value
     }
 
-    return {
-        workspaceInput: wsRes.value,
-        repoInput: repoRes.value,
-        projectInput,
-    }
+    return { workspaceInput: wsRes.value, repoInput: repoRes.value, projectInput }
 }

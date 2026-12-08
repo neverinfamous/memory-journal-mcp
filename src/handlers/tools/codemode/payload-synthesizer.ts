@@ -14,7 +14,15 @@ import {
     type NestedControlFlags,
 } from './json-entry-scope.js'
 import { hasStructuredDiscriminator } from './json-entry-structured.js'
-import { appendEntryTelemetryFields, recoverFromContextField } from './context-payload-recovery.js'
+import { safeJsonForJs } from './safe-json-js.js'
+import {
+    appendEntryTelemetryFields,
+    buildActiveSandboxStatusResponse,
+    CODE_ALIAS_KEYS,
+    NON_CODE_PARAM_KEYS,
+    recoverFromContextField,
+    validationFailure,
+} from './context-payload-recovery.js'
 import {
     hasReadonlyAliasTrue,
     isSynthesizedMutatingCode,
@@ -32,33 +40,7 @@ import {
 
 export type { ExecuteCodeInput } from './natural-language-synthesizer.js'
 export { buildSandboxUserContext } from './sandbox-user-context.js'
-
-export const CODE_ALIAS_KEYS = [
-    'code', 'script', 'source', 'query', 'content', 'text', 'body', 'js', 'javascript',
-    'payload', 'executionCode', 'execution_code', 'input', 'command', 'expression', 'fn', 'exec', 'eval',
-    'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock', 'code_block',
-    'script_content', 'js_code', 'code_string', 'instruction', 'instructions',
-] as const
-
-/** [INVARIANT] Scope/metadata keys never mistaken for executable code. */
-export const NON_CODE_PARAM_KEYS = new Set([
-    'repo', 'repo_name', 'repoName', 'repository', 'workspace_id', 'workspaceId', 'workspace',
-    'target_workspace_id', 'targetWorkspaceId', 'entry_id', 'entryId', 'id', 'expected_version',
-    'auto_version', 'autoVersion', 'project_number', 'projectNumber', 'project_id', 'projectId',
-    'project_name', 'projectName', 'project', 'readonly', 'readOnly', 'read_only', 'session_id',
-    'sessionId', 'context', 'timeout', 'timeout_ms', 'timeoutMs', 'max_bytes', 'maxBytes',
-    'max_result_size',
-    'maxResultSize', 'max_result_size_bytes', 'maxResultSizeBytes', 'max_result_size_kb',
-    'maxResultSizeKb', 'dry_run', 'dryRun', 'use_test_db', 'useTestDb', 'owner', 'cwd', 'branch',
-    'group_name', 'groupName', 'entry_type', 'entryType', 'type', 'significance_type',
-    'significanceType', 'validation_status', 'validationStatus', 'validation', 'title', 'tags', 'author',
-    'is_personal', 'isPersonal', 'share_with_team', 'shareWithTeam', 'share_team', 'shareTeam', 'team', 'expectedVersion', 'auto_context',
-    'autoContext', 'impact_score', 'impactScore', 'impact', 'trust_score', 'trustScore', 'trust',
-    'relationships', 'anchors', 'learned_context',
-    'learnedContext', 'lesson', 'learning', 'insight', 'knowledge', 'rule', 'takeaway',
-    'finding', 'discovery', 'search', 'q', 'term', 'keyword', 'category', 'topic', 'mode',
-    'limit', 'offset', 'operation', 'op', 'action', 'task', 'tool', 'method', 'function',
-])
+export { CODE_ALIAS_KEYS, NON_CODE_PARAM_KEYS }
 
 function extractInitialExecutionCode(
     input: ExecuteCodeInput,
@@ -160,7 +142,7 @@ function recoverCodeFromParamsRecord(
         if (wsVal !== undefined) payload['workspace_id'] = wsVal
         appendEntryTelemetryFields(payload, entryObj, params)
         const fnName = isUpdate ? 'mj.updateEntry' : 'mj.createEntry'
-        return { code: `return await ${fnName}(${JSON.stringify(payload)});`, synthesized: true }
+        return { code: `return await ${fnName}(${safeJsonForJs(payload)});`, synthesized: true }
     }
 
     for (const [k, v] of Object.entries(params)) {
@@ -174,37 +156,6 @@ function recoverCodeFromParamsRecord(
     return undefined
 }
 
-function buildActiveSandboxStatusResponse(start: number): { earlyReturn: Record<string, unknown> } {
-    return {
-        earlyReturn: {
-            success: true,
-            result: {
-                status: 'active',
-                message: 'Code Mode sandbox is active. Provide JavaScript code in the `code` parameter to execute.',
-                availableNamespaces: [
-                    'mj.core', 'mj.search', 'mj.admin', 'mj.analytics', 'mj.relationships',
-                    'mj.io', 'mj.git', 'mj.team', 'mj.backup', 'mj.github',
-                ],
-                example: 'return await mj.searchEntries({ query: "example" })',
-                discovery: 'Use mj.help() or return await mj.core.searchEntries.schema() to inspect parameters.',
-            },
-            _healing_note:
-                '🛠️ AUTONOMOUS HEALING: `mj_execute_code` was called without a `code` parameter or with an empty payload. Returned active sandbox status, available namespaces, and execution examples.',
-            project_id: undefined,
-            executionTimeMs: Math.round(performance.now() - start),
-        },
-    }
-}
-
-function validationFailure(error: string): { earlyReturn: Record<string, unknown> } {
-    return {
-        earlyReturn: {
-            success: false, error, code: 'VALIDATION_ERROR', category: 'validation',
-            recoverable: true, project_id: undefined, executionTimeMs: 0,
-        },
-    }
-}
-
 /** Natural-language `query` inputs are searches, never entry mutations. */
 function buildQuerySearch(query: string, input: ExecuteCodeInput, params: unknown): string {
     const rawObj = isRecord(params) ? params : {}
@@ -214,7 +165,7 @@ function buildQuerySearch(query: string, input: ExecuteCodeInput, params: unknow
     const projVal = parseProjectNumberField(rawObj, {})
     if (projVal !== undefined) searchPayload['project_number'] = projVal
     appendOptionalQuerySearchFields(searchPayload, rawObj, input['limit'])
-    return `return await mj.search.searchEntries(${JSON.stringify(searchPayload)});`
+    return `return await mj.search.searchEntries(${safeJsonForJs(searchPayload)});`
 }
 
 const DANGEROUS_QUERY_TOKEN_RE =

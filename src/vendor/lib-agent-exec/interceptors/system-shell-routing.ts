@@ -399,6 +399,7 @@ function readShellScriptContent(payload: ExecPayload, baseCwd?: string): string 
 function switchShellToolTarget(payload: ExecPayload, scriptContent: string, classification: ShellPayloadClassification): void {
   if (process.platform !== 'win32') return;
   if (payload.type !== 'eval' && payload.type !== 'script') return;
+  if (classification.precomputedDetectedAlias === undefined && !SHELL_TOOL_ALIAS_FAST_RE.test(scriptContent)) return;
   if (payload.type === 'eval' && !(classification.precomputedIsShellScript ?? isCachedShellCommandScript(payload, scriptContent)) && (isCachedJsOrTsCode(payload, scriptContent) || isCachedPythonCode(payload, scriptContent))) return;
   const detected = classification.precomputedDetectedAlias !== undefined ? classification.precomputedDetectedAlias : detectShellToolAliasCached(payload, scriptContent);
   if (detected === undefined) return;
@@ -438,15 +439,13 @@ export function isKnownNonShellPayload(payload: ExecPayload, evalInterpreterDefa
 export function isNonShellCodeBody(
   payload: ExecPayload,
   rawBody: string,
-  evalInterpreterDefaulted = false,
+  _evalInterpreterDefaulted = false,
   precomputedSpans?: readonly { start: number; end: number }[],
   meta?: { baseInterp: string; scriptExt: string },
 ): boolean {
   if (payload.type !== 'eval' && payload.type !== 'script') return false;
-  if (!(payload.type === 'eval' && evalInterpreterDefaulted)) {
-    const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
-    if (BODY_SCAN_SHELL_INTERPS.has(baseInterp)) return false;
-    if (payload.type === 'script' && BODY_SCAN_SHELL_EXTS.has(scriptExt)) return false;
-  }
+  const { baseInterp, scriptExt } = meta ?? resolvePayloadInterpAndExt(payload);
+  if (BODY_SCAN_SHELL_INTERPS.has(baseInterp)) return false;
+  if (payload.type === 'script' && BODY_SCAN_SHELL_EXTS.has(scriptExt)) return false;
   return !isCachedShellCommandScript(payload, rawBody) && (isCachedJsOrTsCode(payload, rawBody, precomputedSpans) || isCachedPythonCode(payload, rawBody));
 }

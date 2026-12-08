@@ -16,6 +16,7 @@ import { applyStandardFixes4 } from './standard-fixes-4.mjs';
 import { applyStandardFixes5 } from './standard-fixes-5.mjs';
 import { applyStandardFixes6 } from './standard-fixes-6.mjs';
 import { applyStandardFixes7 } from './standard-fixes-7.mjs';
+import { applyStandardFixesRelationships } from './standard-fixes-relationships.mjs';
 
 const PROJECT_5_KEEP_STANDARD = new Set([
   'test-github-issue-cycle.md',
@@ -114,6 +115,7 @@ export function standardizeStandardPrompts(ctx) {
     fixedContent = applyStandardFixes5(file, fixedContent);
     fixedContent = applyStandardFixes6(file, fixedContent);
     fixedContent = applyStandardFixes7(file, fixedContent);
+    fixedContent = applyStandardFixesRelationships(file, fixedContent);
 
     fixedContent = injectPromptBoilerplate(
       ctx,

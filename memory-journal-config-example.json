@@ -60,6 +60,8 @@
   "pruneImportanceThreshold": 0.15,
   "pruneDryRun": false,
   "pruneExcludeTags": [
+    "agent-friction",
+    "agent-friction-deferred",
     "architecture",
     "important",
     "keep",

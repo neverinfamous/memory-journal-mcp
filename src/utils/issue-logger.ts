@@ -4,7 +4,8 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from './security-utils.js'
 import { isCrossRealmDate, isCrossRealmError, tryResolveToJson } from './sanitize-value-helpers.js'
-import { getErrnoCode, isRecord } from './type-guards.js'
+import { createNullProtoRecord, getErrnoCode, isRecord } from './type-guards.js'
+import { getRequestContext } from './request-context.js'
 
 const SENSITIVE_CLI_FLAG_RE =
     /^--(?:[a-z0-9_-]+[-_])?(?:auth[-_]?token|token|secret|password|passwd|passphrase|api[-_]?key|apikey|webhook[-_]?auth|encryption[-_]?key|private[-_]?key|key)(?:=(.*))?$/i
@@ -91,7 +92,7 @@ export function sanitizeIssueInput(
             return sanitizeIssueInput(jsonRes.value, depth + 1, seen, budget)
         }
         if (!isRecord(value)) return '[Unserializable]'
-        const clean: Record<string, unknown> = {}
+        const clean = createNullProtoRecord()
         let count = 0
         let extra = 0
         for (const k in value) {
@@ -250,6 +251,20 @@ export async function flushAgentIssues(): Promise<void> {
     await activeFlush
 }
 
+function hasOwnTrueFlag(obj: Record<string, unknown>, key: string): boolean {
+    const desc = Object.getOwnPropertyDescriptor(obj, key)
+    return desc !== undefined && 'value' in desc && desc.value === true
+}
+
+function isTestDbIssueInput(input: unknown): boolean {
+    if (!isRecord(input)) return false
+    try {
+        return hasOwnTrueFlag(input, 'use_test_db') || hasOwnTrueFlag(input, 'useTestDb')
+    } catch {
+        return false
+    }
+}
+
 export function logAgentIssue(
     issue: Omit<AgentIssue, 'timestamp' | 'level'>,
     dedupError?: unknown
@@ -260,7 +275,9 @@ export function logAgentIssue(
         process.env['VITEST_WORKER_ID'] !== undefined ||
         process.env['PLAYWRIGHT_TEST'] !== undefined ||
         process.env['E2E_TEST'] === 'true' ||
-        process.env['DISABLE_ISSUE_LOGGING'] === 'true'
+        process.env['DISABLE_ISSUE_LOGGING'] === 'true' ||
+        getRequestContext()?.useTestDb === true ||
+        isTestDbIssueInput(issue.input)
     ) {
         return
     }

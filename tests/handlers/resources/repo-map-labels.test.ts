@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { extractDeterministicFileLabel } from '../../../src/handlers/resources/repo-map/labels.js'
+import { extractDeterministicFileLabelAsync } from '../../../src/handlers/resources/repo-map/labels.js'
 
 describe('repo-map labels: Markdown title extraction strips HTML comments completely', () => {
     let root: string
@@ -19,33 +19,33 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
         fs.rmSync(root, { recursive: true, force: true })
     })
 
-    function labelFor(name: string, content: string): string | null {
+    async function labelFor(name: string, content: string): Promise<string | null> {
         fs.writeFileSync(path.join(root, name), content, 'utf8')
-        return extractDeterministicFileLabel(root, name)
+        return extractDeterministicFileLabelAsync(root, name)
     }
 
-    it('removes a terminated comment before the H1', () => {
-        expect(labelFor('plain.md', '<!-- note -->\n# Plain Title\n')).toBe('Plain Title')
+    it('removes a terminated comment before the H1', async () => {
+        expect(await labelFor('plain.md', '<!-- note -->\n# Plain Title\n')).toBe('Plain Title')
     })
 
-    it('fails closed on reassembling nested comments (<!<!---->-->)', () => {
+    it('fails closed on reassembling nested comments (<!<!---->-->)', async () => {
         // Pass 1 leaves `<!-->`, whose opener has no later `-->`, so the remainder is dropped.
-        expect(labelFor('nested.md', '<!<!---->-->\n# Nested Title\n')).toBeNull()
-        expect(labelFor('nested-after.md', '# Kept\n<!<!---->-->\n# Dropped\n')).toBe('Kept')
+        expect(await labelFor('nested.md', '<!<!---->-->\n# Nested Title\n')).toBeNull()
+        expect(await labelFor('nested-after.md', '# Kept\n<!<!---->-->\n# Dropped\n')).toBe('Kept')
     })
 
-    it('does not surface a heading hidden inside a comment', () => {
-        expect(labelFor('hidden.md', '<!--\n# Hidden\n-->\n# Visible\n')).toBe('Visible')
+    it('does not surface a heading hidden inside a comment', async () => {
+        expect(await labelFor('hidden.md', '<!--\n# Hidden\n-->\n# Visible\n')).toBe('Visible')
     })
 
-    it('drops everything after an unterminated opener', () => {
-        expect(labelFor('open.md', '# Before\n<!-- unclosed\n# After\n')).toBe('Before')
-        expect(labelFor('open-first.md', '<!-- unclosed\n# After\n')).toBeNull()
+    it('drops everything after an unterminated opener', async () => {
+        expect(await labelFor('open.md', '# Before\n<!-- unclosed\n# After\n')).toBe('Before')
+        expect(await labelFor('open-first.md', '<!-- unclosed\n# After\n')).toBeNull()
     })
 
-    it('keeps handling BOM and frontmatter ahead of comments', () => {
-        expect(labelFor('fm.md', '\uFEFF---\ntitle: x\n---\n<!-- c -->\n# Front Title\n')).toBe(
-            'Front Title'
-        )
+    it('keeps handling BOM and frontmatter ahead of comments', async () => {
+        expect(
+            await labelFor('fm.md', '\uFEFF---\ntitle: x\n---\n<!-- c -->\n# Front Title\n')
+        ).toBe('Front Title')
     })
 })

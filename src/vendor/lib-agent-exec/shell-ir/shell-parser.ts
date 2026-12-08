@@ -21,7 +21,7 @@ import {
   isPwshCommentBoundaryChar,
   stripPwshNonDelimBacktickEscapes,
 } from './shell-subst.js';
-import { scanPosixHeredocSpans, stripShellCommentsAndContinuations } from './shell-heredoc.js';
+import { type PosixHeredocSpan, scanPosixHeredocSpans, stripShellCommentsAndContinuations } from './shell-heredoc.js';
 
 export type { ShellDialect, ShellNestedSource, ShellRedirOp, ShellSpan, ShellToken, ShellWordToken };
 
@@ -192,9 +192,14 @@ function expandDollarAt(
 }
 
 /** [INTENT]: Normalize unquoted POSIX ${VAR}, $IFS, glued param expansions, and empty backticks for body scanners. */
-export function normalizePosixParamExpansions(text: string, depth = 0, dropGluedPlus = false): string {
+export function normalizePosixParamExpansions(
+  text: string,
+  depth = 0,
+  dropGluedPlus = false,
+  precomputedHeredocs?: readonly PosixHeredocSpan[],
+): string {
   if (depth >= 4 || (!text.includes('$') && !text.includes('`'))) return text;
-  const heredocs = depth === 0 ? scanPosixHeredocSpans(text) : [];
+  const heredocs = depth === 0 ? (precomputedHeredocs ?? scanPosixHeredocSpans(text)) : [];
   let hdIdx = 0;
   let out = '';
   let last = 0;
@@ -244,24 +249,32 @@ interface SegmentAccumulator {
   segStart: number;
   segEnd: number;
   hasUpstreamPipeStdin: boolean;
+  hasStdinRedirection: boolean;
 }
 
 function createAccumulator(hasUpstreamPipeStdin: boolean): SegmentAccumulator {
-  return { wordTokens: [], redirections: [], segStart: -1, segEnd: -1, hasUpstreamPipeStdin };
+  return { wordTokens: [], redirections: [], segStart: -1, segEnd: -1, hasUpstreamPipeStdin, hasStdinRedirection: false };
 }
 
 function flushSegment(source: string, acc: SegmentAccumulator, out: ShellSegmentIR[]): void {
   if (acc.wordTokens.length === 0 && acc.redirections.length === 0) return;
   const start = acc.segStart >= 0 ? acc.segStart : 0;
   const end = acc.segEnd >= start ? acc.segEnd : start;
+  const len = acc.wordTokens.length;
+  const argv: string[] = new Array<string>(len);
+  const rawArgv: string[] = new Array<string>(len);
+  for (let i = 0; i < len; i++) {
+    const w = acc.wordTokens[i];
+    if (w !== undefined) { argv[i] = w.decoded; rawArgv[i] = w.raw; }
+  }
   out.push({
     rawText: source.slice(start, end).trim(),
-    argv: acc.wordTokens.map((w) => w.decoded),
-    rawArgv: acc.wordTokens.map((w) => w.raw),
+    argv,
+    rawArgv,
     wordTokens: acc.wordTokens,
     redirections: acc.redirections,
     hasUpstreamPipeStdin: acc.hasUpstreamPipeStdin,
-    hasStdinRedirection: acc.redirections.some((r) => r.readsStdin),
+    hasStdinRedirection: acc.hasStdinRedirection,
     span: { start, end },
   });
 }
@@ -287,6 +300,7 @@ function assembleSegments(source: string, tokens: readonly ShellToken[]): ShellS
         const target = nextTok?.kind === 'word' ? nextTok : undefined;
         acc.segEnd = target !== undefined ? target.span.end : tok.span.end;
         const readsStdin = STDIN_REDIR_OPS.has(tok.op) && (tok.fd === '' || tok.fd === '0');
+        if (readsStdin) acc.hasStdinRedirection = true;
         acc.redirections.push({
           fd: tok.fd,
           op: tok.op,
@@ -323,13 +337,13 @@ export function parseShellProgram(
   options?: ShellParseOptions,
 ): ShellProgramIR {
   const normalizeVars = options?.normalizeVariables !== false;
-  const { clean: commentStrippedBody, commentSpans } = stripShellCommentsAndContinuations(
+  const { clean: commentStrippedBody, commentSpans, heredocs } = stripShellCommentsAndContinuations(
     rawBody,
     dialect,
     options?.lineContinuationsStripped === true,
   );
   const lexSource = dialect === 'posix' && normalizeVars
-    ? normalizePosixParamExpansions(commentStrippedBody)
+    ? normalizePosixParamExpansions(commentStrippedBody, 0, false, heredocs)
     : commentStrippedBody;
   const normalizedBody = dialect === 'pwsh' && normalizeVars
     ? stripPwshNonDelimBacktickEscapes(commentStrippedBody)

@@ -151,6 +151,39 @@ return {
 | `entryCount`  | ≥ 1      |
 | `badNotFound` | `true`   |
 
+### 24.4 Unlink Entries (`unlinkEntries`) & 9-Alias Parity
+
+```javascript
+// Test code (Execute with mj_execute_code workspace_id: "test-ws", project_number: 999):
+const a = await mj.core.createEntry({ content: 'CM24 unlink source' })
+const b = await mj.core.createEntry({ content: 'CM24 unlink target' })
+await mj.relationships.linkEntries({ from_entry_id: a.entry.id, to_entry_id: b.entry.id, relationship_type: 'relates_to' })
+await mj.relationships.linkEntries({ from_entry_id: a.entry.id, to_entry_id: b.entry.id, relationship_type: 'depends_on' })
+const unlinkOne = await mj.relationships.unlinkEntries({
+  from_entry_id: a.entry.id,
+  to_entry_id: b.entry.id,
+  relationship_type: 'duplicates', // alias for 'references'
+})
+const unlinkZero = await mj.relationships.unlinkEntries({
+  from_entry_id: a.entry.id,
+  to_entry_id: b.entry.id,
+  relationship_type: 'references',
+})
+const unlinkAll = await unlinkEntries(a.entry.id, b.entry.id)
+await mj.admin.batchDeleteEntries({ entry_ids: [a.entry.id, b.entry.id], permanent: true })
+return {
+  unlinkOneOk: unlinkOne.success === true && unlinkOne.deleted === true && unlinkOne.deleted_count === 1,
+  unlinkZeroOk: unlinkZero.success === true && unlinkZero.deleted === false && unlinkZero.deleted_count === 0,
+  unlinkAllOk: unlinkAll.success === true && unlinkAll.deleted === true && unlinkAll.deleted_count === 1,
+}
+```
+
+| Check          | Expected |
+| -------------- | -------- |
+| `unlinkOneOk`  | `true`   |
+| `unlinkZeroOk` | `true`   |
+| `unlinkAllOk`  | `true`   |
+
 ---
 
 ## Cleanup
@@ -184,4 +217,5 @@ return { cleaned: results.length, details: results }
 - Duplicate detection returns `duplicate: true`
 - Nonexistent IDs return `success: false` with descriptive message
 - `visualize_relationships` returns Mermaid with `nodes`/`edges`, supports tags/depth/limit filters
+- `mj.relationships.unlinkEntries` / top-level `unlinkEntries` removes specific or all directed edges idempotently (`deleted`, `deleted_count`) and normalizes all 9 legacy aliases
 - Nonexistent entry ID returns "not found" message

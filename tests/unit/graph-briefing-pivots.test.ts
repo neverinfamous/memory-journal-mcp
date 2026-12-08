@@ -1001,7 +1001,7 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
         )
         const planText = (planRows[0]?.values ?? []).map((row) => String(row[3] ?? '')).join('\n')
         expect(planText).toContain('SEARCH m USING INDEX')
-        expect(planText).toContain('SEARCH r USING INDEX idx_relationships_from')
+        expect(planText).toContain('idx_relationships_from_to_type')
         expect(planText).not.toContain('SCAN r')
     })
 
@@ -1076,6 +1076,119 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             const threads = queryActiveThreads(nativeDb, sinceIso, 5, 'ws-noise')
             expect(threads.map((t) => t.entryId)).not.toContain(cnHub.id)
             expect(threads[0]?.entryId).toBe(freshHub.id)
+        } finally {
+            localDb.close()
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('prevents narrative-only auto-links from resurrecting inactive hubs in queryActiveThreads', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-active-narrative-resurrect-'))
+        const localDb = new DatabaseAdapter(path.join(tmpRoot, 'test.db'))
+        try {
+            await localDb.initialize()
+            const { queryActiveThreads } = await import('../../src/database/sqlite-adapter/graph-pivots.js')
+            const nativeDb = (
+                localDb as unknown as {
+                    connection: { getNativeDb: () => Parameters<typeof queryActiveThreads>[0] }
+                }
+            ).connection.getNativeDb()
+
+            // Inactive historical hub linked ONLY by 2 fresh commit-narrative entries -> excluded
+            const oldHub = localDb.createEntry({
+                content: 'Historical decision from 13 days ago',
+                entryType: 'project_decision',
+                workspaceId: 'ws-resurrect',
+                projectNumber: 5,
+            })
+            for (let i = 0; i < 2; i++) {
+                const cn = localDb.createEntry({
+                    content: `Auto commit narrative ${String(i)}`,
+                    entryType: 'technical_note',
+                    tags: ['commit-narrative'],
+                    workspaceId: 'ws-resurrect',
+                    projectNumber: 5,
+                })
+                localDb.linkEntries(cn.id, oldHub.id, 'references', undefined, 'ws-resurrect')
+            }
+
+            // Active hub with 1 recent non-narrative peer + 1 fresh commit-narrative peer -> included
+            const activeHub = localDb.createEntry({
+                content: 'Active decision with real recent work',
+                entryType: 'project_decision',
+                workspaceId: 'ws-resurrect',
+                projectNumber: 5,
+            })
+            const realPeer = localDb.createEntry({
+                content: 'Recent bug fix peer',
+                entryType: 'bug_fix',
+                workspaceId: 'ws-resurrect',
+                projectNumber: 5,
+            })
+            const cnPeer = localDb.createEntry({
+                content: 'Recent commit narrative peer',
+                entryType: 'technical_note',
+                tags: ['commit-narrative'],
+                workspaceId: 'ws-resurrect',
+                projectNumber: 5,
+            })
+            localDb.linkEntries(realPeer.id, activeHub.id, 'implements', undefined, 'ws-resurrect')
+            localDb.linkEntries(cnPeer.id, activeHub.id, 'references', undefined, 'ws-resurrect')
+
+            const sinceIso = new Date(Date.now() - 14 * 86_400_000).toISOString()
+            const threads = queryActiveThreads(nativeDb, sinceIso, 5, 'ws-resurrect')
+            expect(threads.map((t) => t.entryId)).not.toContain(oldHub.id)
+            expect(threads.map((t) => t.entryId)).toContain(activeHub.id)
+        } finally {
+            localDb.close()
+            fs.rmSync(tmpRoot, { recursive: true, force: true })
+        }
+    })
+
+    it('excludes archived candidate peers and guards limit <= 0 in shared-anchor queries', async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-shared-anchor-archived-'))
+        const localDb = new DatabaseAdapter(path.join(tmpRoot, 'test.db'))
+        try {
+            await localDb.initialize()
+            const { queryEntriesSharingAnchors, queryEntriesSharingAnchorsBatch } = await import(
+                '../../src/database/sqlite-adapter/graph-pivots-anchors.js'
+            )
+            const nativeDb = (
+                localDb as unknown as {
+                    connection: { getNativeDb: () => Parameters<typeof queryEntriesSharingAnchors>[0] }
+                }
+            ).connection.getNativeDb()
+
+            const source = localDb.createEntry({
+                content: 'New feature note',
+                entryType: 'technical_note',
+                workspaceId: 'ws-arch',
+                projectNumber: 5,
+                anchors: [{ anchorPath: 'src/shared.ts', anchorType: 'file' }],
+            })
+            const livePeer = localDb.createEntry({
+                content: 'Live peer sharing anchor',
+                entryType: 'project_decision',
+                workspaceId: 'ws-arch',
+                projectNumber: 5,
+                anchors: [{ anchorPath: 'src/shared.ts', anchorType: 'file' }],
+            })
+            const archivedPeer = localDb.createEntry({
+                content: 'Archived peer sharing anchor',
+                entryType: 'project_decision',
+                workspaceId: 'ws-arch',
+                projectNumber: 5,
+                anchors: [{ anchorPath: 'src/shared.ts', anchorType: 'file' }],
+            })
+            nativeDb.prepare('UPDATE memory_journal SET is_archived = 1 WHERE id = ?').run(archivedPeer.id)
+
+            const sinceIso = new Date(Date.now() - 14 * 86_400_000).toISOString()
+            expect(queryEntriesSharingAnchors(nativeDb, source.id, sinceIso, 0, 'ws-arch', 5)).toEqual([])
+            const single = queryEntriesSharingAnchors(nativeDb, source.id, sinceIso, 5, 'ws-arch', 5)
+            expect(single.map((r) => r.entryId)).toEqual([livePeer.id])
+
+            const batch = queryEntriesSharingAnchorsBatch(nativeDb, [source.id], sinceIso, 5, 'ws-arch', 5)
+            expect(batch.get(source.id)?.map((r) => r.entryId)).toEqual([livePeer.id])
         } finally {
             localDb.close()
             fs.rmSync(tmpRoot, { recursive: true, force: true })

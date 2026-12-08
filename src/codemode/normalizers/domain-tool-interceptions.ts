@@ -23,6 +23,7 @@ import {
     TEAM_ALIAS_METHODS,
     TEAM_MEMBER_METHODS,
     TEST_TOOL_METHODS,
+    UNLINK_METHODS,
     VECTOR_STATS_METHODS,
 } from './domain-tool-method-sets.js'
 
@@ -251,6 +252,14 @@ function applyEntryLinkRecentTagInterceptions(
             remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'dest'], 'to_entry_id')
             remapKeys(obj, ['type', 'rel'], 'relationship_type')
             remapKeys(obj, ['notes', 'message', 'text'], 'description')
+        }
+    } else if (UNLINK_METHODS.has(methodName)) {
+        if (hasAnyKey(raw, ['source', 'from', 'source_id', 'from_id', 'target', 'to', 'target_id', 'to_id', 'dest', 'type', 'rel'])) {
+            const obj = alreadyCloned ? raw : { ...raw }
+            args[0] = obj
+            remapKeys(obj, ['source', 'from', 'source_id', 'from_id'], 'from_entry_id')
+            remapKeys(obj, ['target', 'to', 'target_id', 'to_id', 'dest'], 'to_entry_id')
+            remapKeys(obj, ['type', 'rel'], 'relationship_type')
         }
     } else if (RECENT_METHODS.has(methodName)) {
         if (hasAnyKey(raw, ['q', 'query', 'search'])) {

@@ -273,7 +273,7 @@ export function calculateTokenSavings(
     avgTokensPerTool = 150
 ): { reduction: number; savedTokens: number } {
     const savedTokens = (totalTools - enabledTools) * avgTokensPerTool
-    const reduction = ((totalTools - enabledTools) / totalTools) * 100
+    const reduction = totalTools > 0 ? ((totalTools - enabledTools) / totalTools) * 100 : 0
     return { reduction, savedTokens }
 }
 
@@ -337,6 +337,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'create_entry',
     'mark_anchors_stale',
     'link_entries',
+    'unlink_entries',
     'import_markdown',
     'import_external',
     'export_markdown',
@@ -362,6 +363,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'team_batch_update_entries',
     'team_batch_delete_entries',
     'team_link_entries',
+    'team_unlink_entries',
     'team_import_markdown',
     'team_import_external',
     'team_export_markdown',

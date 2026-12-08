@@ -28,6 +28,7 @@ function resolveTargetProjectDir(baseDir: string, nextDir: string): string {
   return path.resolve(baseDir, normalizedNext);
 }
 
+// [INVARIANT]: Keyed by ctx.payload object identity; shallow-cloning ctx.payload instead of mutating in place breaks downstream wrapper unwrapping.
 export const pmExecRewrittenToBunPayloads = new WeakSet<object>();
 
 export function resolvePackageProjectDir(args: readonly string[], defaultDir: string, cmdOrBase = 'pnpm'): string {
@@ -71,7 +72,7 @@ export function resolvePackageProjectDir(args: readonly string[], defaultDir: st
   return resolvedDir;
 }
 
-function translateToBunArgs(args: string[], subCmd: string | undefined, firstPosIdx: number, isNpm: boolean, isYarn: boolean): void {
+function translateToBunArgs(args: string[], subCmd: string | undefined, firstPosIdx: number, isNpm: boolean, isYarn: boolean): boolean {
   const flagScanLimit = firstPosIdx === -1 ? args.length : firstPosIdx;
   for (let i = 0; i < flagScanLimit; i++) {
     const a = args[i];
@@ -81,11 +82,13 @@ function translateToBunArgs(args: string[], subCmd: string | undefined, firstPos
     else if (a?.startsWith('-C=')) args[i] = `--cwd=${a.slice('-C='.length)}`;
     else if (a !== undefined && a.startsWith('-C') && a.length > 2) args[i] = `--cwd=${a.slice(2)}`;
   }
-  if (subCmd === 'dlx' && firstPosIdx !== -1) args[firstPosIdx] = 'x';
-  else if (subCmd === 'exec' && firstPosIdx !== -1) args[firstPosIdx] = 'run';
-  if (isNpm && subCmd === 'uninstall' && firstPosIdx !== -1) args[firstPosIdx] = 'remove';
+  let posMutated = false;
+  if (subCmd === 'dlx' && firstPosIdx !== -1) { args[firstPosIdx] = 'x'; posMutated = true; }
+  else if (subCmd === 'exec' && firstPosIdx !== -1) { args[firstPosIdx] = 'run'; posMutated = true; }
+  if (isNpm && subCmd === 'uninstall' && firstPosIdx !== -1) { args[firstPosIdx] = 'remove'; posMutated = true; }
   if (isNpm && subCmd === 'ci' && firstPosIdx !== -1) {
     args[firstPosIdx] = 'install';
+    posMutated = true;
     const ddIdx = args.indexOf('--');
     const preDd = ddIdx === -1 ? args : args.slice(0, ddIdx);
     if (!preDd.includes('--frozen-lockfile')) {
@@ -93,7 +96,8 @@ function translateToBunArgs(args: string[], subCmd: string | undefined, firstPos
       else args.push('--frozen-lockfile');
     }
   }
-  if (isYarn && !subCmd && args.length === 0) args.push('install');
+  if (isYarn && !subCmd && args.length === 0) { args.push('install'); posMutated = true; }
+  return posMutated;
 }
 
 function platformPmBinary(base: 'pnpm' | 'bun', target: ExecutionContext['payload']['target']): string {
@@ -260,8 +264,7 @@ export function rewriteJsPackageManager(
     && !(isNpm && isPnpmBootstrapInstall(args, nonFlagArgs))
     && shouldRewritePmToBun(subCmd, isYarn, args.length, hostEffectiveDir)
   ) {
-    translateToBunArgs(args, subCmd, firstPosIdx, isNpm, isYarn);
-    argsMutated = true;
+    argsMutated = translateToBunArgs(args, subCmd, firstPosIdx, isNpm, isYarn);
     if (subCmd === 'exec' || subCmd === 'x' || subCmd === 'dlx') {
       pmExecRewrittenToBunPayloads.add(ctx.payload);
     }

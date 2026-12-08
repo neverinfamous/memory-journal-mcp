@@ -3,6 +3,7 @@
  * Split out of extractAndRecoverJsonCode so each step stays under 80 lines.
  */
 
+import { safeJsonForJs } from './safe-json-js.js'
 import { appendOptionalQuerySearchFields } from '../../../codemode/shared-context-parsers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
@@ -12,7 +13,6 @@ import {
     firstNonBlankString,
     hasStructuredDiscriminator,
     hasUseTestDbFlag,
-    parseExpectedVersionValue,
     readEntryIdField,
     readProjectNumber,
     readWorkspaceId,
@@ -22,8 +22,10 @@ import {
     STRUCTURED_DISCRIMINATOR_KEYS,
 } from './json-entry-scope.js'
 import {
+    collectAutoContext,
     collectEntryContent,
     collectEntryTags,
+    copyOptionalEntryFields,
     resolveEntryTitle,
     resolveEntryType,
     type PayloadSignals,
@@ -207,7 +209,7 @@ function recoverNamedToolCall(target: Record<string, unknown>, original: Record<
         toolParams['use_test_db'] = true
     }
     const cleanTool = toolName.replace(/^mj[._]/, '')
-    return `return await (mj.${cleanTool} || mj.core.${cleanTool})(${JSON.stringify(toolParams)});`
+    return `return await (mj.${cleanTool} || mj.core.${cleanTool})(${safeJsonForJs(toolParams)});`
 }
 
 function recoverSearchCall(target: Record<string, unknown>, original: Record<string, unknown>): string | null {
@@ -237,7 +239,7 @@ function recoverSearchCall(target: Record<string, unknown>, original: Record<str
     if (scope.projectNumber !== undefined) searchParams['project_number'] = scope.projectNumber
     if (scope.workspaceId !== undefined) searchParams['workspace_id'] = scope.workspaceId
     if (hasUseTestDbFlag(target, original)) searchParams['use_test_db'] = true
-    return `return await mj.search.searchEntries(${JSON.stringify(searchParams)});`
+    return `return await mj.search.searchEntries(${safeJsonForJs(searchParams)});`
 }
 
 function readOperation(target: Record<string, unknown>): string {
@@ -279,9 +281,9 @@ function formatScopedMutationOp(
     if (hasUseTestDbFlag(target, original)) params['use_test_db'] = true
     assignScopedOpExtraFields(fnPath, params, target, original)
     if (fnPath === 'mj.core.getEntryById' && Object.keys(params).length === 1) {
-        return `return await mj.core.getEntryById({ entry_id: ${JSON.stringify(entryId)} });`
+        return `return await mj.core.getEntryById({ entry_id: ${safeJsonForJs(entryId)} });`
     }
-    return `return await ${fnPath}(${JSON.stringify(params)});`
+    return `return await ${fnPath}(${safeJsonForJs(params)});`
 }
 
 const LEARNED_CONTEXT_ALIAS_KEYS = [
@@ -358,10 +360,10 @@ function recoverEntryMutation(
     if (isUpdate) {
         if (explicitIdForMutation !== undefined) entryParams['entry_id'] = explicitIdForMutation
         const updateFn = isTeamOp ? 'mj.team.teamUpdateEntry' : 'mj.admin.updateEntry'
-        return `return await ${updateFn}(${JSON.stringify(entryParams)});`
+        return `return await ${updateFn}(${safeJsonForJs(entryParams)});`
     }
     const createFn = isTeamOp ? 'mj.team.teamCreateEntry' : 'mj.core.createEntry'
-    return `return await ${createFn}(${JSON.stringify(entryParams)});`
+    return `return await ${createFn}(${safeJsonForJs(entryParams)});`
 }
 
 function readPayloadSignals(
@@ -420,74 +422,4 @@ function buildEntryParams(
     if (Object.keys(autoContext).length > 0) entryParams['auto_context'] = autoContext
     copyOptionalEntryFields(target, entryParams, fb, isUpdate)
     return entryParams
-}
-
-const AUTO_CONTEXT_FIELDS = [
-    'task', 'status', 'changes', 'notes', 'details',
-    'action', 'component', 'pr_link', 'issue_link', 'validation_status',
-] as const
-
-function collectAutoContext(target: Record<string, unknown>): Record<string, unknown> {
-    const autoContext: Record<string, unknown> = {}
-    for (const key of AUTO_CONTEXT_FIELDS) if (target[key] !== undefined) autoContext[key] = target[key]
-    return autoContext
-}
-
-function copyOptionalEntryFields(
-    target: Record<string, unknown>,
-    entryParams: Record<string, unknown>,
-    fallback?: Record<string, unknown>,
-    isUpdate = false
-): void {
-    const wsId = readWorkspaceId(target)
-    if (wsId !== undefined) entryParams['workspace_id'] = wsId
-    const projNum = readProjectNumber(target)
-    if (projNum !== undefined) entryParams['project_number'] = projNum
-    else if (isUpdate && firstDefinedAlias(target, undefined, PROJECT_NUMBER_KEYS) === null) entryParams['project_number'] = null
-    for (const [outKey, aliases, nonBlank, nullableOnUpdate] of [
-        ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId'], true, false],
-        ['session_id', ['session_id', 'sessionId'], false, true],
-        ['validation_status', ['validation_status', 'validationStatus'], false, false],
-        ['significance_type', ['significance_type', 'significanceType'], false, true],
-    ] as const) {
-        const raw = firstDefinedAlias(target, fallback, aliases)
-        if (raw === null && isUpdate && nullableOnUpdate) {
-            entryParams[outKey] = null
-        } else if (typeof raw === 'string' && (!nonBlank || raw.trim() !== '')) {
-            entryParams[outKey] = nonBlank ? raw.trim() : raw
-        }
-    }
-    for (const [outKey, aliases] of [
-        ['impact_score', ['impact_score', 'impactScore', 'impact']],
-        ['trust_score', ['trust_score', 'trustScore', 'trust']],
-    ] as const) {
-        const raw = firstDefinedAlias(target, fallback, aliases)
-        if (typeof raw === 'number') entryParams[outKey] = raw
-    }
-    for (const [outKey, aliases] of [
-        ['is_personal', ['is_personal', 'isPersonal']],
-        ['share_with_team', ['share_with_team', 'shareWithTeam']],
-        ['is_archived', ['is_archived', 'isArchived']],
-        ['auto_link', ['auto_link', 'autoLink']],
-    ] as const) {
-        const raw = firstDefinedAlias(target, fallback, aliases)
-        if (typeof raw === 'boolean') entryParams[outKey] = raw
-    }
-    if (hasUseTestDbFlag(target, fallback)) entryParams['use_test_db'] = true
-    const rawExpectedVersion = firstDefinedAlias(target, fallback, ['expected_version', 'expectedVersion'])
-    if (rawExpectedVersion !== undefined) {
-        entryParams['expected_version'] = parseExpectedVersionValue(rawExpectedVersion)
-    }
-    if (entryParams['auto_context'] === undefined) {
-        const rawAutoCtx = firstDefinedAlias(target, fallback, ['auto_context', 'autoContext'])
-        if (rawAutoCtx === null && isUpdate) {
-            entryParams['auto_context'] = null
-        } else if ((typeof rawAutoCtx === 'string' && rawAutoCtx.trim() !== '') || isRecord(rawAutoCtx)) {
-            entryParams['auto_context'] = rawAutoCtx
-        }
-    }
-    for (const arrKey of ['relationships', 'anchors'] as const) {
-        const raw = firstDefinedAlias(target, fallback, [arrKey])
-        if (Array.isArray(raw)) entryParams[arrKey] = raw
-    }
 }

@@ -61,9 +61,11 @@ function invokeGroupToolMethod(
     return async (...args: unknown[]): Promise<unknown> => {
         try {
             let rpcValidatedMax: number | undefined
+            let alreadyMarked = false
             if (args.length > 0) {
                 rpcValidatedMax =
                     args.length === 1 ? getValidatedToolInputMax(args[0]) : undefined
+                alreadyMarked = args.length === 1 && rpcValidatedMax !== undefined
                 if (
                     rpcValidatedMax === undefined &&
                     exceedsMaxToolInputElements(args, DEFAULT_MAX_TOOL_INPUT_ELEMENTS)
@@ -83,6 +85,7 @@ function invokeGroupToolMethod(
                 : (isRecord(args[0]) ? args[0] : {})
             if (
                 rpcValidatedMax !== undefined &&
+                !(alreadyMarked && normalizedParams === args[0]) &&
                 isRecord(normalizedParams) &&
                 (!healingEnabled || canReuseInputBoundsMark(args[0], normalizedParams))
             ) {

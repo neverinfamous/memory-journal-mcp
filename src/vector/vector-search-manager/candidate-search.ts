@@ -357,6 +357,7 @@ export async function runVectorCandidateQuery(opts: {
     initialize: () => Promise<void>
     generateEmbedding: (text: string) => Promise<Float32Array>
     isDisposed: () => boolean
+    isInitialized?: () => boolean
     disposedErrorMessage: string
 }): Promise<VectorCandidate[] | undefined> {
     if (
@@ -372,9 +373,10 @@ export async function runVectorCandidateQuery(opts: {
     if (typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
         return undefined
     }
+    const wasInitialized = opts.isInitialized?.() === true
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
-    if (typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
+    if (!wasInitialized && typeof opts.dbAdapter?.hasVectors === 'function' && !opts.dbAdapter.hasVectors()) {
         return undefined
     }
     try {
@@ -410,6 +412,7 @@ export async function runEntryIdVectorLookup(opts: {
     generateEmbedding: (text: string) => Promise<Float32Array>
     embedBatch?: (chunks: readonly string[]) => Promise<Float32Array[]>
     isDisposed: () => boolean
+    isInitialized?: () => boolean
     disposedErrorMessage: string
     persistVector: (entryId: number, embedding: Float32Array) => Promise<void>
 }): Promise<SemanticSearchResult[]> {

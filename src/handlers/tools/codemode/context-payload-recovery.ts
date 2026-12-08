@@ -2,6 +2,7 @@
  * Context-field payload recovery and entry telemetry helpers extracted from `payload-synthesizer.ts`.
  */
 
+import { safeJsonForJs } from './safe-json-js.js'
 import { appendOptionalQuerySearchFields } from '../../../codemode/shared-context-parsers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { extractAndRecoverRecordCode } from './json-entry-recovery.js'
@@ -92,7 +93,7 @@ function synthesizeContextEntryCall(
     if (projVal !== undefined) entryPayload['project_number'] = projVal
     appendEntryTelemetryFields(entryPayload, ctxVal, outerFallback)
     const fnName = isUpdate ? 'mj.updateEntry' : 'mj.createEntry'
-    const synthesized = `return await ${fnName}(${JSON.stringify(entryPayload)});`
+    const synthesized = `return await ${fnName}(${safeJsonForJs(entryPayload)});`
     return Buffer.byteLength(synthesized, 'utf-8') <= MAX_RECOVERED_CONTEXT_CODE_BYTES
         ? synthesized
         : oversizedContextFailure()
@@ -136,7 +137,7 @@ export function recoverFromContextField(
         if (projVal !== undefined) searchPayload['project_number'] = projVal
         if (hasUseTestDbFlag(ctxVal, outerFallback)) searchPayload['use_test_db'] = true
         appendOptionalQuerySearchFields(searchPayload, ctxVal, outerFallback['limit'])
-        const synthesized = `return await mj.searchEntries(${JSON.stringify(searchPayload)});`
+        const synthesized = `return await mj.searchEntries(${safeJsonForJs(searchPayload)});`
         return Buffer.byteLength(synthesized, 'utf-8') <= MAX_RECOVERED_CONTEXT_CODE_BYTES
             ? synthesized
             : oversizedContextFailure()
@@ -153,3 +154,67 @@ export function recoverFromContextField(
     }
     return undefined
 }
+
+export function buildActiveSandboxStatusResponse(start: number): { earlyReturn: Record<string, unknown> } {
+    return {
+        earlyReturn: {
+            success: true,
+            result: {
+                status: 'active',
+                message: 'Code Mode sandbox is active. Provide JavaScript code in the `code` parameter to execute.',
+                availableNamespaces: [
+                    'mj.core', 'mj.search', 'mj.admin', 'mj.analytics', 'mj.relationships',
+                    'mj.io', 'mj.git', 'mj.team', 'mj.backup', 'mj.github',
+                ],
+                example: 'return await mj.searchEntries({ query: "example" })',
+                discovery: 'Use mj.help() or return await mj.core.searchEntries.schema() to inspect parameters.',
+            },
+            _healing_note:
+                '🛠️ AUTONOMOUS HEALING: `mj_execute_code` was called without a `code` parameter or with an empty payload. Returned active sandbox status, available namespaces, and execution examples.',
+            project_id: undefined,
+            executionTimeMs: Math.round(performance.now() - start),
+        },
+    }
+}
+
+export function validationFailure(error: string): { earlyReturn: Record<string, unknown> } {
+    return {
+        earlyReturn: {
+            success: false, error, code: 'VALIDATION_ERROR', category: 'validation',
+            recoverable: true, project_id: undefined, executionTimeMs: 0,
+        },
+    }
+}
+
+export const CODE_ALIAS_KEYS = [
+    'code', 'script', 'source', 'query', 'content', 'text', 'body', 'js', 'javascript',
+    'payload', 'executionCode', 'execution_code', 'input', 'command', 'expression', 'fn', 'exec', 'eval',
+    'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock', 'code_block',
+    'script_content', 'js_code', 'code_string', 'instruction', 'instructions',
+] as const
+
+export const JS_CODE_ALIAS_KEYS = [
+    'code', 'script', 'js', 'javascript', 'eval', 'source', 'expression', 'fn', 'exec', 'command',
+    'executionCode', 'execution_code', 'code_snippet', 'raw_code', 'statement', 'statements', 'codeBlock', 'code_block',
+    'script_content', 'js_code', 'code_string',
+] as const
+
+/** [INVARIANT] Scope/metadata keys never mistaken for executable code. */
+export const NON_CODE_PARAM_KEYS = new Set([
+    'repo', 'repo_name', 'repoName', 'repository', 'workspace_id', 'workspaceId', 'workspace',
+    'target_workspace_id', 'targetWorkspaceId', 'entry_id', 'entryId', 'id', 'expected_version',
+    'auto_version', 'autoVersion', 'project_number', 'projectNumber', 'project_id', 'projectId',
+    'project_name', 'projectName', 'project', 'readonly', 'readOnly', 'read_only', 'session_id',
+    'sessionId', 'context', 'timeout', 'timeout_ms', 'timeoutMs', 'max_bytes', 'maxBytes',
+    'max_result_size',
+    'maxResultSize', 'max_result_size_bytes', 'maxResultSizeBytes', 'max_result_size_kb',
+    'maxResultSizeKb', 'dry_run', 'dryRun', 'use_test_db', 'useTestDb', 'owner', 'cwd', 'branch',
+    'group_name', 'groupName', 'entry_type', 'entryType', 'type', 'significance_type',
+    'significanceType', 'validation_status', 'validationStatus', 'validation', 'title', 'tags', 'author',
+    'is_personal', 'isPersonal', 'share_with_team', 'shareWithTeam', 'share_team', 'shareTeam', 'team', 'expectedVersion', 'auto_context',
+    'autoContext', 'impact_score', 'impactScore', 'impact', 'trust_score', 'trustScore', 'trust',
+    'relationships', 'anchors', 'learned_context',
+    'learnedContext', 'lesson', 'learning', 'insight', 'knowledge', 'rule', 'takeaway',
+    'finding', 'discovery', 'search', 'q', 'term', 'keyword', 'category', 'topic', 'mode',
+    'limit', 'offset', 'operation', 'op', 'action', 'task', 'tool', 'method', 'function',
+])

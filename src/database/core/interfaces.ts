@@ -386,6 +386,12 @@ export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
         description?: string,
         workspaceId?: string
     ): Relationship
+    unlinkEntries?(
+        fromEntryId: number,
+        toEntryId: number,
+        relationshipType?: RelationshipType,
+        workspaceId?: string
+    ): { deletedCount: number }
     getRelationships(entryId: number, workspaceId?: string): Relationship[]
     getRelationshipsForEntries(
         entryIds: number[],

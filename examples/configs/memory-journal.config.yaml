@@ -87,3 +87,5 @@ pruneExcludeTags:
   - keep
   - never-prune
   - reference
+  - agent-friction
+  - agent-friction-deferred

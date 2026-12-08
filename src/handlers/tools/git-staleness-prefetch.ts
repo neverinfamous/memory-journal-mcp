@@ -11,6 +11,7 @@ import type { AnchorStatus } from '../../types/index.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
+import { assertSafeDirectoryPath } from '../../utils/path-safety.js'
 import { normalizeSqliteUtcTimestamp } from './git-staleness-noise.js'
 
 export interface CompanionWikiFallback {
@@ -89,13 +90,33 @@ export async function assertAnchorWithinRealWorkspaceRoot(
     }
 }
 
+export function buildCachedCommitCounter(
+    repoRoot: string,
+    countCommitsSince: (anchorPath: string, since: string, cwd: string) => Promise<number>,
+    fastLookup?: (anchorPath: string, since: string) => number | undefined
+): (anchorPath: string, since: string) => Promise<number> {
+    const cache = new Map<string, Promise<number>>()
+    return (anchorPath: string, since: string): Promise<number> => {
+        const fastCount = fastLookup?.(anchorPath, since)
+        if (fastCount !== undefined) return Promise.resolve(fastCount)
+        const key = `${anchorPath}\0${since}`
+        let pending = cache.get(key)
+        if (pending === undefined) {
+            pending = countCommitsSince(anchorPath, since, repoRoot)
+            cache.set(key, pending)
+        }
+        return pending
+    }
+}
+
 /**
  * Detect a sibling `<repo>.wiki` git repository (non-symlink directory containing `.git`)
  * so wiki `.md` anchors logged under the parent project workspace resolve accurately
  * instead of false-invalidating against the main repo root.
  */
 export async function resolveCompanionWikiRoot(
-    resolvedRoot: string
+    resolvedRoot: string,
+    allowedIoRoots?: readonly string[]
 ): Promise<{ wikiRoot: string; wikiRealRoot: string } | undefined> {
     const wikiRoot = `${resolvedRoot}.wiki`
     try {
@@ -103,6 +124,9 @@ export async function resolveCompanionWikiRoot(
         if (stat.isSymbolicLink() || !stat.isDirectory()) return undefined
         await fs.promises.access(path.join(wikiRoot, '.git'))
         const wikiRealRoot = await fs.promises.realpath(wikiRoot).catch(() => wikiRoot)
+        if (allowedIoRoots !== undefined && allowedIoRoots.length > 0) {
+            assertSafeDirectoryPath(wikiRealRoot, [...allowedIoRoots])
+        }
         return { wikiRoot, wikiRealRoot }
     } catch (err: unknown) {
         if (!isEnoent(err)) {

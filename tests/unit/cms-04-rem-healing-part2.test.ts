@@ -149,7 +149,12 @@ describe('CMS-04 REM Self-Healing Regressions (Part 2)', () => {
         expect(normalizeRelationshipTypeInput('explains')).toBe('clarifies')
         expect(normalizeRelationshipTypeInput('summarizes')).toBe('clarifies')
         expect(normalizeRelationshipTypeInput('follows_up')).toBe('evolves_from')
-        expect(normalizeRelationshipTypeInput('related-to')).toBe('relates_to')
+        expect(normalizeRelationshipTypeInput('related-to')).toBe('references')
+        expect(normalizeRelationshipTypeInput('supersedes')).toBe('evolves_from')
+        expect(normalizeRelationshipTypeInput('duplicates')).toBe('references')
+        expect(normalizeRelationshipTypeInput('depends_on')).toBe('blocked_by')
+        expect(normalizeRelationshipTypeInput('resolves')).toBe('resolved')
+        expect(normalizeRelationshipTypeInput('builds_on')).toBe('evolves_from')
         expect(normalizeRelationshipTypeInput('caused_by')).toBe('caused_by')
 
         expect(

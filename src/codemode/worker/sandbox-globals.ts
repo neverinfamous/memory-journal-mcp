@@ -112,7 +112,7 @@ function makeLazyMethodDescriptor(target: unknown, prop: string): PropertyDescri
         get(): unknown {
             if (!hasResolved) {
                 resolved =
-                    typeof target === 'object' && target !== null
+                    (typeof target === 'object' && target !== null) || typeof target === 'function'
                         ? Reflect.get(target, prop)
                         : undefined
                 hasResolved = true

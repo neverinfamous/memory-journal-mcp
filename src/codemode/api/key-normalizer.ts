@@ -20,6 +20,7 @@ import {
     toSnakeCaseKey,
     unwrapNestedEntryOrFilterRecord,
 } from './key-normalizer-postprocess.js'
+import { LINK_ALIAS_KEYS, resolveLinkOrUnlinkKey, UNLINK_ALIAS_KEYS } from './key-normalizer-link-keys.js'
 export { toSnakeCaseKey }
 
 const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject', 'description', 'content', 'comment'])
@@ -51,20 +52,6 @@ const FAST_BLOCKED_KEYS = new Set([
     'entry_ids',
     'relationships',
 ])
-const LINK_ALIAS_KEYS = new Set([
-    'source',
-    'source_id',
-    'from_id',
-    'target',
-    'target_id',
-    'to_id',
-    'dest',
-    'type',
-    'rel',
-    'notes',
-    'message',
-    'text',
-])
 const ARCH_DECISION_LOWER = new Set([
     'architecture',
     'architecture_decision',
@@ -95,6 +82,7 @@ function isCleanCanonicalSnakeRecord(
     methodName: string | undefined
 ): boolean {
     const isLinkMethod = methodName !== undefined && hasMethodToken(methodName, 'link')
+    const isUnlinkMethod = methodName !== undefined && hasMethodToken(methodName, 'unlink')
     const isGithubTool =
         methodName !== undefined && methodTokens(methodName).some((token) => GITHUB_METHOD_TOKENS.has(token))
     for (const key in obj) {
@@ -107,7 +95,9 @@ function isCleanCanonicalSnakeRecord(
         ) {
             return false
         }
-        if (isLinkMethod && LINK_ALIAS_KEYS.has(key)) return false
+        if ((isLinkMethod && LINK_ALIAS_KEYS.has(key)) || (isUnlinkMethod && UNLINK_ALIAS_KEYS.has(key))) {
+            return false
+        }
         if (CONTENT_LIKE_KEYS.has(key) && (key !== 'content' || isGithubTool)) return false
         const val = obj[key]
         const flagInfo = classifyControlFlagAlias(key)
@@ -163,10 +153,11 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
 
     const methodLower = methodName?.toLowerCase()
     const isLinkMethod = methodName !== undefined && hasMethodToken(methodName, 'link')
+    const isUnlinkMethod = methodName !== undefined && hasMethodToken(methodName, 'unlink')
     const isGithubTool =
         methodName !== undefined && methodTokens(methodName).some((token) => GITHUB_METHOD_TOKENS.has(token))
 
-    const ctx: KeyContext = { obj, result: {}, methodName, methodLower, isLinkMethod, isGithubTool }
+    const ctx: KeyContext = { obj, result: {}, methodName, methodLower, isLinkMethod, isUnlinkMethod, isGithubTool }
     const result = ctx.result
     for (const [key, value] of Object.entries(obj)) {
         if (FORBIDDEN_KEYS.has(key)) continue
@@ -226,6 +217,7 @@ interface KeyContext {
     methodName: string | undefined
     methodLower: string | undefined
     isLinkMethod: boolean
+    isUnlinkMethod: boolean
     isGithubTool: boolean
 }
 
@@ -246,40 +238,13 @@ const MERGE_TAG_METHODS_LOWER = ['merge_tags', 'mergetags', 'team_merge_tags', '
 
 /** camelCase → snake_case plus context-aware renames (id, link params, type, filename, target_user). */
 function resolveBaseSnakeKey(key: string, ctx: KeyContext): string {
-    const { obj, result, methodLower, isLinkMethod } = ctx
+    const { obj, result, methodLower, isLinkMethod, isUnlinkMethod } = ctx
     let snakeKey = toSnakeCaseKey(key)
 
     if (snakeKey === 'id' && !hasDefinedKey(obj, 'entry_id') && !hasDefinedKey(obj, 'entryId')) {
         snakeKey = 'entry_id'
-    } else if (isLinkMethod) {
-        if (
-            (snakeKey === 'source' || snakeKey === 'source_id' || snakeKey === 'from_id') &&
-            !hasDefinedKey(obj, 'from_entry_id') &&
-            !hasDefinedKey(result, 'from_entry_id')
-        ) {
-            snakeKey = 'from_entry_id'
-        } else if (
-            (snakeKey === 'target' ||
-                snakeKey === 'target_id' ||
-                snakeKey === 'to_id' ||
-                snakeKey === 'dest') &&
-            !hasDefinedKey(obj, 'to_entry_id') &&
-            !hasDefinedKey(result, 'to_entry_id')
-        ) {
-            snakeKey = 'to_entry_id'
-        } else if (
-            (snakeKey === 'type' || snakeKey === 'rel') &&
-            !hasDefinedKey(obj, 'relationship_type') &&
-            !hasDefinedKey(result, 'relationship_type')
-        ) {
-            snakeKey = 'relationship_type'
-        } else if (
-            (snakeKey === 'notes' || snakeKey === 'message' || snakeKey === 'text') &&
-            !hasDefinedKey(obj, 'description') &&
-            !hasDefinedKey(result, 'description')
-        ) {
-            snakeKey = 'description'
-        }
+    } else if (isLinkMethod || isUnlinkMethod) {
+        snakeKey = resolveLinkOrUnlinkKey(snakeKey, obj, result, isLinkMethod)
     } else if (snakeKey === 'type') {
         if (
             methodLower !== undefined &&

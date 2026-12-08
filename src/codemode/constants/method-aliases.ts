@@ -160,8 +160,12 @@ Object.assign(METHOD_ALIASES, {
     relationships: nullProtoRecord(
         {
             link: 'linkEntries',
+            unlink: 'unlinkEntries',
+            removeLink: 'unlinkEntries',
+            deleteLink: 'unlinkEntries',
             graph: 'visualizeRelationships',
             link_entries: 'linkEntries',
+            unlink_entries: 'unlinkEntries',
             visualize_relationships: 'visualizeRelationships',
         },
         mapToTarget(
@@ -354,6 +358,10 @@ Object.assign(METHOD_ALIASES, {
         ),
         mapToTarget(['stats', 'getStatistics', 'get_statistics', 'team_get_statistics'], 'teamGetStatistics'),
         mapToTarget(['link', 'linkEntries', 'link_entries', 'team_link_entries'], 'teamLinkEntries'),
+        mapToTarget(
+            ['unlink', 'unlinkEntries', 'unlink_entries', 'removeLink', 'deleteLink', 'team_unlink_entries'],
+            'teamUnlinkEntries'
+        ),
         mapToTarget(
             ['graph', 'visualizeRelationships', 'visualize_relationships', 'team_visualize_relationships'],
             'teamVisualizeRelationships'

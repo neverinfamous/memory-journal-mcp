@@ -1,5 +1,5 @@
 /**
- * Relationship tool input/output schemas (link_entries, visualize_relationships).
+ * Relationship tool input/output schemas (link_entries, unlink_entries, visualize_relationships).
  */
 
 import { z } from 'zod'
@@ -13,6 +13,19 @@ import {
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+import {
+    normalizeLinkRelationship,
+    UnlinkEntriesSchema,
+    UnlinkEntriesSchemaMcp,
+    UnlinkEntriesOutputSchema,
+} from './relationship-unlink-schemas.js'
+
+export {
+    normalizeLinkRelationship,
+    UnlinkEntriesSchema,
+    UnlinkEntriesSchemaMcp,
+    UnlinkEntriesOutputSchema,
+}
 
 /** Coerce relaxedNumber string input to number; empty/whitespace-only/malformed/unsafe strings -> NaN (rejected downstream). */
 function coerceRelaxed(v: number | string | undefined): number | undefined {
@@ -33,14 +46,6 @@ function coerceCanonicalId(v: number | string | undefined): number | undefined {
 // ============================================================================
 // Input Schemas
 // ============================================================================
-
-function normalizeLinkRelationship(raw: string): string {
-    if (raw === 'resolves') return 'resolved'
-    if (raw === 'relates_to') return 'references'
-    if (raw === 'depends_on') return 'blocked_by'
-    if (raw === 'builds_on' || raw === 'continues' || raw === 'evolves') return 'evolves_from'
-    return raw
-}
 
 function addConflictIfDifferent(
     values: readonly unknown[],

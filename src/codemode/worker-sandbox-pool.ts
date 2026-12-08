@@ -78,7 +78,12 @@ export class WorkerSandboxPool {
 
         for (let i = this.pool.length - 1; i >= 0; i--) {
             const worker = this.pool[i]
-            if (worker && !worker.isBusy && now - worker.createdAt > this.options.maxWorkerAgeMs) {
+            if (
+                worker &&
+                !worker.isBusy &&
+                !this.reservedSandboxes.has(worker) &&
+                now - worker.createdAt > this.options.maxWorkerAgeMs
+            ) {
                 worker.dispose()
                 this.pool.splice(i, 1)
             }
@@ -87,7 +92,10 @@ export class WorkerSandboxPool {
         const idleCandidates = this.pool
             .map((w, idx) => ({ worker: w, idx }))
             .filter(
-                ({ worker }) => !worker.isBusy && now - worker.lastUsedAt > this.options.idleTimeoutMs
+                ({ worker }) =>
+                    !worker.isBusy &&
+                    !this.reservedSandboxes.has(worker) &&
+                    now - worker.lastUsedAt > this.options.idleTimeoutMs
             )
             .sort((a, b) => a.worker.lastUsedAt - b.worker.lastUsedAt)
 

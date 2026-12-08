@@ -3,6 +3,11 @@
  */
 
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import {
+    checkJsonStringStructuralBounds,
+    MAX_CONTEXT_JSON_DEPTH,
+    MAX_CONTEXT_JSON_ELEMENTS,
+} from '../shared-context-parsers.js'
 
 export { isRecord }
 
@@ -271,6 +276,33 @@ export function healSessionSummaryContent(
     return healed.trim()
 }
 
+function parseBoundedAutoContextString(trimmed: string): unknown {
+    const bounds = checkJsonStringStructuralBounds(
+        trimmed,
+        MAX_CONTEXT_JSON_DEPTH,
+        MAX_CONTEXT_JSON_ELEMENTS
+    )
+    if (bounds.overDepth || bounds.overElements) {
+        logNormalizerDebug('Skipped auto_context JSON exceeding structural bounds', {
+            module: 'CodeMode',
+            reason: bounds.overDepth ? 'exceeds max depth' : 'exceeds max elements',
+        })
+        return undefined
+    }
+    try {
+        return JSON.parse(trimmed) as unknown
+    } catch {
+        const normalized = trimmed.replace(/'/g, '"')
+        const normBounds = checkJsonStringStructuralBounds(
+            normalized,
+            MAX_CONTEXT_JSON_DEPTH,
+            MAX_CONTEXT_JSON_ELEMENTS
+        )
+        if (normBounds.overDepth || normBounds.overElements) return undefined
+        return JSON.parse(normalized) as unknown
+    }
+}
+
 /**
  * Heal auto_context 'commits' hallucination (e.g. passing a string instead of an array, or using 'commit_shas').
  */
@@ -281,18 +313,17 @@ export function healAutoContext(result: Record<string, unknown>): void {
         const trimmed = ac.trim()
         if (!trimmed.startsWith('{')) return
         try {
-            let parsed: unknown
-            try {
-                parsed = JSON.parse(trimmed) as unknown
-            } catch {
-                parsed = JSON.parse(trimmed.replace(/'/g, '"')) as unknown
-            }
+            const parsed = parseBoundedAutoContextString(trimmed)
             if (!isRecord(parsed)) return
             let changed = false
 
             for (const alias of ['commit_shas', 'shas', 'commit_sha', 'commitShas']) {
-                if (alias in parsed) {
+                if (!Object.hasOwn(parsed, alias)) continue
+                if (parsed['commits'] === undefined && parsed[alias] !== undefined) {
                     parsed['commits'] = parsed[alias]
+                    Reflect.deleteProperty(parsed, alias)
+                    changed = true
+                } else if (parsed['commits'] === undefined || parsed[alias] === undefined) {
                     Reflect.deleteProperty(parsed, alias)
                     changed = true
                 }
@@ -313,14 +344,26 @@ export function healAutoContext(result: Record<string, unknown>): void {
             })
         }
     } else if (isRecord(ac)) {
+        let nextAc: Record<string, unknown> | undefined
         for (const alias of ['commit_shas', 'shas', 'commit_sha', 'commitShas']) {
-            if (alias in ac) {
-                ac['commits'] = ac[alias]
-                Reflect.deleteProperty(ac, alias)
+            if (!Object.hasOwn(ac, alias)) continue
+            const cur = nextAc ?? ac
+            if (cur['commits'] === undefined && cur[alias] !== undefined) {
+                nextAc ??= { ...ac }
+                nextAc['commits'] = nextAc[alias]
+                Reflect.deleteProperty(nextAc, alias)
+            } else if (cur['commits'] === undefined || cur[alias] === undefined) {
+                nextAc ??= { ...ac }
+                Reflect.deleteProperty(nextAc, alias)
             }
         }
-        if ('commits' in ac && typeof ac['commits'] === 'string') {
-            ac['commits'] = [ac['commits']]
+        const curCommits = (nextAc ?? ac)['commits']
+        if (typeof curCommits === 'string') {
+            nextAc ??= { ...ac }
+            nextAc['commits'] = [curCommits]
+        }
+        if (nextAc !== undefined) {
+            result['auto_context'] = nextAc
         }
     }
 }

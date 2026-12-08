@@ -103,11 +103,16 @@ function isQuotedBoundaryMatch(
     const nextIdx = nextNonWs(quotePos + 1)
     const nextCh = code[nextIdx]
     if (nextCh === '}' || nextCh === ')') return true
-    if (nextCh !== ',') return false
-    const afterComma = nextNonWs(nextIdx + 1)
+    if (nextCh === ',') {
+        const afterComma = nextNonWs(nextIdx + 1)
+        return (
+            code[afterComma] === '}' ||
+            PROP_KEY_LOOKAHEAD_RE.test(code.slice(afterComma, afterComma + 128))
+        )
+    }
     return (
-        code[afterComma] === '}' ||
-        PROP_KEY_LOOKAHEAD_RE.test(code.slice(afterComma, afterComma + 128))
+        nextIdx > quotePos + 1 &&
+        PROP_KEY_LOOKAHEAD_RE.test(code.slice(nextIdx, nextIdx + 128))
     )
 }
 
@@ -115,7 +120,8 @@ function isQuotedBoundaryMatch(
 export function scanQuotedFieldLinear(
     code: string,
     headerRe: RegExp,
-    boundaryMode: 'prop-or-brace' | 'prop-brace-or-paren'
+    boundaryMode: 'prop-or-brace' | 'prop-brace-or-paren',
+    stopOnUnescapedQuote = false
 ): FieldMatchSpan | null {
     const flags = headerRe.flags.includes('g') ? headerRe.flags : `${headerRe.flags}g`
     const globalRe = new RegExp(headerRe.source, flags)
@@ -126,7 +132,12 @@ export function scanQuotedFieldLinear(
         const quote = m[1]
         const valueStart = m.index + m[0].length
         for (let i = valueStart; i < code.length; i++) {
-            if (code[i] !== quote) continue
+            const ch = code[i]
+            if (ch === '\\') {
+                i++
+                continue
+            }
+            if (ch !== quote) continue
             if (isQuotedBoundaryMatch(code, i, boundaryMode, nextNonWs)) {
                 return {
                     content: code.slice(valueStart, i),
@@ -134,6 +145,7 @@ export function scanQuotedFieldLinear(
                     end: i + 1,
                 }
             }
+            if (stopOnUnescapedQuote) break
         }
     }
     return null
@@ -272,4 +284,61 @@ export function stripNonKeyStringLiterals(code: string): string {
     if (plainStart === 0) return code
     if (plainStart < code.length) out.push(code.slice(plainStart))
     return out.join('')
+}
+
+export function unescapeQuotes(value: string): string {
+    return value.replace(/\\+'/g, "'").replace(/\\+"/g, '"').replace(/\\`/g, '`')
+}
+
+function toUnknownArray(arr: readonly unknown[]): unknown[] {
+    const out: unknown[] = []
+    for (const item of arr) out.push(item)
+    return out
+}
+
+export function parseRelaxedJsonArray(rawArr: string): unknown[] | undefined {
+    try {
+        const parsed: unknown = JSON.parse(rawArr)
+        if (Array.isArray(parsed)) return toUnknownArray(parsed)
+    } catch {
+        try {
+            const normalized = rawArr
+                .replace(/'([^']*)'/g, '"$1"')
+                .replace(/([{,]\s*)([a-zA-Z0-9_$]+)\s*:/g, '$1"$2":')
+            const parsed: unknown = JSON.parse(normalized)
+            if (Array.isArray(parsed)) return toUnknownArray(parsed)
+        } catch {
+            return undefined
+        }
+    }
+    return undefined
+}
+
+export function parseRelaxedAutoContext(rawAutoContext: string): unknown {
+    try {
+        return JSON.parse(rawAutoContext)
+    } catch {
+        try {
+            const normalized = rawAutoContext.replace(/([{,]\s*)([a-zA-Z0-9_$]+)\s*:/g, '$1"$2":')
+            return JSON.parse(normalized)
+        } catch {
+            return undefined
+        }
+    }
+}
+
+export function extractBalancedArrayBlock(
+    source: string,
+    candidateRe: RegExp,
+    startRe: RegExp,
+    maxCandidates: number
+): string | undefined {
+    const candidates = source.match(candidateRe)
+    if (candidates !== null && candidates.length > maxCandidates) return undefined
+    const m = startRe.exec(source)
+    if (m === null) return undefined
+    const openIdx = m.index + m[0].length - 1
+    const endIdx = findBalancedDelimitedBlockEnd(source, openIdx, '[', ']')
+    const candidateSlice = source.slice(openIdx, endIdx)
+    return candidateSlice.endsWith(']') ? candidateSlice : undefined
 }

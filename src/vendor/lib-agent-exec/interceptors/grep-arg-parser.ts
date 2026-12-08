@@ -63,6 +63,13 @@ function canUnbundleGrepParserArg(tokens: readonly string[]): boolean {
 }
 
 function normalizeBundledGrepParserArgs(args: string[]): string[] {
+  let hasBundled = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') break;
+    if (a !== undefined && a.startsWith('-') && a.includes(' ')) { hasBundled = true; break; }
+  }
+  if (!hasBundled) return args;
   const normalizedArgs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
