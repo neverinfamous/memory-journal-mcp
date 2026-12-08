@@ -12,7 +12,9 @@ import { formatUserMessage } from '../../../src/handlers/resources/core/briefing
 import { readResource } from '../../../src/handlers/resources/index.js'
 import {
     detectCodeMapSummaryAsync,
+    isStillContainedDirectoryAsync,
     resolveSafeSubpathAsync,
+    scanRepositoryTreeAsync,
 } from '../../../src/handlers/resources/repo-map/async-scanner.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
@@ -20,13 +22,7 @@ import {
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
-import {
-    detectCodeMapSummary,
-    isSecretFileName,
-    isStillContainedDirectory,
-    resolveSafeSubpath,
-    scanRepositoryTree,
-} from '../../../src/handlers/resources/repo-map/scanner.js'
+import { isSecretFileName } from '../../../src/handlers/resources/repo-map/scanner.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../../src/utils/maintenance-lock.js'
 
@@ -345,13 +341,17 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         }
     })
 
-    it('rejects a scan target that is swapped for a link outside the repository before walking', () => {
+    it('rejects a scan target that is swapped for a link outside the repository before walking', async () => {
         const linkPath = path.join(repoDir, 'swapped-link')
         fs.symlinkSync(outsideDir, linkPath, 'junction')
         try {
-            expect(isStillContainedDirectory(repoDir, path.join(repoDir, 'src'))).toBe(true)
-            expect(isStillContainedDirectory(repoDir, linkPath)).toBe(false)
-            expect(scanRepositoryTree(linkPath, 'swapped-link', 2, repoDir)).toEqual({
+            await expect(isStillContainedDirectoryAsync(repoDir, path.join(repoDir, 'src'))).resolves.toBe(
+                true
+            )
+            await expect(isStillContainedDirectoryAsync(repoDir, linkPath)).resolves.toBe(false)
+            await expect(
+                scanRepositoryTreeAsync(linkPath, 'swapped-link', 2, repoDir)
+            ).resolves.toEqual({
                 nodes: [],
                 totalFiles: 0,
                 walkTruncated: true,
@@ -631,14 +631,6 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
 
             const linkType = process.platform === 'win32' ? 'junction' : 'dir'
             fs.symlinkSync(path.join(canonicalRoot, '.ssh'), aliasPath, linkType)
-            expect(resolveSafeSubpath(canonicalRoot, 'alias')).toEqual({
-                ok: false,
-                error: 'Requested subpath is not a regular directory.',
-            })
-            expect(resolveSafeSubpath(canonicalRoot, 'alias/keys')).toEqual({
-                ok: false,
-                error: 'Requested subpath is not a regular directory.',
-            })
             await expect(resolveSafeSubpathAsync(canonicalRoot, 'alias')).resolves.toEqual({
                 ok: false,
                 error: 'Requested subpath is not a regular directory.',
@@ -674,7 +666,6 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 fs.symlinkSync(externalCodeMapDir, symlinkedTestServer, linkType)
                 fs.symlinkSync(path.join(canonicalRoot, '.ssh'), symlinkedDocs, linkType)
                 await expect(readCodeMapPathAsync(canonicalRoot)).resolves.toBeNull()
-                expect(detectCodeMapSummary(canonicalRoot)).toBeNull()
                 await expect(detectCodeMapSummaryAsync(canonicalRoot)).resolves.toBeNull()
             } finally {
                 fs.rmSync(symlinkedDocs, { recursive: true, force: true })

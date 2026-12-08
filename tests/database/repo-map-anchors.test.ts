@@ -116,4 +116,47 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
         expect(nanSummary.distinctPaths).toBe(2)
         expect(nanSummary.totalActive).toBe(3)
     })
+
+    it('excludes invalidated/unresolvable anchors, archived entries, and fails closed on non-positive or non-integer projectNumber', () => {
+        const e = db.createEntry({
+            content: 'Mixed anchor statuses',
+            workspaceId: 'repo-gamma',
+            projectNumber: 30,
+            anchors: [
+                { anchorPath: 'src/valid.ts', anchorType: 'file' },
+                { anchorPath: 'src/invalidated.ts', anchorType: 'file' },
+                { anchorPath: 'src/unresolvable.ts', anchorType: 'file' },
+            ],
+        })
+        const anchors = db.getAnchorsByEntryId(e.id, 'repo-gamma')
+        const inv = anchors.find((a) => a.anchorPath === 'src/invalidated.ts')
+        const unr = anchors.find((a) => a.anchorPath === 'src/unresolvable.ts')
+        expect(inv).toBeDefined()
+        expect(unr).toBeDefined()
+        if (inv !== undefined) db.updateAnchorStatus(inv.id, 'invalidated', 'repo-gamma', 30)
+        if (unr !== undefined) db.updateAnchorStatus(unr.id, 'unresolvable', 'repo-gamma', 30)
+
+        const archived = db.createEntry({
+            content: 'Archived entry',
+            workspaceId: 'repo-gamma',
+            projectNumber: 30,
+            anchors: [{ anchorPath: 'src/archived.ts', anchorType: 'file' }],
+        })
+        db.updateEntry(archived.id, { isArchived: true, workspaceId: 'repo-gamma', projectNumber: 30 })
+
+        const summary = db.getRepoMapAnchors('repo-gamma', 30)
+        expect(summary.distinctPaths).toBe(1)
+        expect(summary.totalActive).toBe(1)
+        expect(summary.totalStale).toBe(0)
+        expect(summary.byPath.has('src/valid.ts')).toBe(true)
+        expect(summary.byPath.has('src/invalidated.ts')).toBe(false)
+        expect(summary.byPath.has('src/unresolvable.ts')).toBe(false)
+        expect(summary.byPath.has('src/archived.ts')).toBe(false)
+
+        const empty = { byPath: new Map(), totalActive: 0, totalStale: 0, distinctPaths: 0 }
+        expect(db.getRepoMapAnchors('repo-gamma', 0)).toEqual(empty)
+        expect(db.getRepoMapAnchors('repo-gamma', -5)).toEqual(empty)
+        expect(db.getRepoMapAnchors('repo-gamma', 1.5)).toEqual(empty)
+        expect(db.getRepoMapAnchors('repo-gamma', Number.NaN)).toEqual(empty)
+    })
 })

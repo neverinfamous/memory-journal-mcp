@@ -17,8 +17,8 @@ import { HEAD_CHUNK_WEIGHT, meanPoolAndNormalize } from '../../src/vector/vector
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/manager.js'
 import { wireCrossGroupAliasesHelper } from '../../src/codemode/api/cross-group-aliases.js'
 import {
-    extractDeterministicFileLabel,
-    parseStaticTreeLabels,
+    extractDeterministicFileLabelAsync,
+    parseStaticTreeLabelsAsync,
 } from '../../src/handlers/resources/repo-map/labels.js'
 import { MetricsAccumulator } from '../../src/observability/metrics.js'
 import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
@@ -270,7 +270,7 @@ describe('Pass 125 Code-Quality Audit Regressions', () => {
         })
     })
 
-    it('M6: parses 4-backtick tree fences with inline backticks and line-delimited YAML frontmatter', () => {
+    it('M6: parses 4-backtick tree fences with inline backticks and line-delimited YAML frontmatter', async () => {
         const root = makeTempDir('mj-p125-repomap')
         const readme = [
             '# Project',
@@ -283,7 +283,7 @@ describe('Pass 125 Code-Quality Audit Regressions', () => {
             '',
         ].join('\n')
         fs.writeFileSync(path.join(root, 'AGENT_README.md'), readme, 'utf8')
-        const { labels } = parseStaticTreeLabels(root)
+        const { labels } = await parseStaticTreeLabelsAsync(root)
         expect(labels.get('src')).toBe('Core source files')
         expect(labels.get('tests')).toBe('Test suites')
 
@@ -295,7 +295,9 @@ describe('Pass 125 Code-Quality Audit Regressions', () => {
             '',
         ].join('\n')
         fs.writeFileSync(path.join(root, 'guide.md'), doc, 'utf8')
-        expect(extractDeterministicFileLabel(root, 'guide.md')).toBe('Actual Heading')
+        await expect(extractDeterministicFileLabelAsync(root, 'guide.md')).resolves.toBe(
+            'Actual Heading'
+        )
     })
 
     it('L2, L4, L7, AP1-AP2: prototype guards, repo-map audit scope, query classifier, and prompt revision', async () => {
