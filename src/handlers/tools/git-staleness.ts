@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 import type { AnchorStatus, ToolContext, ToolHandlerConfig } from '../../types/index.js'
-import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import type { DownstreamImpactEntry, IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { ValidationError, ResourceNotFoundError } from '../../types/errors.js'
 import {
@@ -17,10 +17,11 @@ import {
     assertNoStalenessAliasConflicts,
     CheckEntryStalenessParseSchema,
 } from './git-schemas.js'
-import { resolveStalenessBaseline } from './git-staleness-noise.js'
 import {
     assertAnchorWithinRealWorkspaceRoot,
+    buildAnchorJobsForTargets,
     buildCachedCommitCounter,
+    collectWorkspaceDownstreamImpact,
     flushPendingAnchorUpdates,
     formatStalenessResponse,
     isOutsideRoot,
@@ -320,6 +321,7 @@ export async function evaluateWorkspaceAnchors(options: {
     resolvedEntryId: number | undefined
     sessionId?: string | undefined
     includeInvalidated?: boolean | undefined
+    includeDownstreamImpact?: boolean | undefined
     registry: ToolHandlerConfig['projectRegistry'] | undefined
     allowedIoRoots?: readonly string[] | undefined
     maxRecentEntries?: number | undefined
@@ -328,9 +330,14 @@ export async function evaluateWorkspaceAnchors(options: {
     prefetchCommitsSince?:
         | ((since: string, cwd: string, maxCount: number) => Promise<PrefetchedCommitFiles[]>)
         | undefined
-}): Promise<{ rows: StalenessCheckRow[]; skipped: boolean }> {
+}): Promise<{
+    rows: StalenessCheckRow[]
+    skipped: boolean
+    impactedEntries?: DownstreamImpactEntry[] | undefined
+}> {
     const {
-        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false, registry, allowedIoRoots, maxRecentEntries,
+        db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false,
+        includeDownstreamImpact = false, registry, allowedIoRoots, maxRecentEntries,
         maxCommitsPerAnchor = 25, countCommitsSince, prefetchCommitsSince,
     } = options
     const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
@@ -348,27 +355,14 @@ export async function evaluateWorkspaceAnchors(options: {
         )
     }
 
-    const resolvedRoot = path.resolve(registryPath)
     const targets = collectStalenessTargetsForWorkspace(
         db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
     )
-    const anchorsByEntry =
-        targets.length > 0 && typeof db.getAnchorsByEntryIds === 'function'
-            ? db.getAnchorsByEntryIds(targets.map((t) => t.id), wsId)
+    const anchorJobs = buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated)
+    const companionWiki =
+        anchorJobs.length > 0
+            ? await resolveCompanionWikiRoot(path.resolve(registryPath), allowedIoRoots)
             : undefined
-    const anchorJobs: { anchor: { id?: number; anchorPath: string; status: AnchorStatus }; entryTimestamp: string }[] = []
-    for (const target of targets) {
-        const anchors = anchorsByEntry !== undefined ? (anchorsByEntry.get(target.id) ?? []) : db.getAnchorsByEntryId(target.id, wsId)
-        for (const anchor of anchors) {
-            if (!includeInvalidated && anchor.status === 'invalidated') continue
-            anchorJobs.push({
-                anchor,
-                entryTimestamp: resolveStalenessBaseline(target.timestamp, anchor.reviewedAt),
-            })
-        }
-    }
-
-    const companionWiki = anchorJobs.length > 0 ? await resolveCompanionWikiRoot(resolvedRoot, allowedIoRoots) : undefined
     const fastLookup = await resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince)
     const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
     const wikiFallback: CompanionWikiFallback | undefined =
@@ -384,7 +378,10 @@ export async function evaluateWorkspaceAnchors(options: {
         db, anchorJobs, registryPath, cachedCountCommits, wsId, precomputedRealRoot, pendingUpdates, wikiFallback
     )
     flushPendingAnchorUpdates(db, wsId, pendingUpdates)
-    return { rows, skipped: false }
+    const impactedEntries = collectWorkspaceDownstreamImpact(
+        db, wsId, includeDownstreamImpact, rows, anchorJobs
+    )
+    return { rows, skipped: false, ...(impactedEntries !== undefined ? { impactedEntries } : {}) }
 }
 
 /** Execute `check_entry_staleness` across target workspaces and format the aggregate result. */
@@ -402,6 +399,8 @@ export async function runCheckEntryStaleness(
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()
         const rawProj = parsed.project_number ?? parsed.projectNumber
         const includeInvalidated = parsed.include_invalidated ?? parsed.includeInvalidated ?? false
+        const includeDownstreamImpact =
+            parsed.include_downstream_impact ?? parsed.includeDownstreamImpact ?? false
         const targetWorkspaces = resolveStalenessTargetWorkspaces(context.db, rawWs, rawProj, resolvedEntryId, registry, context.config)
 
         const defaultMaxRecentEntries = targetWorkspaces.length > 1 ? 8 : 20
@@ -420,6 +419,7 @@ export async function runCheckEntryStaleness(
                     rawProj,
                     resolvedEntryId,
                     includeInvalidated,
+                    includeDownstreamImpact,
                     ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
                     registry,
                     ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),

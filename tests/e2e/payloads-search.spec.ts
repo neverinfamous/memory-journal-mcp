@@ -203,7 +203,58 @@ test.describe('Payload Contracts: Search', () => {
         expect(typeof hit?.['content']).toBe('string')
         expect((hit?.['content'] as string).length).toBeLessThanOrEqual(63)
         expect(Array.isArray(hit?.['neighbors'])).toBe(true)
-        expect((hit?.['neighbors'] as unknown[]).length).toBeGreaterThanOrEqual(1)
+        const neighbors = hit?.['neighbors'] as Array<Record<string, unknown>>
+        expect(neighbors.length).toBeGreaterThanOrEqual(1)
+        expect(String(neighbors[0]?.['preview'] ?? '')).toMatch(
+            /^<untrusted_remote_content_([0-9a-f]{32})>[\s\S]+<\/untrusted_remote_content_\1>$/
+        )
+    })
+
+    test('search_entries enforces code-point-safe max_content_bytes, maxContentBytes alias, and 50..150000 bounds', async () => {
+        const multiByteSeed = await callToolAndParse(client, 'create_entry', {
+            workspace_id: 'default',
+            project_number: 1,
+            content: `multibyteutf8token ${'日本語テスト🚀🔥'.repeat(20)}`,
+            entry_type: 'technical_note',
+        })
+        expectSuccess(multiByteSeed)
+
+        const truncated = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            query: 'multibyteutf8token',
+            mode: 'fts',
+            max_content_bytes: 64,
+        })
+        expectSuccess(truncated)
+        const hit = (truncated.entries as Array<Record<string, unknown>>)[0]
+        expect(hit).toBeDefined()
+        expect(hit?.['truncated']).toBe(true)
+        expect(Buffer.byteLength(String(hit?.['content'] ?? ''), 'utf8')).toBeLessThanOrEqual(64)
+
+        const aliasTruncated = await callToolAndParse(client, 'search_entries', {
+            workspace_id: 'default',
+            project_number: 1,
+            query: 'multibyteutf8token',
+            mode: 'fts',
+            maxContentBytes: 72,
+        })
+        expectSuccess(aliasTruncated)
+        const aliasHit = (aliasTruncated.entries as Array<Record<string, unknown>>)[0]
+        expect(Buffer.byteLength(String(aliasHit?.['content'] ?? ''), 'utf8')).toBeLessThanOrEqual(
+            72
+        )
+
+        for (const badBytes of [49, 150_001]) {
+            const badRes = await callToolAndParse(client, 'search_entries', {
+                workspace_id: 'default',
+                project_number: 1,
+                query: 'multibyteutf8token',
+                max_content_bytes: badBytes,
+            })
+            expect(badRes['success']).toBe(false)
+            expect(badRes['code']).toBe('VALIDATION_ERROR')
+        }
     })
 
     test('search_entries hybrid mode emits universal highlights', async () => {

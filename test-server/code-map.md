@@ -122,15 +122,17 @@ src/
 │   ├── project-registry-guards.ts        # Project registry path & key security validation
 │   ├── query-helpers.ts                  # coerceLimit(), buildLimitClause(), DEFAULT_QUERY_LIMIT
 │   ├── registry-config-file.ts           # Registry config file load/persist helpers
-│   ├── request-context.ts                # AsyncLocalStorage request context
+│   ├── request-context.ts                # AsyncLocalStorage request context (including per-request fenceNonce)
 │   ├── resource-annotations.ts           # Centralized resource annotation presets (HIGH/MEDIUM/LOW_PRIORITY)
 │   ├── safe-positive-int.ts              # Strict canonical decimal positive-integer parser
 │   ├── sanitize-value-helpers.ts         # Cross-realm Error/Date inspection & safe toJSON() helpers
-│   ├── security-utils.ts                 # Input validation, SQL injection prevention, path traversal guards
+│   ├── security-utils.ts                 # Input validation, SQL injection prevention, path traversal guards, fencing re-exports
 │   ├── team-mirror.ts                    # Personal/team entry mirror indexing & deduplication
 │   ├── tool-input-bounds.ts              # Tool input element-count bounds helpers
 │   ├── type-guards.ts                    # Zero-dep runtime type guards & null-proto record builders
+│   ├── untrusted-fencing.ts              # Per-response 128-bit nonce untrusted-content egress fencing
 │   ├── use-test-db-key.ts                # Underscore-padded use_test_db control-flag normalizer
+│   ├── utf8-budget.ts                    # Zero-allocation UTF-8 byte counting & code-point-safe byte truncation
 │   ├── vector-index-helpers.ts           # Vector index utility helpers
 │   ├── workspace-registry-match.ts       # PROJECT_REGISTRY matching & public keyword aliases
 │   ├── workspace-registry-paths.ts       # Cross-platform registry path containment & normalization
@@ -244,6 +246,7 @@ src/
 │       ├── relationship-mutations.ts     # Atomic idempotent relationship link & unlink mutations
 │       ├── graph-pivots.ts               # 14-day active threads, degrees, linkage & commit-ref SQL queries
 │       ├── graph-pivots-anchors.ts       # Shared-anchor peer lookup & ISO recency helpers
+│       ├── graph-pivots-conflicts.ts     # Unresolved project_decision conflict & 1-hop downstream impact SQL queries
 │       ├── graph-pivots-signals.ts       # Conditional briefing signal queries (blockers, stale anchors, dirty-file overlap)
 │       ├── neighbor-summaries.ts         # Tenant-isolated 1-hop neighbor summary hydration queries
 │       ├── members.ts                    # Team member CRUD and RBAC role resolution
@@ -385,7 +388,8 @@ src/
     │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers
     │   ├── git-staleness.ts              # Anchor staleness resolution & evaluation helpers
     │   ├── git-staleness-noise.ts        # Non-semantic commit classifier, fail-closed counter & review baseline
-    │   ├── git-staleness-prefetch.ts     # Batched git staleness pre-fetch helpers
+    │   ├── git-staleness-prefetch.ts     # Batched git staleness pre-fetch & workspace downstream impact helpers
+    │   ├── git-staleness-schemas.ts      # check_entry_staleness Zod schemas & alias conflict guard
     │   ├── git-workdir.ts                # Working-tree uncommitted status & path containment helpers
     │   ├── git-workdir-async.ts          # Async working-tree path containment & repository resolution helpers
     │   ├── git-schemas.ts                # Git History Zod input/output schemas
@@ -442,7 +446,7 @@ src/
     │   │   ├── rbac-scope-target.ts      # Team RBAC workspace/project target resolution
     │   │   ├── io-scope-helpers.ts       # Team IO workspace/project scoping helpers
     │   │   ├── schemas.ts                # Team schema barrel
-    │   │   ├── schemas/                  # Split team Zod schemas (admin-batch-schemas.ts, analytics-vector-schemas.ts, collaboration-schemas.ts, core-search-output-schemas.ts, core-search-schemas.ts, io-backup-schemas.ts, relationship-schemas.ts, search-preprocessors.ts)
+    │   │   ├── schemas/                  # Split team Zod schemas (admin-batch-schemas.ts, analytics-vector-schemas.ts, collaboration-schemas.ts, core-search-output-schemas.ts, core-search-schemas.ts, io-backup-schemas.ts, relationship-schemas.ts, search-preprocessors.ts, team-search-query-schemas.ts)
     │   │   ├── admin-tools/              # Team admin CRUD & batch tools (index.ts, crud.ts, batch.ts, batch-create-helpers.ts, batch-create-hydration.ts, batch-delete-helpers.ts, batch-prefetch-helpers.ts, batch-update-validation.ts, create-author-helper.ts, merge-tags-tool.ts, ownership-helper.ts, team-pk-scope-helpers.ts)
     │   │   ├── core-tools.ts             # Core team tools (create, get_by_id, get_recent, list_tags)
     │   │   ├── search-tools.ts           # Search team tools (search, search_by_date_range)
@@ -507,8 +511,9 @@ src/
     │           ├── team-and-graph-context.ts # Team context & narrow graph summary builders
     │           ├── preview-helpers.ts    # Entry preview extraction & path redaction helpers
     │           ├── preview-markdown-helpers.ts # Backtick-safe inline Markdown & frontmatter stripping helpers
-    │           ├── graph-pivots-section.ts # Cross-source graph pivots & mixed-preset tool hints
-    │           ├── graph-lines.ts        # Graph row formatter (hubs, recency-weighted active threads, 14d linkage)
+    │           ├── active-thread-selection.ts # Active-thread deduplication & tiered selection helpers
+    │           ├── graph-pivots-section.ts # Cross-source graph pivots, decision conflicts & mixed-preset tool hints
+    │           ├── graph-lines.ts        # Graph row formatter (hubs, active threads, decision conflicts, 14d linkage)
     │           ├── system-section.ts     # System section (server config, registry, workspace context, git history)
     │           ├── system-section-helpers.ts # Git history log parsing & unreleased commit helpers
     │           ├── insights-section.ts   # Insights section (digest summary, orphan stats, graph hubs)
@@ -590,7 +595,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `arg-interceptions.ts` / `batch-indexing.ts` / `write-workspace.ts` | Argument alias interceptions, shared batch vector indexing, and canonical write workspace/project resolution |
 | `error-fields-mixin.ts`                     | Re-export stub → `utils/errors/error-response-fields.ts` (canonical SSoT)                                                                     |
 | `../version.ts`                             | Version SSoT — reads `package.json`, exports `VERSION`                                                                                        |
-| `git-staleness.ts` / `git-schemas.ts`       | Anchor staleness resolution & evaluation helpers + Git History Zod schemas                                                                    |
+| `git-staleness.ts` / `git-schemas.ts` / `git-staleness-schemas.ts` | Anchor staleness resolution & evaluation helpers + Git History & staleness Zod schemas |
 | `relationship-linking.ts` / `relationship-schemas.ts` / `relationship-unlink-schemas.ts` | Relationship auto-linking & validation helpers + Relationships/Unlink Zod schemas |
 | `core/create-entry-helpers.ts` / `core/dummy-healing/` | Entry payload/vector/team-share helpers + hallucinated tool/fs fallback redirections                                               |
 | `admin/batch-create-helpers.ts` / `admin/batch-vector-helpers.ts` | Batch create validation/indexing + workspace-scoped batch delete & vector cleanup helpers                                       |
@@ -685,8 +690,9 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `team-and-graph-context.ts`  | Team context & narrow graph summary builders (`getGraphSummaryStats`, mirror dedup)                  |
 | `preview-helpers.ts`         | Entry preview extraction, path redaction, and safe truncation helpers                                |
 | `preview-markdown-helpers.ts`| Backtick-safe inline Markdown link/bold unwrapping & YAML frontmatter skipping helpers               |
-| `graph-pivots-section.ts`    | Cross-source graph pivots (degrees, active threads, commit refs) and mixed-preset tool hints         |
-| `graph-lines.ts`             | Graph row formatter (total links, hubs, recency-weighted active threads, 14d linkage)                |
+| `active-thread-selection.ts` | Active-thread deduplication, provenance parenthetical stripping & tiered selection                   |
+| `graph-pivots-section.ts`    | Cross-source graph pivots (degrees, active threads, commit refs, decision conflicts) & tool hints    |
+| `graph-lines.ts`             | Graph row formatter (total links, hubs, active threads, decision conflicts, 14d linkage)             |
 | `insights-section.ts`        | Insights section (digest summary, orphan stats, graph hubs, LRU live digest cache)                   |
 | `github-section.ts`          | GitHub context (repo, CI, issues, PRs, milestones, Copilot reviews)                                  |
 | `github-section-settle.ts`   | Bounded async settlement helpers for GitHub briefing calls                                           |
@@ -791,7 +797,7 @@ catch (error) {
 | Audit interceptor                  | `src/audit/interceptor.ts`             | `createAuditInterceptor()` — scope-based filtering (write/admin/team/audit/full by default, read opt-in via `--audit-reads`), token estimation, duration timing, error capture, compact read format                                                                                      |
 | Code Mode API constants            | `src/codemode/api-constants.ts`        | Method→group map, JSON-RPC error codes, sandbox method names                                                                                                                                                                                                             |
 | Logger                             | `src/utils/logger.ts`                  | Structured JSON logging with severity filtering                                                                                                                                                                                                                          |
-| Security utilities                 | `src/utils/security-utils.ts`          | Input validation, SQL injection prevention, path traversal protection, token scrubbing                                                                                                                                                                                   |
+| Security utilities                 | `src/utils/security-utils.ts` / `src/utils/untrusted-fencing.ts` | Input validation, SQL injection prevention, path traversal protection, token scrubbing, per-response 128-bit nonce untrusted-content fencing |
 | Error formatter                    | `src/utils/error-helpers.ts`           | `formatHandlerError()` — structured error response builder                                                                                                                                                                                                               |
 | Database schema DDL                | `src/database/migrations/001-init.ts`  | Table definitions (includes workspace_id), indexes, FTS5 virtual table (plus `src/database/migrations/`)                                                                                                                               |
 | Database adapter interface         | `src/database/core/interfaces.ts`      | `IDatabaseAdapter` contract (all DB operations)                                                                                                                                                                                                                          |

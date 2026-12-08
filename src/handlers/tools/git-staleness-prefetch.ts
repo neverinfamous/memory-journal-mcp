@@ -12,7 +12,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { assertSafeDirectoryPath } from '../../utils/path-safety.js'
-import { normalizeSqliteUtcTimestamp } from './git-staleness-noise.js'
+import { normalizeSqliteUtcTimestamp, resolveStalenessBaseline } from './git-staleness-noise.js'
 
 export interface CompanionWikiFallback {
     wikiRoot: string
@@ -197,19 +197,67 @@ export function stalenessFailure(
     }
 }
 
+export function collectWorkspaceDownstreamImpact(
+    db: Pick<IDatabaseAdapter, 'getDownstreamImpact'>,
+    wsId: string,
+    includeDownstreamImpact: boolean,
+    rows: readonly StalenessCheckRow[],
+    anchorJobs: readonly { entryId: number }[]
+): { entry_id: number; relationship_type: string; source_entry_id: number }[] | undefined {
+    if (!includeDownstreamImpact || typeof db.getDownstreamImpact !== 'function') return undefined
+    const staleOrInvalidatedIds: number[] = []
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        const job = anchorJobs[i]
+        if (
+            row !== undefined &&
+            job !== undefined &&
+            row.error === undefined &&
+            (row.newStatus === 'invalidated' || row.newStatus === 'stale')
+        ) {
+            staleOrInvalidatedIds.push(job.entryId)
+        }
+    }
+    if (staleOrInvalidatedIds.length === 0) return undefined
+    const impacted = db.getDownstreamImpact(staleOrInvalidatedIds, wsId, 10)
+    return impacted.length > 0 ? impacted : undefined
+}
+
 export function formatStalenessResponse(
     targetWorkspaces: string[],
-    outcomes: { rows: StalenessCheckRow[]; skipped: boolean }[]
+    outcomes: {
+        rows: StalenessCheckRow[]
+        skipped: boolean
+        impactedEntries?: { entry_id: number; relationship_type: string; source_entry_id: number }[] | undefined
+    }[]
 ): Record<string, unknown> {
     const results: StalenessCheckRow[] = []
     const skippedWorkspaces: string[] = []
+    const impactedSeen = new Set<string>()
+    const mergedImpacted: { entry_id: number; relationship_type: string; source_entry_id: number }[] = []
     for (let i = 0; i < targetWorkspaces.length; i++) {
         const wsId = targetWorkspaces[i]
         const outcome = outcomes[i]
         if (wsId === undefined || outcome === undefined) continue
-        if (outcome.skipped) skippedWorkspaces.push(wsId)
-        else results.push(...outcome.rows)
+        if (outcome.skipped) {
+            skippedWorkspaces.push(wsId)
+            continue
+        }
+        results.push(...outcome.rows)
+        for (const imp of outcome.impactedEntries ?? []) {
+            const key = `${String(imp.entry_id)}:${imp.relationship_type}:${String(imp.source_entry_id)}`
+            if (impactedSeen.has(key)) continue
+            impactedSeen.add(key)
+            mergedImpacted.push(imp)
+        }
     }
+    mergedImpacted.sort(
+        (a, b) =>
+            b.entry_id - a.entry_id ||
+            b.source_entry_id - a.source_entry_id ||
+            a.relationship_type.localeCompare(b.relationship_type)
+    )
+    const impacted = mergedImpacted.length > 0 ? { impacted_entries: mergedImpacted.slice(0, 10) } : {}
 
     const failureMessages = results
         .filter((row) => row.error !== undefined)
@@ -243,7 +291,7 @@ export function formatStalenessResponse(
             skippedWorkspaces,
         }
     }
-    return { success: true, results, ...skipped }
+    return { success: true, results, ...skipped, ...impacted }
 }
 
 export interface PrefetchedCommitFiles {
@@ -341,4 +389,40 @@ export function flushPendingAnchorUpdates(
     }
     if (typeof db.executeInTransaction === 'function') db.executeInTransaction(flushUpdates)
     else flushUpdates()
+}
+
+export function buildAnchorJobsForTargets(
+    db: IDatabaseAdapter,
+    wsId: string,
+    targets: readonly { id: number; timestamp: string }[],
+    includeInvalidated: boolean
+): {
+    entryId: number
+    anchor: { id?: number; anchorPath: string; status: AnchorStatus }
+    entryTimestamp: string
+}[] {
+    const anchorsByEntry =
+        targets.length > 0 && typeof db.getAnchorsByEntryIds === 'function'
+            ? db.getAnchorsByEntryIds(targets.map((t) => t.id), wsId)
+            : undefined
+    const jobs: {
+        entryId: number
+        anchor: { id?: number; anchorPath: string; status: AnchorStatus }
+        entryTimestamp: string
+    }[] = []
+    for (const target of targets) {
+        const anchors =
+            anchorsByEntry !== undefined
+                ? (anchorsByEntry.get(target.id) ?? [])
+                : db.getAnchorsByEntryId(target.id, wsId)
+        for (const anchor of anchors) {
+            if (!includeInvalidated && anchor.status === 'invalidated') continue
+            jobs.push({
+                entryId: target.id,
+                anchor,
+                entryTimestamp: resolveStalenessBaseline(target.timestamp, anchor.reviewedAt),
+            })
+        }
+    }
+    return jobs
 }

@@ -233,7 +233,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
 #### 📋 Customizing the Session Briefing
 
-The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (non-`commit-narrative` active threads, blockers, 14-day semantic stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
+The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (non-`commit-narrative` active threads, blockers, decision conflicts, 14-day semantic stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
 
 - **Focus** — `MEMORY_JOURNAL_MCP_TOOL_FILTER` (CLI: `--tool-filter`, config file key: `"toolFilter"`): `full` (default), `starter`, `essential`, `readonly`, or `codemode`
 - **Journal Content** — `BRIEFING_ENTRY_COUNT`, `BRIEFING_SUMMARY_COUNT`, `BRIEFING_COMMIT_COUNT`, `BRIEFING_IMPORTANCE_THRESHOLD`, `BRIEFING_INCLUDE_TEAM`, `BRIEFING_GRAPH`, `BRIEFING_INSIGHTS`

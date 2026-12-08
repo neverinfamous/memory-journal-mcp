@@ -49,7 +49,7 @@ Entry lifecycle — create, retrieve, tags, and test.
 | `test_error_handling`  | Test tool for validating error handler responses.                                  |
 | `trigger_progress`     | Test tool to trigger an MCP progress notification sequence.                        |
 | `list_tags`            | List all available tags.                                                           |
-| `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors (setting status to `valid` stamps `reviewed_at` as the baseline for future staleness checks). |
+| `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors (setting status to `valid` stamps `reviewed_at` as the baseline for future staleness checks; setting `invalidated` returns 1-hop `impacted_entries`). |
 
 ---
 
@@ -59,12 +59,12 @@ Full-text, date-range, and semantic/vector search.
 
 | Tool                     | Description                                                                                                                                                                                              |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
-| `search_by_date_range`   | Search journal entries within a date range with optional filters, `workspace_id`, `sort_by`, `compact`/`max_content_chars`, and cursor pagination.                                                                                                |
+| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`/`max_content_bytes`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
+| `search_by_date_range`   | Search journal entries within a date range with optional filters, `workspace_id`, `sort_by`, `compact`/`max_content_chars`/`max_content_bytes`, and cursor pagination.                                                                                                |
 | `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings (chunk-pooled with anchor paths).                                                                                                              |
 | `get_vector_index_stats` | Get statistics about the semantic search vector index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`).                                                                                   |
 | `list_deleted_entries`   | List recently soft-deleted entries that can be restored.                                                                                                                                                 |
-| `cross_team_search`      | Search across multiple configured team databases simultaneously (supports structural filters, `compact`, `max_content_chars`, `include_neighbors`, `matchStrategy`). Returns results with `team_db` labels. Read-only and degrades gracefully. |
+| `cross_team_search`      | Search across multiple configured team databases simultaneously (supports structural filters, `compact`, `max_content_chars`, `max_content_bytes`, `include_neighbors`, `matchStrategy`). Returns results with `team_db` labels. Read-only and degrades gracefully. |
 
 ---
 
@@ -170,7 +170,7 @@ Commit history mining, release tracking, and commit analytics using vendored `li
 | `get_release_info`        | Get the latest 10 commits at a git reference (branch, tag, or commit; defaults to HEAD).                                                   |
 | `get_unreleased_commits`  | Track commits since the latest reachable SemVer tag (default 100, max 5000; falls back to recent commits when untagged).                  |
 | `analyze_commit_patterns` | Analyze commit history for type, author, breaking-change, line-delta, impact, and category breakdowns (default `maxCount`: 50, max 10000). |
-| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history since `max(entry timestamp, reviewed_at)` (`500`-commit fail-closed scan, ignoring `docs`/`style`/`chore(docs\|badges)` commits and reverting `stale` → `valid` when 0 semantic commits remain). |
+| `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history since `max(entry timestamp, reviewed_at)` (`500`-commit fail-closed scan, ignoring `docs`/`style`/`chore(docs\|badges)` commits, reverting `stale` → `valid` when 0 semantic commits remain, and optionally surfacing 1-hop `impacted_entries` via `include_downstream_impact: true`). |
 
 ---
 
@@ -204,7 +204,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                        | Description                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `team_search`               | Search team entries using FTS5 + trigram/relaxed cascade (`matchStrategy`) or structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`, `compact`, `max_content_chars`, `include_neighbors`). Supports `sort_by` (`timestamp`, `importance`, or `blended`), cursor pagination, `include_archived`, `fuzzy_match`, and `auto_correct`. |
+| `team_search`               | Search team entries using FTS5 + trigram/relaxed cascade (`matchStrategy`) or structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`, `compact`, `max_content_chars`, `max_content_bytes`, `include_neighbors`). Supports `sort_by` (`timestamp`, `importance`, or `blended`), cursor pagination, `include_archived`, `fuzzy_match`, and `auto_correct`. |
 | `team_search_by_date_range` | Search team entries within a date range with optional filters, `sort_by` (`timestamp`, `importance`, or `blended`), and cursor pagination. |
 | `team_list_deleted_entries` | List recently soft-deleted team entries that can be restored. Requires TEAM_DB_PATH. |
 

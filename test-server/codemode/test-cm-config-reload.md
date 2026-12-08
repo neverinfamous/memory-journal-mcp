@@ -47,7 +47,7 @@ return result;
 ## Step 2: Verify Internal Configuration Changes
 
 Read `memory://briefing` and `memory://health` natively using the host MCP client (outside of Code Mode, as Code Mode restricts direct resource reads) and verify:
-- `memory://briefing` `Latest:` shows up to 5 entries (`briefing_entries: 5`), graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Stale anchors`) are omitted in favor of the legacy `Graph` stats row (`briefing_graph: false`), and direct tool hints (e.g., `(view: get_entry_by_id)`) reflect enabled `core` tools.
+- `memory://briefing` `Latest:` shows up to 5 entries (`briefing_entries: 5`), graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Decision conflicts`, `Stale anchors`) are omitted in favor of the legacy `Graph` stats row (`briefing_graph: false`), and direct tool hints (e.g., `(view: get_entry_by_id)`) reflect enabled `core` tools.
 - `memory://health` confirms `toolFilter.filterString === "core,search"` (`enabledCount: 17`).
 
 ## Step 3: Verify Persistence

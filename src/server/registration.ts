@@ -13,6 +13,8 @@ import { getPrompt } from '../handlers/prompts/index.js'
 import { auditOperation } from '../audit/interceptor.js'
 import { extractAuditScopeFromArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
+import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
+import { generateFenceNonce, isValidFenceNonce } from '../utils/security-utils.js'
 import { isRecord } from '../utils/type-guards.js'
 import {
     ConfigurationError,
@@ -239,6 +241,62 @@ function extractPromptStringArgs(providedArgs: unknown): Record<string, string> 
     return args
 }
 
+function runWithPromptFenceNonce<T>(fn: () => Promise<T>): Promise<T> {
+    const existingCtx = getRequestContext()
+    return isValidFenceNonce(existingCtx?.fenceNonce)
+        ? fn()
+        : requestContextStorage.run(
+              { ...(existingCtx ?? {}), fenceNonce: generateFenceNonce() },
+              fn
+          )
+}
+
+async function executePromptDefinition(
+    promptDef: PromptDefinition,
+    providedArgs: unknown,
+    db: IDatabaseAdapter,
+    teamDb: IDatabaseAdapter | undefined,
+    github: GitHubIntegration | undefined,
+    briefingConfig: BriefingConfig | (() => BriefingConfig) | undefined,
+    runtime: ServerRuntime
+): Promise<GetPromptResult> {
+    const args = extractPromptStringArgs(providedArgs)
+    const resolvedBriefingConfig =
+        typeof briefingConfig === 'function' ? briefingConfig() : briefingConfig
+    let promptResult
+    try {
+        promptResult = await getPrompt(
+            promptDef.name,
+            args,
+            db,
+            teamDb,
+            github,
+            resolvedBriefingConfig,
+            runtime
+        )
+    } catch (error) {
+        if (error instanceof ProtocolError) {
+            throw error
+        }
+        if (error instanceof ValidationError || error instanceof ResourceNotFoundError) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
+        }
+        if (error instanceof z.ZodError) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, formatZodError(error))
+        }
+        throw error
+    }
+    return {
+        messages: promptResult.messages.map((m) => ({
+            role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+            content: {
+                type: 'text' as const,
+                text: m.content.text,
+            },
+        })),
+    }
+}
+
 function createPromptCallback(
     promptDef: PromptDefinition,
     db: IDatabaseAdapter,
@@ -263,53 +321,20 @@ function createPromptCallback(
             auditLog,
             'prompt',
             promptDef.name,
-            async () => {
-                const executePrompt = async (): Promise<GetPromptResult> => {
-                    const args = extractPromptStringArgs(providedArgs)
-                    const resolvedBriefingConfig =
-                        typeof briefingConfig === 'function' ? briefingConfig() : briefingConfig
-                    let promptResult
-                    try {
-                        promptResult = await getPrompt(
-                            promptDef.name,
-                            args,
+            async () =>
+                await runtime.maintenanceManager.withActiveJob(() =>
+                    runWithPromptFenceNonce(() =>
+                        executePromptDefinition(
+                            promptDef,
+                            providedArgs,
                             db,
                             teamDb,
                             github,
-                            resolvedBriefingConfig,
+                            briefingConfig,
                             runtime
                         )
-                    } catch (error) {
-                        if (error instanceof ProtocolError) {
-                            throw error
-                        }
-                        if (
-                            error instanceof ValidationError ||
-                            error instanceof ResourceNotFoundError
-                        ) {
-                            throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
-                        }
-                        if (error instanceof z.ZodError) {
-                            throw new ProtocolError(
-                                ProtocolErrorCode.InvalidParams,
-                                formatZodError(error)
-                            )
-                        }
-                        throw error
-                    }
-                    return {
-                        messages: promptResult.messages.map((m) => ({
-                            role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                            content: {
-                                type: 'text' as const,
-                                text: m.content.text,
-                            },
-                        })),
-                    }
-                }
-
-                return await runtime.maintenanceManager.withActiveJob(executePrompt)
-            },
+                    )
+                ),
             {
                 forceAudit,
                 capabilities: promptDef.capabilities,

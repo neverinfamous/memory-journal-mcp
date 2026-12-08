@@ -154,6 +154,6 @@ return {
 - `merge_tags` consolidates tags correctly — source removed, target exists
 - `merge_tags` returns structured errors for same-tag and nonexistent source
 - `updateConfiguration` correctly updates server configuration via Code Mode
-- `markAnchorsStale` successfully marks anchors as stale or safely ignores missing entries
+- `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries
 - `runAutoPrune` executes dry-run successfully and returns stats
 - `optimizeDatabase` executes `dry_run: true` returning integrity/FK/WAL/freelist stats and rejects invalid `freelist_threshold` values

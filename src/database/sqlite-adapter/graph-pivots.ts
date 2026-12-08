@@ -25,6 +25,16 @@ export {
     type StaleAnchorSummary,
 } from './graph-pivots-signals.js'
 export {
+    buildDecisionConflictsSql,
+    buildDownstreamImpactSql,
+    DECISION_CONFLICT_WINDOW_DAYS,
+    queryDecisionConflicts,
+    queryDownstreamImpact,
+    queryEntryIdsByAnchorIds,
+    type DecisionConflictPair,
+    type DownstreamImpactEntry,
+} from './graph-pivots-conflicts.js'
+export {
     isoDaysAgo,
     queryEntriesSharingAnchors,
     queryEntriesSharingAnchorsBatch,

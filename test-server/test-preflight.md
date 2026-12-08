@@ -22,7 +22,7 @@ Report exactly what you received in the MCP server instructions during initializ
 Read `memory://briefing`. Report:
 
 - Did it succeed?
-- Does it return `text/markdown` containing the briefing Markdown table and `> **Directive:**` footer?
+- Does it return `text/markdown` containing the briefing Markdown table (with per-response `<untrusted_remote_content_<32-hex>>` fences and conditional `Graph` pivots such as `Decision conflicts:` when present) and `> **Directive:**` footer?
 - What key sections are present? (entry counts, GitHub, milestones, etc.)
 
 Read `memory://health`. Report:

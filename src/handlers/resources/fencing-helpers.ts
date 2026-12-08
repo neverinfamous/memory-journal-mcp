@@ -1,11 +1,13 @@
 import {
+    extractActiveInlineFenceInner,
     isAlreadyInlineFencedUntrustedContent,
     markUntrustedContentInline,
+    sanitizeUntrustedInlineInner,
+    stripNestedFenceTags,
+    wrapSanitizedInlineInner,
 } from '../../utils/security-utils.js'
 
-const INLINE_UNTRUSTED_RE = /^<untrusted_remote_content>([^<>]*)<\/untrusted_remote_content>$/
-
-/** Wrap a string in `<untrusted_remote_content>` once without double-escaping existing wrappers. */
+/** Wrap a string in `<untrusted_remote_content*>` once without double-escaping existing active wrappers. */
 export function fenceUntrustedInline(value: string): string {
     if (isAlreadyInlineFencedUntrustedContent(value)) {
         return value
@@ -28,15 +30,17 @@ function hasControlOrLineBreak(text: string): boolean {
     return false
 }
 
-/** Unwrap any existing inline fence, slice raw text to `maxLen`, and re-fence once cleanly. */
+/** Unwrap any existing active inline fence, slice raw text to `maxLen`, and re-fence once cleanly. */
 export function sliceUntrustedInline(value: string, maxLen: number, suffix = ''): string {
-    const match = value.includes('<') ? INLINE_UNTRUSTED_RE.exec(value) : null
+    const activeInner = value.includes('<') ? extractActiveInlineFenceInner(value) : undefined
     const raw =
-        match?.[1] !== undefined
-            ? match[1].includes('&')
-                ? match[1].replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
-                : match[1]
-            : value
+        activeInner !== undefined
+            ? activeInner.includes('&')
+                ? activeInner.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+                : activeInner
+            : value.includes('<') || value.includes('&')
+              ? stripNestedFenceTags(value)
+              : value
     const cleanRaw = hasControlOrLineBreak(raw)
         ? raw
               .replace(/[\r\n\u2028\u2029]+/g, ' ')
@@ -95,9 +99,7 @@ export function fenceUntrustedList(items: readonly string[], separator = UNTRUST
     const sanitized: string[] = []
     for (const item of items) {
         if (item.trim() === '') continue
-        const fencedItem = markUntrustedContentInline(item)
-        const match = INLINE_UNTRUSTED_RE.exec(fencedItem)
-        const inner = match?.[1] ?? ''
+        const inner = sanitizeUntrustedInlineInner(item)
         if (inner.trim() !== '') {
             sanitized.push(inner)
         }
@@ -108,7 +110,7 @@ export function fenceUntrustedList(items: readonly string[], separator = UNTRUST
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-    return `<untrusted_remote_content>${sanitized.join(safeSep)}</untrusted_remote_content>`
+    return wrapSanitizedInlineInner(sanitized.join(safeSep))
 }
 
 /** Extract base URI without query parameters or fragments for matching. */

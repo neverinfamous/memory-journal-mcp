@@ -15,6 +15,8 @@ import { auditOperation } from '../audit/interceptor.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import { ConfigurationError } from '../types/errors.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
+import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
+import { generateFenceNonce, isValidFenceNonce } from '../utils/security-utils.js'
 import { getBaseUri } from '../handlers/resources/fencing-helpers.js'
 import type { ResourceDefinition, ResourceReadHandler } from './registration.js'
 
@@ -64,6 +66,17 @@ function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefi
     return undefined
 }
 
+function runWithResourceFenceNonce<T>(fn: () => Promise<T>): Promise<T> {
+    const existing = getRequestContext()
+    if (isValidFenceNonce(existing?.fenceNonce)) {
+        return fn()
+    }
+    return requestContextStorage.run(
+        { ...(existing ?? {}), fenceNonce: generateFenceNonce() },
+        fn
+    )
+}
+
 /**
  * Create the audited MCP SDK resource callback, restoring the original `?query` URL
  * carried via `AsyncLocalStorage` when `resources/read` matched by stripped base URI.
@@ -74,35 +87,36 @@ export function createAuditedResourceCallback(
     handleResourceRead: ResourceReadHandler,
     runtime: ServerRuntime | undefined
 ): (matchedUri: URL) => ReturnType<ResourceReadHandler> {
-    return async (matchedUri: URL) => {
-        if (!runtime) {
-            throw new ConfigurationError(
-                'ServerRuntime is logically required for secure resource execution.'
-            )
-        }
-        const effectiveUri = pendingResourceReadStorage.getStore()?.uri ?? matchedUri
-        const auditLog = runtime.auditLogger
-        enforceAccessBoundary(effectiveUri.href, 'resource', resDef.capabilities, auditLog)
-        const forceAudit =
-            resDef.capabilities?.requiresTeamScope === true ||
-            resDef.capabilities?.requiresAuditScope === true ||
-            resDef.capabilities?.requiresAdminScope === true
-        return auditOperation(
-            auditLog,
-            'resource',
-            resDef.name,
-            async () =>
-                runtime.maintenanceManager.withActiveJob(() =>
-                    handleResourceRead(effectiveUri, mimeType)
-                ),
-            {
-                forceAudit,
-                resourceUri: effectiveUri.href,
-                capabilities: resDef.capabilities,
-                runtime,
+    return async (matchedUri: URL) =>
+        runWithResourceFenceNonce(async () => {
+            if (!runtime) {
+                throw new ConfigurationError(
+                    'ServerRuntime is logically required for secure resource execution.'
+                )
             }
-        )
-    }
+            const effectiveUri = pendingResourceReadStorage.getStore()?.uri ?? matchedUri
+            const auditLog = runtime.auditLogger
+            enforceAccessBoundary(effectiveUri.href, 'resource', resDef.capabilities, auditLog)
+            const forceAudit =
+                resDef.capabilities?.requiresTeamScope === true ||
+                resDef.capabilities?.requiresAuditScope === true ||
+                resDef.capabilities?.requiresAdminScope === true
+            return auditOperation(
+                auditLog,
+                'resource',
+                resDef.name,
+                async () =>
+                    runtime.maintenanceManager.withActiveJob(() =>
+                        handleResourceRead(effectiveUri, mimeType)
+                    ),
+                {
+                    forceAudit,
+                    resourceUri: effectiveUri.href,
+                    capabilities: resDef.capabilities,
+                    runtime,
+                }
+            )
+        })
 }
 
 function recordUnrecordedResourceError(
@@ -134,14 +148,16 @@ async function executeResourceReadWithTelemetry(
         recorded: false,
         ...(parsedUri !== undefined ? { uri: parsedUri } : {}),
     }
-    return pendingResourceReadStorage.run(requestState, async () => {
-        try {
-            return await originalHandler(request, extra)
-        } catch (error) {
-            recordUnrecordedResourceError(runtime, rawUri, requestState)
-            throw error
-        }
-    })
+    return runWithResourceFenceNonce(() =>
+        pendingResourceReadStorage.run(requestState, async () => {
+            try {
+                return await originalHandler(request, extra)
+            } catch (error) {
+                recordUnrecordedResourceError(runtime, rawUri, requestState)
+                throw error
+            }
+        })
+    )
 }
 
 /**

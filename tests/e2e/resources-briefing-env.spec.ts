@@ -400,5 +400,49 @@ test.describe('Resources: Briefing Environment Configurations', () => {
         const cleared = (clearedResp.contents[0] as { text: string }).text
         expect(cleared).not.toContain('Blocked:')
         expect(cleared).not.toContain('Stale anchors:')
+        expect(cleared).not.toContain('Decision conflicts:')
+
+        // Seed a second active project_decision sharing valid anchor `package.json` -> Decision conflicts surfaces with matched per-response nonce
+        const secondDecisionId = (
+            parseToolJson(
+                await client.callTool({
+                    name: 'create_entry',
+                    arguments: {
+                        workspace_id: 'default',
+                        project_number: 1,
+                        content: 'E2E competing architectural decision on package.json',
+                        entry_type: 'project_decision',
+                        impact_score: 0.9,
+                        anchors: [{ anchor_path: 'package.json', anchor_type: 'file' }],
+                    },
+                })
+            )['entry'] as { id: number }
+        ).id
+
+        const conflictResp = await client.readResource({ uri: 'memory://briefing' })
+        const conflictText = (conflictResp.contents[0] as { text: string }).text
+        expect(conflictText).toContain(
+            `Decision conflicts: #${String(secondDecisionId)} ↔ #${String(decisionId)}`
+        )
+        expect(conflictText).toMatch(
+            /<untrusted_remote_content_([0-9a-f]{32})>package\.json<\/untrusted_remote_content_\1>/
+        )
+
+        // Link via evolves_from -> Decision conflicts disappears (0 tokens)
+        parseToolJson(
+            await client.callTool({
+                name: 'link_entries',
+                arguments: {
+                    from_entry_id: secondDecisionId,
+                    to_entry_id: decisionId,
+                    relationship_type: 'evolves_from',
+                    workspace_id: 'default',
+                    project_number: 1,
+                },
+            })
+        )
+        const resolvedConflictResp = await client.readResource({ uri: 'memory://briefing' })
+        const resolvedConflictText = (resolvedConflictResp.contents[0] as { text: string }).text
+        expect(resolvedConflictText).not.toContain('Decision conflicts:')
     })
 })

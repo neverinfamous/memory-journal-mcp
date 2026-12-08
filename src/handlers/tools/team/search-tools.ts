@@ -95,10 +95,15 @@ function executeTeamSearch(
             { workspaceId: wsId, projectNumber, includeArchived: input.include_archived }
         )
     }
-    if (input.compact || input.max_content_chars !== undefined) {
+    if (
+        input.compact ||
+        input.max_content_chars !== undefined ||
+        input.max_content_bytes !== undefined
+    ) {
         enriched = applyCompactAndTruncation(enriched, {
             compact: input.compact,
             maxContentChars: input.max_content_chars,
+            maxContentBytes: input.max_content_bytes,
         })
     }
     return {

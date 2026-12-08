@@ -185,7 +185,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '## Step 3: Verify Runtime State & Filter Enforcement',
       '',
       '1. Read `memory://briefing` again:',
-      '   - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).',
+      '   - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Decision conflicts`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).',
       '2. Read `memory://health` (and re-inspect `tools/list` where supported):',
       '   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 95` out of `112`, since `update_configuration` stays always enabled).',
       '3. Call an excluded `-admin` tool directly (e.g. `list_projects({ use_test_db: true })`):',
@@ -339,8 +339,16 @@ export function applyStandardFixes2(file, fixedContent) {
       '- Default `sort_by` (timestamp) produces zero overhead on `get_recent_entries` and `search_by_date_range` — no `importanceScore` field present (`search_entries` always attaches `importanceScore`)'
     );
     fixedContent = fixedContent.replace(
-      /^- Hybrid mode properly supports `ftsWeight` and `semanticWeight` dynamic biasing multipliers$/m,
+      /^- Hybrid mode properly supports `(?:ftsWeight` and `semanticWeight`|fts_weight` \/ `semantic_weight` \(`ftsWeight` \/ `semanticWeight`\)) dynamic biasing multipliers$/m,
       '- Hybrid mode properly supports `fts_weight` / `semantic_weight` (`ftsWeight` / `semanticWeight`) dynamic biasing multipliers'
+    );
+    fixedContent = fixedContent.replace(
+      /\| Search compact\/trunc\s*\|[^\n]+\|/,
+      '| Search compact/trunc   | `search_entries(workspace_id: "test-ws", query: "architecture", compact: true, max_content_chars: 120, max_content_bytes: 200)` | Truncates `content` safely within `<= 120` chars and `<= 200` UTF-8 bytes (`truncated: true`, `contentLength`), and omits nullable metadata fields |'
+    );
+    fixedContent = fixedContent.replace(
+      /^- `search_entries` supports `compact`, `max_content_chars`(?:, `max_content_bytes`)? \(`truncated` \/ `contentLength`\), and `include_neighbors` \(tenant-isolated 1-hop summaries\)$/m,
+      '- `search_entries` supports `compact`, `max_content_chars`, `max_content_bytes` (`truncated` / `contentLength`), and `include_neighbors` (tenant-isolated 1-hop summaries)'
     );
   }
   if (file === 'test-core-search-fts.md') {

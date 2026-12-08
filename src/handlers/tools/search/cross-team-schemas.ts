@@ -46,6 +46,7 @@ export const CrossTeamSearchSchema = z.preprocess(
         session_id: StrictSearchSessionIdSchema.optional(),
         compact: z.boolean().optional().default(false),
         max_content_chars: z.preprocess(coerceIntString, z.number().int().min(50).max(50_000)).optional(),
+        max_content_bytes: z.preprocess(coerceIntString, z.number().int().min(50).max(150_000)).optional(),
         include_neighbors: z.boolean().optional().default(false),
     }).strict()
 )
@@ -89,6 +90,7 @@ export const CrossTeamSearchSchemaMcp = z.preprocess(
         session_id: z.string().optional().describe('Filter by originating agent session_id'),
         compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
         max_content_chars: relaxedNumber().optional().describe('Maximum content characters per entry (50-50000)'),
+        max_content_bytes: relaxedNumber().optional().describe('Code-point-safe maximum UTF-8 content bytes per entry (50-150000)'),
         include_neighbors: z.boolean().optional().describe('Attach up to 5 store-isolated 1-hop causal neighbors per entry (default: false)'),
     }).strict()
 )

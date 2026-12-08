@@ -10,8 +10,11 @@ import {
 import {
     queryActiveThreads,
     queryAnchoredEntriesForPaths,
+    queryDecisionConflicts,
+    queryDownstreamImpact,
     queryEntriesSharingAnchors,
     queryEntriesSharingAnchorsBatch,
+    queryEntryIdsByAnchorIds,
     queryEntryIdsByCommitShas,
     queryOpenBlockers,
     queryRecentLinkageStats,
@@ -20,6 +23,8 @@ import {
     queryStaleAnchorSummary,
     querySupersededTargets,
     type ActiveThreadRow,
+    type DecisionConflictPair,
+    type DownstreamImpactEntry,
     type OpenBlockerEdge,
     type RecentLinkageStats,
     type RecentNeighborhood,
@@ -347,6 +352,26 @@ export class RelationshipsManager {
 
     getOpenBlockers(limit: number, workspaceId?: string): OpenBlockerEdge[] {
         return queryOpenBlockers(this.db, limit, workspaceId)
+    }
+
+    getDecisionConflicts(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): DecisionConflictPair[] {
+        return queryDecisionConflicts(this.db, limit, workspaceId, nowMs)
+    }
+
+    getEntryIdsByAnchorIds(anchorIds: readonly number[], workspaceId?: string): number[] {
+        return queryEntryIdsByAnchorIds(this.db, anchorIds, workspaceId)
+    }
+
+    getDownstreamImpact(
+        sourceEntryIds: readonly number[],
+        workspaceId?: string,
+        limit?: number
+    ): DownstreamImpactEntry[] {
+        return queryDownstreamImpact(this.db, sourceEntryIds, workspaceId, limit)
     }
 
     getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {

@@ -305,10 +305,15 @@ function enrichCrossTeamMergedEntries(
             { workspaceId: wsId, projectNumber: alignedProject, includeArchived: args.include_archived }
         )
     }
-    if (args.compact || args.max_content_chars !== undefined) {
+    if (
+        args.compact ||
+        args.max_content_chars !== undefined ||
+        args.max_content_bytes !== undefined
+    ) {
         next = applyCompactAndTruncation(next, {
             compact: args.compact,
             maxContentChars: args.max_content_chars,
+            maxContentBytes: args.max_content_bytes,
         })
     }
     return next

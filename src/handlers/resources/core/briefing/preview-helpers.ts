@@ -11,10 +11,10 @@ import {
     stripBoldAndSummaryPrefix,
 } from './preview-markdown-helpers.js'
 
-const PREVIEW_FENCE_OPEN_RE = /^<untrusted_remote_content>\r?\n?/i
-const PREVIEW_FENCE_CLOSE_RE = /\r?\n?<\/untrusted_remote_content>$/i
-const CLOSING_FENCE_TAG_RE = /<\/untrusted_remote_content>/i
-const INLINE_FENCE_TAG_RE = /<\/?untrusted_remote_content>/gi
+const PREVIEW_FENCE_OPEN_RE = /^<untrusted_remote_content(?:_[0-9a-f]{32})?>\r?\n?/i
+const PREVIEW_FENCE_CLOSE_RE = /\r?\n?<\/untrusted_remote_content(?:_[0-9a-f]{32})?>$/i
+const CLOSING_FENCE_TAG_RE = /<\/untrusted_remote_content(?:_[0-9a-f]{32})?>/i
+const INLINE_FENCE_TAG_RE = /<\/?untrusted_remote_content(?:_[0-9a-f]{32})?>/gi
 
 /** CMS-04 session-summary H2 headings and standalone `# Session Summary` carry no signal alone. */
 const CMS_HEADING_RE =

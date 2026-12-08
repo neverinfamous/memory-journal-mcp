@@ -95,6 +95,8 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['tech_debt_audit', ['tech_debt_audit', 'techDebtAudit']],
     ['entry_id', ['entry_id', 'entryId']],
     ['include_invalidated', ['include_invalidated', 'includeInvalidated']],
+    ['include_downstream_impact', ['include_downstream_impact', 'includeDownstreamImpact']],
+    ['max_content_bytes', ['max_content_bytes', 'maxContentBytes']],
     ['session_id', ['session_id', 'sessionId']],
     ['summary_only', ['summary_only', 'summaryOnly']],
     ['item_limit', ['item_limit', 'itemLimit']],

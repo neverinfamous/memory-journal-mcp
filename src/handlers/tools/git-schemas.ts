@@ -1,10 +1,15 @@
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
-import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from './schemas.js'
+import { relaxedNumber, StrictProjectNumberSchema } from './schemas.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { sameWorkspaceScope, type RegistryEntry } from '../../utils/workspace-registry-match.js'
+
+export {
+    assertNoStalenessAliasConflicts,
+    CheckEntryStalenessInputSchemaMcp,
+    CheckEntryStalenessParseSchema,
+} from './git-staleness-schemas.js'
 
 function coerceRelaxed(v: number | string | undefined): number | undefined {
     if (v === undefined) return undefined
@@ -360,91 +365,6 @@ export const GitAnalyzePatternsOptionsSchema = z
             ...(resolvedProject !== undefined ? { project_number: resolvedProject } : {}),
         }
     })
-
-const coercedPositiveInt = z.preprocess(
-    (v) => (typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v),
-    z.number().int().positive()
-)
-
-export const CheckEntryStalenessInputSchemaMcp = z.object({
-    entry_id: relaxedNumber().optional().describe('The ID of the journal entry to check'),
-    entryId: relaxedNumber().optional().describe('The ID of the journal entry to check (alias for entry_id)'),
-    workspace_id: z
-        .string()
-        .optional()
-        .describe('Workspace identifier (defaults to current project). Anti-Hallucination Hint: use workspace_id rather than repo.'),
-    workspaceId: z.string().optional().describe('Workspace identifier alias'),
-    project_number: relaxedNumber().optional().describe('Numeric project identifier'),
-    projectNumber: relaxedNumber().optional().describe('Numeric project identifier alias'),
-    limit: relaxedNumber()
-        .optional()
-        .describe('Maximum anchored entries per workspace to scan when entry_id is omitted (1-50; defaults to 20 single-workspace, 8 multi-workspace, capped at 20 per workspace on wildcard "*" scans).'),
-    session_id: z
-        .string()
-        .optional()
-        .describe(
-            'Optional session filter (when explicitly passed without entry_id, limits recent-entry staleness scan to that session; not auto-inherited from top-level mj_execute_code session_id).'
-        ),
-    include_invalidated: z
-        .boolean()
-        .optional()
-        .describe("Include anchors already marked 'invalidated' in the check (default: false)."),
-    includeInvalidated: z
-        .boolean()
-        .optional()
-        .describe("Include anchors already marked 'invalidated' in the check (alias for include_invalidated)."),
-}).strict()
-
-export const CheckEntryStalenessParseSchema = z
-    .object({
-        entry_id: coercedPositiveInt.optional(),
-        entryId: coercedPositiveInt.optional(),
-        workspace_id: StrictWorkspaceIdSchema.optional(),
-        workspaceId: strictNonBlankString('workspaceId', 255).optional(),
-        project_number: coercedPositiveInt.optional(),
-        projectNumber: coercedPositiveInt.optional(),
-        session_id: strictNonBlankString('session_id', 255).optional(),
-        include_invalidated: z.boolean().optional(),
-        includeInvalidated: z.boolean().optional(),
-        limit: z.preprocess(
-            (v) => (typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v),
-            z.number().int().positive().max(50)
-        ).optional(),
-    })
-    .strict()
-
-export function assertNoStalenessAliasConflicts(
-    parsed: z.infer<typeof CheckEntryStalenessParseSchema>,
-    registry?: Record<string, RegistryEntry | undefined>
-): void {
-    if (parsed.entry_id !== undefined && parsed.entryId !== undefined && parsed.entry_id !== parsed.entryId) {
-        throw new ValidationError("Conflicting values provided for 'entry_id' and 'entryId'.")
-    }
-    if (
-        parsed.project_number !== undefined &&
-        parsed.projectNumber !== undefined &&
-        parsed.project_number !== parsed.projectNumber
-    ) {
-        throw new ValidationError("Conflicting values provided for 'project_number' and 'projectNumber'.")
-    }
-    if (
-        parsed.include_invalidated !== undefined &&
-        parsed.includeInvalidated !== undefined &&
-        parsed.include_invalidated !== parsed.includeInvalidated
-    ) {
-        throw new ValidationError("Conflicting values provided for 'include_invalidated' and 'includeInvalidated'.")
-    }
-    const wsA = parsed.workspace_id?.trim()
-    const wsB = parsed.workspaceId?.trim()
-    if (
-        wsA !== undefined &&
-        wsB !== undefined &&
-        !(wsA === '*' && wsB === '*') &&
-        (wsA === '*' || wsB === '*' || !sameWorkspaceScope(wsA, wsB, registry))
-    ) {
-        throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
-    }
-}
 
 export const GitOutputSchema = z.object({
     success: z.boolean().optional(),
