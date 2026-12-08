@@ -74,9 +74,14 @@ describe('Pass 154 Security Audit — Regression & Invariant Tests', () => {
         const { port1: hostPort, port2: workerPort } = new MessageChannel()
         const bridge = createExecutionRpcBridge(workerPort)
         const sparse = Object.assign([], { length: 100_000 })
+        const halfA = new Array<number>(15_000).fill(1)
+        const halfB = new Array<number>(15_000).fill(2)
         try {
             await expect(
                 bridge.sendRpcRequest({ group: 'core', method: 'getRecentEntries', args: [sparse] })
+            ).rejects.toThrow(/maximum element limit/i)
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'getRecentEntries', args: [halfA, halfB] })
             ).rejects.toThrow(/maximum element limit/i)
         } finally {
             bridge.closeBridge('test cleanup')

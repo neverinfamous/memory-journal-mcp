@@ -140,11 +140,19 @@ export function createExecutionRpcBridge(
             const id = ++rpcIdCounter
             pendingRpcRequests.set(id, { resolve, reject })
             try {
+                const unwrapBudget: UnwrapBudget = { count: 0 }
                 const safePayload: Omit<RpcRequest, 'id'> =
                     payload.args.length > 0
                         ? {
                               ...payload,
-                              args: payload.args.map((arg) => deepUnwrapResultProxies(arg)),
+                              args: payload.args.map((arg) =>
+                                  deepUnwrapResultProxies(
+                                      arg,
+                                      new WeakMap<object, unknown>(),
+                                      0,
+                                      unwrapBudget
+                                  )
+                              ),
                           }
                         : payload
                 port.postMessage({ id, ...safePayload })
