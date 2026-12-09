@@ -63,7 +63,7 @@ function buildSharedAnchorScopeSql(
     const hasProj = projectNumber !== undefined
     return {
         invalidProject,
-        entryWs: scoped ? ' AND m.workspace_id = ?' : '',
+        entryWs: scoped ? ' AND m.workspace_id = ?' : ' AND m.workspace_id = me.workspace_id',
         mineWs: scoped ? ' AND me.workspace_id = ?' : '',
         mineProj: hasProj ? ' AND me.project_number = ?' : '',
         projClause: hasProj ? ' AND m.project_number = ?' : '',
@@ -124,7 +124,9 @@ export function queryEntriesSharingAnchors(
     workspaceId?: string,
     projectNumber?: number
 ): { entryId: number; entryType: string; content: string; sharedAnchors: number }[] {
-    if (limit <= 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(entryId) || entryId <= 0) {
+        return []
+    }
     const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
     if (scope.invalidProject) return []
     const params: unknown[] = [
@@ -217,7 +219,7 @@ export function queryEntriesSharingAnchorsBatch(
     if (entryIds.length === 0) return out
     const uniqueIds = Array.from(new Set(entryIds))
     for (const id of uniqueIds) out.set(id, [])
-    if (limit <= 0) return out
+    if (!Number.isSafeInteger(limit) || limit <= 0) return out
     const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)
     if (scope.invalidProject) return out
     const params: unknown[] = [

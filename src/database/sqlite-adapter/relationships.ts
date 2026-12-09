@@ -208,6 +208,7 @@ export class RelationshipsManager {
         limit: number,
         workspaceId?: string
     ): { entryId: number; content: string; totalLinks: number }[] {
+        if (!Number.isSafeInteger(limit) || limit <= 0) return []
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0 AND ${notInTagCteSql('endpoint', 'cn_tag')}`

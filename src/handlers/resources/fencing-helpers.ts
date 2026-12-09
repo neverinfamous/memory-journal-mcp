@@ -46,15 +46,25 @@ export function sliceUntrustedInline(value: string, maxLen: number, suffix = '')
               .replace(/[\r\n\u2028\u2029]+/g, ' ')
               .replace(/\p{Cc}/gu, (ch) => (ch === '\t' ? ch : ''))
         : raw
-    let sliceEnd = maxLen
-    if (cleanRaw.length > maxLen && maxLen > 0) {
-        const lastCode = cleanRaw.charCodeAt(maxLen - 1)
-        const nextCode = cleanRaw.charCodeAt(maxLen)
+    if (Number.isNaN(maxLen) || maxLen <= 0) {
+        return markUntrustedContentInline('')
+    }
+    if (!Number.isFinite(maxLen)) {
+        return markUntrustedContentInline(cleanRaw)
+    }
+    const cap = Math.floor(maxLen)
+    if (cap <= 0) {
+        return markUntrustedContentInline('')
+    }
+    let sliceEnd = cap
+    if (cleanRaw.length > cap) {
+        const lastCode = cleanRaw.charCodeAt(cap - 1)
+        const nextCode = cleanRaw.charCodeAt(cap)
         if (lastCode >= 0xd800 && lastCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
-            sliceEnd = maxLen - 1
+            sliceEnd = cap - 1
         }
     }
-    const truncated = cleanRaw.length > maxLen ? `${cleanRaw.slice(0, sliceEnd)}${suffix}` : cleanRaw
+    const truncated = cleanRaw.length > cap ? `${cleanRaw.slice(0, sliceEnd)}${suffix}` : cleanRaw
     return markUntrustedContentInline(truncated)
 }
 

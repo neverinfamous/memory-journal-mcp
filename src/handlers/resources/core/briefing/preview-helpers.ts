@@ -252,15 +252,19 @@ function lastIdentifierSeparator(text: string): number {
 
 /** Clip to `length`, preferring a sentence boundary, then a word boundary. */
 export function clipPreview(text: string, length: number): string {
-    if (text.length <= length) return balanceTrailingBackticks(text)
+    if (Number.isNaN(length) || length <= 0) return ''
+    if (!Number.isFinite(length)) return balanceTrailingBackticks(text)
+    const cap = Math.floor(length)
+    if (cap <= 0) return ''
+    if (text.length <= cap) return balanceTrailingBackticks(text)
     // [INVARIANT] Probe one char past the cut so `commit.ts` is not mistaken for a sentence end.
-    const probe = text.slice(0, length + 1)
-    const sentence = findSentenceBoundary(probe, Math.floor(length * 0.4) + 1)
+    const probe = text.slice(0, cap + 1)
+    const sentence = findSentenceBoundary(probe, Math.floor(cap * 0.4) + 1)
     if (sentence !== null) return balanceTrailingBackticks(sentence)
-    const cut = safeSliceEnd(text, length)
+    const cut = safeSliceEnd(text, cap)
     const truncated = text.slice(0, cut)
     const lastSpace = truncated.lastIndexOf(' ')
-    const boundary = lastSpace > length * 0.6 ? lastSpace : cut
+    const boundary = lastSpace > cap * 0.6 ? lastSpace : cut
     const slice = text.slice(0, safeSliceEnd(text, boundary)).trimEnd()
     const open = findOpenBacktickRun(slice)
     // [INVARIANT] If clipping landed inside an author-balanced code span and dropping it would
@@ -270,10 +274,10 @@ export function clipPreview(text: string, length: number): string {
         const closingRun = '`'.repeat(open.runLen)
         const droppedLen = open.index > 0 ? slice.slice(0, open.index).trimEnd().length : 0
         if (
-            droppedLen < Math.floor(length * 0.6) &&
+            droppedLen < Math.floor(cap * 0.6) &&
             text.includes(closingRun, slice.length)
         ) {
-            const maxContentLen = Math.max(open.index + open.runLen, length - open.runLen)
+            const maxContentLen = Math.max(open.index + open.runLen, cap - open.runLen)
             const capped =
                 slice.length > maxContentLen
                     ? slice.slice(0, safeSliceEnd(slice, maxContentLen))

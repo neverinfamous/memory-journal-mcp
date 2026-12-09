@@ -99,7 +99,7 @@ export function queryOpenBlockers(
     limit: number,
     workspaceId?: string
 ): OpenBlockerEdge[] {
-    if (limit <= 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const fromWs = scoped ? ' AND f.workspace_id = ?' : ''
     const toWs = scoped ? ' AND t.workspace_id = ?' : ''
@@ -173,7 +173,7 @@ export function queryStaleAnchorSummary(
     workspaceId?: string,
     nowMs: number = Date.now()
 ): StaleAnchorSummary {
-    if (limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
+    if (!Number.isSafeInteger(limit) || limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
     const { scoped, id: ws } = scopeOf(workspaceId)
     const sinceIso = new Date(nowMs - STALE_ANCHOR_WINDOW_DAYS * 86_400_000).toISOString()
     const params: unknown[] = [...(scoped ? [ws] : []), sinceIso.slice(0, 10), sinceIso, limit]
@@ -233,7 +233,7 @@ export function queryAnchoredEntriesForPaths(
     limit: number,
     workspaceId?: string
 ): number[] {
-    if (limit <= 0 || dirtyPaths.length === 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0 || dirtyPaths.length === 0) return []
     const normalized = [...new Set(dirtyPaths.map(normalizeDirtyPath).filter(Boolean))].slice(
         0,
         MAX_DIRTY_PATH_LOOKUP
