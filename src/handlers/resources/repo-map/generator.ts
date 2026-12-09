@@ -152,17 +152,22 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
             skipCache
         )
     } else {
-        const [tree, staticRoot, resolvedGit] = await Promise.all([
-            scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
-            resolveStaticRootMetadata(rootKey, canonicalRoot, skipCache),
+        const [{ tree, staticRoot, headerLabelsUsed }, resolvedGit] = await Promise.all([
+            (async () => {
+                const [treeRes, staticRes] = await Promise.all([
+                    scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
+                    resolveStaticRootMetadata(rootKey, canonicalRoot, skipCache),
+                ])
+                const used = await hydrateNodeLabelsAsync(
+                    canonicalRoot,
+                    treeRes.nodes,
+                    staticRes.staticLabels
+                )
+                return { tree: treeRes, staticRoot: staticRes, headerLabelsUsed: used }
+            })(),
             resolveGitRecencyCached(rootKey, canonicalRoot, params.options.includeGit, skipCache),
         ])
         gitRecency = resolvedGit
-        const headerLabelsUsed = await hydrateNodeLabelsAsync(
-            canonicalRoot,
-            tree.nodes,
-            staticRoot.staticLabels
-        )
         scan = {
             canonicalRoot,
             relSubpath: sub.relPosix,

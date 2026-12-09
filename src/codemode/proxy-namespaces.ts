@@ -77,6 +77,33 @@ const SYSTEM_STATS_METHODS = new Set([
     'statistics',
 ])
 
+export const SCHEMA_LAZY_METHOD_NAMES: readonly string[] = Object.freeze([
+    'help', 'describe', 'describeTable', 'getSchema', 'listTables',
+])
+
+export const PROJECTS_LAZY_METHOD_NAMES: readonly string[] = Object.freeze([
+    'list', 'listProjects', 'list_projects', 'getProjects', 'get_projects', 'getAll', 'all',
+    'get', 'getProject', 'get_project', 'find', 'findProject', 'find_project',
+    'register', 'registerProject', 'register_project', 'create', 'createProject',
+    'update', 'updateProject', 'update_project', 'delete', 'deleteProject', 'delete_project',
+    'remove', 'removeProject',
+])
+
+export const TAGS_LAZY_METHOD_NAMES: readonly string[] = Object.freeze([
+    'list', 'listTags', 'list_tags', 'get', 'getTags', 'get_tags', 'getAll', 'all',
+    'merge', 'mergeTags', 'merge_tags',
+])
+
+const SYSTEM_STATS_KEYS: readonly string[] = [
+    'getStatistics', 'getStats', 'stats', 'serverInfo', 'server_info', 'serverHealth',
+    'server_health', 'serverStatus', 'server_status', 'healthCheck', 'health_check',
+    'diagnostics', 'getDiagnostics', 'systemInfo', 'system_info', 'info', 'getInfo',
+    'health', 'getHealth', 'status', 'getStatus', 'adapters', 'listAdapters',
+    'list_adapters', 'getAdapters', 'get_adapters',
+]
+
+export const SYSTEM_LAZY_METHOD_NAMES: readonly string[] = Object.freeze(['ping', 'version', ...SYSTEM_STATS_KEYS])
+
 /**
  * Builds the `mj.schema` virtual namespace proxy.
  */
@@ -87,12 +114,11 @@ export function createSchemaProxy(_safeRpcCall: SafeRpcCallFn): object {
 
     const schemaCallable = (..._args: unknown[]): Promise<unknown> => schemaHelp()
 
-    const schemaLazyNames = Object.freeze(['help', 'describe', 'describeTable', 'getSchema', 'listTables'])
     return new Proxy(schemaCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: () => schemaHelp(),
         get(_t, p): unknown {
-            if (p === LAZY_GROUP_METHOD_NAMES) return schemaLazyNames
+            if (p === LAZY_GROUP_METHOD_NAMES) return SCHEMA_LAZY_METHOD_NAMES
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p === 'help' || p === 'describe' || p === 'describeTable' || p === 'getSchema') return schemaHelp
             if (p === 'listTables') return listJournalTables
@@ -165,12 +191,11 @@ export function createProjectsProxy(
         remove: adminDeleteProject,
         removeProject: adminDeleteProject,
     })
-    const projectsLazyNames = Object.freeze(Object.keys(projectsCallable))
     return new Proxy(projectsCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: (_t, _thisArg, args: unknown[]) => adminListProjects(...args),
         get(t, p): unknown {
-            if (p === LAZY_GROUP_METHOD_NAMES) return projectsLazyNames
+            if (p === LAZY_GROUP_METHOD_NAMES) return PROJECTS_LAZY_METHOD_NAMES
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p in t) return Reflect.get(t, p) as unknown
             if (typeof p === 'string') {
@@ -223,12 +248,11 @@ export function createTagsProxy(
         mergeTags: adminMergeTags,
         merge_tags: adminMergeTags,
     })
-    const tagsLazyNames = Object.freeze(Object.keys(tagsCallable))
     return new Proxy(tagsCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: (_t, _thisArg, args: unknown[]) => coreListTags(...args),
         get(t, p): unknown {
-            if (p === LAZY_GROUP_METHOD_NAMES) return tagsLazyNames
+            if (p === LAZY_GROUP_METHOD_NAMES) return TAGS_LAZY_METHOD_NAMES
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p in t) return Reflect.get(t, p) as unknown
             if (typeof p === 'string') {
@@ -257,26 +281,18 @@ export function createSystemProxy(
               )
 
     const systemCallable = (...args: unknown[]): Promise<unknown> => getStats(...args)
-    const statsKeys = [
-        'getStatistics', 'getStats', 'stats', 'serverInfo', 'server_info', 'serverHealth',
-        'server_health', 'serverStatus', 'server_status', 'healthCheck', 'health_check',
-        'diagnostics', 'getDiagnostics', 'systemInfo', 'system_info', 'info', 'getInfo',
-        'health', 'getHealth', 'status', 'getStatus', 'adapters', 'listAdapters',
-        'list_adapters', 'getAdapters', 'get_adapters',
-    ]
     const systemObj: Record<string, unknown> = {
         ping: (): Promise<unknown> => wrapPromise(Promise.resolve(wrapResult({ success: true, status: 'pong' })), 'ping'),
         version: (): Promise<unknown> =>
             wrapPromise(Promise.resolve(wrapResult({ success: true, version: PACKAGE_VERSION, name: 'memory-journal-mcp' })), 'version'),
     }
-    for (const k of statsKeys) systemObj[k] = getStats
+    for (const k of SYSTEM_STATS_KEYS) systemObj[k] = getStats
     Object.assign(systemCallable, systemObj)
-    const systemLazyNames = Object.freeze(Object.keys(systemObj))
     return new Proxy(systemCallable, {
         ...IMMUTABLE_PROXY_TRAPS,
         apply: (_t, _thisArg, args: unknown[]) => getStats(...args),
         get(t, p): unknown {
-            if (p === LAZY_GROUP_METHOD_NAMES) return systemLazyNames
+            if (p === LAZY_GROUP_METHOD_NAMES) return SYSTEM_LAZY_METHOD_NAMES
             if (typeof p === 'symbol' || p === 'then') return undefined
             if (p in t) return Reflect.get(t, p) as unknown
             if (typeof p === 'string') {
@@ -288,7 +304,26 @@ export function createSystemProxy(
 }
 
 const CONTEXT_METHOD_KEYS = new Set(['get', 'getContext', 'get_context', 'find', 'list'])
-const CONTEXT_LAZY_METHOD_NAMES = Object.freeze(['get', 'getContext', 'get_context', 'find', 'list'])
+export const CONTEXT_LAZY_METHOD_NAMES: readonly string[] = Object.freeze(['get', 'getContext', 'get_context', 'find', 'list'])
+
+export const VIRTUAL_NAMESPACE_LAZY_METHODS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+    schema: SCHEMA_LAZY_METHOD_NAMES,
+    projects: PROJECTS_LAZY_METHOD_NAMES,
+    tags: TAGS_LAZY_METHOD_NAMES,
+    system: SYSTEM_LAZY_METHOD_NAMES,
+    context: CONTEXT_LAZY_METHOD_NAMES,
+})
+
+export const VIRTUAL_ALIAS_TO_CANONICAL: Readonly<Record<string, string>> = Object.freeze({
+    project: 'projects',
+    tag: 'tags',
+    adapters: 'system',
+})
+
+export const ATTACHED_ROOT_FN_KEYS: ReadonlySet<string> = new Set([
+    'help', 'describe', 'getContext', 'get_context',
+    'getDatabase', 'get_database', 'getDb', 'get_db', 'connectToDatabase', 'openDatabase',
+])
 
 function buildContextProxyHandler(
     contextData: Record<string, unknown>,

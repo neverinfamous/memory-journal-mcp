@@ -120,8 +120,39 @@ function stripUntrustedControlChars(value: string): string {
     return value.replace(UNTRUSTED_CONTROL_CHARS_RE, '')
 }
 
+const UNESCAPE_ENTITY_RE = /&(?:lt|gt|amp);/g
+const ESCAPE_HTML_RE = /[&<>]/g
+const UNESCAPE_ENTITY_MAP: Readonly<Record<string, string>> = {
+    '&lt;': '<',
+    '&gt;': '>',
+    '&amp;': '&',
+}
+const ESCAPE_HTML_MAP: Readonly<Record<string, string>> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+}
+
 function unescapeFenceEntities(value: string): string {
-    return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+    return value.replace(UNESCAPE_ENTITY_RE, (m) => UNESCAPE_ENTITY_MAP[m] ?? m)
+}
+
+function stripAndEscapeUntrustedMarkup(value: string, trimAfterStrip: boolean): string {
+    if (!value.includes('&') && !value.includes('<') && !value.includes('>')) {
+        return value
+    }
+    let result = stripNestedFenceTags(value)
+    if (result.includes('&')) {
+        const unescaped = unescapeFenceEntities(result)
+        if (unescaped !== result) {
+            result = stripNestedFenceTags(unescaped)
+        }
+    }
+    if (trimAfterStrip) {
+        result = result.trim()
+        if (!result) return ''
+    }
+    return result.replace(ESCAPE_HTML_RE, (ch) => ESCAPE_HTML_MAP[ch] ?? ch)
 }
 
 /**
@@ -236,28 +267,15 @@ export function markUntrustedContent(content: string | undefined | null): string
     if (!trimmed) return ''
     if (isAlreadyFencedUntrustedContent(trimmed)) return trimmed
 
-    if (trimmed.includes('&') || trimmed.includes('<') || trimmed.includes('>')) {
-        const unescaped = trimmed.includes('&')
-            ? unescapeFenceEntities(stripNestedFenceTags(trimmed))
-            : stripNestedFenceTags(trimmed)
-        trimmed = stripNestedFenceTags(unescaped).trim()
-        if (!trimmed) return ''
-        trimmed = trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    }
+    trimmed = stripAndEscapeUntrustedMarkup(trimmed, true)
+    if (!trimmed) return ''
 
     const tagName = resolveFenceTagNameForContent([trimmed])
     return `<${tagName}>\n${trimmed}\n</${tagName}>`
 }
 
 function escapeCleanedInlineInner(cleaned: string): string {
-    if (cleaned.includes('&') || cleaned.includes('<') || cleaned.includes('>')) {
-        const unescaped = cleaned.includes('&')
-            ? unescapeFenceEntities(stripNestedFenceTags(cleaned))
-            : stripNestedFenceTags(cleaned)
-        cleaned = stripNestedFenceTags(unescaped)
-        cleaned = cleaned.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    }
-    return cleaned
+    return stripAndEscapeUntrustedMarkup(cleaned, false)
 }
 
 /**

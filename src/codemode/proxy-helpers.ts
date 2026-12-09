@@ -237,14 +237,20 @@ export interface CachedGroupMeta {
     ownKeyList: (string | symbol)[]
 }
 
-export interface CachedRootProxyKeys {
-    groupNames: readonly string[]
-    groupSet: ReadonlySet<string>
-    virtualKeySet: ReadonlySet<string>
+export interface CachedRootProxyKeyVariant {
     concreteApiKeys: readonly string[]
     concreteKeySet: ReadonlySet<string>
     rootOwnKeysSet: ReadonlySet<string>
     rootOwnKeys: readonly string[]
+}
+
+export interface CachedRootProxyKeys {
+    groupNames: readonly string[]
+    groupSet: ReadonlySet<string>
+    virtualKeySet: ReadonlySet<string>
+    attachedKeys: readonly string[]
+    withAttached: CachedRootProxyKeyVariant
+    bare: CachedRootProxyKeyVariant
 }
 
 export interface CachedWorkerMethodsMeta {
@@ -270,6 +276,33 @@ const HEALING_VIRTUAL_KEYS: readonly string[] = [
 ]
 const STRICT_VIRTUAL_KEYS: readonly string[] = ['schema', 'context']
 
+export const STRICT_ATTACHED_API_KEYS: readonly string[] = Object.freeze(['help', 'describe'])
+export const HEALING_ATTACHED_API_KEYS: readonly string[] = Object.freeze([
+    'help',
+    'describe',
+    'getDatabase',
+    'get_database',
+    'getDb',
+    'get_db',
+    'connectToDatabase',
+    'openDatabase',
+])
+
+function buildRootProxyKeyVariant(
+    baseKeys: readonly string[],
+    topLevelMethods: readonly string[],
+    healingEnabled: boolean
+): CachedRootProxyKeyVariant {
+    const concreteApiKeys = Object.freeze(Array.from(new Set(baseKeys)))
+    const concreteKeySet: ReadonlySet<string> = new Set(concreteApiKeys)
+    const rootOwnKeysSet = new Set<string>(concreteApiKeys)
+    if (healingEnabled) {
+        for (const topMethod of topLevelMethods) rootOwnKeysSet.add(topMethod)
+    }
+    const rootOwnKeys = Object.freeze(Array.from(rootOwnKeysSet))
+    return { concreteApiKeys, concreteKeySet, rootOwnKeysSet, rootOwnKeys }
+}
+
 function buildCachedRootProxyKeys(
     groupNames: readonly string[],
     groupSet: ReadonlySet<string>,
@@ -277,22 +310,19 @@ function buildCachedRootProxyKeys(
     healingEnabled: boolean
 ): CachedRootProxyKeys {
     const virtualKeys = healingEnabled ? HEALING_VIRTUAL_KEYS : STRICT_VIRTUAL_KEYS
+    const attachedKeys = healingEnabled ? HEALING_ATTACHED_API_KEYS : STRICT_ATTACHED_API_KEYS
     const virtualKeySet: ReadonlySet<string> = new Set(virtualKeys)
-    const concreteApiKeys = Object.freeze(Array.from(new Set([...virtualKeys, ...groupNames])))
-    const concreteKeySet: ReadonlySet<string> = new Set(concreteApiKeys)
-    const rootOwnKeysSet = new Set<string>(concreteApiKeys)
-    if (healingEnabled) {
-        for (const topMethod of topLevelMethods) rootOwnKeysSet.add(topMethod)
-    }
-    const rootOwnKeys = Object.freeze(Array.from(rootOwnKeysSet))
     return {
         groupNames,
         groupSet,
         virtualKeySet,
-        concreteApiKeys,
-        concreteKeySet,
-        rootOwnKeysSet,
-        rootOwnKeys,
+        attachedKeys,
+        withAttached: buildRootProxyKeyVariant(
+            [...attachedKeys, ...virtualKeys, ...groupNames],
+            topLevelMethods,
+            healingEnabled
+        ),
+        bare: buildRootProxyKeyVariant([...virtualKeys, ...groupNames], topLevelMethods, healingEnabled),
     }
 }
 

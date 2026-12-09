@@ -315,7 +315,9 @@ export function wrapRootApiProxy(
     const meta = getOrBuildWorkerMethodsMeta(methods)
     const cachedKeys = healingEnabled ? meta.rootProxyKeysHealing : meta.rootProxyKeysStrict
     const apiKeys = Object.keys(api)
-    const hasExtraApiKeys = apiKeys.some((k) => !cachedKeys.concreteKeySet.has(k))
+    const hasAllAttached = cachedKeys.attachedKeys.every((k) => Object.hasOwn(api, k))
+    const variant = hasAllAttached ? cachedKeys.withAttached : cachedKeys.bare
+    const hasExtraApiKeys = apiKeys.some((k) => !variant.concreteKeySet.has(k))
 
     const groupSet = cachedKeys.groupSet
     const virtualKeySet = cachedKeys.virtualKeySet
@@ -323,11 +325,11 @@ export function wrapRootApiProxy(
     let rootOwnKeysSet: ReadonlySet<string>
     let rootOwnKeys: readonly string[]
     if (!hasExtraApiKeys) {
-        concreteApiKeys = cachedKeys.concreteApiKeys
-        rootOwnKeysSet = cachedKeys.rootOwnKeysSet
-        rootOwnKeys = cachedKeys.rootOwnKeys
+        concreteApiKeys = variant.concreteApiKeys
+        rootOwnKeysSet = variant.rootOwnKeysSet
+        rootOwnKeys = variant.rootOwnKeys
     } else {
-        concreteApiKeys = Array.from(new Set([...apiKeys, ...cachedKeys.concreteApiKeys]))
+        concreteApiKeys = Array.from(new Set([...apiKeys, ...variant.concreteApiKeys]))
         const mutableOwnKeys = new Set<string>(concreteApiKeys)
         if (healingEnabled) {
             for (const topMethod of topLevelMethods) mutableOwnKeys.add(topMethod)

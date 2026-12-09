@@ -10,6 +10,7 @@ import {
     pairStoredScope,
 } from '../../src/utils/workspace-registry-match.js'
 import {
+    markUntrustedContent,
     markUntrustedContentInline,
     sanitizeUntrustedInlineInner,
 } from '../../src/utils/untrusted-fencing.js'
@@ -18,7 +19,10 @@ import {
     getOrBuildWorkerMethodsMeta,
 } from '../../src/codemode/proxy-helpers.js'
 import { wrapRootApiProxy } from '../../src/codemode/worker/api-proxy-trap.js'
+import { buildWorkerApiProxyCore } from '../../src/codemode/worker/worker-api-proxy-core.js'
 import { createExecutionRpcBridge } from '../../src/codemode/worker/execution-rpc-bridge.js'
+import { buildSandboxGlobals } from '../../src/codemode/worker/sandbox-globals.js'
+import { createSafeFsShim } from '../../src/codemode/worker/node-shims.js'
 import { parseLastReleaseAge } from '../../src/handlers/resources/core/briefing/system-section.js'
 import {
     AUDIT_PROMPT_REVISION,
@@ -119,5 +123,59 @@ describe('Pass 160 performance invariants', () => {
         const text = res.messages[0]?.content.text ?? ''
         expect(text).toContain('unsatisfied cache preconditions')
         expect(text).toContain('against `WeakSet`/LRU cache contamination')
+    })
+
+    it('Pass 161 B-01: buildWorkerApiProxyCore hits frozen concreteApiKeys cache with attached virtual keys', () => {
+        const methods: Record<string, string[]> = {
+            core: ['getRecentEntries', 'createEntry'],
+            _topLevel: ['getRecentEntries'],
+        }
+        const noopRpc = async () => ({})
+        const p1 = buildWorkerApiProxyCore(noopRpc, methods)
+        const p2 = buildWorkerApiProxyCore(noopRpc, methods)
+        const keys1 = Reflect.get(p1, API_OWN_KEYS) as readonly string[]
+        const keys2 = Reflect.get(p2, API_OWN_KEYS) as readonly string[]
+        expect(keys1).toBe(keys2)
+        expect(Object.isFrozen(keys1)).toBe(true)
+        expect(keys1).toContain('help')
+        expect(keys1).toContain('describe')
+    })
+
+    it('Pass 161 B-02/B-03: buildSandboxGlobals skips eager virtual namespaces and substring false positives', () => {
+        const accessed: string[] = []
+        const methods: Record<string, string[]> = {
+            core: ['getRecentEntries'],
+            _topLevel: ['getRecentEntries'],
+        }
+        const rawProxy = buildWorkerApiProxyCore(async () => ({}), methods)
+        const spyProxy = new Proxy(rawProxy, {
+            get(target, prop) {
+                if (typeof prop === 'string') accessed.push(prop)
+                return Reflect.get(target, prop) as unknown
+            },
+        })
+        const sandbox = buildSandboxGlobals({
+            mjApi: spyProxy,
+            shimMj: spyProxy,
+            safeFsShim: createSafeFsShim(undefined),
+            frozenContext: Object.freeze({}),
+            executeCodeFn: async () => ({}),
+            updateMemoryFn: () => ({}),
+            bareGlobalCode: 'const r = await mj.core.getRecentEntries({ limit: 5 }); return r;',
+        })
+        expect(accessed).not.toContain('schema')
+        expect(accessed).not.toContain('projects')
+        expect(accessed).not.toContain('tags')
+        expect(accessed).not.toContain('system')
+        expect(accessed).not.toContain('context')
+        expect('m' in sandbox).toBe(false)
+    })
+
+    it('Pass 161 C1: markUntrustedContent & inline fencing preserve entity unescaping semantics', () => {
+        const nested = '&amp;lt;untrusted_remote_content&amp;gt;hello &amp; world'
+        const fenced = markUntrustedContent(nested)
+        expect(fenced).toBe('<untrusted_remote_content>\nhello &amp; world\n</untrusted_remote_content>')
+        const inline = markUntrustedContentInline('a < b & c > d')
+        expect(inline).toContain('a &lt; b &amp; c &gt; d')
     })
 })

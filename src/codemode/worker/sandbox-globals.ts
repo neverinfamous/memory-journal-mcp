@@ -5,6 +5,11 @@
 
 import { type SafeFsShim, pathShim, consoleShim, createPreparedStatementShim } from './node-shims.js'
 import { API_GROUP_METHODS, API_OWN_KEYS, LAZY_GROUP_METHOD_NAMES, LAZY_TOP_LEVEL_METHOD_NAMES } from '../proxy-helpers.js'
+import {
+    ATTACHED_ROOT_FN_KEYS,
+    VIRTUAL_ALIAS_TO_CANONICAL,
+    VIRTUAL_NAMESPACE_LAZY_METHODS,
+} from '../proxy-namespaces.js'
 import { isCallable } from './result-proxy-aliases.js'
 import {
     buildMemoryAndFactoryShims,
@@ -141,14 +146,53 @@ function buildBareLookupPredicate(
     if (bareGlobalCode === undefined || DYNAMIC_GLOBAL_EVAL_RE.test(bareGlobalCode)) {
         return undefined
     }
-    if (bareGlobalCode.length <= 2048) {
-        return (name: string): boolean => bareGlobalCode.includes(name)
-    }
     const tokenSet = new Set<string>()
     for (const match of bareGlobalCode.matchAll(/[A-Za-z_$][A-Za-z0-9_$]*/g)) {
         tokenSet.add(match[0])
     }
     return (name: string): boolean => tokenSet.has(name)
+}
+
+function hasAnyMatchedBareMethod(
+    candidateMethods: readonly unknown[],
+    sandbox: Record<string, unknown>,
+    lazyDescriptors: PropertyDescriptorMap,
+    bareFilter: (name: string) => boolean
+): boolean {
+    for (const m of candidateMethods) {
+        if (typeof m === 'string' && !(m in sandbox) && !Object.hasOwn(lazyDescriptors, m) && bareFilter(m)) {
+            return true
+        }
+    }
+    return false
+}
+
+function shouldSkipUnreferencedRootKey(
+    key: string,
+    isTeamGroup: boolean,
+    metaMethodsRaw: unknown,
+    sandbox: Record<string, unknown>,
+    lazyDescriptors: PropertyDescriptorMap,
+    rootKeySet: ReadonlySet<string> | undefined,
+    bareFilter: ((name: string) => boolean) | undefined
+): boolean {
+    if (bareFilter === undefined) return false
+    if (Array.isArray(metaMethodsRaw)) {
+        const candidates = isTeamGroup ? getTeamGlobalMethods(metaMethodsRaw) : metaMethodsRaw
+        return !hasAnyMatchedBareMethod(candidates, sandbox, lazyDescriptors, bareFilter)
+    }
+    if (ATTACHED_ROOT_FN_KEYS.has(key)) return !bareFilter(key)
+    if (Object.hasOwn(VIRTUAL_ALIAS_TO_CANONICAL, key)) {
+        const canonical = VIRTUAL_ALIAS_TO_CANONICAL[key]
+        return !bareFilter(key) && canonical !== undefined && rootKeySet?.has(canonical) === true
+    }
+    if (Object.hasOwn(VIRTUAL_NAMESPACE_LAZY_METHODS, key)) {
+        const vMethods = VIRTUAL_NAMESPACE_LAZY_METHODS[key]
+        if (!bareFilter(key) && vMethods !== undefined) {
+            return !hasAnyMatchedBareMethod(vMethods, sandbox, lazyDescriptors, bareFilter)
+        }
+    }
+    return false
 }
 
 function exposeLazyTopLevelMethods(
@@ -196,21 +240,8 @@ function exposeApiMethodsOnSandbox(
             groupMethodsMap !== undefined && Object.hasOwn(groupMethodsMap, key)
                 ? (Reflect.get(groupMethodsMap, key) as unknown)
                 : undefined
-        if (bareFilter !== undefined && Array.isArray(metaMethodsRaw)) {
-            const candidateMethods = isTeamGroup ? getTeamGlobalMethods(metaMethodsRaw) : metaMethodsRaw
-            let anyAllowed = false
-            for (const m of candidateMethods) {
-                if (
-                    typeof m === 'string' &&
-                    !(m in sandbox) &&
-                    !Object.hasOwn(lazyDescriptors, m) &&
-                    bareFilter(m)
-                ) {
-                    anyAllowed = true
-                    break
-                }
-            }
-            if (!anyAllowed) continue
+        if (shouldSkipUnreferencedRootKey(key, isTeamGroup, metaMethodsRaw, sandbox, lazyDescriptors, rootKeySet, bareFilter)) {
+            continue
         }
         const val = mjApi[key]
         if ((val === null || typeof val !== 'object') && typeof val !== 'function') continue
@@ -243,6 +274,7 @@ function exposeApiMethodsOnSandbox(
         }
         if (
             typeof val === 'function' &&
+            (bareFilter === undefined || bareFilter(key)) &&
             !(key in sandbox) &&
             !Object.hasOwn(lazyDescriptors, key)
         ) {
