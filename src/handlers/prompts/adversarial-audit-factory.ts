@@ -5,13 +5,16 @@
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { ValidationError } from '../../types/errors.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import type { AuditLanguage } from './language-profiles/types.js'
 import {
     auditArgsSchema,
+    auditArgsNoLanguageSchema,
     AUDIT_ARGUMENTS,
+    NON_LANGUAGE_AUDIT_ARGUMENTS,
     buildCopilotStep,
     buildPriorAuditSection,
     sanitizeCopilotTarget,
@@ -19,7 +22,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-09-audit-pass157'
+export const AUDIT_PROMPT_REVISION = '2026-12-09-audit-pass158'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -63,15 +66,18 @@ export interface AuditPromptSpec {
     heading: string
     /** Builds the opt-in `gh copilot` command for the sanitized target. */
     copilotCommand: (copilotTarget: string) => string
+    /** Whether this prompt supports the `language` profile argument (default: `true`). */
+    supportsLanguage?: boolean
     body: (ctx: AuditPromptBodyContext) => string
 }
 
 export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromptDef {
+    const supportsLanguage = spec.supportsLanguage !== false
     return {
         name: spec.name,
         description: spec.description,
         icons: [ICON_PROMPT],
-        arguments: AUDIT_ARGUMENTS,
+        arguments: supportsLanguage ? AUDIT_ARGUMENTS : NON_LANGUAGE_AUDIT_ARGUMENTS,
         handler: (
             args: Record<string, string> | undefined,
             db: IDatabaseAdapter,
@@ -80,7 +86,14 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
             briefingConfig?: BriefingConfig,
             runtime?: object | null
         ) => {
-            const parsed = auditArgsSchema.parse(args ?? {})
+            if (!supportsLanguage && args?.['language'] !== undefined) {
+                throw new ValidationError(
+                    `Prompt '${spec.name}' does not accept the 'language' argument.`
+                )
+            }
+            const parsed = supportsLanguage
+                ? auditArgsSchema.parse(args ?? {})
+                : { ...auditArgsNoLanguageSchema.parse(args ?? {}), language: undefined }
             const scope = validateAdversarialPromptScope(
                 parsed.workspace_id,
                 parsed.project_number,

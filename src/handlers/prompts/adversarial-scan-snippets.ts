@@ -14,6 +14,7 @@ export const POLYGLOT_SCAN_METHOD_1 = `     \`\`\`powershell
      $over = 0
      function Walk($dir, [bool]$inSkills = $false, [bool]$inTests = $false) {
        if (-not (Test-Path -LiteralPath $dir)) { return }
+       if ((Get-Item -LiteralPath $dir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { return }
        foreach ($item in (Get-ChildItem -LiteralPath $dir -Force)) {
          if ($skip -contains $item.Name) { continue }
          if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }

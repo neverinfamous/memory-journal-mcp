@@ -443,31 +443,7 @@ export function resolveReloadedToolFilter(
     }
 }
 
-export function resolveReloadedCodemode(
-    parsed: Record<string, unknown>,
-    currentCodemode: boolean | undefined,
-    initialCodemodeFullAccess: boolean,
-    codemodeBaseline: boolean | undefined
-): { nextCodemodeFromFile: boolean; nextCodemode?: boolean | undefined; hasUpdate: boolean } {
-    const rawVal = parsed['codemodeInternalFullAccess']
-    if ('codemodeInternalFullAccess' in parsed && rawVal !== null && rawVal !== undefined) {
-        const requested = typeof rawVal === 'boolean' ? rawVal : undefined
-        const nextCodemodeFromFile = requested !== undefined
-        // [INVARIANT] Hot-reload may downgrade `codemodeInternalFullAccess` to false (or restore
-        // startup `true`), never escalate runtime access from false -> true.
-        const allowed =
-            (requested === false || (requested === true && initialCodemodeFullAccess)) &&
-            requested !== currentCodemode
-        return {
-            nextCodemodeFromFile,
-            hasUpdate: allowed,
-            ...(allowed ? { nextCodemode: requested } : {}),
-        }
-    }
-    const revert = currentCodemode !== codemodeBaseline
-    return {
-        nextCodemodeFromFile: false,
-        hasUpdate: revert,
-        ...(revert ? { nextCodemode: codemodeBaseline } : {}),
-    }
-}
+export {
+    resolveReloadedCodemode,
+    type ReloadedCodemodeResult,
+} from './config-manager-reload-codemode.js'

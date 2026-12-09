@@ -84,7 +84,7 @@ export function registerConfigChangeListener(params: {
     baseConfig: ToolHandlerConfig
     customToolHandlerConfig: ToolHandlerConfig
 }): void {
-    const { configManager, options, allowedIoRoots, baseConfig, customToolHandlerConfig } = params
+    const { configManager, allowedIoRoots, baseConfig, customToolHandlerConfig } = params
     configManager.on('changed', (newConfig: DynamicConfig) => {
         const nextBriefing = resolveActiveBriefingConfig(newConfig.briefingConfig, allowedIoRoots)
         baseConfig.filterConfig = newConfig.toolFilterConfig
@@ -96,8 +96,7 @@ export function registerConfigChangeListener(params: {
             target.defaultProjectNumber = nextBriefing.defaultProjectNumber
             target.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
             target.projectRegistry = nextBriefing.projectRegistry
-            target.codemodeInternalFullAccess =
-                newConfig.codemodeInternalFullAccess ?? options.codemodeInternalFullAccess
+            target.codemodeInternalFullAccess = newConfig.codemodeInternalFullAccess
         }
         void Promise.resolve(globalSubscriptionManager.notifyResourceUpdated('memory://briefing')).catch((error: unknown) => {
             logger.debug('Failed to send briefing updated notification to MCP client', {

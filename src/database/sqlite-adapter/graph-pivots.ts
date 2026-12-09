@@ -377,6 +377,44 @@ function fetchEdgeEndpointNodes(
     }))
 }
 
+function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
+    return `WITH cn_tag AS MATERIALIZED (
+                 SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+             ),
+             recent AS MATERIALIZED (
+                 SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
+             ),
+             recent_rels AS (
+                 SELECT r.id, r.from_entry_id, r.to_entry_id, r.relationship_type
+                 FROM recent rec
+                 CROSS JOIN relationships r ON r.from_entry_id = rec.id
+                 WHERE r.from_entry_id != r.to_entry_id
+                 UNION
+                 SELECT r.id, r.from_entry_id, r.to_entry_id, r.relationship_type
+                 FROM recent rec
+                 CROSS JOIN relationships r ON r.to_entry_id = rec.id
+                 WHERE r.from_entry_id != r.to_entry_id
+             )
+             SELECT r.from_entry_id AS from_id, r.to_entry_id AS to_id, r.relationship_type AS type
+             FROM recent_rels r
+             CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
+             CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL${endpointWs}
+             ORDER BY
+                 CASE
+                     WHEN r.relationship_type IN ('blocked_by', 'caused', 'resolved') THEN 0
+                     WHEN NOT EXISTS (
+                         SELECT 1 FROM cn_tag ct
+                         CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.id
+                     ) OR NOT EXISTS (
+                         SELECT 1 FROM cn_tag ct
+                         CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.id
+                     ) THEN 1
+                     ELSE 2
+                 END ASC,
+                 r.id DESC
+             LIMIT ?`
+}
+
 /**
  * Compact recent neighborhood: edges touching an entry created on/after `sinceIso`
  * (newest relationships first, capped at `edgeLimit`), their endpoint nodes, and
@@ -422,41 +460,7 @@ export function queryRecentNeighborhood(
 
     const edgeRows = db
         .prepare<unknown[], { from_id: number; to_id: number; type: string }>(
-            `WITH cn_tag AS MATERIALIZED (
-                 SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
-             ),
-             recent AS MATERIALIZED (
-                 SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
-             ),
-             recent_rels AS (
-                 SELECT r.id, r.from_entry_id, r.to_entry_id, r.relationship_type
-                 FROM recent rec
-                 CROSS JOIN relationships r ON r.from_entry_id = rec.id
-                 WHERE r.from_entry_id != r.to_entry_id
-                 UNION
-                 SELECT r.id, r.from_entry_id, r.to_entry_id, r.relationship_type
-                 FROM recent rec
-                 CROSS JOIN relationships r ON r.to_entry_id = rec.id
-                 WHERE r.from_entry_id != r.to_entry_id
-             )
-             SELECT r.from_entry_id AS from_id, r.to_entry_id AS to_id, r.relationship_type AS type
-             FROM recent_rels r
-             CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
-             CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL${endpointWs}
-             ORDER BY
-                 CASE
-                     WHEN r.relationship_type IN ('blocked_by', 'caused', 'resolved') THEN 0
-                     WHEN NOT EXISTS (
-                         SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.id
-                     ) OR NOT EXISTS (
-                         SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.id
-                     ) THEN 1
-                     ELSE 2
-                 END ASC,
-                 r.id DESC
-             LIMIT ?`
+            buildRecentNeighborhoodEdgesSql(endpointWs)
         )
         .all(...(scoped ? [JSON.stringify(linkedIds), ws, ws, edgeLimit] : [JSON.stringify(linkedIds), edgeLimit]))
     const edges = edgeRows.map((r) => ({ from: r.from_id, to: r.to_id, type: r.type }))

@@ -14,6 +14,7 @@ import {
 } from '../../../utils/write-scope.js'
 import {
     getBaseUri,
+    parsePinSessionOption,
     resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
@@ -33,12 +34,6 @@ function extractQueryString(uri: string): string | undefined {
     const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
     const queryIdx = withoutHash.indexOf('?')
     return queryIdx === -1 ? undefined : withoutHash.slice(queryIdx + 1)
-}
-
-function parsePinSessionOption(uri: string): boolean {
-    const rawQuery = extractQueryString(uri)
-    if (rawQuery === undefined) return true
-    return new URLSearchParams(rawQuery).get('pin_session')?.trim().toLowerCase() !== 'false'
 }
 
 const YAML_RESERVED_SCALAR_RE =

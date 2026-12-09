@@ -131,8 +131,12 @@ export function applyDomainToolInterceptions(
             args[0] = obj
             remapKeys(obj, ['keep'], 'limit')
             if (obj['project_id'] !== undefined) {
-                obj['project_number'] ??= obj['project_id']
-                delete obj['project_id']
+                if (obj['project_number'] === undefined) {
+                    obj['project_number'] = obj['project_id']
+                    delete obj['project_id']
+                } else if (obj['project_number'] === obj['project_id']) {
+                    delete obj['project_id']
+                }
             }
         }
     }

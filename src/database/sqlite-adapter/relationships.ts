@@ -249,7 +249,8 @@ export class RelationshipsManager {
                  )
                  SELECT top.entry_id, top.total_links, m.content
                  FROM top
-                 JOIN memory_journal m ON top.entry_id = m.id`
+                 CROSS JOIN memory_journal m ON m.id = top.entry_id
+                 ORDER BY top.total_links DESC, top.entry_id DESC`
             )
             .all(...params)
 

@@ -108,6 +108,8 @@ export const auditArgsSchema = z.object({
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
 })
 
+export const auditArgsNoLanguageSchema = auditArgsSchema.omit({ language: true })
+
 const LANGUAGE_ARGUMENT_DOC = {
     name: 'language',
     description:
@@ -169,6 +171,10 @@ export const AUDIT_ARGUMENTS = [
         required: false,
     },
 ]
+
+export const NON_LANGUAGE_AUDIT_ARGUMENTS = AUDIT_ARGUMENTS.filter(
+    (arg) => arg.name !== 'language'
+)
 
 function parseOptionalNumericWorkspace(
     effectiveWs: string,

@@ -21,8 +21,10 @@ import { resolveRegistryMatchForTarget } from './adversarial-args.js'
 export {
     planReviewArgsSchema,
     auditArgsSchema,
+    auditArgsNoLanguageSchema,
     PLAN_REVIEW_ARGUMENTS,
     AUDIT_ARGUMENTS,
+    NON_LANGUAGE_AUDIT_ARGUMENTS,
     validateAdversarialPromptScope,
 } from './adversarial-args.js'
 

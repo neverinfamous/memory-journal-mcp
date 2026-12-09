@@ -16,6 +16,7 @@ import {
 import {
     DEFAULT_BRIEFING_CONFIG,
     getBaseUri,
+    parsePinSessionOption,
     safeDecodeUriSegment,
 } from '../../shared.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
@@ -51,14 +52,6 @@ import {
 } from './fan-out.js'
 
 export { yieldForAsyncFanOut } from './fan-out.js'
-
-function parsePinSessionOption(uri: string): boolean {
-    const hashIdx = uri.indexOf('#')
-    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
-    const queryIdx = withoutHash.indexOf('?')
-    if (queryIdx === -1) return true
-    return new URLSearchParams(withoutHash.slice(queryIdx + 1)).get('pin_session')?.trim().toLowerCase() !== 'false'
-}
 
 export const briefingResource: InternalResourceDef = {
     uri: 'memory://briefing',

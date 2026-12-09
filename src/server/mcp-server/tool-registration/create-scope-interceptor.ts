@@ -132,7 +132,7 @@ function resolveBatchCreateScope(
         | undefined
     for (const entry of entries) {
         if (!isRecord(entry)) continue
-        if (entry['workspace_id'] === undefined && parsePositiveProjectNumber(entry['project_number']) === undefined) {
+        if (entry['workspace_id'] === undefined && entry['project_number'] === undefined) {
             if (cachedDefaultScope === undefined) {
                 try {
                     const resolved = resolveProjectContext(
@@ -158,7 +158,7 @@ function resolveBatchCreateScope(
             const scope = cachedDefaultScope
             if (scope !== null) {
                 entry['workspace_id'] = scope.workspaceId
-                if (scope.projectNumber !== undefined && scope.projectNumber !== null) {
+                if (entry['project_number'] === undefined && scope.projectNumber !== undefined && scope.projectNumber !== null) {
                     entry['project_number'] = scope.projectNumber
                 }
             }

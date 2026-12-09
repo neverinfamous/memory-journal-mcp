@@ -401,3 +401,29 @@ export function milestoneCompletionPct(openIssues: number, closedIssues: number)
 export function withResourceTokenMeta(payload: object): unknown {
     return injectTokenEstimate(payload)
 }
+
+/**
+ * Strictly parse `?pin_session=true|false` from a resource URI, rejecting duplicates
+ * or non-boolean values with `ProtocolErrorCode.InvalidParams`. Defaults to `true`.
+ */
+export function parsePinSessionOption(uri: string): boolean {
+    const hashIdx = uri.indexOf('#')
+    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
+    const queryIdx = withoutHash.indexOf('?')
+    if (queryIdx === -1) return true
+    const values = new URLSearchParams(withoutHash.slice(queryIdx + 1)).getAll('pin_session')
+    if (values.length === 0) return true
+    if (values.length > 1) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            "Duplicate 'pin_session' query parameter"
+        )
+    }
+    const normalized = (values[0] ?? '').trim().toLowerCase()
+    if (normalized === 'true') return true
+    if (normalized === 'false') return false
+    throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        "Invalid 'pin_session' query parameter: expected 'true' or 'false'"
+    )
+}

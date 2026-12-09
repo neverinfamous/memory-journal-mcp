@@ -69,6 +69,9 @@ export function syncPersistedLastFileValues(
     if (provenance.toolFilterFromFile) {
         lastFileNonBriefing.toolFilter = nextConfig.rawToolFilter
     }
+    if (provenance.codemodeFromFile) {
+        lastFileNonBriefing.codemodeInternalFullAccess = nextConfig.codemodeInternalFullAccess
+    }
     if (provenance.defaultWorkspaceIdFromFile) {
         lastFileNonBriefing.defaultWorkspaceId = nextConfig.briefingConfig.defaultWorkspaceId
     }
@@ -81,9 +84,11 @@ export function syncPersistedLastFileValues(
 export function commitReloadNonBriefingValues(
     lastFileNonBriefing: LastFileScopeAndFilterValues,
     nextLastFileToolFilter: string | undefined,
+    nextLastFileCodemode: boolean | undefined,
     scopeOutcome: ReloadedBriefingScopeResult
 ): void {
     lastFileNonBriefing.toolFilter = nextLastFileToolFilter
+    lastFileNonBriefing.codemodeInternalFullAccess = nextLastFileCodemode
     if (scopeOutcome.scopeAccepted) {
         lastFileNonBriefing.defaultWorkspaceId = scopeOutcome.nextLastFileDefaultWorkspaceId
         lastFileNonBriefing.defaultProjectNumber = scopeOutcome.nextLastFileDefaultProjectNumber
@@ -97,6 +102,7 @@ export interface ComputedReloadResult {
     nextToolFilterFromFile: boolean
     nextLastFileToolFilter: string | undefined
     nextCodemodeFromFile: boolean
+    nextLastFileCodemode: boolean | undefined
     nextBriefingKeysFromFile: Set<BriefingConfigurableKey>
     nextLastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>
     scopeOutcome: ReloadedBriefingScopeResult
@@ -110,6 +116,7 @@ export function computeReloadUpdates(params: {
     toolFilterFromFile: boolean
     initialCodemodeFullAccess: boolean
     codemodeBaseline: boolean | undefined
+    codemodeFromFile: boolean
     initialBriefingBaseline: BriefingBaselineMap
     briefingKeysFromFile: ReadonlySet<BriefingConfigurableKey>
     lastFileBriefingValues: ReadonlyMap<BriefingConfigurableKey, number | boolean>
@@ -132,7 +139,9 @@ export function computeReloadUpdates(params: {
         params.parsed,
         params.config.codemodeInternalFullAccess,
         params.initialCodemodeFullAccess,
-        params.codemodeBaseline
+        params.codemodeBaseline,
+        params.codemodeFromFile,
+        params.lastFileNonBriefing.codemodeInternalFullAccess
     )
     if (codemodeRes.hasUpdate) updates.codemodeInternalFullAccess = codemodeRes.nextCodemode
 
@@ -165,6 +174,7 @@ export function computeReloadUpdates(params: {
         nextToolFilterFromFile: filterRes.nextToolFilterFromFile,
         nextLastFileToolFilter: filterRes.nextLastFileToolFilter,
         nextCodemodeFromFile: codemodeRes.nextCodemodeFromFile,
+        nextLastFileCodemode: codemodeRes.nextLastFileCodemode,
         nextBriefingKeysFromFile,
         nextLastFileBriefingValues,
         scopeOutcome,

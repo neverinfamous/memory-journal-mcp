@@ -57,15 +57,6 @@ function notTaggedSql(alias: string, tagName: string): string {
 }
 
 /**
- * [INVARIANT] Shared `commit-narrative` exclusion predicate used by the stale-anchor summary,
- * dirty-path pivot, and active-threads hub/peer filtering so automated commit narratives never
- * drown out high-signal notes/decisions.
- */
-export function notCommitNarrativeSql(alias: string): string {
-    return notTaggedSql(alias, 'commit-narrative')
-}
-
-/**
  * [INVARIANT] Shared `session-summary` exclusion predicate used by the stale-anchor summary and
  * active-threads hub filter so older session recaps (already represented by the `Summary:` row)
  * never crowd out decision/implementation hubs while still counting as peers.

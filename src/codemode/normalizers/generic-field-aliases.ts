@@ -416,8 +416,12 @@ function renameSimpleFieldAliases(obj: Record<string, unknown>, methodName?: str
         if (src === 'user' && isAuditLog) continue
         if (dst === 'sort_by' && isGitSort) continue
         if (obj[src] !== undefined) {
-            if (obj[dst] === undefined) obj[dst] = obj[src]
-            Reflect.deleteProperty(obj, src)
+            if (obj[dst] === undefined) {
+                obj[dst] = obj[src]
+                Reflect.deleteProperty(obj, src)
+            } else if (obj[dst] === obj[src]) {
+                Reflect.deleteProperty(obj, src)
+            }
         }
     }
 }
@@ -431,14 +435,17 @@ function renameScoreAliases(obj: Record<string, unknown>): void {
         ['impactScore', 'impact_score'],
     ] as const) {
         if (obj[aliasKey] !== undefined) {
+            const rawScore = obj[aliasKey]
+            const normalizedScore =
+                typeof rawScore === 'string' && /^\d+(?:\.\d+)?$/.test(rawScore.trim())
+                    ? Number(rawScore.trim())
+                    : rawScore
             if (obj[targetKey] === undefined) {
-                const rawScore = obj[aliasKey]
-                obj[targetKey] =
-                    typeof rawScore === 'string' && /^\d+(?:\.\d+)?$/.test(rawScore.trim())
-                        ? Number(rawScore.trim())
-                        : rawScore
+                obj[targetKey] = normalizedScore
+                Reflect.deleteProperty(obj, aliasKey)
+            } else if (obj[targetKey] === normalizedScore) {
+                Reflect.deleteProperty(obj, aliasKey)
             }
-            Reflect.deleteProperty(obj, aliasKey)
         }
     }
 }

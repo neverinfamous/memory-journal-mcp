@@ -291,7 +291,7 @@ function registerAllToolsOnServer(
     for (const tool of allTools) {
         const toolOptions = buildToolRegistrationOptions(tool)
         const hasInputSchema = toolOptions.inputSchema !== undefined
-        const hasOutputSchema = Boolean(tool.outputSchema)
+        const hasOutputSchema = toolOptions.outputSchema !== undefined
 
         server.registerTool<StandardSchemaWithJSON, StandardSchemaWithJSON>(
             tool.name,

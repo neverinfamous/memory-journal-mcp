@@ -282,8 +282,12 @@ function normalizeCreateArgs(
     unwrapNestedEntryObject(obj)
     for (const aliasKey of CREATE_CONTENT_ALIASES) {
         if (obj[aliasKey] !== undefined) {
-            if (obj['content'] === undefined && typeof obj[aliasKey] === 'string') obj['content'] = obj[aliasKey]
-            Reflect.deleteProperty(obj, aliasKey)
+            if (obj['content'] === undefined && typeof obj[aliasKey] === 'string') {
+                obj['content'] = obj[aliasKey]
+                Reflect.deleteProperty(obj, aliasKey)
+            } else if (obj['content'] === obj[aliasKey]) {
+                Reflect.deleteProperty(obj, aliasKey)
+            }
         }
     }
     if (obj['auto_context'] !== undefined && typeof obj['auto_context'] === 'object' && obj['auto_context'] !== null) {

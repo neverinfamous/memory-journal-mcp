@@ -24,7 +24,7 @@ import {
     formatAutoPruneScopeArg,
 } from './optimizer-snippets.js'
 
-const optimizeJournalArgsSchema = z.object({
+export const optimizeJournalArgsSchema = z.object({
     lookback: z.preprocess(
         coerceNumber,
         z.number().int().min(1).max(2000).optional().default(10)
@@ -35,9 +35,15 @@ const optimizeJournalArgsSchema = z.object({
         z.string().optional()
     ),
     autoRun: z.preprocess(
-        (val) =>
-            val === true ||
-            (typeof val === 'string' && ['true', '1', 'yes'].includes(val.trim().toLowerCase())),
+        (val) => {
+            if (typeof val === 'boolean') return val
+            if (typeof val !== 'string') return val
+            const trimmed = val.trim().toLowerCase()
+            if (trimmed === '') return undefined
+            if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') return true
+            if (trimmed === 'false' || trimmed === '0' || trimmed === 'no') return false
+            return val
+        },
         z.boolean().optional().default(false)
     ),
     mode: z.preprocess(

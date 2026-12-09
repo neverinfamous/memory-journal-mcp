@@ -342,7 +342,7 @@ export function attachStdioCloseCleanup(
 export function syncLiveHandlerConfig(
     target: ToolHandlerConfig,
     liveConfig: ReturnType<ServerContext['configManager']['getConfig']>,
-    options: ServerOptions,
+    _options: ServerOptions,
     liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
 ): void {
     if (target.briefingConfig !== liveBriefing) {
@@ -351,7 +351,7 @@ export function syncLiveHandlerConfig(
     if (target.filterConfig !== liveConfig.toolFilterConfig) {
         target.filterConfig = liveConfig.toolFilterConfig
     }
-    const nextFullAccess = liveConfig.codemodeInternalFullAccess ?? options.codemodeInternalFullAccess
+    const nextFullAccess = liveConfig.codemodeInternalFullAccess
     if (target.codemodeInternalFullAccess !== nextFullAccess) {
         target.codemodeInternalFullAccess = nextFullAccess
     }

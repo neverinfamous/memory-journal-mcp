@@ -84,6 +84,7 @@ export const BRIEFING_CONFIG_KEY_MAP: Readonly<
 
 export interface LastFileScopeAndFilterValues {
     toolFilter: string | undefined
+    codemodeInternalFullAccess: boolean | undefined
     defaultWorkspaceId: string | undefined
     defaultProjectNumber: number | undefined
     projectRegistryJson: string | undefined
@@ -261,7 +262,7 @@ export function buildInitialBaselines(
     const codemodeFromFile =
         hasFileCodemode &&
         initialFile['codemodeInternalFullAccess'] === initialConfig.codemodeInternalFullAccess
-    const codemodeBaseline = codemodeFromFile ? undefined : initialConfig.codemodeInternalFullAccess
+    const codemodeBaseline = codemodeFromFile ? false : initialConfig.codemodeInternalFullAccess
 
     let cliEnvBaseline: ConfigCliEnvBaseline
     let toolFilterFromFile: boolean

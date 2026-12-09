@@ -6,25 +6,25 @@ import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adv
 
 describe('Audit Prompt Pass 122 Hardening (Structural Parsers Over Fragile Regex)', () => {
     it('bumps AUDIT_PROMPT_REVISION to 2026-12-02-audit-pass122 and enforces structural parser alternatives across code-quality, performance, and security prompts', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass157')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass158')
         const mockDb = { searchByDateRange: vi.fn().mockReturnValue([]) } as never
 
         const cqRes = (await getCodeQualityAuditPromptDefinition().handler({}, mockDb)) as {
             messages: { content: { text: string } }[]
         }
         const cqText = cqRes.messages[0]?.content.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass157')
+        expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass158')
 
         const perfRes = (await getPerformanceAuditPromptDefinition().handler({}, mockDb)) as {
             messages: { content: { text: string } }[]
         }
         const perfText = perfRes.messages[0]?.content.text ?? ''
-        expect(perfText).toContain('Prompt revision: 2026-12-09-audit-pass157')
+        expect(perfText).toContain('Prompt revision: 2026-12-09-audit-pass158')
 
         const secRes = (await getSecurityAuditPromptDefinition().handler({}, mockDb)) as {
             messages: { content: { text: string } }[]
         }
         const secText = secRes.messages[0]?.content.text ?? ''
-        expect(secText).toContain('Prompt revision: 2026-12-09-audit-pass157')
+        expect(secText).toContain('Prompt revision: 2026-12-09-audit-pass158')
     })
 })

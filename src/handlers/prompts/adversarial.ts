@@ -21,6 +21,7 @@ import { getSecurityAuditPromptDefinition } from './adversarial-security.js'
 const seoAudit = buildAuditPromptDefinition({
     name: 'adversarial-audit-seo',
     description: 'Adversarial SEO audit (technical, semantic HTML, ARIA, structured data, Core Web Vitals) Optional parameters: target, copilot, workspace_id, project_number',
+    supportsLanguage: false,
     tag: 'seo-audit',
     heading: 'Prior SEO audits',
     copilotCommand: (t) => `gh copilot -- -p "Perform an SEO and Core Web Vitals audit on ${t}." --allow-all`,
@@ -40,6 +41,7 @@ const skillAudit = buildAuditPromptDefinition({
     name: 'adversarial-audit-skill',
     description:
         'Multi-pass closed-loop adversarial skill audit (research, evaluate triggers, stress-test, self-improve AP*/SK*). Optional parameters: target, copilot, workspace_id, project_number',
+    supportsLanguage: false,
     tag: 'skill-audit',
     heading: 'Prior skill audits',
     copilotCommand: (t) =>
@@ -67,6 +69,7 @@ ${priorAuditSection}`,
 const skillBuild = buildAuditPromptDefinition({
     name: 'adversarial-build-skill',
     description: 'Adversarial skill authoring and trigger-tuning workflow (frontmatter, progressive disclosure, negative triggers, trigger evals, validation). Companion to adversarial-audit-skill. Optional parameters: target, copilot, workspace_id, project_number',
+    supportsLanguage: false,
     tag: 'skill-build',
     heading: 'Prior skill builds',
     copilotCommand: (t) =>

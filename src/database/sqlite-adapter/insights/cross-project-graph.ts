@@ -240,7 +240,8 @@ function queryGraphEdges(
                  FROM relationships
                  WHERE from_entry_id IN (${chunk.placeholders})
                    AND to_entry_id IN (${chunk.placeholders})
-                   AND from_entry_id != to_entry_id${relTypeSql}`
+                   AND from_entry_id != to_entry_id${relTypeSql}
+                 ORDER BY from_entry_id ASC, to_entry_id ASC, relationship_type ASC`
             )
             .all(...chunk.params, ...chunk.params, ...relTypeParams)
         return rows.map((row) => ({
@@ -276,6 +277,12 @@ function queryGraphEdges(
             }
         }
     }
+    edges.sort(
+        (a, b) =>
+            Number(a.from) - Number(b.from) ||
+            Number(a.to) - Number(b.to) ||
+            a.type.localeCompare(b.type)
+    )
     return edges
 }
 
