@@ -38,7 +38,7 @@ describe('Pass 34 Performance Audit Fixes & Prompt Revision', () => {
     it('bumps AUDIT_PROMPT_REVISION to current pass and renders AP1-AP7 guidance cleanly', async () => {
         expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass157')
         const def = getPerformanceAuditPromptDefinition()
-        const rendered = await Promise.resolve(def.handler({ target: 'memory-journal-mcp' }, db))
+        const rendered = await Promise.resolve(def.handler({ target: 'memory-journal-mcp', language: 'typescript' }, db))
         const text = rendered.messages.map((m) => m.content.text).join('\n')
 
         expect(text).toContain('Prompt revision: 2026-12-09-audit-pass157')

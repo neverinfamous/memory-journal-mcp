@@ -352,7 +352,7 @@ describe('pass 39 code quality', () => {
     it('AP1-AP7: updates code-quality audit prompt to pass39 with portable guidance', () => {
         expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass157')
         const def = getCodeQualityAuditPromptDefinition()
-        const rendered = def.handler({ target: 'my-target' }, {
+        const rendered = def.handler({ target: 'my-target', language: 'typescript' }, {
             searchByDateRange: () => [],
             getEntriesByIds: () => new Map(),
         } as never) as { messages: { content: { text: string } }[] }

@@ -13,7 +13,7 @@ describe('Pass 110 Adversarial Performance Prompt Gates', () => {
         const perfDef = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
             perfDef.handler(
-                { target: 'memory-journal-mcp' },
+                { target: 'memory-journal-mcp', language: 'typescript' },
                 { searchByDateRange: () => ({ entries: [] }) } as never
             )
         )

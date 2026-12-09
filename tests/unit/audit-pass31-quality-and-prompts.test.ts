@@ -280,7 +280,7 @@ describe('Pass 31 Quality, Config, Prompt & Tooling Regressions (M1-M12, L1-L8, 
             projectRegistry: TEST_REGISTRY,
         })
         const text = (promptResult.messages[0]?.content as { text: string }).text
-        expect(text).toContain("['src','app','apps','packages','components','lib','workers']")
+        expect(text).toContain("['src','cmd','internal','pkg','crates','app','apps','packages','components','lib','workers']")
 
         expect(
             hasExplicitPromptTarget({ projectRegistry: TEST_REGISTRY }, 'memory-journal-mcp', undefined)

@@ -115,7 +115,7 @@ describe('Pass 153 Performance Audit Regressions', () => {
         try {
             await adapter.initialize()
             const prompt = getPerformanceAuditPromptDefinition()
-            const out = await prompt.handler({ target: 'my-repo' }, adapter)
+            const out = await prompt.handler({ target: 'my-repo', language: 'typescript' }, adapter)
             const text = out.messages[0]?.content.text ?? ''
             expect(text).toContain('Prompt revision: 2026-12-09-audit-pass157')
             expect(text).toContain('hoist case-insensitive lookup exclusions into')

@@ -212,7 +212,7 @@ describe('Pass 33 Quality, Schema, Search, Storage & Prompt Regressions (M1-M12,
         expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass157')
 
         const qualityPrompt = getCodeQualityAuditPromptDefinition()
-        const renderedQuality = await qualityPrompt.handler({ target: 'memory-journal-mcp' }, db)
+        const renderedQuality = await qualityPrompt.handler({ target: 'memory-journal-mcp', language: 'typescript' }, db)
         const qText = renderedQuality.messages.map((m) => m.content.text).join('\n')
         expect(qText).toContain('2026-12-09-audit-pass157')
         expect(qText).toContain("'skills'")

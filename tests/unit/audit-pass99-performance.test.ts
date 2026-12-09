@@ -273,7 +273,7 @@ describe('Pass 99 Adversarial Performance Remediations', () => {
         expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass157')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
-                { target: 'memory-journal-mcp' },
+                { target: 'memory-journal-mcp', language: 'typescript' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
         expect(promptText).toContain('AsyncLocalStorage.run()')

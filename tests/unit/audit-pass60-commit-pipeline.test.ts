@@ -129,7 +129,7 @@ describe('Pass 60 Audit Prompts, Entry Bundle Purity & Strict Score Parsing', ()
             await adapter.initialize()
 
             const perfRes = await getPerformanceAuditPromptDefinition().handler(
-                { target: 'src', copilot: 'false' },
+                { target: 'src', language: 'typescript', copilot: 'false' },
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''

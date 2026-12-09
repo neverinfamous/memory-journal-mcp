@@ -281,7 +281,7 @@ describe('Audit Pass 38 Performance Remediations', () => {
     it('bumps AUDIT_PROMPT_REVISION to 2026-11-18-audit-pass38 and includes AP1-AP7 portable guidance', async () => {
         expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass157')
         const def = getPerformanceAuditPromptDefinition()
-        const rendered = await Promise.resolve(def.handler({ target: 'memory-journal-mcp' }, {
+        const rendered = await Promise.resolve(def.handler({ target: 'memory-journal-mcp', language: 'typescript' }, {
             searchByDateRange: () => [],
             getEntriesByIds: () => new Map(),
         } as never))

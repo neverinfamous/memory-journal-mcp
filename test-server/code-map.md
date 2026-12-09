@@ -544,7 +544,9 @@ src/
         ├── adversarial-helpers.ts        # Adversarial prompt shared helpers
         ├── adversarial-performance.ts    # adversarial-audit-performance prompt definition
         ├── adversarial-plan-review.ts    # adversarial-plan-review prompt definition
+        ├── adversarial-scan-snippets.ts  # Shared polyglot SCAN_OK / COMPLEXITY_OK baseline snippets
         ├── adversarial-security.ts       # adversarial-audit-security prompt definition
+        ├── language-profiles/            # Modular language audit profiles (index.ts, types.ts, typescript.ts, python.ts, powershell.ts, go.ts, rust.ts)
         ├── optimizer.ts                  # Optimizer prompt (optimize-journal with full/autoRun NREM consolidation mode)
         ├── optimizer-snippets.ts         # Reusable SQL/Code Mode snippets for optimize-journal
         └── cms-supervisor.ts             # REM Meta-Cognitive Supervisor prompt (cms-rem-supervisor)

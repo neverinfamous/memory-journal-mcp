@@ -134,7 +134,7 @@ describe('Pass 59 Audit Prompt & CLI Entry Tree-Shaking Regressions', () => {
             expect(perfText).toContain('AST bundle-graph leaks')
 
             const cqDef = getCodeQualityAuditPromptDefinition()
-            const cqRes = await cqDef.handler({ target: 'src', copilot: 'false' }, adapter)
+            const cqRes = await cqDef.handler({ target: 'src', language: 'typescript', copilot: 'false' }, adapter)
             const cqText = cqRes.messages[0]?.content.text ?? ''
             expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass157')
             expect(cqText).toContain('z.coerce.number()')
