@@ -29,7 +29,7 @@ import {
 } from './core/briefing/graph-pivots-section.js'
 import { resolveHintCodemodeAccess } from './core/instructions.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
-import { resourceWorkspace, type ResourceContext } from './shared.js'
+import { parseAllowedResourceQuery, resourceWorkspace, type ResourceContext } from './shared.js'
 
 const DEFAULT_DAYS = 14
 const MAX_DAYS = 90
@@ -37,17 +37,25 @@ const MAX_DAYS = 90
 const DEFAULT_EDGE_LIMIT = 15
 const MAX_EDGE_LIMIT = 100
 const MAX_UNLINKED_IDS = 20
+const ALLOWED_GRAPH_QUERY_KEYS = new Set(['days', 'limit'])
 
-function readIntParam(uri: string, key: string, fallback: number, min: number, max: number): number {
-    const hashIdx = uri.indexOf('#')
-    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
-    const queryIdx = withoutHash.indexOf('?')
-    if (queryIdx === -1) return fallback
-    const raw = new URLSearchParams(withoutHash.slice(queryIdx + 1)).get(key)
+function readIntParam(
+    params: URLSearchParams,
+    key: string,
+    fallback: number,
+    min: number,
+    max: number
+): number {
+    const raw = params.get(key)
     if (raw === null) return fallback
     const parsed = parseCanonicalPositiveInt(raw)
-    if (parsed === undefined) return fallback
-    return Math.min(max, Math.max(min, parsed))
+    if (parsed === undefined || parsed < min || parsed > max) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Invalid '${key}' query parameter for memory://graph: expected integer ${String(min)}-${String(max)}.`
+        )
+    }
+    return parsed
 }
 
 function resolveGraphWorkspace(
@@ -167,8 +175,9 @@ export function buildGraphNeighborhoodMarkdown(
                 : 'Check the project registry to find the correct repo'
         return `# Graph neighborhood · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read memory://graph/{repo}.`
     }
-    const days = readIntParam(uri, 'days', DEFAULT_DAYS, 1, MAX_DAYS)
-    const limit = readIntParam(uri, 'limit', DEFAULT_EDGE_LIMIT, 1, MAX_EDGE_LIMIT)
+    const queryParams = parseAllowedResourceQuery(uri, ALLOWED_GRAPH_QUERY_KEYS, 'memory://graph')
+    const days = readIntParam(queryParams, 'days', DEFAULT_DAYS, 1, MAX_DAYS)
+    const limit = readIntParam(queryParams, 'limit', DEFAULT_EDGE_LIMIT, 1, MAX_EDGE_LIMIT)
     const ctx: Partial<ResourceContext> | undefined = context
     const db = ctx?.db
     if (db === undefined || db === null || typeof db.getRecentNeighborhood !== 'function') {

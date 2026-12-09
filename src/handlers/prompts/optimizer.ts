@@ -121,7 +121,7 @@ function buildExecutionBanner(isAutonomousFull: boolean): string {
 > Explicitly inform the user that they can choose to execute it directly or customize it with natural commands, such as:
 > - *"Proceed with Comprehensive Multi-Agent Domain Audit"*
 > - *"Do it across all entries (limit: 0)"*
-> - *"Run Multi-Agent Audit on project mysql-mcp"*
+> - *"Run Multi-Agent Audit on project my-project"*
 > - *"Run Multi-Agent Audit focusing on missing relationships and noise pruning"*`
 }
 
@@ -133,7 +133,7 @@ function buildMandatoryReportSection(isAutonomousFull: boolean): string {
         ? `4. **Executed Consolidation Phases (All Enabled by Default)**:
    - Phase 1 (Safety Backups & Retention): backup filenames, sizes, and retention count (Personal + Team when configured).
    - Phase 2 (Ground-Truth Verification, Staleness Sweep & 7-Dimension Calibration): Git/GitHub verification summary, anchors checked/valid/stale/invalidated (plus 1-hop \`impacted_entries\` recalibrated), 14-day \`Decision conflicts:\` reconciled, normalized types, and batch trust/impact/tag enrichment counts.
-   - Phase 3 (Parallel Domain Audit, Episodic Compaction, Graph Defrag, Global Tag Merge & Auto-Prune): workspace subagent partitioning and immediate \`manage_subagents\` \`kill\` reclamation confirmation, semantic summaries created and fragments archived, orphan links created & stale/erroneous edges unlinked, global synonym tag merges, auto-prune counts, and Team DB parity.
+   - Phase 3 (Parallel Domain Audit, Episodic Compaction, Graph Defrag, Global Tag Merge & Auto-Prune): workspace subagent partitioning and immediate termination of finished child subagents, semantic summaries created and fragments archived, orphan links created & stale/erroneous edges unlinked, global synonym tag merges, auto-prune counts, and Team DB parity.
 5. **Closed-Loop Self-Improvement & CMS-04 Handoff**:
    - Proactive code, prompt, schema, instruction, documentation, or sidecar improvements implemented on clean locked repos (local commit SHAs + Targeted Code-vs-Docs Gate results, or \`"No code/doc edits required"\`).
    - Any unresolvable blockers logged to \`logs/agent-issues.jsonl\` or surfaced for \`CMS-04\` triage (or \`"None"\`).`
@@ -156,7 +156,7 @@ Include the reference table of configurable prompt parameters (\`mode\`, \`targe
 | :--- | :--- | :---: | :--- |
 | \`mode\` | \`'quick'\` \\| \`'targeted'\` \\| \`'full'\` | \`'quick'\` | Controls overall execution depth (\`'full'\` runs all tiers non-interactively). |
 | \`targetDimension\` | \`'unassigned'\` \\| \`'relationships'\` \\| \`'scores'\` \\| \`'tags'\` \\| \`'legacy-commits'\` \\| \`'all'\` | \`'all'\` | Narrows optimization to specific quality defects. |
-| \`project\` | Project name or number (e.g., \`'mysql-mcp'\` or \`9\`) | \`undefined\` (all) | Restricts analysis/pruning to a single project domain. |
+| \`project\` | Project name or number (e.g., \`'my-project'\` or \`123\`) | \`undefined\` (all) | Restricts analysis/pruning to a single project domain. |
 | \`limit\` | Number (\`0\` = unlimited, or \`1 – 50000\`) | \`500\` (\`0\` in \`full\`/\`autoRun\`) | Processing cap for entry auditing (\`0\` scans all history). |
 | \`lookback\` | Number (\`1 – 2000\`) | \`10\` | Recent unverified entry lookback window. |
 | \`autoRun\` | Boolean (\`true\` \\| \`false\`) | \`false\` | Enables unattended maximum-depth execution without stopping. |`
@@ -215,10 +215,10 @@ ${optionCHeading}
      - 🏷️ **Tag Consolidation & Significance**: Assign explicit \`significance_type\`, enrich empty/generic tag lists, split any whitespace-smashed multi-tag strings or colon-prefixed legacy tags via \`mj.admin.batchUpdateEntries\` (\`auto_index: false\`) so \`optimizeDatabase\` prunes the zero-usage dead tag rows, and merge synonymous tags globally via \`mj.admin.mergeTags({ source_tag, target_tag, workspace_id: '*' })\` (never iterate per-workspace to avoid "Tag not found" on subsequent scopes).
      - 🧹 **Noise Pruning, Auto-Prune, Vector, Physical SQLite & Team Parity**: Soft-delete zero-value transient noise (\`significanceType === null\`) via \`mj.admin.deleteEntry\`, run \`mj.admin.runAutoPrune(${autoPruneArg})\`, and verify \`mj.search.getVectorIndexStats({})\` (skipping if \`rebuildInProgress\` is \`true\`, otherwise rebuilding via \`mj.admin.rebuildVectorIndex({ workspace_id: '*', background: true })\` — or CLI \`memory-journal-mcp admin rebuild-index --all-workspaces\` — on count drift or \`formatVersionStale: true\` for large corpora >1,000 entries to stay within the 30s Code Mode worker timeout; only pass synchronous \`mj.admin.rebuildVectorIndex(${autoPruneArg})\` on small corpora). When \`teamDatabase.configured\` is \`true\`, enumerate Team DB entries per registered project using bounded \`Promise.all\` batches (\`const { projects = {} } = await mj.admin.listProjects({}); const entriesList = Object.entries(projects); for (let i = 0; i < entriesList.length; i += 6) { await Promise.all(entriesList.slice(i, i + 6).map(([ws, cfg]) => mj.team.teamGetRecent({ workspace_id: ws, project_number: cfg.project_number, limit: 200 }))); }\` — **never** pass \`workspace_id: '*'\` to \`teamGetRecent\`/\`teamGetStatistics\`/\`teamListTags\`/\`teamGetEntryById\` or probe sequential entry IDs across workspaces), link unlinked team entries (\`mj.team.teamLinkEntries\`) and prune stale/erroneous team edges (\`mj.team.teamUnlinkEntries\`, concrete scope only — never \`workspace_id: '*'\`) within the same project, merge duplicate team tags (\`mj.team.teamMergeTags\`) if needed, prune Team DB via \`mj.admin.runAutoPrune({ workspace_id: '*', target: 'team' })\`, and verify \`mj.team.teamGetVectorIndexStats({})\` (skipping if \`rebuildInProgress\` is \`true\`, otherwise rebuilding via \`mj.team.teamRebuildVectorIndex({ workspace_id: '*', background: true })\` — or CLI \`--team --all-workspaces\` — on count drift or \`formatVersionStale: true\` on large corpora, or \`${autoPruneArg}\` on small corpora). Finish (after any background rebuild completes) by calling \`mj.admin.optimizeDatabase({ target: 'both', vacuum: 'auto' })\` to run \`PRAGMA integrity_check\`, \`PRAGMA foreign_key_check\`, dead-tag pruning, stale vector cleanup, FTS5 \`optimize\`, \`PRAGMA optimize\`, \`wal_checkpoint(TRUNCATE)\`, and conditional \`VACUUM\` (with automatic post-\`VACUUM\` WAL truncation).
 3. **Subagent Batch Parallelization & Strict Isolation**:
-   - Delegate domain project workloads to parallel subagents using \`Model: 'inherit'\`.
-   - **Strict Isolation**: Subagents MUST NEVER write files to project directories; all scratch files must be saved in \`<appDataDir>\\\\brain\\\\<conversation-id>\\\\scratch\\\\\`.
+   - Delegate domain project workloads to parallel subagents using the host's subagent delegation tool (inheriting the active model).
+   - **Strict Isolation**: Subagents MUST NEVER write files to project directories; all scratch files must be saved in \`<scratch_dir>\` (a temporary directory outside the repository).
 4. **Parent Agent Resource Reclamation Guarantee**:
-   - As soon as each subagent reports completion, the parent agent MUST immediately terminate it using \`manage_subagents\` with \`Action: 'kill'\` and its \`ConversationId\` to free system resources.
+   - As soon as each subagent reports completion, the parent agent MUST immediately terminate it using the host's subagent lifecycle tool to free system resources.
 
 ---
 

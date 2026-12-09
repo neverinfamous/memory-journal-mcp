@@ -13,6 +13,7 @@ import {
     getSecurityAuditPromptDefinition,
 } from '../../src/handlers/prompts/adversarial-security.js'
 import { AUDIT_LANGUAGES } from '../../src/handlers/prompts/language-profiles/index.js'
+import { getPrompt } from '../../src/handlers/prompts/index.js'
 
 const REPO_SPECIFIC_SYMBOLS = [
     'FROZEN_SANDBOX_PROCESS_OBJECT',
@@ -53,8 +54,8 @@ function renderPrompt(
     return result.messages[0]?.content.text ?? ''
 }
 
-describe('Portable multi-language adversarial audit prompts (Pass 156)', () => {
-    it('shares AUDIT_PROMPT_REVISION 2026-12-09-audit-pass157 across all 3 prompts', () => {
+describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
+    it('shares AUDIT_PROMPT_REVISION 2026-12-09-audit-pass158 across all 3 prompts', () => {
         expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass158')
         expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-09-audit-pass158')
         expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-09-audit-pass158')
@@ -135,5 +136,40 @@ describe('Portable multi-language adversarial audit prompts (Pass 156)', () => {
         )
 
         expect(() => renderPrompt(cqDef, { target: 'repo', language: 'cobol' })).toThrow()
+    })
+
+    it('keeps non-language adversarial, optimizer, cms, and workflow prompts free of host-specific tokens', async () => {
+        const mockDb = {
+            getRecentEntries: vi.fn().mockReturnValue([]),
+            searchEntries: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+            searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+            getStatistics: vi.fn().mockReturnValue({ totalEntries: 0 }),
+        } as never
+        const promptNames = [
+            'adversarial-plan-review',
+            'adversarial-audit-seo',
+            'adversarial-audit-skill',
+            'adversarial-build-skill',
+            'optimize-journal',
+            'cms-rem-supervisor',
+            'session-summary',
+            'create-entry',
+            'update-entry',
+        ]
+        for (const name of promptNames) {
+            const res = (await getPrompt(
+                name,
+                { target: 'example-repo', topic: 'example' },
+                mockDb
+            )) as {
+                messages: { content: { text: string } }[]
+            }
+            const text = res.messages[0]?.content.text ?? ''
+            expect(text, `${name} leaked invoke_subagent`).not.toContain('invoke_subagent')
+            expect(text, `${name} leaked manage_subagents`).not.toContain('manage_subagents')
+            expect(text, `${name} leaked Model: 'inherit'`).not.toContain("Model: 'inherit'")
+            expect(text, `${name} leaked mysql-mcp`).not.toContain('mysql-mcp')
+            expect(text, `${name} leaked <appDataDir>\\brain`).not.toContain('<appDataDir>\\brain')
+        }
     })
 })

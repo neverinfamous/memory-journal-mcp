@@ -6,6 +6,7 @@
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { ICON_GITHUB } from '../../constants/icons.js'
 import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import { ValidationError } from '../../types/errors.js'
 import {
@@ -14,6 +15,7 @@ import {
 } from '../../utils/write-scope.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-resolver.js'
 import type { KanbanBoard } from '../../types/index.js'
+import { isRecord } from '../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext } from './shared.js'
 import {
     fenceUntrustedInline,
@@ -112,12 +114,12 @@ async function handleKanbanResource(uri: string, context: ResourceContext): Prom
     const projScope =
         targetRepo === undefined ? resolveProjectScope(context, projectNumber) : undefined
     if (projScope?.hint !== undefined) {
-        return {
+        return withResourceTokenMeta({
             projectNumber,
             status: 'unresolved',
             error: projScope.hint,
             hint: projScope.hint,
-        }
+        })
     }
     const kanbanTarget =
         targetRepo ??
@@ -125,7 +127,9 @@ async function handleKanbanResource(uri: string, context: ResourceContext): Prom
             ? projScope.workspaceId
             : undefined)
     const resolved = await resolveScopedGitHubRepo(context, kanbanTarget)
-    if (isResourceError(resolved)) return resolved.data
+    if (isResourceError(resolved)) {
+        return isRecord(resolved.data) ? withResourceTokenMeta(resolved.data) : resolved.data
+    }
     const { owner, repo, github } = resolved
 
     const board = await github.getProjectKanban(owner, projectNumber, repo)
@@ -149,6 +153,7 @@ export function getKanbanTemplateDefinitions(): InternalResourceDef[] {
             title: 'GitHub Project Kanban Board',
             description: 'View a GitHub Project v2 as a Kanban board with items grouped by Status',
             mimeType: 'application/json',
+            icons: [ICON_GITHUB],
             annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleKanbanResource,
         },

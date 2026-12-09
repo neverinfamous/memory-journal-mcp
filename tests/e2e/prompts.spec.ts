@@ -53,7 +53,7 @@ test.describe('E2E Prompts (via MCP SDK Client)', () => {
     test('should get a parameterized prompt (session-summary)', async () => {
         const response = await client.getPrompt({
             name: 'session-summary',
-            arguments: { target: 'personal' },
+            arguments: { workspace_id: 'default' },
         })
 
         expect(response.messages).toBeDefined()

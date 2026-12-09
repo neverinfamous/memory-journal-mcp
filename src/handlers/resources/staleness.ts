@@ -265,24 +265,24 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
                 .map((ws) => fenceNonCanonicalRefOrKey(ws))
                 .join(', ')
             return {
-                data: {
+                data: withResourceTokenMeta({
                     project_number: projectNumber,
                     status: 'ambiguous',
                     error: `Project number ${String(projectNumber)} is registered to multiple workspaces (${fencedWorkspaces})`,
                     hint: 'Ensure each workspace has a unique project_number in PROJECT_REGISTRY.',
-                },
+                }),
             }
         }
         const resolvedWorkspace = matchingWorkspaces[0]
         // [INVARIANT] Unregistered project numbers must not borrow the active workspace.
         if (resolvedWorkspace === undefined) {
             return {
-                data: {
+                data: withResourceTokenMeta({
                     project_number: projectNumber,
                     status: 'unresolved',
                     error: `Project number ${String(projectNumber)} is not registered`,
                     hint: 'Add the project to PROJECT_REGISTRY to compute staleness.',
-                },
+                }),
             }
         }
 

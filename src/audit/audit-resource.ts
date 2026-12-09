@@ -15,7 +15,13 @@
  * avoiding loading entire telemetry logs into memory.
  */
 
-import type { InternalResourceDef, ResourceContext, ResourceResult } from '../handlers/resources/shared.js'
+import {
+    parseAllowedResourceQuery,
+    type InternalResourceDef,
+    type ResourceContext,
+    type ResourceResult,
+} from '../handlers/resources/shared.js'
+import { ICON_ADMIN } from '../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../utils/resource-annotations.js'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
@@ -31,6 +37,8 @@ import {
     matchesAuditFilters,
 } from './audit-query-helpers.js'
 
+const ALLOWED_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
+
 function parseAuditResourceQueryScope(
     uri: string,
     runtime?: object | null
@@ -38,6 +46,7 @@ function parseAuditResourceQueryScope(
     workspaceId?: string
     projectNumber?: number
 } {
+    parseAllowedResourceQuery(uri, ALLOWED_AUDIT_QUERY_KEYS, 'memory://audit')
     const details = extractAuditScopeFromUriDetails(uri)
     if (details.explicitBlankWorkspace === true) {
         throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
@@ -427,6 +436,7 @@ export function getAuditResourceDef(getLogger: () => AuditLogger | null): Intern
             'Each entry includes tool name, scope, duration, token estimates, and error status. ' +
             'Includes a session summary with total token consumption and error count.',
         mimeType: 'text/plain',
+        icons: [ICON_ADMIN],
         annotations: withCacheHints(0, 'none', ASSISTANT_FOCUSED),
         capabilities: {
             requiresAuditScope: true,

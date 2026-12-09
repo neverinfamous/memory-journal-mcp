@@ -14,14 +14,21 @@ import { auditOperation } from '../audit/interceptor.js'
 import { extractAuditScopeFromArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
-import { generateFenceNonce, isValidFenceNonce } from '../utils/security-utils.js'
-import { isRecord } from '../utils/type-guards.js'
 import {
+    generateFenceNonce,
+    isValidFenceNonce,
+    sanitizeErrorForLogging,
+} from '../utils/security-utils.js'
+import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
+import {
+    AuthorizationError,
     ConfigurationError,
+    PermissionError,
     ResourceNotFoundError,
     ValidationError,
 } from '../types/errors.js'
-import { formatZodError } from '../utils/error-helpers.js'
+import { InsufficientScopeError } from '../auth/errors.js'
+import { formatHandlerError, formatZodError } from '../utils/error-helpers.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import type { GitHubIntegration } from '../github/github-integration/index.js'
@@ -109,8 +116,15 @@ function getCachedPromptArgsSchema(
     }
     let cached = promptArgsSchemaCache.get(promptDef)
     if (cached === undefined) {
-        const shape: Record<string, z.ZodType> = {}
+        const shape = createNullProtoRecord<z.ZodType>()
         for (const arg of promptDef.arguments) {
+            if (
+                arg.name === '__proto__' ||
+                arg.name === 'constructor' ||
+                arg.name === 'prototype'
+            ) {
+                continue
+            }
             const described = z.string().max(10_000).describe(arg.description)
             shape[arg.name] = arg.required === true ? described : described.optional()
         }
@@ -230,9 +244,12 @@ export function registerResources(
 // ============================================================================
 
 function extractPromptStringArgs(providedArgs: unknown): Record<string, string> {
-    const args: Record<string, string> = {}
+    const args = createNullProtoRecord<string>()
     if (isRecord(providedArgs)) {
         for (const [k, v] of Object.entries(providedArgs)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+                continue
+            }
             if (typeof v === 'string') {
                 args[k] = v
             }
@@ -275,16 +292,29 @@ async function executePromptDefinition(
             runtime
         )
     } catch (error) {
-        if (error instanceof ProtocolError) {
+        if (
+            error instanceof ProtocolError ||
+            error instanceof InsufficientScopeError ||
+            error instanceof PermissionError ||
+            error instanceof AuthorizationError ||
+            error instanceof ConfigurationError
+        ) {
             throw error
         }
         if (error instanceof ValidationError || error instanceof ResourceNotFoundError) {
-            throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                sanitizeErrorForLogging(error.message)
+            )
         }
         if (error instanceof z.ZodError) {
-            throw new ProtocolError(ProtocolErrorCode.InvalidParams, formatZodError(error))
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                sanitizeErrorForLogging(formatZodError(error))
+            )
         }
-        throw error
+        const formatted = formatHandlerError(error)
+        throw new ProtocolError(ProtocolErrorCode.InternalError, formatted.error)
     }
     return {
         messages: promptResult.messages.map((m) => ({

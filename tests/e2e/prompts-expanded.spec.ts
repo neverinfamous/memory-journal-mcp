@@ -135,4 +135,32 @@ test.describe('E2E Prompts: Expanded Coverage', () => {
             client.getPrompt({ name: 'nonexistent-prompt', arguments: {} })
         ).rejects.toThrow()
     })
+
+    test('rejects invalid prompt arguments with -32602 and fences interpolated DB content', async () => {
+        await expect(
+            client.getPrompt({ name: 'pr-summary', arguments: { pr_number: 'abc' } })
+        ).rejects.toThrow()
+
+        await expect(
+            client.getPrompt({
+                name: 'adversarial-audit-code-quality',
+                arguments: { target: 'src/index.ts', language: 'cobol' },
+            })
+        ).rejects.toThrow()
+
+        await expect(
+            client.getPrompt({
+                name: 'session-summary',
+                arguments: { workspace_id: 'x'.repeat(10_001) },
+            })
+        ).rejects.toThrow()
+
+        const summary = await client.getPrompt({
+            name: 'session-summary',
+            arguments: { workspace_id: 'default' },
+        })
+        expectValidPrompt(summary)
+        const text = (summary.messages[0]?.content as { text?: string } | undefined)?.text ?? ''
+        expect(text).toMatch(/<untrusted_remote_content_[0-9a-f]{32}>/)
+    })
 })

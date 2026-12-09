@@ -37,6 +37,7 @@ import {
     resolveMissingRepoFallback,
     resolveTargetRepoGithub,
 } from './github-repo-resolver.js'
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 
 // ============================================================================
 // GitHub Resource Guard
@@ -92,12 +93,12 @@ export async function resolveGitHubRepo(
         const hasRegistry =
             config?.projectRegistry && Object.keys(config.projectRegistry).length > 0
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
                 hint: hasRegistry
                     ? 'Set GITHUB_TOKEN, or assure the dynamic repo URI correctly matches a registered project.'
                     : 'Set GITHUB_TOKEN securely.',
-            },
+            }),
             annotations: { lastModified },
         }
     }
@@ -114,9 +115,9 @@ export async function resolveGitHubRepo(
         owner.toLowerCase() !== expectedOwner.toLowerCase()
     ) {
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: `Repository owner mismatch: expected '${expectedOwner}', got '${owner}'`,
-            },
+            }),
             annotations: { lastModified },
         }
     }
@@ -402,24 +403,56 @@ export function withResourceTokenMeta(payload: object): unknown {
     return injectTokenEstimate(payload)
 }
 
+const ALLOWED_PIN_SESSION_ONLY_KEYS = new Set(['pin_session'])
+
 /**
- * Strictly parse `?pin_session=true|false` from a resource URI, rejecting duplicates
- * or non-boolean values with `ProtocolErrorCode.InvalidParams`. Defaults to `true`.
+ * Strictly validate query parameter keys on a resource URI against an explicit allowlist,
+ * rejecting unknown or duplicate keys with `ProtocolErrorCode.InvalidParams`.
  */
-export function parsePinSessionOption(uri: string): boolean {
+export function parseAllowedResourceQuery(
+    uri: string,
+    allowedKeys: ReadonlySet<string>,
+    resourceLabel: string,
+    unknownKeyHint?: (key: string) => string
+): URLSearchParams {
     const hashIdx = uri.indexOf('#')
     const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
     const queryIdx = withoutHash.indexOf('?')
-    if (queryIdx === -1) return true
-    const values = new URLSearchParams(withoutHash.slice(queryIdx + 1)).getAll('pin_session')
-    if (values.length === 0) return true
-    if (values.length > 1) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            "Duplicate 'pin_session' query parameter"
-        )
+    if (queryIdx === -1) return new URLSearchParams()
+    const params = new URLSearchParams(withoutHash.slice(queryIdx + 1))
+    const seenKeys = new Set<string>()
+    for (const key of params.keys()) {
+        if (!allowedKeys.has(key)) {
+            const hint = unknownKeyHint !== undefined ? unknownKeyHint(key) : ''
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for ${resourceLabel}.${hint} Supported parameters: ${Array.from(allowedKeys).join(', ')}.`
+            )
+        }
+        if (seenKeys.has(key)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                `Duplicate '${key}' query parameter for ${resourceLabel}.`
+            )
+        }
+        seenKeys.add(key)
     }
-    const normalized = (values[0] ?? '').trim().toLowerCase()
+    return params
+}
+
+/**
+ * Strictly parse `?pin_session=true|false` from a resource URI, rejecting unknown keys,
+ * duplicates, or non-boolean values with `ProtocolErrorCode.InvalidParams`. Defaults to `true`.
+ */
+export function parsePinSessionOption(
+    uri: string,
+    allowedKeys: ReadonlySet<string> = ALLOWED_PIN_SESSION_ONLY_KEYS,
+    resourceLabel = 'memory://briefing'
+): boolean {
+    const params = parseAllowedResourceQuery(uri, allowedKeys, resourceLabel)
+    const raw = params.get('pin_session')
+    if (raw === null) return true
+    const normalized = raw.trim().toLowerCase()
     if (normalized === 'true') return true
     if (normalized === 'false') return false
     throw new ProtocolError(

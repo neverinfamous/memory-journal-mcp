@@ -11,6 +11,7 @@ import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
+import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import type { BriefingConfig, GitHubRepoResolved, ResourceResult } from './shared.js'
 
 export interface ResolvedTargetGithub {
@@ -34,7 +35,7 @@ export function resolveTargetRepoGithub(
         slugSegments.some((segment) => segment === '.' || segment === '..')
     ) {
         return {
-            data: { error: 'Invalid repository name format' },
+            data: injectTokenEstimate({ error: 'Invalid repository name format' }),
             annotations: { lastModified },
         }
     }
@@ -71,21 +72,21 @@ export function resolveTargetRepoGithub(
             }
         }
         return {
-            data: {
+            data: injectTokenEstimate({
                 error: 'GitHub integration not available',
                 hint: `Workspace '${registryKey}' has no local repository path configured.`,
-            },
+            }),
             annotations: { lastModified },
         }
     }
     if (targetRepo.trim().toLowerCase() === 'default') {
         return {
-            data: { error: 'GitHub integration not available' },
+            data: injectTokenEstimate({ error: 'GitHub integration not available' }),
             annotations: { lastModified },
         }
     }
     return {
-        data: { error: `Repository not found in registry: ${targetRepo}` },
+        data: injectTokenEstimate({ error: `Repository not found in registry: ${targetRepo}` }),
         annotations: { lastModified },
     }
 }
@@ -164,13 +165,13 @@ export async function resolveMissingRepoFallback(
     }
 
     return {
-        data: {
+        data: injectTokenEstimate({
             error: 'Could not detect repository',
             hint: hasRegistry
                 ? 'Use a repository-specific URI suffix (e.g., memory://github/status/{repo}) for multi-project setups, or ensure the fallback project is a valid git repository.'
                 : 'Run the MCP server from a valid git repository or configure PROJECT_REGISTRY.',
             ...(branch ? { branch: fenceNonCanonicalRefOrKey(branch) } : {}),
-        },
+        }),
         annotations: { lastModified },
     }
 }

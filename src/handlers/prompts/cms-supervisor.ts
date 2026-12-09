@@ -175,7 +175,7 @@ ${markUntrustedContent(params.deletedSnippet)}
    - **SKIP** \`lint\`, \`typecheck\`, \`build\`, \`pnpm exec vitest run\`, and \`pnpm exec playwright test\` completely! Proceed directly to step 5 / Phase D.
 4. **If \`>= 1\` files were modified by this \`CMS-04\` run**:
    - **Docs/markdown-only edits** (no \`src/\`, \`scripts/\`, or \`tests/\` code touched): skip \`build\`/\`vitest\`/\`playwright\` completely and commit explicit paths with \`--validation none\`.
-   - **Code, test, or instruction edits**: terminate stalled audit subagents (\`manage_subagents\` \`Action: 'kill'\` with explicit IDs), verify no competing \`vitest\`, \`playwright\`, or \`tsc\` process is active, and run the **Targeted Single-Pass Gate strictly sequentially once** (never concurrently; never run full test suites, \`pnpm run test:e2e\`, \`pretest:e2e\`, or \`update-badges.ts\`):
+   - **Code, test, or instruction edits**: terminate stalled audit subagents (via the host's subagent lifecycle tool), verify no competing \`vitest\`, \`playwright\`, or \`tsc\` process is active, and run the **Targeted Single-Pass Gate strictly sequentially once** (never concurrently; never run full test suites, \`pnpm run test:e2e\`, \`pretest:e2e\`, or \`update-badges.ts\`):
      1. Targeted \`pnpm exec eslint <modified-files>\`
      2. \`pnpm run typecheck\`
      3. Targeted \`pnpm exec vitest run <affected-test-files>\`

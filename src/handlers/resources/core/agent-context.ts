@@ -142,10 +142,16 @@ function formatUnresolvedAgentContext(trimmedRepo: string, context: ResourceCont
     }
 }
 
+const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
+
 function handleAgentContextResource(uri: string, context: ResourceContext): ResourceResult {
     const config = context?.briefingConfig
     const fallbackRegistry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
-    const pinSession = parsePinSessionOption(uri)
+    const pinSession = parsePinSessionOption(
+        uri,
+        ALLOWED_AGENT_CONTEXT_QUERY_KEYS,
+        'memory://agent-context'
+    )
 
     const match = /^memory:\/\/(?:agent-context|agent-id)(?:\/(.+))?$/.exec(getBaseUri(uri))
     const rawRepo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined

@@ -26,6 +26,7 @@ import { resolveHintCodemodeAccess } from '../core/instructions.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
@@ -96,10 +97,16 @@ const ALLOWED_REPO_MAP_QUERY_KEYS = new Set([
 ])
 
 export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
-    const hashIdx = uri.indexOf('#')
-    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
-    const queryIdx = withoutHash.indexOf('?')
-    if (queryIdx === -1) {
+    const params = parseAllowedResourceQuery(
+        uri,
+        ALLOWED_REPO_MAP_QUERY_KEYS,
+        'memory://repo-map',
+        (key) =>
+            key === 'pin_session'
+                ? ' memory://repo-map is stateless (never pins session scope); omit pin_session.'
+                : ''
+    )
+    if (params.size === 0) {
         return {
             subpath: undefined,
             depth: DEFAULT_REPO_MAP_DEPTH,
@@ -107,27 +114,6 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
             includeGit: true,
             includeAnchors: true,
         }
-    }
-    const params = new URLSearchParams(withoutHash.slice(queryIdx + 1))
-    const seenKeys = new Set<string>()
-    for (const key of params.keys()) {
-        if (!ALLOWED_REPO_MAP_QUERY_KEYS.has(key)) {
-            const pinHint =
-                key === 'pin_session'
-                    ? ' memory://repo-map is stateless (never pins session scope); omit pin_session.'
-                    : ''
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for memory://repo-map.${pinHint} Supported parameters: path, depth, max_entries, include_git, include_anchors.`
-            )
-        }
-        if (seenKeys.has(key)) {
-            throw new ProtocolError(
-                ProtocolErrorCode.InvalidParams,
-                `Duplicate '${key}' query parameter for memory://repo-map.`
-            )
-        }
-        seenKeys.add(key)
     }
     const rawPath = params.get('path')
     if (rawPath !== null && rawPath.trim() === '') {
