@@ -84,7 +84,7 @@ describe('Pass 64 Commit Pipeline Hardening & Prompts (P-L1, Q-M4, AP1–AP2)', 
     })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to pass64 and embeds Pass 64 performance and code-quality checks', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass166')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass167')
 
         const dbPath = path.join(
             os.tmpdir(),
@@ -98,7 +98,7 @@ describe('Pass 64 Commit Pipeline Hardening & Prompts (P-L1, Q-M4, AP1–AP2)', 
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-09-audit-pass166')
+            expect(perfText).toContain('Prompt revision: 2026-12-09-audit-pass167')
             expect(perfText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const cqRes = await getCodeQualityAuditPromptDefinition().handler(
@@ -106,7 +106,7 @@ describe('Pass 64 Commit Pipeline Hardening & Prompts (P-L1, Q-M4, AP1–AP2)', 
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass166')
+            expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass167')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

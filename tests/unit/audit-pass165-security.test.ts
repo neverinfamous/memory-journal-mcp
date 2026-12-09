@@ -24,6 +24,18 @@ describe('Pass 165 security audit regressions', () => {
         expect(checkSerializedByteLimit(sliceView, 10_000, 'too big')).toBe('too big')
         expect(checkSerializedByteLimit(dataViewSlice, 10_000, 'too big')).toBe('too big')
         expect(checkSerializedByteLimit(errWithCause, 10_000, 'too big')).toBe('too big')
+        expect(
+            checkSerializedByteLimit(new Map([['k', 'a'.repeat(12_000)]]), 10_000, 'too big')
+        ).toBe('too big')
+        expect(checkSerializedByteLimit(new Set(['a'.repeat(12_000)]), 10_000, 'too big')).toBe(
+            'too big'
+        )
+        expect(checkSerializedByteLimit(new RegExp('a'.repeat(12_000)), 10_000, 'too big')).toBe(
+            'too big'
+        )
+        expect(checkSerializedByteLimit(new String('a'.repeat(12_000)), 10_000, 'too big')).toBe(
+            'too big'
+        )
     })
 
     it('D-H2: closes all 5 GitHub networkTransport CWD bypasses', async () => {
@@ -142,8 +154,8 @@ describe('Pass 165 security audit regressions', () => {
         expect(mockGetRepoInfo).not.toHaveBeenCalled()
     })
 
-    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass166 and embeds Pass 165/166 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass166')
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass167 and embeds Pass 165-167 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass167')
         const def = getSecurityAuditPromptDefinition()
         const res = await def.handler(
             {},
@@ -158,9 +170,10 @@ describe('Pass 165 security audit regressions', () => {
             undefined
         )
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass166')
+        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass167')
         expect(text).toContain('buffer.byteLength')
         expect(text).toContain('getter TOCTOU')
+        expect(text).toContain('RegExp.source')
         expect(text).toContain('detectedOwner')
     })
 })

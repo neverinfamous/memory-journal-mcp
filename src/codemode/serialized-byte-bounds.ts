@@ -14,6 +14,7 @@ const typedArrayBufferDesc =
         ? Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')
         : undefined
 const dataViewBufferDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer')
+const regExpSourceDesc = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')
 const arrayBufferByteLengthDesc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')
 const sharedArrayBufferByteLengthDesc =
     typeof SharedArrayBuffer !== 'undefined'
@@ -67,6 +68,59 @@ function estimateErrorByteBounds(
     return { lowerBytes: errLower, exactBytes: null }
 }
 
+function estimateCollectionByteBounds(
+    val: object,
+    limitBytes: number,
+    seen: Set<unknown>,
+    depth: number
+): { lowerBytes: number; exactBytes: number | null; circular?: boolean; overDepth?: boolean } | null {
+    if (utilTypes.isStringObject(val)) {
+        const prim = String.prototype.valueOf.call(val)
+        const rawBytes = Buffer.byteLength(prim, 'utf-8')
+        seen.delete(val)
+        return { lowerBytes: rawBytes + 2, exactBytes: rawBytes > limitBytes ? null : rawBytes * 6 + 2 }
+    }
+    if (utilTypes.isRegExp(val)) {
+        const src: unknown = regExpSourceDesc?.get?.call(val)
+        seen.delete(val)
+        return {
+            lowerBytes: typeof src === 'string' ? Buffer.byteLength(src, 'utf-8') + 2 : 2,
+            exactBytes: null,
+        }
+    }
+    if (utilTypes.isMap(val)) {
+        let mapLower = 2
+        for (const [k, v] of Map.prototype.entries.call(val)) {
+            const subK = estimateSerializedByteBounds(k, limitBytes, seen, depth + 1)
+            if (subK.circular === true || subK.overDepth === true) return subK
+            const subV = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1)
+            if (subV.circular === true || subV.overDepth === true) return subV
+            mapLower += subK.lowerBytes + subV.lowerBytes
+            if (mapLower > limitBytes) {
+                seen.delete(val)
+                return { lowerBytes: mapLower, exactBytes: null }
+            }
+        }
+        seen.delete(val)
+        return { lowerBytes: mapLower, exactBytes: null }
+    }
+    if (utilTypes.isSet(val)) {
+        let setLower = 2
+        for (const item of Set.prototype.values.call(val)) {
+            const sub = estimateSerializedByteBounds(item, limitBytes, seen, depth + 1)
+            if (sub.circular === true || sub.overDepth === true) return sub
+            setLower += sub.lowerBytes
+            if (setLower > limitBytes) {
+                seen.delete(val)
+                return { lowerBytes: setLower, exactBytes: null }
+            }
+        }
+        seen.delete(val)
+        return { lowerBytes: setLower, exactBytes: null }
+    }
+    return null
+}
+
 export function estimateSerializedByteBounds(
     val: unknown,
     limitBytes: number,
@@ -99,6 +153,9 @@ export function estimateSerializedByteBounds(
             ? { lowerBytes: bufferBytes, exactBytes: null }
             : { lowerBytes: 2, exactBytes: bufferBytes * 4 + 2 }
     }
+
+    const collectionBounds = estimateCollectionByteBounds(val, limitBytes, seen, depth)
+    if (collectionBounds !== null) return collectionBounds
 
     if (utilTypes.isNativeError(val)) {
         return estimateErrorByteBounds(val, limitBytes, seen, depth)

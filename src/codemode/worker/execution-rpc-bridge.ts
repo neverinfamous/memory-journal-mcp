@@ -15,6 +15,8 @@ const MAX_UNWRAP_DEPTH = 64
 const MAX_UNWRAP_ELEMENTS = 25_000
 const MAX_RPC_STRING_CHARS = 5_242_880
 const MAX_ERROR_STR_CHARS = 65_536
+const MAX_RPC_BIGINT_ABS = 1n << 4096n
+const regExpSourceDesc = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')
 
 const typedArrayProto: unknown = Object.getPrototypeOf(Uint8Array.prototype)
 const typedArrayLengthDesc =
@@ -41,6 +43,7 @@ const setSizeDesc = Object.getOwnPropertyDescriptor(Set.prototype, 'size')
 
 interface UnwrapBudget {
     count: number
+    stringChars: number
 }
 
 function consumeUnwrapBudget(budget: UnwrapBudget, delta: number): void {
@@ -53,6 +56,24 @@ function consumeUnwrapBudget(budget: UnwrapBudget, delta: number): void {
         throw new RangeError('RPC argument exceeds maximum element limit')
     }
     budget.count += delta
+}
+
+function consumeStringBudget(budget: UnwrapBudget, len: number): void {
+    if (
+        !Number.isFinite(len) ||
+        len < 0 ||
+        len > MAX_RPC_STRING_CHARS ||
+        budget.stringChars + len > MAX_RPC_STRING_CHARS
+    ) {
+        throw new RangeError('RPC string argument exceeds maximum size')
+    }
+    budget.stringChars += len
+}
+
+function assertSafeBigInt(val: bigint): void {
+    if (val > MAX_RPC_BIGINT_ABS || val < -MAX_RPC_BIGINT_ABS) {
+        throw new RangeError('RPC BigInt argument exceeds maximum magnitude')
+    }
 }
 
 function readIntrinsicSlotNumber(
@@ -87,7 +108,16 @@ function readIntrinsicBackingByteLength(
 }
 
 function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {
-    if (utilTypes.isDate(val) || utilTypes.isRegExp(val)) {
+    if (utilTypes.isDate(val)) {
+        consumeUnwrapBudget(budget, 1)
+        return true
+    }
+    if (utilTypes.isRegExp(val)) {
+        const src: unknown = regExpSourceDesc?.get?.call(val)
+        if (typeof src !== 'string') {
+            throw new RangeError('RPC RegExp contains invalid source')
+        }
+        consumeStringBudget(budget, src.length)
         consumeUnwrapBudget(budget, 1)
         return true
     }
@@ -118,63 +148,45 @@ function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {
 
 function unwrapMapContainer(
     val: Map<unknown, unknown>,
-    originalRef: unknown,
     seen: WeakMap<object, unknown>,
     depth: number,
     budget: UnwrapBudget
 ): Map<unknown, unknown> {
     const size = readIntrinsicSlotNumber(val, mapSizeDesc)
     consumeUnwrapBudget(budget, 1 + size * 2)
-    seen.set(val, val)
-    let out: Map<unknown, unknown> | undefined =
-        val !== originalRef ? new Map<unknown, unknown>() : undefined
-    if (out !== undefined) seen.set(val, out)
-    const entries: [unknown, unknown][] = []
-    let idx = 0
-    for (const [k, v] of Map.prototype.entries.call(val)) {
-        entries.push([k, v])
-        const nextK = deepUnwrapResultProxies(k, seen, depth + 1, budget)
-        const nextV = deepUnwrapResultProxies(v, seen, depth + 1, budget)
-        if (out === undefined && (nextK !== k || nextV !== v)) {
-            out = new Map<unknown, unknown>()
-            for (let j = 0; j < idx; j++) {
-                const pair = entries[j]
-                if (pair !== undefined) out.set(pair[0], pair[1])
-            }
-            seen.set(val, out)
-        }
-        if (out !== undefined) out.set(nextK, nextV)
-        idx++
+    const out = new Map<unknown, unknown>()
+    seen.set(val, out)
+    const pairs = Array.from(Map.prototype.entries.call(val))
+    if (pairs.length > size) {
+        throw new RangeError('RPC Map mutated during unwrap')
     }
-    return out ?? val
+    for (const [k, v] of pairs) {
+        out.set(
+            deepUnwrapResultProxies(k, seen, depth + 1, budget),
+            deepUnwrapResultProxies(v, seen, depth + 1, budget)
+        )
+    }
+    return out
 }
 
 function unwrapSetContainer(
     val: Set<unknown>,
-    originalRef: unknown,
     seen: WeakMap<object, unknown>,
     depth: number,
     budget: UnwrapBudget
 ): Set<unknown> {
     const size = readIntrinsicSlotNumber(val, setSizeDesc)
     consumeUnwrapBudget(budget, 1 + size)
-    seen.set(val, val)
-    let out: Set<unknown> | undefined = val !== originalRef ? new Set<unknown>() : undefined
-    if (out !== undefined) seen.set(val, out)
-    const items: unknown[] = []
-    let idx = 0
-    for (const item of Set.prototype.values.call(val)) {
-        items.push(item)
-        const next = deepUnwrapResultProxies(item, seen, depth + 1, budget)
-        if (out === undefined && next !== item) {
-            out = new Set<unknown>()
-            for (let j = 0; j < idx; j++) out.add(items[j])
-            seen.set(val, out)
-        }
-        if (out !== undefined) out.add(next)
-        idx++
+    const out = new Set<unknown>()
+    seen.set(val, out)
+    const items = Array.from(Set.prototype.values.call(val))
+    if (items.length > size) {
+        throw new RangeError('RPC Set mutated during unwrap')
     }
-    return out ?? val
+    for (const item of items) {
+        out.add(deepUnwrapResultProxies(item, seen, depth + 1, budget))
+    }
+    return out
 }
 
 function tryUnboxBoxedPrimitive(
@@ -183,9 +195,7 @@ function tryUnboxBoxedPrimitive(
 ): { unboxed: string | number | boolean | bigint } | null {
     if (utilTypes.isStringObject(val)) {
         const prim = String.prototype.valueOf.call(val)
-        if (prim.length > MAX_RPC_STRING_CHARS) {
-            throw new RangeError('RPC string argument exceeds maximum size')
-        }
+        consumeStringBudget(budget, prim.length)
         consumeUnwrapBudget(budget, 1 + prim.length)
         return { unboxed: prim }
     }
@@ -198,8 +208,10 @@ function tryUnboxBoxedPrimitive(
         return { unboxed: Boolean.prototype.valueOf.call(val) }
     }
     if (utilTypes.isBigIntObject(val)) {
+        const prim = BigInt.prototype.valueOf.call(val)
+        assertSafeBigInt(prim)
         consumeUnwrapBudget(budget, 1)
-        return { unboxed: BigInt.prototype.valueOf.call(val) }
+        return { unboxed: prim }
     }
     return null
 }
@@ -220,8 +232,11 @@ function budgetAndRecurseError(
         ['message', rawMsg],
         ['stack', rawStack],
     ] as const) {
-        if (typeof s === 'string' && s.length > MAX_ERROR_STR_CHARS) {
-            throw new RangeError(`RPC Error.${field} exceeds maximum length`)
+        if (typeof s === 'string') {
+            if (s.length > MAX_ERROR_STR_CHARS) {
+                throw new RangeError(`RPC Error.${field} exceeds maximum length`)
+            }
+            consumeStringBudget(budget, s.length)
         }
     }
     const clonedErr = new Error(typeof rawMsg === 'string' ? rawMsg : '')
@@ -249,6 +264,7 @@ function budgetAndRecurseError(
     }
     for (const k of keys) {
         if (k === 'name' || k === 'message' || k === 'stack') continue
+        consumeStringBudget(budget, k.length)
         const nextVal = deepUnwrapResultProxies(Reflect.get(val, k), seen, depth + 1, budget)
         Object.defineProperty(clonedErr, k, {
             value: nextVal,
@@ -266,10 +282,11 @@ function unwrapArrayContainer(
     depth: number,
     budget: UnwrapBudget
 ): unknown[] {
-    consumeUnwrapBudget(budget, arr.length)
-    const out = new Array<unknown>(arr.length)
+    const len = arr.length
+    consumeUnwrapBudget(budget, len)
+    const out = new Array<unknown>(len)
     seen.set(arr, out)
-    for (let i = 0; i < arr.length; i++) {
+    for (let i = 0; i < len; i++) {
         out[i] = deepUnwrapResultProxies(arr[i], seen, depth + 1, budget)
     }
     return out
@@ -286,6 +303,7 @@ function unwrapPlainObject(
     const out: Record<string, unknown> = {}
     seen.set(unwrapped, out)
     for (const k of keys) {
+        consumeStringBudget(budget, k.length)
         const next = deepUnwrapResultProxies(Reflect.get(unwrapped, k), seen, depth + 1, budget)
         if (k === '__proto__') {
             Object.defineProperty(out, k, {
@@ -305,15 +323,25 @@ function deepUnwrapResultProxies(
     val: unknown,
     seen: WeakMap<object, unknown>,
     depth = 0,
-    budget: UnwrapBudget = { count: 0 }
+    budget: UnwrapBudget = { count: 0, stringChars: 0 }
 ): unknown {
-    if (typeof val === 'string' && val.length > MAX_RPC_STRING_CHARS) {
-        throw new RangeError('RPC string argument exceeds maximum size')
+    if (typeof val === 'string') {
+        consumeStringBudget(budget, val.length)
+        return val
+    }
+    if (typeof val === 'bigint') {
+        assertSafeBigInt(val)
+        return val
     }
     if (val === null || typeof val !== 'object') return val
     const unwrapped = unwrapResultProxy(val)
-    if (typeof unwrapped === 'string' && unwrapped.length > MAX_RPC_STRING_CHARS) {
-        throw new RangeError('RPC string argument exceeds maximum size')
+    if (typeof unwrapped === 'string') {
+        consumeStringBudget(budget, unwrapped.length)
+        return unwrapped
+    }
+    if (typeof unwrapped === 'bigint') {
+        assertSafeBigInt(unwrapped)
+        return unwrapped
     }
     if (unwrapped === null || typeof unwrapped !== 'object') return unwrapped
     if (depth > MAX_UNWRAP_DEPTH) {
@@ -331,10 +359,10 @@ function deepUnwrapResultProxies(
     if (unboxed !== null) return unboxed.unboxed
     if (tryBudgetPassthroughLeaf(unwrapped, budget)) return unwrapped
     if (utilTypes.isMap(unwrapped)) {
-        return unwrapMapContainer(unwrapped, val, seen, depth, budget)
+        return unwrapMapContainer(unwrapped, seen, depth, budget)
     }
     if (utilTypes.isSet(unwrapped)) {
-        return unwrapSetContainer(unwrapped, val, seen, depth, budget)
+        return unwrapSetContainer(unwrapped, seen, depth, budget)
     }
     if (utilTypes.isNativeError(unwrapped)) {
         return budgetAndRecurseError(unwrapped, seen, depth, budget)
@@ -350,13 +378,18 @@ export interface ExecutionRpcBridge {
 
 function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest, 'id'> {
     if (payload.args.length === 0) return payload
-    const unwrapBudget: UnwrapBudget = { count: 0 }
+    const unwrapBudget: UnwrapBudget = { count: 0, stringChars: 0 }
     let seen: WeakMap<object, unknown> | undefined
     return {
         ...payload,
         args: payload.args.map((arg) => {
-            if (typeof arg === 'string' && arg.length > MAX_RPC_STRING_CHARS) {
-                throw new RangeError('RPC string argument exceeds maximum size')
+            if (typeof arg === 'string') {
+                consumeStringBudget(unwrapBudget, arg.length)
+                return arg
+            }
+            if (typeof arg === 'bigint') {
+                assertSafeBigInt(arg)
+                return arg
             }
             if (arg === null || typeof arg !== 'object') return arg
             seen ??= new WeakMap<object, unknown>()

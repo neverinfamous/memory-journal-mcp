@@ -443,6 +443,6 @@ describe('Pass 91 Audit — Pass 12 Remediations', () => {
             for (const { ev, fn } of addedListeners) process.off(ev, fn)
         }
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass166')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass167')
     })
 })

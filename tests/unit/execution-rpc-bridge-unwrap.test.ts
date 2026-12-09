@@ -234,4 +234,99 @@ describe('createExecutionRpcBridge proxy unwrapping', () => {
             hostPort.close()
         }
     })
+
+    it('blocks mutation-during-iteration (B4-H1), self-referential Map/Set TOCTOU (B4-H2), and cumulative string/RegExp/BigInt (B4-H3)', async () => {
+        const { port1: hostPort, port2: workerPort } = new MessageChannel()
+        const bridge = createExecutionRpcBridge(workerPort)
+        let posted = false
+        hostPort.on('message', (msg: RpcRequest) => {
+            posted = true
+            hostPort.postMessage({ id: msg.id, result: { success: true, echoed: msg.args } })
+        })
+        try {
+            // B4-H1: Array length snapshotted before getter runs
+            const mutArr: unknown[] = [
+                {
+                    get x() {
+                        for (let i = 0; i < 100; i++) mutArr.push('extra')
+                        return 1
+                    },
+                },
+            ]
+            const arrRes = (await bridge.sendRpcRequest({
+                group: 'core',
+                method: 'getRecentEntries',
+                args: [mutArr],
+            })) as { echoed: unknown[][] }
+            expect(arrRes.echoed[0]).toEqual([{ x: 1 }])
+
+            // B4-H2: Self-referential Map & Set resolve self to cloned out and invoke getter once
+            let mapCalls = 0
+            const mapEvil = {
+                get p() {
+                    mapCalls++
+                    return mapCalls === 1 ? 'ok' : new Uint8Array(64_000)
+                },
+            }
+            const selfMap = new Map<string, unknown>()
+            selfMap.set('self', selfMap)
+            selfMap.set('evil', mapEvil)
+            await bridge.sendRpcRequest({
+                group: 'core',
+                method: 'getRecentEntries',
+                args: [selfMap],
+            })
+            expect(mapCalls).toBe(1)
+
+            let setCalls = 0
+            const setEvil = {
+                get p() {
+                    setCalls++
+                    return setCalls === 1 ? 'ok' : new Uint8Array(64_000)
+                },
+            }
+            const selfSet = new Set<unknown>()
+            selfSet.add(selfSet)
+            selfSet.add(setEvil)
+            await bridge.sendRpcRequest({
+                group: 'core',
+                method: 'getRecentEntries',
+                args: [selfSet],
+            })
+            expect(setCalls).toBe(1)
+
+            // B4-H3: Cumulative string chars, huge RegExp source, and huge BigInt rejected
+            expect(posted).toBe(true)
+            posted = false
+            const repeated5M = 'a'.repeat(5_000_000)
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'getRecentEntries',
+                    args: [[repeated5M, repeated5M]],
+                })
+            ).rejects.toThrow(RangeError)
+
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'getRecentEntries',
+                    args: [new RegExp('a'.repeat(6_000_000))],
+                })
+            ).rejects.toThrow(RangeError)
+
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'getRecentEntries',
+                    args: [1n << 10_000n],
+                })
+            ).rejects.toThrow(RangeError)
+
+            expect(posted).toBe(false)
+        } finally {
+            bridge.closeBridge('test cleanup')
+            hostPort.close()
+        }
+    })
 })

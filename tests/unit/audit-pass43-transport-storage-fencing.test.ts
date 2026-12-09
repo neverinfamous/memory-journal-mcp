@@ -290,13 +290,13 @@ describe('Pass 43 Audit — Transport, Scope Parity, Secrets, Egress, Storage & 
         )
         expect(bucket241.sql).toContain('json_each(?)')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass166')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass167')
         const secDef = getSecurityAuditPromptDefinition()
         const rendered = await Promise.resolve(
             secDef.handler({ target: 'memory-journal-mcp' }, db)
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass166')
+        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass167')
         expect(text).toContain('O_NOFOLLOW')
         expect(text).toContain('fec0::/10')
     })
