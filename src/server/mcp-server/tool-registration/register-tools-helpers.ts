@@ -2,7 +2,15 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { readResource } from '../../../handlers/resources/index.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
-import { ResourceNotFoundError, ValidationError } from '../../../types/errors.js'
+import {
+    AuthorizationError,
+    ConfigurationError,
+    PermissionError,
+    ResourceNotFoundError,
+    ValidationError,
+} from '../../../types/errors.js'
+import { InsufficientScopeError } from '../../../auth/errors.js'
+import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { logger } from '../../../utils/logger.js'
@@ -377,19 +385,34 @@ function normalizeRfc3339(ts: string): string {
  * Map domain/validation resource-read exceptions to JSON-RPC ProtocolError codes.
  */
 function mapResourceReadError(error: unknown): never {
-    if (error instanceof ProtocolError) {
+    if (
+        error instanceof ProtocolError ||
+        error instanceof InsufficientScopeError ||
+        error instanceof PermissionError ||
+        error instanceof AuthorizationError ||
+        error instanceof ConfigurationError
+    ) {
         throw error
     }
     if (error instanceof ResourceNotFoundError) {
-        throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
+        throw new ProtocolError(
+            ProtocolErrorCode.ResourceNotFound,
+            sanitizeErrorForLogging(error.message)
+        )
     }
     if (error instanceof ValidationError) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            sanitizeErrorForLogging(error.message)
+        )
     }
     if (error instanceof z.ZodError) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, formatZodError(error))
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            sanitizeErrorForLogging(formatZodError(error))
+        )
     }
-    throw error
+    throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)
 }
 
 /**

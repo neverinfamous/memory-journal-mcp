@@ -74,6 +74,41 @@ describe('Registration Helpers', () => {
             }
             expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
         })
+
+        it('sanitizes unexpected internal errors to ProtocolError(-32603) in createResourceReadHandler', async () => {
+            const runtime = new ServerRuntime()
+            const readHandler = createResourceReadHandler(
+                {
+                    db: {
+                        getRecentEntries: () => {
+                            throw new Error('Bearer ghp_secretToken12345 at C:\\Users\\dev\\journal.db')
+                        },
+                    } as unknown as IDatabaseAdapter,
+                    vectorManager: undefined,
+                    github: undefined,
+                    teamDb: null,
+                    runtime,
+                    configManager: {
+                        getConfig: () => ({
+                            toolFilterConfig: {
+                                enabledTools: new Set<string>(),
+                                rules: [],
+                            },
+                            briefingConfig: {},
+                        }),
+                    },
+                } as unknown as ServerContext,
+                {} as ServerOptions
+            )
+
+            await expect(readHandler(new URL('memory://recent'), 'application/json')).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError &&
+                    err.code === ProtocolErrorCode.InternalError &&
+                    !err.message.includes('ghp_secretToken12345') &&
+                    !err.message.includes('C:\\Users\\dev')
+            )
+        })
     })
 
     describe('registerPrompts', () => {
