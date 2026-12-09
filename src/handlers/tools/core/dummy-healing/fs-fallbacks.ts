@@ -324,6 +324,16 @@ export async function handleListDir(
         }
     }
 
+    if (targetDir === undefined && context?.config?.runtime?.networkTransport === true) {
+        return {
+            success: false,
+            error: `🛠️ AUTONOMOUS HEALING: '${toolName}' requires an explicit directory path ('dir_path' or 'path') on network transport.`,
+            code: 'VALIDATION_ERROR',
+            category: 'validation',
+            recoverable: true,
+        }
+    }
+
     const dirToRead = targetDir !== undefined ? path.resolve(targetDir.trim()) : process.cwd()
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     try {

@@ -4,7 +4,68 @@
  * rejects structures exceeding `MAX_ESTIMATE_DEPTH` without falling back to `JSON.stringify`.
  */
 
+import * as utilTypes from 'node:util/types'
+
 export const MAX_ESTIMATE_DEPTH = 64
+
+const typedArrayProto: unknown = Object.getPrototypeOf(Uint8Array.prototype)
+const typedArrayBufferDesc =
+    typeof typedArrayProto === 'object' && typedArrayProto !== null
+        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')
+        : undefined
+const dataViewBufferDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer')
+const arrayBufferByteLengthDesc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')
+const sharedArrayBufferByteLengthDesc =
+    typeof SharedArrayBuffer !== 'undefined'
+        ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        : undefined
+
+function readIntrinsicBufferBytes(val: object): number | null {
+    const readBufSize = (buf: unknown): number | null => {
+        if (buf === null || typeof buf !== 'object') return null
+        for (const desc of [arrayBufferByteLengthDesc, sharedArrayBufferByteLengthDesc]) {
+            if (desc?.get === undefined) continue
+            try {
+                const n: unknown = desc.get.call(buf)
+                if (typeof n === 'number' && Number.isFinite(n) && n >= 0) return n
+            } catch {
+                // Try next descriptor
+            }
+        }
+        return null
+    }
+    if (utilTypes.isAnyArrayBuffer(val)) return readBufSize(val)
+    if (utilTypes.isTypedArray(val) && typedArrayBufferDesc?.get !== undefined) {
+        return readBufSize(typedArrayBufferDesc.get.call(val))
+    }
+    if (utilTypes.isDataView(val) && dataViewBufferDesc?.get !== undefined) {
+        return readBufSize(dataViewBufferDesc.get.call(val))
+    }
+    return null
+}
+
+function estimateErrorByteBounds(
+    val: object,
+    limitBytes: number,
+    seen: Set<unknown>,
+    depth: number
+): { lowerBytes: number; exactBytes: number | null; circular?: boolean; overDepth?: boolean } {
+    let errLower = 2
+    for (const field of ['message', 'stack'] as const) {
+        const s: unknown = Reflect.get(val, field)
+        if (typeof s === 'string') errLower += Buffer.byteLength(s, 'utf-8') + field.length + 4
+    }
+    for (const extraField of ['cause', 'errors'] as const) {
+        const extra: unknown = Reflect.get(val, extraField)
+        if (extra !== undefined) {
+            const sub = estimateSerializedByteBounds(extra, limitBytes, seen, depth + 1)
+            if (sub.circular === true || sub.overDepth === true) return sub
+            errLower += sub.lowerBytes
+        }
+    }
+    seen.delete(val)
+    return { lowerBytes: errLower, exactBytes: null }
+}
 
 export function estimateSerializedByteBounds(
     val: unknown,
@@ -29,6 +90,18 @@ export function estimateSerializedByteBounds(
     if ('toJSON' in val && typeof Reflect.get(val, 'toJSON') === 'function') {
         seen.delete(val)
         return { lowerBytes: 0, exactBytes: null }
+    }
+
+    const bufferBytes = readIntrinsicBufferBytes(val)
+    if (bufferBytes !== null) {
+        seen.delete(val)
+        return bufferBytes > limitBytes
+            ? { lowerBytes: bufferBytes, exactBytes: null }
+            : { lowerBytes: 2, exactBytes: bufferBytes * 4 + 2 }
+    }
+
+    if (utilTypes.isNativeError(val)) {
+        return estimateErrorByteBounds(val, limitBytes, seen, depth)
     }
 
     let lowerBytes = 2

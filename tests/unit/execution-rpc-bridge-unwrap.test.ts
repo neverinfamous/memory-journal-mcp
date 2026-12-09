@@ -136,4 +136,56 @@ describe('createExecutionRpcBridge proxy unwrapping', () => {
             hostPort.close()
         }
     })
+
+    it('rejects shadowed byteLength/NaN/negative, 1-byte buffer slices, and nested Map/Set/Error payloads (B-H2)', async () => {
+        const { port1: hostPort, port2: workerPort } = new MessageChannel()
+        const bridge = createExecutionRpcBridge(workerPort)
+        let posted = false
+        hostPort.on('message', () => {
+            posted = true
+        })
+        try {
+            const shadowed = new ArrayBuffer(64_000)
+            Object.defineProperty(shadowed, 'byteLength', { value: 0 })
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [shadowed] })
+            ).rejects.toThrow(RangeError)
+
+            const shadowedNan = new ArrayBuffer(64_000)
+            Object.defineProperty(shadowedNan, 'byteLength', { value: Number.NaN })
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [shadowedNan] })
+            ).rejects.toThrow(RangeError)
+
+            const sliceView = new Uint8Array(new ArrayBuffer(64_000), 0, 1)
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [sliceView] })
+            ).rejects.toThrow(RangeError)
+
+            const dataViewSlice = new DataView(new ArrayBuffer(64_000), 0, 1)
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [dataViewSlice] })
+            ).rejects.toThrow(RangeError)
+
+            const mapWithBuf = new Map<number, unknown>([[0, new ArrayBuffer(64_000)]])
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [mapWithBuf] })
+            ).rejects.toThrow(RangeError)
+
+            const setWithBuf = new Set<unknown>([new ArrayBuffer(64_000)])
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [setWithBuf] })
+            ).rejects.toThrow(RangeError)
+
+            const errWithCause = new Error('x', { cause: new ArrayBuffer(64_000) })
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [errWithCause] })
+            ).rejects.toThrow(RangeError)
+
+            expect(posted).toBe(false)
+        } finally {
+            bridge.closeBridge('test cleanup')
+            hostPort.close()
+        }
+    })
 })

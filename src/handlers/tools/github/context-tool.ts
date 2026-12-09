@@ -39,6 +39,7 @@ async function executeGitHubContext(
 
     let targetGithub: GitHubIntegration
     let target: { owner: string; repo: string } | undefined
+    let skipLocalGit = false
     const configuredWs = context.config?.defaultWorkspaceId?.trim()
     const hasConcreteDefaultWs =
         configuredWs !== undefined &&
@@ -64,9 +65,11 @@ async function executeGitHubContext(
     } else {
         targetGithub = resolved.github
         target = { owner: resolved.owner, repo: resolved.repo }
+        skipLocalGit =
+            context.config?.runtime?.networkTransport === true && !resolved.usedRegistryGithub
     }
 
-    const ctx = await targetGithub.getRepoContext(undefined, target)
+    const ctx = await targetGithub.getRepoContext(undefined, target, { skipLocalGit })
     const sanitizedRemoteUrl = sanitizeRemoteUrl(ctx.remoteUrl)
     return {
         repoName:

@@ -132,6 +132,18 @@ async function resolveToolGitHubInstance(
         ((effectiveRepo !== undefined && effectiveRepo !== '') ||
             inputWorkspaceId?.trim().toLowerCase() !== 'default')
     ) {
+        const isNetwork = context.config?.runtime?.networkTransport === true
+        if (
+            isNetwork &&
+            matchedRegistryKey === undefined &&
+            (parsedOwner === undefined ||
+                parsedOwner.trim() === '' ||
+                (requireRepo && (!effectiveRepo || effectiveRepo === '')))
+        ) {
+            return githubScopeValidationError(
+                'Network transport requires an explicit owner/repo, registered workspace_id, or registered project_number.'
+            )
+        }
         const targetScope = !effectiveRepo
             ? (matchedRegistryKey ?? effectiveWorkspaceScope)
             : undefined
@@ -152,14 +164,6 @@ async function resolveToolGitHubInstance(
         ) {
             return githubScopeValidationError(
                 `project_number ${String(inputProjectNumber)} is not registered in projectRegistry. Provide repo (owner/repo) or a registered workspace_id.`
-            )
-        } else if (
-            context.config?.runtime?.networkTransport === true &&
-            matchedRegistryKey === undefined &&
-            (!effectiveRepo || effectiveRepo === '')
-        ) {
-            return githubScopeValidationError(
-                'Network transport requires an explicit repo (owner/repo), registered workspace_id, or registered project_number.'
             )
         }
         toolGithub = context.github
@@ -287,9 +291,14 @@ export async function resolveOwner(
         false
     )
     if ('error' in resolvedScope) return resolvedScope
-    const { parsedOwner, effectiveRepo, scopeRes, github: toolGithub } = resolvedScope
+    const { parsedOwner, effectiveRepo, scopeRes, github: toolGithub, usedRegistryGithub } =
+        resolvedScope
 
-    const repoInfo = await toolGithub.getRepoInfo()
+    const suppressLocalRepoInfo =
+        context.config?.runtime?.networkTransport === true && !usedRegistryGithub
+    const repoInfo = suppressLocalRepoInfo
+        ? { owner: null, repo: null }
+        : await toolGithub.getRepoInfo()
     const detectedOwner = repoInfo.owner
     const nestedOwnerErr = checkNestedRpcOwnerConflict(
         parsedOwner,
@@ -377,6 +386,7 @@ export async function resolveOwnerRepo(
           detectedOwner: string | null
           detectedRepo: string | null
           github: GitHubIntegration
+          usedRegistryGithub: boolean
       }
     | { error: true; response: Record<string, unknown> }
 > {
@@ -391,7 +401,11 @@ export async function resolveOwnerRepo(
     if ('error' in resolvedScope) return resolvedScope
     const { parsedOwner, effectiveRepo, scopeRes, github: toolGithub, usedRegistryGithub } = resolvedScope
 
-    const repoInfo = await toolGithub.getRepoInfo()
+    const suppressLocalRepoInfo =
+        context.config?.runtime?.networkTransport === true && !usedRegistryGithub
+    const repoInfo = suppressLocalRepoInfo
+        ? { owner: null, repo: null }
+        : await toolGithub.getRepoInfo()
     const detectedOwner = repoInfo.owner
     const detectedRepo = repoInfo.repo
     const nestedOwnerErr = checkNestedRpcOwnerConflict(
@@ -422,7 +436,7 @@ export async function resolveOwnerRepo(
         return githubScopeValidationError('Invalid GitHub owner or repository slug.')
     }
 
-    return { owner, repo, detectedOwner, detectedRepo, github: toolGithub }
+    return { owner, repo, detectedOwner, detectedRepo, github: toolGithub, usedRegistryGithub }
 }
 
 /**

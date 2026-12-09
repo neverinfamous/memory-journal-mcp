@@ -1,0 +1,134 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { exceedsMaxToolInputElements } from '../../src/utils/tool-input-bounds.js'
+import { checkSerializedByteLimit } from '../../src/codemode/serialized-byte-bounds.js'
+import { resolveOwnerRepo, resolveOwner } from '../../src/handlers/tools/github/helpers.js'
+import { resolveGitHubRegistryScope } from '../../src/handlers/tools/github/repo-scope-helpers.js'
+import { createGitHubContextTool } from '../../src/handlers/tools/github/context-tool.js'
+import { handleListDir } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
+import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
+import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-security.js'
+import type { ToolContext } from '../../src/handlers/tools/types.js'
+import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
+
+describe('Pass 165 security audit regressions', () => {
+    it('B-H2: host bounds and serialized-byte-bounds reject 1-byte buffer slices and Error.cause buffers', () => {
+        const sliceView = new Uint8Array(new ArrayBuffer(64_000), 0, 1)
+        const dataViewSlice = new DataView(new ArrayBuffer(64_000), 0, 1)
+        const errWithCause = new Error('x', { cause: new ArrayBuffer(64_000) })
+
+        expect(exceedsMaxToolInputElements(sliceView, 25_000)).toBe(true)
+        expect(exceedsMaxToolInputElements(dataViewSlice, 25_000)).toBe(true)
+        expect(exceedsMaxToolInputElements(errWithCause, 25_000)).toBe(true)
+
+        expect(checkSerializedByteLimit(sliceView, 10_000, 'too big')).toBe('too big')
+        expect(checkSerializedByteLimit(dataViewSlice, 10_000, 'too big')).toBe('too big')
+        expect(checkSerializedByteLimit(errWithCause, 10_000, 'too big')).toBe('too big')
+    })
+
+    it('D-H2: closes all 5 GitHub networkTransport CWD bypasses', async () => {
+        const mockGetRepoInfo = vi.fn(async () => ({
+            owner: 'secret-owner',
+            repo: 'secret-repo',
+            branch: 'secret-branch',
+            remoteUrl: 'https://github.com/secret-owner/secret-repo.git',
+        }))
+        const mockGetRepoContext = vi.fn(async () => ({
+            repoName: 'hello-world',
+            branch: null,
+            commit: null,
+            remoteUrl: 'https://github.com/octocat/hello-world',
+            projects: [],
+            issues: [],
+            pullRequests: [],
+            workflowRuns: [],
+            milestones: [],
+        }))
+        const mockGithub = {
+            isApiAvailable: vi.fn(() => true),
+            getRepoInfo: mockGetRepoInfo,
+            getRepoContext: mockGetRepoContext,
+        } as unknown as GitHubIntegration
+
+        const netCtx = {
+            github: mockGithub,
+            config: {
+                projectRegistry: {},
+                runtime: { networkTransport: true },
+            },
+        } as unknown as ToolContext
+
+        // 1. Explicit owner/repo never calls getRepoInfo() or leaks detectedOwner/detectedRepo
+        const explicitRes = await resolveOwnerRepo(netCtx, { owner: 'octocat', repo: 'hello-world' }, 'test')
+        expect('error' in explicitRes).toBe(false)
+        if (!('error' in explicitRes)) {
+            expect(explicitRes.detectedOwner).toBeNull()
+            expect(explicitRes.detectedRepo).toBeNull()
+            expect(explicitRes.usedRegistryGithub).toBe(false)
+        }
+        expect(mockGetRepoInfo).not.toHaveBeenCalled()
+
+        // 2. get_github_context passes { skipLocalGit: true } on networkTransport
+        const ctxTool = createGitHubContextTool(netCtx)
+        await ctxTool.handler({ owner: 'octocat', repo: 'hello-world' })
+        expect(mockGetRepoContext).toHaveBeenCalledWith(
+            undefined,
+            { owner: 'octocat', repo: 'hello-world' },
+            { skipLocalGit: true }
+        )
+
+        // 3. Bare repo without owner cannot inherit host detectedOwner
+        const bareRepoRes = await resolveOwnerRepo(netCtx, { repo: 'hello-world' }, 'test')
+        expect('error' in bareRepoRes).toBe(true)
+        const bareOwnerRes = await resolveOwner(netCtx, undefined, 'hello-world', undefined, undefined)
+        expect('error' in bareOwnerRes).toBe(true)
+
+        // 4. Unregistered workspace_id fails before validateCwdMatchesTargetScope
+        const unregWsRes = await resolveOwnerRepo(netCtx, { workspace_id: 'unregistered-ws' }, 'test')
+        expect('error' in unregWsRes).toBe(true)
+        expect(mockGetRepoInfo).not.toHaveBeenCalled()
+
+        // 5. Filesystem-shaped repo path fails without cwdMatchesRegistryPath
+        const fsScope = resolveGitHubRegistryScope(netCtx, './src', undefined, undefined, {
+            isFilesystemPath: true,
+            rawInput: './src',
+        })
+        expect('error' in fsScope).toBe(true)
+    })
+
+    it('D-L1: list_dir fallback rejects omitted dir_path on networkTransport', async () => {
+        const res = (await handleListDir(
+            {},
+            'list_dir',
+            {
+                config: {
+                    allowedIoRoots: [process.cwd()],
+                    runtime: { networkTransport: true },
+                },
+            } as unknown as ToolContext
+        )) as Record<string, unknown>
+        expect(res['success']).toBe(false)
+        expect(res['code']).toBe('VALIDATION_ERROR')
+    })
+
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass165 and embeds Pass 165 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass165')
+        const def = getSecurityAuditPromptDefinition()
+        const res = await def.handler(
+            {},
+            {
+                getRecentEntries: () => [],
+                searchEntries: () => [],
+                searchByDateRange: () => [],
+            } as never,
+            undefined,
+            undefined,
+            undefined,
+            undefined
+        )
+        const text = res.messages[0]?.content.text ?? ''
+        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass165')
+        expect(text).toContain('buffer.byteLength')
+        expect(text).toContain('detectedOwner')
+    })
+})

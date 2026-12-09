@@ -34,6 +34,15 @@ const typedArrayLengthDesc =
     typedArrayProto !== null && typeof typedArrayProto === 'object'
         ? Object.getOwnPropertyDescriptor(typedArrayProto, 'length')
         : undefined
+const typedArrayByteLengthDesc =
+    typedArrayProto !== null && typeof typedArrayProto === 'object'
+        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')
+        : undefined
+const typedArrayBufferDesc =
+    typedArrayProto !== null && typeof typedArrayProto === 'object'
+        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')
+        : undefined
+const dataViewBufferDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer')
 const byteLengthDescriptors = [
     Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength'),
     Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength'),
@@ -42,11 +51,34 @@ const byteLengthDescriptors = [
         : undefined,
 ] as const
 
+function readBufferByteLengthFromDescriptors(buf: unknown): number {
+    if (buf === null || typeof buf !== 'object') return 0
+    for (const desc of byteLengthDescriptors.slice(1)) {
+        if (desc === undefined) continue
+        try {
+            const len: unknown = desc.get?.call(buf)
+            if (typeof len === 'number') return safeNonNegativeInt(len)
+        } catch {
+            // Try next buffer intrinsic
+        }
+    }
+    return 0
+}
+
 function tryReadTypedArrayLength(cur: object): number | null {
     if (!utilTypes.isTypedArray(cur) || typedArrayLengthDesc === undefined) return null
     try {
         const len: unknown = typedArrayLengthDesc.get?.call(cur)
-        return typeof len === 'number' ? safeNonNegativeInt(len) : null
+        const byteLen: unknown = typedArrayByteLengthDesc?.get?.call(cur)
+        const buf: unknown = typedArrayBufferDesc?.get?.call(cur)
+        const backingByteLen = readBufferByteLengthFromDescriptors(buf)
+        return typeof len === 'number'
+            ? Math.max(
+                  safeNonNegativeInt(len),
+                  typeof byteLen === 'number' ? safeNonNegativeInt(byteLen) : 0,
+                  backingByteLen
+              )
+            : null
     } catch {
         return null
     }
@@ -69,11 +101,19 @@ function tryReadBoxedStringLength(cur: object): number | null {
 
 function tryReadByteBufferLength(cur: object): number | null {
     if (!utilTypes.isDataView(cur) && !utilTypes.isAnyArrayBuffer(cur)) return null
+    let backingByteLen = 0
+    if (utilTypes.isDataView(cur) && dataViewBufferDesc?.get !== undefined) {
+        try {
+            backingByteLen = readBufferByteLengthFromDescriptors(dataViewBufferDesc.get.call(cur))
+        } catch {
+            backingByteLen = 0
+        }
+    }
     for (const desc of byteLengthDescriptors) {
         if (desc === undefined) continue
         try {
             const len: unknown = desc.get?.call(cur)
-            if (typeof len === 'number') return safeNonNegativeInt(len)
+            if (typeof len === 'number') return Math.max(safeNonNegativeInt(len), backingByteLen)
         } catch {
             // Internal slot mismatch; try next byte-backed intrinsic
         }
@@ -145,6 +185,29 @@ function pushObjectChildren(
     active.add(cur)
     ancestors.push(cur)
     stack.push(POP_ANCESTOR)
+}
+
+function visitNativeErrorNode(
+    cur: object,
+    maxElements: number,
+    state: { count: number },
+    stack: unknown[],
+    ancestors: object[],
+    active: WeakSet<object>
+): boolean {
+    const msg: unknown = Reflect.get(cur, 'message')
+    const stk: unknown = Reflect.get(cur, 'stack')
+    const msgCost = typeof msg === 'string' && msg.length > 65_536 ? maxElements + 1 : 0
+    const stkCost = typeof stk === 'string' && stk.length > 65_536 ? maxElements + 1 : 0
+    state.count += 1 + msgCost + stkCost
+    if (state.count > maxElements) return true
+    pushObjectChildren(cur, stack, ancestors, active)
+    const cause: unknown = Reflect.get(cur, 'cause')
+    if (cause !== null && typeof cause === 'object') stack.push(cause)
+    const aggErrors: unknown = Reflect.get(cur, 'errors')
+    if (aggErrors !== null && typeof aggErrors === 'object') stack.push(aggErrors)
+    state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
+    return state.count > maxElements
 }
 
 function visitInputContainerNode(
@@ -219,6 +282,7 @@ function visitInputContainerNode(
         }
         return false
     }
+    if (utilTypes.isNativeError(cur)) return visitNativeErrorNode(cur, maxElements, state, stack, ancestors, active)
     pushObjectChildren(cur, stack, ancestors, active)
     state.count += 1
     if (state.count > maxElements) return true

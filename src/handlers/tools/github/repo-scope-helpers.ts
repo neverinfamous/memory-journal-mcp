@@ -194,7 +194,8 @@ export function resolveProjectNumber(
 function resolveFilesystemRegistryKey(
     slug: ParsedRepoSlug,
     registry: Registry | undefined,
-    inputWorkspaceId: string | undefined
+    inputWorkspaceId: string | undefined,
+    networkTransport = false
 ): { key: string | undefined } | { error: true; response: Record<string, unknown> } {
     if (slug.invalidPath === true) {
         return githubScopeValidationError(
@@ -227,6 +228,12 @@ function resolveFilesystemRegistryKey(
                 return { key: leafKey }
             }
         }
+        return githubScopeValidationError(
+            `Repository path '${rawPath}' is not registered in projectRegistry.`
+        )
+    }
+
+    if (networkTransport) {
         return githubScopeValidationError(
             `Repository path '${rawPath}' is not registered in projectRegistry.`
         )
@@ -357,7 +364,12 @@ export function resolveGitHubRegistryScope(
     const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
     let fsMatchedKey: string | undefined
     if (slug?.isFilesystemPath === true) {
-        const fsRes = resolveFilesystemRegistryKey(slug, registry, inputWorkspaceId)
+        const fsRes = resolveFilesystemRegistryKey(
+            slug,
+            registry,
+            inputWorkspaceId,
+            context.config?.runtime?.networkTransport === true
+        )
         if ('error' in fsRes) return fsRes
         fsMatchedKey = fsRes.key
     }
