@@ -144,11 +144,12 @@ async function executeUpdateEntry(
     let indexStatus: string | undefined
     let warning: string | undefined
     if (
-        input.content !== undefined ||
-        targetWorkspaceId !== undefined ||
-        input.tags !== undefined ||
-        input.entry_type !== undefined ||
-        input.anchors !== undefined
+        input.auto_index !== false &&
+        (input.content !== undefined ||
+            targetWorkspaceId !== undefined ||
+            input.tags !== undefined ||
+            input.entry_type !== undefined ||
+            input.anchors !== undefined)
     ) {
         indexStatus = await autoIndexEntry(vectorManager, db, entry, entry.workspaceId ?? scope.wsId)
         if (indexStatus === 'failed') {

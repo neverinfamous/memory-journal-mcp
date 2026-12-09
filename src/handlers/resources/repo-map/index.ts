@@ -112,9 +112,13 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
     const seenKeys = new Set<string>()
     for (const key of params.keys()) {
         if (!ALLOWED_REPO_MAP_QUERY_KEYS.has(key)) {
+            const pinHint =
+                key === 'pin_session'
+                    ? ' memory://repo-map is stateless (never pins session scope); omit pin_session.'
+                    : ''
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
-                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for memory://repo-map. Supported parameters: path, depth, max_entries, include_git, include_anchors.`
+                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for memory://repo-map.${pinHint} Supported parameters: path, depth, max_entries, include_git, include_anchors.`
             )
         }
         if (seenKeys.has(key)) {
@@ -391,7 +395,7 @@ export function getRepoMapResourceDefinitions(): InternalResourceDef[] {
             name: 'Repo Map',
             title: 'Live Repository Map',
             description:
-                'Live, read-only file tree with directory counts, single-pass cached git recency, SQLite entry anchors, curated/header labels, and code-map discovery. Query: ?path=<dir>&depth=1-4&max_entries=1-250&include_git=true|false&include_anchors=true|false.',
+                'Live, read-only, stateless file tree (never pins session scope) with directory counts, single-pass cached git recency, SQLite entry anchors, curated/header labels, and code-map discovery. Query: ?path=<dir>&depth=1-4&max_entries=1-250&include_git=true|false&include_anchors=true|false.',
         },
         {
             ...baseDef,
