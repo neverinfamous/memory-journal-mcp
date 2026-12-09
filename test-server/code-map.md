@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: December 8, 2026
+> Last updated: December 9, 2026
 
 ---
 
@@ -105,6 +105,7 @@ src/
 │   ├── config-manager-persist.ts         # Atomic config.json persistence & provenance sync
 │   ├── config-manager-provenance.ts      # Transactional file/CLI/env provenance snapshot & rollback helpers
 │   ├── config-manager-reload.ts          # Transactional config-file scope & registry hot-reload helpers
+│   ├── config-manager-reload-codemode.ts # Transactional codemodeInternalFullAccess hot-reload & revocation helpers
 │   ├── config-file-safety.ts             # O_NOFOLLOW 5 MB regular-file config reader
 │   ├── config-resolver.ts                # CLI/env/config-file resolution with type coercion
 │   ├── dotenv-allowlist.ts               # Fail-closed allowlist for .env / secrets.env keys
@@ -481,7 +482,7 @@ src/
     │   ├── graph-neighborhood.ts         # 14-day graph neighborhood Markdown builder (memory://graph/{+repo})
     │   ├── insights.ts                   # Insights resources (digest, team-collaboration)
     │   ├── team.ts                       # Team resources (recent, statistics)
-    │   ├── help.ts                       # Dynamic help resources (memory://help, memory://help/{group}) with codemode rewriting
+    │   ├── help.ts                       # Dynamic help resources (memory://help, memory://help/{group}, memory://help/audit/{lang}) with codemode rewriting
     │   ├── help-schema-params.ts         # Zod schema parameter extraction helpers for memory://help/{group}
     │   ├── templates.ts                  # Template resources (projects, issues, PRs, commits, milestones)
     │   ├── templates-kanban.ts           # Kanban board template resource (memory://kanban/{project_number})

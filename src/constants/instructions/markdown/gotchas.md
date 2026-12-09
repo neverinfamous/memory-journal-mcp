@@ -37,7 +37,7 @@
 ## GitHub & Kanban Sync
 
 - **Eventual Consistency**: GitHub Projects V2 read indexes are eventually consistent. If you `add_kanban_item` or `move_kanban_item`, a subsequent `get_kanban_board` might take up to 10 seconds to reflect the change.
-- **Multi-Project Routing**: Always pass the `repo` parameter to GitHub tools if your `memory://briefing` indicates you are in a multi-project environment.
+- **Multi-Project Routing**: Registered workspaces resolve `git`/`github` targets automatically from `workspace_id` + `project_number`; pass `repo` explicitly only when overriding or targeting an unregistered repository.
 
 ## Structural Integrity
 
