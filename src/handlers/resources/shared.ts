@@ -185,10 +185,10 @@ export async function resolveScopedGitHubRepo(
             )
         }
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
                 hint: `Workspace '${effectiveTarget}' does not have a registered repository path.`,
-            },
+            }),
             annotations: { lastModified },
         }
     }
@@ -197,10 +197,10 @@ export async function resolveScopedGitHubRepo(
     const isNetworkTransport = context.runtime?.networkTransport === true
     if (hasRegistry || configuredDefault || isNetworkTransport || (ws !== 'default' && ws !== '*')) {
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
                 hint: `Workspace '${ws}' does not have a registered repository path.`,
-            },
+            }),
             annotations: { lastModified },
         }
     }
