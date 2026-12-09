@@ -211,15 +211,16 @@ function queryRelationshipMetrics(
             crossAuthorLinks.push(row)
         }
     }
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
     const impactFactor = Array.from(inboundTotals, ([author, inboundLinks]) => ({
         author,
         inboundLinks,
     }))
         .sort((a, b) => b.inboundLinks - a.inboundLinks || (a.author < b.author ? -1 : a.author > b.author ? 1 : 0))
-        .slice(0, limit)
+        .slice(0, safeLimit)
 
     return {
-        crossAuthorLinks: crossAuthorLinks.slice(0, limit),
+        crossAuthorLinks: crossAuthorLinks.slice(0, safeLimit),
         impactFactor,
     }
 }
