@@ -320,7 +320,7 @@ function commitStagedVendorWrites(
 function runVendorSelfTests(cwd: string, vendorJsonPath: string, rawLib: string | undefined, rawUpstream: string | undefined, alreadyChecked: boolean): void {
   console.log('\nRunning tests...');
   if (!alreadyChecked) runCheckMode(cwd, vendorJsonPath, rawLib, rawUpstream);
-  execFileSync(process.execPath, [join(cwd, 'node_modules', 'vitest', 'vitest.mjs'), 'run', ...getVendorSelfTestFiles(rawLib)], { stdio: 'inherit', shell: false });
+  execFileSync(process.execPath, [join(cwd, 'node_modules', 'vitest', 'vitest.mjs'), 'run', ...getVendorSelfTestFiles(rawLib)], { cwd, stdio: 'inherit', shell: false, windowsHide: true });
 }
 
 function resolveSelectedLibs(vendorData: VendorManifest, rawLib?: string): string[] {
@@ -331,18 +331,13 @@ function resolveSelectedLibs(vendorData: VendorManifest, rawLib?: string): strin
 }
 
 function validateAndAssertLibraries(
-  cwd: string,
-  libsToSync: string[],
-  manifest: VendorManifest,
+  cwd: string, libsToSync: string[], manifest: VendorManifest,
   resolveUpstreamDeps: () => Record<string, string>,
   staged?: ReturnType<typeof stageVendorWrites>,
   preScannedSpecifiers?: ReadonlyMap<string, ScannedVendorSourceSpecifiers>
 ): void {
   const declared = readDeclaredPackages(cwd);
-  const { unresolved, missing } = validateVendorLibraries(
-    cwd,
-    libsToSync,
-    manifest,
+  const { unresolved, missing } = validateVendorLibraries(cwd, libsToSync, manifest,
     declared,
     staged?.stagedTsSources,
     staged?.stagedPaths,
@@ -429,11 +424,8 @@ export function runSyncVendor(rawArgv?: readonly string[], cwdOverride?: string)
     },
   });
   const v = args.values;
+  if ((v.drift || v.check) && (v.stage || v['sync-manifest'] || v.verify)) throw new Error('Cannot combine --drift/--check with --stage/--sync-manifest/--verify.');
   if (v.drift && v.check) throw new Error('Cannot combine --drift and --check.');
-  if (v.drift && v.stage) throw new Error('Cannot combine --drift and --stage.');
-  if (v.check && v.stage) throw new Error('Cannot combine --check and --stage.');
-  if (v['sync-manifest'] && (v.drift || v.check)) throw new Error('Cannot combine --sync-manifest with --drift or --check.');
-  if (v.verify && (v.drift || v.check)) throw new Error('Cannot combine --verify with --drift or --check.');
   const cwd = cwdOverride ?? process.cwd(), vendorJsonPath = join(cwd, 'src', 'vendor', 'VENDOR.json');
   const rawLib = typeof v.lib === 'string' ? v.lib : undefined;
   const rawUpstream = typeof v['upstream-root'] === 'string' ? v['upstream-root'] : undefined;
@@ -447,9 +439,7 @@ export function runSyncVendor(rawArgv?: readonly string[], cwdOverride?: string)
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]).toLowerCase() === resolve(fileURLToPath(import.meta.url)).toLowerCase();
 if (isMain) {
-  try {
-    runSyncVendor();
-  } catch (err: unknown) {
+  try { runSyncVendor(); } catch (err: unknown) {
     console.error('\nSync failed:', err instanceof Error ? err.message : String(err));
     process.exit(1);
   }

@@ -60,10 +60,11 @@ function getRecentEntriesByImportance(
         extraConds,
     })
 
+    const fetchLimit = limit > 0 ? limit + 1 : limit
     const params: unknown[] = []
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
-    params.push(...extraParams, limit, actualOffset)
+    params.push(...extraParams, fetchLimit, actualOffset)
 
     const topFromClause = hasWsCte
         ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
@@ -84,10 +85,11 @@ function getRecentEntriesByImportance(
             CROSS JOIN memory_journal e ON e.id = top.id
             ORDER BY top.importanceScore DESC, e.timestamp DESC, e.id DESC
         `)
-    const rows = stmt.all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = stmt.all(params)
+    const hasMore = limit > 0 && allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         return { entries, nextCursor: encodeCursor({ offset: actualOffset + limit }) }
     }
     return { entries }
@@ -169,14 +171,16 @@ export function getRecentEntries(
         WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeSql}
         ORDER BY timestamp DESC, id DESC LIMIT ?${offsetClause}
     `)
-    params.push(limit)
+    const fetchLimit = limit > 0 ? limit + 1 : limit
+    params.push(fetchLimit)
     if (offsetClause !== '') {
         params.push(effectiveOffset)
     }
-    const rows = stmt.all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = stmt.all(params)
+    const hasMore = limit > 0 && allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         if (cursorCondition === '' && effectiveOffset > 0) {
             return { entries, nextCursor: encodeCursor({ offset: effectiveOffset + limit }) }
         }
@@ -210,13 +214,15 @@ export function getEntriesPage(
         ORDER BY timestamp ${sortDir}, id ${sortDir} 
         LIMIT ? OFFSET ?
     `)
+    const fetchLimit = limit > 0 ? limit + 1 : limit
     const projectParam = projectNumber !== undefined ? [projectNumber] : []
-    const rows = scoped
-        ? stmt.all([scopeId, ...projectParam, limit, offset])
-        : stmt.all([...projectParam, limit, offset])
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = scoped
+        ? stmt.all([scopeId, ...projectParam, fetchLimit, offset])
+        : stmt.all([...projectParam, fetchLimit, offset])
+    const hasMore = limit > 0 && allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         return { entries, nextCursor: encodeCursor({ offset: offset + limit }) }
     }
 
@@ -303,7 +309,7 @@ function buildDateRangeQuery(
             options?.prNumber !== undefined ||
             options?.workflowRunId !== undefined)
     const limit = options?.limit ?? 500
-    params.push(limit, offset)
+    params.push(limit > 0 ? limit + 1 : limit, offset)
     const sql = formatDateRangeSql(
         conditions,
         useImportance,
@@ -387,10 +393,11 @@ export function searchByDateRange(
         endDate,
         options
     )
-    const rows = db.prepare(sql).all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = db.prepare(sql).all(params)
+    const hasMore = limit > 0 && allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         if (!useImportance) {
             const last = entries[entries.length - 1]
             if (last !== undefined) {

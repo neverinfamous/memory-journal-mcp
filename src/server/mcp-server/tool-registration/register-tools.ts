@@ -9,8 +9,6 @@ import {
 } from '@modelcontextprotocol/server'
 import { callTool } from '../../../handlers/tools/index.js'
 import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../../../handlers/tools/core/dummy-healing/alias-catalog.js'
-import { validateResourceSubscription } from '../../../handlers/resources/index.js'
-import { ResourceNotFoundError } from '../../../types/errors.js'
 import type { BriefingConfig } from '../../../handlers/resources/shared.js'
 import type { ToolRegistration, ToolHandlerConfig } from '../../../types/index.js'
 import {
@@ -313,54 +311,7 @@ function registerAllToolsOnServer(
     }
 }
 
-function handleSubscribeRequest(
-    server: McpServer,
-    context: ServerContext,
-    options: ServerOptions,
-    uri: string,
-    extra: unknown
-): Record<string, never> {
-    const sessionId =
-        isRecord(extra) && typeof extra['sessionId'] === 'string'
-            ? extra['sessionId']
-            : undefined
-    const transportSessionId =
-        sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
-
-    const liveBriefing = resolveActiveBriefingConfig(
-        context.configManager.getConfig().briefingConfig,
-        context.allowedIoRoots
-    )
-    try {
-        validateResourceSubscription(
-            uri,
-            context.runtime,
-            context.teamDb ?? undefined,
-            liveBriefing
-        )
-    } catch (error) {
-        if (error instanceof ResourceNotFoundError) {
-            throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
-        }
-        throw error
-    }
-
-    if (
-        (options.transport === 'http' || options.statelessHttp === true) &&
-        (sessionId === undefined || sessionId === '')
-    ) {
-        return {}
-    }
-
-    globalSubscriptionManager.registerServer(transportSessionId, server)
-    if (!globalSubscriptionManager.subscribe(uri, transportSessionId)) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidRequest,
-            'Resource subscription limit reached'
-        )
-    }
-    return {}
-}
+import { handleSubscribeRequest } from './resource-read-errors.js'
 
 function attachResourceAndSubscriptionHandlers(
     server: McpServer,

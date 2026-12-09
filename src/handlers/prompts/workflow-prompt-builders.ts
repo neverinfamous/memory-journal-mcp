@@ -127,7 +127,7 @@ export function buildUpdateEntryPromptText(params: {
 
 **Step 1: Identify the Target Entry**
 - The most recent entry has been pre-fetched below for your convenience. If the user did not specify an ID, you MUST update this pre-fetched entry.
-- You do NOT need to fetch it using mj.core.getEntryById unless the user asks to update a DIFFERENT entry ID.
+- You do NOT need to fetch it using ${target === 'team' ? 'mj.team.teamGetEntryById' : 'mj.core.getEntryById'} unless the user asks to update a DIFFERENT entry ID.
 ${entryContext}
 
 **Step 2: Apply Conditional Formatting Rules**

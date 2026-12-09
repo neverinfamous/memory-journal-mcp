@@ -424,7 +424,8 @@ export function buildSearchQuery(
         useAnchorSeedCte: anchorSeed !== undefined, useTagSeedCte: tagSeed !== undefined,
         hasKeyset, needsImportance, keysetT, keysetId, params,
     })
-    params.push(options?.limit ?? 10, offset)
+    const limit = options?.limit ?? 10
+    params.push(limit > 0 ? limit + 1 : limit, offset)
     const sql = formatFinalSearchSql(parts, whereSql, useFts, needsImportance, useMaterializedFtsOuter)
     return { sql, params }
 }

@@ -78,10 +78,8 @@ function parseAuditResourceQueryScope(
 
 async function fetchAuditEntries(
     auditLogger: AuditLogger,
-    uri: string,
-    runtime?: object | null
+    scopeFilter: { workspaceId?: string; projectNumber?: number }
 ): Promise<AuditEntry[]> {
-    const scopeFilter = parseAuditResourceQueryScope(uri, runtime)
     const hasScopeFilter =
         scopeFilter.workspaceId !== undefined || scopeFilter.projectNumber !== undefined
     if (!hasScopeFilter) {
@@ -361,6 +359,7 @@ async function handleAuditResourceRead(
     getLogger: () => AuditLogger | null,
     runtime?: object | null
 ): Promise<ResourceResult> {
+    const scopeFilter = parseAuditResourceQueryScope(uri, runtime)
     const lastModified = new Date().toISOString()
     const auditLogger = getLogger()
 
@@ -373,7 +372,7 @@ async function handleAuditResourceRead(
         }
     }
 
-    const entries = await fetchAuditEntries(auditLogger, uri, runtime)
+    const entries = await fetchAuditEntries(auditLogger, scopeFilter)
     if (entries.length === 0) {
         const note =
             typeof auditLogger.isStderrOnly === 'function' && auditLogger.isStderrOnly()

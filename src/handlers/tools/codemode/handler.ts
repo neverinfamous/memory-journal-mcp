@@ -8,7 +8,7 @@ import {
 } from '../../../utils/security-utils.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
-import { ConfigurationError } from '../../../types/errors.js'
+import { ConfigurationError, ValidationError } from '../../../types/errors.js'
 import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
 import {
     captureActiveProjectRegistryState,
@@ -301,6 +301,13 @@ async function executeSandboxedInvocation(options: {
         context,
         readonlyRequested
     )
+    if (
+        input.auto_version !== undefined &&
+        input.autoVersion !== undefined &&
+        input.auto_version !== input.autoVersion
+    ) {
+        throw new ValidationError("Conflicting values provided for 'auto_version' and 'autoVersion'.")
+    }
     let mutatedDuringRun = false
     const { userContext, requestedMaxResultSize, pinnedWorkspace, pinnedProject, projectRegistry } =
         buildSandboxUserContext(

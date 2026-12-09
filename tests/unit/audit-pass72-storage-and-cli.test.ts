@@ -138,8 +138,9 @@ describe('Pass 72 Audit — Audit, DB, Converters, Team Tools, CLI & Prompt Pari
                 db.createEntry({ content: `oauth only ${String(i)}`, workspaceId: 'ws-a', projectNumber: 1 })
             }
             const page1 = db.searchEntries('auth', { limit: 10, workspaceId: 'ws-a' })
-            expect(page1.nextCursor).toBeDefined()
-            const page2 = db.searchEntries('auth', { limit: 10, cursor: page1.nextCursor, workspaceId: 'ws-a' })
+            expect(page1.nextCursor).toBeUndefined()
+            const pastEndCursor = Buffer.from(JSON.stringify({ offset: 10 })).toString('base64url')
+            const page2 = db.searchEntries('auth', { limit: 10, cursor: pastEndCursor, workspaceId: 'ws-a' })
             expect(page2.entries).toEqual([])
             expect(page2.degraded).toBeUndefined()
 

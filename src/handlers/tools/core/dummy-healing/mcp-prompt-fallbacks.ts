@@ -1,7 +1,7 @@
 import type { ToolContext } from '../../../../types/index.js'
 import { AuthorizationError, PermissionError, ValidationError } from '../../../../types/errors.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
-import { isRecord } from '../../../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../../../utils/type-guards.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
 import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
 
@@ -42,7 +42,7 @@ export async function handlePrompt(
     context?: ToolContext
 ): Promise<unknown> {
     const rawArgs = isRecord(params) ? params : {}
-    const stringArgs: Record<string, string> = {}
+    const stringArgs = createNullProtoRecord<string>()
     for (const [k, v] of Object.entries(rawArgs)) {
         if (typeof v === 'string') stringArgs[k] = v
         else if (typeof v === 'number' || typeof v === 'boolean') stringArgs[k] = String(v)
@@ -158,7 +158,7 @@ export async function handleGetPrompt(
     const blocked = checkPromptFilterAccess(toolName, targetPromptName, context)
     if (blocked !== undefined) return blocked
     const nestedArgs = isRecord(rawArgs['arguments']) ? rawArgs['arguments'] : rawArgs
-    const stringArgs: Record<string, string> = {}
+    const stringArgs = createNullProtoRecord<string>()
     for (const [k, v] of Object.entries(nestedArgs)) {
         if (k !== 'name' && k !== 'prompt' && k !== 'prompt_name' && k !== 'arguments') {
             if (typeof v === 'string') stringArgs[k] = v

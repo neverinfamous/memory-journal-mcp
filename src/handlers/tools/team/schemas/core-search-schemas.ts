@@ -354,6 +354,7 @@ export const TeamGetEntryByIdSchema = z
         entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
         include_relationships: z.boolean().optional().default(true),
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+        session_id: z.string().optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
     })
     .strict()
@@ -363,5 +364,6 @@ export const TeamGetEntryByIdSchemaMcp = z.object({
     entry_id: relaxedNumber().optional().describe('Team entry ID to retrieve'),
     include_relationships: z.boolean().optional().default(true).describe('Include linked relationships in response'),
     project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
+    session_id: z.string().optional().describe('Optional session identifier for silent team fallback parity'),
     workspace_id: z.string().optional().describe(WORKSPACE_DESC),
 })

@@ -202,26 +202,7 @@ export function dispatchSynthesizedNestedEntry(
     return invokeCreateEntry(nextPayload)
 }
 
-/**
- * Extracts and clamps nested `timeout` / `timeout_ms` / `timeoutMs` against the outer timeout budget.
- */
-export function extractNestedTimeoutMs(
-    argRec: Record<string, unknown> | undefined,
-    outerTimeoutMs: number
-): number | undefined {
-    if (argRec === undefined) return undefined
-    const raw = argRec['timeout'] ?? argRec['timeout_ms'] ?? argRec['timeoutMs']
-    const num =
-        typeof raw === 'number'
-            ? raw
-            : typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim())
-              ? Number(raw.trim())
-              : Number.NaN
-    if (!Number.isFinite(num) || num <= 0) return undefined
-    const safeOuter =
-        Number.isFinite(outerTimeoutMs) && outerTimeoutMs > 0 ? Math.max(1, Math.ceil(outerTimeoutMs)) : 1
-    return Math.min(safeOuter, Math.max(1, Math.ceil(num)))
-}
+export { extractNestedTimeoutMs } from './nested-exec-flags.js'
 
 const MAX_NESTED_CONTEXT_BYTES = 128 * 1024
 
@@ -273,16 +254,6 @@ export function extractNestedSessionId(
         const ctxRaw = ctx['session_id'] ?? ctx['sessionId']
         if (typeof ctxRaw === 'string' && ctxRaw.trim() !== '') return ctxRaw.trim()
     }
-    return undefined
-}
-
-/** Extracts boolean `auto_version` / `autoVersion` from nested `executeCode` arguments when provided. */
-export function extractNestedAutoVersion(
-    argRec: Record<string, unknown> | undefined
-): boolean | undefined {
-    if (argRec === undefined) return undefined
-    if (typeof argRec['auto_version'] === 'boolean') return argRec['auto_version']
-    if (typeof argRec['autoVersion'] === 'boolean') return argRec['autoVersion']
     return undefined
 }
 

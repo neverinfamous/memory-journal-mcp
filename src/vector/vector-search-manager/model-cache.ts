@@ -102,7 +102,7 @@ export function dbPathFromAdapter(adapter: { getDbPath?: () => string }): string
 }
 
 export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
-    const override = process.env['EMBEDDING_CACHE_DIR']
+    const override = process.env['EMBEDDING_CACHE_DIR']?.trim()
     if (override !== undefined && override !== '') {
         return override
     }

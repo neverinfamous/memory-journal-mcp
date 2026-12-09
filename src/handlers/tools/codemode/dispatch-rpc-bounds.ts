@@ -6,8 +6,8 @@ import type { ToolDefinition } from '../../../types/index.js'
 import type { RpcExecutionOverrides } from '../../../codemode/rpc-context.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { pairStoredScope, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
-import { cwdMatchesRegistryPath, findCanonicalRegistryKey } from '../../../utils/workspace-registry-match.js'
 import {
+    checkRecordCwdAgainstRpcBounds,
     checkScopedRepoAndOwnerFields,
     checkToolSpecificRpcBounds,
     collectNestedContainerRecords,
@@ -17,44 +17,6 @@ import {
     workspacesConflict,
     type RegistryMap,
 } from './dispatch-rpc-bounds-helpers.js'
-
-function checkRecordCwdAgainstRpcBounds(
-    rawCwd: unknown,
-    effectivePinnedWs: string | undefined,
-    pinnedProj: number | undefined,
-    registry: RegistryMap
-): Record<string, unknown> | undefined {
-    if (typeof rawCwd !== 'string' || rawCwd.trim() === '') return undefined
-    const trimmedCwd = rawCwd.trim()
-    if (effectivePinnedWs !== undefined) {
-        const key = findCanonicalRegistryKey(effectivePinnedWs, registry) ?? effectivePinnedWs
-        const pinnedPath = registry?.[key]?.path
-        if (pinnedPath === undefined || pinnedPath.trim() === '' || !cwdMatchesRegistryPath(pinnedPath, trimmedCwd)) {
-            return validationErrResult(`cwd '${trimmedCwd}' conflicts with nested executeCode scope '${effectivePinnedWs}'.`)
-        }
-        return undefined
-    }
-    if (pinnedProj !== undefined) {
-        if (registry === undefined) {
-            return validationErrResult(
-                `cwd '${trimmedCwd}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`
-            )
-        }
-        const matchesProjectPath = Object.values(registry).some(
-            (entry) =>
-                entry.project_number === pinnedProj &&
-                entry.path !== undefined &&
-                entry.path.trim() !== '' &&
-                cwdMatchesRegistryPath(entry.path, trimmedCwd)
-        )
-        if (!matchesProjectPath) {
-            return validationErrResult(
-                `cwd '${trimmedCwd}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`
-            )
-        }
-    }
-    return undefined
-}
 
 function checkRecordWorkspaceAgainstPinnedProj(
     rec: Record<string, unknown>,
@@ -108,15 +70,18 @@ function checkRecordProjectAliasAgainstBounds(
     registry: RegistryMap
 ): Record<string, unknown> | undefined {
     if (typeof rawProject === 'number') {
-        if (Number.isFinite(rawProject)) {
-            if (pinnedProj !== undefined && rawProject !== pinnedProj) {
-                return validationErrResult(
-                    `${fieldName} ${String(rawProject)} conflicts with nested executeCode project_number ${String(pinnedProj)}.`
-                )
-            }
-            if (effectivePinnedWs !== undefined && pinnedProj === undefined) {
-                return checkProjectNumAgainstPinnedWorkspace(rawProject, fieldName, effectivePinnedWs, registry)
-            }
+        if (!Number.isFinite(rawProject)) {
+            return validationErrResult(
+                `${fieldName} must be a finite number inside nested executeCode.`
+            )
+        }
+        if (pinnedProj !== undefined && rawProject !== pinnedProj) {
+            return validationErrResult(
+                `${fieldName} ${String(rawProject)} conflicts with nested executeCode project_number ${String(pinnedProj)}.`
+            )
+        }
+        if (effectivePinnedWs !== undefined && pinnedProj === undefined) {
+            return checkProjectNumAgainstPinnedWorkspace(rawProject, fieldName, effectivePinnedWs, registry)
         }
         return undefined
     }
@@ -172,7 +137,10 @@ function checkSinglePinnedProjectNumValue(
         )
     }
     if (typeof rawProj === 'number') {
-        if (Number.isFinite(rawProj) && rawProj !== pinnedProj) {
+        if (!Number.isFinite(rawProj)) {
+            return validationErrResult(`${fieldName} must be a finite number inside nested executeCode.`)
+        }
+        if (rawProj !== pinnedProj) {
             return validationErrResult(
                 `${fieldName} ${String(rawProj)} conflicts with nested executeCode project_number ${String(pinnedProj)}.`
             )
@@ -235,7 +203,10 @@ function checkPinnedWorkspaceProjectNumberField(
     effectivePinnedWs: string,
     registry: RegistryMap
 ): Record<string, unknown> | undefined {
-    if (typeof rawProj === 'number' && Number.isFinite(rawProj)) {
+    if (typeof rawProj === 'number') {
+        if (!Number.isFinite(rawProj)) {
+            return validationErrResult(`${fieldName} must be a finite number inside nested executeCode.`)
+        }
         return checkProjectNumAgainstPinnedWorkspace(rawProj, fieldName, effectivePinnedWs, registry)
     }
     if (typeof rawProj !== 'string') return undefined

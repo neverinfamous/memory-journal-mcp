@@ -158,6 +158,9 @@ export function buildGraphNeighborhoodMarkdown(
     context: ResourceContext,
     repo: string | undefined
 ): string {
+    const queryParams = parseAllowedResourceQuery(uri, ALLOWED_GRAPH_QUERY_KEYS, 'memory://graph')
+    const days = readIntParam(queryParams, 'days', DEFAULT_DAYS, 1, MAX_DAYS)
+    const limit = readIntParam(queryParams, 'limit', DEFAULT_EDGE_LIMIT, 1, MAX_EDGE_LIMIT)
     const codemodeFullAccess = resolveHintCodemodeAccess(context)
     const { ws, unresolvedRepo } = resolveGraphWorkspace(context, repo)
     if (unresolvedRepo !== undefined) {
@@ -175,9 +178,6 @@ export function buildGraphNeighborhoodMarkdown(
                 : 'Check the project registry to find the correct repo'
         return `# Graph neighborhood · ${safeRepo} · unresolved\n'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read memory://graph/{repo}.`
     }
-    const queryParams = parseAllowedResourceQuery(uri, ALLOWED_GRAPH_QUERY_KEYS, 'memory://graph')
-    const days = readIntParam(queryParams, 'days', DEFAULT_DAYS, 1, MAX_DAYS)
-    const limit = readIntParam(queryParams, 'limit', DEFAULT_EDGE_LIMIT, 1, MAX_EDGE_LIMIT)
     const ctx: Partial<ResourceContext> | undefined = context
     const db = ctx?.db
     if (db === undefined || db === null || typeof db.getRecentNeighborhood !== 'function') {

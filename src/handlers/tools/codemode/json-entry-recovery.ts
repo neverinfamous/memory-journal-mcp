@@ -209,6 +209,10 @@ function populateRecoveredEntryFlags(payload: Record<string, unknown>, topLevelS
     if (autoLinkMatch?.[1] !== undefined) {
         payload['auto_link'] = autoLinkMatch[1].toLowerCase() === 'true'
     }
+    const autoIndexMatch = /\b(?:auto_index|autoIndex)\s*:\s*(true|false)\b/i.exec(topLevelScanCode)
+    if (autoIndexMatch?.[1] !== undefined) {
+        payload['auto_index'] = autoIndexMatch[1].toLowerCase() === 'true'
+    }
     const verMatch =
         /\b(?:expected_version|expectedVersion)\s*:\s*(?:(-?\d+(?:\.\d+)?)|(['"`])([^'"`]+)\2)/i.exec(
             topLevelScanCode

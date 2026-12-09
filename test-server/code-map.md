@@ -58,6 +58,7 @@ src/
 │   │   │   ├── index.ts                  # Registration barrel
 │   │   │   ├── register-tools.ts         # Main tool registration logic
 │   │   │   ├── register-tools-helpers.ts # Registration helper utilities
+│   │   │   ├── resource-read-errors.ts   # Shared resource-read/subscribe error mapping & RFC3339 helper
 │   │   │   ├── schema-relaxation.ts      # Dual-schema .partial().loose() / .loose() relaxation helpers
 │   │   │   ├── server-instructions-cache.ts # Memoized readOnlyHint & instruction generation helpers
 │   │   │   ├── call-interceptor.ts       # tools/call dispatch wrapper & error/telemetry hooks
@@ -206,7 +207,7 @@ src/
 │   │   ├── examples-and-params.ts        # Example payloads & required params
 │   │   └── method-aliases.ts             # Legacy/hallucinated method alias maps
 │   ├── normalizers/                      # Domain & generic tool argument normalizers (analytics-interceptions.ts, backup-interceptions.ts, batch-mutation-interceptions.ts, domain-tool-interceptions.ts, domain-tool-method-sets.ts, entry-and-search-interceptions.ts, entry-mutation-synthesis.ts, execute-code-aliases.ts, generic-field-aliases.ts, generic-interceptions.ts, generic-interceptions-fastpath.ts, github-and-backup-interceptions.ts, project-alias-helpers.ts, relaxed-json.ts, shared-utils.ts, staleness-repo-interceptions.ts)
-│   ├── worker/                           # Worker isolate internals (api-proxy-trap.ts, execution-rpc-bridge.ts, mj-shim-db-domains.ts, mj-shim-domains.ts, mj-shim-proxy.ts, namespace-shims.ts, nested-exec-payload.ts, nested-exec-runner.ts, nested-exec-scope.ts, nested-exec-snapshot-helpers.ts, nested-exec-validation.ts, node-shims.ts, prewarmed-context.ts, prototype-hardening.ts, registry-state.ts, result-compactor.ts, result-proxy-aliases.ts, sandbox-globals.ts, sandbox-process-shims.ts, script-and-metadata-cache.ts, sql-statement-shim.ts, worker-api-proxy-core.ts)
+│   ├── worker/                           # Worker isolate internals (api-proxy-trap.ts, execution-rpc-bridge.ts, mj-shim-db-domains.ts, mj-shim-domains.ts, mj-shim-proxy.ts, namespace-shims.ts, nested-exec-payload.ts, nested-exec-flags.ts, nested-exec-runner.ts, nested-exec-scope.ts, nested-exec-snapshot-helpers.ts, nested-exec-validation.ts, node-shims.ts, prewarmed-context.ts, prototype-hardening.ts, registry-state.ts, result-compactor.ts, result-proxy-aliases.ts, sandbox-globals.ts, sandbox-process-shims.ts, script-and-metadata-cache.ts, sql-statement-shim.ts, worker-api-proxy-core.ts)
 │   ├── api/                              # Unified mj.* API bridge factory (index.ts, cross-group-aliases.ts, git-api.ts, group-factory.ts, journal-api.ts, journal-api-aliases.ts, key-normalizer.ts, key-normalizer-link-keys.ts, key-normalizer-postprocess.ts, param-normalizer.ts, project-registry-ops.ts, sandbox-bindings.ts, schema-help.ts, types.ts)
 │   ├── api-constants.ts                  # API bridge constants, method→group map, JSON-RPC codes
 │   ├── security.ts                       # Code validation (blocked patterns, 50KB code size limit, injection prevention)

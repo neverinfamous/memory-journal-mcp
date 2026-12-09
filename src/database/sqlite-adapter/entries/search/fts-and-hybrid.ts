@@ -94,6 +94,7 @@ function isSelectiveTagFilter(db: EntriesSharedContext['db'], tags: string[] | u
 
 function computeNextSearchCursor(
     entries: JournalEntry[],
+    hasMore: boolean,
     limit: number,
     useFts: boolean,
     needsImportance: boolean,
@@ -101,7 +102,7 @@ function computeNextSearchCursor(
     offset: number,
     strategy: MatchStrategy | undefined
 ): string | undefined {
-    if (entries.length !== limit || limit <= 0) return undefined
+    if (!hasMore || limit <= 0) return undefined
     if (!useFts && !needsImportance && queryStr.length === 0) {
         const last = entries[entries.length - 1]
         return last !== undefined ? encodeCursor({ t: last.timestamp, id: last.id }) : undefined
@@ -145,14 +146,17 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         ftsHitsLimit,
         useSelectiveTagSeed
     )
-    const rows = db.prepare(sql).all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    const limit = options?.limit ?? 10
+    const allRows = db.prepare(sql).all(params)
+    const hasMore = limit > 0 && allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
     if (!needsImportance && options?.skipImportanceAttachment !== true && entries.length > 0) {
         attachImportanceScoresToEntries(context, entries, options?.workspaceId)
     }
     const nextCursor = computeNextSearchCursor(
         entries,
-        options?.limit ?? 10,
+        hasMore,
+        limit,
         useFts,
         needsImportance,
         queryStr,
