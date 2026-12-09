@@ -176,7 +176,7 @@ memory-journal-mcp/
 │   ├── server/ (29 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
-│   ├── utils/ (44 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── utils/ (45 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (179 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
@@ -208,7 +208,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (239 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (241 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
