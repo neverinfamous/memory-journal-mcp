@@ -4,11 +4,8 @@ import type { JournalEntry } from '../../types/index.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 
 import {
-    DEFAULT_MODEL,
-    type BackgroundRebuildStartResult,
-    type SemanticSearchResult,
-    type VectorRebuildOptions,
-    type VectorRebuildProgress,
+    DEFAULT_MODEL, type BackgroundRebuildStartResult, type SemanticSearchResult,
+    type VectorRebuildOptions, type VectorRebuildProgress,
 } from './types.js'
 import { rebuildIndex, verifyVecTableSchema } from './rebuild.js'
 import {
@@ -27,6 +24,11 @@ import {
     isEmbeddingFormatVersionStale, isEntryLiveForVectorUpsert, loadDefaultEmbeddingSession,
     runAddBatchVectorEntries, runAddSingleVectorEntry, trackVectorRead, withModelLoadLock,
 } from './lifecycle-helpers.js'
+
+function isMissingDbAdapter(instance: object): boolean {
+    const val: unknown = Reflect.get(instance, 'dbAdapter')
+    return val === undefined || val === null
+}
 
 const MAX_VECTOR_SEARCH_LIMIT = 10_000
 
@@ -99,7 +101,7 @@ export class VectorSearchManager {
     /** Initialize the vector search manager (loads embedding model and ensures vec0 table). */
     public async initialize(): Promise<void> {
         if (this.disposed) throw new Error(DISPOSED_MANAGER_ERROR)
-        if ((this.dbAdapter as unknown) == null) throw new Error('Vector database not available')
+        if (isMissingDbAdapter(this)) throw new Error('Vector database not available')
         if (this.initializationPromise) return this.initializationPromise
         this.initializationPromise = this._initialize().catch((error: unknown) => {
             this.initializationPromise = null
@@ -279,7 +281,7 @@ export class VectorSearchManager {
 
     /** Remove an entry from the vector index. */
     public removeEntry(entryId: number): boolean {
-        if (this.disposed || (this.dbAdapter as unknown) == null) return false
+        if (this.disposed || isMissingDbAdapter(this)) return false
         if (this.pendingMutationCount > 0 || this.rebuildActiveCount > 0) {
             this.pendingRemovedIds.add(entryId)
         }
@@ -300,8 +302,7 @@ export class VectorSearchManager {
             dbAdapter: this.dbAdapter, query, limit, threshold, targetWs, projectNumber, logLabel,
             initialize: () => this.initialize(),
             generateEmbedding: (text) => this.generateEmbedding(text),
-            isDisposed: () => this.disposed,
-            isInitialized: () => this.isInitialized(),
+            isDisposed: () => this.disposed, isInitialized: () => this.isInitialized(),
             disposedErrorMessage: DISPOSED_MANAGER_ERROR,
         })
     }
@@ -311,9 +312,8 @@ export class VectorSearchManager {
         query: string, limit = 10, threshold = 0.0, workspaceId?: string, projectNumber?: number
     ): Promise<VectorCandidate[]> {
         return this.trackRead(async () => {
-            const targetWs = effectiveWorkspace(workspaceId)
             const candidates = await this.queryVectorCandidates(
-                query, limit, threshold, targetWs, projectNumber, 'Semantic candidate search failed'
+                query, limit, threshold, effectiveWorkspace(workspaceId), projectNumber, 'Semantic candidate search failed'
             )
             return candidates ?? []
         })
@@ -329,9 +329,7 @@ export class VectorSearchManager {
                 query, limit, threshold, targetWs, projectNumber, 'Semantic search failed'
             )
             if (candidates === undefined) return []
-            return resolveCandidates(
-                this.dbAdapter, candidates, Math.min(limit, MAX_VECTOR_SEARCH_LIMIT), targetWs, projectNumber
-            )
+            return resolveCandidates(this.dbAdapter, candidates, Math.min(limit, MAX_VECTOR_SEARCH_LIMIT), targetWs, projectNumber)
         })
     }
 
@@ -426,34 +424,26 @@ export class VectorSearchManager {
     }
 
     public async rebuildIndex(
-        progress?: ProgressContext,
-        options?: VectorRebuildOptions
+        progress?: ProgressContext, options?: VectorRebuildOptions
     ): Promise<{ success: boolean; indexed: number; failed: number; firstError: string | null; warning?: string }> {
         return this.enqueueMutation(async () => {
             this.rebuildActiveCount++
             const mergedOptions = attachRebuildProgressCallback(
-                options,
-                () => this.rebuildProgress,
-                (next) => { this.rebuildProgress = next }
+                options, () => this.rebuildProgress, (next) => { this.rebuildProgress = next }
             )
             try {
                 const wasReady = this.ready
                 await this.initialize()
                 if (this.disposed) throw new Error(DISPOSED_MANAGER_ERROR)
-                if (
-                    wasReady &&
-                    this.dimensions !== null &&
+                if (wasReady && this.dimensions !== null &&
                     typeof this.dbAdapter.getVectorMetadata === 'function' &&
-                    typeof this.dbAdapter.createVecTable === 'function'
-                ) {
+                    typeof this.dbAdapter.createVecTable === 'function') {
                     this.verifyAndCreateVecTable()
                 }
                 return await rebuildIndex(this, this.dbAdapter, progress, mergedOptions)
             } finally {
                 this.rebuildActiveCount--
-                if (this.rebuildActiveCount === 0) {
-                    this.rebuildProgress = null
-                }
+                if (this.rebuildActiveCount === 0) this.rebuildProgress = null
             }
         })
     }

@@ -163,8 +163,9 @@ function queryAuthorActivityAndTotals(
         distinctAuthors.add(row.author)
         totalEntries += row.entryCount
     }
+    const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? limit : 0
     return {
-        authorActivity: rows.slice(0, Math.max(0, limit * 10)),
+        authorActivity: rows.slice(0, safeLimit * 10),
         totalAuthors: distinctAuthors.size,
         totalEntries,
     }
