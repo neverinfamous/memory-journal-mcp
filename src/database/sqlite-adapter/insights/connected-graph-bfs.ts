@@ -98,7 +98,7 @@ function selectGraphCandidateIds(
     }
     const taggedSet = new Set<number>()
     const allVisitedIds = orderedCandidates.map(([id]) => id)
-    for (const { placeholders, params } of bucketInParams(allVisitedIds, SCOPED_IN_PARAM_BUCKETS)) {
+    for (const { placeholders, params } of bucketInParams(allVisitedIds, DUAL_IN_PARAM_BUCKETS)) {
         const tagRows = db
             .prepare<unknown[], { id: number }>(
                 `SELECT mj.id FROM memory_journal mj
