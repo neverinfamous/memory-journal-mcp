@@ -33,7 +33,10 @@ export interface RegistryScopeResolution {
     effectiveWorkspaceScope: string | undefined
 }
 
-export function githubScopeValidationError(error: string): {
+export function githubScopeValidationError(
+    error: string,
+    requiresUserInput = false
+): {
     error: true
     response: Record<string, unknown>
 } {
@@ -46,6 +49,7 @@ export function githubScopeValidationError(error: string): {
             category: 'validation',
             suggestion: 'Provide valid owner/repo/workspace_id/project_number parameters and retry.',
             recoverable: true,
+            ...(requiresUserInput ? { requiresUserInput: true } : {}),
         },
     }
 }

@@ -122,7 +122,8 @@ function validateNetworkTransportScope(
             (requireRepo && (!effectiveRepo || effectiveRepo === '')))
     ) {
         return githubScopeValidationError(
-            'Network transport requires an explicit owner/repo, registered workspace_id, or registered project_number.'
+            'Network transport requires an explicit owner/repo, registered workspace_id, or registered project_number.',
+            true
         )
     }
     return undefined
