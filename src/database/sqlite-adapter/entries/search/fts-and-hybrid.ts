@@ -128,6 +128,10 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         ftsHitsLimit,
     } = args
     const { db, tagsMgr } = context
+    const limit = options?.limit ?? 10
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+        return { entries: [], ...(strategy !== undefined ? { matchStrategy: strategy } : {}) }
+    }
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const hasAnchorPath = options?.anchorPath !== undefined && options.anchorPath.trim() !== ''
     const useSelectiveTagSeed =
@@ -146,7 +150,6 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         ftsHitsLimit,
         useSelectiveTagSeed
     )
-    const limit = options?.limit ?? 10
     const allRows = db.prepare(sql).all(params)
     const hasMore = limit > 0 && allRows.length > limit
     const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)

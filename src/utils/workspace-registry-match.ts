@@ -109,14 +109,11 @@ function countOwnKeys(obj: object): number {
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
-    const cached = REGISTRY_INDEX_CACHE.get(registry)
-    if (cached !== undefined && Object.isFrozen(registry)) {
+    const cached = Object.isFrozen(registry) ? REGISTRY_INDEX_CACHE.get(registry) : undefined
+    if (cached !== undefined) {
         return cached
     }
     const keyCount = countOwnKeys(registry)
-    if (cached?.keyCount === keyCount) {
-        return cached
-    }
     const byLower = new Map<string, string>()
     const bySlug = new Map<string, string | null>()
     const byProjectNumber = new Map<number, string[]>()
@@ -146,7 +143,9 @@ function getRegistryLookupIndex(
         byProjectNumber,
         sortedNonSentinelEntries: nonSentinelEntries,
     }
-    REGISTRY_INDEX_CACHE.set(registry, index)
+    if (Object.isFrozen(registry)) {
+        REGISTRY_INDEX_CACHE.set(registry, index)
+    }
     return index
 }
 

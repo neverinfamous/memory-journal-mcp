@@ -210,7 +210,9 @@ function getCachedCorsPolicy(config: HttpTransportConfig): CachedCorsPolicy {
     const originsRef = config.corsOrigins
     const originsLen = originsRef?.length ?? 0
     const isLocalhost = isLoopbackHost(config.host ?? '')
-    const hasAuth = Boolean(config.authToken) || config.oauthEnabled === true
+    const hasAuth =
+        (typeof config.authToken === 'string' && config.authToken.trim() !== '') ||
+        config.oauthEnabled === true
     const cached = CORS_POLICY_CACHE.get(config)
     if (
         cached !== undefined &&

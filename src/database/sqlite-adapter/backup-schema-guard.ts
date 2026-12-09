@@ -2,6 +2,8 @@ import * as fs from 'node:fs'
 import { constants as fsConstants } from 'node:fs'
 import type { Database } from 'better-sqlite3'
 import { isRecord } from '../../utils/type-guards.js'
+import { applySqlCipherKey, hasSqlCipherKey } from './sqlcipher-key.js'
+import { loadVecExtensionOnDb } from './connection-pragmas.js'
 import {
     assertSafeTableAndIndexDdl,
     isAllowedBackupVirtualTable,
@@ -271,9 +273,51 @@ export async function copyRegularFileNoFollow(sourcePath: string, destPath: stri
             destFh = undefined
             await fs.promises.unlink(destPath).catch(() => undefined)
         }
+        await fs.promises.unlink(destPath).catch(() => undefined)
         throw err
     } finally {
         if (destFh !== undefined) await destFh.close().catch(() => undefined)
         await srcFh.close().catch(() => undefined)
+    }
+}
+
+/** Verify a SQLite backup file opens cleanly and passes `PRAGMA integrity_check`. */
+export async function assertIncomingBackupIntact(backupPath: string): Promise<void> {
+    try {
+        const cipherRequired = hasSqlCipherKey()
+        assertBackupHeaderAndCipherFormat(backupPath, cipherRequired)
+        const Database = (await import('better-sqlite3')).default
+        const tempDb = new Database(backupPath, { fileMustExist: true, readonly: true })
+        try {
+            applySqlCipherKey(tempDb)
+            const { hasVecTable } = assertSafeBackupSchemaPreIntegrity(tempDb)
+            if (hasVecTable) {
+                await loadVecExtensionOnDb(tempDb, () => tempDb.open)
+            }
+
+            const tempStmt = tempDb.prepare('PRAGMA integrity_check')
+            const result: unknown = tempStmt.get()
+            const integrityResult: unknown =
+                typeof result === 'object' && result !== null
+                    ? Object.values(result)[0]
+                    : undefined
+            if (integrityResult !== 'ok') {
+                throw new Error(`Integrity check failed: ${String(integrityResult)}`)
+            }
+            const foreignKeyRows: unknown = tempDb.pragma('foreign_key_check')
+            if (Array.isArray(foreignKeyRows) && foreignKeyRows.length > 0) {
+                throw new Error(
+                    `Foreign key check failed: ${String(foreignKeyRows.length)} violation(s)`
+                )
+            }
+            assertHasMemoryJournalTable(tempDb)
+        } finally {
+            tempDb.close()
+        }
+    } catch (err) {
+        throw new Error(
+            `Incoming backup file is invalid or corrupt. Rejecting restore. Details: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err }
+        )
     }
 }

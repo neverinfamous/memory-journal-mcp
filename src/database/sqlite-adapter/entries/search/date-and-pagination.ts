@@ -32,6 +32,7 @@ function getRecentEntriesByImportance(
     excludeTags?: string[]
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    if (!Number.isSafeInteger(limit) || limit <= 0) return { entries: [] }
 
     let actualOffset = offset
     if (cursor !== undefined && cursor !== '') {
@@ -129,6 +130,7 @@ export function getRecentEntries(
     excludeTags?: string[]
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    if (!Number.isSafeInteger(limit) || limit <= 0) return { entries: [] }
     const scopeId = effectiveWorkspace(workspaceId)
 
     if (sortBy === 'importance' || sortBy === 'blended') {
@@ -202,6 +204,7 @@ export function getEntriesPage(
     projectNumber?: number
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    if (!Number.isSafeInteger(limit) || limit <= 0) return { entries: [] }
     const scopeId = effectiveWorkspace(workspaceId)
 
     const sortDir = order === 'asc' ? 'ASC' : 'DESC'
@@ -388,6 +391,8 @@ export function searchByDateRange(
     options?: DateRangeQueryOptions
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    const rawLimit = options?.limit ?? 500
+    if (!Number.isSafeInteger(rawLimit) || rawLimit <= 0) return { entries: [] }
     const { sql, params, useImportance, offset, limit } = buildDateRangeQuery(
         startDate,
         endDate,

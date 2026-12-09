@@ -27,6 +27,8 @@ import { validateRpcOverrideBounds } from '../../src/handlers/tools/codemode/dis
 import { handlePrompt, handleGetPrompt } from '../../src/handlers/tools/core/dummy-healing/mcp-prompt-fallbacks.js'
 import { buildUpdateEntryPromptText } from '../../src/handlers/prompts/workflow-prompt-builders.js'
 import * as promptsIndex from '../../src/handlers/prompts/index.js'
+import { setCorsHeaders } from '../../src/transports/http/security.js'
+import { uniqueWorkspaceForProject } from '../../src/utils/workspace-registry-match.js'
 
 afterEach(() => {
     vi.restoreAllMocks()
@@ -206,5 +208,27 @@ describe('Pass 159 Code-Quality Audit Fixes', () => {
         })
         expect(text).toContain('mj.team.teamGetEntryById')
         expect(text).not.toContain('mj.core.getEntryById')
+    })
+
+    it('P3-A/B: trims authToken in CORS check, skips WeakMap cache on mutable registries, and rejects non-positive limits', () => {
+        const headers: Record<string, string> = {}
+        const res = { setHeader: (k: string, v: string) => { headers[k] = v } } as never
+        const req = { headers: { origin: 'http://evil.example' } } as never
+        const allowed = setCorsHeaders(req, res, { host: '127.0.0.1', authToken: '   ', corsOrigins: ['*'] })
+        expect(allowed).toBe(false)
+
+        const mutableReg: Record<string, { project_number: number; path: string }> = {
+            alpha: { project_number: 1, path: '/tmp/a' },
+        }
+        expect(uniqueWorkspaceForProject(1, mutableReg)).toBe('alpha')
+        mutableReg['alpha'] = { project_number: 99, path: '/tmp/a' }
+        expect(uniqueWorkspaceForProject(1, mutableReg)).toBeUndefined()
+        expect(uniqueWorkspaceForProject(99, mutableReg)).toBe('alpha')
+
+        const fakeCtx = { db: {}, tagsMgr: {} } as never
+        expect(getRecentEntries(fakeCtx, -1)).toEqual({ entries: [] })
+        expect(getEntriesPage(fakeCtx, 0, 0)).toEqual({ entries: [] })
+        expect(searchByDateRange(fakeCtx, '2026-01-01', '2026-01-02', { limit: -1 })).toEqual({ entries: [] })
+        expect(searchEntries(fakeCtx, '', { limit: 0 })).toEqual({ entries: [] })
     })
 })

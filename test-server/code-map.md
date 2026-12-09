@@ -293,6 +293,7 @@ src/
 │           │   ├── cursor.ts             # Opaque cursor encoding/decoding
 │           │   └── fts-sanitizer.ts      # FTS5 query sanitization (injection prevention)
 │           ├── digest.ts                 # Digest computation queries (project activity, trends)
+│           ├── digest-schema.ts          # Zod schema and TypeScript interfaces for digest snapshots
 │           ├── fuzzy-matcher.ts          # Fallback fuzzy string matching (Levenshtein)
 │           ├── importance.ts             # Importance scoring algorithm
 │           ├── importance-stats-helpers.ts # Batched relationship & anchor importance stats helpers

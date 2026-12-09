@@ -155,6 +155,9 @@ export function getDeletedEntries(
     const { db, tagsMgr } = context
     const limit = options?.limit ?? 50
     const offset = options?.offset ?? 0
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(offset) || offset < 0) {
+        return { entries: [], count: 0 }
+    }
     const scopeId = effectiveWorkspace(options?.workspaceId)
 
     let scopeFilter = ''
