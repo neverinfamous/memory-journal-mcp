@@ -24,7 +24,7 @@ describe('Pass 63 Commit Pipeline Prompts (AP1–AP2)', () => {
     })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to pass63 and includes bundle freshness scope and CLI alias prototype guards', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass165')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass166')
 
         const dbPath = path.join(
             os.tmpdir(),
@@ -38,7 +38,7 @@ describe('Pass 63 Commit Pipeline Prompts (AP1–AP2)', () => {
                 adapter
             )
             const perfText = perfRes.messages[0]?.content.text ?? ''
-            expect(perfText).toContain('Prompt revision: 2026-12-09-audit-pass165')
+            expect(perfText).toContain('Prompt revision: 2026-12-09-audit-pass166')
             expect(perfText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const cqRes = await getCodeQualityAuditPromptDefinition().handler(
@@ -46,7 +46,7 @@ describe('Pass 63 Commit Pipeline Prompts (AP1–AP2)', () => {
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass165')
+            expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass166')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

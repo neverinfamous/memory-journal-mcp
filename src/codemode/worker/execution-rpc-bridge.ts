@@ -177,53 +177,128 @@ function unwrapSetContainer(
     return out ?? val
 }
 
+function tryUnboxBoxedPrimitive(
+    val: object,
+    budget: UnwrapBudget
+): { unboxed: string | number | boolean | bigint } | null {
+    if (utilTypes.isStringObject(val)) {
+        const prim = String.prototype.valueOf.call(val)
+        if (prim.length > MAX_RPC_STRING_CHARS) {
+            throw new RangeError('RPC string argument exceeds maximum size')
+        }
+        consumeUnwrapBudget(budget, 1 + prim.length)
+        return { unboxed: prim }
+    }
+    if (utilTypes.isNumberObject(val)) {
+        consumeUnwrapBudget(budget, 1)
+        return { unboxed: Number.prototype.valueOf.call(val) }
+    }
+    if (utilTypes.isBooleanObject(val)) {
+        consumeUnwrapBudget(budget, 1)
+        return { unboxed: Boolean.prototype.valueOf.call(val) }
+    }
+    if (utilTypes.isBigIntObject(val)) {
+        consumeUnwrapBudget(budget, 1)
+        return { unboxed: BigInt.prototype.valueOf.call(val) }
+    }
+    return null
+}
+
 function budgetAndRecurseError(
     val: object,
     seen: WeakMap<object, unknown>,
     depth: number,
     budget: UnwrapBudget
-): object {
+): Error {
     const keys = Object.keys(val)
     consumeUnwrapBudget(budget, 1 + keys.length)
-    seen.set(val, val)
-    for (const field of ['message', 'stack'] as const) {
-        const strVal: unknown = Reflect.get(val, field)
-        if (typeof strVal === 'string' && strVal.length > MAX_ERROR_STR_CHARS) {
+    const rawName: unknown = Reflect.get(val, 'name')
+    const rawMsg: unknown = Reflect.get(val, 'message')
+    const rawStack: unknown = Reflect.get(val, 'stack')
+    for (const [field, s] of [
+        ['name', rawName],
+        ['message', rawMsg],
+        ['stack', rawStack],
+    ] as const) {
+        if (typeof s === 'string' && s.length > MAX_ERROR_STR_CHARS) {
             throw new RangeError(`RPC Error.${field} exceeds maximum length`)
         }
     }
+    const clonedErr = new Error(typeof rawMsg === 'string' ? rawMsg : '')
+    if (typeof rawName === 'string') clonedErr.name = rawName
+    if (typeof rawStack === 'string') clonedErr.stack = rawStack
+    seen.set(val, clonedErr)
+
     const cause: unknown = Reflect.get(val, 'cause')
-    if (cause !== undefined) deepUnwrapResultProxies(cause, seen, depth + 1, budget)
-    const aggErrors: unknown = Reflect.get(val, 'errors')
-    if (aggErrors !== undefined) deepUnwrapResultProxies(aggErrors, seen, depth + 1, budget)
-    for (const k of keys) {
-        deepUnwrapResultProxies(Reflect.get(val, k), seen, depth + 1, budget)
+    if (cause !== undefined) {
+        Object.defineProperty(clonedErr, 'cause', {
+            value: deepUnwrapResultProxies(cause, seen, depth + 1, budget),
+            enumerable: false,
+            writable: true,
+            configurable: true,
+        })
     }
-    return val
+    const aggErrors: unknown = Reflect.get(val, 'errors')
+    if (aggErrors !== undefined) {
+        Object.defineProperty(clonedErr, 'errors', {
+            value: deepUnwrapResultProxies(aggErrors, seen, depth + 1, budget),
+            enumerable: false,
+            writable: true,
+            configurable: true,
+        })
+    }
+    for (const k of keys) {
+        if (k === 'name' || k === 'message' || k === 'stack') continue
+        const nextVal = deepUnwrapResultProxies(Reflect.get(val, k), seen, depth + 1, budget)
+        Object.defineProperty(clonedErr, k, {
+            value: nextVal,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+        })
+    }
+    return clonedErr
 }
 
 function unwrapArrayContainer(
     arr: unknown[],
-    originalRef: unknown,
     seen: WeakMap<object, unknown>,
     depth: number,
     budget: UnwrapBudget
 ): unknown[] {
     consumeUnwrapBudget(budget, arr.length)
-    seen.set(arr, arr)
-    let out: unknown[] | undefined = arr !== originalRef ? new Array<unknown>(arr.length) : undefined
-    if (out !== undefined) seen.set(arr, out)
+    const out = new Array<unknown>(arr.length)
+    seen.set(arr, out)
     for (let i = 0; i < arr.length; i++) {
-        const item = arr[i]
-        const next = deepUnwrapResultProxies(item, seen, depth + 1, budget)
-        if (out === undefined && next !== item) {
-            out = arr.slice(0, i)
-            out.length = arr.length
-            seen.set(arr, out)
-        }
-        if (out !== undefined) out[i] = next
+        out[i] = deepUnwrapResultProxies(arr[i], seen, depth + 1, budget)
     }
-    return out ?? arr
+    return out
+}
+
+function unwrapPlainObject(
+    unwrapped: object,
+    seen: WeakMap<object, unknown>,
+    depth: number,
+    budget: UnwrapBudget
+): Record<string, unknown> {
+    const keys = Object.keys(unwrapped)
+    consumeUnwrapBudget(budget, keys.length)
+    const out: Record<string, unknown> = {}
+    seen.set(unwrapped, out)
+    for (const k of keys) {
+        const next = deepUnwrapResultProxies(Reflect.get(unwrapped, k), seen, depth + 1, budget)
+        if (k === '__proto__') {
+            Object.defineProperty(out, k, {
+                value: next,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            })
+        } else {
+            out[k] = next
+        }
+    }
+    return out
 }
 
 function deepUnwrapResultProxies(
@@ -249,9 +324,11 @@ function deepUnwrapResultProxies(
     if (existing !== undefined) return existing
 
     if (Array.isArray(unwrapped)) {
-        return unwrapArrayContainer(unwrapped as unknown[], val, seen, depth, budget)
+        return unwrapArrayContainer(unwrapped as unknown[], seen, depth, budget)
     }
 
+    const unboxed = tryUnboxBoxedPrimitive(unwrapped, budget)
+    if (unboxed !== null) return unboxed.unboxed
     if (tryBudgetPassthroughLeaf(unwrapped, budget)) return unwrapped
     if (utilTypes.isMap(unwrapped)) {
         return unwrapMapContainer(unwrapped, val, seen, depth, budget)
@@ -262,40 +339,7 @@ function deepUnwrapResultProxies(
     if (utilTypes.isNativeError(unwrapped)) {
         return budgetAndRecurseError(unwrapped, seen, depth, budget)
     }
-
-    const keys = Object.keys(unwrapped)
-    consumeUnwrapBudget(budget, keys.length)
-    seen.set(unwrapped, unwrapped)
-    let out: Record<string, unknown> | undefined = unwrapped !== val ? {} : undefined
-    if (out !== undefined) seen.set(unwrapped, out)
-    for (let i = 0; i < keys.length; i++) {
-        const k = keys[i]
-        if (k === undefined) continue
-        const propVal: unknown = Reflect.get(unwrapped, k)
-        const next = deepUnwrapResultProxies(propVal, seen, depth + 1, budget)
-        if (out === undefined && next !== propVal) {
-            out = {}
-            for (let j = 0; j < i; j++) {
-                const prevKey = keys[j]
-                if (prevKey === undefined) continue
-                const prevVal: unknown = Reflect.get(unwrapped, prevKey)
-                if (prevKey === '__proto__') {
-                    Object.defineProperty(out, prevKey, { value: prevVal, enumerable: true, writable: true, configurable: true })
-                } else {
-                    out[prevKey] = prevVal
-                }
-            }
-            seen.set(unwrapped, out)
-        }
-        if (out !== undefined) {
-            if (k === '__proto__') {
-                Object.defineProperty(out, k, { value: next, enumerable: true, writable: true, configurable: true })
-            } else {
-                out[k] = next
-            }
-        }
-    }
-    return out ?? unwrapped
+    return unwrapPlainObject(unwrapped, seen, depth, budget)
 }
 
 export interface ExecutionRpcBridge {
@@ -311,6 +355,9 @@ function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest,
     return {
         ...payload,
         args: payload.args.map((arg) => {
+            if (typeof arg === 'string' && arg.length > MAX_RPC_STRING_CHARS) {
+                throw new RangeError('RPC string argument exceeds maximum size')
+            }
             if (arg === null || typeof arg !== 'object') return arg
             seen ??= new WeakMap<object, unknown>()
             return deepUnwrapResultProxies(arg, seen, 0, unwrapBudget)

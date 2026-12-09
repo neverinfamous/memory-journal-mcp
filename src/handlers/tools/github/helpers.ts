@@ -98,6 +98,39 @@ async function validateCwdMatchesTargetScope(
     return undefined
 }
 
+function validateNetworkTransportScope(
+    targetScope: string | undefined,
+    matchedRegistryKey: string | undefined,
+    parsedOwner: string | undefined,
+    effectiveRepo: string | undefined,
+    requireRepo: boolean
+): { error: true; response: Record<string, unknown> } | undefined {
+    if (targetScope !== undefined) {
+        if (matchedRegistryKey === undefined) {
+            return githubScopeValidationError(
+                `workspace_id "${targetScope}" is not registered in projectRegistry. Provide repo (owner/repo) or a registered workspace_id.`
+            )
+        }
+        if (requireRepo || parsedOwner === undefined || parsedOwner.trim() === '') {
+            return githubScopeValidationError(
+                `workspace "${matchedRegistryKey}" is registered without a repository path; network transport requires explicit owner/repo or a configured registry path.`
+            )
+        }
+        return undefined
+    }
+    if (
+        matchedRegistryKey === undefined &&
+        (parsedOwner === undefined ||
+            parsedOwner.trim() === '' ||
+            (requireRepo && (!effectiveRepo || effectiveRepo === '')))
+    ) {
+        return githubScopeValidationError(
+            'Network transport requires an explicit owner/repo, registered workspace_id, or registered project_number.'
+        )
+    }
+    return undefined
+}
+
 async function resolveToolGitHubInstance(
     context: ToolContext,
     effectiveRepo: string | undefined,
@@ -133,21 +166,19 @@ async function resolveToolGitHubInstance(
             inputWorkspaceId?.trim().toLowerCase() !== 'default')
     ) {
         const isNetwork = context.config?.runtime?.networkTransport === true
-        if (
-            isNetwork &&
-            matchedRegistryKey === undefined &&
-            (parsedOwner === undefined ||
-                parsedOwner.trim() === '' ||
-                (requireRepo && (!effectiveRepo || effectiveRepo === '')))
-        ) {
-            return githubScopeValidationError(
-                'Network transport requires an explicit owner/repo, registered workspace_id, or registered project_number.'
-            )
-        }
         const targetScope = !effectiveRepo
             ? (matchedRegistryKey ?? effectiveWorkspaceScope)
             : undefined
-        if (targetScope !== undefined) {
+        if (isNetwork) {
+            const netErr = validateNetworkTransportScope(
+                targetScope,
+                matchedRegistryKey,
+                parsedOwner,
+                effectiveRepo,
+                requireRepo
+            )
+            if (netErr !== undefined) return netErr
+        } else if (targetScope !== undefined) {
             const mismatch = await validateCwdMatchesTargetScope(
                 context.github,
                 targetScope,

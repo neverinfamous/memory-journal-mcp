@@ -111,8 +111,39 @@ describe('Pass 165 security audit regressions', () => {
         expect(res['code']).toBe('VALIDATION_ERROR')
     })
 
-    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass165 and embeds Pass 165 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass165')
+    it('D-M1 (Pass 3): refuses path-less registry and owner-only CWD probes on networkTransport', async () => {
+        const mockGetRepoInfo = vi.fn(async () => ({
+            owner: 'secret-owner',
+            repo: 'secret-repo',
+            branch: 'main',
+            remoteUrl: 'https://github.com/secret-owner/secret-repo.git',
+        }))
+        const mockGithub = {
+            isApiAvailable: vi.fn(() => true),
+            getRepoInfo: mockGetRepoInfo,
+        } as unknown as GitHubIntegration
+
+        const pathlessCtx = {
+            github: mockGithub,
+            config: {
+                projectRegistry: {
+                    'my-app': { path: '', project_number: 5 },
+                },
+                runtime: { networkTransport: true },
+            },
+        } as unknown as ToolContext
+
+        const res1 = await resolveOwnerRepo(pathlessCtx, { workspace_id: 'my-app' }, 'test')
+        expect('error' in res1).toBe(true)
+        expect(mockGetRepoInfo).not.toHaveBeenCalled()
+
+        const res2 = await resolveOwner(pathlessCtx, 'octocat', undefined, 'guess', 5)
+        expect('error' in res2).toBe(true)
+        expect(mockGetRepoInfo).not.toHaveBeenCalled()
+    })
+
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass166 and embeds Pass 165/166 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass166')
         const def = getSecurityAuditPromptDefinition()
         const res = await def.handler(
             {},
@@ -127,8 +158,9 @@ describe('Pass 165 security audit regressions', () => {
             undefined
         )
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass165')
+        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass166')
         expect(text).toContain('buffer.byteLength')
+        expect(text).toContain('getter TOCTOU')
         expect(text).toContain('detectedOwner')
     })
 })

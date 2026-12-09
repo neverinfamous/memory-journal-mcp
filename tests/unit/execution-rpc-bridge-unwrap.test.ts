@@ -188,4 +188,50 @@ describe('createExecutionRpcBridge proxy unwrapping', () => {
             hostPort.close()
         }
     })
+
+    it('rejects top-level 6MB strings (B-H3), clones getters eagerly (B-H4), and unboxes/bounds boxed Strings in O(1) (B-M1)', async () => {
+        const { port1: hostPort, port2: workerPort } = new MessageChannel()
+        const bridge = createExecutionRpcBridge(workerPort)
+        let posted = false
+        hostPort.on('message', (msg: RpcRequest) => {
+            posted = true
+            hostPort.postMessage({ id: msg.id, result: { success: true, echoed: msg.args } })
+        })
+        try {
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'getRecentEntries',
+                    args: ['A'.repeat(6_000_000)],
+                })
+            ).rejects.toThrow(RangeError)
+
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'getRecentEntries',
+                    args: [new String('A'.repeat(6_000_000))],
+                })
+            ).rejects.toThrow(RangeError)
+            expect(posted).toBe(false)
+
+            let calls = 0
+            const toctouObj = {
+                get x() {
+                    calls++
+                    return calls === 1 ? 'ok' : new Uint8Array(64_000)
+                },
+            }
+            const res = (await bridge.sendRpcRequest({
+                group: 'core',
+                method: 'getRecentEntries',
+                args: [toctouObj, new String('small')],
+            })) as { echoed: unknown[] }
+            expect(calls).toBe(1)
+            expect(res.echoed).toEqual([{ x: 'ok' }, 'small'])
+        } finally {
+            bridge.closeBridge('test cleanup')
+            hostPort.close()
+        }
+    })
 })
