@@ -65,7 +65,7 @@ function consumeStringBudget(budget: UnwrapBudget, len: number): void {
         len > MAX_RPC_STRING_CHARS ||
         budget.stringChars + len > MAX_RPC_STRING_CHARS
     ) {
-        throw new RangeError('RPC string argument exceeds maximum size')
+        throw new RangeError('RPC string argument exceeds maximum serialized size')
     }
     budget.stringChars += len
 }

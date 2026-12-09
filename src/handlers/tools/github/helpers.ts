@@ -111,12 +111,9 @@ function validateNetworkTransportScope(
                 `workspace_id "${targetScope}" is not registered in projectRegistry. Provide repo (owner/repo) or a registered workspace_id.`
             )
         }
-        if (requireRepo || parsedOwner === undefined || parsedOwner.trim() === '') {
-            return githubScopeValidationError(
-                `workspace "${matchedRegistryKey}" is registered without a repository path; network transport requires explicit owner/repo or a configured registry path.`
-            )
-        }
-        return undefined
+        return githubScopeValidationError(
+            `workspace "${matchedRegistryKey}" is registered without a repository path; network transport requires explicit owner/repo or a configured registry path.`
+        )
     }
     if (
         matchedRegistryKey === undefined &&
