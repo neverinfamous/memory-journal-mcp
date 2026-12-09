@@ -3,13 +3,35 @@
  * dispatcher (`sandbox-user-context.ts`) and worker nested execution (`nested-exec-payload.ts`).
  */
 
+import {
+    looksLikeJsonWrapperCandidate,
+    looksLikePlausibleJsonContainer,
+} from './context-wrapper-heuristics.js'
+
 function isPlainContextRecord(val: unknown): val is Record<string, unknown> {
     return typeof val === 'object' && val !== null && !Array.isArray(val)
 }
 
+function stripDangerousOwnKeys(record: Record<string, unknown>): Record<string, unknown> {
+    const clean: Record<string, unknown> = {}
+    for (const key of Object.keys(record)) {
+        if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+            clean[key] = record[key]
+        }
+    }
+    return clean
+}
+
+const BYTE_SIZE_RE = /^(\d+(?:\.\d+)?)\s*(kb|mb|bytes|b)?$/i
+
+function scaleByteLimit(num: number, mult: number): number | undefined {
+    const scaled = Math.round(num * mult)
+    return Number.isSafeInteger(scaled) && scaled > 0 ? scaled : undefined
+}
+
 /**
  * Parses positive byte or kilobyte size limits (`1024`, `"64kb"`, `"2mb"`, `"512b"`).
- * Rejects non-finite numbers and unparseable trailing junk instead of truncating with `parseInt`.
+ * Rejects non-finite numbers, overflowed products, sub-byte rounding to zero, and trailing junk.
  */
 export function parseByteSizeValue(
     val: unknown,
@@ -17,18 +39,18 @@ export function parseByteSizeValue(
 ): number | undefined {
     const defaultMult = defaultUnit === 'kb' ? 1024 : 1
     if (typeof val === 'number') {
-        return Number.isFinite(val) && val > 0 ? Math.round(val * defaultMult) : undefined
+        return Number.isFinite(val) && val > 0 ? scaleByteLimit(val, defaultMult) : undefined
     }
     if (typeof val === 'string') {
         const trimmed = val.trim()
-        const match = /^(\d+(?:\.\d+)?)\s*(kb|mb|bytes|b)?$/i.exec(trimmed)
+        if (trimmed.length === 0 || trimmed.length > 64) return undefined
+        const match = BYTE_SIZE_RE.exec(trimmed)
         if (match?.[1] !== undefined) {
             const num = Number(match[1])
             if (!Number.isFinite(num) || num <= 0) return undefined
             const unit = (match[2] ?? defaultUnit).toLowerCase()
-            if (unit === 'mb') return Math.round(num * 1024 * 1024)
-            if (unit === 'kb') return Math.round(num * 1024)
-            return Math.round(num)
+            const mult = unit === 'mb' ? 1024 * 1024 : unit === 'kb' ? 1024 : 1
+            return scaleByteLimit(num, mult)
         }
     }
     return undefined
@@ -38,28 +60,6 @@ export const MAX_CONTEXT_JSON_DEPTH = 64
 export const MAX_CONTEXT_JSON_ELEMENTS = 25_000
 export const MAX_NESTED_CONTEXT_JSON_DEPTH = 12
 export const MAX_NESTED_CONTEXT_JSON_ELEMENTS = 2_000
-const FIRST_JSON_OBJECT_PROP_RE = /^\{\s*(?:"[^"\r\n\\]{1,64}"|'[^'\r\n\\]{1,64}')\s*:/
-const WRAPPER_KEY_TOKENS = ['"content"', '"entry"', '"entries"', '"updates"', '"text"'] as const
-
-function looksLikeJsonWrapperCandidate(trimmed: string): boolean {
-    let candidate = trimmed
-    if (candidate.startsWith('[')) {
-        candidate = candidate.slice(1).trimStart()
-    }
-    if (!candidate.startsWith('{')) return false
-    const head = candidate.slice(0, 512)
-    if (FIRST_JSON_OBJECT_PROP_RE.test(head)) return true
-    for (const token of WRAPPER_KEY_TOKENS) {
-        let pos = head.indexOf(token)
-        while (pos !== -1) {
-            let after = pos + token.length
-            while (after < head.length && (head[after] === ' ' || head[after] === '\t')) after++
-            if (head[after] === ':') return true
-            pos = head.indexOf(token, after)
-        }
-    }
-    return false
-}
 
 /**
  * Single-pass $O(N)$ pre-`JSON.parse` structural depth and element-count check
@@ -120,10 +120,7 @@ function parseBoundedStringContext(
 ): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
     const trimmed = raw.trim()
     const rejectMalformed = opts?.rejectMalformedWrapper === true
-    const looksJson =
-        (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-        (trimmed.startsWith('[') && trimmed.endsWith(']'))
-    if (!looksJson) {
+    if (!looksLikePlausibleJsonContainer(trimmed)) {
         if (rejectMalformed && looksLikeJsonWrapperCandidate(trimmed)) {
             return { ok: false, error: MALFORMED_WRAPPER_ERROR }
         }
@@ -150,7 +147,7 @@ function parseBoundedStringContext(
         return {
             ok: true,
             value: isPlainContextRecord(parsed)
-                ? parsed
+                ? stripDangerousOwnKeys(parsed)
                 : { value: parsed, raw, text: raw, content: raw },
         }
     } catch {
@@ -172,8 +169,9 @@ export function parseStringContextPayload(
 
 /**
  * Parses top-level stringified `context` payloads and fails closed on malformed
- * JSON wrapper strings (such as `{"content":...}`) or exceeded depth/element bounds
- * so broken JSON is not silently persisted verbatim as `context.content`.
+ * or unbraced JSON wrapper strings (such as `{"content":...}` or `content: "..."`)
+ * or exceeded depth/element bounds so broken wrappers are not silently persisted
+ * verbatim as `context.content`.
  */
 export function parseTopLevelStringContextPayload(
     raw: string,
@@ -284,7 +282,7 @@ export function appendOptionalQuerySearchFields(
 /** Normalizes arbitrary `context` values into a mutable plain record wrapper. */
 export function normalizeUserContextPayload(context: unknown): Record<string, unknown> {
     if (context === undefined || context === null) return {}
-    if (isPlainContextRecord(context)) return { ...context }
+    if (isPlainContextRecord(context)) return stripDangerousOwnKeys(context)
     if (typeof context === 'string') return parseStringContextPayload(context)
     return { value: context, raw: context }
 }

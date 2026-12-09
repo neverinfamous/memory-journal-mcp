@@ -194,6 +194,7 @@ src/
 │   ├── proxy-namespaces.ts               # Namespace proxy definitions
 │   ├── rpc-context.ts                    # AsyncLocalStorage RPC execution overrides
 │   ├── method-tokens.ts                  # Method name tokenization & canonical lookup
+│   ├── context-wrapper-heuristics.ts     # O(1)/bounded wrapper & JSON container heuristics
 │   ├── shared-context-parsers.ts         # Zero-dep context & byte-size limit parsers
 │   ├── sql-clause-validator.ts           # SQL trailing-clause validator for recovery/binding
 │   ├── sql-placeholder-helpers.ts        # SQL placeholder scanning & statement boundaries

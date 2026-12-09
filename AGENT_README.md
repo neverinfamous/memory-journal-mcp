@@ -165,7 +165,7 @@ memory-journal-mcp/
 │   ├── audit/ (12 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (36 files)                      # CLI option parsing, config loading, and admin subcommands
-│   ├── codemode/ (90 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── codemode/ (91 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
 │   ├── database/ (108 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
