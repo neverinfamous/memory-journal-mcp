@@ -114,6 +114,16 @@ function computeNextSearchCursor(
     })
 }
 
+function hasValidSearchBounds(limit: number, offset: number, projectNumber: number | undefined): boolean {
+    return (
+        Number.isSafeInteger(limit) &&
+        limit > 0 &&
+        Number.isSafeInteger(offset) &&
+        offset >= 0 &&
+        (projectNumber === undefined || (Number.isSafeInteger(projectNumber) && projectNumber > 0))
+    )
+}
+
 function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
     const {
         context,
@@ -129,7 +139,7 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
     } = args
     const { db, tagsMgr } = context
     const limit = options?.limit ?? 10
-    if (!Number.isSafeInteger(limit) || limit <= 0) {
+    if (!hasValidSearchBounds(limit, position.offset, options?.projectNumber)) {
         return { entries: [], ...(strategy !== undefined ? { matchStrategy: strategy } : {}) }
     }
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'

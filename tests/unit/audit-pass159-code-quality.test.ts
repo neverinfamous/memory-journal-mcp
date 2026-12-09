@@ -227,8 +227,12 @@ describe('Pass 159 Code-Quality Audit Fixes', () => {
 
         const fakeCtx = { db: {}, tagsMgr: {} } as never
         expect(getRecentEntries(fakeCtx, -1)).toEqual({ entries: [] })
+        expect(getRecentEntries(fakeCtx, 10, 'timestamp', undefined, false, 'default', 0)).toEqual({ entries: [] })
+        expect(getEntriesPage(fakeCtx, -1, 10)).toEqual({ entries: [] })
         expect(getEntriesPage(fakeCtx, 0, 0)).toEqual({ entries: [] })
         expect(searchByDateRange(fakeCtx, '2026-01-01', '2026-01-02', { limit: -1 })).toEqual({ entries: [] })
+        expect(searchByDateRange(fakeCtx, '2026-01-01', '2026-01-02', { projectNumber: 0 })).toEqual({ entries: [] })
         expect(searchEntries(fakeCtx, '', { limit: 0 })).toEqual({ entries: [] })
+        expect(searchEntries(fakeCtx, '', { offset: 1.5 })).toEqual({ entries: [] })
     })
 })

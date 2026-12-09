@@ -193,6 +193,9 @@ export function visualizeRelationships(
     }[]
     edges: { from: string | number; to: string | number; label: string; type: string }[]
 } {
+    if (!Number.isSafeInteger(options.limit) || options.limit <= 0) {
+        return { nodes: [], edges: [] }
+    }
     const scopeId = effectiveWorkspace(options.workspaceId)
     const entryRows = queryGraphEntries(connection, options, scopeId)
 
@@ -297,6 +300,7 @@ export function getRecentGraphRelationships(
     from_content: string
     to_content: string
 }[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const db = connection.getNativeDb()
     const scopeId = effectiveWorkspace(workspaceId)
     if (scopeId !== '*') {

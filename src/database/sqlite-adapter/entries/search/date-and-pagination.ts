@@ -33,6 +33,9 @@ function getRecentEntriesByImportance(
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
     if (!Number.isSafeInteger(limit) || limit <= 0) return { entries: [] }
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return { entries: [] }
+    }
 
     let actualOffset = offset
     if (cursor !== undefined && cursor !== '') {
@@ -48,6 +51,7 @@ function getRecentEntriesByImportance(
             )
         }
     }
+    if (!Number.isSafeInteger(actualOffset) || actualOffset < 0) return { entries: [] }
     const importanceExpr = buildImportanceSqlExpression()
     const scoped = workspaceId !== '*'
     const hasProject = projectNumber !== undefined
@@ -151,6 +155,9 @@ export function getRecentEntries(
         params.push(scopeId)
     }
 
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return { entries: [] }
+    }
     let projectCondition = ''
     if (projectNumber !== undefined) {
         projectCondition = ' AND project_number = ?'
@@ -161,6 +168,7 @@ export function getRecentEntries(
         cursor,
         offset
     )
+    if (!Number.isSafeInteger(effectiveOffset) || effectiveOffset < 0) return { entries: [] }
     params.push(...cursorParams)
 
     const excludeConds: string[] = []
@@ -204,7 +212,12 @@ export function getEntriesPage(
     projectNumber?: number
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
-    if (!Number.isSafeInteger(limit) || limit <= 0) return { entries: [] }
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(offset) || offset < 0) {
+        return { entries: [] }
+    }
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return { entries: [] }
+    }
     const scopeId = effectiveWorkspace(workspaceId)
 
     const sortDir = order === 'asc' ? 'ASC' : 'DESC'
@@ -393,11 +406,18 @@ export function searchByDateRange(
     const { db, tagsMgr } = context
     const rawLimit = options?.limit ?? 500
     if (!Number.isSafeInteger(rawLimit) || rawLimit <= 0) return { entries: [] }
+    if (
+        options?.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        return { entries: [] }
+    }
     const { sql, params, useImportance, offset, limit } = buildDateRangeQuery(
         startDate,
         endDate,
         options
     )
+    if (!Number.isSafeInteger(offset) || offset < 0) return { entries: [] }
     const allRows = db.prepare(sql).all(params)
     const hasMore = limit > 0 && allRows.length > limit
     const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)

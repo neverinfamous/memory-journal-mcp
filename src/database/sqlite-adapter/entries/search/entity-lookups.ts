@@ -19,6 +19,9 @@ export function getEntriesAfter(
 ): JournalEntry[] {
     const { db, tagsMgr } = context
     if (!Number.isSafeInteger(limit) || limit <= 0) return []
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return []
+    }
     const scopeId = effectiveWorkspace(workspaceId)
     const sortDir = order === 'asc' ? 'ASC' : 'DESC'
     const cmpOp = order === 'asc' ? '>' : '<'
@@ -89,7 +92,14 @@ export function getEntriesByProject(
     workspaceId?: string
 ): JournalEntry[] {
     const { db, tagsMgr } = context
-    if (!Number.isSafeInteger(limit) || limit <= 0) return []
+    if (
+        !Number.isSafeInteger(limit) ||
+        limit <= 0 ||
+        !Number.isSafeInteger(projectNumber) ||
+        projectNumber <= 0
+    ) {
+        return []
+    }
     const params: unknown[] = [projectNumber]
     let wsFilter = ''
     const scopeId = effectiveWorkspace(workspaceId)
