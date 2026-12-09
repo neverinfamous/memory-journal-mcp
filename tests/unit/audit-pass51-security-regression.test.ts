@@ -168,7 +168,7 @@ describe('Pass 51 Security Audit Regressions', () => {
 
     describe('AP1–AP3: Portable adversarial-security prompt revision & Pass 51 guidance', () => {
         it('bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass51 and includes Pass 51 guidance', () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass156')
             const def = getSecurityAuditPromptDefinition()
             const mockDb = {
                 searchEntries: vi.fn().mockReturnValue([]),
@@ -177,7 +177,7 @@ describe('Pass 51 Security Audit Regressions', () => {
             } as unknown as IDatabaseAdapter
             const rendered = def.handler({ target: 'memory-journal-mcp' }, mockDb)
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-08-audit-pass155')
+            expect(text).toContain('Prompt revision: 2026-12-09-audit-pass156')
         })
     })
 })

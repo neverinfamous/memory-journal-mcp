@@ -254,7 +254,7 @@ describe('Pass 135 Performance Audit Remediations', () => {
         expect(second.length).toBe(2)
         expect(listCalls).toBe(1)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass156')
         const promptDir = makeTempDir('mj-p135-prompt')
         const promptDb = new DatabaseAdapter(path.join(promptDir, 'prompt.db'), {
             projectRegistry: {},
@@ -265,7 +265,7 @@ describe('Pass 135 Performance Audit Remediations', () => {
                 getPerformanceAuditPromptDefinition().handler({ target: 'src/' }, promptDb)
             )
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('2026-12-08-audit-pass155')
+            expect(text).toContain('2026-12-09-audit-pass156')
         } finally {
             promptDb.close()
         }

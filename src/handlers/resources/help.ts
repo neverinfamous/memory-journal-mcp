@@ -33,6 +33,11 @@ import {
     peelZodType,
     type ParameterInfo,
 } from './help-schema-params.js'
+import {
+    CONCRETE_AUDIT_LANGUAGES,
+    LANGUAGE_PROFILE_MAP,
+    resolveConcreteAuditLanguage,
+} from '../prompts/language-profiles/index.js'
 
 export { extractParameters, peelZodType, type ParameterInfo }
 
@@ -80,10 +85,40 @@ function filterVisibleHelpTools(
 
 const HELP_GROUP_COLLATOR = new Intl.Collator('en')
 
+function assertNoHelpQueryParams(uri: string): void {
+    const qIndex = uri.indexOf('?')
+    if (qIndex !== -1) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Query parameters are not supported on memory://help resources.'
+        )
+    }
+}
+
+function buildAuditProfilesOverview(): Record<string, unknown> {
+    return {
+        topic: 'audit',
+        description:
+            'Language-specific adversarial audit checklists (COMPLEXITY_OK, Code Quality, Performance, Security, and Shift-Left graduation targets).',
+        languages: CONCRETE_AUDIT_LANGUAGES.map((id) => {
+            const profile = LANGUAGE_PROFILE_MAP.get(id)
+            return {
+                language: id,
+                displayName: profile?.displayName ?? id,
+                manifests: profile?.manifests ?? '',
+                extensions: profile?.extensions ?? [],
+                uri: `memory://help/audit/${id}`,
+            }
+        }),
+        hint: 'Read memory://help/audit/{lang} (typescript, python, powershell, go, rust) for the full markdown audit checklist.',
+    }
+}
+
 async function handleHelpRootResource(
-    _uri: string,
+    uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
+    assertNoHelpQueryParams(uri)
     const tools = filterVisibleHelpTools(await getAllToolDefinitionsAsync(context), context)
     const groups = new Map<string, { names: string[]; readOnly: boolean }>()
     for (const tool of tools) {
@@ -115,8 +150,10 @@ async function handleHelpRootResource(
         totalTools: tools.length,
         totalGroups: groupList.length,
         staticTopics: ['gotchas', 'templates'],
+        auditProfiles: [...CONCRETE_AUDIT_LANGUAGES],
+        auditHelpUri: 'memory://help/audit/{lang}',
         groups: groupList,
-        hint: 'Read memory://help/{group} for detailed parameter info on each tool, or memory://help/gotchas / memory://help/templates.',
+        hint: 'Read memory://help/{group} for detailed parameter info on each tool, memory://help/gotchas / memory://help/templates, or memory://help/audit/{lang} for language-specific adversarial audit gates.',
     }
     return { data: withResourceTokenMeta(data) }
 }
@@ -179,6 +216,7 @@ async function handleHelpGroupResource(
     uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
+    assertNoHelpQueryParams(uri)
     const match = /^memory:\/\/help\/([^/?#]+)$/.exec(getBaseUri(uri))
     const rawGroupName = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
     const groupName = rawGroupName === 'export' ? 'io' : rawGroupName
@@ -188,6 +226,10 @@ async function handleHelpGroupResource(
             ProtocolErrorCode.InvalidParams,
             'Invalid group name in URI. Read memory://help for a list of available groups.'
         )
+    }
+
+    if (groupName === 'audit') {
+        return { data: withResourceTokenMeta(buildAuditProfilesOverview()) }
     }
 
     const staticContent = HELP_CONTENT.get(groupName)
@@ -236,6 +278,22 @@ async function handleHelpGroupResource(
     )
 }
 
+function handleHelpAuditLanguageResource(uri: string): ResourceResult {
+    assertNoHelpQueryParams(uri)
+    const match = /^memory:\/\/help\/audit\/([^/?#]+)$/.exec(getBaseUri(uri))
+    const rawLang = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const canonical = rawLang !== undefined ? resolveConcreteAuditLanguage(rawLang) : undefined
+    const profile = canonical !== undefined ? LANGUAGE_PROFILE_MAP.get(canonical) : undefined
+
+    if (profile === undefined) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Audit language "${rawLang ?? ''}" not found. Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
+        )
+    }
+    return { data: profile.fullMarkdown, mimeType: 'text/markdown' }
+}
+
 /**
  * Get help resource definitions
  */
@@ -246,18 +304,29 @@ export function getHelpResourceDefinitions(): InternalResourceDef[] {
             name: 'Help — Tool Groups',
             title: 'Tool Group Overview',
             description:
-                'Lists all tool groups with tool counts and descriptions. Read memory://help/{group} for per-tool details.',
+                'Lists all tool groups with tool counts, descriptions, and available language audit profiles. Read memory://help/{group} or memory://help/audit/{lang}.',
             mimeType: 'application/json',
             icons: [ICON_BRIEFING],
             annotations: withCacheHints(300_000, 'session', ASSISTANT_FOCUSED),
             handler: handleHelpRootResource,
         },
         {
+            uri: 'memory://help/audit/{lang}',
+            name: 'Help — Adversarial Audit Language Gates',
+            title: 'Language-Specific Adversarial Audit Gates',
+            description:
+                'Adversarial Code Quality, Performance, Security, and COMPLEXITY_OK audit gates for typescript, python, powershell, go, or rust.',
+            mimeType: 'text/markdown',
+            icons: [ICON_BRIEFING],
+            annotations: withCacheHints(300_000, 'session', ASSISTANT_FOCUSED),
+            handler: (uri) => handleHelpAuditLanguageResource(uri),
+        },
+        {
             uri: 'memory://help/{group}',
             name: 'Help — Tool Group Detail',
             title: 'Per-Group Tool Reference',
             description:
-                'Detailed tool reference for a specific group with parameters and annotations.',
+                'Detailed tool reference for a specific group with parameters and annotations (or memory://help/audit for the language audit index).',
             mimeType: 'application/json',
             icons: [ICON_BRIEFING],
             annotations: withCacheHints(300_000, 'session', ASSISTANT_FOCUSED),

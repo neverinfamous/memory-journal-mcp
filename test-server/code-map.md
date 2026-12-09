@@ -612,7 +612,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 ### Registered Resources
 
 <!-- BEGIN: RESOURCES -->
-> **Registered count**: 60 total resources (39 static = 27 canonical + 12 aliases; 21 templates = 20 canonical + 1 alias).
+> **Registered count**: 61 total resources (39 static = 27 canonical + 12 aliases; 22 templates = 21 canonical + 1 alias).
 
 | URI | Name |
 | --- | ---- |
@@ -638,6 +638,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `memory://health` | Server Health |
 | `memory://help` | Help — Tool Groups |
 | `memory://help/{group}` | Help — Tool Group Detail |
+| `memory://help/audit/{lang}` | Help — Adversarial Audit Language Gates |
 | `memory://insights/digest` | Analytics Digest |
 | `memory://insights/team-collaboration` | Team Collaboration Matrix |
 | `memory://instructions` | Server Instructions |
@@ -713,9 +714,9 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | Prompt | Description |
 | ------ | ----------- |
 | `actions-failure-digest` | CI/CD failure analysis with root cause identification |
-| `adversarial-audit-code-quality` | Multi-pass adversarial code quality audit (dead code, type safety, silent failur... |
-| `adversarial-audit-performance` | Multi-pass adversarial performance audit (profiling, stress-testing) Optional pa... |
-| `adversarial-audit-security` | Multi-pass adversarial security audit (threat modeling, attack surfaces) Optiona... |
+| `adversarial-audit-code-quality` | Multi-pass adversarial code quality audit across TypeScript/JS, Python, PowerShe... |
+| `adversarial-audit-performance` | Multi-pass adversarial performance audit across TypeScript/JS, Python, PowerShel... |
+| `adversarial-audit-security` | Multi-pass adversarial security audit across TypeScript/JS, Python, PowerShell, ... |
 | `adversarial-audit-seo` | Adversarial SEO audit (technical, semantic HTML, ARIA, structured data, Core Web... |
 | `adversarial-audit-skill` | Multi-pass closed-loop adversarial skill audit (research, evaluate triggers, str... |
 | `adversarial-build-skill` | Adversarial skill authoring and trigger-tuning workflow (frontmatter, progressiv... |

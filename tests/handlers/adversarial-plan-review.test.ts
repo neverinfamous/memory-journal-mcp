@@ -169,6 +169,22 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).not.toContain('src/handlers/prompts')
     })
 
+    it('supports explicit and target-inferred language profiles in Phase 1 grounding', async () => {
+        const goRes = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'internal/server/router.go' },
+            db
+        )
+        expect(goRes.messages[0]?.content.text ?? '').toContain('Language Profile — Go')
+
+        const rustRes = await getPrompt(
+            'adversarial-plan-review',
+            { topic: 'token-bucket', language: 'rs' },
+            db
+        )
+        expect(rustRes.messages[0]?.content.text ?? '').toContain('Language Profile — Rust')
+    })
+
     it('standardizes closed-loop AP*/SP* self-improvement across all 4 adversarial prompts', async () => {
         const promptNames = [
             'adversarial-plan-review',

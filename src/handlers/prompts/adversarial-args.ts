@@ -19,6 +19,7 @@ import {
 } from '../../utils/write-scope.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { AUDIT_LANGUAGES, preprocessAuditLanguage } from './language-profiles/types.js'
 
 export function resolveRegistryMatchForTarget(
     registry: NonNullable<BriefingConfig['projectRegistry']>,
@@ -93,6 +94,7 @@ function preprocessProjectNumber(val: unknown): unknown {
 export const planReviewArgsSchema = z.object({
     topic: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
     depth: z.preprocess(preprocessDepth, z.enum(['light', 'standard', 'deep']).optional()),
+    language: z.preprocess(preprocessAuditLanguage, z.enum(AUDIT_LANGUAGES).optional()),
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
     workspace_id: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
@@ -100,10 +102,18 @@ export const planReviewArgsSchema = z.object({
 
 export const auditArgsSchema = z.object({
     target: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
+    language: z.preprocess(preprocessAuditLanguage, z.enum(AUDIT_LANGUAGES).optional()),
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
     workspace_id: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
 })
+
+const LANGUAGE_ARGUMENT_DOC = {
+    name: 'language',
+    description:
+        "Language profile ('auto' | 'typescript' | 'python' | 'powershell' | 'go' | 'rust' | 'polyglot'; aliases: ts/js, py, ps1/pwsh, golang, rs; default: 'auto')",
+    required: false,
+}
 
 export const PLAN_REVIEW_ARGUMENTS = [
     { name: 'topic', description: 'Topic or feature to review', required: false },
@@ -112,6 +122,7 @@ export const PLAN_REVIEW_ARGUMENTS = [
         description: "Review depth profile ('light' | 'standard' | 'deep', default: 'standard')",
         required: false,
     },
+    LANGUAGE_ARGUMENT_DOC,
     {
         name: 'copilot',
         description:
@@ -138,6 +149,7 @@ export const AUDIT_ARGUMENTS = [
         description: 'Target file, directory, skill, or workflow to audit',
         required: false,
     },
+    LANGUAGE_ARGUMENT_DOC,
     {
         name: 'copilot',
         description:

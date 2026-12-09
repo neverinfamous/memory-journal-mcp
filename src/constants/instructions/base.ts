@@ -23,6 +23,7 @@ export const CORE_INSTRUCTIONS = `# memory-journal-mcp
 - **Gotchas:** Read \`memory://help/gotchas\` for critical usage patterns, heuristics, and session summary rules.
 - **Templates:** Read \`memory://help/templates\` for required session-summary and entry content templates.
 - **Group Reference:** Read \`memory://help/{group}\` for per-group tool reference (parameters, annotations, examples).
+- **Adversarial Audit Profiles:** Read \`memory://help/audit/{lang}\` (\`typescript\`, \`python\`, \`powershell\`, \`go\`, \`rust\`, or \`memory://help/audit\` for the index) for language-specific Code Quality, Performance, Security, and \`COMPLEXITY_OK\` audit gates.
 
 All \`memory://help/*\` resources remain readable regardless of active \`--tool-filter\` presets.
 

@@ -129,7 +129,7 @@ describe('audit pass74 negative anchor caching, default-command argv normalizati
     })
 
     it('AP1-AP2: exports pass74 revision and portable guardrails', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass156')
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()
         try {
@@ -140,8 +140,8 @@ describe('audit pass74 negative anchor caching, default-command argv normalizati
                 (await getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db))
                     .messages[0]?.content.text ?? ''
 
-            expect(perfText).toContain('Prompt revision: 2026-12-08-audit-pass155')
-            expect(cqText).toContain('Prompt revision: 2026-12-08-audit-pass155')
+            expect(perfText).toContain('Prompt revision: 2026-12-09-audit-pass156')
+            expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass156')
         } finally {
             db.close()
         }

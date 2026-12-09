@@ -425,11 +425,11 @@ describe('Pass 66 Audit — Storage, Lock, Server, CLI, RBAC & Prompts', () => {
             expect(authErr.success).toBe(false)
             expect(authErr.error).toMatch(/Access denied|permission|viewer/i)
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-08-audit-pass155')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass156')
             const cqText =
                 getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db)
                     .messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-08-audit-pass155')
+            expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass156')
         } finally {
             teamDb.close()
             db.close()
