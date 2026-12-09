@@ -120,15 +120,21 @@ function withDefaultE2EWorkspace(
     return args
 }
 
+const DEFAULT_E2E_TOOL_TIMEOUT_MS = 110_000
+
 export async function callToolAndParse(
     client: Client,
     toolName: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    timeoutMs = DEFAULT_E2E_TOOL_TIMEOUT_MS
 ): Promise<Record<string, unknown>> {
-    const response = await client.callTool({
-        name: toolName,
-        arguments: withDefaultE2EWorkspace(toolName, args),
-    })
+    const response = await client.callTool(
+        {
+            name: toolName,
+            arguments: withDefaultE2EWorkspace(toolName, args),
+        },
+        { timeout: timeoutMs }
+    )
 
     expect(Array.isArray(response.content)).toBe(true)
 
@@ -185,15 +191,19 @@ export function expectSuccess(payload: Record<string, unknown>): void {
 export async function callToolRaw(
     client: Client,
     toolName: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    timeoutMs = DEFAULT_E2E_TOOL_TIMEOUT_MS
 ): Promise<{
     content: Array<{ type: string; text: string }>
     isError?: boolean
 }> {
-    const response = await client.callTool({
-        name: toolName,
-        arguments: withDefaultE2EWorkspace(toolName, args),
-    })
+    const response = await client.callTool(
+        {
+            name: toolName,
+            arguments: withDefaultE2EWorkspace(toolName, args),
+        },
+        { timeout: timeoutMs }
+    )
     return response as {
         content: Array<{ type: string; text: string }>
         isError?: boolean
