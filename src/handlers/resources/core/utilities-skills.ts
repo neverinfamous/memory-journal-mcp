@@ -195,14 +195,13 @@ async function readSingleSkillEntry(
         const bodyContent = stripHtmlComments(content)
         // [INVARIANT] Route skill excerpts through `extractPreview` (`skipHeadings: true`) so YAML
         // frontmatter, GFM alert headers (`> [!NOTE]`), inline link URLs, fenced blocks, HRs, and
-        // unclosed backticks never leak raw.
+        // unclosed backticks never leak raw. Store raw unfenced preview in the cross-request TTL
+        // cache and fence per request in `buildSkillsPayloadResult()`.
         const preview = extractPreview(bodyContent, SKILL_EXCERPT_LENGTH, {
             firstLineOnly: true,
             skipHeadings: true,
         })
-        const excerpt =
-            preview !== '' ? sliceUntrustedInline(preview, SKILL_EXCERPT_LENGTH + 1) : ''
-        return { name: skillName, path: skillMdPath, excerpt, source }
+        return { name: skillName, path: skillMdPath, excerpt: preview, source }
     } catch (err) {
         logger.debug('Skipped unreadable skill entry', {
             module: 'UtilitiesResource',
@@ -301,7 +300,8 @@ function buildSkillsPayloadResult(
         // Prevent path disclosure of host directories; fence non-canonical directory names.
         skills: skills.map((s) => ({
             name: fenceNonCanonicalRefOrKey(s.name),
-            excerpt: s.excerpt,
+            excerpt:
+                s.excerpt !== '' ? sliceUntrustedInline(s.excerpt, SKILL_EXCERPT_LENGTH + 1) : '',
             source: s.source,
         })),
         count: skills.length,

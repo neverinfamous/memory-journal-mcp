@@ -51,9 +51,9 @@ function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string
  */
 export function buildDecisionConflictsSql(scoped: boolean): string {
     const ws1 = scoped ? ' AND m1.workspace_id = ?' : ''
-    const ms1Ws = scoped ? ' AND ms1.workspace_id = ?' : ''
-    const ws2 = scoped ? ' AND m2.workspace_id = ?' : ''
-    const ms2Ws = scoped ? ' AND ms2.workspace_id = ?' : ''
+    const ms1Ws = scoped ? ' AND ms1.workspace_id = ?' : ' AND ms1.workspace_id = m1.workspace_id'
+    const ws2 = scoped ? ' AND m2.workspace_id = ?' : ' AND m2.workspace_id = m1.workspace_id'
+    const ms2Ws = scoped ? ' AND ms2.workspace_id = ?' : ' AND ms2.workspace_id = m2.workspace_id'
     return `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL}
              SELECT ea2.entry_id AS newer_id,
                     ea1.entry_id AS older_id,

@@ -180,6 +180,12 @@ describe('Pass 77 Audit — Code Mode, Server Config, Proxies & Prompts', () => 
             workspaceId: 'repo-a',
             projectNumber: 5,
         })
+        expect(extractAuditScopeFromUri('memory://projects/5/timeline?project_number=0', reqCtx)).toEqual({
+            projectNumber: 5,
+        })
+        expect(extractAuditScopeFromUri('memory://briefing/repo-a?project_number=0', reqCtx)).toEqual({
+            workspaceId: 'repo-a',
+        })
         expect(
             resolveToolCallAuditScope('read_resource', { uri: 'memory://briefing/*', project_number: 5 }, true, undefined, reqCtx)
         ).toEqual({ projectNumber: 5 })

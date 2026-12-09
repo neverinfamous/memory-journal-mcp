@@ -346,7 +346,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             explicitBlankProject = true
             rawProjectParam = projParam
         }
-        if (projectNumber === undefined && !explicitInvalidProject) projectNumber = pathProject
+        if (projectNumber === undefined && pathProject !== undefined) projectNumber = pathProject
     } catch {
         // Ignore malformed URI strings during audit extraction
     }

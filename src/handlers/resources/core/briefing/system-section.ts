@@ -24,6 +24,7 @@ import { logger } from '../../../../utils/logger.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import type { BriefingConfig } from '../../shared.js'
 import {
+    fenceGitHistorySummary,
     fetchGitHistoryFromRepoAsync,
     formatBriefingLocalTime,
     parseGitCommitLines,
@@ -218,10 +219,10 @@ async function loadCachedGitHistoryAsync(
     if (commitCount <= 0 || targetPath === null) return null
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
-    return loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
+    const summary = await loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
         try {
             if (process.env['VITEST']) return null
-            return await fetchGitHistoryFromRepoAsync(root, commitCount)
+            return await fetchGitHistoryFromRepoAsync(root, commitCount, false)
         } catch (err: unknown) {
             logger.debug('Failed to get git history via child_process (non-critical)', {
                 module: 'BRIEFING',
@@ -231,6 +232,7 @@ async function loadCachedGitHistoryAsync(
             return null
         }
     })
+    return summary !== null ? fenceGitHistorySummary(summary) : null
 }
 
 async function readReadmeBadgeChunkAsync(root: string): Promise<string> {

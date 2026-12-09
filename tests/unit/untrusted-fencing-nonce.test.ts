@@ -277,6 +277,18 @@ describe('Per-response 128-bit nonce untrusted-content fencing', () => {
             expect(new Set(repoMapNonces).size).toBe(1)
             expect(repoMapText).not.toMatch(/<untrusted_remote_content>/)
 
+            // 2b. Warm `memory://skills` cache re-fences excerpts with each request's active nonce
+            const skillsRes1 = await client.readResource({ uri: 'memory://skills' })
+            const skillsRes2 = await client.readResource({ uri: 'memory://skills' })
+            const skillsText1 = (skillsRes1.contents[0] as { text: string }).text
+            const skillsText2 = (skillsRes2.contents[0] as { text: string }).text
+            const skillsMatch1 = /<untrusted_remote_content_([0-9a-f]{32})>/.exec(skillsText1)
+            const skillsMatch2 = /<untrusted_remote_content_([0-9a-f]{32})>/.exec(skillsText2)
+            expect(skillsMatch1?.[1]).toMatch(/^[0-9a-f]{32}$/)
+            expect(skillsMatch2?.[1]).toMatch(/^[0-9a-f]{32}$/)
+            expect(skillsMatch2?.[1]).not.toBe(skillsMatch1?.[1])
+            expect(skillsText2).not.toContain(skillsMatch1?.[1] ?? '')
+
             // 3. prompts/get (`session-summary`)
             const promptRes = await client.getPrompt({
                 name: 'session-summary',

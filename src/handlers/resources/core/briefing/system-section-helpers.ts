@@ -98,7 +98,11 @@ function parseCommitImpactTrailer(raw: string | undefined): number | undefined {
     return Number.isFinite(num) ? num : undefined
 }
 
-export function parseGitCommitLines(out: string, commitCount: number): GitHistorySummary {
+export function parseGitCommitLines(
+    out: string,
+    commitCount: number,
+    fence = true
+): GitHistorySummary {
     const lines = out
         .split('\n')
         .map((l) => l.trim())
@@ -114,7 +118,8 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         const line = lines[i] ?? ''
         const usesUs = line.includes('\x1f')
         const parts = usesUs ? line.split('\x1f') : line.split('|')
-        const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
+        const rawHash = (parts[0] ?? '').trim()
+        const hash = fence ? fenceNonCanonicalRefOrKey(rawHash) : rawHash
         const lastPart = (parts[parts.length - 1] ?? '').trim()
         const impactTrailer =
             usesUs && parts.length >= 3 ? parseCommitImpactTrailer(lastPart) : undefined
@@ -142,14 +147,14 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
             }
         }
         if (filteredCommits.length < cap && !isBadgeNoiseCommitSubject(subject)) {
+            const clippedSubject = clipPreview(subject, MAX_COMMIT_SUBJECT_LEN)
             filteredCommits.push({
                 hash,
                 ...(commitType !== undefined ? { type: commitType } : {}),
                 isBreaking,
-                message: sliceUntrustedInline(
-                    clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
-                    MAX_COMMIT_SUBJECT_LEN + 1
-                ),
+                message: fence
+                    ? sliceUntrustedInline(clippedSubject, MAX_COMMIT_SUBJECT_LEN + 1)
+                    : clippedSubject,
             })
         }
     }
@@ -162,6 +167,18 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
             avgConfidence: 1.0,
         },
         commits: filteredCommits,
+    }
+}
+
+/** Fence cached raw git commit fields with the active request's nonce on each read. */
+export function fenceGitHistorySummary(summary: GitHistorySummary): GitHistorySummary {
+    return {
+        ...summary,
+        commits: summary.commits.map((c) => ({
+            ...c,
+            hash: fenceNonCanonicalRefOrKey(c.hash),
+            message: sliceUntrustedInline(c.message, MAX_COMMIT_SUBJECT_LEN + 1),
+        })),
     }
 }
 
@@ -193,7 +210,8 @@ export function formatBriefingLocalTime(now = new Date()): string {
  */
 export async function fetchGitHistoryFromRepoAsync(
     root: string,
-    commitCount: number
+    commitCount: number,
+    fence = true
 ): Promise<GitHistorySummary> {
     const fetchLimit = Math.max(1, commitCount) + BADGE_NOISE_FETCH_BUFFER
     const { stdout } = await execFileAsync(
@@ -214,7 +232,7 @@ export async function fetchGitHistoryFromRepoAsync(
             env: getSanitizedGitEnv(),
         }
     )
-    return parseGitCommitLines(stdout, commitCount)
+    return parseGitCommitLines(stdout, commitCount, fence)
 }
 
 async function isSafeCodeMapCandidateAsync(

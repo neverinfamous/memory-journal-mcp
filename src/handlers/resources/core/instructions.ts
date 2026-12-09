@@ -68,7 +68,7 @@ async function filterReadonlyTools(
         context.github ?? undefined,
         getRuntimeWrapperConfigFn(context.runtime),
         context.teamDb,
-        undefined
+        context.teamVectorManager
     ).filter((t) => allToolNames.has(t.name))
     const readOnlyHints = new Map(toolDefs.map((t) => [t.name, t.annotations?.readOnlyHint]))
     const filtered = new Set(

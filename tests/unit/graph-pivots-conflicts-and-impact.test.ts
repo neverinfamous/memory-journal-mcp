@@ -148,6 +148,44 @@ describe('Decision conflicts, downstream anchor impact, and EXPLAIN QUERY PLAN i
             db.linkEntries(d3.id, d2.id, 'evolves_from', undefined, 'ws-conflicts')
 
             expect(queryDecisionConflicts(nativeDb, 3, 'ws-conflicts')).toEqual([])
+
+            // Wildcard ('*') query must still require m2.workspace_id = m1.workspace_id so
+            // decisions in different workspaces sharing a relative filename (e.g. README.md) never conflict
+            const wsOneA = db.createEntry({
+                content: 'Workspace 1 decision A',
+                entryType: 'project_decision',
+                workspaceId: 'ws-one',
+                projectNumber: 5,
+            })
+            const wsOneB = db.createEntry({
+                content: 'Workspace 1 decision B',
+                entryType: 'project_decision',
+                workspaceId: 'ws-one',
+                projectNumber: 5,
+            })
+            const wsTwoOnly = db.createEntry({
+                content: 'Workspace 2 decision',
+                entryType: 'project_decision',
+                workspaceId: 'ws-two',
+                projectNumber: 6,
+            })
+            insertAnchors({ db: nativeDb } as never, wsOneA.id, [
+                { anchorPath: 'README.md', anchorType: 'file' },
+            ])
+            insertAnchors({ db: nativeDb } as never, wsOneB.id, [
+                { anchorPath: 'README.md', anchorType: 'file' },
+            ])
+            insertAnchors({ db: nativeDb } as never, wsTwoOnly.id, [
+                { anchorPath: 'README.md', anchorType: 'file' },
+            ])
+            expect(queryDecisionConflicts(nativeDb, 5, '*')).toEqual([
+                {
+                    newerEntryId: wsOneB.id,
+                    olderEntryId: wsOneA.id,
+                    anchorPath: 'README.md',
+                    sharedAnchorCount: 1,
+                },
+            ])
         } finally {
             db.close()
         }
