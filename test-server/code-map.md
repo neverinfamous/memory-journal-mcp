@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: December 7, 2026
+> Last updated: December 8, 2026
 
 ---
 
@@ -342,6 +342,7 @@ src/
 │       ├── client.ts               # GitHub REST API client (Octokit wrapper)
 │       ├── cache-helpers.ts        # Runtime type guards for cached GitHub payloads
 │       ├── octokit-runtime.js      # Runtime @octokit/rest & @octokit/graphql re-exports
+│       ├── octokit-runtime.d.ts    # TypeScript declarations for octokit-runtime.js
 │       ├── octokit-types.ts        # Narrow structural Octokit types for fast typechecking
 │       ├── repository.ts           # Repository context detection (owner/repo from git remote)
 │       ├── issues.ts               # Issue operations (list, get, create, close, getIssueComments)
@@ -886,7 +887,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | **Audit Interceptor**   | `createAuditInterceptor()` (`src/audit/interceptor.ts`) wraps each `callTool()` dispatch alongside metrics. Scope-based filtering: write/admin/team/audit/full tools logged by default, read tools opt-in via `--audit-reads`. Entries include tool name, scope, category, args (unless redacted), duration, token estimate, success/error, user, scopes. The interceptor is non-throwing — audit failures log to stderr but never propagate to callers. Applied in both the cached handler path and the progress-token path.                                                                                                                                                                                         |
 | **ErrorFieldsMixin**    | All output schemas extend `ErrorFieldsMixin.shape` — 6 optional error fields so error responses always pass validation. Canonical SSoT at `utils/errors/error-response-fields.ts`; handler layer re-export stub preserved.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **Barrel Re-exports**   | Every directory has `index.ts` barrel. Import from `./module/index.js` (with `.js` extension for ESM).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **Team Database**       | Separate SQLite file (`TEAM_DB_PATH`) with author attribution. 39 dedicated tools split into `team/` subdirectory (core, search, admin, analytics, relationships, export, backup, vector). Cross-DB isolation with dedicated `teamVectorManager`.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **Team Database**       | Separate SQLite file (`TEAM_DB_PATH`) with author attribution. 40 dedicated tools split into `team/` subdirectory (core, search, admin, analytics, relationships, export, backup, vector). Cross-DB isolation with dedicated `teamVectorManager`.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | **lib-git-history**     | Git integration is provided by synchronizing `lib-git-history` from upstream vendor tooling into `src/vendor/lib-git-history/`. This replaces the legacy `GitHistoryClient`.                                                                                                                                                                                                                                          |
 
 ---
@@ -907,7 +908,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | File / Directory                                       | Purpose                                                                                                                                              |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
-| `test-server/tool-reference.md`                        | Categorized 110-tool inventory                                                                                                                       |
+| `test-server/tool-reference.md`                        | Categorized 112-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
 | `test-server/standard/`                                | Deterministic Direct MCP test track (65 modular `test-*.md` files / 68 `.md` total incl. `coordinator-workflow.md`)                                  |

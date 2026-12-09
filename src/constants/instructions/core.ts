@@ -120,7 +120,7 @@ When committing changes to a repository:
 
 ## Available Tools
 
-- **Entry Lifecycle**: \`create_entry\`, \`get_entry_by_id\` (supports \`compact\`/\`max_content_chars\`), \`get_recent_entries\` (supports \`exclude_tags\`), \`get_entry_history\`
+- **Entry Lifecycle**: \`create_entry\`, \`get_entry_by_id\` (supports \`compact\`/\`max_content_chars\`), \`get_recent_entries\` (supports \`exclude_tags\`, \`compact\`/\`max_content_chars\`/\`max_content_bytes\`), \`get_entry_history\`
 - **Taxonomy & Graph**: \`list_tags\`, \`mark_anchors_stale\`
 - **Testing Tools**: \`test_simple\`, \`test_error_handling\`, \`trigger_progress\`
 
