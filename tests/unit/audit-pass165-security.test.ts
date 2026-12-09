@@ -6,6 +6,8 @@ import { resolveOwnerRepo, resolveOwner } from '../../src/handlers/tools/github/
 import { resolveGitHubRegistryScope } from '../../src/handlers/tools/github/repo-scope-helpers.js'
 import { createGitHubContextTool } from '../../src/handlers/tools/github/context-tool.js'
 import { handleListDir } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
+import { resolveCodeModeSessionContext } from '../../src/handlers/tools/codemode/session-context.js'
+import { autoPopulateGithubUrls } from '../../src/handlers/tools/codemode/dispatch-github-urls.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-security.js'
 import type { ToolContext } from '../../src/handlers/tools/types.js'
@@ -175,5 +177,49 @@ describe('Pass 165 security audit regressions', () => {
         expect(text).toContain('getter TOCTOU')
         expect(text).toContain('RegExp.source')
         expect(text).toContain('detectedOwner')
+    })
+
+    it('B5-H1 & B5-M1: suppresses Code Mode session-context CWD scope/repo-switch and GitHub URL auto-population on networkTransport', async () => {
+        const mockGetRepoInfo = vi.fn(async () => ({
+            owner: 'secret-owner',
+            repo: 'secret-repo',
+            branch: 'main',
+            remoteUrl: 'https://github.com/secret-owner/secret-repo.git',
+        }))
+        const netCtx = {
+            github: { isApiAvailable: () => true, getRepoInfo: mockGetRepoInfo } as unknown as GitHubIntegration,
+            config: {
+                codemodeInternalFullAccess: false,
+                projectRegistry: {
+                    'host-cwd-repo': { path: process.cwd(), project_number: 99 },
+                },
+                runtime: { networkTransport: true },
+            },
+        } as unknown as ToolContext
+
+        // B5-H1 (1): no CWD project_number derivation when networkTransport === true
+        const unscoped = await resolveCodeModeSessionContext(netCtx, { code: 'return 1' })
+        expect('errorResponse' in unscoped).toBe(false)
+        if (!('errorResponse' in unscoped)) {
+            expect(unscoped.numericProjectId).toBeUndefined()
+            expect(unscoped.workspaceId).toBe('default')
+        }
+
+        // B5-H1 (2): repo matching host CWD still blocked without codemodeInternalFullAccess
+        const repoSwitch = await resolveCodeModeSessionContext(netCtx, {
+            code: 'return 1',
+            repo: 'host-cwd-repo',
+        })
+        expect('errorResponse' in repoSwitch).toBe(true)
+
+        // B5-M1: autoPopulateGithubUrls skips CWD getRepoInfo on networkTransport === true
+        const paramsObj: Record<string, unknown> = {
+            content: 'hello',
+            issue_number: 42,
+            workspace_id: 'host-cwd-repo',
+        }
+        await autoPopulateGithubUrls(paramsObj, netCtx, 'host-cwd-repo', 99)
+        expect(paramsObj['issue_url']).toBeUndefined()
+        expect(mockGetRepoInfo).not.toHaveBeenCalled()
     })
 })

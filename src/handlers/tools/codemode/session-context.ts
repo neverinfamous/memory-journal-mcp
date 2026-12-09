@@ -100,7 +100,7 @@ function projectIdFromDefaults(
     if (context.config?.defaultProjectNumber !== undefined) {
         return context.config.defaultProjectNumber
     }
-    if (effectiveRegistry === undefined) return undefined
+    if (effectiveRegistry === undefined || context.config?.runtime?.networkTransport === true) return undefined
     const cwd = process.cwd()
     const sortedEntries = Object.values(effectiveRegistry)
         .filter(
@@ -156,6 +156,7 @@ async function injectRepoGithub(
     if (repo === undefined || repo === '') return context
     const registryEntry = lookupRegistryEntry(effectiveRegistry, repo)
     const isSameAsCwd =
+        context.config?.runtime?.networkTransport !== true &&
         registryEntry?.path !== undefined &&
         registryEntry.path !== '' &&
         cwdMatchesRegistryPath(registryEntry.path, process.cwd())
@@ -207,7 +208,9 @@ function injectProjectGithub(
         }
     }
     if (registryEntry?.path === undefined || registryEntry.path === '') return sessionContext
-    const isSameAsCwd = cwdMatchesRegistryPath(registryEntry.path, process.cwd())
+    const isSameAsCwd =
+        sessionContext.config?.runtime?.networkTransport !== true &&
+        cwdMatchesRegistryPath(registryEntry.path, process.cwd())
     if (!fullAccess && !isSameAsCwd) return sessionContext
     // [INTENT] Keep the context identity when the CWD GitHub integration already applies, so the
     // per-context tool cache in singleton-state is not thrashed on every execution.
