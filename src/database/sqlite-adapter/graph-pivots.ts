@@ -270,6 +270,7 @@ export function queryActiveThreads(
     workspaceId?: string,
     nowIso: string = new Date().toISOString()
 ): ActiveThreadRow[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const fromWs = scoped ? ' AND mf.workspace_id = ?' : ''
     const toWs = scoped ? ' AND mt.workspace_id = ?' : ''
@@ -387,6 +388,9 @@ export function queryRecentNeighborhood(
     edgeLimit: number,
     workspaceId?: string
 ): RecentNeighborhood {
+    if (!Number.isSafeInteger(edgeLimit) || edgeLimit <= 0) {
+        return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
+    }
     const { scoped, id: ws } = scopeOf(workspaceId)
     const endpointWs = scoped ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?' : ''
     const sinceFloor = utcDateFloor(sinceIso)

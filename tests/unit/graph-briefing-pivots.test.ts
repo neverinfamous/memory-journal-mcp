@@ -1194,4 +1194,39 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })
+
+    it('guards non-positive or non-integer limits in queryActiveThreads and queryRecentNeighborhood', async () => {
+        const localDb = new DatabaseAdapter(':memory:')
+        await localDb.initialize()
+        try {
+            const { queryActiveThreads, queryRecentNeighborhood } = await import(
+                '../../src/database/sqlite-adapter/graph-pivots.js'
+            )
+            const nativeDb = (
+                localDb as unknown as {
+                    connection: { getNativeDb: () => Parameters<typeof queryActiveThreads>[0] }
+                }
+            ).connection.getNativeDb()
+            const sinceIso = new Date(Date.now() - 14 * 86_400_000).toISOString()
+
+            expect(queryActiveThreads(nativeDb, sinceIso, 0, 'ws-guard')).toEqual([])
+            expect(queryActiveThreads(nativeDb, sinceIso, -1, 'ws-guard')).toEqual([])
+            expect(queryActiveThreads(nativeDb, sinceIso, Number.NaN, 'ws-guard')).toEqual([])
+
+            expect(queryRecentNeighborhood(nativeDb, sinceIso, 0, 'ws-guard')).toEqual({
+                nodes: [],
+                edges: [],
+                unlinkedIds: [],
+                recentEntries: 0,
+            })
+            expect(queryRecentNeighborhood(nativeDb, sinceIso, -1, 'ws-guard')).toEqual({
+                nodes: [],
+                edges: [],
+                unlinkedIds: [],
+                recentEntries: 0,
+            })
+        } finally {
+            localDb.close()
+        }
+    })
 })
