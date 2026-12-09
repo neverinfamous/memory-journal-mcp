@@ -100,6 +100,7 @@ export class RelationshipsManager {
      * relationships whose both endpoints are in that workspace are returned.
      */
     getRelationships(entryId: number, workspaceId?: string): Relationship[] {
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) return []
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const peerFilter = scoped
@@ -133,16 +134,18 @@ export class RelationshipsManager {
     ): Map<number, Relationship[]> {
         const result = new Map<number, Relationship[]>()
         if (entryIds.length === 0) return result
+        const uniqueIds = Array.from(new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)))
+        if (uniqueIds.length === 0) return result
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const wsFilter = scoped ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
 
-        for (const id of entryIds) {
+        for (const id of uniqueIds) {
             result.set(id, [])
         }
 
         const seenRelIds = new Set<number>()
-        for (const { placeholders, params } of bucketInParams(entryIds, DUAL_IN_PARAM_BUCKETS)) {
+        for (const { placeholders, params } of bucketInParams(uniqueIds, DUAL_IN_PARAM_BUCKETS)) {
             const sql = `SELECT r.id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
                                 r.relationship_type as relationshipType, r.description, r.created_at as createdAt
                          FROM relationships r

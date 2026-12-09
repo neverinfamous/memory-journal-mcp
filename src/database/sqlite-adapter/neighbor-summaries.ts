@@ -137,7 +137,7 @@ export function queryNeighborSummariesForEntries(
     opts?: NeighborSummaryOptions
 ): Map<number, NeighborSummary[]> {
     const result = new Map<number, NeighborSummary[]>()
-    const uniqueIds = Array.from(new Set(entryIds))
+    const uniqueIds = Array.from(new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)))
     if (uniqueIds.length === 0) return result
 
     const isTeamStore = opts?.isTeamStore === true
@@ -145,12 +145,22 @@ export function queryNeighborSummariesForEntries(
         // [INVARIANT] Team DB neighbor queries must be strictly project-scoped.
         return result
     }
+    if (
+        opts?.projectNumber !== undefined &&
+        (!Number.isSafeInteger(opts.projectNumber) || opts.projectNumber <= 0)
+    ) {
+        return result
+    }
+    const rawMax = opts?.maxPerEntry ?? 5
+    if (!Number.isSafeInteger(rawMax) || rawMax <= 0) {
+        return result
+    }
 
     const scopeId = effectiveWorkspace(opts?.workspaceId)
     const scopedWs = scopeId !== '*'
     const scopedProject = opts?.projectNumber !== undefined
     const excludeArchived = opts?.includeArchived !== true
-    const maxPerEntry = Math.min(Math.max(opts?.maxPerEntry ?? 5, 1), 10)
+    const maxPerEntry = Math.min(rawMax, 10)
 
     const extraParams: unknown[] = []
     if (scopedWs) extraParams.push(scopeId, scopeId)

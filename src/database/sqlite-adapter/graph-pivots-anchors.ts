@@ -217,7 +217,8 @@ export function queryEntriesSharingAnchorsBatch(
 ): Map<number, SharedAnchorPeer[]> {
     const out = new Map<number, SharedAnchorPeer[]>()
     if (entryIds.length === 0) return out
-    const uniqueIds = Array.from(new Set(entryIds))
+    const uniqueIds = Array.from(new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)))
+    if (uniqueIds.length === 0) return out
     for (const id of uniqueIds) out.set(id, [])
     if (!Number.isSafeInteger(limit) || limit <= 0) return out
     const scope = buildSharedAnchorScopeSql(sinceIso, workspaceId, projectNumber)

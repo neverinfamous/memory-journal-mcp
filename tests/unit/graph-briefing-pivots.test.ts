@@ -1298,6 +1298,28 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             }
             expect(queryEntriesSharingAnchors(nativeDb, 0, sinceIso, 5, 'ws-alpha')).toEqual([])
             expect(queryEntriesSharingAnchors(nativeDb, Number.NaN, sinceIso, 5, 'ws-alpha')).toEqual([])
+
+            const { queryRelationshipDegrees, querySupersededTargets } = await import(
+                '../../src/database/sqlite-adapter/graph-pivots.js'
+            )
+            localDb.linkEntries(wsAPeer.id, wsASource.id, 'evolves_from', undefined, 'ws-alpha')
+            const badIds = [0, -1, wsASource.id + 0.9, Number.NaN, Number.POSITIVE_INFINITY, 1e25]
+            expect(queryEntriesSharingAnchorsBatch(nativeDb, badIds, sinceIso, 5, 'ws-alpha').size).toBe(0)
+            expect(queryRelationshipDegrees(nativeDb, badIds, 'ws-alpha').size).toBe(0)
+            expect(querySupersededTargets(nativeDb, badIds, 'ws-alpha').size).toBe(0)
+            expect(localDb.getRelationships(0, 'ws-alpha')).toEqual([])
+            expect(localDb.getRelationships(wsASource.id + 0.9, 'ws-alpha')).toEqual([])
+            expect(localDb.getRelationshipsForEntries(badIds, 'ws-alpha').size).toBe(0)
+            expect(
+                localDb.getNeighborSummariesForEntries(badIds, { workspaceId: 'ws-alpha', maxPerEntry: 5 }).size
+            ).toBe(0)
+            expect(
+                localDb.getNeighborSummariesForEntries([wsASource.id], {
+                    workspaceId: 'ws-alpha',
+                    maxPerEntry: 0,
+                }).size
+            ).toBe(0)
+            expect(localDb.getMirrorOrigins(badIds).size).toBe(0)
         } finally {
             localDb.close()
         }

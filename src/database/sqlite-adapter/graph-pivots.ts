@@ -104,7 +104,7 @@ export function queryRelationshipDegrees(
     workspaceId?: string
 ): Map<number, number> {
     const result = new Map<number, number>()
-    const ids = [...new Set(entryIds.filter((id) => Number.isInteger(id) && id > 0))]
+    const ids = [...new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (ids.length === 0) return result
     const { scoped, id: ws } = scopeOf(workspaceId)
     const peerWs = scoped ? ' AND p.workspace_id = ?' : ''
@@ -241,7 +241,7 @@ export function querySupersededTargets(
     workspaceId?: string
 ): Set<number> {
     const out = new Set<number>()
-    const cleanIds = [...new Set(sourceIds.filter((id) => Number.isInteger(id) && id > 0))]
+    const cleanIds = [...new Set(sourceIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (cleanIds.length === 0) return out
     const { scoped, id: ws } = scopeOf(workspaceId)
     const wsClause = scoped ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
