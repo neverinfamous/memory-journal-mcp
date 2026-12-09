@@ -45,6 +45,15 @@ const CLEAN_SCRIPT =
     'const res = await mj.core.getRecentEntries({ limit: 5, workspace_id: "bench-ws" }); return res.entries?.length ?? 0;'
 const ALIASED_SCRIPT =
     'import { readFileSync } from "node:fs"; const r = await mj.core.getRecentEntries({ limit: 5 }); return r;'
+const BENCH_CORPUS_SIZE = 300
+const CLEAN_SCRIPTS_CORPUS: readonly string[] = Array.from(
+    { length: BENCH_CORPUS_SIZE },
+    (_, i) => `${CLEAN_SCRIPT} /* v${String(i)} */`
+)
+const ALIASED_SCRIPTS_CORPUS: readonly string[] = Array.from(
+    { length: BENCH_CORPUS_SIZE },
+    (_, i) => `${ALIASED_SCRIPT} /* v${String(i)} */`
+)
 
 function removeDbFiles(targetPath: string): void {
     for (const suffix of ['', '-wal', '-shm']) {
@@ -155,31 +164,37 @@ afterAll(() => {
 
 let codemodeBenchSink = 0
 
+let validateCursor = 0
 test('validateSandboxCode (valid script x200)', async ({ bench }) => {
     const runValidate = validateSandboxCode
     await bench('validateSandboxCode (valid script x200)', () => {
         for (let i = 0; i < 200; i++) {
-            if (runValidate(CLEAN_SCRIPT).valid) codemodeBenchSink++
+            const script = CLEAN_SCRIPTS_CORPUS[validateCursor++ % BENCH_CORPUS_SIZE]!
+            if (runValidate(script).valid) codemodeBenchSink++
         }
     }).run()
     if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
+let healNoopCursor = 0
 test('healCodeModeScript (fast-path no-op x200)', async ({ bench }) => {
     const runHeal = healCodeModeScript
     await bench('healCodeModeScript (fast-path no-op x200)', () => {
         for (let i = 0; i < 200; i++) {
-            codemodeBenchSink += runHeal(CLEAN_SCRIPT).length
+            const script = CLEAN_SCRIPTS_CORPUS[healNoopCursor++ % BENCH_CORPUS_SIZE]!
+            codemodeBenchSink += runHeal(script).length
         }
     }).run()
     if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
+let healRewriteCursor = 0
 test('healCodeModeScript (import rewrite x200)', async ({ bench }) => {
     const runHeal = healCodeModeScript
     await bench('healCodeModeScript (import rewrite x200)', () => {
         for (let i = 0; i < 200; i++) {
-            codemodeBenchSink += runHeal(ALIASED_SCRIPT).length
+            const script = ALIASED_SCRIPTS_CORPUS[healRewriteCursor++ % BENCH_CORPUS_SIZE]!
+            codemodeBenchSink += runHeal(script).length
         }
     }).run()
     if (codemodeBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')

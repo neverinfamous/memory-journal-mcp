@@ -188,7 +188,14 @@ async function readSingleSkillEntry(
         try {
             const stats = await handle.stat()
             if (!stats.isFile() || stats.size > 1024 * 1024) return null
-            content = await handle.readFile({ encoding: 'utf8' })
+            const bytesToRead = Math.min(stats.size, 8192)
+            if (bytesToRead === 0) {
+                content = ''
+            } else {
+                const buf = Buffer.allocUnsafe(bytesToRead)
+                const { bytesRead } = await handle.read(buf, 0, bytesToRead, 0)
+                content = buf.toString('utf8', 0, bytesRead)
+            }
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)
         }

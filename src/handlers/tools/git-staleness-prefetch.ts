@@ -11,7 +11,7 @@ import type { AnchorStatus } from '../../types/index.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
-import { assertSafeDirectoryPath } from '../../utils/path-safety.js'
+import { assertSafeDirectoryPathAsync } from '../../utils/path-safety-async.js'
 import { normalizeSqliteUtcTimestamp, resolveStalenessBaseline } from './git-staleness-noise.js'
 
 export interface CompanionWikiFallback {
@@ -125,7 +125,7 @@ export async function resolveCompanionWikiRoot(
         await fs.promises.access(path.join(wikiRoot, '.git'))
         const wikiRealRoot = await fs.promises.realpath(wikiRoot).catch(() => wikiRoot)
         if (allowedIoRoots !== undefined && allowedIoRoots.length > 0) {
-            assertSafeDirectoryPath(wikiRealRoot, [...allowedIoRoots])
+            await assertSafeDirectoryPathAsync(wikiRealRoot, [...allowedIoRoots])
         }
         return { wikiRoot, wikiRealRoot }
     } catch (err: unknown) {

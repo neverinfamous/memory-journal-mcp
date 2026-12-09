@@ -359,11 +359,12 @@ export async function evaluateWorkspaceAnchors(options: {
         db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
     )
     const anchorJobs = buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated)
-    const companionWiki =
+    const [companionWiki, fastLookup] = await Promise.all([
         anchorJobs.length > 0
-            ? await resolveCompanionWikiRoot(path.resolve(registryPath), allowedIoRoots)
-            : undefined
-    const fastLookup = await resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince)
+            ? resolveCompanionWikiRoot(path.resolve(registryPath), allowedIoRoots)
+            : Promise.resolve(undefined),
+        resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince),
+    ])
     const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
     const wikiFallback: CompanionWikiFallback | undefined =
         companionWiki !== undefined

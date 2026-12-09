@@ -25,6 +25,8 @@ function consumeUnwrapBudget(budget: UnwrapBudget, delta: number): void {
 }
 
 function isPassthroughObject(val: object): boolean {
+    const proto: unknown = Object.getPrototypeOf(val)
+    if (proto === Object.prototype || proto === Array.prototype || proto === null) return false
     if (ArrayBuffer.isView(val)) return true
     const tag = Object.prototype.toString.call(val)
     return (
@@ -40,7 +42,7 @@ function isPassthroughObject(val: object): boolean {
 
 function deepUnwrapResultProxies(
     val: unknown,
-    seen = new WeakMap<object, unknown>(),
+    seen: WeakMap<object, unknown>,
     depth = 0,
     budget: UnwrapBudget = { count: 0 }
 ): unknown {
@@ -55,35 +57,53 @@ function deepUnwrapResultProxies(
     if (Array.isArray(unwrapped)) {
         const arr: unknown[] = unwrapped
         consumeUnwrapBudget(budget, arr.length)
-        const out: unknown[] = new Array<unknown>(arr.length)
-        seen.set(unwrapped, out)
-        let changed = unwrapped !== val
+        seen.set(unwrapped, unwrapped)
+        let out: unknown[] | undefined = unwrapped !== val ? new Array<unknown>(arr.length) : undefined
+        if (out !== undefined) seen.set(unwrapped, out)
         for (let i = 0; i < arr.length; i++) {
             const item = arr[i]
             const next = deepUnwrapResultProxies(item, seen, depth + 1, budget)
-            if (next !== item) changed = true
-            out[i] = next
+            if (out === undefined && next !== item) {
+                out = arr.slice(0, i)
+                out.length = arr.length
+                seen.set(unwrapped, out)
+            }
+            if (out !== undefined) out[i] = next
         }
-        return changed ? out : unwrapped
+        return out ?? unwrapped
     }
 
     const keys = Object.keys(unwrapped)
     consumeUnwrapBudget(budget, keys.length)
-    const out: Record<string, unknown> = {}
-    seen.set(unwrapped, out)
-    let changed = unwrapped !== val
-    for (const k of keys) {
+    seen.set(unwrapped, unwrapped)
+    let out: Record<string, unknown> | undefined = unwrapped !== val ? {} : undefined
+    if (out !== undefined) seen.set(unwrapped, out)
+    for (let i = 0; i < keys.length; i++) {
+        const k = keys[i]!
         const propVal: unknown = Reflect.get(unwrapped, k)
         const next = deepUnwrapResultProxies(propVal, seen, depth + 1, budget)
-        if (next !== propVal) changed = true
-        Object.defineProperty(out, k, {
-            value: next,
-            enumerable: true,
-            writable: true,
-            configurable: true,
-        })
+        if (out === undefined && next !== propVal) {
+            out = {}
+            for (let j = 0; j < i; j++) {
+                const prevKey = keys[j]!
+                const prevVal: unknown = Reflect.get(unwrapped, prevKey)
+                if (prevKey === '__proto__') {
+                    Object.defineProperty(out, prevKey, { value: prevVal, enumerable: true, writable: true, configurable: true })
+                } else {
+                    out[prevKey] = prevVal
+                }
+            }
+            seen.set(unwrapped, out)
+        }
+        if (out !== undefined) {
+            if (k === '__proto__') {
+                Object.defineProperty(out, k, { value: next, enumerable: true, writable: true, configurable: true })
+            } else {
+                out[k] = next
+            }
+        }
     }
-    return changed ? out : unwrapped
+    return out ?? unwrapped
 }
 
 export interface ExecutionRpcBridge {
@@ -95,11 +115,14 @@ export interface ExecutionRpcBridge {
 function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest, 'id'> {
     if (payload.args.length === 0) return payload
     const unwrapBudget: UnwrapBudget = { count: 0 }
+    let seen: WeakMap<object, unknown> | undefined
     return {
         ...payload,
-        args: payload.args.map((arg) =>
-            deepUnwrapResultProxies(arg, new WeakMap<object, unknown>(), 0, unwrapBudget)
-        ),
+        args: payload.args.map((arg) => {
+            if (arg === null || typeof arg !== 'object') return arg
+            seen ??= new WeakMap<object, unknown>()
+            return deepUnwrapResultProxies(arg, seen, 0, unwrapBudget)
+        }),
     }
 }
 

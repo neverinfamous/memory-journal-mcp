@@ -76,6 +76,7 @@ function sanitizeLoadedProjectRegistry(
             clean[k] = v
         }
     }
+    Object.freeze(clean)
     SANITIZED_REGISTRY_CACHE.set(raw, clean)
     return clean
 }

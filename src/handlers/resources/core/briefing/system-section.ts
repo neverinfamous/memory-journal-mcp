@@ -246,6 +246,34 @@ async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
     }
 }
 
+/** Read a bounded UTF-8 prefix of an optional file: absence (`ENOENT`/`ENOTDIR`) is silent. */
+async function readOptionalPrefixAsync(
+    filePath: string,
+    maxBytes: number,
+    label: string
+): Promise<string | null> {
+    try {
+        const handle = await fsPromises.open(filePath, 'r')
+        try {
+            const buf = Buffer.allocUnsafe(maxBytes)
+            const { bytesRead } = await handle.read(buf, 0, maxBytes, 0)
+            return buf.toString('utf-8', 0, bytesRead)
+        } finally {
+            await Promise.resolve(handle.close()).catch(() => undefined)
+        }
+    } catch (error: unknown) {
+        const code = isRecord(error) ? error['code'] : undefined
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+            logger.debug('Failed to read optional briefing file prefix', {
+                module: 'BRIEFING',
+                operation: label,
+                error: error instanceof Error ? error.message : String(error),
+            })
+        }
+        return null
+    }
+}
+
 /** Read an optional UTF-8 file: absence (`ENOENT`/`ENOTDIR`) is silent, other I/O errors are logged. */
 async function readOptionalFileAsync(filePath: string, label: string): Promise<string | null> {
     try {
@@ -317,7 +345,11 @@ async function loadCachedLastReleaseDaysAgoAsync(
         inflightLastReleaseDaysAgo,
         cacheKey,
         async () => {
-            const content = await readOptionalFileAsync(path.join(root, 'CHANGELOG.md'), 'changelog')
+            const content = await readOptionalPrefixAsync(
+                path.join(root, 'CHANGELOG.md'),
+                8192,
+                'changelog'
+            )
             return content !== null ? parseLastReleaseAge(content) : null
         }
     )

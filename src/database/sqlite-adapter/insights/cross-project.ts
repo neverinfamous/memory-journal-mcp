@@ -8,6 +8,8 @@ import { bucketInParams } from '../row-helpers.js'
 
 export { visualizeRelationships, getRecentGraphRelationships } from './cross-project-graph.js'
 
+const TOP_TAG_BUCKETS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 450] as const
+
 interface InsightsOptions {
     startDate?: string
     endDate?: string
@@ -153,8 +155,6 @@ function attachTopTags(
     const tagMap = new Map<number, { name: string; count: number }[]>()
     const nativeDb = connection.getNativeDb()
 
-    const TOP_TAG_BUCKETS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 450] as const
-
     for (const { placeholders, params } of bucketInParams(uniqueProjectNumbers, TOP_TAG_BUCKETS)) {
         const tagRows = nativeDb
             .prepare<unknown[], { project_number: number; name: string; count: number }>(
@@ -170,15 +170,20 @@ function attachTopTags(
             )
             .all(...params, ...wsOnly, ...dateParams)
         for (const row of tagRows) {
-            const list = tagMap.get(row.project_number) ?? []
-            list.push({ name: row.name, count: row.count })
-            tagMap.set(row.project_number, list)
+            let list = tagMap.get(row.project_number)
+            if (list === undefined) {
+                list = []
+                tagMap.set(row.project_number, list)
+            }
+            if (list.length < 5) {
+                list.push({ name: row.name, count: row.count })
+            }
         }
     }
 
     for (const p of projects) {
         const pn = p['project_number']
-        p['top_tags'] = (typeof pn === 'number' ? (tagMap.get(pn) ?? []) : []).slice(0, 5)
+        p['top_tags'] = typeof pn === 'number' ? (tagMap.get(pn) ?? []) : []
     }
 }
 

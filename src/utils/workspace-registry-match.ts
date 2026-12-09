@@ -89,7 +89,6 @@ export const PROJECT_KEYWORD_ALIASES: Record<string, string[]> = {
 }
 
 interface RegistryLookupIndex {
-    keyCount: number
     byLower: Map<string, string>
     bySlug: Map<string, string | null>
     byProjectNumber: Map<number, string[]>
@@ -98,14 +97,6 @@ interface RegistryLookupIndex {
 
 const REGISTRY_INDEX_CACHE = new WeakMap<object, RegistryLookupIndex>()
 
-function countOwnKeys(obj: object): number {
-    let count = 0
-    for (const k in obj) {
-        if (Object.hasOwn(obj, k)) count++
-    }
-    return count
-}
-
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
@@ -113,7 +104,6 @@ function getRegistryLookupIndex(
     if (cached !== undefined) {
         return cached
     }
-    const keyCount = countOwnKeys(registry)
     const byLower = new Map<string, string>()
     const bySlug = new Map<string, string | null>()
     const byProjectNumber = new Map<number, string[]>()
@@ -137,7 +127,6 @@ function getRegistryLookupIndex(
     }
     nonSentinelEntries.sort(([a], [b]) => b.length - a.length)
     const index: RegistryLookupIndex = {
-        keyCount,
         byLower,
         bySlug,
         byProjectNumber,

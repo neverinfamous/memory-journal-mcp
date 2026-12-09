@@ -249,17 +249,7 @@ export function markUntrustedContent(content: string | undefined | null): string
     return `<${tagName}>\n${trimmed}\n</${tagName}>`
 }
 
-/**
- * Sanitize an inline string down to its escaped inner content (stripping control chars, newlines,
- * and nested/foreign fence tags without adding outer fence tags). Used by `markUntrustedContentInline`
- * and `fenceUntrustedList`.
- */
-export function sanitizeUntrustedInlineInner(content: string | undefined | null): string {
-    if (!content) return ''
-    let cleaned = stripUntrustedControlChars(content.replace(/[\r\n\u2028\u2029]+/g, ' '))
-    const activeInner = extractActiveInlineFenceInner(cleaned)
-    if (activeInner !== undefined) return activeInner
-
+function escapeCleanedInlineInner(cleaned: string): string {
     if (cleaned.includes('&') || cleaned.includes('<') || cleaned.includes('>')) {
         const unescaped = cleaned.includes('&')
             ? unescapeFenceEntities(stripNestedFenceTags(cleaned))
@@ -268,6 +258,19 @@ export function sanitizeUntrustedInlineInner(content: string | undefined | null)
         cleaned = cleaned.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     }
     return cleaned
+}
+
+/**
+ * Sanitize an inline string down to its escaped inner content (stripping control chars, newlines,
+ * and nested/foreign fence tags without adding outer fence tags). Used by `markUntrustedContentInline`
+ * and `fenceUntrustedList`.
+ */
+export function sanitizeUntrustedInlineInner(content: string | undefined | null): string {
+    if (!content) return ''
+    const cleaned = stripUntrustedControlChars(content.replace(/[\r\n\u2028\u2029]+/g, ' '))
+    const activeInner = extractActiveInlineFenceInner(cleaned)
+    if (activeInner !== undefined) return activeInner
+    return escapeCleanedInlineInner(cleaned)
 }
 
 /** Wrap pre-sanitized inline inner content in a single collision-free active fence tag. */
@@ -281,7 +284,7 @@ export function markUntrustedContentInline(content: string | undefined | null): 
     if (!content) return ''
     const cleaned = stripUntrustedControlChars(content.replace(/[\r\n\u2028\u2029]+/g, ' '))
     if (isAlreadyInlineFencedUntrustedContent(cleaned)) return cleaned
-    return wrapSanitizedInlineInner(sanitizeUntrustedInlineInner(cleaned))
+    return wrapSanitizedInlineInner(escapeCleanedInlineInner(cleaned))
 }
 
 /** Fence non-canonical git refs, branch names, or dynamic map keys containing markup/control chars. */

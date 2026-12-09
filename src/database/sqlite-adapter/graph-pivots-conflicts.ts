@@ -95,18 +95,8 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
                      AND rs2.relationship_type IN ('evolves_from', 'resolved')
                      AND rs2.from_entry_id != rs2.to_entry_id
                )
-               AND NOT EXISTS (
-                   SELECT 1 FROM relationships r12
-                   WHERE r12.from_entry_id = ea1.entry_id
-                     AND r12.to_entry_id = ea2.entry_id
-                     AND r12.relationship_type IN ('evolves_from', 'resolved')
-               )
-               AND NOT EXISTS (
-                   SELECT 1 FROM relationships r21
-                   WHERE r21.from_entry_id = ea2.entry_id
-                     AND r21.to_entry_id = ea1.entry_id
-                     AND r21.relationship_type IN ('evolves_from', 'resolved')
-               )
+               -- [INVARIANT] rs1/rs2 already exclude any live same-workspace 'evolves_from'/'resolved'
+               -- edge targeting m1 or m2, which strictly implies mutual non-existence of m1<->m2 edges.
              GROUP BY ea1.entry_id, ea2.entry_id
              ORDER BY ea2.entry_id DESC, ea1.entry_id DESC
              LIMIT ?`

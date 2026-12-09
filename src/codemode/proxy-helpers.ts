@@ -237,11 +237,63 @@ export interface CachedGroupMeta {
     ownKeyList: (string | symbol)[]
 }
 
+export interface CachedRootProxyKeys {
+    groupNames: readonly string[]
+    groupSet: ReadonlySet<string>
+    virtualKeySet: ReadonlySet<string>
+    concreteApiKeys: readonly string[]
+    concreteKeySet: ReadonlySet<string>
+    rootOwnKeysSet: ReadonlySet<string>
+    rootOwnKeys: readonly string[]
+}
+
 export interface CachedWorkerMethodsMeta {
     methodToGroup: ReadonlyMap<string, string>
     groups: Map<string, CachedGroupMeta>
     topLevelMethods: readonly string[]
     topLevelSet: ReadonlySet<string>
+    rootProxyKeysHealing: CachedRootProxyKeys
+    rootProxyKeysStrict: CachedRootProxyKeys
+}
+
+const HEALING_VIRTUAL_KEYS: readonly string[] = [
+    'schema',
+    'projects',
+    'project',
+    'tags',
+    'tag',
+    'system',
+    'adapters',
+    'context',
+    'getContext',
+    'get_context',
+]
+const STRICT_VIRTUAL_KEYS: readonly string[] = ['schema', 'context']
+
+function buildCachedRootProxyKeys(
+    groupNames: readonly string[],
+    groupSet: ReadonlySet<string>,
+    topLevelMethods: readonly string[],
+    healingEnabled: boolean
+): CachedRootProxyKeys {
+    const virtualKeys = healingEnabled ? HEALING_VIRTUAL_KEYS : STRICT_VIRTUAL_KEYS
+    const virtualKeySet: ReadonlySet<string> = new Set(virtualKeys)
+    const concreteApiKeys = Object.freeze(Array.from(new Set([...virtualKeys, ...groupNames])))
+    const concreteKeySet: ReadonlySet<string> = new Set(concreteApiKeys)
+    const rootOwnKeysSet = new Set<string>(concreteApiKeys)
+    if (healingEnabled) {
+        for (const topMethod of topLevelMethods) rootOwnKeysSet.add(topMethod)
+    }
+    const rootOwnKeys = Object.freeze(Array.from(rootOwnKeysSet))
+    return {
+        groupNames,
+        groupSet,
+        virtualKeySet,
+        concreteApiKeys,
+        concreteKeySet,
+        rootOwnKeysSet,
+        rootOwnKeys,
+    }
 }
 
 const EMPTY_FROZEN_METHODS: readonly string[] = Object.freeze([])
@@ -265,6 +317,7 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
 
     const methodToGroup = new Map<string, string>()
     const groups = new Map<string, CachedGroupMeta>()
+    const groupNames: string[] = []
     let topLevelMethods: readonly string[] = EMPTY_FROZEN_METHODS
     let topLevelSet: ReadonlySet<string> = EMPTY_STRING_SET
     for (const [gName, mList] of Object.entries(methods)) {
@@ -276,6 +329,7 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
             topLevelMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
             topLevelSet = new Set(topLevelMethods)
         } else {
+            groupNames.push(gName)
             const frozenMethods = Object.isFrozen(mList) ? mList : Object.freeze([...mList])
             const domainMethods = frozenMethods.filter((m) => m !== 'help' && m !== 'describe')
             groups.set(gName, {
@@ -286,7 +340,16 @@ export function getOrBuildWorkerMethodsMeta(methods: Record<string, string[]>): 
             })
         }
     }
-    const built: CachedWorkerMethodsMeta = { methodToGroup, groups, topLevelMethods, topLevelSet }
+    const frozenGroupNames = Object.freeze(groupNames)
+    const groupSet: ReadonlySet<string> = new Set(frozenGroupNames)
+    const built: CachedWorkerMethodsMeta = {
+        methodToGroup,
+        groups,
+        topLevelMethods,
+        topLevelSet,
+        rootProxyKeysHealing: buildCachedRootProxyKeys(frozenGroupNames, groupSet, topLevelMethods, true),
+        rootProxyKeysStrict: buildCachedRootProxyKeys(frozenGroupNames, groupSet, topLevelMethods, false),
+    }
     WORKER_METHODS_META_CACHE.set(methods, built)
     return built
 }

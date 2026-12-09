@@ -313,14 +313,14 @@ describe('Pass 81 Audit — ReDoS Nullable Chains, Code Mode Dispatch, Filter Re
         expect(encSrc).toContain('lstatSync')
         expect(encSrc).toContain('O_NOFOLLOW')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass158')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-09-audit-pass158')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass159')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-09-audit-pass159')
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRes = await cqDef.handler(
             { target: 'src', copilot: 'false' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof cqDef.handler>[1]
         )
         const cqText = (cqRes as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass158')
+        expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass159')
     })
 })
