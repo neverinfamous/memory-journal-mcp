@@ -10,7 +10,6 @@
  * (`CACHE_TTL_MS = 60_000`, `CACHE_MAX_ENTRIES = 32`) to bound repeated I/O.
  */
 
-import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 
 import { VERSION } from '../../../../version.js'
@@ -29,6 +28,7 @@ import {
     formatBriefingLocalTime,
     parseGitCommitLines,
     readCodeMapPathAsync,
+    readContainedBoundedFileAsync,
     readLocalCheckAsync,
     resolveProjectRootAsync,
 } from './system-section-helpers.js'
@@ -235,42 +235,8 @@ async function loadCachedGitHistoryAsync(
     return summary !== null ? fenceGitHistorySummary(summary) : null
 }
 
-async function readPrefixChunkAsync(filePath: string, maxBytes: number): Promise<string> {
-    const handle = await fsPromises.open(filePath, 'r')
-    try {
-        const buf = Buffer.allocUnsafe(maxBytes)
-        const { bytesRead } = await handle.read(buf, 0, maxBytes, 0)
-        return buf.toString('utf-8', 0, bytesRead)
-    } finally {
-        await Promise.resolve(handle.close()).catch(() => undefined)
-    }
-}
-
 async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
-    return readPrefixChunkAsync(path.join(root, 'README.md'), 2048)
-}
-
-/** Read an optional UTF-8 file (or bounded prefix): absence (`ENOENT`/`ENOTDIR`) is silent. */
-async function readOptionalFileAsync(
-    filePath: string,
-    label: string,
-    maxBytes?: number
-): Promise<string | null> {
-    try {
-        return maxBytes !== undefined
-            ? await readPrefixChunkAsync(filePath, maxBytes)
-            : await fsPromises.readFile(filePath, 'utf-8')
-    } catch (error: unknown) {
-        const code = isRecord(error) ? error['code'] : undefined
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-            logger.debug('Failed to read optional briefing file', {
-                module: 'BRIEFING',
-                operation: label,
-                error: error instanceof Error ? error.message : String(error),
-            })
-        }
-        return null
-    }
+    return (await readContainedBoundedFileAsync(root, ['README.md'], 2048, 'prefix')) ?? ''
 }
 
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
@@ -279,9 +245,11 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
         try {
-            const raw = await readOptionalFileAsync(
-                path.join(root, '.test-output', 'coverage', 'coverage-summary.json'),
-                'coverage-summary'
+            const raw = await readContainedBoundedFileAsync(
+                root,
+                ['.test-output', 'coverage', 'coverage-summary.json'],
+                262_144,
+                'exact'
             )
             if (raw !== null) {
                 const summary: unknown = JSON.parse(raw)
@@ -305,7 +273,8 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
                 }
                 return { unitTests, e2eTests, coverage }
             }
-            return parseTestHealth(await readReadmeBadgeChunkAsync(root))
+            const readmeBadge = await readReadmeBadgeChunkAsync(root)
+            return readmeBadge === '' ? null : parseTestHealth(readmeBadge)
         } catch (error: unknown) {
             logger.debug('Failed to load briefing test health summary', {
                 module: 'BRIEFING',
@@ -327,10 +296,12 @@ async function loadCachedLastReleaseDaysAgoAsync(
         inflightLastReleaseDaysAgo,
         cacheKey,
         async () => {
-            const content = await readOptionalFileAsync(
-                path.join(root, 'CHANGELOG.md'),
-                'changelog',
-                8192
+            const content = await readContainedBoundedFileAsync(
+                root,
+                ['CHANGELOG.md'],
+                8192,
+                'prefix',
+                'changelog'
             )
             return content !== null ? parseLastReleaseAge(content) : null
         }

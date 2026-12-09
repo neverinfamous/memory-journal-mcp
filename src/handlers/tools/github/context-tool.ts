@@ -54,6 +54,7 @@ async function executeGitHubContext(
     if ('error' in resolved) {
         if (
             callerScoped ||
+            context.config?.runtime?.networkTransport === true ||
             context.github === undefined ||
             resolved.response['code'] === 'VALIDATION_ERROR'
         ) {

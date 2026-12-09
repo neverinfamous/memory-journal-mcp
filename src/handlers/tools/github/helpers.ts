@@ -153,6 +153,14 @@ async function resolveToolGitHubInstance(
             return githubScopeValidationError(
                 `project_number ${String(inputProjectNumber)} is not registered in projectRegistry. Provide repo (owner/repo) or a registered workspace_id.`
             )
+        } else if (
+            context.config?.runtime?.networkTransport === true &&
+            matchedRegistryKey === undefined &&
+            (!effectiveRepo || effectiveRepo === '')
+        ) {
+            return githubScopeValidationError(
+                'Network transport requires an explicit repo (owner/repo), registered workspace_id, or registered project_number.'
+            )
         }
         toolGithub = context.github
     }

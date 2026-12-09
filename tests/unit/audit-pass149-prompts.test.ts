@@ -13,12 +13,12 @@ function renderPrompt(def: ReturnType<typeof getSecurityAuditPromptDefinition>):
 
 describe('Pass 149 adversarial audit prompt hardening (AP1-AP4)', () => {
     it('bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass157', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass160')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass164')
     })
 
     it('embeds AP1-AP4 CodeQL-derived gates in adversarial-audit-security', () => {
         const text = renderPrompt(getSecurityAuditPromptDefinition())
-        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass160')
+        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass164')
         // AP1: single-open O_NOFOLLOW + fstat replacing TOCTOU lstat/existsSync pairs
         expect(text).toContain('single-open `O_NOFOLLOW` + `fstat`/`handle.stat()` descriptor I/O')
         // AP2: overlapping \s+ + .* / .+ header regexes
@@ -31,7 +31,7 @@ describe('Pass 149 adversarial audit prompt hardening (AP1-AP4)', () => {
 
     it('embeds AP1 redundant syscall / single-open O_NOFOLLOW gate in adversarial-audit-performance', () => {
         const text = renderPrompt(getPerformanceAuditPromptDefinition())
-        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass160')
+        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass164')
         expect(text).toContain('`lstat`/`existsSync` -> `readFile`/`open` double syscalls')
         expect(text).toContain('single-open `O_NOFOLLOW` + `fstat`')
     })

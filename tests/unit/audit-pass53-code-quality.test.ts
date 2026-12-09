@@ -234,7 +234,7 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
     })
 
     it('AP1–AP3: bumps AUDIT_PROMPT_REVISION to 2026-11-20-audit-pass53 and includes Pass 53 guidance', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass160')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass164')
         const def = getCodeQualityAuditPromptDefinition()
         const rendered = def.handler({ target: 'memory-journal-mcp' }, {
             searchByDateRange: () => [],
@@ -242,6 +242,6 @@ describe('Pass 53 Adversarial Code Quality Audit Regressions', () => {
             searchEntries: () => [],
         } as never) as { messages: { content: { text: string } }[] }
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass160')
+        expect(text).toContain('Prompt revision: 2026-12-09-audit-pass164')
     })
 })

@@ -4,6 +4,7 @@
  */
 
 import type { MessagePort } from 'node:worker_threads'
+import { types as utilTypes } from 'node:util'
 import type { RpcRequest, RpcResponse } from '../types.js'
 import { unwrapResultProxy } from '../worker-result-proxy.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
@@ -24,20 +25,32 @@ function consumeUnwrapBudget(budget: UnwrapBudget, delta: number): void {
     budget.count += delta
 }
 
-function isPassthroughObject(val: object): boolean {
-    const proto: unknown = Object.getPrototypeOf(val)
-    if (proto === Object.prototype || proto === Array.prototype || proto === null) return false
-    if (ArrayBuffer.isView(val)) return true
-    const tag = Object.prototype.toString.call(val)
-    return (
-        tag === '[object Date]' ||
-        tag === '[object RegExp]' ||
-        tag === '[object ArrayBuffer]' ||
-        tag === '[object DataView]' ||
-        tag === '[object Error]' ||
-        tag === '[object Map]' ||
-        tag === '[object Set]'
-    )
+function checkAndBudgetPassthroughObject(val: object, budget: UnwrapBudget): boolean {
+    if (utilTypes.isDate(val) || utilTypes.isRegExp(val)) {
+        consumeUnwrapBudget(budget, 1)
+        return true
+    }
+    if (utilTypes.isTypedArray(val)) {
+        consumeUnwrapBudget(budget, Math.max(val.length, val.byteLength))
+        return true
+    }
+    if (utilTypes.isAnyArrayBuffer(val) || utilTypes.isDataView(val)) {
+        consumeUnwrapBudget(budget, val.byteLength)
+        return true
+    }
+    if (utilTypes.isMap(val)) {
+        consumeUnwrapBudget(budget, val.size * 2)
+        return true
+    }
+    if (utilTypes.isSet(val)) {
+        consumeUnwrapBudget(budget, val.size)
+        return true
+    }
+    if (utilTypes.isNativeError(val)) {
+        consumeUnwrapBudget(budget, Object.keys(val).length + 1)
+        return true
+    }
+    return false
 }
 
 function deepUnwrapResultProxies(
@@ -49,7 +62,9 @@ function deepUnwrapResultProxies(
     if (val === null || typeof val !== 'object') return val
     const unwrapped = unwrapResultProxy(val)
     if (unwrapped === null || typeof unwrapped !== 'object') return unwrapped
-    if (depth > MAX_UNWRAP_DEPTH || isPassthroughObject(unwrapped)) return unwrapped
+    if (depth > MAX_UNWRAP_DEPTH) {
+        throw new RangeError('RPC argument exceeds maximum nesting depth')
+    }
 
     const existing = seen.get(unwrapped)
     if (existing !== undefined) return existing
@@ -72,6 +87,8 @@ function deepUnwrapResultProxies(
         }
         return out ?? unwrapped
     }
+
+    if (checkAndBudgetPassthroughObject(unwrapped, budget)) return unwrapped
 
     const keys = Object.keys(unwrapped)
     consumeUnwrapBudget(budget, keys.length)

@@ -1,4 +1,5 @@
 import { MessageChannel } from 'node:worker_threads'
+import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { createExecutionRpcBridge } from '../../src/codemode/worker/execution-rpc-bridge.js'
 import { wrapResult } from '../../src/codemode/worker-result-proxy.js'
@@ -34,6 +35,102 @@ describe('createExecutionRpcBridge proxy unwrapping', () => {
             const req = await received
             expect(req.args).toEqual([{ ids: [101, 102], permanent: true }])
             expect(result).toEqual({ success: true })
+        } finally {
+            bridge.closeBridge('test cleanup')
+            hostPort.close()
+        }
+    })
+
+    it('rejects depth > MAX_UNWRAP_DEPTH with RangeError before postMessage (B-H1)', async () => {
+        const { port1: hostPort, port2: workerPort } = new MessageChannel()
+        const bridge = createExecutionRpcBridge(workerPort)
+        let posted = false
+        hostPort.on('message', () => {
+            posted = true
+        })
+        try {
+            let nested: unknown = new Array<number>(5).fill(1)
+            for (let i = 0; i < 66; i++) {
+                nested = { a: nested }
+            }
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [nested] })
+            ).rejects.toThrow(RangeError)
+            expect(posted).toBe(false)
+        } finally {
+            bridge.closeBridge('test cleanup')
+            hostPort.close()
+        }
+    })
+
+    it('budgets TypedArray, ArrayBuffer, DataView, Map, and Set before postMessage (B-H1)', async () => {
+        const { port1: hostPort, port2: workerPort } = new MessageChannel()
+        const bridge = createExecutionRpcBridge(workerPort)
+        let posted = false
+        hostPort.on('message', () => {
+            posted = true
+        })
+        try {
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'createEntry',
+                    args: [new Uint8Array(30_000)],
+                })
+            ).rejects.toThrow(RangeError)
+
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'createEntry',
+                    args: [new ArrayBuffer(30_000)],
+                })
+            ).rejects.toThrow(RangeError)
+
+            await expect(
+                bridge.sendRpcRequest({
+                    group: 'core',
+                    method: 'createEntry',
+                    args: [new DataView(new ArrayBuffer(30_000))],
+                })
+            ).rejects.toThrow(RangeError)
+
+            const bigSet = new Set<number>()
+            for (let i = 0; i < 25_001; i++) bigSet.add(i)
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [bigSet] })
+            ).rejects.toThrow(RangeError)
+
+            const bigMap = new Map<number, number>()
+            for (let i = 0; i < 12_501; i++) bigMap.set(i, i)
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [bigMap] })
+            ).rejects.toThrow(RangeError)
+
+            expect(posted).toBe(false)
+        } finally {
+            bridge.closeBridge('test cleanup')
+            hostPort.close()
+        }
+    })
+
+    it('blocks inner-VM Symbol.toStringTag Date spoof on large arrays (B-H1)', async () => {
+        const { port1: hostPort, port2: workerPort } = new MessageChannel()
+        const bridge = createExecutionRpcBridge(workerPort)
+        let posted = false
+        hostPort.on('message', () => {
+            posted = true
+        })
+        try {
+            const spoofedArr = vm.runInNewContext(`
+                const arr = new Array(30000).fill(1);
+                Object.defineProperty(arr, Symbol.toStringTag, { value: 'Date' });
+                arr;
+            `) as unknown
+            await expect(
+                bridge.sendRpcRequest({ group: 'core', method: 'createEntry', args: [spoofedArr] })
+            ).rejects.toThrow(RangeError)
+            expect(posted).toBe(false)
         } finally {
             bridge.closeBridge('test cleanup')
             hostPort.close()
