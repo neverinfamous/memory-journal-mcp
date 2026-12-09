@@ -235,49 +235,31 @@ async function loadCachedGitHistoryAsync(
     return summary !== null ? fenceGitHistorySummary(summary) : null
 }
 
-async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
-    const handle = await fsPromises.open(path.join(root, 'README.md'), 'r')
+async function readPrefixChunkAsync(filePath: string, maxBytes: number): Promise<string> {
+    const handle = await fsPromises.open(filePath, 'r')
     try {
-        const buf = Buffer.allocUnsafe(2048)
-        const { bytesRead } = await handle.read(buf, 0, 2048, 0)
+        const buf = Buffer.allocUnsafe(maxBytes)
+        const { bytesRead } = await handle.read(buf, 0, maxBytes, 0)
         return buf.toString('utf-8', 0, bytesRead)
     } finally {
         await Promise.resolve(handle.close()).catch(() => undefined)
     }
 }
 
-/** Read a bounded UTF-8 prefix of an optional file: absence (`ENOENT`/`ENOTDIR`) is silent. */
-async function readOptionalPrefixAsync(
-    filePath: string,
-    maxBytes: number,
-    label: string
-): Promise<string | null> {
-    try {
-        const handle = await fsPromises.open(filePath, 'r')
-        try {
-            const buf = Buffer.allocUnsafe(maxBytes)
-            const { bytesRead } = await handle.read(buf, 0, maxBytes, 0)
-            return buf.toString('utf-8', 0, bytesRead)
-        } finally {
-            await Promise.resolve(handle.close()).catch(() => undefined)
-        }
-    } catch (error: unknown) {
-        const code = isRecord(error) ? error['code'] : undefined
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-            logger.debug('Failed to read optional briefing file prefix', {
-                module: 'BRIEFING',
-                operation: label,
-                error: error instanceof Error ? error.message : String(error),
-            })
-        }
-        return null
-    }
+async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
+    return readPrefixChunkAsync(path.join(root, 'README.md'), 2048)
 }
 
-/** Read an optional UTF-8 file: absence (`ENOENT`/`ENOTDIR`) is silent, other I/O errors are logged. */
-async function readOptionalFileAsync(filePath: string, label: string): Promise<string | null> {
+/** Read an optional UTF-8 file (or bounded prefix): absence (`ENOENT`/`ENOTDIR`) is silent. */
+async function readOptionalFileAsync(
+    filePath: string,
+    label: string,
+    maxBytes?: number
+): Promise<string | null> {
     try {
-        return await fsPromises.readFile(filePath, 'utf-8')
+        return maxBytes !== undefined
+            ? await readPrefixChunkAsync(filePath, maxBytes)
+            : await fsPromises.readFile(filePath, 'utf-8')
     } catch (error: unknown) {
         const code = isRecord(error) ? error['code'] : undefined
         if (code !== 'ENOENT' && code !== 'ENOTDIR') {
@@ -345,10 +327,10 @@ async function loadCachedLastReleaseDaysAgoAsync(
         inflightLastReleaseDaysAgo,
         cacheKey,
         async () => {
-            const content = await readOptionalPrefixAsync(
+            const content = await readOptionalFileAsync(
                 path.join(root, 'CHANGELOG.md'),
-                8192,
-                'changelog'
+                'changelog',
+                8192
             )
             return content !== null ? parseLastReleaseAge(content) : null
         }

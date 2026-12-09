@@ -79,13 +79,15 @@ function deepUnwrapResultProxies(
     let out: Record<string, unknown> | undefined = unwrapped !== val ? {} : undefined
     if (out !== undefined) seen.set(unwrapped, out)
     for (let i = 0; i < keys.length; i++) {
-        const k = keys[i]!
+        const k = keys[i]
+        if (k === undefined) continue
         const propVal: unknown = Reflect.get(unwrapped, k)
         const next = deepUnwrapResultProxies(propVal, seen, depth + 1, budget)
         if (out === undefined && next !== propVal) {
             out = {}
             for (let j = 0; j < i; j++) {
-                const prevKey = keys[j]!
+                const prevKey = keys[j]
+                if (prevKey === undefined) continue
                 const prevVal: unknown = Reflect.get(unwrapped, prevKey)
                 if (prevKey === '__proto__') {
                     Object.defineProperty(out, prevKey, { value: prevVal, enumerable: true, writable: true, configurable: true })
