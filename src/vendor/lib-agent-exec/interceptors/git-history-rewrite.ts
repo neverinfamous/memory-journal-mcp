@@ -98,6 +98,10 @@ const HEAD_REV_SUFFIX_RE = /^HEAD(?:[~^]\d*|@\{[^}]+\})*$/;
 const REMOTE_OR_REF_PREFIX_RE = /^(?:origin|upstream|refs\/(?:heads|tags|remotes))\//i;
 const EXTENSIONLESS_REPO_DOC_RE = /^(?:Dockerfile|Makefile|Containerfile|Procfile|LICENSE|README|AUTHORS|NOTICE|Brewfile|Vagrantfile|Gemfile)$/i;
 const WIN_DRIVE_COLON_RE = /^[a-zA-Z]:[\\/]/;
+
+function isGitDotDotRange(argStr: string): boolean {
+  return argStr.includes('..') && !REL_DOTDOT_PATH_RE.test(argStr) && !DOTS_ONLY_RE.test(argStr);
+}
 function resolvesAsGitRef(argStr: string, probeCwd: string | undefined): boolean {
   if (argStr.startsWith('-') || argStr.includes('\\') || probeCwd === undefined) return false;
   try {
@@ -126,7 +130,7 @@ function isKnownGitPath(argStr: string, targetCwd: string, cwd: string, getProbe
       }
     }
   }
-  if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) return false;
+  if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr) || isGitDotDotRange(argStr)) return false;
   if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
     const probeCwd = getProbeCwd();
     if (probeCwd === undefined) return false;
@@ -235,7 +239,7 @@ function injectDiffPathSeparator(
     for (let i = posItems.length - 2; i >= 0; i--) {
       const item = posItems[i];
       if (item === undefined || (item.arg.includes(':') && !WIN_DRIVE_COLON_RE.test(item.arg))) break;
-      if (HEAD_REV_SUFFIX_RE.test(item.arg) || SEMVER_TAG_RE.test(item.arg) || REMOTE_OR_REF_PREFIX_RE.test(item.arg)) break;
+      if (HEAD_REV_SUFFIX_RE.test(item.arg) || SEMVER_TAG_RE.test(item.arg) || REMOTE_OR_REF_PREFIX_RE.test(item.arg) || isGitDotDotRange(item.arg)) break;
       prewarmCandidates.push(item.arg);
     }
     if (prewarmCandidates.length >= 2) prewarmKnownPaths(prewarmCandidates);
@@ -249,6 +253,9 @@ function injectDiffPathSeparator(
   if (firstTrailingPathPos === 0) return;
   const insertAt = posItems[firstTrailingPathPos]?.idx;
   if (insertAt === undefined) return;
+  for (let i = insertAt + 1; i < ctx.args.length; i++) {
+    if (ctx.args[i]?.startsWith('-')) return;
+  }
   ctx.args.splice(insertAt, 0, '--');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
@@ -375,7 +382,7 @@ function prewarmGitPathCache(
         if ((IS_WIN32 ? p2.toLowerCase() !== p1.toLowerCase() : p2 !== p1) && !hasUnsafeWin32PathSyntax(p2) && safeGitPathExists(p2)) { knownPathCache.set(argStr, true); continue; }
       }
     }
-    if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
+    if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr) || isGitDotDotRange(argStr)) { knownPathCache.set(argStr, false); continue; }
     if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
       if (argStr.startsWith('-') || argStr.includes('\\')) knownPathCache.set(argStr, true);
       else if (!seenProbe.has(argStr)) { seenProbe.add(argStr); needRefProbe.push(argStr); }

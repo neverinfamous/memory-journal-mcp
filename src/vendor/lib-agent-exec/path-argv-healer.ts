@@ -56,6 +56,13 @@ const ARGV_TRAIL_SEP_RE = /[\\/]$/;
 const NON_HOST_WSL_MNT_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 const TOOL_EXT_RE = /\.(?:exe|cmd)$/i;
 const TRAIL_SEPS_RE = /[\\/]+$/;
+const NODE_BUILD_DIR_RE = /[\\/](?:dist|build|out)[\\/]/i;
+
+function isDisallowedNodeHealTarget(base: string, candidatePath: string): boolean {
+  if (base !== 'node') return false;
+  const ext = path.extname(candidatePath).toLowerCase();
+  return TS_MODULE_EXTS.has(ext) || ext === '.jsx';
+}
 
 type ResolvedState = { resolvedArgs: string[]; resolvedCounts: Map<string, number> };
 type GetResolvedState = () => ResolvedState;
@@ -125,7 +132,7 @@ function healModularDirectory(args: string[], base: string, index: number, arg: 
   if (SEARCH_TOOLS.has(base)) {
     return { handled: true, needsRecurse: healSearchDirectory(args, base, index, arg, withoutExt, cwd, skip, syncArgs, markDuplicate, getResolved, grepHasRecurse) };
   }
-  const foundBarrel = findBarrelName(resolvedWithoutExt, cache);
+  const foundBarrel = findBarrelName(resolvedWithoutExt, cache, base === 'node' ? (name) => isDisallowedNodeHealTarget(base, name) : undefined);
   if (foundBarrel === null || !isRealPathContained(path.join(resolvedWithoutExt, foundBarrel), cwd, cache?.realpaths, cache)) return { handled: false, needsRecurse: false };
   const sep = withoutExt.includes('\\') ? '\\' : '/';
   const healedBarrel = preserveQuotes(arg, `${withoutExt}${sep}${foundBarrel}`);
@@ -152,7 +159,7 @@ function healSearchDirectory(args: string[], base: string, index: number, arg: s
   return false;
 }
 
-function healAddedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache: PathProbeCache | undefined, getResolved: GetResolvedState): 'healed' | 'blocked' | 'none' {
+function healAddedExtension(args: string[], base: string, index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache: PathProbeCache | undefined, getResolved: GetResolvedState): 'healed' | 'blocked' | 'none' {
   const cleanResolved = resolved.replace(TRAIL_SEPS_RE, '');
   if (!isPathContained(cleanResolved, cwd)) return 'none';
   const existingExt = path.extname(cleanResolved).toLowerCase();
@@ -161,8 +168,10 @@ function healAddedExtension(args: string[], index: number, arg: string, resolved
   }
   const parentDir = path.dirname(cleanResolved);
   if (cache !== undefined && cachedDirentMap(parentDir, cache) === null) return 'none';
+  const isNodeTool = base === 'node';
   for (const ext of CANDIDATE_EXTENSIONS) {
     if (hadTrailingSlash && !CODE_MODULE_EXTENSIONS.has(ext)) continue;
+    if (isNodeTool && (TS_MODULE_EXTS.has(ext) || ext === '.jsx')) continue;
     const candidate = cleanResolved + ext;
     if (!isFilePath(candidate, cache) || !isRealPathContained(candidate, cwd, cache?.realpaths, cache)) continue;
     const healedArg = formatHealedPath(arg, candidate, cwd, isWslPath);
@@ -181,15 +190,17 @@ function healAddedExtension(args: string[], index: number, arg: string, resolved
   return 'none';
 }
 
-function healSwappedExtension(args: string[], index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache: PathProbeCache | undefined, getResolved: GetResolvedState): 'healed' | 'blocked' | 'none' {
+function healSwappedExtension(args: string[], base: string, index: number, arg: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, isSearchOrListTool: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache: PathProbeCache | undefined, getResolved: GetResolvedState): 'healed' | 'blocked' | 'none' {
   if (hadTrailingSlash || !isPathContained(resolved, cwd)) return 'none';
   const baseExt = path.extname(resolved).toLowerCase();
   const alts = altModuleExtensions(baseExt);
   if (alts === null) return 'none';
   const stem = resolved.slice(0, -baseExt.length);
+  const isNodeTool = base === 'node';
   for (let i = 0; i < alts.length; i++) {
     const altExt = alts[i];
     if (altExt === undefined) continue;
+    if (isNodeTool && (TS_MODULE_EXTS.has(altExt) || altExt === '.jsx')) continue;
     const candidate = stem + altExt;
     if (!isFilePath(candidate, cache) || !isRealPathContained(candidate, cwd, cache?.realpaths, cache)) continue;
     const healedArg = formatHealedPath(arg, candidate, cwd, isWslPath);
@@ -209,10 +220,13 @@ function healSwappedExtension(args: string[], index: number, arg: string, resolv
 function healNeighborArg(args: string[], base: string, index: number, arg: string, rawPath: string, resolved: string, hadTrailingSlash: boolean, cwd: string, isWslPath: boolean, skip: ReadonlySet<number>, syncArgs: () => void, markDuplicate: (idx: number) => void, cache: PathProbeCache | undefined, getResolved: GetResolvedState, grepHasRecurse?: boolean): boolean {
   const isSearchOrListTool = SEARCH_OR_LIST.has(base);
   if (!isSearchOrListTool && !rawPath.includes('/') && !rawPath.includes('\\')) return false;
-  const candidatePath = resolvePathWithDirectorySynonyms(resolved, isSearchOrListTool, cache, 0, cwd)
-    ?? resolveBuildSrcSwap(resolved, isSearchOrListTool, cache, cwd)
-    ?? (hadTrailingSlash ? null : findNeighborFilePath(resolved, isSearchOrListTool, cache, cwd));
-  if (candidatePath === null) return false;
+  // [INVARIANT]: Never swap compiled dist/build/out JS entrypoints to src/lib or heal node scripts into TypeScript/JSX files.
+  const isNodeTool = base === 'node';
+  const isNodeBuildTarget = isNodeTool && NODE_BUILD_DIR_RE.test(resolved);
+  const candidatePath = (isNodeTool ? null : resolvePathWithDirectorySynonyms(resolved, isSearchOrListTool, cache, 0, cwd))
+    ?? (isNodeTool ? null : resolveBuildSrcSwap(resolved, isSearchOrListTool, cache, cwd))
+    ?? (hadTrailingSlash || isNodeBuildTarget ? null : findNeighborFilePath(resolved, isSearchOrListTool, cache, cwd));
+  if (candidatePath === null || isDisallowedNodeHealTarget(base, candidatePath)) return false;
   const isDir = isDirectoryPath(candidatePath, cache);
   if (hadTrailingSlash && !isDir) return false;
   const healedArg = formatHealedPath(arg, candidatePath, cwd, isWslPath);
@@ -319,8 +333,8 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     if (isPathContained(resolved, cwd)) cachedDirentMap(path.dirname(resolved), probeCache);
     const modularResult = healModularDirectory(args, base, index, arg, rawPath, resolved, cwd, skip, syncArgs, markDuplicate, probeCache, ensureResolved, grepHasRecurse);
     if (modularResult.handled) { if (modularResult.needsRecurse) pendingGrepRecurse = true; continue; }
-    if (healAddedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved) !== 'none') continue;
-    if (healSwappedExtension(args, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved) !== 'none') continue;
+    if (healAddedExtension(args, base, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved) !== 'none') continue;
+    if (healSwappedExtension(args, base, index, arg, resolved, hadTrailingSlash, cwd, isWslPath, isSearchOrListTool, skip, syncArgs, markDuplicate, probeCache, ensureResolved) !== 'none') continue;
     if (healNeighborArg(args, base, index, arg, rawPath, resolved, hadTrailingSlash, cwd, isWslPath, skip, syncArgs, markDuplicate, probeCache, ensureResolved, grepHasRecurse)) {
       pendingGrepRecurse = true;
     }
