@@ -208,6 +208,10 @@ function writeAllBytes(
             destFh
                 .write(buf, written, bytesRead - written, offset + written)
                 .then((res) => {
+                    if (res.bytesWritten <= 0) {
+                        reject(new Error('Short write: 0 bytes written'))
+                        return
+                    }
                     writeNext(written + res.bytesWritten)
                 })
                 .catch((err: unknown) => {
@@ -273,7 +277,6 @@ export async function copyRegularFileNoFollow(sourcePath: string, destPath: stri
             destFh = undefined
             await fs.promises.unlink(destPath).catch(() => undefined)
         }
-        await fs.promises.unlink(destPath).catch(() => undefined)
         throw err
     } finally {
         if (destFh !== undefined) await destFh.close().catch(() => undefined)

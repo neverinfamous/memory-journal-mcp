@@ -165,7 +165,7 @@ function applyTargetWorkspaceScope(
         callerTargetWs !== undefined &&
         (typeof effectiveSourceWs !== 'string' ||
             effectiveSourceWs === '*' ||
-            callerTargetWs.toLowerCase() !== effectiveSourceWs.toLowerCase())
+            !sameWorkspaceScope(callerTargetWs, effectiveSourceWs, reg))
 
     if (callerTargetWs !== undefined) {
         const isWildcardMoveSource = paramsObj['workspace_id'] === '*' || workspaceId === '*'
