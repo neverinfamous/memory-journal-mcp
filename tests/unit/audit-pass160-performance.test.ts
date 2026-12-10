@@ -121,7 +121,7 @@ describe('Pass 160 performance invariants', () => {
         const def = getPerformanceAuditPromptDefinition()
         const res = def.handler({ target: 'my-app' }, { searchByDateRange: () => [] } as never)
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('unsatisfied cache preconditions')
+        expect(text).toContain('unmet `Object.isFrozen` guards')
         expect(text).toContain('against `WeakSet`/LRU cache contamination')
     })
 

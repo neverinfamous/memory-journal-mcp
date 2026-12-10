@@ -32,7 +32,7 @@ describe('Pass 149 adversarial audit prompt hardening (AP1-AP4)', () => {
     it('embeds AP1 redundant syscall / single-open O_NOFOLLOW gate in adversarial-audit-performance', () => {
         const text = renderPrompt(getPerformanceAuditPromptDefinition())
         expect(text).toContain('Prompt revision: 2026-12-10-audit-pass172')
-        expect(text).toContain('`lstat`/`existsSync` -> `readFile`/`open` double syscalls')
+        expect(text).toContain('paired `lstat`/`existsSync` -> `readFile`/`open` syscalls')
         expect(text).toContain('single-open `O_NOFOLLOW` + `fstat`')
     })
 })
