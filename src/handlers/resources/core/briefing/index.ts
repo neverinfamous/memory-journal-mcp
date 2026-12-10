@@ -1,8 +1,8 @@
 /**
  * Briefing Resource — Barrel
  *
- * Composes the sub-modules (GitHub, context, user message) into the
- * single `briefingResource` definition exported for MCP registration.
+ * Composes the sub-modules (GitHub, context, user message) into
+ * `briefingResource` and `dynamicBriefingResource` exported for MCP registration.
  */
 
 import { ICON_BRIEFING } from '../../../../constants/icons.js'

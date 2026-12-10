@@ -1,8 +1,8 @@
 /**
  * Search Group — Auto-Mode Query Classifier
  *
- * Heuristic that inspects a query string and selects the best search
- * strategy: 'fts', 'semantic', or 'hybrid'.
+ * Heuristic that inspects a query string and selects `'fts'` or `'hybrid'`
+ * (`'semantic'` is only selected when explicitly requested via `resolveSearchMode()`).
  *
  * This is the core of the `mode: 'auto'` default in `search_entries`.
  */

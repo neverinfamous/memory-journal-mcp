@@ -1,8 +1,8 @@
 /**
  * Briefing — Context Section Builders
  *
- * Builds the journal, team, rules-file, and skills-directory
- * context sections for the briefing resource.
+ * Builds the journal context section for the briefing resource
+ * and re-exports `buildTeamContext` and `buildGraphContext`.
  */
 
 import { sliceUntrustedInline, type BriefingConfig, type ResourceContext } from '../../shared.js'
@@ -32,7 +32,7 @@ export {
 /** Content preview length for briefing entry summaries */
 const PREVIEW_LENGTH = 120
 
-/** Unfenced multi-line preview (markers stripped, CMS-04 headings skipped, home paths redacted). */
+/** Unfenced multi-line preview (markers stripped, session-summary headings skipped, home paths redacted). */
 export function cleanPreview(content: string | undefined | null, length: number): string {
     return extractPreview(content, length)
 }

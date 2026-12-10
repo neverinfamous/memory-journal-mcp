@@ -5,7 +5,7 @@
  * as a structured, YAML-style text payload with a session summary
  * including token totals and error counts.
  *
- * Per mcp-builder §2.3: annotated as ASSISTANT_FOCUSED (agent-only).
+ * Annotated as ASSISTANT_FOCUSED (agent-only).
  *
  * When telemetry logging is not configured, returns a brief informational
  * message with a setup hint.

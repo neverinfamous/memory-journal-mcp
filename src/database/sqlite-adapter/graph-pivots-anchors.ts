@@ -1,7 +1,5 @@
 /**
  * Shared-Anchor Peer Queries (Write-Time Suggestion & Batch Prefetch)
- *
- * Extracted from `graph-pivots.ts` to keep graph pivot modules modular (`<= 500` lines).
  */
 
 import type { Database } from 'better-sqlite3'

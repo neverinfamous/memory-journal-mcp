@@ -14,10 +14,6 @@ export {
     assertSafeFilePathAsync,
 } from './path-safety-async.js'
 
-// ============================================================================
-// Typed Security Errors
-// ============================================================================
-
 /**
  * Thrown when an invalid date format pattern is detected
  */
@@ -27,10 +23,6 @@ export class InvalidDateFormatError extends SecurityError {
         this.name = 'InvalidDateFormatError'
     }
 }
-
-// ============================================================================
-// Date Format Validation
-// ============================================================================
 
 /**
  * Whitelist of allowed strftime format patterns for SQLite.
@@ -67,10 +59,6 @@ export function validateDateFormatPattern(groupBy: string): string {
     return format
 }
 
-// ============================================================================
-// Search Query Sanitization
-// ============================================================================
-
 /**
  * Escapes special characters in LIKE patterns to prevent injection.
  * SQLite LIKE uses % and _ as wildcards.
@@ -89,10 +77,6 @@ export function sanitizeSearchQuery(query: string): string {
     return query.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')
 }
 
-// ============================================================================
-// Path Validation
-// ============================================================================
-
 /**
  * Validates that a filename does not contain path traversal characters.
  *
@@ -104,10 +88,6 @@ export function assertNoPathTraversal(filename: string): void {
         throw new PathTraversalError(filename)
     }
 }
-
-// ============================================================================
-// Error Message Sanitization
-// ============================================================================
 
 export const SENSITIVE_KEY_RE =
     /(?:token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|encryption[-_]?key|webhook(?:[-_]?(?:auth|url))?|private[-_]?key|client[-_]?secret|credential|cookie|bearer|^key$)/i
@@ -148,6 +128,8 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     },
 ] as const
 
+// [INVARIANT]: sanitizeErrorForLogging() short-circuits on POTENTIAL_SECRET_RE;
+// keep it in sync with every pattern added to TOKEN_PATTERNS above.
 const POTENTIAL_SECRET_RE =
     /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:\s+(?!\s*(?:(?:Bearer|Basic|token)\s+)?\[REDACTED\])|Bearer\s+(?!\s*\[REDACTED\])|Basic\s+(?!\s*\[REDACTED\])|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s+)(?!\s*["']?\[REDACTED\])|pragma\s+(?:re)?key\s*=(?!\s*["']?\[REDACTED\])|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:(?!\[REDACTED\]@)[^/\s@]+@)/i
 
@@ -225,10 +207,6 @@ export {
     wrapSanitizedInlineInner,
 } from './untrusted-fencing.js'
 
-// ============================================================================
-// Author Sanitization
-// ============================================================================
-
 /**
  * Sanitize an author string: strip control characters and cap length.
  * Prevents crafted git config or TEAM_AUTHOR values from injecting
@@ -252,10 +230,6 @@ export function sanitizeAuthor(raw: string): string {
     }
     return raw.length <= 100 ? raw : raw.slice(0, 100)
 }
-
-// ============================================================================
-// Author Resolution
-// ============================================================================
 
 export function nonEmptyAuthClaim(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined
@@ -303,7 +277,8 @@ function sanitizeValidAuthor(raw: string | undefined): string | undefined {
 
 /**
  * Resolve the author name for team-shared entries.
- * Priority: TEAM_AUTHOR env → req.auth.sub → local OS username → 'unknown'.
+ * Priority: TEAM_AUTHOR env → req.auth.sub → local OS username (unauthenticated only) → 'unknown'.
+ * Authenticated requests without a valid `sub` stop at `'unknown'` instead of falling back to OS username.
  * Uses sanitizeAuthor() to strip control characters and cap length, falling
  * through to lower priorities if sanitization produces `""` or `'unknown'`.
  */

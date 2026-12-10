@@ -3,7 +3,7 @@
  *
  * [INVARIANT] Every briefing/graph/agent-context preview goes through `extractPreview` so the
  * Journal row, Active threads, `memory://graph` nodes and session-entry lists agree on marker
- * stripping, CMS-04 heading skipping and home-path redaction. Callers fence the result.
+ * stripping, session-summary heading skipping and home-path redaction. Callers fence the result.
  */
 
 import {
@@ -16,7 +16,7 @@ const PREVIEW_FENCE_CLOSE_RE = /\r?\n?<\/untrusted_remote_content(?:_[0-9a-f]{32
 const CLOSING_FENCE_TAG_RE = /<\/untrusted_remote_content(?:_[0-9a-f]{32})?>/i
 const INLINE_FENCE_TAG_RE = /<\/?untrusted_remote_content(?:_[0-9a-f]{32})?>/gi
 
-/** CMS-04 session-summary H2 headings and standalone `# Session Summary` carry no signal alone. */
+/** Session-summary H2 headings and standalone `# Session Summary` carry no signal alone. */
 const CMS_HEADING_RE =
     /^#{1,6}[^\w#]*(?:Session Summary(?:\s*:\s*(?:Accomplished|Unfinished\s*\/\s*Blocked|Context for Next Session|Commits))?|Accomplished|Unfinished\s*\/\s*Blocked|Context for Next Session|Commits)\s*(?::\s*)?$/i
 /** Inline legacy form `## Accomplished - did X`. */
@@ -126,7 +126,7 @@ function stripLeadingMarkers(line: string): string {
     return out
 }
 
-/** Meaningful content lines: markers stripped, YAML frontmatter, CMS-04 headings, code fences, HRs and trailers dropped. */
+/** Meaningful content lines: markers stripped, YAML frontmatter, session-summary headings, code fences, HRs and trailers dropped. */
 export function previewLines(
     content: string | null | undefined,
     options: { skipHeadings?: boolean } = {}

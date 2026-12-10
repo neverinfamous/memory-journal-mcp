@@ -413,6 +413,7 @@ export function buildPriorAuditSection(
             workspaceId: priorWorkspace,
             ...(priorProjectNumber !== undefined ? { projectNumber: priorProjectNumber } : {}),
         }).entries
+    // [BOUNDARY]: Relax project_number filter only when inferred (never when caller passed an explicit project_number).
     if (priorAudits.length === 0 && priorProjectNumber !== undefined && explicitProjectNumber === undefined) {
         priorAudits = db.searchByDateRange('1970-01-01', '2999-12-31', {
             tags: [tag],

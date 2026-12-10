@@ -23,10 +23,6 @@ export interface BriefingInsights {
     relationshipDensity?: number
 }
 
-// ============================================================================
-// TTL Cache — avoids recomputing live digest on every briefing read
-// ============================================================================
-
 /** Cached live digest by DB instance and workspace ID, with bounded expiry */
 const liveDigestCache = new WeakMap<
     object,
@@ -187,7 +183,6 @@ function formatDigest(
     snapshot: DigestSnapshot,
     includeTopImportance = true
 ): BriefingInsights {
-    // Activity trend
     let activityTrend: string
     if (snapshot.activityGrowthPercent !== null) {
         const sign = snapshot.activityGrowthPercent >= 0 ? '+' : ''
@@ -196,7 +191,6 @@ function formatDigest(
         activityTrend = `${String(snapshot.currentPeriodEntries)} entries this period`
     }
 
-    // Significance spike
     let significanceSpike: string | null = null
     if (snapshot.currentPeriodSignificant > 0) {
         if (snapshot.significanceMultiplier !== null && snapshot.significanceMultiplier > 1.5) {

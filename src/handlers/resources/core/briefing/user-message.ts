@@ -1,11 +1,10 @@
 /**
  * Briefing — User Message Formatter
  *
- * Formats the briefing as a hybrid markdown layout:
- * - Table rows for dense groups (GitHub, Journal, System) — compresses
- *   data points using `<br>` and `·` separators for human readability.
- * - Flat lines for metrics/analytics — emoji-heavy content reads better
- *   as standalone lines.
+ * Formats the briefing as a markdown table layout:
+ * - Table rows for dense groups (GitHub, Tracking, Journal, Config,
+ *   Insights, Graph, Git History) — compresses data points using
+ *   `<br>` and `·` separators for human readability.
  */
 
 import {

@@ -40,7 +40,7 @@ export function collectMirrorCandidates(
 
 export function formatSummaryEntries(summaryEntries: JournalEntry[]): BriefingEntryItem[] {
     return summaryEntries.map((entry: JournalEntry) => {
-        // [INTENT] First meaningful line: an H1 title, else the first Accomplished bullet (never a bare CMS-04 heading).
+        // [INTENT] First meaningful line: an H1 title, else the first Accomplished bullet (never a bare session-summary heading).
         const rawDedupText = extractPreview(entry.content, 240, { firstLineOnly: true })
         const titleLine = clipPreview(rawDedupText, SUMMARY_PREVIEW_LENGTH)
         return {

@@ -33,10 +33,6 @@ function parseDiscoveryUrl(metadataUrl: string): URL {
     return parsedUrl
 }
 
-// =============================================================================
-// Authorization Server Discovery
-// =============================================================================
-
 /**
  * Authorization Server Metadata Discovery
  *
@@ -237,16 +233,10 @@ export class AuthorizationServerDiscovery {
         return metadata.jwks_uri
     }
 
-    /**
-     * Get token endpoint from metadata
-     */
     getTokenEndpoint(): string {
         return this.getMetadata().token_endpoint
     }
 
-    /**
-     * Get issuer from metadata
-     */
     getIssuer(): string {
         return this.getMetadata().issuer
     }
@@ -297,24 +287,14 @@ export class AuthorizationServerDiscovery {
         })
     }
 
-    /**
-     * Check if cache is valid
-     */
     isCacheValid(): boolean {
         return this.cachedMetadata !== null && Date.now() < this.cacheExpiry
     }
 
-    /**
-     * Get the authorization server URL
-     */
     getAuthServerUrl(): string {
         return this.authServerUrl
     }
 }
-
-// =============================================================================
-// Factory Function
-// =============================================================================
 
 /**
  * Create an Authorization Server Discovery instance

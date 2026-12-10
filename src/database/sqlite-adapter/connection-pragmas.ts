@@ -53,6 +53,7 @@ export function detectFtsRebuildReason(db: Database): FtsRebuildPlan | null {
 
 /** Apply standard SQLite safety and performance PRAGMAs to a native connection. */
 export function applyNativePragmas(db: Database): void {
+    // [INVARIANT]: busy_timeout must precede journal_mode = WAL so WAL lock acquisition honors timeout; keep trusted_schema = OFF.
     db.pragma('busy_timeout = 5000')
     db.pragma('journal_mode = WAL')
     db.pragma('synchronous = NORMAL')

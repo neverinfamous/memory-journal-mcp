@@ -129,6 +129,7 @@ export class VectorOperations {
         const clauses = ['v.embedding MATCH ?', 'v.k = ?', 'mj.deleted_at IS NULL']
         if (wsScoped) clauses.push('mj.workspace_id = ?')
         if (pnScoped) clauses.push('mj.project_number = ?')
+        // [INVARIANT]: CROSS JOIN forces sqlite-vec MATCH to drive the join; VECTOR_KNN_OVERFETCH + expandAdaptiveKnnProbe compensate for post-KNN filtering.
         const sql = `SELECT v.entry_id, v.distance
              FROM vec_embeddings v
              CROSS JOIN memory_journal mj ON v.entry_id = mj.id

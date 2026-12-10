@@ -133,14 +133,6 @@ function utcDateFloor(iso: string): string {
     return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : iso.slice(0, 10)
 }
 
-/**
- * Recency-weighted hubs of active work: scores non-`commit-narrative`, non-`session-summary` hubs
- * by deduplicated `(hub, peer)` links created on/after `sinceIso` (scanning covering
- * `idx_relationships_created_at`) with quadratic 3-day decay `1 / (1 + (d/3)^2)`. Inbound links
- * are capped at `3.0` and outbound links only count when the peer itself is recent (capped at
- * `1.5`), preventing older hubs, session recaps (already shown in `Summary:`), and automated
- * consolidation/commit-narrative chains from drowning out active threads.
- */
 /** [INTENT] Activity-score tuning: quadratic decay scale (days), inbound/outbound weight caps, hub-type weights, and damped commit-narrative inbound weight. */
 const ACTIVE_THREAD_DECAY_DAYS = '3.0'
 const ACTIVE_THREAD_INBOUND_CAP = '3.0'
@@ -264,6 +256,14 @@ export function querySupersededTargets(
     return out
 }
 
+/**
+ * Recency-weighted hubs of active work: scores non-`commit-narrative`, non-`session-summary` hubs
+ * by deduplicated `(hub, peer)` links created on/after `sinceIso` (scanning covering
+ * `idx_relationships_created_at`) with quadratic 3-day decay `1 / (1 + (d/3)^2)`. Inbound links
+ * are capped at `3.0` and outbound links only count when the peer itself is recent (capped at
+ * `1.5`), preventing older hubs, session recaps (already shown in `Summary:`), and automated
+ * consolidation/commit-narrative chains from drowning out active threads.
+ */
 export function queryActiveThreads(
     db: Database,
     sinceIso: string,

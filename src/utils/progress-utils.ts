@@ -52,7 +52,6 @@ export async function sendProgress(
     message?: string
 ): Promise<void> {
     const effectiveCtx = ctx ?? getRequestContext()?.progress
-    // Early return if no context, no progressToken, or no server
     if (effectiveCtx === undefined) return
     if (effectiveCtx.progressToken === undefined) return
 

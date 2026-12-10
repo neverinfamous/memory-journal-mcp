@@ -3,7 +3,7 @@
  *
  * Serves the six memory://metrics/* resources from
  * ServerRuntime.metrics. All payloads use YAML/key-value text
- * for token efficiency (mcp-builder §1.1).
+ * for token efficiency.
  *
  * Resources:
  *   memory://metrics/summary   — HIGH_PRIORITY   — aggregate call/error/token stats
@@ -11,7 +11,7 @@
  *   memory://metrics/resources — MEDIUM_PRIORITY — per-resource read frequency breakdown
  *   memory://metrics/system    — MEDIUM_PRIORITY — process memory, uptime, Node version
  *   memory://metrics/users     — LOW_PRIORITY    — per-user call count breakdown
- *   memory://metrics/latency   — LOW_PRIORITY    — per-tool p50/p95/p99 latency percentiles
+ *   memory://metrics/latency   — MEDIUM_PRIORITY — per-tool p50/p95/p99 latency percentiles
  */
 
 import {
@@ -24,17 +24,9 @@ import { sliceUntrustedInline } from '../uri-and-fencing.js'
 import { ICON_ANALYTICS } from '../../../constants/icons.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
 function nowIso(): string {
     return new Date().toISOString()
 }
-
-// ============================================================================
-// memory://metrics/summary
-// ============================================================================
 
 export const metricsSummaryResource: InternalResourceDef = {
     uri: 'memory://metrics/summary',
@@ -80,10 +72,6 @@ export const metricsSummaryResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/tokens
-// ============================================================================
-
 export const metricsTokensResource: InternalResourceDef = {
     uri: 'memory://metrics/tokens',
     name: 'Metrics Tokens',
@@ -121,10 +109,6 @@ export const metricsTokensResource: InternalResourceDef = {
         return { data: text, annotations: { lastModified } }
     },
 }
-
-// ============================================================================
-// memory://metrics/resources
-// ============================================================================
 
 export const metricsResourcesResource: InternalResourceDef = {
     uri: 'memory://metrics/resources',
@@ -167,10 +151,6 @@ export const metricsResourcesResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/system
-// ============================================================================
-
 export const metricsSystemResource: InternalResourceDef = {
     uri: 'memory://metrics/system',
     name: 'Metrics System',
@@ -203,10 +183,6 @@ export const metricsSystemResource: InternalResourceDef = {
         return { data: text, annotations: { lastModified } }
     },
 }
-
-// ============================================================================
-// memory://metrics/users
-// ============================================================================
 
 export const metricsUsersResource: InternalResourceDef = {
     uri: 'memory://metrics/users',
@@ -249,10 +225,6 @@ export const metricsUsersResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/latency
-// ============================================================================
-
 export const metricsLatencyResource: InternalResourceDef = {
     uri: 'memory://metrics/latency',
     name: 'Metrics Latency',
@@ -292,10 +264,6 @@ export const metricsLatencyResource: InternalResourceDef = {
         return { data: text, annotations: { lastModified } }
     },
 }
-
-// ============================================================================
-// Convenience: all six metrics resources
-// ============================================================================
 
 export function getMetricsResourceDefinitions(): InternalResourceDef[] {
     return [

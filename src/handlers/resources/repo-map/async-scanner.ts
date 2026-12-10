@@ -1,8 +1,9 @@
 /**
  * Repo Map — Async Bounded Filesystem Scanner & Code-Map Detector
  *
- * [BOUNDARY] Mirrors `scanner.ts` symlink-free containment checks using non-blocking
- * `fs.promises` I/O so large repository walks never stall the MCP server event loop.
+ * [BOUNDARY] Consumes shared symlink-free containment predicates and async prefix verifiers
+ * from `scanner.ts` using non-blocking `fs.promises` I/O so large repository walks never stall
+ * the MCP server event loop.
  */
 
 import * as fs from 'node:fs'

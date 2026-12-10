@@ -1,6 +1,5 @@
 /**
  * Uniform batch-item scope extraction helpers for audit logging.
- * Extracted from `audit-query-helpers.ts` to keep file lengths <= 450 lines.
  */
 
 import {

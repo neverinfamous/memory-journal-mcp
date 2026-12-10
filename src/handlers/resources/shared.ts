@@ -39,10 +39,6 @@ import {
 } from './github-repo-resolver.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 
-// ============================================================================
-// GitHub Resource Guard
-// ============================================================================
-
 /** Successful result from resolveGitHubRepo */
 export interface GitHubRepoResolved {
     owner: string
@@ -77,6 +73,7 @@ export async function resolveGitHubRepo(
 
     const trimmedTarget = targetRepo?.trim()
     const normalizedTarget = trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    // [BOUNDARY]: Suppress default github when networkTransport === true and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
     let activeGithub =
         normalizedTarget === undefined && runtime?.networkTransport === true ? undefined : github
     let expectedOwner: string | undefined

@@ -18,6 +18,8 @@ interface RateLimitEntry {
 }
 
 const RATE_LIMIT_WINDOW_MS = 60_000
+// [INVARIANT]: validateSandboxCode() skips DEFAULT_SECURITY_CONFIG.blockedPatterns unless this
+// fast-path regex matches; keep in sync with src/codemode/types.ts.
 const DEFAULT_BLOCKED_FAST_RE =
     /\b(?:require|import|process|global|globalThis|eval|Function|__proto__|constructor|getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__|Reflect|Symbol|Proxy|with|child_process|fs|net|http|https)\b/i
 

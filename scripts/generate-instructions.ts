@@ -24,14 +24,12 @@ function escapeForTemplateLiteral(content: string): string {
     return content.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${')
 }
 
-// Ensure the target directory exists
 mkdirSync(instructionsDir, { recursive: true })
 
 const mdFiles = readdirSync(mdDir).filter((f) => f.endsWith('.md'))
 
 const BT = '`'
 
-// Process base.ts separately as it contains two variables
 const overviewContent = mdFiles.includes('overview.md') ? readFileSync(resolve(mdDir, 'overview.md'), 'utf-8') : '';
 const codemodeSnippetContent = mdFiles.includes('codemode-snippet.md') ? readFileSync(resolve(mdDir, 'codemode-snippet.md'), 'utf-8') : '';
 
@@ -47,13 +45,12 @@ if (overviewContent || codemodeSnippetContent) {
     console.log('✅ Generated base.ts');
 }
 
-// Process other group files
 for (const file of mdFiles) {
     if (file === 'overview.md' || file === 'codemode-snippet.md' || file.toLowerCase() === 'readme.md') {
         continue;
     }
 
-    const key = basename(file, '.md') // "core", "codemode", "github", etc.
+    const key = basename(file, '.md')
     const content = readFileSync(resolve(mdDir, file), 'utf-8')
     const escaped = escapeForTemplateLiteral(content)
 

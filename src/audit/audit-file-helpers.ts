@@ -1,6 +1,5 @@
 /**
  * Symlink-safe filesystem, backward-seek, and rotation helpers for `audit-logger.ts`.
- * Extracted from `audit-query-helpers.ts` to keep file lengths <= 450 lines.
  */
 
 import { constants as fsConstants } from 'node:fs'

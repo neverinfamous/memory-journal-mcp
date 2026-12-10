@@ -25,6 +25,7 @@ import {
     typedArrayLengthDesc,
 } from './rpc-bridge-intrinsics.js'
 
+// [INVARIANT]: Must stay in sync with host src/codemode/worker-rpc-handler.ts (MAX_CONCURRENT_RPC_CALLS).
 export const MAX_CONCURRENT_RPC_CALLS = 32
 const MAX_UNWRAP_DEPTH = 64
 const MAX_UNWRAP_ELEMENTS = 25_000

@@ -5,7 +5,7 @@
  * JSON object per line to a configurable file path, or writes to
  * stderr for containerised deployments (`--audit-log stderr`).
  *
- * Architecture aligned with postgres-mcp's production-proven logger:
+ * Design characteristics:
  *   - JSONL format: one JSON object per line
  *   - Async buffered: 50-entry high-water mark + 100ms auto-flush
  *   - Rotation: configurable max size, keep 5 historical archives (.1–.5)
@@ -13,8 +13,8 @@
  *   - Backward chunked read: recent() reads backward in 64KB chunks (`AUDIT_SEARCH_CHUNK_BYTES`) until `count` entries are collected
  *   - stderr mode: `--audit-log stderr` routes to process.stderr
  *
- * Non-throwing by design: telemetry failures log to stderr but never
- * propagate to tool callers.
+ * Non-throwing on `log()`/`flush()`: telemetry failures log to stderr and never
+ * propagate to tool callers (`close()` and `recent()` propagate I/O errors).
  */
 
 import { mkdir } from 'node:fs/promises'
@@ -28,10 +28,6 @@ import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { serializeBoundedAuditEntry } from './audit-entry-serializer.js'
 import { appendRegularFileNoFollow, rotateAuditLogFiles, searchAuditFileBackward } from './audit-file-helpers.js'
 import { compileAuditSearchFilters } from './audit-filter-helpers.js'
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 /** Maximum entries to buffer before forcing a flush */
 const BUFFER_HIGH_WATER = 50
@@ -47,10 +43,6 @@ const STDERR_SENTINEL = 'stderr'
 
 /** Default number of archives to keep */
 const MAX_ARCHIVES = 5
-
-// ============================================================================
-// AuditLogger Class
-// ============================================================================
 
 export class AuditLogger {
     readonly config: AuditConfig
@@ -324,13 +316,6 @@ export class AuditLogger {
         return results
     }
 
-    // =========================================================================
-    // Private helpers
-    // =========================================================================
-
-    /**
-     * Ensure the parent directory of the log file exists.
-     */
     private async ensureDirectory(): Promise<void> {
         if (this.dirEnsured) return
         try {

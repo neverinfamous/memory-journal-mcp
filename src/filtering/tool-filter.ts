@@ -2,7 +2,6 @@
  * Memory Journal MCP Server - Tool Filtering
  *
  * Configurable tool filtering system with groups and meta-groups.
- * Matches mysql-mcp filtering syntax and patterns.
  */
 
 import type { ToolGroup, MetaGroup, ToolFilterRule, ToolFilterConfig } from '../types/index.js'

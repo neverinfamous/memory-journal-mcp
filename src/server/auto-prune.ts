@@ -3,7 +3,7 @@
  *
  * Importance-based garbage collector that archives, soft-deletes, or hard-deletes
  * old, low-importance journal entries. Runs on startup, via CLI (`admin prune`),
- * or via MCP (`run_auto_prune`, e.g. nightly CMS-02 maintenance).
+ * or via MCP (`run_auto_prune`, e.g. scheduled maintenance).
  *
  * Algorithm:
  *   1. Probe lifecycle candidates first via dry-run; skip backup creation if 0 candidates match.

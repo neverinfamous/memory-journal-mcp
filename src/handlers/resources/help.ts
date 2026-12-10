@@ -41,10 +41,6 @@ import {
 
 export { extractParameters, peelZodType, type ParameterInfo }
 
-// ============================================================================
-// Group Metadata
-// ============================================================================
-
 const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
 
 /** Human-readable descriptions for each tool group */
@@ -61,10 +57,6 @@ const GROUP_DESCRIPTIONS: Record<string, string> = {
     team: 'Team collaboration — shared entries, cross-project insights, team analytics',
     codemode: 'Sandboxed JavaScript execution with access to the journal API',
 }
-
-// ============================================================================
-// Resource Definitions
-// ============================================================================
 
 function filterVisibleHelpTools(
     rawTools: MinimalToolDef[],
@@ -334,10 +326,6 @@ export function getHelpResourceDefinitions(): InternalResourceDef[] {
         },
     ]
 }
-
-// ============================================================================
-// Internal Helpers
-// ============================================================================
 
 /**
  * Minimal tool definition shape needed for help generation.

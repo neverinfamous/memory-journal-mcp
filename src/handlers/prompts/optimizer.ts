@@ -1,7 +1,7 @@
 /**
  * Memory Journal MCP Server - Optimizer Prompt Definitions
  *
- * Prompts: optimize-journal
+ * Prompts: optimize-journal, cms-rem-supervisor
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'

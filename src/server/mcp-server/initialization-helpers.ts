@@ -1,3 +1,8 @@
+/**
+ * Helpers extracted from `initializeDependencies` (startup auto-prune, vector managers,
+ * tool filter resolution, digest seeding).
+ */
+
 import { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
 import { VectorSearchManagerProxy } from '../../vector/vector-search-manager/VectorSearchManagerProxy.js'
 import { logger } from '../../utils/logger.js'
@@ -16,11 +21,6 @@ import { MemoryJournalMcpError } from '../../types/errors.js'
 import type { MaintenanceManager } from '../../utils/maintenance-lock.js'
 import type { ServerOptions } from './types.js'
 import { schedulePostBootFormatUpgrade } from './vector-format-upgrade.js'
-
-/**
- * Helpers extracted from `initializeDependencies` (startup auto-prune, vector managers,
- * tool filter resolution, digest seeding).
- */
 
 /**
  * Auto-prune low-importance old entries if any retention threshold is configured.

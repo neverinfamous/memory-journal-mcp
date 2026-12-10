@@ -18,10 +18,6 @@ import { fenceUntrustedInline } from './uri-and-fencing.js'
 import { activeProjectRegistry } from '../../utils/write-scope.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
 /**
  * Enrich entries with author column from the team database
  */
@@ -40,10 +36,6 @@ function enrichWithAuthor<T extends { id: number }>(
         author: authorMap.get(e.id) ?? null,
     }))
 }
-
-// ============================================================================
-// Resource Definitions
-// ============================================================================
 
 /**
  * Enforce active Team RBAC on team resource reads.

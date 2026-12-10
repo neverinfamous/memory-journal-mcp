@@ -3,7 +3,7 @@
  *
  * Assembles system-level metadata for the briefing resource:
  * server version, tool/resource/prompt surface area counts,
- * local time, unreleased change summary, test health indicators,
+ * local time, git commit history, last release age, test health indicators,
  * active filter state, and operational configuration context.
  *
  * File/git metadata is stored in lazy per-repo 60s-TTL LRU caches
@@ -34,11 +34,6 @@ import {
 } from './system-section-helpers.js'
 
 export { parseGitCommitLines }
-
-
-// ============================================================================
-// Types
-// ============================================================================
 
 export interface GitHistorySummary {
     stats?: {
@@ -119,10 +114,6 @@ export function parseTestHealth(content: string): TestHealth | null {
     }
 }
 
-// ============================================================================
-// Lazy Per-Repo TTL Caches
-// ============================================================================
-
 interface TtlCacheEntry<T> {
     value: T
     expiresAt: number
@@ -193,10 +184,6 @@ function loadWithTtlAndInFlight<T>(
     return promise
 }
 
-// ============================================================================
-// Last Release Age (from CHANGELOG.md)
-// ============================================================================
-
 const cachedLastReleaseDaysAgo = new Map<string, TtlCacheEntry<number | null>>()
 
 export function parseLastReleaseAge(content: string): number | null {
@@ -207,10 +194,6 @@ export function parseLastReleaseAge(content: string): number | null {
     if (!Number.isFinite(elapsed)) return null
     return Math.max(0, Math.floor(elapsed / 86_400_000))
 }
-
-// ============================================================================
-// Public API
-// ============================================================================
 
 async function loadCachedGitHistoryAsync(
     commitCount: number,

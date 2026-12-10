@@ -6,10 +6,6 @@
  * objects to ensure consistency across all resource definitions.
  */
 
-// =============================================================================
-// Preset Types
-// =============================================================================
-
 export type ResourceCacheScope = 'session' | 'global' | 'none'
 
 interface ResourceAnnotation {
@@ -20,10 +16,6 @@ interface ResourceAnnotation {
     ttlMs?: number
     cacheScope?: ResourceCacheScope
 }
-
-// =============================================================================
-// Standard Presets
-// =============================================================================
 
 /** Critical state resources (briefing, health, agent-context) — priority 0.9 */
 export const HIGH_PRIORITY: ResourceAnnotation = {
@@ -48,10 +40,6 @@ export const ASSISTANT_FOCUSED: ResourceAnnotation = {
     priority: 0.5,
     audience: ['assistant'],
 }
-
-// =============================================================================
-// Helpers
-// =============================================================================
 
 /**
  * Create a custom-priority annotation, optionally extending a base preset.

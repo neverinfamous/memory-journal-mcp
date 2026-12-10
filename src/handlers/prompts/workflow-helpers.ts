@@ -101,6 +101,7 @@ export function getProjectRegistryHint(briefingConfig?: Partial<BriefingConfig>)
     return ''
 }
 
+// [INVARIANT]: buildCliAttributionFlags() regex-parses the exact `, workspace_id: "...", project_number: N` format returned here.
 export function buildExplicitAttributionArgs(
     workspaceId: string,
     briefingConfig?: Partial<BriefingConfig>,

@@ -8,10 +8,6 @@
 
 import { MemoryJournalMcpError } from '../types/errors.js'
 
-// =============================================================================
-// Error Codes
-// =============================================================================
-
 /**
  * OAuth error code constants
  */
@@ -25,10 +21,6 @@ export const AUTH_ERROR_CODES = {
     JWKS_FETCH_FAILED: 'AUTH_JWKS_FETCH_FAILED',
     REGISTRATION_FAILED: 'AUTH_REGISTRATION_FAILED',
 } as const
-
-// =============================================================================
-// Base OAuth Error
-// =============================================================================
 
 /**
  * Base class for OAuth-related errors.
@@ -63,10 +55,6 @@ export class OAuthError extends MemoryJournalMcpError {
         this.wwwAuthenticate = wwwAuthenticate
     }
 }
-
-// =============================================================================
-// Authentication Errors (401)
-// =============================================================================
 
 function sanitizeHeaderParam(value: string): string {
     return value.replace(/[\r\n"\\]/g, '')
@@ -130,10 +118,6 @@ export class InvalidSignatureError extends OAuthError {
     }
 }
 
-// =============================================================================
-// Authorization Errors (403)
-// =============================================================================
-
 /**
  * Token does not have required scope
  */
@@ -152,10 +136,6 @@ export class InsufficientScopeError extends OAuthError {
         this.name = 'InsufficientScopeError'
     }
 }
-
-// =============================================================================
-// Server Errors (500)
-// =============================================================================
 
 /**
  * Failed to discover authorization server metadata
@@ -197,10 +177,6 @@ export class ClientRegistrationError extends OAuthError {
         this.name = 'ClientRegistrationError'
     }
 }
-
-// =============================================================================
-// Utility Functions
-// =============================================================================
 
 /**
  * Check if an error is an OAuth error

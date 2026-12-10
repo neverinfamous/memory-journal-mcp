@@ -346,6 +346,7 @@ export class GitHubIntegration {
             }
         }
 
+        // [INVARIANT]: Never cache degraded partial results or transient GitHub/git failures persist for the 5-min TTL.
         if (degraded.length > 0) {
             context.degraded = degraded
         } else {

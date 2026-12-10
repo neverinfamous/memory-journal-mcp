@@ -110,7 +110,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
             initDb = db
             this.db = db
 
-            // Decrypt if key is provided (must be done before any other PRAGMAs or queries)
+            // [INVARIANT]: Decrypt SQLCipher database before any other PRAGMAs or queries.
             applySqlCipherKey(db, true)
 
             applyNativePragmas(db)

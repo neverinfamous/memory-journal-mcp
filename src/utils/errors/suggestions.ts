@@ -9,10 +9,6 @@
 
 import { ENTRY_TYPES } from '../../types/entities.js'
 
-// =============================================================================
-// Types
-// =============================================================================
-
 interface ErrorSuggestion {
     /** RegExp to test against error messages (case-insensitive) */
     pattern: RegExp
@@ -22,16 +18,8 @@ interface ErrorSuggestion {
     code?: string
 }
 
-// =============================================================================
-// Generic codes eligible for auto-refinement
-// =============================================================================
-
 /** Codes that can be refined to a more specific code when a pattern matches */
 export const GENERIC_CODES = new Set(['QUERY_FAILED', 'INTERNAL_ERROR', 'UNKNOWN_ERROR'])
-
-// =============================================================================
-// Suggestion Table
-// =============================================================================
 
 export const ERROR_SUGGESTIONS: ErrorSuggestion[] = [
     // Resource not found patterns
@@ -133,10 +121,6 @@ export const ERROR_SUGGESTIONS: ErrorSuggestion[] = [
         code: 'VALIDATION_ERROR',
     },
 ]
-
-// =============================================================================
-// Matching
-// =============================================================================
 
 /**
  * Find the first matching suggestion for an error message.

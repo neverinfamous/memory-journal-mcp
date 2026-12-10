@@ -1,3 +1,8 @@
+/**
+ * Helpers extracted from `createServer`: tool handler config, HTTP transport config,
+ * and shutdown utilities.
+ */
+
 import { logger } from '../../utils/logger.js'
 import { sanitizeDefaultWorkspaceId } from '../../utils/workspace-registry-match.js'
 import { globalSubscriptionManager } from '../subscription-manager.js'
@@ -7,11 +12,6 @@ import type { ToolHandlerConfig } from '../../types/index.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ServerOptions } from './types.js'
-
-/**
- * Helpers extracted from `createServer`: tool handler config, HTTP transport config,
- * and shutdown utilities.
- */
 
 /** Build the shared tool handler configuration from server options and initialized context. */
 export function buildBaseToolConfig(

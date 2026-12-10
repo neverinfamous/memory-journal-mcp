@@ -12,10 +12,6 @@ import type { ProtectedResourceMetadata, ResourceServerConfig } from './types.js
 import { isValidScope, SUPPORTED_SCOPES } from './scopes.js'
 import { logger } from '../utils/logger.js'
 
-// =============================================================================
-// OAuth Resource Server
-// =============================================================================
-
 /**
  * OAuth 2.0 Protected Resource Server
  *
@@ -50,9 +46,6 @@ export class OAuthResourceServer {
         return this.metadata
     }
 
-    /**
-     * Build the Protected Resource Metadata document
-     */
     private buildMetadata(): ProtectedResourceMetadata {
         return {
             resource: this.config.resource,
@@ -135,12 +128,10 @@ export class OAuthResourceServer {
      * Check if a scope is supported by this resource server.
      */
     isScopeSupported(scope: string): boolean {
-        // Check standard base scopes
         if (isValidScope(scope)) {
             return true
         }
 
-        // Check configured scopes
         if (this.config.scopesSupported.includes(scope)) {
             return true
         }
@@ -162,10 +153,6 @@ export class OAuthResourceServer {
         this.metadata = null
     }
 }
-
-// =============================================================================
-// Factory Function
-// =============================================================================
 
 /**
  * Create an OAuth Resource Server instance
