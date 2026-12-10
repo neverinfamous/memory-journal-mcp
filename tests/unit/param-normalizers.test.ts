@@ -480,6 +480,23 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
             deepCamelToSnake({ project_number: 5, item_limit: 2, itemLimit: 2 })
         ).toEqual({ project_number: 5, item_limit: 2 })
 
+        // call-arg-snake preserves conflicting item_id/itemId, target_status/targetStatus, issue_number/issueNumber
+        expect(
+            deepCamelToSnake({ item_id: 'PVTI_1', itemId: 'PVTI_2' })
+        ).toEqual({ item_id: 'PVTI_1', itemId: 'PVTI_2' })
+        expect(
+            deepCamelToSnake({ itemId: 'PVTI_2', item_id: 'PVTI_1' })
+        ).toEqual({ item_id: 'PVTI_1', itemId: 'PVTI_2' })
+        expect(
+            deepCamelToSnake({ item_id: 'PVTI_1', itemId: 'PVTI_1' })
+        ).toEqual({ item_id: 'PVTI_1' })
+        expect(
+            deepCamelToSnake({ target_status: 'In progress', targetStatus: 'Done' })
+        ).toEqual({ target_status: 'In progress', targetStatus: 'Done' })
+        expect(
+            deepCamelToSnake({ issue_number: 10, issueNumber: 20 })
+        ).toEqual({ issue_number: 10, issueNumber: 20 })
+
         // Backups
         const bk1 = applyArgInterceptions('backup_journal', [{ description: 'daily' }])
         if ('args' in bk1) expect(bk1.args[0]).toEqual({ name: 'daily' })
