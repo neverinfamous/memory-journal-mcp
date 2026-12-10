@@ -5,7 +5,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
-import { logger } from '../../src/utils/logger.js'
+import { McpServer } from '@modelcontextprotocol/server'
+import { createMcpSdkLogger, logger } from '../../src/utils/logger.js'
 
 describe('Logger', () => {
     let errorSpy: ReturnType<typeof vi.spyOn>
@@ -181,5 +182,93 @@ describe('Logger', () => {
             const output = errorSpy.mock.calls[0]?.[0] as string
             expect(output).toContain('CRITICAL')
         })
+    })
+})
+
+describe('createMcpSdkLogger', () => {
+    let errorSpy: ReturnType<typeof vi.spyOn>
+    let warnSpy: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+        logger.setLevel('info')
+        errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+        warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+        errorSpy.mockRestore()
+        warnSpy.mockRestore()
+        logger.setLevel('info')
+    })
+
+    afterAll(() => {
+        logger.setLevel('error')
+    })
+
+    it('routes warn() through structured stderr logger with module tag and never calls console.warn', () => {
+        const sdkLogger = createMcpSdkLogger('McpHttpHandler')
+        sdkLogger.warn?.('Session expired')
+
+        expect(warnSpy).not.toHaveBeenCalled()
+        expect(errorSpy).toHaveBeenCalledTimes(1)
+        const output = errorSpy.mock.calls[0]?.[0] as string
+        expect(output).toContain('[WARNING ]')
+        expect(output).toContain('[McpHttpHandler]')
+        expect(output).toContain('Session expired')
+    })
+
+    it('respects logger.setLevel() for debug() calls', () => {
+        const sdkLogger = createMcpSdkLogger()
+        sdkLogger.debug?.('suppressed debug')
+        expect(errorSpy).not.toHaveBeenCalled()
+
+        logger.setLevel('debug')
+        sdkLogger.debug?.('visible debug')
+        expect(errorSpy).toHaveBeenCalledTimes(1)
+        const output = errorSpy.mock.calls[0]?.[0] as string
+        expect(output).toContain('[DEBUG   ]')
+        expect(output).toContain('[McpSdk]')
+        expect(output).toContain('visible debug')
+    })
+
+    it('formats variadic args, Error instances, plain objects, empty calls, and redacts secrets/newlines', () => {
+        const sdkLogger = createMcpSdkLogger('McpSdk')
+
+        sdkLogger.warn?.()
+        expect(errorSpy).not.toHaveBeenCalled()
+
+        sdkLogger.warn?.('line1\nline2', { token: 'super-secret-token', count: 2 })
+        const firstOutput = errorSpy.mock.calls[0]?.[0] as string
+        expect(firstOutput).toContain('line1line2')
+        expect(firstOutput).not.toContain('super-secret-token')
+        expect(firstOutput).toContain('[REDACTED]')
+        expect(firstOutput).toContain('"count":2')
+
+        sdkLogger.warn?.(new Error('boom'), { code: 'E_FAIL' })
+        const errorOutput = errorSpy.mock.calls[1]?.[0] as string
+        expect(errorOutput).toContain('Error: boom')
+        expect(errorOutput).toContain('"code":"E_FAIL"')
+
+        sdkLogger.warn?.({ detail: 'object-first' })
+        const objOutput = errorSpy.mock.calls[2]?.[0] as string
+        expect(objOutput).toContain('SDK diagnostic')
+        expect(objOutput).toContain('"detail":"object-first"')
+    })
+
+    it('routes McpServer SDK warnings through createMcpSdkLogger instead of console.warn', () => {
+        const server = new McpServer(
+            { name: 'test-sdk-logger', version: '1.0.0' },
+            { logger: createMcpSdkLogger('McpSdk') }
+        )
+
+        server.registerTool('invalid tool name', { description: 'triggers SDK name warning' }, () => ({
+            content: [{ type: 'text', text: 'ok' }],
+        }))
+
+        expect(warnSpy).not.toHaveBeenCalled()
+        expect(errorSpy).toHaveBeenCalled()
+        const combined = errorSpy.mock.calls.map((c) => String(c[0])).join('\n')
+        expect(combined).toContain('[McpSdk]')
+        expect(combined).toContain('[WARNING ]')
     })
 })

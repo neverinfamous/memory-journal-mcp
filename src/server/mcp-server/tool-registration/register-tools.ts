@@ -20,7 +20,7 @@ import {
 import { getSerializedPayloadJson, injectTokenEstimate } from '../../../observability/token-estimator.js'
 import { VERSION } from '../../../version.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
-import { logger } from '../../../utils/logger.js'
+import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import type { ServerContext, ServerOptions } from '../types.js'
@@ -394,6 +394,7 @@ export function createServerInstance(
                 experimental: { progress: {} },
             },
             instructions: buildServerInstructions(context, options, prompts, allToolNames, readOnlyHints),
+            logger: createMcpSdkLogger('McpSdk'),
             maxToolInputElements: resolveEffectiveMaxToolInputElements(options.maxToolInputElements),
         }
     )
