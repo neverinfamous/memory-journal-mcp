@@ -208,7 +208,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
         "-v", "/path/to/shared/team.db:/app/data/team.db:rw",
         "-v", "/path/to/your/projects:/app/projects:ro",
         "-v", "/path/to/rules.md:/app/rules.md:ro",
-        "-v", "/path/to/skills:/app/skills:ro",
+        "-v", "/path/to/skills:/app/user-skills:ro",
         "writenotenow/memory-journal-mcp:latest",
         "--tool-filter", "codemode"
       ],
@@ -216,12 +216,12 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
         "GITHUB_TOKEN": "ghp_your_token_here",
         "TEAM_DB_PATH": "/app/data/team.db",
         "PROJECT_REGISTRY": "{\"my-repo\":{\"path\":\"/app/projects/repo1\",\"project_number\":1},\"other-repo\":{\"path\":\"/app/projects/repo2\",\"project_number\":5}}",
-        "ALLOWED_IO_ROOTS": "/app/projects,/app/data,/app/skills",
+        "ALLOWED_IO_ROOTS": "/app/projects,/app/data,/app/user-skills",
         "AUTO_REBUILD_INDEX": "true",
         "EMBEDDING_MODEL": "Xenova/all-MiniLM-L6-v2",
         "CODEMODE_INTERNAL_FULL_ACCESS": "true",
         "RULES_FILE_PATH": "/app/rules.md",
-        "SKILLS_DIR_PATH": "/app/skills",
+        "SKILLS_DIR_PATH": "/app/user-skills",
         "MEMORY_JOURNAL_WORKFLOW_SUMMARY": "/deploy: prod deployment | /audit: security scan",
         "AUDIT_LOG_PATH": "/app/data/mcp-audit.jsonl",
         "TEAM_AUTHOR": "your_username"

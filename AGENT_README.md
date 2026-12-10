@@ -170,7 +170,7 @@ memory-journal-mcp/
 │   ├── database/ (110 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (283 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (284 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
@@ -183,8 +183,8 @@ memory-journal-mcp/
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
-│   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
-│   ├── scripts/ (22 files)                  # Prompt standardization generator and tool-map.json
+│   ├── infrastructure/ (32 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
+│   ├── scripts/ (33 files)                  # Prompt standardization generator and tool-map.json
 │   ├── standard/ (68 files)                 # Direct MCP tool manual test prompts and coordinator workflow
 │   ├── usability/ (69 files)                # Hallucination/fuzzing prompts and coordinator workflow
 │   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map
@@ -208,7 +208,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (248 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (251 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
