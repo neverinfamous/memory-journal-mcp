@@ -130,8 +130,12 @@ function isTwoCharStripperOperator(code: string, i: number, ch: string, next: st
         (ch === '-' && next === '-') ||
         (ch === '=' && next === '>') ||
         (ch === '?' && next === '?') ||
-        (ch === '?' && next === '.' && !/[0-9]/.test(code[i + 2] ?? ''))
+        (ch === '?' && next === '.' && !isAsciiDigitCode(code.charCodeAt(i + 2)))
     )
+}
+
+function isAsciiDigitCode(cc: number): boolean {
+    return cc >= 0x30 && cc <= 0x39
 }
 
 function isStripperIdentStart(code: string, i: number, ch: string, next: string): boolean {
@@ -246,42 +250,65 @@ function scanLiteralOrTemplateToken(
     return null
 }
 
+interface StripperStepCursor {
+    next: number
+    lastToken: string
+    lineReset: boolean
+    isInlineWs: boolean
+    identWord: string | undefined
+}
+
 function advanceNonLiteralToken(
     code: string,
     i: number,
     ch: string,
     next: string,
     lastNonWsToken: string,
-    state: ReturnType<typeof newDelimiterState>
-): { next: number; lastToken: string; lineReset: boolean; identWord?: string } {
+    state: ReturnType<typeof newDelimiterState>,
+    step: StripperStepCursor
+): void {
+    step.lineReset = false
+    step.isInlineWs = false
+    step.identWord = undefined
     const multiOp = matchMultiCharStripperOperator(code, i, ch, next)
     if (multiOp !== null) {
-        const lastToken =
+        step.next = i + multiOp.length
+        step.lastToken =
             multiOp === '...'
                 ? trackPunct('...', lastNonWsToken, state)
                 : trackTwoCharOp(multiOp, lastNonWsToken, state)
-        return { next: i + multiOp.length, lastToken, lineReset: false }
+        return
     }
     const chCode = code.charCodeAt(i)
     if ((chCode >= 0x30 && chCode <= 0x39) || chCode === 0x2e) {
         const num = scanNumericLit(code, i)
         if (num !== null) {
-            return { next: num.next, lastToken: trackIdent(num.word, lastNonWsToken, state), lineReset: false }
+            step.next = num.next
+            step.lastToken = trackIdent(num.word, lastNonWsToken, state)
+            return
         }
     }
     if (isStripperIdentStart(code, i, ch, next)) {
         const ident = scanIdentifierWord(code, i)
-        const lastToken = trackIdent(ident.word, lastNonWsToken, state)
-        return ident.changed
-            ? { next: ident.next, lastToken, lineReset: false, identWord: ident.word }
-            : { next: ident.next, lastToken, lineReset: false }
+        step.next = ident.next
+        step.lastToken = trackIdent(ident.word, lastNonWsToken, state)
+        if (ident.changed) step.identWord = ident.word
+        return
     }
     if (isLineBreakChar(ch)) {
         markLineTerm(state, lastNonWsToken, nextContinuesExpr(code, i + 1))
-        return { next: i + 1, lastToken: lastNonWsToken, lineReset: true }
+        step.next = i + 1
+        step.lastToken = lastNonWsToken
+        step.lineReset = true
+        return
     }
-    const lastToken = isInlineWhitespace(code, i, ch) ? lastNonWsToken : trackPunct(ch, lastNonWsToken, state)
-    return { next: i + 1, lastToken, lineReset: false }
+    step.next = i + 1
+    if (isInlineWhitespace(code, i, ch)) {
+        step.isInlineWs = true
+        step.lastToken = lastNonWsToken
+    } else {
+        step.lastToken = trackPunct(ch, lastNonWsToken, state)
+    }
 }
 
 /**
@@ -297,6 +324,13 @@ export function stripCommentsAndStrings(code: string): string {
     let lastNonWsToken = ''
     let lineOnlyWsOrComments = true
     const state = newDelimiterState()
+    const step: StripperStepCursor = {
+        next: 0,
+        lastToken: '',
+        lineReset: false,
+        isInlineWs: false,
+        identWord: undefined,
+    }
 
     while (i < len) {
         const ch = code[i] ?? ''
@@ -325,7 +359,7 @@ export function stripCommentsAndStrings(code: string): string {
             lineOnlyWsOrComments = false
             continue
         }
-        const step = advanceNonLiteralToken(code, i, ch, next, lastNonWsToken, state)
+        advanceNonLiteralToken(code, i, ch, next, lastNonWsToken, state, step)
         if (step.identWord !== undefined) {
             if (sliceStart < i) out += code.slice(sliceStart, i)
             out += step.identWord
@@ -333,7 +367,7 @@ export function stripCommentsAndStrings(code: string): string {
         }
         lastNonWsToken = step.lastToken
         if (step.lineReset) lineOnlyWsOrComments = true
-        else if (step.lastToken !== '' && !isInlineWhitespace(code, i, ch)) lineOnlyWsOrComments = false
+        else if (step.lastToken !== '' && !step.isInlineWs) lineOnlyWsOrComments = false
         i = step.next
     }
 

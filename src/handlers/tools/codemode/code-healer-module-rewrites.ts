@@ -128,7 +128,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
             spans = undefined
         }
     }
-    if (/\bexport\s+default\b/.test(executionCode)) {
+    if (executionCode.includes('export') && /\bexport\s+default\b/.test(executionCode)) {
         const curSpans = getSpans()
         let exportDefaultCount = 0
         for (const m of executionCode.matchAll(/\bexport\s+default\b/g)) {
@@ -172,7 +172,7 @@ export function rewriteModuleImportsAndExports(src: string): string {
             )
         }
     }
-    if (executionCode.includes('require(') || /\brequire\s*\(/.test(executionCode)) {
+    if (executionCode.includes('require') && (executionCode.includes('require(') || /\brequire\s*\(/.test(executionCode))) {
         applyStep(
             replaceOutsideNonCode(
                 executionCode,

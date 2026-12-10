@@ -260,7 +260,7 @@ export function applyEntryAndSearchInterceptions(
             const exactRes = applyExactMatchSearchInterception(methodName, target, options)
             if ('error' in exactRes) return exactRes
             args[0] = exactRes.obj
-        } else {
+        } else if (options?.deferTeamProjectCheck !== true) {
             const exactCheck = applyExactMatchSearchInterception(methodName, raw, options)
             if ('error' in exactCheck) return exactCheck
         }

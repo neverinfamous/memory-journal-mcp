@@ -378,12 +378,7 @@ export function buildSandboxGlobals(
         return Object.freeze(sandbox)
     }
     const bareFilter = buildBareLookupPredicate(options.bareGlobalCode)
-    Object.defineProperties(
-        sandbox,
-        Object.getOwnPropertyDescriptors(
-            buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn, bareFilter)
-        )
-    )
+    buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn, bareFilter, sandbox)
     Object.assign(sandbox, createChildProcessShims(), helpGlobal)
     assignSandboxAliases(
         sandbox,

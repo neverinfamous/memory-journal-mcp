@@ -75,7 +75,7 @@ describe('Pass 136 Performance Audit Remediations', () => {
                 'fts_content',
                 ['perfor']
             )
-            expect(builtFts.sql).toContain('FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id')
+            expect(builtFts.sql).toContain('FROM fts_hits e LEFT JOIN rel_stats rs ON e.entry_id = rs.entry_id')
             expect(builtFts.sql).toContain("mj.content LIKE '%' || ? || '%'")
 
             const builtSelective = buildSearchQuery(

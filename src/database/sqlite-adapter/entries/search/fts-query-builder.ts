@@ -1,6 +1,6 @@
 import type { EntryType } from '../../../../types/index.js'
 import { ValidationError } from '../../../../types/errors.js'
-import { ALIASED_ENTRY_COLUMNS, type EntriesSharedContext } from '../shared.js'
+import { ALIASED_ENTRY_COLUMNS } from '../shared.js'
 import {
     buildImportanceSqlExpression,
     buildImportanceCte,
@@ -26,6 +26,7 @@ import {
 } from '../../../workspace-scope.js'
 import {
     appendCombinedTagFilters,
+    buildExcludedTagsCte,
     buildImportanceSeedExtras,
     buildTagSeedCte,
 } from './date-range-filters.js'
@@ -108,6 +109,7 @@ function buildSearchSqlParts(
     hasWsCte: boolean,
     ftsTable: FtsTable,
     ftsHitsLimit: number | undefined,
+    exclCteSql: string | undefined,
     anchorSeedCteSql: string | undefined,
     tagSeedCteSql: string | undefined,
     importanceSeedExtraConds: readonly string[],
@@ -119,6 +121,7 @@ function buildSearchSqlParts(
     const includeArchived = options?.includeArchived === true
 
     const cteSegments: string[] = []
+    if (exclCteSql !== undefined) cteSegments.push(exclCteSql)
     if (anchorSeedCteSql !== undefined) cteSegments.push(anchorSeedCteSql)
     if (tagSeedCteSql !== undefined) cteSegments.push(tagSeedCteSql)
     if (needsImportance) {
@@ -139,8 +142,9 @@ function buildSearchSqlParts(
         )
     }
     const ctePrefix = cteSegments.length > 0 ? `WITH ${cteSegments.join(',\n')},` : ''
+    const statsJoinCol = useMaterializedFtsOuter ? 'e.entry_id' : 'e.id'
     const joinClause = needsImportance
-        ? `LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
+        ? `LEFT JOIN rel_stats rs ON ${statsJoinCol} = rs.entry_id LEFT JOIN anchor_stats ans ON ${statsJoinCol} = ans.entry_id`
         : ''
     const fromClause = selectSearchFromClause(
         useMaterializedFtsOuter, useFts, ftsTable, needsImportance, hasWsCte, anchorSeedCteSql, tagSeedCteSql, joinClause
@@ -177,7 +181,8 @@ function appendFilterConditions(
     params: unknown[],
     options: SearchQueryOptions | undefined,
     useAnchorSeedCte: boolean,
-    skipTagSeed: boolean
+    skipTagSeed: boolean,
+    skipExcludeTags: boolean
 ): void {
     if (options?.isPersonal !== undefined) {
         conditions.push(`e.is_personal = ?`)
@@ -203,7 +208,7 @@ function appendFilterConditions(
         conditions.push(`e.workflow_run_id = ?`)
         params.push(options.workflowRunId)
     }
-    appendCombinedTagFilters(conditions, params, options?.tags, options?.excludeTags, skipTagSeed)
+    appendCombinedTagFilters(conditions, params, options?.tags, options?.excludeTags, skipTagSeed, skipExcludeTags)
     if (options?.entryType !== undefined) {
         conditions.push(`e.entry_type = ?`)
         params.push(options.entryType)
@@ -228,7 +233,7 @@ function formatFinalSearchSql(
 ): string {
     if (parts.hasMaterializedTopIds) {
         const selectIds = useMaterializedFtsOuter
-            ? 'SELECT e.id, fts.fts_rank'
+            ? 'SELECT e.entry_id AS id, e.fts_rank'
             : useFts
               ? 'SELECT e.id, fts.rank AS fts_rank'
               : 'SELECT e.id'
@@ -247,8 +252,9 @@ function formatFinalSearchSql(
             ORDER BY ${parts.outerOrderExpr}
         `
     }
+    const standaloneCte = parts.ctePrefix !== '' ? `${parts.ctePrefix.replace(/,\s*$/, '')}\n` : ''
     return `
-            SELECT ${ALIASED_ENTRY_COLUMNS}
+            ${standaloneCte}SELECT ${ALIASED_ENTRY_COLUMNS}
             ${parts.fromClause}
             ${whereSql}
             ORDER BY ${parts.orderExpr}
@@ -283,6 +289,7 @@ function appendQueryTextConditions(
 }
 
 function collectInitialSearchParams(args: {
+    exclCteParams: readonly unknown[] | undefined
     anchorSeedParams: readonly string[] | undefined
     tagSeedParams: readonly string[] | undefined
     needsImportance: boolean
@@ -296,6 +303,7 @@ function collectInitialSearchParams(args: {
     ftsExtraParams: readonly unknown[]
 }): unknown[] {
     const params: unknown[] = []
+    if (args.exclCteParams !== undefined) params.push(...args.exclCteParams)
     if (args.anchorSeedParams !== undefined) params.push(...args.anchorSeedParams)
     if (args.tagSeedParams !== undefined) params.push(...args.tagSeedParams)
     if (!args.needsImportance) return params
@@ -325,6 +333,7 @@ function buildOuterWhereConditions(args: {
     verifyTokens: readonly string[] | undefined
     useAnchorSeedCte: boolean
     useTagSeedCte: boolean
+    exclConds: readonly string[] | undefined
     hasKeyset: boolean
     needsImportance: boolean
     keysetT: string
@@ -346,7 +355,8 @@ function buildOuterWhereConditions(args: {
         args.sanitizedFts, args.ftsTable, args.verifyTokens
     )
     if (!args.hasSeededImportance) {
-        appendFilterConditions(conditions, params, options, args.useAnchorSeedCte, args.useTagSeedCte)
+        appendFilterConditions(conditions, params, options, args.useAnchorSeedCte, args.useTagSeedCte, args.exclConds !== undefined)
+        if (args.exclConds !== undefined) conditions.push(...args.exclConds)
     }
     if (args.hasKeyset) {
         if (args.useFts || args.needsImportance) {
@@ -389,19 +399,27 @@ export function buildSearchQuery(
         !useFts && !needsImportance && anchorSeed === undefined && useSelectiveTagSeed
             ? buildTagSeedCte(options?.tags)
             : undefined
+    const exclAlias = useMaterializedFtsOuter ? 'mj' : needsImportance ? 'memory_journal' : 'e'
+    const exclCte = buildExcludedTagsCte(options?.excludeTags, exclAlias, 240)
     const ftsExtra = useMaterializedFtsOuter
-        ? buildImportanceSeedExtras(options, anchorSeed !== undefined, 'mj')
+        ? buildImportanceSeedExtras(options, anchorSeed !== undefined, 'mj', exclCte !== undefined)
         : { conds: [], params: [] }
-    if (useMaterializedFtsOuter && verifyTokens !== undefined && verifyTokens.length > 0) {
-        for (const escapedTok of verifyTokens) {
-            ftsExtra.conds.push(`mj.content LIKE '%' || ? || '%' ESCAPE '\\'`)
-            ftsExtra.params.push(escapedTok)
+    if (useMaterializedFtsOuter) {
+        if (exclCte !== undefined) ftsExtra.conds.push(...exclCte.conds)
+        if (verifyTokens !== undefined && verifyTokens.length > 0) {
+            for (const escapedTok of verifyTokens) {
+                ftsExtra.conds.push(`mj.content LIKE '%' || ? || '%' ESCAPE '\\'`)
+                ftsExtra.params.push(escapedTok)
+            }
         }
     }
     const importanceSeedExtras =
         needsImportance && !useMaterializedFtsOuter
-            ? buildImportanceSeedExtras(options, anchorSeed !== undefined)
+            ? buildImportanceSeedExtras(options, anchorSeed !== undefined, 'memory_journal', exclCte !== undefined)
             : { conds: [], params: [] }
+    if (needsImportance && !useMaterializedFtsOuter && exclCte !== undefined) {
+        importanceSeedExtras.conds.push(...exclCte.conds)
+    }
     const hasWsCte =
         needsImportance &&
         !useMaterializedFtsOuter &&
@@ -411,17 +429,18 @@ export function buildSearchQuery(
             importanceSeedExtras.conds.length > 0)
     const parts = buildSearchSqlParts(
         options, useFts, targetWs, hasQuery, useMaterializedFtsOuter, hasWsCte, ftsTable, ftsHitsLimit,
-        anchorSeed?.cteSql, tagSeed?.cteSql, importanceSeedExtras.conds, ftsExtra.conds
+        exclCte?.cteSql, anchorSeed?.cteSql, tagSeed?.cteSql, importanceSeedExtras.conds, ftsExtra.conds
     )
     const params = collectInitialSearchParams({
-        anchorSeedParams: anchorSeed?.params, tagSeedParams: tagSeed?.params, needsImportance,
-        useFts, hasQuery, sanitizedFts, targetWs, projectNumber: options?.projectNumber,
+        exclCteParams: exclCte?.cteParams, anchorSeedParams: anchorSeed?.params, tagSeedParams: tagSeed?.params,
+        needsImportance, useFts, hasQuery, sanitizedFts, targetWs, projectNumber: options?.projectNumber,
         ftsHitsLimit, importanceSeedExtraParams: importanceSeedExtras.params, ftsExtraParams: ftsExtra.params,
     })
     const whereSql = buildOuterWhereConditions({
         hasSeededImportance: useMaterializedFtsOuter || hasWsCte, targetWs, options, queryStr,
         useFts, useMaterializedFtsOuter, sanitizedFts, ftsTable, verifyTokens,
         useAnchorSeedCte: anchorSeed !== undefined, useTagSeedCte: tagSeed !== undefined,
+        exclConds: !needsImportance ? exclCte?.conds : undefined,
         hasKeyset, needsImportance, keysetT, keysetId, params,
     })
     const limit = options?.limit ?? 10
@@ -429,5 +448,3 @@ export function buildSearchQuery(
     const sql = formatFinalSearchSql(parts, whereSql, useFts, needsImportance, useMaterializedFtsOuter)
     return { sql, params }
 }
-
-export type { EntriesSharedContext }

@@ -149,6 +149,17 @@ function estimateCollectionByteBounds(
     return null
 }
 
+function utf8ByteLengthFast(str: string): number {
+    const len = str.length
+    if (len === 0) return 0
+    for (let i = 0; i < len; i++) {
+        if (str.charCodeAt(i) > 0x7f) {
+            return Buffer.byteLength(str, 'utf-8')
+        }
+    }
+    return len
+}
+
 function estimateArrayOrObjectByteBounds(
     val: object,
     limitBytes: number,
@@ -176,7 +187,7 @@ function estimateArrayOrObjectByteBounds(
             if (!Object.hasOwn(val, k)) continue
             const v: unknown = Reflect.get(val, k)
             if (v === undefined) continue
-            const rawKeyBytes = Buffer.byteLength(k, 'utf-8')
+            const rawKeyBytes = utf8ByteLengthFast(k)
             const keyBytes = rawKeyBytes + 3
             const sub = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
             if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
@@ -208,7 +219,7 @@ export function estimateSerializedByteBounds(
     }
     if (val === null || val === undefined) return { lowerBytes: 4, exactBytes: 4 }
     if (typeof val === 'string') {
-        const rawBytes = Buffer.byteLength(val, 'utf-8')
+        const rawBytes = utf8ByteLengthFast(val)
         return { lowerBytes: rawBytes + 2, exactBytes: rawBytes > limitBytes ? null : rawBytes * 6 + 2 }
     }
     if (typeof val === 'number' || typeof val === 'boolean') return { lowerBytes: 1, exactBytes: 24 }

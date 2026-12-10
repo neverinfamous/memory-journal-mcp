@@ -22,6 +22,7 @@ import { isMissingTableError } from '../../schema-errors.js'
 import { effectiveWorkspace } from '../../../workspace-scope.js'
 import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
 import { expandTagFilterValues } from '../../tags.js'
+import { buildExcludedTagsCte } from './date-range-filters.js'
 import { ValidationError } from '../../../../types/errors.js'
 
 export interface SearchFacetsResult {
@@ -69,7 +70,8 @@ function tryFtsTableFacetQuery(
     baseFilterConds: string[],
     baseFilterParams: unknown[],
     expandedFilterTags: string[],
-    verifyTokens: readonly string[] = []
+    verifyTokens: readonly string[] = [],
+    exclCte?: { cteSql: string; cteParams: unknown[]; conds: string[] }
 ): SearchFacetsResult | null {
     const ftsPred = ftsTable === 'fts_trigram' ? 'fts.content LIKE ?' : `${ftsTable} MATCH ?`
     const conds = [...baseFilterConds, ftsPred]
@@ -78,7 +80,9 @@ function tryFtsTableFacetQuery(
         conds.push(`e.content LIKE '%' || ? || '%' ESCAPE '\\'`)
         params.push(escapedTok)
     }
-    const combined = executeMaterializedFtsFacetQuery(db, ftsTable, conds, params, expandedFilterTags)
+    const combined = executeMaterializedFtsFacetQuery(
+        db, ftsTable, conds, params, expandedFilterTags, exclCte
+    )
     return hasFacetHits(combined) ? formatCombinedFacetRows(combined) : null
 }
 
@@ -99,15 +103,16 @@ export function getSearchFacets(
         return runNonFtsFacetQueries(db, scopeConds, scopeParams, expandedFilterTags, options)
     }
 
-    const baseFilterConds = [...scopeConds]
+    const exclCte = buildExcludedTagsCte(options?.excludeTags, 'e', 240)
+    const baseFilterConds = [...scopeConds, ...(exclCte?.conds ?? [])]
     const baseFilterParams = [...scopeParams]
-    appendFacetFilterConditions(baseFilterConds, baseFilterParams, { ...options, tags: undefined })
+    appendFacetFilterConditions(baseFilterConds, baseFilterParams, { ...options, tags: undefined }, false, exclCte !== undefined)
 
     const sanitizedQuery = sanitizeFtsQuery(queryStr)
     let ftsSyntaxFailed = false
     if (sanitizedQuery !== '') {
         try {
-            const hit = tryFtsTableFacetQuery(db, 'fts_content', sanitizedQuery, baseFilterConds, baseFilterParams, expandedFilterTags)
+            const hit = tryFtsTableFacetQuery(db, 'fts_content', sanitizedQuery, baseFilterConds, baseFilterParams, expandedFilterTags, [], exclCte)
             if (hit !== null) return hit
         } catch (err) {
             if (!isFts5QueryError(err)) throw err
@@ -121,7 +126,7 @@ export function getSearchFacets(
         try {
             const hit = tryFtsTableFacetQuery(
                 db, 'fts_trigram', trigramPlan.probeLikePattern,
-                baseFilterConds, baseFilterParams, expandedFilterTags, trigramPlan.verifyTokens
+                baseFilterConds, baseFilterParams, expandedFilterTags, trigramPlan.verifyTokens, exclCte
             )
             trigramRan = true
             if (hit !== null) return hit
@@ -133,7 +138,7 @@ export function getSearchFacets(
     const relaxedExpr = buildRelaxedFtsQuery(queryStr, options?.exactMatch)
     if (relaxedExpr !== '') {
         try {
-            const hit = tryFtsTableFacetQuery(db, 'fts_content', relaxedExpr, baseFilterConds, baseFilterParams, expandedFilterTags)
+            const hit = tryFtsTableFacetQuery(db, 'fts_content', relaxedExpr, baseFilterConds, baseFilterParams, expandedFilterTags, [], exclCte)
             if (hit !== null) return hit
         } catch (err) {
             if (!isFts5QueryError(err)) throw err
@@ -144,7 +149,7 @@ export function getSearchFacets(
     if (!exhaustiveTrigramMiss) {
         const likeConds = [...baseFilterConds, `e.content LIKE '%' || ? || '%' ESCAPE '\\'`]
         const likeParams = [...baseFilterParams, sanitizeSearchQuery(queryStr)]
-        const combined = executeMaterializedLikeFacetQuery(db, likeConds, likeParams, expandedFilterTags)
+        const combined = executeMaterializedLikeFacetQuery(db, likeConds, likeParams, expandedFilterTags, exclCte)
         if (hasFacetHits(combined) || sanitizedQuery === '' || ftsSyntaxFailed) {
             return formatCombinedFacetRows(combined, true)
         }
@@ -185,11 +190,12 @@ function runNonFtsFacetQueries(
     expandedFilterTags: string[],
     options: SearchFacetOptions | undefined
 ): SearchFacetsResult {
+    const exclCte = buildExcludedTagsCte(options?.excludeTags, 'e', 240)
     if (options?.anchorPath !== undefined && options.anchorPath.trim() !== '') {
         const anchorSeed = buildAnchorSeedCte(normalizeSearchAnchorPath(options.anchorPath))
-        const seededConds = [...baseConditions]
+        const seededConds = [...baseConditions, ...(exclCte?.conds ?? [])]
         const seededParams = [...baseParams]
-        appendFacetFilterConditions(seededConds, seededParams, { ...options, tags: undefined }, true)
+        appendFacetFilterConditions(seededConds, seededParams, { ...options, tags: undefined }, true, exclCte !== undefined)
         const combined = executeMaterializedBaseFacetQuery(
             db,
             'like_base',
@@ -198,16 +204,17 @@ function runNonFtsFacetQueries(
             seededParams,
             expandedFilterTags,
             anchorSeed,
-            expandedFilterTags.length > 0
+            expandedFilterTags.length > 0,
+            exclCte
         )
         return formatCombinedFacetRows(combined)
     }
 
     const hasWorkspaceScope = baseConditions.some((c) => c.startsWith('e.workspace_id ='))
     if (hasNarrowNonFtsFacetFilter(options)) {
-        const seededConds = [...baseConditions]
+        const seededConds = [...baseConditions, ...(exclCte?.conds ?? [])]
         const seededParams = [...baseParams]
-        appendFacetFilterConditions(seededConds, seededParams, { ...options, tags: undefined }, false)
+        appendFacetFilterConditions(seededConds, seededParams, { ...options, tags: undefined }, false, exclCte !== undefined)
         const combined = executeMaterializedBaseFacetQuery(
             db,
             'like_base',
@@ -216,11 +223,22 @@ function runNonFtsFacetQueries(
             seededParams,
             expandedFilterTags,
             undefined,
-            expandedFilterTags.length > 0
+            expandedFilterTags.length > 0,
+            exclCte
         )
         return formatCombinedFacetRows(combined)
     }
 
+    return runUnfilteredFacetQueries(db, baseConditions, baseParams, hasWorkspaceScope, options)
+}
+
+function runUnfilteredFacetQueries(
+    db: EntriesSharedContext['db'],
+    baseConditions: string[],
+    baseParams: unknown[],
+    hasWorkspaceScope: boolean,
+    options: SearchFacetOptions | undefined
+): SearchFacetsResult {
     const conditions = [...baseConditions]
     const params = [...baseParams]
     const entryTypeConditions = [...baseConditions]
@@ -266,8 +284,10 @@ function executeMaterializedBaseFacetQuery(
     baseParams: unknown[],
     expandedFilterTags: string[],
     leadingSeedCte?: { cteSql: string; params: string[] },
-    preFilterBaseByTags = false
+    preFilterBaseByTags = false,
+    exclCte?: { cteSql: string; cteParams: unknown[]; conds: string[] }
 ): { tagsRows: { name: string; cnt: number }[]; entryTypesRows: { name: string; cnt: number }[] } {
+    const exclParams = exclCte?.cteParams ?? []
     const seedParams = leadingSeedCte?.params ?? []
     const {
         filterTagsCte,
@@ -280,16 +300,17 @@ function executeMaterializedBaseFacetQuery(
         typeFilterParams,
     } = buildFtsFacetTagClauses(
         expandedFilterTags,
-        baseParams.length + seedParams.length,
+        baseParams.length + seedParams.length + exclParams.length,
         preFilterBaseByTags
     )
     const effectiveBaseConds = baseTagSql !== '' ? [...baseConditions, baseTagSql] : baseConditions
     const effectiveBaseParams = baseTagParams.length > 0 ? [...baseParams, ...baseTagParams] : baseParams
     const baseWhere =
         effectiveBaseConds.length > 0 ? `WHERE ${effectiveBaseConds.join(' AND ')}` : ''
+    const exclCtePrefix = exclCte !== undefined ? `${exclCte.cteSql},\n        ` : ''
     const seedCtePrefix = leadingSeedCte !== undefined ? `${leadingSeedCte.cteSql},\n        ` : ''
     const sql = `
-        WITH ${seedCtePrefix}${filterTagsCte}${baseCteName} AS MATERIALIZED (
+        WITH ${exclCtePrefix}${seedCtePrefix}${filterTagsCte}${baseCteName} AS MATERIALIZED (
             SELECT e.id, e.entry_type
             ${baseFromSql}
             ${baseWhere}
@@ -316,6 +337,7 @@ function executeMaterializedBaseFacetQuery(
     const rows = db
         .prepare<unknown[], { kind: string; name: string; cnt: number }>(sql)
         .all(
+            ...exclParams,
             ...seedParams,
             ...filterTagsParams,
             ...effectiveBaseParams,
@@ -336,7 +358,8 @@ function executeMaterializedFtsFacetQuery(
     ftsTable: FtsTable,
     baseConditions: string[],
     baseParams: unknown[],
-    expandedFilterTags: string[]
+    expandedFilterTags: string[],
+    exclCte?: { cteSql: string; cteParams: unknown[]; conds: string[] }
 ): { tagsRows: { name: string; cnt: number }[]; entryTypesRows: { name: string; cnt: number }[] } {
     return executeMaterializedBaseFacetQuery(
         db,
@@ -344,7 +367,10 @@ function executeMaterializedFtsFacetQuery(
         `FROM ${ftsTable} fts CROSS JOIN memory_journal e ON e.id = fts.rowid`,
         baseConditions,
         baseParams,
-        expandedFilterTags
+        expandedFilterTags,
+        undefined,
+        false,
+        exclCte
     )
 }
 
@@ -352,7 +378,8 @@ function executeMaterializedLikeFacetQuery(
     db: EntriesSharedContext['db'],
     baseConditions: string[],
     baseParams: unknown[],
-    expandedFilterTags: string[]
+    expandedFilterTags: string[],
+    exclCte?: { cteSql: string; cteParams: unknown[]; conds: string[] }
 ): { tagsRows: { name: string; cnt: number }[]; entryTypesRows: { name: string; cnt: number }[] } {
     return executeMaterializedBaseFacetQuery(
         db,
@@ -362,6 +389,7 @@ function executeMaterializedLikeFacetQuery(
         baseParams,
         expandedFilterTags,
         undefined,
-        expandedFilterTags.length > 0
+        expandedFilterTags.length > 0,
+        exclCte
     )
 }

@@ -13,7 +13,7 @@ import {
     executeTeamGetEntryById,
 } from '../team/helpers.js'
 import { probeMatchingTeamEntry } from '../search/helpers.js'
-import { applyCompactAndTruncation } from '../search/result-enrichment.js'
+import { formatSingleCompactOrTruncatedEntry } from '../search/result-enrichment.js'
 import { isDummyToolAllowedByFilter } from '../dummy-filter-helpers.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { GetEntryByIdSchema, type CreateEntrySchema } from './schemas.js'
@@ -34,27 +34,23 @@ type CreateEntryParams = z.infer<typeof CreateEntrySchema>
 type GetEntryByIdParams = z.infer<typeof GetEntryByIdSchema>
 
 export function formatCompactEntryPayload(
-    entry: Record<string, unknown>,
+    entry: object,
     compact: boolean,
     maxContentChars: number | undefined,
     maxContentBytes?: number
 ): Record<string, unknown> {
-    if (!compact && maxContentChars === undefined && maxContentBytes === undefined) return entry
-    if (typeof entry['content'] !== 'string' || typeof entry['timestamp'] !== 'string') return entry
-    const hadSource = Object.hasOwn(entry, 'source')
-    const sourceVal = entry['source'] === 'team' ? 'team' : 'personal'
-    const [formatted] = applyCompactAndTruncation(
-        [{ ...entry, content: entry['content'], timestamp: entry['timestamp'], source: sourceVal }],
-        { compact, maxContentChars, maxContentBytes }
-    )
-    if (formatted === undefined) return entry
-    if (hadSource) return formatted
-    const withoutSource: Record<string, unknown> = {}
-    for (const key in formatted) {
-        if (key === 'source' || !Object.hasOwn(formatted, key)) continue
-        withoutSource[key] = formatted[key]
+    if (!compact && maxContentChars === undefined && maxContentBytes === undefined) {
+        return { ...entry }
     }
-    return withoutSource
+    const content: unknown = Reflect.get(entry, 'content')
+    const timestamp: unknown = Reflect.get(entry, 'timestamp')
+    if (typeof content !== 'string' || typeof timestamp !== 'string') return { ...entry }
+    return formatSingleCompactOrTruncatedEntry(entry, {
+        compact,
+        maxContentChars,
+        maxContentBytes,
+        omitSource: !Object.hasOwn(entry, 'source'),
+    })
 }
 
 function formatGetEntryByIdPayload(

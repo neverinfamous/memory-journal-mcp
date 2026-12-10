@@ -58,7 +58,10 @@ export function validateSandboxCode(
         }
     }
 
-    if (Buffer.byteLength(code, 'utf-8') > resolvedConfig.maxCodeLength) {
+    if (
+        code.length * 3 > resolvedConfig.maxCodeLength &&
+        Buffer.byteLength(code, 'utf-8') > resolvedConfig.maxCodeLength
+    ) {
         return {
             valid: false,
             errors: [`Code exceeds maximum length of ${String(resolvedConfig.maxCodeLength)} bytes`],

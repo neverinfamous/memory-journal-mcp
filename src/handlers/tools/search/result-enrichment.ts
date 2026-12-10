@@ -197,6 +197,76 @@ export interface CompactAndTruncationOptions {
     maxContentBytes?: number | undefined
 }
 
+function applyContentTruncation(
+    next: Record<string, unknown>,
+    originalContent: string,
+    maxChars: number | undefined,
+    maxBytes: number | undefined
+): void {
+    let candidate = originalContent
+    let wasTruncated = false
+
+    if (maxChars !== undefined && candidate.length > maxChars) {
+        candidate = truncateSurrogateSafe(candidate, maxChars)
+        wasTruncated = true
+    }
+    if (maxBytes !== undefined) {
+        if (!wasTruncated && candidate.length * 3 > maxBytes && utf8ByteLength(candidate) > maxBytes) {
+            wasTruncated = true
+        }
+        if (wasTruncated) {
+            const bodyByteBudget = Math.max(0, maxBytes - TRUNCATION_ELLIPSIS_UTF8_BYTES)
+            if (candidate.length * 3 > bodyByteBudget) {
+                candidate = truncateUtf8BytesSafe(candidate, bodyByteBudget)
+            }
+        }
+    }
+    if (wasTruncated) {
+        next['content'] = `${candidate}${TRUNCATION_ELLIPSIS}`
+        next['contentLength'] = originalContent.length
+        next['truncated'] = true
+    }
+}
+
+export function formatSingleCompactOrTruncatedEntry(
+    entry: object,
+    options: CompactAndTruncationOptions & { omitSource?: boolean }
+): Record<string, unknown> {
+    const isCompact = options.compact === true
+    const maxChars =
+        options.maxContentChars ?? (isCompact ? DEFAULT_COMPACT_MAX_CHARS : undefined)
+    const maxBytes = options.maxContentBytes
+    const content: unknown = Reflect.get(entry, 'content')
+    const timestamp: unknown = Reflect.get(entry, 'timestamp')
+    if (typeof content !== 'string' || typeof timestamp !== 'string') {
+        return { ...entry }
+    }
+    if (!isCompact && maxChars === undefined && maxBytes === undefined) {
+        return { ...entry }
+    }
+
+    const next: Record<string, unknown> = isCompact
+        ? {
+              content,
+              timestamp,
+              ...(options.omitSource === true ? {} : { source: Reflect.get(entry, 'source') }),
+          }
+        : {}
+    for (const [key, val] of Object.entries(entry)) {
+        if (isCompact) {
+            if (key === 'content' || key === 'timestamp' || key === 'source') continue
+            if (COMPACT_STRIPPABLE_NULL_KEY_SET.has(key) && (val === null || val === undefined)) {
+                continue
+            }
+        } else if (options.omitSource === true && key === 'source') {
+            continue
+        }
+        next[key] = val
+    }
+    applyContentTruncation(next, content, maxChars, maxBytes)
+    return next
+}
+
 /** Apply `compact` field stripping and/or surrogate-safe char + UTF-8 byte content truncation. */
 export function applyCompactAndTruncation(
     entries: EntryWithSource[],
@@ -229,31 +299,7 @@ export function applyCompactAndTruncation(
         } else {
             next = { ...entry }
         }
-
-        const originalContent = entry.content
-        let candidate = originalContent
-        let wasTruncated = false
-
-        if (maxChars !== undefined && candidate.length > maxChars) {
-            candidate = truncateSurrogateSafe(candidate, maxChars)
-            wasTruncated = true
-        }
-        if (maxBytes !== undefined) {
-            if (!wasTruncated && candidate.length * 3 > maxBytes && utf8ByteLength(candidate) > maxBytes) {
-                wasTruncated = true
-            }
-            if (wasTruncated) {
-                const bodyByteBudget = Math.max(0, maxBytes - TRUNCATION_ELLIPSIS_UTF8_BYTES)
-                if (candidate.length * 3 > bodyByteBudget) {
-                    candidate = truncateUtf8BytesSafe(candidate, bodyByteBudget)
-                }
-            }
-        }
-        if (wasTruncated) {
-            next.content = `${candidate}${TRUNCATION_ELLIPSIS}`
-            next['contentLength'] = originalContent.length
-            next['truncated'] = true
-        }
+        applyContentTruncation(next, entry.content, maxChars, maxBytes)
         return next
     })
 }

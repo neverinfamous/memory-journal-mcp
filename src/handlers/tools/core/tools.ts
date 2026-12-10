@@ -193,7 +193,7 @@ function executeGetRecentEntries(
         const entries = needsProjection
             ? result.entries.map((e) =>
                   formatCompactEntryPayload(
-                      { ...e },
+                      e,
                       input.compact,
                       input.max_content_chars,
                       input.max_content_bytes

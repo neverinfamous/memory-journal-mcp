@@ -29,7 +29,7 @@ export function queryEntryIdsByCommitShas(
     const rows = db
         .prepare<unknown[], { wanted: string; entry_id: number }>(
             `WITH wanted AS MATERIALIZED (
-                 SELECT value AS sha, length(value) AS len FROM json_each(?)
+                 SELECT value AS sha, length(value) AS len, substr(value, 1, 7) AS prefix7 FROM json_each(?)
              ),
              ctx AS (
                  SELECT id, auto_context FROM memory_journal
@@ -40,17 +40,19 @@ export function queryEntryIdsByCommitShas(
              commit_tokens AS (
                  SELECT ctx.id AS entry_id,
                         lower(trim(j.value)) AS tok,
-                        length(trim(j.value)) AS tok_len
+                        length(trim(j.value)) AS tok_len,
+                        substr(lower(trim(j.value)), 1, 7) AS prefix7
                  FROM ctx, json_each(ctx.auto_context, '$.commits') j
                  WHERE j.type = 'text' AND length(trim(j.value)) >= 7
              )
              SELECT w.sha AS wanted, MIN(c.entry_id) AS entry_id
              FROM commit_tokens c
              JOIN wanted w
-               ON (
-                   (c.tok_len >= w.len AND substr(c.tok, 1, w.len) = w.sha)
-                   OR (c.tok_len < w.len AND substr(w.sha, 1, c.tok_len) = c.tok)
-               )
+               ON c.prefix7 = w.prefix7
+              AND (
+                  (c.tok_len >= w.len AND substr(c.tok, 1, w.len) = w.sha)
+                  OR (c.tok_len < w.len AND substr(w.sha, 1, c.tok_len) = c.tok)
+              )
              GROUP BY w.sha`
         )
         .all(...params)

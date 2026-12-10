@@ -126,6 +126,9 @@ function extractSingleExecuteCodeStringArg(stripped: string): string | null {
 
 function unwrapNestedExecuteCode(src: string): { code: string; synthesized: boolean } {
     const current = src.trim()
+    if (!current.includes('execute') && !/execute/i.test(current)) {
+        return { code: current, synthesized: false }
+    }
     const stripped = stripLeadingShimAssignments(current)
     const rawInner = extractSingleExecuteCodeStringArg(stripped)
     if (rawInner === null) return { code: current, synthesized: false }
@@ -357,9 +360,6 @@ function rewriteSandboxNodeAndContextCalls(src: string): { code: string; synthes
                 accidentalBackticks: true,
             })
         } else if (
-            (executionCode.includes("'") ||
-                executionCode.includes('"') ||
-                executionCode.includes('`')) &&
             (DELIMITER_HEAL_PROP_OR_CALL_RE.test(executionCode) ||
                 (executionCode.includes('`') && DELIMITER_HEAL_VAR_RE.test(executionCode))) &&
             !isValidJsScript(executionCode)
@@ -391,7 +391,7 @@ export function healCodeModeScriptWithMeta(
     code: string,
     parsedJsonRecord?: Record<string, unknown>
 ): HealScriptMetaResult {
-    if (Buffer.byteLength(code, 'utf-8') > 50 * 1024) {
+    if (code.length * 3 > 50 * 1024 && Buffer.byteLength(code, 'utf-8') > 50 * 1024) {
         return { code, synthesized: false, jsonRecovered: false }
     }
     const useCache = parsedJsonRecord === undefined && code.length <= MAX_HEAL_CACHE_CODE_LEN && !code.trimStart().startsWith('{')

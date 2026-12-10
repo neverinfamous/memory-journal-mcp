@@ -139,7 +139,8 @@ export function buildFtsFacetTagClauses(
 function appendFacetTagFilters(
     conditions: string[],
     params: unknown[],
-    options: SearchFacetOptions | undefined
+    options: SearchFacetOptions | undefined,
+    skipExcludeTags = false
 ): void {
     if (options?.tags !== undefined && options.tags.length > 0) {
         const expandedTags = expandTagFilterValues(options.tags)
@@ -154,7 +155,7 @@ function appendFacetTagFilters(
         }
     }
 
-    if (options?.excludeTags !== undefined && options.excludeTags.length > 0) {
+    if (!skipExcludeTags && options?.excludeTags !== undefined && options.excludeTags.length > 0) {
         const expandedExcluded = expandTagFilterValues(options.excludeTags)
         if (expandedExcluded.length > 0) {
             const membership = chunkedInPredicate(
@@ -180,7 +181,8 @@ export function appendFacetFilterConditions(
     conditions: string[],
     params: unknown[],
     options: SearchFacetOptions | undefined,
-    useAnchorSeedCte = false
+    useAnchorSeedCte = false,
+    skipExcludeTags = false
 ): void {
     if (options?.isPersonal !== undefined) {
         conditions.push(`e.is_personal = ?`)
@@ -206,7 +208,7 @@ export function appendFacetFilterConditions(
         conditions.push(`e.workflow_run_id = ?`)
         params.push(options.workflowRunId)
     }
-    appendFacetTagFilters(conditions, params, options)
+    appendFacetTagFilters(conditions, params, options, skipExcludeTags)
     if (options?.entryType !== undefined) {
         conditions.push(`e.entry_type = ?`)
         params.push(options.entryType)

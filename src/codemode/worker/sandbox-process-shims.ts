@@ -414,12 +414,13 @@ export function buildMemoryAndFactoryShims(
     shimMj: Record<string, unknown>,
     safeFsShim: SafeFsShim,
     updateMemoryFn: (...args: unknown[]) => unknown,
-    bareFilter?: BareNameFilter
+    bareFilter?: BareNameFilter,
+    target?: Record<string, unknown>
 ): Record<string, unknown> {
     let sharedCallableShim: object | undefined
     const getCallable = (): object => (sharedCallableShim ??= createCallableShim(shimMj))
     const returnShimMj = (): Record<string, unknown> => shimMj
-    const aliases: Record<string, unknown> = {}
+    const aliases: Record<string, unknown> = target ?? {}
 
     addShimEntries(aliases, FACTORY_SHIM_NAMES, returnShimMj, bareFilter)
     populateDbAndModuleAliasShims(aliases, shimMj, safeFsShim, getCallable, returnShimMj, bareFilter)
@@ -441,18 +442,14 @@ export function buildMemoryAndFactoryShims(
             getGroupMethod(shimMj, 'core', 'createEntry')?.(...args)
         for (const name of DIRECT_CREATE_ENTRY_SHIMS) {
             if (bareFilter !== undefined && !bareFilter(name)) continue
-            if (name === 'append') {
-                aliases[name] = (...args: unknown[]): unknown => {
-                    const appendFn = shimMj['append']
-                    return isCallable(appendFn)
-                        ? appendFn(...args)
-                        : directCreateFn(...args)
-                }
-            } else {
-                aliases[name] = directCreateFn
-            }
+            aliases[name] =
+                name === 'append'
+                    ? (...args: unknown[]): unknown =>
+                          isCallable(shimMj['append'])
+                              ? shimMj['append'](...args)
+                              : directCreateFn(...args)
+                    : directCreateFn
         }
     }
-
     return aliases
 }

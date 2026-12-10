@@ -162,10 +162,18 @@ function isRpcMethodAllowed(
         : allowedMethods.has(method)
 }
 
+function countOwnKeys(obj: Record<string, unknown>): number {
+    let count = 0
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k)) count++
+    }
+    return count
+}
+
 function canReuseRpcBoundsMark(rawArg: unknown, interceptedArg: unknown): boolean {
     if (rawArg === interceptedArg) return true
     if (!isRecord(rawArg) || !isRecord(interceptedArg)) return false
-    if (Object.keys(interceptedArg).length > Object.keys(rawArg).length) return false
+    if (countOwnKeys(interceptedArg) > countOwnKeys(rawArg)) return false
     for (const k in interceptedArg) {
         if (!Object.hasOwn(interceptedArg, k)) continue
         const val = interceptedArg[k]

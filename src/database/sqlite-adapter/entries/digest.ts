@@ -352,14 +352,18 @@ export function getLatestAnalyticsSnapshot(
          LIMIT 5`
         )
         .all(workspaceSnapshotType(type, workspaceId))
-    const normalized = rows.map((row) => ({
-        row,
-        createdAt: normalizeSqliteUtcTimestamp(row.created_at),
-    }))
+    const normalized = rows.map((row) => {
+        const createdAt = normalizeSqliteUtcTimestamp(row.created_at)
+        return {
+            row,
+            createdAt,
+            createdAtMs: Date.parse(createdAt),
+        }
+    })
     normalized.sort((a, b) => {
-        const aMs = Date.parse(a.createdAt)
-        const bMs = Date.parse(b.createdAt)
-        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
+        if (Number.isFinite(a.createdAtMs) && Number.isFinite(b.createdAtMs) && b.createdAtMs !== a.createdAtMs) {
+            return b.createdAtMs - a.createdAtMs
+        }
         return b.row.id - a.row.id
     })
     for (const item of normalized) {
@@ -389,21 +393,23 @@ export function getAnalyticsSnapshots(
          LIMIT ?`
         )
         .all(workspaceSnapshotType(type, workspaceId), limit)
-    const snapshots: { id: number; createdAt: string; data: Record<string, unknown> }[] = []
+    const snapshots: { id: number; createdAt: string; createdAtMs: number; data: Record<string, unknown> }[] = []
     for (const r of rows) {
         const data = parseSnapshotData(r.data, r.id)
         if (data === null) continue
+        const createdAt = normalizeSqliteUtcTimestamp(r.created_at)
         snapshots.push({
             id: r.id,
-            createdAt: normalizeSqliteUtcTimestamp(r.created_at),
+            createdAt,
+            createdAtMs: Date.parse(createdAt),
             data,
         })
     }
     snapshots.sort((a, b) => {
-        const aMs = Date.parse(a.createdAt)
-        const bMs = Date.parse(b.createdAt)
-        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
+        if (Number.isFinite(a.createdAtMs) && Number.isFinite(b.createdAtMs) && b.createdAtMs !== a.createdAtMs) {
+            return b.createdAtMs - a.createdAtMs
+        }
         return b.id - a.id
     })
-    return snapshots
+    return snapshots.map(({ id, createdAt, data }) => ({ id, createdAt, data }))
 }

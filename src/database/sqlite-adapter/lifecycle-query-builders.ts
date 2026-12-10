@@ -179,23 +179,26 @@ function buildPruneQuery(
         ? ''
         : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
     const sql = `
-            SELECT e.id, ${importanceExpr} as importance_score
-            ${fromClause}
-            LEFT JOIN rel_stats rs ON e.id = rs.entry_id
-            LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-            WHERE ${baseWhere}
-              ${age.sql}
-              AND ${importanceExpr} < ?
-              AND e.significance_type IS NULL
-              AND COALESCE(e.impact_score, 0.0) < 0.5
-              AND COALESCE(rs.rel_count, 0) = 0
-              ${tagExclusion}${scopeSql}
+            SELECT id, importance_score
+            FROM (
+                SELECT e.id, ${importanceExpr} AS importance_score
+                ${fromClause}
+                LEFT JOIN rel_stats rs ON e.id = rs.entry_id
+                LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+                WHERE ${baseWhere}
+                  ${age.sql}
+                  AND e.significance_type IS NULL
+                  AND COALESCE(e.impact_score, 0.0) < 0.5
+                  AND COALESCE(rs.rel_count, 0) = 0
+                  ${tagExclusion}${scopeSql}
+            )
+            WHERE importance_score < ?
         `
     const params: unknown[] = [
         ...age.params,
-        options.importanceThreshold,
         ...(hasSeedCte || scopedWorkspace === undefined ? [] : [scopedWorkspace]),
         ...(hasSeedCte || scopedProject === undefined ? [] : [scopedProject]),
+        options.importanceThreshold,
     ]
     return { sql, params }
 }
@@ -218,20 +221,23 @@ function buildArchiveQuery(
         ? ''
         : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
     const sql = `
-            SELECT e.id, ${importanceExpr} as importance_score
-            ${fromClause}
-            LEFT JOIN rel_stats rs ON e.id = rs.entry_id
-            LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
-            WHERE ${baseWhere}
-            ${age.sql}
-            AND ${importanceExpr} < ?
-            ${tagExclusion}${scopeSql}
+            SELECT id, importance_score
+            FROM (
+                SELECT e.id, ${importanceExpr} AS importance_score
+                ${fromClause}
+                LEFT JOIN rel_stats rs ON e.id = rs.entry_id
+                LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+                WHERE ${baseWhere}
+                ${age.sql}
+                ${tagExclusion}${scopeSql}
+            )
+            WHERE importance_score < ?
         `
     const params: unknown[] = [
         ...age.params,
-        options.importanceThreshold,
         ...(hasSeedCte || scopedWorkspace === undefined ? [] : [scopedWorkspace]),
         ...(hasSeedCte || scopedProject === undefined ? [] : [scopedProject]),
+        options.importanceThreshold,
     ]
     return { sql, params }
 }

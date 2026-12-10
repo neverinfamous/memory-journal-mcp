@@ -18,7 +18,7 @@ export function readSafeRegularConfigTextSync(
     maxBytes = MAX_CONFIG_FILE_BYTES,
     options?: { skipPreLstat?: boolean }
 ): { content: string; stat: fs.Stats } | undefined {
-    if (options?.skipPreLstat !== true) {
+    if (options?.skipPreLstat !== true && fsConstants.O_NOFOLLOW === undefined) {
         let linkStat: fs.Stats
         try {
             linkStat = fs.lstatSync(filePath)
@@ -35,7 +35,13 @@ export function readSafeRegularConfigTextSync(
     try {
         fd = fs.openSync(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
     } catch (err: unknown) {
-        if (readFsCode(err) === 'ENOENT') return undefined
+        const code = readFsCode(err)
+        if (code === 'ENOENT') return undefined
+        if (code === 'ELOOP') {
+            throw new Error(`Refusing to read symlink or non-regular config file: ${filePath}`, {
+                cause: err,
+            })
+        }
         throw err
     }
     try {
