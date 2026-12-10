@@ -1,9 +1,7 @@
 import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 
-// ============================================================================
 // Kanban Schemas
-// ============================================================================
 
 const KanbanItemOutputSchema = z.object({
     id: z.string(),
@@ -137,9 +135,7 @@ export const CreateGitHubProjectOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
 // Milestone Schemas
-// ============================================================================
 
 export const GitHubMilestoneOutputSchema = z
     .object({

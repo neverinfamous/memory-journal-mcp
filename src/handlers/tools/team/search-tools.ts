@@ -166,9 +166,7 @@ function executeTeamSearchByDateRange(
     }
 }
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 function executeTeamListDeletedEntries(
     context: ToolContext,

@@ -48,9 +48,7 @@ export interface LatestEntrySnapshot {
     content: string
 }
 
-// =============================================================================
 // Composable Instruction Segments
-// =============================================================================
 
 /**
  * All help keys that have content (for dynamic help pointer generation).
@@ -124,9 +122,7 @@ function buildActiveGroupsSummary(enabledTools: Set<string>): string {
     return summary
 }
 
-// =============================================================================
 // Public API
-// =============================================================================
 
 export type InstructionLevel = 'essential' | 'detailed' | 'full'
 

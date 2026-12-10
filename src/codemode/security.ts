@@ -30,9 +30,7 @@ const DEFAULT_MAX_CODE_LENGTH = CACHED_DEFAULT_SECURITY_CONFIG.maxCodeLength
 const DEFAULT_BLOCKED_PATTERNS = CACHED_DEFAULT_SECURITY_CONFIG.blockedPatterns
 const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
-// =============================================================================
 // Security Manager
-// =============================================================================
 
 /**
  * Stateless code validation against Code Mode security policies (allocates no rate-limit timers).
@@ -139,9 +137,7 @@ export class CodeModeSecurityManager {
         clearInterval(this.cleanupInterval)
     }
 
-    // =========================================================================
     // Code Validation
-    // =========================================================================
 
     /**
      * Validate code against all security policies.
@@ -151,9 +147,7 @@ export class CodeModeSecurityManager {
         return validateSandboxCode(code, this.config)
     }
 
-    // =========================================================================
     // Rate Limiting
-    // =========================================================================
 
     /**
      * Check if a client has exceeded the rate limit.
@@ -208,9 +202,7 @@ export class CodeModeSecurityManager {
         }
     }
 
-    // =========================================================================
     // Result Validation
-    // =========================================================================
 
     /**
      * Validate that a result does not exceed size limits.
@@ -285,9 +277,7 @@ export class CodeModeSecurityManager {
         }
     }
 
-    // =========================================================================
     // Accessors
-    // =========================================================================
 
     /** Get the current security configuration */
     getConfig(): Readonly<SecurityConfig> {

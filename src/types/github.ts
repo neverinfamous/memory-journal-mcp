@@ -2,9 +2,7 @@
  * Memory Journal MCP Server - GitHub Integration Types
  */
 
-// ============================================================================
 // GitHub API Types
-// ============================================================================
 
 /**
  * GitHub project information
@@ -122,9 +120,7 @@ export interface ProjectContext {
     degraded?: string[]
 }
 
-// ============================================================================
 // Repository Insights/Traffic Types
-// ============================================================================
 
 /**
  * Repository statistics (stars, forks, watchers)
@@ -166,9 +162,7 @@ export interface PopularPath {
     uniques: number
 }
 
-// ============================================================================
 // GitHub Projects v2 Kanban Types
-// ============================================================================
 
 /**
  * Status option for single-select field in Projects v2

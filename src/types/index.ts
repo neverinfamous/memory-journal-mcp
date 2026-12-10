@@ -61,9 +61,7 @@ export type {
     CreatedGitHubProject,
 } from './github.js'
 
-// ============================================================================
 // MCP 2025-11-25 Annotations
-// ============================================================================
 
 /**
  * MCP Tool Annotations (MCP Spec 2025-11-25)
@@ -115,9 +113,7 @@ export interface McpIcon {
     sizes?: string[]
 }
 
-// ============================================================================
 // Tool, Resource, Prompt Definitions
-// ============================================================================
 
 import type { ToolGroup, ToolFilterConfig } from './filtering.js'
 

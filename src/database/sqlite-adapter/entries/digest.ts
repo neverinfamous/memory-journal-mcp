@@ -21,9 +21,7 @@ export {
     type TopImportanceEntry,
 } from './digest-schema.js'
 
-// ============================================================================
 // Digest Computation
-// ============================================================================
 
 /** Days after which a project is considered stale */
 const STALE_PROJECT_THRESHOLD_DAYS = 14
@@ -280,9 +278,7 @@ export function computeDigest(db: Database, workspaceId = 'default'): DigestSnap
     }
 }
 
-// ============================================================================
 // Snapshot Persistence (operates directly on Database for SqliteAdapter wiring)
-// ============================================================================
 
 /**
  * Encode the workspace into the snapshot_type key so one workspace's snapshots are never

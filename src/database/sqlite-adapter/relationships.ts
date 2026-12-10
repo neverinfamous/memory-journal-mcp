@@ -297,9 +297,7 @@ export class RelationshipsManager {
         return typeof row?.orphan_count === 'number' ? row.orphan_count : 0
     }
 
-    // ------------------------------------------------------------------
     // Graph pivots (briefing + memory://graph) — see graph-pivots.ts
-    // ------------------------------------------------------------------
 
     getRelationshipDegrees(entryIds: readonly number[], workspaceId?: string): Map<number, number> {
         return queryRelationshipDegrees(this.db, entryIds, workspaceId)

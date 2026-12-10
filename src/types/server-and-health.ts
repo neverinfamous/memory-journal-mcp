@@ -1,8 +1,6 @@
 import type { ProjectRegistryEntry } from './index.js'
 
-// ============================================================================
 // Configuration Types
-// ============================================================================
 
 /**
  * Server configuration
@@ -61,9 +59,7 @@ export const DEFAULT_CONFIG: Partial<ServerConfig> = {
     persistMetrics: false,
 }
 
-// ============================================================================
 // Backup Types
-// ============================================================================
 
 /**
  * Backup file information
@@ -82,9 +78,7 @@ export interface BackupInfo {
     createdAt: string
 }
 
-// ============================================================================
 // Health Status Types
-// ============================================================================
 
 /**
  * Server health and diagnostics status

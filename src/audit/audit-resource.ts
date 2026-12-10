@@ -413,9 +413,7 @@ async function handleAuditResourceRead(
     }
 }
 
-// ============================================================================
 // Resource Factory
-// ============================================================================
 
 /**
  * Returns the InternalResourceDef for memory://audit.

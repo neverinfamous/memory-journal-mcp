@@ -1,8 +1,6 @@
 import { sanitizeSearchQuery } from '../../../../utils/security-utils.js'
 
-// ============================================================================
 // FTS5 Helpers
-// ============================================================================
 
 const FTS_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR', 'NOT'])
 const FTS_LEADING_OPERATORS: ReadonlySet<string> = new Set(['AND', 'OR'])

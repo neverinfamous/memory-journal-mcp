@@ -34,9 +34,7 @@ import {
     SOURCE_FORMATS,
 } from '../schemas.js'
 
-// ============================================================================
 // Schemas
-// ============================================================================
 
 export const TeamExportMarkdownSchemaMcp = z.object({
     output_dir: z.string().optional().describe('Target directory for .md files'),
@@ -96,9 +94,7 @@ const TeamImportMarkdownOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
 // Team Import External Schemas
-// ============================================================================
 
 const TeamImportExternalSchema = z
     .object({
@@ -132,9 +128,7 @@ export const TeamImportExternalSchemaMcp = z.object({
 
 const TeamImportExternalOutputSchema = TeamImportMarkdownOutputSchema
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 /* resolveTeamImportContextAuthor and executeTeamExportMarkdown live in ./io-scope-helpers.ts */
 

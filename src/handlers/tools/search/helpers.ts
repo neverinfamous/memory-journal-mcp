@@ -42,9 +42,7 @@ export {
     type ISearchFilters,
 }
 
-// ============================================================================
 // Helpers
-// ============================================================================
 
 function hasPlainIncludeTeam(record: Record<string, unknown>): boolean {
     return record['include_team'] === true || record['includeTeam'] === true

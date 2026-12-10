@@ -25,9 +25,7 @@ export {
     type TeamContext,
 } from './team-and-graph-context.js'
 
-// ============================================================================
 // Journal Context
-// ============================================================================
 
 /** Content preview length for briefing entry summaries */
 const PREVIEW_LENGTH = 120
@@ -52,7 +50,6 @@ export function extractEntries(result: JournalEntry[] | { entries: JournalEntry[
     if (Array.isArray(result)) return result
     return 'entries' in result ? result.entries : []
 }
-
 
 
 function hasEntryTag(entry: JournalEntry, targetLower: string): boolean {

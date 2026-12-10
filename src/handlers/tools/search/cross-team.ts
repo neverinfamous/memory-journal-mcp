@@ -32,9 +32,7 @@ import { logger } from '../../../utils/logger.js'
 
 export { CrossTeamSearchSchema, CrossTeamSearchSchemaMcp, CrossTeamSearchOutputSchema }
 
-// ============================================================================
 // State
-// ============================================================================
 
 // Module-level cache for lazily initialized team DB adapters, keyed by label and verified by resolved path.
 const adapterCache = new Map<string, { path: string; adapter: IDatabaseAdapter }>()
@@ -108,9 +106,7 @@ export function resetCrossTeamCacheForTests(): void {
     closeCrossTeamAdapters()
 }
 
-// ============================================================================
 // Handler
-// ============================================================================
 
 type CrossTeamSearchArgs = z.infer<typeof CrossTeamSearchSchema>
 
@@ -395,9 +391,7 @@ export async function handleCrossTeamSearch(
     }
 }
 
-// ============================================================================
 // Tool Definition
-// ============================================================================
 
 export function getCrossTeamTools(context: ToolContext): ToolDefinition[] {
 

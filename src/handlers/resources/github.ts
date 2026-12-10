@@ -27,9 +27,7 @@ import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { fenceKanbanStatus } from '../tools/github/fencing-helpers.js'
 
-// ============================================================================
 // Resource API Limits
-// ============================================================================
 
 /** Max open issues to fetch for resource views (token efficiency) */
 const RESOURCE_ISSUE_LIMIT = 5

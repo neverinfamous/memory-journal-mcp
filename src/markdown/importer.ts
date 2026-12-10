@@ -38,9 +38,7 @@ import {
     type ImportedVectorItem,
 } from './importer-scope.js'
 
-// ============================================================================
 // Types
-// ============================================================================
 
 /** Options for the import operation */
 export interface ImportOptions {
@@ -76,9 +74,7 @@ export interface ImportResult {
     dry_run: boolean
 }
 
-// ============================================================================
 // Importer
-// ============================================================================
 
 export interface ParsedFile {
     filename: string

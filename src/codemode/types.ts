@@ -6,9 +6,7 @@
 
 import type { ToolGroup } from '../types/index.js'
 
-// =============================================================================
 // Sandbox Configuration
-// =============================================================================
 
 /**
  * Options for sandbox execution
@@ -52,9 +50,7 @@ export const DEFAULT_POOL_OPTIONS: Required<PoolOptions> = {
     maxWorkerAgeMs: 300_000,
 }
 
-// =============================================================================
 // Execution Results
-// =============================================================================
 
 /**
  * Metrics collected during sandbox execution
@@ -84,9 +80,7 @@ export interface SandboxResult {
     metrics: ExecutionMetrics
 }
 
-// =============================================================================
 // Security Configuration
-// =============================================================================
 
 /**
  * Security configuration for code validation
@@ -166,9 +160,7 @@ export interface ExecutionRecord {
     readonly: boolean
 }
 
-// =============================================================================
 // API Types
-// =============================================================================
 
 /**
  * Tool group API interface — each group exposes its tools as methods
@@ -204,9 +196,7 @@ export interface ExecuteCodeResult {
     metrics: ExecutionMetrics
 }
 
-// =============================================================================
 // Worker RPC Types
-// =============================================================================
 
 /**
  * RPC request from worker thread to main thread.

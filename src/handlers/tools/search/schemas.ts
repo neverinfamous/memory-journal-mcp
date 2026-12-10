@@ -48,7 +48,6 @@ function preprocessSearchPayload(val: unknown): unknown {
 }
 
 // Input Schemas
-// ============================================================================
 
 /** Strict schema — used inside handler for structured Zod errors */
 export const SearchEntriesSchema = z.preprocess(
@@ -365,9 +364,7 @@ export const SemanticSearchSchemaMcp = z.preprocess(
     include_archived: z.boolean().optional().default(false).describe('Include archived entries in results (default: false)'),
 }).strict())
 
-// ============================================================================
 // Output Schemas
-// ============================================================================
 
 export const SemanticEntryOutputSchema = EntryOutputSchema.extend({
     similarity: z.number(),

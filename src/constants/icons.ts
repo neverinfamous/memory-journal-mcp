@@ -10,9 +10,7 @@
 import type { McpIcon } from '../types/index.js'
 import type { ToolGroup } from '../types/filtering.js'
 
-// ============================================================================
 // Tool Group Icons
-// ============================================================================
 
 /** Journal/notebook icon for core operations */
 export const ICON_CORE: McpIcon = {
@@ -84,9 +82,7 @@ export const ICON_TEAM: McpIcon = {
     sizes: ['24x24'],
 }
 
-// ============================================================================
 // Resource Icons
-// ============================================================================
 
 /** Document for briefing/instructions */
 export const ICON_BRIEFING: McpIcon = {
@@ -164,9 +160,7 @@ export const ICON_TOOLS_CATALOG: McpIcon = {
     mimeType: 'image/svg+xml',
 }
 
-// ============================================================================
 // Tool Group Icon Mapping
-// ============================================================================
 
 /** Map tool group name to icon — keyed by ToolGroup so new groups cannot be missed. */
 export const TOOL_GROUP_ICONS: Record<ToolGroup, McpIcon> = {

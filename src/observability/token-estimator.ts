@@ -32,9 +32,7 @@ const TOKEN_SENTINEL_META_SUFFIX = `,"_meta":{"tokenEstimate":"${TOKEN_ESTIMATE_
 const TOKEN_SENTINEL_OVERHEAD_BYTES = Buffer.byteLength(TOKEN_SENTINEL_META_SUFFIX, 'utf8') - 1
 const TOKEN_SENTINEL_TAIL = `"${TOKEN_ESTIMATE_SENTINEL}"}}`
 
-// ============================================================================
 // Core Estimator
-// ============================================================================
 
 const CODE_INDICATORS = ['function', 'const', 'let', 'class', 'import', 'export', '=>', ';'] as const
 
@@ -213,9 +211,7 @@ export function getSerializedPayloadJson(payload: unknown): string {
     return fastJsonStringify(payload)
 }
 
-// ============================================================================
 // Injection Helper
-// ============================================================================
 
 const TOKEN_EMPTY_META_ESTIMATE = Math.ceil(
     Buffer.byteLength('{"_meta":{"tokenEstimate":0}}', 'utf8') / BYTES_PER_TOKEN_JSON
