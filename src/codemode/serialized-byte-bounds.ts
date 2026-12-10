@@ -104,7 +104,12 @@ function estimateSingleExpandoKey(
     acc: { lowerBytes: number; hasKeys: boolean }
 ): SerializedByteBoundsResult | null {
     const v: unknown = Reflect.get(val, k)
-    if (v === undefined) return null
+    if (v === undefined) {
+        if (consumeElementBudget(elementBudget)) {
+            return { lowerBytes: 0, exactBytes: null, overElements: true }
+        }
+        return null
+    }
     acc.hasKeys = true
     const sub = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
     if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
@@ -282,7 +287,12 @@ function estimateArrayOrObjectByteBounds(
         for (const k in val) {
             if (!Object.hasOwn(val, k)) continue
             const v: unknown = Reflect.get(val, k)
-            if (v === undefined) continue
+            if (v === undefined) {
+                if (consumeElementBudget(elementBudget)) {
+                    return { lowerBytes: 0, exactBytes: null, overElements: true }
+                }
+                continue
+            }
             const rawKeyBytes = utf8ByteLengthFast(k)
             const keyBytes = rawKeyBytes + 3
             const sub = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
@@ -351,7 +361,10 @@ export function estimateSerializedByteBounds(
         const totalLower = Math.max(2, bufferBytes) + expando.lowerBytes
         return {
             lowerBytes: totalLower,
-            exactBytes: totalLower > limitBytes || expando.hasKeys ? null : bufferBytes * 4 + 2,
+            exactBytes:
+                typedLen !== undefined || totalLower > limitBytes || expando.hasKeys
+                    ? null
+                    : bufferBytes * 4 + 2,
         }
     }
 

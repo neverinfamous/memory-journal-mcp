@@ -95,6 +95,23 @@ describe('Security Audit Pass 172 — Byte Bounds, Scope Control Chars & CLI Err
             const u8 = Object.assign(new Uint8Array(2), { extra })
             expect(checkSerializedByteLimit(u8, 5 * 1024 * 1024, 'Too large', limitOpts)).toBe('Too many elements')
         })
+
+        it('counts undefined-valued own properties on objects and expandos against maxElements (B2-1)', () => {
+            const limitOpts = { maxElements: 500, errorMsg: 'Too many elements' }
+            const obj: Record<string, undefined> = {}
+            for (let i = 0; i < 600; i++) obj[`k${String(i)}`] = undefined
+            expect(checkSerializedByteLimit(obj, 5 * 1024 * 1024, 'Too large', limitOpts)).toBe('Too many elements')
+
+            const err = new Error('x')
+            const errRec = err as unknown as Record<string, unknown>
+            for (let i = 0; i < 600; i++) errRec[`k${String(i)}`] = undefined
+            expect(checkSerializedByteLimit(err, 5 * 1024 * 1024, 'Too large', limitOpts)).toBe('Too many elements')
+        })
+
+        it('does not under-approximate JSON.stringify size for TypedArray via exactBytes (B2-2)', () => {
+            const msg = checkSerializedByteLimit(new Uint8Array(24_000), 100_000, 'Exceeds 100 KB')
+            expect(msg).toBe('Exceeds 100 KB')
+        })
     })
 
     describe('L1: pairStoredScope rejects control characters via isForbiddenProjectKey', () => {
