@@ -385,7 +385,7 @@ export function createServerInstance(
         {
             capabilities: {
                 logging: {},
-                prompts: { listChanged: true },
+                prompts: { listChanged: false },
                 tools: { listChanged: true },
                 resources: {
                     subscribe: options.statelessHttp !== true,

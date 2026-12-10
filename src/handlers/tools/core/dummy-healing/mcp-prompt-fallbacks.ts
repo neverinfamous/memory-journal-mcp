@@ -2,6 +2,7 @@ import type { ToolContext } from '../../../../types/index.js'
 import { AuthorizationError, PermissionError, ValidationError } from '../../../../types/errors.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { createNullProtoRecord, isRecord } from '../../../../utils/type-guards.js'
+import { normalizePromptAliasForScope } from '../../../../auth/scope-map.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
 import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
 
@@ -48,11 +49,7 @@ export async function handlePrompt(
         else if (typeof v === 'number' || typeof v === 'boolean') stringArgs[k] = String(v)
     }
 
-    const canonicalPromptName = promptName
-        .replace(/^mj_/, '')
-        .replace(/_/g, '-')
-        .replace(/([a-z])([A-Z])/g, '$1-$2')
-        .toLowerCase()
+    const canonicalPromptName = normalizePromptAliasForScope(promptName)
 
     if (canonicalPromptName === 'load-briefing' || canonicalPromptName === 'briefing') {
         if (stringArgs['projects'] === undefined || stringArgs['projects'] === '') {
@@ -149,11 +146,7 @@ export async function handleGetPrompt(
         }
     }
     const rawTarget = explicitPromptName ?? 'load-briefing'
-    const canonicalTarget = rawTarget
-        .replace(/^mj_/, '')
-        .replace(/_/g, '-')
-        .replace(/([a-z])([A-Z])/g, '$1-$2')
-        .toLowerCase()
+    const canonicalTarget = normalizePromptAliasForScope(rawTarget)
     const targetPromptName = canonicalTarget === 'briefing' ? 'load-briefing' : canonicalTarget
     const blocked = checkPromptFilterAccess(toolName, targetPromptName, context)
     if (blocked !== undefined) return blocked
