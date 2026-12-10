@@ -54,7 +54,7 @@ function buildExcludedTagsCte(tags: string[]): { cteSql: string; params: string[
     if (lowered.length > 240) {
         return {
             cteSql: `excl_tags AS MATERIALIZED (
-                SELECT id FROM tags WHERE LOWER(name) IN (SELECT value FROM json_each(?))
+                SELECT id AS tag_id FROM tags WHERE LOWER(name) IN (SELECT value FROM json_each(?))
             )`,
             params: [JSON.stringify(lowered)],
         }

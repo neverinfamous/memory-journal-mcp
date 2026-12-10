@@ -77,6 +77,19 @@ describe('Pass 170 Code-Quality Audit Regressions', () => {
                 .prepare<unknown[], { id: number }>('SELECT id FROM memory_journal ORDER BY id ASC')
                 .all()
             expect(remaining.map((r) => r.id)).toEqual([10])
+
+            // Also verify > 240 excludeTags json_each CTE branch uses `id AS tag_id` without SQL errors
+            const manyTags = ['never-prune', ...Array.from({ length: 245 }, (_, i) => `extra-tag-${String(i)}`)]
+            const dryRunMany = new LifecycleOperations(conn).executeDataLifecycle({
+                pruneOlderThanDays: 0,
+                archiveOlderThanDays: 0,
+                hardDeleteOlderThanDays: 4,
+                importanceThreshold: 0.6,
+                excludeTags: manyTags,
+                dryRun: true,
+                workspaceId: 'alpha',
+            })
+            expect(dryRunMany.candidates?.hardDeleted).toEqual([])
         } finally {
             conn.close()
         }
