@@ -50,7 +50,7 @@ services:
       retries: 3
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     container_name: mj-grafana
     restart: unless-stopped
     ports:
@@ -92,7 +92,7 @@ services:
       disable: true
 
   alloy:
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.22.1
     container_name: mj-alloy
     restart: unless-stopped
     volumes:
@@ -114,7 +114,7 @@ services:
       start_period: 10s
 
   datadog-unified:
-    image: gcr.io/datadoghq/agent:7.86.0
+    image: gcr.io/datadoghq/agent:7.86.1
     container_name: mj-datadog-unified
     restart: unless-stopped
     pid: host
