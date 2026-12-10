@@ -30,7 +30,7 @@ const JSDOC_BLOCK_RE = /^\/\*\*([\s\S]*?)\*\//
 const PKG_DESC_RE = /"description"\s*:\s*"((?:[^"\\\r\n]|\\.)+)"/
 const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 const CONTROL_CHARS_RE = /[\r\n\u2028\u2029\p{Cc}]+/gu
-const FENCE_OR_COMMENT_RE = /`{3,}|<!--|-->/g
+const FENCE_OR_COMMENT_RE = /`{3,}|<!--|--!?>/g
 
 function sanitizeLabel(raw: string): string | null {
     const cleaned = raw
