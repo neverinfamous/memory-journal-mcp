@@ -201,7 +201,7 @@ describe('Pass 158 Code-Quality Audit Regressions', () => {
             expect(def!.arguments?.some((a) => a.name === 'language')).toBe(false)
             expect(() => def!.handler({ target: 'src', language: 'python' }, {} as never)).toThrow()
         }
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass171')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
         expect(POLYGLOT_SCAN_METHOD_1).toContain(
             '(Get-Item -LiteralPath $dir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint'
         )

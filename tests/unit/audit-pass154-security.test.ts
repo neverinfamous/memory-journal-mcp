@@ -9,7 +9,7 @@
  * - L4: Prototype-safe `Object.hasOwn` lookup in `isCleanCreateWorkspaceScope`.
  * - L5 + AG1: `formatCliError` redaction in `project.ts` / `project-config-helper.ts` + `src/cli` invariant.
  * - L6: `ALLOWED_IO_ROOTS` enforcement in `resolveCompanionWikiRoot` (`git-staleness-prefetch.ts`).
- * - AP1: `AUDIT_PROMPT_REVISION === '2026-12-10-audit-pass171'` and Gate 2 worker unwrapper guidance.
+ * - AP1: `AUDIT_PROMPT_REVISION === '2026-12-10-audit-pass172'` and Gate 2 worker unwrapper guidance.
  */
 
 import * as fs from 'node:fs'
@@ -184,7 +184,7 @@ describe('Pass 154 Security Audit — Regression & Invariant Tests', () => {
     })
 
     it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass157 and includes worker unwrapper cap guidance', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass171')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
         const def = getSecurityAuditPromptDefinition()
         const res = def.handler({}, {
             getRecentEntries: () => [],
@@ -192,7 +192,7 @@ describe('Pass 154 Security Audit — Regression & Invariant Tests', () => {
             searchByDateRange: () => [],
         } as never)
         const text = (res.messages[0]?.content as { text: string }).text
-        expect(text).toContain('Prompt revision: 2026-12-10-audit-pass171')
+        expect(text).toContain('Prompt revision: 2026-12-10-audit-pass172')
         expect(text).toContain('pre-allocation array-length & node-count caps on RPC argument unwrappers')
     })
 })

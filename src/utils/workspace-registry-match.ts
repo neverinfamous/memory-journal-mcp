@@ -369,7 +369,7 @@ export function pairStoredScope(
     registry: ProjectRegistry | undefined
 ): { workspaceId: string | undefined; projectNumber: number | null | undefined } {
     const concrete = persistedWorkspace(workspaceId)
-    if (concrete !== undefined && FORBIDDEN_PROJECT_KEYS.has(concrete)) {
+    if (concrete !== undefined && isForbiddenProjectKey(concrete)) {
         throw new ValidationError(`Invalid workspace_id '${concrete}'.`, {
             workspaceId: concrete,
         })
