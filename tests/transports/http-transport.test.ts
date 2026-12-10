@@ -129,6 +129,7 @@ vi.mock('../../src/utils/logger.js', () => ({
         error: vi.fn(),
         debug: vi.fn(),
     },
+    createMcpSdkLogger: vi.fn(() => ({ debug: vi.fn(), warn: vi.fn() })),
 }))
 
 // ============================================================================
