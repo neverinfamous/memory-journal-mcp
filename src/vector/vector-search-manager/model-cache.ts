@@ -137,7 +137,17 @@ export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: stri
         const configPath = path.join(cacheDir, ...modelParts, 'config.json')
         await Promise.all([fs.promises.access(onnxPath), fs.promises.access(configPath)])
         return true
-    } catch {
+    } catch (err: unknown) {
+        const code: unknown =
+            typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined
+        if (code !== 'ENOENT') {
+            logger.debug('Failed to check whether embedding model is cached on disk', {
+                module: 'VectorSearch',
+                cacheDir,
+                modelName,
+                error: err instanceof Error ? err.message : String(err),
+            })
+        }
         return false
     }
 }

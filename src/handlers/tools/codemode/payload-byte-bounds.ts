@@ -9,6 +9,7 @@ import {
     checkSerializedByteLimit,
     estimateSerializedByteBounds,
     MAX_ESTIMATE_DEPTH,
+    type SerializedElementBudget,
 } from '../../../codemode/serialized-byte-bounds.js'
 import { checkJsonStringStructuralBounds } from '../../../codemode/shared-context-parsers.js'
 import {
@@ -23,17 +24,20 @@ export { checkSerializedByteLimit, estimateSerializedByteBounds, MAX_ESTIMATE_DE
 function validateContextPayloadBounds(
     val: unknown,
     maxElements: number,
-    skipElementCheck: boolean
+    sharedBudget: SerializedElementBudget | undefined
 ): string | null {
+    const remaining =
+        sharedBudget !== undefined ? Math.max(0, sharedBudget.max - sharedBudget.count) : maxElements
     const ctxErr = checkSerializedByteLimit(
         val,
         MAX_CONTEXT_BYTES,
         `Security validation failed: Context exceeds maximum length of ${String(MAX_CONTEXT_BYTES)} bytes`,
-        skipElementCheck
+        sharedBudget === undefined
             ? undefined
             : {
-                  maxElements,
+                  maxElements: remaining,
                   errorMsg: `Security validation failed: Tool input exceeds maximum of ${String(maxElements)} elements`,
+                  budget: sharedBudget,
               }
     )
     if (ctxErr !== null || typeof val !== 'string') return ctxErr
@@ -42,7 +46,12 @@ function validateContextPayloadBounds(
         (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
         (trimmed.startsWith('[') && trimmed.endsWith(']'))
     if (!looksJson) return null
-    const bounds = checkJsonStringStructuralBounds(trimmed, MAX_ESTIMATE_DEPTH, maxElements)
+    const strRemaining =
+        sharedBudget !== undefined ? Math.max(0, sharedBudget.max - sharedBudget.count) : maxElements
+    if (sharedBudget !== undefined && strRemaining <= 0) {
+        return `Security validation failed: Tool input exceeds maximum of ${String(maxElements)} elements`
+    }
+    const bounds = checkJsonStringStructuralBounds(trimmed, MAX_ESTIMATE_DEPTH, strRemaining)
     if (bounds.overDepth) {
         return `Security validation failed: Payload exceeds maximum nesting depth of ${String(MAX_ESTIMATE_DEPTH)}`
     }
@@ -74,19 +83,21 @@ export function validateRawPayloadSize(
         }
         return null
     }
-    let remainingElements = maxElements - 1
+    const sharedBudget: SerializedElementBudget | undefined = skipElementCheck
+        ? undefined
+        : { count: 1, max: maxElements }
     for (const key in params) {
         if (!Object.hasOwn(params, key)) continue
         const val = params[key]
-        if (!skipElementCheck) {
-            if (remainingElements <= 0) {
+        if (sharedBudget !== undefined) {
+            sharedBudget.count++
+            if (sharedBudget.count > sharedBudget.max) {
                 return `Security validation failed: Tool input exceeds maximum of ${String(maxElements)} elements`
             }
-            remainingElements--
         }
         if (val === undefined || val === null) continue
         if (key === 'context') {
-            const ctxErr = validateContextPayloadBounds(val, maxElements, skipElementCheck)
+            const ctxErr = validateContextPayloadBounds(val, maxElements, sharedBudget)
             if (ctxErr !== null) return ctxErr
             continue
         }
@@ -97,11 +108,12 @@ export function validateRawPayloadSize(
                 val,
                 maxCodeLength,
                 overLimit(),
-                skipElementCheck
+                sharedBudget === undefined
                     ? undefined
                     : {
-                          maxElements: remainingElements,
+                          maxElements: Math.max(0, sharedBudget.max - sharedBudget.count),
                           errorMsg: `Security validation failed: Tool input exceeds maximum of ${String(maxElements)} elements`,
+                          budget: sharedBudget,
                       }
             )
             if (objErr !== null) return objErr

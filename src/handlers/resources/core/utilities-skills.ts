@@ -159,7 +159,13 @@ async function scanSkillsDir(
     let entries: fs.Dirent[]
     try {
         entries = await fs.promises.readdir(dir, { withFileTypes: true })
-    } catch {
+    } catch (err: unknown) {
+        logger.warning('Failed to read skills directory', {
+            module: 'UtilitiesResource',
+            source,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        if (source === 'user') throw err
         return []
     }
     if (entries.length > MAX_SKILLS_DIR_ENTRIES) {

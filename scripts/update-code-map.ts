@@ -206,15 +206,15 @@ export function applyCodeMapSections(
     updated = updated
         .replace(
             TOOL_MARKER_RE,
-            `<!-- BEGIN: TOOL_MAPPING -->\n${sections.toolsMd}<!-- END: TOOL_MAPPING -->`
+            () => `<!-- BEGIN: TOOL_MAPPING -->\n${sections.toolsMd}<!-- END: TOOL_MAPPING -->`
         )
         .replace(
             RESOURCE_MARKER_RE,
-            `<!-- BEGIN: RESOURCES -->\n${sections.resourcesMd}<!-- END: RESOURCES -->`
+            () => `<!-- BEGIN: RESOURCES -->\n${sections.resourcesMd}<!-- END: RESOURCES -->`
         )
         .replace(
             PROMPT_MARKER_RE,
-            `<!-- BEGIN: PROMPTS -->\n${sections.promptsMd}<!-- END: PROMPTS -->`
+            () => `<!-- BEGIN: PROMPTS -->\n${sections.promptsMd}<!-- END: PROMPTS -->`
         )
 
     return { ok: true, content: updated, changed: updated !== originalNormalized }

@@ -60,7 +60,7 @@ export function convertNotion(
     // 2. Process Body Text (preserve links and images inside fenced code blocks)
     let processedBody = transformOutsideCodeFences(content, (segment) => {
         let next = segment
-        if (next.includes('.md)') && next.includes('](')) {
+        if (next.includes('](')) {
             next = next.replace(NOTION_MD_LINK_RE, '$1')
         }
         if (next.includes('![') && next.includes('](')) {

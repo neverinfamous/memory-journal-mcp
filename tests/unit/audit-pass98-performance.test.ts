@@ -301,7 +301,7 @@ describe('Pass 98 Adversarial Performance Remediations', () => {
         expect(await msMgr.getMilestone('o', 'r', 404)).toBeNull()
         expect(milestoneGet).toHaveBeenCalledTimes(1)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass167')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass170')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },

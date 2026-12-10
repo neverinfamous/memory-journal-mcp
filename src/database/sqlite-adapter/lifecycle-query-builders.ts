@@ -62,7 +62,7 @@ function buildExcludedTagsCte(tags: string[]): { cteSql: string; params: string[
     const branches: string[] = []
     const params: string[] = []
     for (const chunk of bucketInParams(lowered, SCOPED_IN_PARAM_BUCKETS)) {
-        branches.push(`SELECT id FROM tags WHERE LOWER(name) IN (${chunk.placeholders})`)
+        branches.push(`SELECT id AS tag_id FROM tags WHERE LOWER(name) IN (${chunk.placeholders})`)
         params.push(...chunk.params)
     }
     return {
@@ -75,7 +75,7 @@ const tagExclusionSql = (idColumn: string, hasExcludedTags: boolean): string =>
     hasExcludedTags
         ? `AND NOT EXISTS (
                 SELECT 1 FROM excl_tags ct
-                CROSS JOIN entry_tags et ON et.entry_id = ${idColumn} AND et.tag_id = ct.id
+                CROSS JOIN entry_tags et ON et.entry_id = ${idColumn} AND et.tag_id = ct.tag_id
             )`
         : ''
 
@@ -142,7 +142,7 @@ function buildHardDeleteQuery(
 ): CandidateQuery {
     const { scopedWorkspace, scopedProject } = scope
     const age = ageRangeFilter('deleted_at', options.hardDeleteOlderThanDays)
-    const tagExclusion = tagExclusionSql('id', exclCte !== undefined)
+    const tagExclusion = tagExclusionSql('memory_journal.id', exclCte !== undefined)
     const ctePrefix = exclCte !== undefined ? `WITH ${exclCte.cteSql}\n            ` : ''
     const sql = `${ctePrefix}SELECT id, CAST((julianday('now') - julianday(deleted_at)) AS INTEGER) as age_days
             FROM memory_journal

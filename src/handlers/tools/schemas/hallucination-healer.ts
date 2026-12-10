@@ -164,14 +164,17 @@ function healNestedContainersAndEntryIds(obj: Record<string, unknown>): boolean 
                 !('entry_type' in obj) &&
                 !('title' in obj))
         ) {
+            const parsed = parsePositiveProjectNumber(
+                typeof entryVal === 'string' ? entryVal.trim() : entryVal
+            )
             if (obj['entry_id'] === undefined) {
-                const parsed = parsePositiveProjectNumber(typeof entryVal === 'string' ? entryVal.trim() : entryVal)
                 if (parsed !== undefined) {
                     obj['entry_id'] = parsed
                     modified = true
                     Reflect.deleteProperty(obj, 'entry')
                 }
-            } else {
+            } else if (parsed !== undefined && aliasValuesEquivalent(obj['entry_id'], parsed)) {
+                modified = true
                 Reflect.deleteProperty(obj, 'entry')
             }
         }
@@ -292,6 +295,15 @@ export function healAgentHallucinations(val: unknown): unknown {
     if (hasContentAlias) {
         for (const key of CONTENT_ALIASES) {
             if (!(key in obj)) continue
+            if (
+                key === 'entry' &&
+                (typeof obj[key] === 'number' ||
+                    (obj['entry_id'] !== undefined &&
+                        typeof obj[key] === 'string' &&
+                        /^\d+$/.test(obj[key].trim())))
+            ) {
+                continue
+            }
             if (obj['content'] === undefined && obj[key] !== undefined) {
                 obj['content'] = obj[key]
                 Reflect.deleteProperty(obj, key)

@@ -60,7 +60,7 @@ describe('Pass 97 Commit Pipeline Hardening & Portable Prompts (SEC-L1, SEC-L2, 
     })
 
     it('AP1–AP2: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass97 and embeds Pass 97 portable rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass167')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass170')
 
         const adapter = new DatabaseAdapter(':memory:', { projectRegistry: {} })
         try {
@@ -70,7 +70,7 @@ describe('Pass 97 Commit Pipeline Hardening & Portable Prompts (SEC-L1, SEC-L2, 
                 adapter
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
-            expect(cqText).toContain('Prompt revision: 2026-12-09-audit-pass167')
+            expect(cqText).toContain('Prompt revision: 2026-12-10-audit-pass170')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const secRes = await getSecurityAuditPromptDefinition().handler(
@@ -78,7 +78,7 @@ describe('Pass 97 Commit Pipeline Hardening & Portable Prompts (SEC-L1, SEC-L2, 
                 adapter
             )
             const secText = secRes.messages[0]?.content.text ?? ''
-            expect(secText).toContain('Prompt revision: 2026-12-09-audit-pass167')
+            expect(secText).toContain('Prompt revision: 2026-12-10-audit-pass170')
             expect(secText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

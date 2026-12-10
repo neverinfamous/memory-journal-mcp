@@ -50,6 +50,7 @@ export class AuthorizationServerDiscovery {
 
     private cachedMetadata: AuthorizationServerMetadata | null = null
     private cacheExpiry = 0
+    private cacheEpoch = 0
     private inFlightDiscover: Promise<AuthorizationServerMetadata> | null = null
 
     constructor(config: AuthServerDiscoveryConfig) {
@@ -88,13 +89,17 @@ export class AuthorizationServerDiscovery {
             return this.inFlightDiscover
         }
 
-        this.inFlightDiscover = this.executeDiscover().finally(() => {
-            this.inFlightDiscover = null
+        const epoch = this.cacheEpoch
+        const promise = this.executeDiscover(epoch).finally(() => {
+            if (this.inFlightDiscover === promise) {
+                this.inFlightDiscover = null
+            }
         })
-        return this.inFlightDiscover
+        this.inFlightDiscover = promise
+        return promise
     }
 
-    private async executeDiscover(): Promise<AuthorizationServerMetadata> {
+    private async executeDiscover(epoch: number): Promise<AuthorizationServerMetadata> {
 
         const metadataUrl = `${this.authServerUrl}/.well-known/oauth-authorization-server`
         const parsedUrl = parseDiscoveryUrl(metadataUrl)
@@ -116,8 +121,10 @@ export class AuthorizationServerDiscovery {
                 this.timeout
             )
             this.validateMetadata(metadata)
-            this.cachedMetadata = metadata
-            this.cacheExpiry = Date.now() + this.cacheTtl * 1000
+            if (this.cacheEpoch === epoch) {
+                this.cachedMetadata = metadata
+                this.cacheExpiry = Date.now() + this.cacheTtl * 1000
+            }
 
             logger.info(`Authorization server metadata cached for ${String(this.cacheTtl)}s`, {
                 module: 'AUTH',
@@ -280,6 +287,8 @@ export class AuthorizationServerDiscovery {
      * Clear cached metadata
      */
     clearCache(): void {
+        this.cacheEpoch++
+        this.inFlightDiscover = null
         this.cachedMetadata = null
         this.cacheExpiry = 0
         logger.info('Authorization server metadata cache cleared', {

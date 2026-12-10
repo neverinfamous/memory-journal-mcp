@@ -247,18 +247,26 @@ export function checkSerializedByteLimit(
     val: unknown,
     limitBytes: number,
     errorMsg: string,
-    elementLimit?: { maxElements: number; errorMsg: string }
+    elementLimit?: { maxElements: number; errorMsg: string; budget?: SerializedElementBudget }
 ): string | null {
     try {
         if (typeof val === 'string') {
             return Buffer.byteLength(val, 'utf-8') > limitBytes ? errorMsg : null
         }
-        const elementBudget: SerializedElementBudget | undefined =
+        if (
             elementLimit !== undefined &&
+            Number.isFinite(elementLimit.maxElements) &&
+            elementLimit.maxElements <= 0
+        ) {
+            return elementLimit.errorMsg
+        }
+        const elementBudget: SerializedElementBudget | undefined =
+            elementLimit?.budget ??
+            (elementLimit !== undefined &&
             Number.isFinite(elementLimit.maxElements) &&
             elementLimit.maxElements > 0
                 ? { count: 0, max: elementLimit.maxElements }
-                : undefined
+                : undefined)
         const bounds = estimateSerializedByteBounds(val, limitBytes, new Set(), 0, elementBudget)
         if (bounds.overElements === true && elementLimit !== undefined) {
             return elementLimit.errorMsg

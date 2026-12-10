@@ -177,13 +177,14 @@ export class VectorOperations {
     }
 
     deleteVectors(entryIds: number[]): number {
-        if (entryIds.length === 0) return 0
+        const validIds = entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)
+        if (validIds.length === 0) return 0
         const db = this.connection.getNativeDb()
         try {
             return runImmediateWriteTx(db, () => {
                 let deleted = 0
-                for (const { placeholders, params } of bucketInParams(entryIds)) {
-                    const bigIds = params.map((id) => BigInt(Math.trunc(id)))
+                for (const { placeholders, params } of bucketInParams(validIds)) {
+                    const bigIds = params.map((id) => BigInt(id))
                     const result = db
                         .prepare(`DELETE FROM vec_embeddings WHERE entry_id IN (${placeholders})`)
                         .run(...bigIds)
@@ -227,11 +228,12 @@ export class VectorOperations {
 
     getExistingVectorIds(entryIds: number[]): Set<number> {
         const existing = new Set<number>()
-        if (entryIds.length === 0) return existing
+        const validIds = entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)
+        if (validIds.length === 0) return existing
         try {
             const db = this.connection.getNativeDb()
-            for (const { placeholders, params } of bucketInParams(entryIds)) {
-                const bigIds = params.map((id) => BigInt(Math.trunc(id)))
+            for (const { placeholders, params } of bucketInParams(validIds)) {
+                const bigIds = params.map((id) => BigInt(id))
                 const rows = db
                     .prepare<unknown[], { entry_id: number | bigint }>(
                         `SELECT entry_id FROM vec_embeddings WHERE entry_id IN (${placeholders})`

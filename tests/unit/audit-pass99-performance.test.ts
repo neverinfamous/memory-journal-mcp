@@ -270,7 +270,7 @@ describe('Pass 99 Adversarial Performance Remediations', () => {
         expect(await insightsMgr.getTrafficData('o', 'r')).toBeNull()
         expect(getClonesSpy).toHaveBeenCalledTimes(2)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-09-audit-pass167')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass170')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp', language: 'typescript' },

@@ -279,6 +279,9 @@ function getCachedCwdMatch(
     registry: Record<string, RegistryEntry> | undefined
 ): ReturnType<typeof findBestMatchingPathEntry> {
     if (registry === undefined) return undefined
+    if (!Object.isFrozen(registry)) {
+        return findBestMatchingPathEntry(cwd, registry)
+    }
     let byCwd = CWD_REGISTRY_MATCH_CACHE.get(registry)
     if (byCwd === undefined) {
         byCwd = new Map()

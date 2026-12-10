@@ -1,7 +1,9 @@
 /**
  * [INTENT] Extracted from `config-manager-reload.ts` (file-size headroom): provenance-aware
- * hot-reload resolution for `codemodeInternalFullAccess`.
+ * hot-reload resolution for `codemodeInternalFullAccess` and `toolFilter`.
  */
+
+import { logger } from './logger.js'
 
 export interface ReloadedCodemodeResult {
     nextCodemodeFromFile: boolean
@@ -22,6 +24,9 @@ export function resolveReloadedCodemode(
     if ('codemodeInternalFullAccess' in parsed && rawVal !== null && rawVal !== undefined) {
         const requested = typeof rawVal === 'boolean' ? rawVal : undefined
         if (requested === undefined) {
+            logger.warning('Ignoring invalid codemodeInternalFullAccess in reloaded config file', {
+                module: 'ConfigManager',
+            })
             return {
                 nextCodemodeFromFile: codemodeFromFile,
                 nextLastFileCodemode: lastFileCodemode,
@@ -54,5 +59,63 @@ export function resolveReloadedCodemode(
         nextLastFileCodemode: undefined,
         hasUpdate: revert,
         ...(revert ? { nextCodemode: codemodeBaseline } : {}),
+    }
+}
+
+export interface ReloadedToolFilterResult {
+    nextToolFilterFromFile: boolean
+    nextRawToolFilter?: string | undefined
+    nextLastFileToolFilter: string | undefined
+    hasUpdate: boolean
+}
+
+export function resolveReloadedToolFilter(
+    parsed: Record<string, unknown>,
+    currentRawToolFilter: string | undefined,
+    cliEnvRawToolFilter: string | undefined,
+    toolFilterFromFile: boolean,
+    lastFileToolFilter?: string,
+    hasLastFileTracking = false
+): ReloadedToolFilterResult {
+    if ('toolFilter' in parsed && parsed['toolFilter'] !== null && parsed['toolFilter'] !== undefined) {
+        const rawFilter = parsed['toolFilter']
+        const fileFilter =
+            typeof rawFilter === 'string' && rawFilter.trim() !== '' ? rawFilter : undefined
+        if (fileFilter !== undefined) {
+            if (hasLastFileTracking && fileFilter === lastFileToolFilter) {
+                return {
+                    nextToolFilterFromFile: toolFilterFromFile,
+                    nextLastFileToolFilter: fileFilter,
+                    hasUpdate: false,
+                }
+            }
+            return {
+                nextToolFilterFromFile: true,
+                nextLastFileToolFilter: fileFilter,
+                hasUpdate: fileFilter !== currentRawToolFilter,
+                ...(fileFilter !== currentRawToolFilter ? { nextRawToolFilter: fileFilter } : {}),
+            }
+        }
+        logger.warning('Ignoring invalid toolFilter in reloaded config file', {
+            module: 'ConfigManager',
+        })
+        return {
+            nextToolFilterFromFile: toolFilterFromFile,
+            nextLastFileToolFilter: lastFileToolFilter,
+            hasUpdate: false,
+        }
+    }
+    if (toolFilterFromFile) {
+        return {
+            nextToolFilterFromFile: false,
+            nextRawToolFilter: cliEnvRawToolFilter,
+            nextLastFileToolFilter: undefined,
+            hasUpdate: currentRawToolFilter !== cliEnvRawToolFilter,
+        }
+    }
+    return {
+        nextToolFilterFromFile: toolFilterFromFile,
+        nextLastFileToolFilter: undefined,
+        hasUpdate: false,
     }
 }
