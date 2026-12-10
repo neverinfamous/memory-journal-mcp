@@ -26,6 +26,7 @@ import {
     type BriefingConfig,
 } from '../../src/handlers/resources/briefing-config.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { resolveReloadedCodemode } from '../../src/utils/config-manager-reload-codemode.js'
 
 describe('Session Briefing Audit — Round 14', () => {
     let tmpDir: string
@@ -313,5 +314,36 @@ describe('Session Briefing Audit — Round 14', () => {
         } finally {
             rawDb.close()
         }
+    })
+
+    it('preserves codemode file provenance across transient invalid edits so later deletion reverts to baseline', () => {
+        const invalidStep = resolveReloadedCodemode(
+            { codemodeInternalFullAccess: 'yes' },
+            true,
+            true,
+            false,
+            true,
+            true
+        )
+        expect(invalidStep).toEqual({
+            nextCodemodeFromFile: true,
+            nextLastFileCodemode: true,
+            hasUpdate: false,
+        })
+
+        const deleteStep = resolveReloadedCodemode(
+            {},
+            true,
+            true,
+            false,
+            invalidStep.nextCodemodeFromFile,
+            invalidStep.nextLastFileCodemode
+        )
+        expect(deleteStep).toEqual({
+            nextCodemodeFromFile: false,
+            nextLastFileCodemode: undefined,
+            hasUpdate: true,
+            nextCodemode: false,
+        })
     })
 })

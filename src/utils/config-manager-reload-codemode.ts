@@ -23,8 +23,8 @@ export function resolveReloadedCodemode(
         const requested = typeof rawVal === 'boolean' ? rawVal : undefined
         if (requested === undefined) {
             return {
-                nextCodemodeFromFile: false,
-                nextLastFileCodemode: undefined,
+                nextCodemodeFromFile: codemodeFromFile,
+                nextLastFileCodemode: lastFileCodemode,
                 hasUpdate: false,
             }
         }

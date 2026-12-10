@@ -698,6 +698,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `fan-out.ts`                 | Bounded cold-cache async fan-out gate (`createFanOutGate`) and section settlement/degradation        |
 | `scope-resolver.ts`          | Workspace/project/repo scope resolution, `?pin_session=false`, fail-closed unresolved handling       |
 | `context-section.ts`         | Journal context (entry count, recent entries, summaries, importance filtering)                       |
+| `summary-helpers.ts`         | Summary formatting, mirror candidate collection & single-pass preview deduplication                  |
 | `team-and-graph-context.ts`  | Team context & narrow graph summary builders (`getGraphSummaryStats`, mirror dedup)                  |
 | `preview-helpers.ts`         | Entry preview extraction, path redaction, and safe truncation helpers                                |
 | `preview-markdown-helpers.ts`| Backtick-safe inline Markdown link/bold unwrapping & YAML frontmatter skipping helpers               |
