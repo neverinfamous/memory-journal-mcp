@@ -364,7 +364,7 @@ describe('Pass 134 Performance Audit Remediations', () => {
         const benchTsconfig = path.resolve(process.cwd(), 'tsconfig.bench.json')
         expect(fs.existsSync(benchTsconfig)).toBe(true)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass170')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass171')
         const promptDir = makeTempDir('mj-p134-prompt')
         const promptDb = new DatabaseAdapter(path.join(promptDir, 'prompt.db'), {
             projectRegistry: {},
@@ -374,7 +374,7 @@ describe('Pass 134 Performance Audit Remediations', () => {
             const def = getPerformanceAuditPromptDefinition()
             const rendered = await Promise.resolve(def.handler({ target: 'src' }, promptDb))
             const text = rendered.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-10-audit-pass170')
+            expect(text).toContain('Prompt revision: 2026-12-10-audit-pass171')
         } finally {
             promptDb.close()
         }
