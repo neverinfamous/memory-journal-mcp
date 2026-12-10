@@ -1205,6 +1205,9 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(() =>
             parseRepoMapQueryOptions('memory://repo-map/demo-repo?path=src&path=test-server')
         ).toThrow(/Duplicate 'path' query parameter/)
+        expect(() =>
+            parseRepoMapQueryOptions('memory://repo-map/demo-repo?pin_session=false')
+        ).toThrow(/omit pin_session/)
 
         await expect(
             readResource(
