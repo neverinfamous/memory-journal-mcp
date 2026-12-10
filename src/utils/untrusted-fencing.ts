@@ -155,6 +155,18 @@ function stripAndEscapeUntrustedMarkup(value: string, trimAfterStrip: boolean): 
     return result.replace(ESCAPE_HTML_RE, (ch) => ESCAPE_HTML_MAP[ch] ?? ch)
 }
 
+const NESTED_FENCE_TAG_RE =
+    /&lt;\/?untrusted_remote_content[^&¦\r\n<>]*&gt;|<\/?untrusted_remote_content[^<>¦\r\n]*>/gi
+const INLINE_LINEBREAK_RE = /[\r\n\u2028\u2029]+/g
+
+function hasInlineLinebreak(value: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charCodeAt(i)
+        if (c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029) return true
+    }
+    return false
+}
+
 /**
  * [BOUNDARY] Strip literal and entity-encoded `<untrusted_remote_content>` and
  * `<untrusted_remote_content_*>` tags in a bounded fixed-point loop so split/nested or
@@ -163,10 +175,7 @@ function stripAndEscapeUntrustedMarkup(value: string, trimAfterStrip: boolean): 
 export function stripNestedFenceTags(value: string): string {
     let current = value
     for (let pass = 0; pass < 8; pass++) {
-        const stripped = current.replace(
-            /&lt;\/?untrusted_remote_content[^&¦\r\n<>]*&gt;|<\/?untrusted_remote_content[^<>¦\r\n]*>/gi,
-            ''
-        )
+        const stripped = current.replace(NESTED_FENCE_TAG_RE, '')
         if (stripped === current) break
         current = stripped
     }
@@ -285,7 +294,8 @@ function escapeCleanedInlineInner(cleaned: string): string {
  */
 export function sanitizeUntrustedInlineInner(content: string | undefined | null): string {
     if (!content) return ''
-    const cleaned = stripUntrustedControlChars(content.replace(/[\r\n\u2028\u2029]+/g, ' '))
+    const normalized = hasInlineLinebreak(content) ? content.replace(INLINE_LINEBREAK_RE, ' ') : content
+    const cleaned = stripUntrustedControlChars(normalized)
     const activeInner = extractActiveInlineFenceInner(cleaned)
     if (activeInner !== undefined) return activeInner
     return escapeCleanedInlineInner(cleaned)
@@ -300,7 +310,8 @@ export function wrapSanitizedInlineInner(sanitizedInner: string): string {
 /** Format remote/untrusted content safely for single-line inline contexts. */
 export function markUntrustedContentInline(content: string | undefined | null): string {
     if (!content) return ''
-    const cleaned = stripUntrustedControlChars(content.replace(/[\r\n\u2028\u2029]+/g, ' '))
+    const normalized = hasInlineLinebreak(content) ? content.replace(INLINE_LINEBREAK_RE, ' ') : content
+    const cleaned = stripUntrustedControlChars(normalized)
     if (isAlreadyInlineFencedUntrustedContent(cleaned)) return cleaned
     return wrapSanitizedInlineInner(escapeCleanedInlineInner(cleaned))
 }

@@ -10,36 +10,27 @@ import { unwrapResultProxy } from '../worker-result-proxy.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
 import { createScopedRpcCall } from './nested-exec-runner.js'
 
+import {
+    arrayBufferByteLengthDesc,
+    dataViewBufferDesc,
+    dataViewByteLengthDesc,
+    mapSizeDesc,
+    readIntrinsicBackingByteLength,
+    readIntrinsicSlotNumber,
+    regExpSourceDesc,
+    setSizeDesc,
+    sharedArrayBufferByteLengthDesc,
+    typedArrayBufferDesc,
+    typedArrayByteLengthDesc,
+    typedArrayLengthDesc,
+} from './rpc-bridge-intrinsics.js'
+
 export const MAX_CONCURRENT_RPC_CALLS = 32
 const MAX_UNWRAP_DEPTH = 64
 const MAX_UNWRAP_ELEMENTS = 25_000
 const MAX_RPC_STRING_CHARS = 5_242_880
 const MAX_ERROR_STR_CHARS = 65_536
 const MAX_RPC_BIGINT_ABS = 1n << 4096n
-const regExpSourceDesc = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')
-
-const typedArrayProto: unknown = Object.getPrototypeOf(Uint8Array.prototype)
-const typedArrayLengthDesc =
-    typeof typedArrayProto === 'object' && typedArrayProto !== null
-        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'length')
-        : undefined
-const typedArrayByteLengthDesc =
-    typeof typedArrayProto === 'object' && typedArrayProto !== null
-        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')
-        : undefined
-const typedArrayBufferDesc =
-    typeof typedArrayProto === 'object' && typedArrayProto !== null
-        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')
-        : undefined
-const dataViewByteLengthDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')
-const dataViewBufferDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer')
-const arrayBufferByteLengthDesc = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')
-const sharedArrayBufferByteLengthDesc =
-    typeof SharedArrayBuffer !== 'undefined'
-        ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
-        : undefined
-const mapSizeDesc = Object.getOwnPropertyDescriptor(Map.prototype, 'size')
-const setSizeDesc = Object.getOwnPropertyDescriptor(Set.prototype, 'size')
 
 interface UnwrapBudget {
     count: number
@@ -74,37 +65,6 @@ function assertSafeBigInt(val: bigint): void {
     if (val > MAX_RPC_BIGINT_ABS || val < -MAX_RPC_BIGINT_ABS) {
         throw new RangeError('RPC BigInt argument exceeds maximum magnitude')
     }
-}
-
-function readIntrinsicSlotNumber(
-    target: object,
-    desc: PropertyDescriptor | undefined,
-    fallbackDesc?: PropertyDescriptor
-): number {
-    for (const d of [desc, fallbackDesc]) {
-        if (d?.get === undefined) continue
-        try {
-            const val: unknown = d.get.call(target)
-            if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val
-        } catch {
-            // Try fallback intrinsic slot descriptor
-        }
-    }
-    throw new RangeError('RPC argument contains invalid intrinsic container slot')
-}
-
-function readIntrinsicBackingByteLength(
-    target: object,
-    bufferDesc: PropertyDescriptor | undefined
-): number {
-    if (bufferDesc?.get === undefined) {
-        throw new RangeError('RPC argument contains unreadable buffer slot')
-    }
-    const buf: unknown = bufferDesc.get.call(target)
-    if (buf === null || typeof buf !== 'object') {
-        throw new RangeError('RPC argument contains invalid backing buffer')
-    }
-    return readIntrinsicSlotNumber(buf, arrayBufferByteLengthDesc, sharedArrayBufferByteLengthDesc)
 }
 
 function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {

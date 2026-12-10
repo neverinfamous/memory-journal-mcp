@@ -119,6 +119,7 @@ src/
 │   ├── mcp-logger.ts                     # MCP-specific logger with module prefixing
 │   ├── network-safety.ts                 # SSRF / URL safety checks
 │   ├── path-safety.ts                    # UNC, Win32 device & ADS path safety helpers
+│   ├── operator-path-safety.ts           # Leaf symlink-escape checks shared by repo-map & utilities-skills
 │   ├── path-safety-async.ts              # Async symlink/containment path safety helpers
 │   ├── progress-utils.ts                 # MCP progress notification helpers (ProgressContext)
 │   ├── project-registry-guards.ts        # Project registry path & key security validation
@@ -206,9 +207,9 @@ src/
 │   ├── constants/                        # Code Mode parameter examples & method aliases
 │   │   ├── examples-and-params.ts        # Example payloads & required params
 │   │   └── method-aliases.ts             # Legacy/hallucinated method alias maps
-│   ├── normalizers/                      # Domain & generic tool argument normalizers (analytics-interceptions.ts, backup-interceptions.ts, batch-mutation-interceptions.ts, domain-tool-interceptions.ts, domain-tool-method-sets.ts, entry-and-search-interceptions.ts, entry-mutation-synthesis.ts, execute-code-aliases.ts, generic-field-aliases.ts, generic-interceptions.ts, generic-interceptions-fastpath.ts, github-and-backup-interceptions.ts, project-alias-helpers.ts, relaxed-json.ts, shared-utils.ts, staleness-repo-interceptions.ts)
-│   ├── worker/                           # Worker isolate internals (api-proxy-trap.ts, execution-rpc-bridge.ts, mj-shim-db-domains.ts, mj-shim-domains.ts, mj-shim-proxy.ts, namespace-shims.ts, nested-exec-payload.ts, nested-exec-flags.ts, nested-exec-runner.ts, nested-exec-scope.ts, nested-exec-snapshot-helpers.ts, nested-exec-validation.ts, node-shims.ts, prewarmed-context.ts, prototype-hardening.ts, registry-state.ts, result-compactor.ts, result-proxy-aliases.ts, sandbox-globals.ts, sandbox-process-shims.ts, script-and-metadata-cache.ts, sql-statement-shim.ts, worker-api-proxy-core.ts)
-│   ├── api/                              # Unified mj.* API bridge factory (index.ts, cross-group-aliases.ts, git-api.ts, group-factory.ts, journal-api.ts, journal-api-aliases.ts, key-normalizer.ts, key-normalizer-link-keys.ts, key-normalizer-postprocess.ts, param-normalizer.ts, project-registry-ops.ts, sandbox-bindings.ts, schema-help.ts, types.ts)
+│   ├── normalizers/                      # Domain & generic tool argument normalizers (analytics-interceptions.ts, backup-interceptions.ts, batch-mutation-interceptions.ts, domain-tool-interceptions.ts, domain-tool-method-sets.ts, entry-and-search-interceptions.ts, entry-mutation-synthesis.ts, execute-code-aliases.ts, generic-field-alias-tables.ts, generic-field-aliases.ts, generic-interceptions.ts, generic-interceptions-fastpath.ts, github-and-backup-interceptions.ts, project-alias-helpers.ts, relaxed-json.ts, shared-utils.ts, staleness-repo-interceptions.ts)
+│   ├── worker/                           # Worker isolate internals (api-proxy-trap.ts, execution-rpc-bridge.ts, mj-shim-db-domains.ts, mj-shim-domains.ts, mj-shim-proxy.ts, namespace-shims.ts, nested-exec-payload.ts, nested-exec-flags.ts, nested-exec-runner.ts, nested-exec-scope.ts, nested-exec-snapshot-helpers.ts, nested-exec-validation.ts, node-shims.ts, prewarmed-context.ts, prototype-hardening.ts, registry-state.ts, result-compactor.ts, result-proxy-aliases.ts, rpc-bridge-intrinsics.ts, sandbox-globals.ts, sandbox-process-shims.ts, script-and-metadata-cache.ts, sql-statement-shim.ts, worker-api-proxy-core.ts)
+│   ├── api/                              # Unified mj.* API bridge factory (index.ts, cross-group-aliases.ts, git-api.ts, group-factory.ts, journal-api.ts, journal-api-aliases.ts, journal-auto-route-helpers.ts, key-normalizer.ts, key-normalizer-link-keys.ts, key-normalizer-postprocess.ts, param-normalizer.ts, project-registry-ops.ts, sandbox-bindings.ts, schema-help.ts, types.ts)
 │   ├── api-constants.ts                  # API bridge constants, method→group map, JSON-RPC codes
 │   ├── security.ts                       # Code validation (blocked patterns, 50KB code size limit, injection prevention)
 │   ├── security-stripper.ts              # Lexical comment/regex/string stripper (+ security-stripper-async.ts, security-stripper-continuation.ts, security-stripper-delimiters.ts, security-stripper-escapes.ts, security-stripper-forof.ts, security-stripper-state.ts, security-stripper-ternary.ts, security-stripper-types.ts)
@@ -249,6 +250,7 @@ src/
 │       ├── relationship-mutations.ts     # Atomic idempotent relationship link & unlink mutations
 │       ├── graph-pivots.ts               # 14-day active threads, degrees, linkage & commit-ref SQL queries
 │       ├── graph-pivots-anchors.ts       # Shared-anchor peer lookup & ISO recency helpers
+│       ├── graph-pivots-commits.ts       # Commit-SHA to earliest journal entry lookup queries
 │       ├── graph-pivots-conflicts.ts     # Unresolved project_decision conflict & 1-hop downstream impact SQL queries
 │       ├── graph-pivots-signals.ts       # Conditional briefing signal queries (blockers, stale anchors, dirty-file overlap)
 │       ├── neighbor-summaries.ts         # Tenant-isolated 1-hop neighbor summary hydration queries
@@ -443,7 +445,7 @@ src/
     │   │   ├── update-configuration-preprocess.ts # Per-layer config unwrap & alias normalization for update_configuration
     │   │   └── update_configuration.ts   # Runtime config update tool (update_configuration)
     │   ├── backup.ts                     # Backup tool group
-    │   ├── codemode/                     # Code Mode tool group (index.ts, schemas.ts, handler.ts, invocation-store.ts, secure-dispatcher.ts, dispatch-scope.ts, dispatch-batch-scope.ts, dispatch-batch-wildcard.ts, dispatch-github-urls.ts, dispatch-key-normalizer.ts, dispatch-rpc-bounds.ts, dispatch-rpc-bounds-helpers.ts, dispatch-schema-introspection.ts, code-healer.ts, code-healer-rewrites.ts, code-healer-module-rewrites.ts, context-payload-recovery.ts, json-entry-recovery.ts, json-entry-content.ts, json-entry-field-scanner.ts, json-entry-scope.ts, json-entry-structured.ts, natural-language-synthesizer.ts, payload-byte-bounds.ts, payload-synthesizer.ts, safe-json-js.ts, sandbox-user-context.ts, session-alias-conflicts.ts, session-context.ts, singleton-state.ts, sql-recovery.ts, sql-prepared-recovery.ts)
+    │   ├── codemode/                     # Code Mode tool group (index.ts, schemas.ts, handler.ts, invocation-store.ts, secure-dispatcher.ts, dispatch-scope.ts, dispatch-batch-scope.ts, dispatch-batch-wildcard.ts, dispatch-github-urls.ts, dispatch-key-normalizer.ts, dispatch-rpc-bounds.ts, dispatch-rpc-bounds-helpers.ts, dispatch-schema-introspection.ts, code-healer.ts, code-healer-rewrites.ts, code-healer-module-rewrites.ts, context-payload-recovery.ts, json-entry-recovery.ts, json-entry-content.ts, json-entry-field-scanner.ts, json-entry-scope.ts, json-entry-structured.ts, natural-language-synthesizer.ts, payload-byte-bounds.ts, payload-synthesizer.ts, safe-json-js.ts, sandbox-user-context.ts, session-alias-conflicts.ts, session-context-cwd.ts, session-context.ts, singleton-state.ts, sql-recovery.ts, sql-prepared-recovery.ts)
     │   ├── team/                         # Team tool group
     │   │   ├── index.ts                  # Barrel — composes all team sub-modules
     │   │   ├── helpers.ts                # Shared team helpers (author batch-fetch, constants)
@@ -513,6 +515,7 @@ src/
     │           ├── fan-out.ts            # Bounded cold-cache fan-out gate & async section settlement
     │           ├── scope-resolver.ts     # Workspace, project & repo scope resolution for briefing
     │           ├── context-section.ts    # Journal context section (entry count, recent entries, summaries)
+    │           ├── summary-helpers.ts    # Briefing summary formatting & team-mirror candidate helpers
     │           ├── team-and-graph-context.ts # Team context & narrow graph summary builders
     │           ├── preview-helpers.ts    # Entry preview extraction & path redaction helpers
     │           ├── preview-markdown-helpers.ts # Backtick-safe inline Markdown & frontmatter stripping helpers

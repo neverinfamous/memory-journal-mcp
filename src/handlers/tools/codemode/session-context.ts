@@ -7,6 +7,9 @@ import {
     loadProjectRegistryFromConfig,
     resolveProjectContext,
 } from '../../../utils/workspace-resolver.js'
+import { lookupRegistryEntry, resolveCwdRegistryProjectNumber } from './session-context-cwd.js'
+
+export { lookupRegistryEntry }
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
@@ -14,28 +17,6 @@ import { resolveTopLevelScopeAliases, type TopLevelScopeAliases } from './sessio
 import type { ExecuteCodeInput } from './payload-synthesizer.js'
 
 type ProjectRegistry = NonNullable<ToolContext['config']>['projectRegistry']
-
-export function lookupRegistryEntry(
-    registry: ProjectRegistry,
-    key: string
-): { path?: string | undefined; project_number?: number | undefined } | undefined {
-    if (!registry) return undefined
-    const direct = Object.hasOwn(registry, key) ? registry[key] : undefined
-    if (direct !== undefined) return direct
-    const canonical = findCanonicalRegistryKey(key, registry)
-    if (canonical !== undefined && Object.hasOwn(registry, canonical)) return registry[canonical]
-    if (/[/\\]/.test(key)) {
-        const repoName = key.split(/[/\\]/).filter(Boolean).pop()
-        if (repoName !== undefined && repoName !== '') {
-            if (Object.hasOwn(registry, repoName)) return registry[repoName]
-            const repoCanonical = findCanonicalRegistryKey(repoName, registry)
-            if (repoCanonical !== undefined && Object.hasOwn(registry, repoCanonical)) {
-                return registry[repoCanonical]
-            }
-        }
-    }
-    return undefined
-}
 
 function githubInjectError(error: string): { errorResponse: Record<string, unknown> } {
     return {
@@ -101,25 +82,7 @@ function projectIdFromDefaults(
         return context.config.defaultProjectNumber
     }
     if (effectiveRegistry === undefined || context.config?.runtime?.networkTransport === true) return undefined
-    const cwd = process.cwd()
-    const sortedEntries = Object.values(effectiveRegistry)
-        .filter(
-            (entry): entry is { path: string; project_number: number } =>
-                entry.path !== undefined &&
-                entry.path !== '' &&
-                entry.project_number !== undefined
-        )
-        .sort(
-            (a, b) =>
-                b.path.replace(/\\/g, '/').replace(/\/+$/, '').length -
-                a.path.replace(/\\/g, '/').replace(/\/+$/, '').length
-        )
-    for (const entry of sortedEntries) {
-        if (cwdMatchesRegistryPath(entry.path, cwd)) {
-            return entry.project_number
-        }
-    }
-    return undefined
+    return resolveCwdRegistryProjectNumber(effectiveRegistry)
 }
 
 const DERIVED_GITHUB_CONTEXTS = new WeakMap<ToolContext, WeakMap<object, ToolContext>>()

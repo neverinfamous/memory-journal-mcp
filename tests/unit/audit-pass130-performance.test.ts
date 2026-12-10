@@ -227,7 +227,7 @@ describe('Pass 130 Performance Audit Remediations', () => {
         // Template lookup hit kanban: cache instead of querying GraphQL
         expect(graphqlWithAuth).toHaveBeenCalledTimes(5)
         // Only invalidated once in finally (not twice)
-        expect(invalidateCache).toHaveBeenCalledTimes(2) // 'kanban:' and 'context:repo'
+        expect(invalidateCache).toHaveBeenCalledTimes(3) // 'kanban:', 'project-id:', and 'context:repo'
     })
 
     it('M4–M9: chunk-pooling embedBatch, format staleness hasVectors, healer fast-path, isUseTestDbKey, highlights, and teamVectorManager guard', async () => {

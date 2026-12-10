@@ -25,6 +25,81 @@ const TOTAL_COLLECTION_KEYS: ReadonlySet<string> = new Set([
     'commits',
 ])
 
+export const RESULT_COLLECTION_KEYS: ReadonlySet<string> = new Set([
+    'entries', 'results', 'projects', 'items', 'rows', 'tables',
+    'flags', 'groups', 'users', 'capabilities', 'metrics', 'events', 'records',
+    'logs', 'aliases', 'tags', 'issues', 'pullRequests', 'milestones', 'columns',
+    'comments', 'files', 'errors', 'backups', 'deleted', 'updated', 'notFound',
+    'history', 'relationships', 'members', 'data', 'nodes', 'edges', 'commits',
+    'changelog', 'revisions', 'entryIds', 'deletedIds', 'list', 'dataArray',
+])
+
+export const ITERATOR_COLLECTION_KEYS: ReadonlySet<string> = new Set([
+    'entries', 'results', 'projects', 'items', 'issues', 'pullRequests',
+    'milestones', 'columns', 'comments', 'files', 'errors', 'backups',
+    'deleted', 'updated', 'notFound', 'history', 'relationships', 'members',
+    'nodes', 'edges', 'commits',
+])
+
+export const FAILED_ARRAY_METHODS: ReadonlySet<string> = new Set([
+    'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
+    'flatMap', 'includes', 'indexOf', 'lastIndexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
+    'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse',
+])
+
+export const SUCCESS_ARRAY_METHODS: ReadonlySet<string> = new Set([
+    'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
+    'flatMap', 'includes', 'indexOf', 'lastIndexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
+    'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed',
+    'keys', 'values', 'entries',
+])
+
+export const MUTATOR_ARRAY_METHODS: ReadonlySet<string> = new Set([
+    'push', 'pop', 'shift', 'unshift', 'splice', 'copyWithin', 'fill',
+])
+
+export const ARRAY_SELF_ALIASES: ReadonlySet<string> = new Set([
+    'projects', 'entries', 'results', 'items', 'data', 'rows',
+    'relationships', 'members', 'tags', 'history', 'records', 'commits',
+])
+
+export const RESULT_LIST_ALIASES: ReadonlySet<string> = new Set([
+    'data', 'items', 'entries', 'results', 'rows', 'dataArray', 'projects', 'list', 'records',
+])
+
+/** Secondary metadata arrays on single-item responses that must not trigger array-forwarding. */
+export const NON_PRIMARY_ARRAY_KEYS: ReadonlySet<string> = new Set([
+    'suggested_links',
+])
+
+export interface ResultProxyMemo {
+    primaryArr?: unknown[] | null
+    projectsDictItems?: unknown[]
+    dictItems?: unknown[]
+}
+
+export function getMemoProjectsDictItems(
+    targetRecord: Record<string, unknown>,
+    memo: ResultProxyMemo
+): unknown[] | undefined {
+    if ('projects' in targetRecord && isObject(targetRecord['projects'])) {
+        memo.projectsDictItems ??= dictToItems(targetRecord['projects'])
+        return memo.projectsDictItems
+    }
+    return undefined
+}
+
+export function getMemoDictItems(
+    targetRecord: Record<string, unknown>,
+    memo: ResultProxyMemo
+): unknown[] | undefined {
+    if (isDictLike(targetRecord)) {
+        memo.dictItems ??= dictToItems(targetRecord)
+        return memo.dictItems
+    }
+    return undefined
+}
+
 const isObject = (val: unknown): val is Record<string, unknown> =>
     typeof val === 'object' && val !== null && !Array.isArray(val)
 

@@ -31,7 +31,7 @@ import {
     type SharedAnchorPeer,
     type StaleAnchorSummary,
 } from './graph-pivots.js'
-import { CN_TAG_CTE_SQL, notInTagCteSql } from './graph-pivots-signals.js'
+import { CN_TAG_CTE_SQL } from './graph-pivots-signals.js'
 import {
     queryRepoMapAnchors,
     type RepoMapAnchorSummary,
@@ -214,7 +214,7 @@ export class RelationshipsManager {
         if (!Number.isSafeInteger(limit) || limit <= 0) return []
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
-        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0 AND ${notInTagCteSql('endpoint', 'cn_tag')}`
+        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0`
         const peerFilter = scoped
             ? `${baseActiveFilter} AND endpoint.workspace_id = ? AND peer.workspace_id = ?`
             : baseActiveFilter
@@ -243,6 +243,10 @@ export class RelationshipsManager {
                          UNION ALL
                          ${linkTo}
                      ) counts
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM cn_tag ct
+                         CROSS JOIN entry_tags et ON et.entry_id = counts.entry_id AND et.tag_id = ct.id
+                     )
                      GROUP BY counts.entry_id
                      ORDER BY total_links DESC, counts.entry_id DESC
                      LIMIT ?

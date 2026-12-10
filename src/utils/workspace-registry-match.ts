@@ -150,17 +150,24 @@ function matchKeyCaseInsensitive(
     return slugMatch ?? undefined
 }
 
+const KEYWORD_ALIAS_TO_CANONICAL: ReadonlyMap<string, string> = (() => {
+    const map = new Map<string, string>()
+    for (const [canonicalKey, aliases] of Object.entries(PROJECT_KEYWORD_ALIASES)) {
+        for (const alias of aliases) {
+            const lower = alias.toLowerCase()
+            if (!map.has(lower)) map.set(lower, canonicalKey)
+        }
+    }
+    return map
+})()
+
 function matchAliasInTable(
     tokenLower: string,
     registry: Record<string, RegistryEntry | undefined>
 ): string | undefined {
-    for (const [canonicalKey, aliases] of Object.entries(PROJECT_KEYWORD_ALIASES)) {
-        if (aliases.some((a) => a.toLowerCase() === tokenLower)) {
-            const matched = matchKeyCaseInsensitive(canonicalKey, registry)
-            if (matched !== undefined) return matched
-        }
-    }
-    return undefined
+    const canonicalKey = KEYWORD_ALIAS_TO_CANONICAL.get(tokenLower)
+    if (canonicalKey === undefined) return undefined
+    return matchKeyCaseInsensitive(canonicalKey, registry)
 }
 
 export function findCanonicalRegistryKey(

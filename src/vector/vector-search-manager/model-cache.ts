@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
 
@@ -129,7 +130,80 @@ export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolea
     }
 }
 
+export async function isModelCachedOnDiskAsync(cacheDir: string, modelName: string): Promise<boolean> {
+    try {
+        const modelParts = modelName.split('/')
+        const onnxPath = path.join(cacheDir, ...modelParts, 'onnx', 'model.onnx')
+        const configPath = path.join(cacheDir, ...modelParts, 'config.json')
+        await Promise.all([fs.promises.access(onnxPath), fs.promises.access(configPath)])
+        return true
+    } catch {
+        return false
+    }
+}
+
 export function isTransientFileLockError(err: unknown): boolean {
     const msg = err instanceof Error ? err.message : String(err)
     return msg.includes('EPERM') || msg.includes('EBUSY') || msg.includes('EACCES')
+}
+
+export async function loadPipelineWithRetry(
+    transformersModule: TransformersPipelineModule,
+    modelName: string,
+    cacheDir: string,
+    cachedLocally: boolean,
+    attempt = 1,
+    maxAttempts = 5
+): Promise<unknown> {
+    try {
+        if (attempt > 1 && (cachedLocally || (await isModelCachedOnDiskAsync(cacheDir, modelName)))) {
+            transformersModule.env['allowRemoteModels'] = false
+        }
+        return await transformersModule.pipeline('feature-extraction', modelName, {
+            dtype: 'fp32',
+        })
+    } catch (pipelineErr) {
+        if (attempt < maxAttempts && isTransientFileLockError(pipelineErr)) {
+            transformersModule.env['allowRemoteModels'] = true
+            await new Promise<void>((r) => {
+                const timer = setTimeout(r, MODEL_LOAD_RETRY_DELAY_MS * attempt)
+                timer.unref()
+            })
+            return loadPipelineWithRetry(
+                transformersModule,
+                modelName,
+                cacheDir,
+                cachedLocally,
+                attempt + 1,
+                maxAttempts
+            )
+        }
+        throw pipelineErr
+    }
+}
+
+/** Load the default transformers embedding pipeline and measure dimensions. */
+export async function loadDefaultEmbeddingSession(
+    dbAdapter: IDatabaseAdapter,
+    modelName: string,
+    existingTransformers: TransformersPipelineModule | null,
+    onTransformersLoaded: (mod: TransformersPipelineModule) => void,
+    onPipelineLoaded: (pipeline: unknown) => void
+): Promise<number> {
+    const cacheDir = resolveEmbeddingCacheDir(dbPathFromAdapter(dbAdapter))
+    const transformersModule = existingTransformers ?? (await loadTransformersModule())
+    onTransformersLoaded(transformersModule)
+    const cachedLocally = await isModelCachedOnDiskAsync(cacheDir, modelName)
+    transformersModule.env['allowRemoteModels'] = !cachedLocally
+    transformersModule.env['cacheDir'] = cacheDir
+    transformersModule.env['localModelPath'] = cacheDir
+
+    logger.info(`Loading embedding model: ${modelName}`)
+    const pipeline = await loadPipelineWithRetry(transformersModule, modelName, cacheDir, cachedLocally)
+    onPipelineLoaded(pipeline)
+    logger.info('Embedding model loaded')
+
+    const testVec = await invokeSingleEmbeddingPipeline(pipeline, 'test')
+    logger.info(`Detected ${testVec.length} dimensions for ${modelName}`)
+    return testVec.length
 }

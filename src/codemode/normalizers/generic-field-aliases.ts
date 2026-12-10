@@ -19,13 +19,16 @@ export {
     setScopedProjectRegistryReader,
 } from './project-alias-helpers.js'
 
-const NUMERIC_ID_KEYS = [
-    'entry_id', 'entryId', 'id', 'from_entry_id', 'fromEntryId', 'to_entry_id', 'toEntryId',
-    'project_number', 'projectNumber', 'project_id', 'projectId',
-    'issue_number', 'issueNumber', 'issue_id', 'issueId',
-    'pr_number', 'prNumber', 'pr_id', 'prId', 'pull_number', 'pullNumber', 'pull_request_id', 'pullRequestId',
-    'milestone_number', 'milestoneNumber', 'milestone_id', 'milestoneId', 'offset', 'limit',
-]
+import {
+    AUDIT_LOG_USER_METHODS,
+    GIT_SORT_BY_METHODS,
+    NUMERIC_ID_KEY_SET,
+    SCORE_ALIASES,
+    SIMPLE_FIELD_ALIASES,
+    VALIDATION_FAILED_SET,
+    VALIDATION_NONE_SET,
+    VALIDATION_PASSED_SET,
+} from './generic-field-alias-tables.js'
 
 function isReadonlyAliasKey(key: string): boolean {
     return key.replace(/_/g, '').toLowerCase() === 'readonly'
@@ -327,7 +330,8 @@ export function coerceNumericStringIds(
     obj: Record<string, unknown>,
     methodName?: string
 ): { error: Record<string, unknown> } | undefined {
-    for (const key of NUMERIC_ID_KEYS) {
+    for (const key in obj) {
+        if (!Object.hasOwn(obj, key) || !NUMERIC_ID_KEY_SET.has(key)) continue
         const val = obj[key]
         if (typeof val !== 'string') continue
         const strVal = val.trim()
@@ -381,11 +385,6 @@ export function coerceNumericStringIds(
     return undefined
 }
 
-const AUDIT_LOG_USER_METHODS = new Set(['search_audit_log', 'searchAuditLog'])
-const GIT_SORT_BY_METHODS = new Set([
-    'get_commit_history', 'getCommitHistory', 'search_commits', 'searchCommits',
-])
-
 export function normalizeGenericFieldAliases(
     obj: Record<string, unknown>,
     methodName?: string
@@ -402,17 +401,7 @@ export function normalizeGenericFieldAliases(
 function renameSimpleFieldAliases(obj: Record<string, unknown>, methodName?: string): void {
     const isAuditLog = methodName !== undefined && AUDIT_LOG_USER_METHODS.has(methodName)
     const isGitSort = methodName !== undefined && GIT_SORT_BY_METHODS.has(methodName)
-    for (const [src, dst] of [
-        ['user', 'target_user'],
-        ['severity', 'flag_type'],
-        ['msg', 'message'],
-        ['sort', 'sort_by'],
-        ['sortBy', 'sort_by'],
-        ['orderBy', 'sort_by'],
-        ['order_by', 'sort_by'],
-        ['validation', 'validation_status'],
-        ['validationStatus', 'validation_status'],
-    ] as const) {
+    for (const [src, dst] of SIMPLE_FIELD_ALIASES) {
         if (src === 'user' && isAuditLog) continue
         if (dst === 'sort_by' && isGitSort) continue
         if (obj[src] !== undefined) {
@@ -427,13 +416,7 @@ function renameSimpleFieldAliases(obj: Record<string, unknown>, methodName?: str
 }
 
 function renameScoreAliases(obj: Record<string, unknown>): void {
-    for (const [aliasKey, targetKey] of [
-        ['confidence', 'trust_score'],
-        ['trust', 'trust_score'],
-        ['trustScore', 'trust_score'],
-        ['impact', 'impact_score'],
-        ['impactScore', 'impact_score'],
-    ] as const) {
+    for (const [aliasKey, targetKey] of SCORE_ALIASES) {
         if (obj[aliasKey] !== undefined) {
             const rawScore = obj[aliasKey]
             const normalizedScore =
@@ -453,14 +436,11 @@ function renameScoreAliases(obj: Record<string, unknown>): void {
 function normalizeValidationStatusAlias(obj: Record<string, unknown>): void {
     if (obj['validation_status'] !== undefined && obj['validation_status'] !== null) {
         const vs = typeof obj['validation_status'] === 'string' ? obj['validation_status'].trim().toLowerCase() : obj['validation_status']
-        if (vs === true || (typeof vs === 'string' && ['pass', 'success', 'ok', 'passed', 'validated', 'valid', 'verified', 'true', '1'].includes(vs))) {
+        if (vs === true || (typeof vs === 'string' && VALIDATION_PASSED_SET.has(vs))) {
             obj['validation_status'] = 'passed'
-        } else if (vs === false || (typeof vs === 'string' && ['fail', 'failed', 'error', 'failing', 'false', '0'].includes(vs))) {
+        } else if (vs === false || (typeof vs === 'string' && VALIDATION_FAILED_SET.has(vs))) {
             obj['validation_status'] = 'failed'
-        } else if (
-            typeof vs === 'string' &&
-            ['none', 'null', 'undefined', 'skip', 'skipped', 'unknown', 'pending'].includes(vs)
-        ) {
+        } else if (typeof vs === 'string' && VALIDATION_NONE_SET.has(vs)) {
             obj['validation_status'] = 'none'
         }
     }

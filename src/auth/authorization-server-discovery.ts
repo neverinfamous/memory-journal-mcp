@@ -50,6 +50,7 @@ export class AuthorizationServerDiscovery {
 
     private cachedMetadata: AuthorizationServerMetadata | null = null
     private cacheExpiry = 0
+    private inFlightDiscover: Promise<AuthorizationServerMetadata> | null = null
 
     constructor(config: AuthServerDiscoveryConfig) {
         // Normalize URL (remove trailing slash)
@@ -74,12 +75,26 @@ export class AuthorizationServerDiscovery {
      */
     async discover(): Promise<AuthorizationServerMetadata> {
         if (this.cachedMetadata && Date.now() < this.cacheExpiry) {
-            logger.info('Using cached authorization server metadata', {
-                module: 'AUTH',
-                operation: 'cache-hit',
-            })
+            if (logger.isLevelEnabled('debug')) {
+                logger.debug('Using cached authorization server metadata', {
+                    module: 'AUTH',
+                    operation: 'cache-hit',
+                })
+            }
             return this.cachedMetadata
         }
+
+        if (this.inFlightDiscover !== null) {
+            return this.inFlightDiscover
+        }
+
+        this.inFlightDiscover = this.executeDiscover().finally(() => {
+            this.inFlightDiscover = null
+        })
+        return this.inFlightDiscover
+    }
+
+    private async executeDiscover(): Promise<AuthorizationServerMetadata> {
 
         const metadataUrl = `${this.authServerUrl}/.well-known/oauth-authorization-server`
         const parsedUrl = parseDiscoveryUrl(metadataUrl)

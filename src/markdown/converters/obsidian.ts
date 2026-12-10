@@ -23,6 +23,12 @@ import {
     transformOutsideCodeFences,
 } from './utils.js'
 
+const OBSIDIAN_DATE_RE = /\b(\d{4}-\d{2}-\d{2})\b/
+const OBSIDIAN_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/
+const OBSIDIAN_INLINE_TAG_RE = /(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g
+const OBSIDIAN_EMBED_RE = /!\[\[([^\][\r\n]{1,500})\]\]/g
+const OBSIDIAN_WIKILINK_RE = /\[\[([^\][\r\n]{1,500})\]\]/g
+
 export function convertObsidian(
     content: string,
     filename: string,
@@ -51,7 +57,7 @@ export function convertObsidian(
     }
     if (mjMeta.timestamp === undefined) {
         // Check if filename looks like a daily note (YYYY-MM-DD)
-        const dateMatch = /\b(\d{4}-\d{2}-\d{2})\b/.exec(baseFilename)
+        const dateMatch = OBSIDIAN_DATE_RE.exec(baseFilename)
         if (dateMatch?.[1]) {
             const formatted = formatToISODate(`${dateMatch[1]}T12:00:00Z`)
             if (formatted !== undefined) {
@@ -63,17 +69,17 @@ export function convertObsidian(
     // 2. Process Body Text (ignoring fenced code blocks so snippets/hashes are preserved)
     const processedBody = transformOutsideCodeFences(body, (segment) => {
         if (segment.includes('#')) {
-            const inlineTagMatches = segment.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)
+            const inlineTagMatches = segment.matchAll(OBSIDIAN_INLINE_TAG_RE)
             for (const match of inlineTagMatches) {
                 if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
             }
         }
         let next = segment
         if (next.includes('![[')) {
-            next = next.replace(/!\[\[([^\][\r\n]{1,500})\]\]/g, '> _Embedded: $1_')
+            next = next.replace(OBSIDIAN_EMBED_RE, '> _Embedded: $1_')
         }
         if (next.includes('[[')) {
-            next = next.replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
+            next = next.replace(OBSIDIAN_WIKILINK_RE, (_match: string, inner: string) => {
                 const parts = inner.split('|')
                 return (parts.length > 1 ? parts[1] : parts[0]) ?? ''
             })
@@ -87,7 +93,7 @@ export function convertObsidian(
 
     // 3. Heuristic Entry Type Inference
     if (!defaultEntryType) {
-        if (filename.toLowerCase().includes('daily') || (/^\d{4}-\d{2}-\d{2}/.exec(baseFilename))) {
+        if (filename.toLowerCase().includes('daily') || (OBSIDIAN_DATE_PREFIX_RE.exec(baseFilename))) {
             mjMeta.entry_type = 'standup'
         } else if (mergedTags.has('decision') || mergedTags.has('adr')) {
             mjMeta.entry_type = 'project_decision'

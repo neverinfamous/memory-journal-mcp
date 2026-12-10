@@ -411,26 +411,33 @@ export async function runCheckEntryStaleness(
                 ? Math.min(parsed.limit, maxPerWorkspace)
                 : defaultMaxRecentEntries
         const maxCommitsPerAnchor = targetWorkspaces.length > 1 ? 5 : 25
-        const outcomes = await awaitAllSettledOrThrow(
-            targetWorkspaces.map((wsId) =>
-                evaluateWorkspaceAnchors({
-                    db: context.db,
-                    wsId,
-                    rawWs,
-                    rawProj,
-                    resolvedEntryId,
-                    includeInvalidated,
-                    includeDownstreamImpact,
-                    ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
-                    registry,
-                    ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
-                    maxRecentEntries,
-                    maxCommitsPerAnchor,
-                    countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),
-                    ...(prefetchCommits !== undefined ? { prefetchCommitsSince: prefetchCommits } : {}),
-                })
+        const WORKSPACE_STALENESS_CONCURRENCY = 4
+        const outcomes: Awaited<ReturnType<typeof evaluateWorkspaceAnchors>>[] = []
+        for (let i = 0; i < targetWorkspaces.length; i += WORKSPACE_STALENESS_CONCURRENCY) {
+            const batch = targetWorkspaces.slice(i, i + WORKSPACE_STALENESS_CONCURRENCY)
+            // eslint-disable-next-line no-await-in-loop -- bounded workspace concurrency prevents git subprocess thrashing on wildcard '*'
+            const batchOutcomes = await awaitAllSettledOrThrow(
+                batch.map((wsId) =>
+                    evaluateWorkspaceAnchors({
+                        db: context.db,
+                        wsId,
+                        rawWs,
+                        rawProj,
+                        resolvedEntryId,
+                        includeInvalidated,
+                        includeDownstreamImpact,
+                        ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
+                        registry,
+                        ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
+                        maxRecentEntries,
+                        maxCommitsPerAnchor,
+                        countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),
+                        ...(prefetchCommits !== undefined ? { prefetchCommitsSince: prefetchCommits } : {}),
+                    })
+                )
             )
-        )
+            outcomes.push(...batchOutcomes)
+        }
         return formatStalenessResponse(targetWorkspaces, outcomes)
     } catch (err) {
         return formatHandlerError(err)

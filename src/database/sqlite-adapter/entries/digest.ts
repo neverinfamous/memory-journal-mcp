@@ -356,24 +356,23 @@ export function getLatestAnalyticsSnapshot(
          LIMIT 5`
         )
         .all(workspaceSnapshotType(type, workspaceId))
-    const candidates: { id: number; createdAt: string; data: Record<string, unknown> }[] = []
-    for (const row of rows) {
-        const data = parseSnapshotData(row.data, row.id)
-        if (data !== null) {
-            candidates.push({
-                id: row.id,
-                createdAt: normalizeSqliteUtcTimestamp(row.created_at),
-                data,
-            })
-        }
-    }
-    candidates.sort((a, b) => {
+    const normalized = rows.map((row) => ({
+        row,
+        createdAt: normalizeSqliteUtcTimestamp(row.created_at),
+    }))
+    normalized.sort((a, b) => {
         const aMs = Date.parse(a.createdAt)
         const bMs = Date.parse(b.createdAt)
         if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
-        return b.id - a.id
+        return b.row.id - a.row.id
     })
-    return candidates[0] ?? null
+    for (const item of normalized) {
+        const data = parseSnapshotData(item.row.data, item.row.id)
+        if (data !== null) {
+            return { id: item.row.id, createdAt: item.createdAt, data }
+        }
+    }
+    return null
 }
 
 /**

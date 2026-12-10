@@ -16,6 +16,7 @@ import {
 import {
     appendDateRangeFilters,
     appendExcludedTagFilters,
+    buildExcludedTagsCte,
     buildImportanceSeedExtras,
     decodeDateRangeCursor,
 } from './date-range-filters.js'
@@ -55,21 +56,21 @@ function getRecentEntriesByImportance(
     const importanceExpr = buildImportanceSqlExpression()
     const scoped = workspaceId !== '*'
     const hasProject = projectNumber !== undefined
-    const extraConds: string[] = []
-    const extraParams: unknown[] = []
-    appendExcludedTagFilters(extraConds, extraParams, excludeTags, 240, 'memory_journal')
+    const exclCte = buildExcludedTagsCte(excludeTags, 'memory_journal', 240)
+    const extraConds = exclCte !== undefined ? exclCte.conds : []
     const hasWsCte = scoped || hasProject || !includeArchived || extraConds.length > 0
-    const cte = buildImportanceCte(scoped, {
+    const baseCte = buildImportanceCte(scoped, {
         projectNumber: hasProject,
         includeArchived,
         extraConds,
     })
+    const cte = exclCte !== undefined ? `${exclCte.cteSql},\n            ${baseCte}` : baseCte
 
     const fetchLimit = limit > 0 ? limit + 1 : limit
-    const params: unknown[] = []
+    const params: unknown[] = [...(exclCte !== undefined ? exclCte.cteParams : [])]
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
-    params.push(...extraParams, fetchLimit, actualOffset)
+    params.push(fetchLimit, actualOffset)
 
     const topFromClause = hasWsCte
         ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`

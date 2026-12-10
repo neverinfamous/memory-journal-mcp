@@ -53,7 +53,8 @@ const byteLengthDescriptors = [
 
 function readBufferByteLengthFromDescriptors(buf: unknown): number {
     if (buf === null || typeof buf !== 'object') return 0
-    for (const desc of byteLengthDescriptors.slice(1)) {
+    for (let i = 1; i < byteLengthDescriptors.length; i++) {
+        const desc = byteLengthDescriptors[i]
         if (desc === undefined) continue
         try {
             const len: unknown = desc.get?.call(buf)

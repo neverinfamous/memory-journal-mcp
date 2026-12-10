@@ -48,37 +48,36 @@ interface CandidateScope {
     scopedProject: number | undefined
 }
 
-const tagExclusionSql = (
-    idColumn: string,
-    tags: string[]
-): { sql: string; params: string[] } => {
-    if (tags.length === 0) return { sql: '', params: [] }
-    if (tags.length > 240) {
+function buildExcludedTagsCte(tags: string[]): { cteSql: string; params: string[] } | undefined {
+    if (tags.length === 0) return undefined
+    const lowered = tags.map((t) => t.toLowerCase())
+    if (lowered.length > 240) {
         return {
-            sql: `AND NOT EXISTS (
-                SELECT 1 FROM entry_tags
-                JOIN tags ON tags.id = entry_tags.tag_id
-                WHERE entry_tags.entry_id = ${idColumn}
-                  AND LOWER(tags.name) IN (SELECT value FROM json_each(?))
+            cteSql: `excl_tags AS MATERIALIZED (
+                SELECT id FROM tags WHERE LOWER(name) IN (SELECT value FROM json_each(?))
             )`,
-            params: [JSON.stringify(tags)],
+            params: [JSON.stringify(lowered)],
         }
     }
-    const parts: string[] = []
+    const branches: string[] = []
     const params: string[] = []
-    for (const chunk of bucketInParams(tags, SCOPED_IN_PARAM_BUCKETS)) {
-        parts.push(
-            `AND NOT EXISTS (
-                SELECT 1 FROM entry_tags
-                JOIN tags ON tags.id = entry_tags.tag_id
-                WHERE entry_tags.entry_id = ${idColumn}
-                  AND LOWER(tags.name) IN (${chunk.placeholders})
-            )`
-        )
+    for (const chunk of bucketInParams(lowered, SCOPED_IN_PARAM_BUCKETS)) {
+        branches.push(`SELECT id FROM tags WHERE LOWER(name) IN (${chunk.placeholders})`)
         params.push(...chunk.params)
     }
-    return { sql: parts.join('\n'), params }
+    return {
+        cteSql: `excl_tags AS MATERIALIZED (${branches.join(' UNION ')})`,
+        params,
+    }
 }
+
+const tagExclusionSql = (idColumn: string, hasExcludedTags: boolean): string =>
+    hasExcludedTags
+        ? `AND NOT EXISTS (
+                SELECT 1 FROM excl_tags ct
+                CROSS JOIN entry_tags et ON et.entry_id = ${idColumn} AND et.tag_id = ct.id
+            )`
+        : ''
 
 function resolveLifecycleUpperIso(options: LifecycleOptions): string | undefined {
     const activeDays: number[] = []
@@ -136,22 +135,26 @@ function ageRangeFilter(
     }
 }
 
-function buildHardDeleteQuery(options: LifecycleOptions, scope: CandidateScope): CandidateQuery {
-    const { excludeTags, scopedWorkspace, scopedProject } = scope
+function buildHardDeleteQuery(
+    options: LifecycleOptions,
+    scope: CandidateScope,
+    exclCte: { cteSql: string; params: string[] } | undefined
+): CandidateQuery {
+    const { scopedWorkspace, scopedProject } = scope
     const age = ageRangeFilter('deleted_at', options.hardDeleteOlderThanDays)
-    const tagExclusion = tagExclusionSql('id', excludeTags)
-    const sql = `
-            SELECT id, CAST((julianday('now') - julianday(deleted_at)) AS INTEGER) as age_days
+    const tagExclusion = tagExclusionSql('id', exclCte !== undefined)
+    const ctePrefix = exclCte !== undefined ? `WITH ${exclCte.cteSql}\n            ` : ''
+    const sql = `${ctePrefix}SELECT id, CAST((julianday('now') - julianday(deleted_at)) AS INTEGER) as age_days
             FROM memory_journal
             WHERE deleted_at IS NOT NULL
               ${age.sql}
-              ${tagExclusion.sql}
+              ${tagExclusion}
               ${scopedWorkspace !== undefined ? 'AND workspace_id = ?' : ''}
               ${scopedProject !== undefined ? 'AND project_number = ?' : ''}
         `
     const params: unknown[] = [
+        ...(exclCte !== undefined ? exclCte.params : []),
         ...age.params,
-        ...tagExclusion.params,
         ...(scopedWorkspace !== undefined ? [scopedWorkspace] : []),
         ...(scopedProject !== undefined ? [scopedProject] : []),
     ]
@@ -162,11 +165,12 @@ function buildPruneQuery(
     options: LifecycleOptions,
     scope: CandidateScope,
     importanceExpr: string,
-    hasSeedCte: boolean
+    hasSeedCte: boolean,
+    hasExcludedTags: boolean
 ): CandidateQuery {
-    const { excludeTags, scopedWorkspace, scopedProject } = scope
+    const { scopedWorkspace, scopedProject } = scope
     const age = ageRangeFilter('e.timestamp', options.pruneOlderThanDays)
-    const tagExclusion = tagExclusionSql('e.id', excludeTags)
+    const tagExclusion = tagExclusionSql('e.id', hasExcludedTags)
     const fromClause = hasSeedCte
         ? 'FROM seed_entries s CROSS JOIN memory_journal e ON e.id = s.id'
         : 'FROM memory_journal e'
@@ -185,12 +189,11 @@ function buildPruneQuery(
               AND e.significance_type IS NULL
               AND COALESCE(e.impact_score, 0.0) < 0.5
               AND COALESCE(rs.rel_count, 0) = 0
-              ${tagExclusion.sql}${scopeSql}
+              ${tagExclusion}${scopeSql}
         `
     const params: unknown[] = [
         ...age.params,
         options.importanceThreshold,
-        ...tagExclusion.params,
         ...(hasSeedCte || scopedWorkspace === undefined ? [] : [scopedWorkspace]),
         ...(hasSeedCte || scopedProject === undefined ? [] : [scopedProject]),
     ]
@@ -201,11 +204,12 @@ function buildArchiveQuery(
     options: LifecycleOptions,
     scope: CandidateScope,
     importanceExpr: string,
-    hasSeedCte: boolean
+    hasSeedCte: boolean,
+    hasExcludedTags: boolean
 ): CandidateQuery {
-    const { excludeTags, scopedWorkspace, scopedProject } = scope
+    const { scopedWorkspace, scopedProject } = scope
     const age = ageRangeFilter('e.timestamp', options.archiveOlderThanDays)
-    const tagExclusion = tagExclusionSql('e.id', excludeTags)
+    const tagExclusion = tagExclusionSql('e.id', hasExcludedTags)
     const fromClause = hasSeedCte
         ? 'FROM seed_entries s CROSS JOIN memory_journal e ON e.id = s.id'
         : 'FROM memory_journal e'
@@ -221,12 +225,11 @@ function buildArchiveQuery(
             WHERE ${baseWhere}
             ${age.sql}
             AND ${importanceExpr} < ?
-            ${tagExclusion.sql}${scopeSql}
+            ${tagExclusion}${scopeSql}
         `
     const params: unknown[] = [
         ...age.params,
         options.importanceThreshold,
-        ...tagExclusion.params,
         ...(hasSeedCte || scopedWorkspace === undefined ? [] : [scopedWorkspace]),
         ...(hasSeedCte || scopedProject === undefined ? [] : [scopedProject]),
     ]
@@ -252,12 +255,18 @@ export function buildCandidateQueries(options: LifecycleOptions): CandidateQueri
         scope.scopedProject,
         upperIso
     )
+    const exclCte = buildExcludedTagsCte(scope.excludeTags)
+    const combinedCte =
+        exclCte !== undefined ? `${cte.trimEnd().replace(/,\s*$/, '')},\n        ${exclCte.cteSql}` : cte
+    const combinedCteParams =
+        exclCte !== undefined ? [...cteParams, ...exclCte.params] : cteParams
+    const hasExcludedTags = exclCte !== undefined
 
     return {
-        hardDelete: buildHardDeleteQuery(options, scope),
-        prune: buildPruneQuery(options, scope, importanceExpr, hasSeedCte),
-        archive: buildArchiveQuery(options, scope, importanceExpr, hasSeedCte),
-        cte,
-        cteParams,
+        hardDelete: buildHardDeleteQuery(options, scope, exclCte),
+        prune: buildPruneQuery(options, scope, importanceExpr, hasSeedCte, hasExcludedTags),
+        archive: buildArchiveQuery(options, scope, importanceExpr, hasSeedCte, hasExcludedTags),
+        cte: combinedCte,
+        cteParams: combinedCteParams,
     }
 }

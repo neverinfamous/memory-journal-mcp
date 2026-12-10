@@ -40,6 +40,7 @@ export {
     queryEntriesSharingAnchorsBatch,
     type SharedAnchorPeer,
 } from './graph-pivots-anchors.js'
+export { queryEntryIdsByCommitShas } from './graph-pivots-commits.js'
 
 export interface ActiveThreadRow {
     entryId: number
@@ -313,44 +314,6 @@ export function queryRecentLinkageStats(
         )
         .get(...params)
     return { recentEntries: row?.recent ?? 0, unlinkedEntries: row?.unlinked ?? 0 }
-}
-
-/**
- * Map commit SHAs (full or abbreviated, case-insensitive) to the earliest live entry whose
- * `auto_context.commits` contains them. The earliest entry is normally the commit narrative,
- * which is more specific than a later session summary listing the same SHA.
- */
-export function queryEntryIdsByCommitShas(
-    db: Database,
-    shas: readonly string[],
-    workspaceId?: string
-): Map<string, number> {
-    const result = new Map<string, number>()
-    const wanted = [...new Set(shas.map((s) => s.trim().toLowerCase()).filter((s) => /^[0-9a-f]{7,40}$/.test(s)))]
-    if (wanted.length === 0) return result
-    const { scoped, id: ws } = scopeOf(workspaceId)
-    const entryWs = scoped ? ' AND workspace_id = ?' : ''
-    const params: unknown[] = scoped ? [ws, JSON.stringify(wanted)] : [JSON.stringify(wanted)]
-    const rows = db
-        .prepare<unknown[], { wanted: string; entry_id: number }>(
-            `WITH ctx AS MATERIALIZED (
-                 SELECT id, auto_context FROM memory_journal
-                 WHERE deleted_at IS NULL${entryWs}
-                   AND auto_context IS NOT NULL AND auto_context LIKE '%"commits"%'
-                   AND json_valid(auto_context) AND json_type(auto_context, '$.commits') = 'array'
-             )
-             SELECT s.value AS wanted, MIN(ctx.id) AS entry_id
-             FROM ctx, json_each(ctx.auto_context, '$.commits') j, json_each(?) s
-             WHERE j.type = 'text' AND length(trim(j.value)) >= 7
-               AND (
-                   substr(lower(trim(j.value)), 1, length(s.value)) = s.value
-                   OR (length(trim(j.value)) < length(s.value) AND substr(s.value, 1, length(trim(j.value))) = lower(trim(j.value)))
-               )
-             GROUP BY s.value`
-        )
-        .all(...params)
-    for (const row of rows) result.set(row.wanted, row.entry_id)
-    return result
 }
 
 function fetchEdgeEndpointNodes(

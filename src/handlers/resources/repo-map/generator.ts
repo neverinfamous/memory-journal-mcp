@@ -9,7 +9,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo-map-anchors.js'
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import { assertSafeDirectoryPathAsync } from '../../../utils/path-safety-async.js'
-import { assertOperatorPathNotSymlinkEscapeAsync } from '../core/utilities-skills.js'
+import { assertOperatorPathNotSymlinkEscapeAsync } from '../../../utils/operator-path-safety.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import { fetchGitRecencyAsync } from './git-recency.js'
 import {

@@ -7,7 +7,6 @@ import type { RpcRequest, RpcResponse } from './types.js'
 import { runWithRpcExecutionOverrides, type RpcExecutionOverrides } from './rpc-context.js'
 import {
     markValidatedToolInput,
-    exceedsMaxToolInputElements,
     resolveEffectiveMaxToolInputElements,
 } from '../utils/tool-input-bounds.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
@@ -185,22 +184,14 @@ function prepareSafeRpcArgs(
     const rawArgs = Array.isArray(req.args) ? req.args : []
     if (rawArgs.length === 0) return { ok: true, args: rawArgs }
     const maxElements = resolveEffectiveMaxToolInputElements(configuredMaxToolInputElements)
-    if (exceedsMaxToolInputElements(rawArgs, maxElements)) {
-        return {
-            ok: false,
-            result: {
-                success: false,
-                error: `Tool input exceeds maximum of ${String(maxElements)} elements.`,
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                recoverable: false,
-            },
-        }
-    }
     const byteLimitErr = checkSerializedByteLimit(
         rawArgs,
         MAX_RPC_ARGS_BYTES,
-        `Tool input exceeds maximum serialized size of ${String(MAX_RPC_ARGS_BYTES)} bytes.`
+        `Tool input exceeds maximum serialized size of ${String(MAX_RPC_ARGS_BYTES)} bytes.`,
+        {
+            maxElements,
+            errorMsg: `Tool input exceeds maximum of ${String(maxElements)} elements.`,
+        }
     )
     if (byteLimitErr !== null) {
         return {

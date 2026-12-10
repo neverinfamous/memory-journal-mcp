@@ -60,17 +60,22 @@ export function getLatestEntryPerProject(
                 entry_type: string
             }
         >(
-            `SELECT workspace_id, project_number, id, timestamp, entry_type
-             FROM (
-                 SELECT workspace_id, project_number, id, timestamp, entry_type,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY workspace_id, project_number
-                            ORDER BY timestamp DESC, id DESC
-                        ) AS rn
-                 FROM memory_journal
-                 WHERE deleted_at IS NULL AND project_number IS NOT NULL
+            `WITH top_ids AS MATERIALIZED (
+                 SELECT workspace_id, project_number, id, timestamp
+                 FROM (
+                     SELECT workspace_id, project_number, id, timestamp,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY workspace_id, project_number
+                                ORDER BY timestamp DESC, id DESC
+                            ) AS rn
+                     FROM memory_journal
+                     WHERE deleted_at IS NULL AND project_number IS NOT NULL
+                 )
+                 WHERE rn = 1
              )
-             WHERE rn = 1`
+             SELECT top.workspace_id, top.project_number, top.id, top.timestamp, m.entry_type
+             FROM top_ids top
+             CROSS JOIN memory_journal m ON m.id = top.id`
         )
         .all()
     const map = new Map<string, { id: number; timestamp: string; entryType: string }>()

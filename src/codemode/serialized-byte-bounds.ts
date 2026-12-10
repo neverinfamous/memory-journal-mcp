@@ -24,13 +24,20 @@ const sharedArrayBufferByteLengthDesc =
 function readIntrinsicBufferBytes(val: object): number | null {
     const readBufSize = (buf: unknown): number | null => {
         if (buf === null || typeof buf !== 'object') return null
-        for (const desc of [arrayBufferByteLengthDesc, sharedArrayBufferByteLengthDesc]) {
-            if (desc?.get === undefined) continue
+        if (arrayBufferByteLengthDesc?.get !== undefined) {
             try {
-                const n: unknown = desc.get.call(buf)
+                const n: unknown = arrayBufferByteLengthDesc.get.call(buf)
                 if (typeof n === 'number' && Number.isFinite(n) && n >= 0) return n
             } catch {
-                // Try next descriptor
+                // Try SharedArrayBuffer descriptor
+            }
+        }
+        if (sharedArrayBufferByteLengthDesc?.get !== undefined) {
+            try {
+                const n: unknown = sharedArrayBufferByteLengthDesc.get.call(buf)
+                if (typeof n === 'number' && Number.isFinite(n) && n >= 0) return n
+            } catch {
+                // Not a SharedArrayBuffer
             }
         }
         return null
@@ -45,12 +52,32 @@ function readIntrinsicBufferBytes(val: object): number | null {
     return null
 }
 
+export interface SerializedElementBudget {
+    count: number
+    max: number
+}
+
+export interface SerializedByteBoundsResult {
+    lowerBytes: number
+    exactBytes: number | null
+    circular?: boolean
+    overDepth?: boolean
+    overElements?: boolean
+}
+
+function consumeElementBudget(budget: SerializedElementBudget | undefined): boolean {
+    if (budget === undefined || !Number.isFinite(budget.max) || budget.max <= 0) return false
+    budget.count++
+    return budget.count > budget.max
+}
+
 function estimateErrorByteBounds(
     val: object,
     limitBytes: number,
     seen: Set<unknown>,
-    depth: number
-): { lowerBytes: number; exactBytes: number | null; circular?: boolean; overDepth?: boolean } {
+    depth: number,
+    elementBudget?: SerializedElementBudget
+): SerializedByteBoundsResult {
     let errLower = 2
     for (const field of ['message', 'stack'] as const) {
         const s: unknown = Reflect.get(val, field)
@@ -59,8 +86,8 @@ function estimateErrorByteBounds(
     for (const extraField of ['cause', 'errors'] as const) {
         const extra: unknown = Reflect.get(val, extraField)
         if (extra !== undefined) {
-            const sub = estimateSerializedByteBounds(extra, limitBytes, seen, depth + 1)
-            if (sub.circular === true || sub.overDepth === true) return sub
+            const sub = estimateSerializedByteBounds(extra, limitBytes, seen, depth + 1, elementBudget)
+            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
             errLower += sub.lowerBytes
         }
     }
@@ -72,8 +99,9 @@ function estimateCollectionByteBounds(
     val: object,
     limitBytes: number,
     seen: Set<unknown>,
-    depth: number
-): { lowerBytes: number; exactBytes: number | null; circular?: boolean; overDepth?: boolean } | null {
+    depth: number,
+    elementBudget?: SerializedElementBudget
+): SerializedByteBoundsResult | null {
     if (utilTypes.isStringObject(val)) {
         const prim = String.prototype.valueOf.call(val)
         const rawBytes = Buffer.byteLength(prim, 'utf-8')
@@ -91,10 +119,10 @@ function estimateCollectionByteBounds(
     if (utilTypes.isMap(val)) {
         let mapLower = 2
         for (const [k, v] of Map.prototype.entries.call(val)) {
-            const subK = estimateSerializedByteBounds(k, limitBytes, seen, depth + 1)
-            if (subK.circular === true || subK.overDepth === true) return subK
-            const subV = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1)
-            if (subV.circular === true || subV.overDepth === true) return subV
+            const subK = estimateSerializedByteBounds(k, limitBytes, seen, depth + 1, elementBudget)
+            if (subK.circular === true || subK.overDepth === true || subK.overElements === true) return subK
+            const subV = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
+            if (subV.circular === true || subV.overDepth === true || subV.overElements === true) return subV
             mapLower += subK.lowerBytes + subV.lowerBytes
             if (mapLower > limitBytes) {
                 seen.delete(val)
@@ -107,8 +135,8 @@ function estimateCollectionByteBounds(
     if (utilTypes.isSet(val)) {
         let setLower = 2
         for (const item of Set.prototype.values.call(val)) {
-            const sub = estimateSerializedByteBounds(item, limitBytes, seen, depth + 1)
-            if (sub.circular === true || sub.overDepth === true) return sub
+            const sub = estimateSerializedByteBounds(item, limitBytes, seen, depth + 1, elementBudget)
+            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
             setLower += sub.lowerBytes
             if (setLower > limitBytes) {
                 seen.delete(val)
@@ -121,12 +149,63 @@ function estimateCollectionByteBounds(
     return null
 }
 
+function estimateArrayOrObjectByteBounds(
+    val: object,
+    limitBytes: number,
+    seen: Set<unknown>,
+    depth: number,
+    elementBudget?: SerializedElementBudget
+): SerializedByteBoundsResult {
+    let lowerBytes = 2
+    let exactUpper: number | null = 2
+    if (Array.isArray(val)) {
+        for (let i = 0; i < val.length; i++) {
+            const sub = estimateSerializedByteBounds(val[i], limitBytes, seen, depth + 1, elementBudget)
+            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
+            lowerBytes += sub.lowerBytes + (i > 0 ? 1 : 0)
+            if (lowerBytes > limitBytes) {
+                seen.delete(val)
+                return { lowerBytes, exactBytes: null }
+            }
+            exactUpper =
+                exactUpper !== null && sub.exactBytes !== null ? exactUpper + sub.exactBytes + 1 : null
+        }
+    } else {
+        let first = true
+        for (const k in val) {
+            if (!Object.hasOwn(val, k)) continue
+            const v: unknown = Reflect.get(val, k)
+            if (v === undefined) continue
+            const rawKeyBytes = Buffer.byteLength(k, 'utf-8')
+            const keyBytes = rawKeyBytes + 3
+            const sub = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1, elementBudget)
+            if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
+            lowerBytes += keyBytes + sub.lowerBytes + (first ? 0 : 1)
+            first = false
+            if (lowerBytes > limitBytes) {
+                seen.delete(val)
+                return { lowerBytes, exactBytes: null }
+            }
+            exactUpper =
+                exactUpper !== null && sub.exactBytes !== null
+                    ? exactUpper + rawKeyBytes * 6 + 3 + sub.exactBytes + 1
+                    : null
+        }
+    }
+    seen.delete(val)
+    return { lowerBytes, exactBytes: exactUpper }
+}
+
 export function estimateSerializedByteBounds(
     val: unknown,
     limitBytes: number,
     seen: Set<unknown>,
-    depth = 0
-): { lowerBytes: number; exactBytes: number | null; circular?: boolean; overDepth?: boolean } {
+    depth = 0,
+    elementBudget?: SerializedElementBudget
+): SerializedByteBoundsResult {
+    if (consumeElementBudget(elementBudget)) {
+        return { lowerBytes: 0, exactBytes: null, overElements: true }
+    }
     if (val === null || val === undefined) return { lowerBytes: 4, exactBytes: 4 }
     if (typeof val === 'string') {
         const rawBytes = Buffer.byteLength(val, 'utf-8')
@@ -154,59 +233,36 @@ export function estimateSerializedByteBounds(
             : { lowerBytes: 2, exactBytes: bufferBytes * 4 + 2 }
     }
 
-    const collectionBounds = estimateCollectionByteBounds(val, limitBytes, seen, depth)
+    const collectionBounds = estimateCollectionByteBounds(val, limitBytes, seen, depth, elementBudget)
     if (collectionBounds !== null) return collectionBounds
 
     if (utilTypes.isNativeError(val)) {
-        return estimateErrorByteBounds(val, limitBytes, seen, depth)
+        return estimateErrorByteBounds(val, limitBytes, seen, depth, elementBudget)
     }
 
-    let lowerBytes = 2
-    let exactUpper: number | null = 2
-    if (Array.isArray(val)) {
-        for (let i = 0; i < val.length; i++) {
-            const sub = estimateSerializedByteBounds(val[i], limitBytes, seen, depth + 1)
-            if (sub.circular === true || sub.overDepth === true) return sub
-            lowerBytes += sub.lowerBytes + (i > 0 ? 1 : 0)
-            if (lowerBytes > limitBytes) {
-                seen.delete(val)
-                return { lowerBytes, exactBytes: null }
-            }
-            exactUpper =
-                exactUpper !== null && sub.exactBytes !== null ? exactUpper + sub.exactBytes + 1 : null
-        }
-    } else {
-        let first = true
-        for (const k in val) {
-            if (!Object.hasOwn(val, k)) continue
-            const v: unknown = Reflect.get(val, k)
-            if (v === undefined) continue
-            const rawKeyBytes = Buffer.byteLength(k, 'utf-8')
-            const keyBytes = rawKeyBytes + 3
-            const sub = estimateSerializedByteBounds(v, limitBytes, seen, depth + 1)
-            if (sub.circular === true || sub.overDepth === true) return sub
-            lowerBytes += keyBytes + sub.lowerBytes + (first ? 0 : 1)
-            first = false
-            if (lowerBytes > limitBytes) {
-                seen.delete(val)
-                return { lowerBytes, exactBytes: null }
-            }
-            exactUpper =
-                exactUpper !== null && sub.exactBytes !== null
-                    ? exactUpper + rawKeyBytes * 6 + 3 + sub.exactBytes + 1
-                    : null
-        }
-    }
-    seen.delete(val)
-    return { lowerBytes, exactBytes: exactUpper }
+    return estimateArrayOrObjectByteBounds(val, limitBytes, seen, depth, elementBudget)
 }
 
-export function checkSerializedByteLimit(val: unknown, limitBytes: number, errorMsg: string): string | null {
+export function checkSerializedByteLimit(
+    val: unknown,
+    limitBytes: number,
+    errorMsg: string,
+    elementLimit?: { maxElements: number; errorMsg: string }
+): string | null {
     try {
         if (typeof val === 'string') {
             return Buffer.byteLength(val, 'utf-8') > limitBytes ? errorMsg : null
         }
-        const bounds = estimateSerializedByteBounds(val, limitBytes, new Set())
+        const elementBudget: SerializedElementBudget | undefined =
+            elementLimit !== undefined &&
+            Number.isFinite(elementLimit.maxElements) &&
+            elementLimit.maxElements > 0
+                ? { count: 0, max: elementLimit.maxElements }
+                : undefined
+        const bounds = estimateSerializedByteBounds(val, limitBytes, new Set(), 0, elementBudget)
+        if (bounds.overElements === true && elementLimit !== undefined) {
+            return elementLimit.errorMsg
+        }
         if (bounds.circular === true) {
             return 'Security validation failed: Invalid non-serializable payload object'
         }

@@ -218,6 +218,38 @@ function appendExcludedTagFiltersFromExpanded(
 }
 
 /**
+ * Build a materialized `excl_tags` CTE for CTE-backed queries (`getRecentEntriesByImportance`).
+ */
+export function buildExcludedTagsCte(
+    excludeTags: readonly string[] | undefined,
+    tableAlias = 'e',
+    maxInline = 240
+): { cteSql: string; cteParams: unknown[]; conds: string[] } | undefined {
+    if (excludeTags === undefined || excludeTags.length === 0) return undefined
+    const expandedExcluded = expandTagFilterValues(excludeTags)
+    if (expandedExcluded.length === 0) return undefined
+    const lowered = expandedExcluded.map((t) => t.toLowerCase())
+    const idExpr = tableAlias !== '' ? `${tableAlias}.id` : 'memory_journal.id'
+    const membership = chunkedInPredicate(
+        lowered,
+        (placeholders) => `LOWER(name) IN (${placeholders})`,
+        'OR',
+        maxInline
+    )
+    const conds = [
+        `NOT EXISTS (SELECT 1 FROM excl_tags ct CROSS JOIN entry_tags et ON et.entry_id = ${idExpr} AND et.tag_id = ct.id)`,
+    ]
+    if (excludesCommitNarrative(expandedExcluded)) {
+        conds.push(legacyCommitExclusionSql(tableAlias))
+    }
+    return {
+        cteSql: `excl_tags AS MATERIALIZED (SELECT id FROM tags WHERE ${membership.sql})`,
+        cteParams: membership.params,
+        conds,
+    }
+}
+
+/**
  * Append `excludeTags` (plus legacy commit-narrative exclusion) onto `conditions`/`params`.
  */
 export function appendExcludedTagFilters(
