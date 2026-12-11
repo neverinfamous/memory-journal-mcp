@@ -204,17 +204,21 @@ export function extractNumericMetadata(val: string): number | string | undefined
   // [INTENT]: Fast-path numeric trailer strings (e.g., "0.8", "1", "-5") before lowercasing or JSON parsing.
   const firstCode = trimmed.charCodeAt(0);
   if ((firstCode >= 48 && firstCode <= 57) || firstCode === 45 || firstCode === 43 || firstCode === 46) {
-    const n = Number(trimmed);
-    if (!Number.isNaN(n)) return Number.isFinite(n) ? n : undefined;
+    if (FINITE_DECIMAL_RE.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isFinite(n) ? n : undefined;
+    }
   }
 
-  if (trimmed.length <= 8) {
+  if (trimmed.length <= 9) {
     switch (trimmed.toLowerCase()) {
       case 'high': return IMPACT_HIGH;
       case 'medium': return IMPACT_MEDIUM;
       case 'low': return IMPACT_LOW;
       case 'nan':
-      case 'infinity': return undefined;
+      case 'infinity':
+      case '+infinity':
+      case '-infinity': return undefined;
       default: break;
     }
   }

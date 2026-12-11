@@ -86,6 +86,7 @@ function parseGitConfigOutput(raw: string): ParsedGitConfig {
   return { drivers, userConfigRaw: userLines.join('\n'), clearExcludesFile, ...(worktree !== undefined ? { worktree } : {}) };
 }
 
+// [INVARIANT]: Relative GIT_WORK_TREE resolves against cwd, whereas relative core.worktree resolves against $GIT_DIR (.git).
 function resolveWorktreeCandidate(cwd: string, realCwd: string, rawWt: string, fromEnv: boolean, env: NodeJS.ProcessEnv): string {
   if (path.isAbsolute(rawWt)) return path.resolve(rawWt);
   if (fromEnv) return path.resolve(realCwd, rawWt);

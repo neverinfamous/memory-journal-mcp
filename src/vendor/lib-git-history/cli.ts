@@ -178,6 +178,12 @@ function validateCliValues(values: ParsedCliValues): CliArgs {
   if (out.cwds && out.cwds.length > 1 && !out.uncommitted) {
     throw new Error('Multiple --cwd flags are only supported with --uncommitted.');
   }
+  if (out['files-only'] && !out.uncommitted) {
+    throw new Error('--files-only is only supported with --uncommitted.');
+  }
+  if (out.search && out.grep) {
+    throw new Error('Cannot combine --search and --grep; use one or the other.');
+  }
   return out;
 }
 
@@ -208,9 +214,6 @@ export function parseArguments(): CliArgs {
     if (values.after !== undefined) parseSafeStringArg(values.after, 'after');
     if (values.before && !values.until) values.until = values.before;
     if (values.after && !values.since) values.since = values.after;
-
-    delete values.before;
-    delete values.after;
     if (typeof values.format === 'string') {
       values.format = values.format.replace(/^["']|["']$/g, '');
     }

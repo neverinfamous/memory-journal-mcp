@@ -425,7 +425,7 @@ export function parseGitRecord(
   const { rawFiles, trueFileCount, inlineNumstats } = parseFilesBlock(filesBlock, sha, inlineNumstatMode, omitFiles);
 
   const { refs, tags } = parseRefsAndTags(rawRefs.trim());
-  const parents = (!parentsRaw ? [] : !parentsRaw.includes(' ') ? [flattenString(parentsRaw)] : parentsRaw.split(REGEX_WHITESPACE_SPLIT).filter(Boolean).map(flattenString)).slice(0, MAX_ARRAY_LENGTH);
+  const parents = !parentsRaw ? [] : !parentsRaw.includes(' ') ? [flattenString(parentsRaw)] : parentsRaw.split(REGEX_WHITESPACE_SPLIT).filter(Boolean).slice(0, MAX_ARRAY_LENGTH).map(flattenString);
 
   const revertMatch = strippedBody.includes('This reverts commit ') ? strippedBody.match(REGEX_REVERT_COMMIT) : null;
   const isRevert = ((subject.charCodeAt(0) | 32) === 114 && REGEX_REVERT_SUBJECT.test(subject)) || Boolean(revertMatch);

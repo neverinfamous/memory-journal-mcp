@@ -119,15 +119,16 @@ function isFileStatus(v: unknown): v is FileStatus {
 const isAssociatedIssue = (v: unknown): v is { issue: string; action: string | null } =>
   isRecord(v) && typeof v['issue'] === 'string' && (v['action'] === null || typeof v['action'] === 'string');
 
-const sanitizeFileStatus = (f: FileStatus): FileStatus => ({
-  status: f.status, file: f.file,
-  ...(f.oldFile !== undefined ? { oldFile: f.oldFile } : {}),
-  ...(f.similarityScore !== undefined ? { similarityScore: f.similarityScore } : {}),
-  ...(f.insertions !== undefined ? { insertions: f.insertions } : {}),
-  ...(f.deletions !== undefined ? { deletions: f.deletions } : {}),
-  ...(f.isBinary !== undefined ? { isBinary: f.isBinary } : {}),
-  ...(f.language !== undefined ? { language: f.language } : {}),
-});
+function sanitizeFileStatus(f: FileStatus): FileStatus {
+  const out: FileStatus = { status: f.status, file: f.file };
+  if (f.oldFile !== undefined) out.oldFile = f.oldFile;
+  if (f.similarityScore !== undefined) out.similarityScore = f.similarityScore;
+  if (f.insertions !== undefined) out.insertions = f.insertions;
+  if (f.deletions !== undefined) out.deletions = f.deletions;
+  if (f.isBinary !== undefined) out.isBinary = f.isBinary;
+  if (f.language !== undefined) out.language = f.language;
+  return out;
+}
 
 function parseCommitSize(raw: unknown): CommitEntry['size'] | undefined | null {
   if (raw === null || raw === undefined) return undefined;

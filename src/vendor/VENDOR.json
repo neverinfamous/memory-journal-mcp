@@ -4,6 +4,7 @@
       "source": "src",
       "upstreamHint": "lib-git-history",
       "files": [
+        "AGENT_README.md",
         "cache.ts",
         "cli.ts",
         "constants.ts",
@@ -22,11 +23,11 @@
         "security-regex.ts",
         "security-sqlite.ts",
         "security-utils.ts",
-        "uncommitted.ts",
-        "AGENT_README.md"
+        "uncommitted-files.ts",
+        "uncommitted.ts"
       ],
-      "syncedAt": "2026-12-11T03:04:18.093Z",
-      "syncedFromCommit": "a788a35363b1aa6a2c450b51a387ef12fbfe8658"
+      "syncedAt": "2026-12-11T09:06:18.803Z",
+      "syncedFromCommit": "c53d28879fcd36e4533ea30ed74ced48ef8d004a"
     },
     "lib-agent-exec": {
       "source": "src",
