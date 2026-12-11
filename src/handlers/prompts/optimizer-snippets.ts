@@ -241,7 +241,7 @@ An entry is considered incomplete and worthy of auditing/enrichment if it lacks 
 Do NOT use \`search_entries\` to dump the database. Use these pre-optimized Code Mode scripts in \`mj_execute_code\` for fast, sandboxed execution:
 
 ### 1. Scan for Unassigned / Default Workspace Entries (Automated Option A)
-> Pass \`readonly: true\` on the outer \`mj_execute_code\` call for wildcard (\`workspace_id: '*'\`) read scans.
+> Pass \`readonly: true\` on the outer \`mj_execute_code\` call for wildcard (\`workspace_id: '*'\`) read scans. Keep \`max_content_chars >= 50\` / \`max_content_bytes >= 50\` when passing \`compact: true\`, and paginate \`getRecentEntries\` / \`searchByDateRange\` with \`cursor: res.next_cursor\` (never \`offset\`).
 \`\`\`javascript
 const { projects = {} } = await mj.admin.listProjects({});
 const unassigned = [];
@@ -267,10 +267,11 @@ return { processed, unassignedCount: unassigned.length, unassigned };
 \`\`\`
 
 ### 2. Inspect Full Relationship Graph Structure for a Project Domain
-(Prefer reading \`memory://graph/{repo}\` first for the compact Markdown recent neighborhood; use this script for structured JSON edges.)
+(Prefer reading \`memory://graph/{repo}\` first for the compact Markdown recent neighborhood; use this script for structured edge data — pass \`format: 'edges'\` | \`'mermaid'\` | \`'both'\`, never \`'json'\`.)
 \`\`\`javascript
 const graph = await mj.relationships.visualizeRelationships({
   workspace_id: '*',
+  format: 'edges',
   limit: 100,
 });
 return graph;
