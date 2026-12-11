@@ -228,6 +228,7 @@ describe('Prompt Handlers', () => {
             expect(fullText).toContain('keep')
             expect(fullText).toContain('ephemeral auto-prune breadcrumbs')
             expect(fullText).toContain('include_archived: true')
+            expect(fullText).toContain('compact: true, max_content_chars: 120')
             expect(fullText).toContain('limit: 500')
             expect(fullText).toContain('mj.admin.listProjects({})')
             expect(fullText).toContain('Array.from(e.tags ?? [], String)')
