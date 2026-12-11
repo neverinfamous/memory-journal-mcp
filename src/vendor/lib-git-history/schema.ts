@@ -100,9 +100,11 @@ const safeCliStringSchema = z.string().max(4096).refine((s) => !hasControlChar(s
   message: 'CLI string must not contain control characters',
 }).optional();
 
-const nonBlankStringSchema = z.string().max(4096).refine((s) => !hasControlChar(s) && s.trim().length > 0, {
+const nonBlankRequiredStringSchema = z.string().max(4096).refine((s) => !hasControlChar(s) && s.trim().length > 0, {
   message: 'Flag value must not be blank or contain control characters',
-}).optional();
+});
+
+const nonBlankStringSchema = nonBlankRequiredStringSchema.optional();
 
 const safeFormatSchema = z.preprocess(
   (v: unknown) => (typeof v === 'string' ? v.replace(/^["']|["']$/g, '') : v),
@@ -135,6 +137,7 @@ export const cliArgsSchema = z.object({
   format: safeFormatSchema,
   summary: z.boolean().optional(),
   stats: z.boolean().optional(),
+  'files-only': z.boolean().optional(),
   all: z.boolean().optional(),
   'patch-search': safeCliStringSchema,
   pickaxe: safeCliStringSchema,
@@ -150,6 +153,7 @@ export const cliArgsSchema = z.object({
   'stream-to-file': nonBlankStringSchema,
   uncommitted: z.boolean().optional(),
   cwd: nonBlankStringSchema,
+  cwds: z.array(nonBlankRequiredStringSchema).max(64).optional(),
 }).strict();
 
 export type CliArgs = z.infer<typeof cliArgsSchema>;

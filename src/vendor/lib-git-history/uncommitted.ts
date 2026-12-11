@@ -21,6 +21,7 @@ const MAX_UNTRACKED_STAT_BYTES = 5 * 1024 * 1024;
 const BINARY_PEEK_BYTES = 8192;
 const STREAM_READ_CHUNK_BYTES = 65536;
 const UNTRACKED_ASYNC_CONCURRENCY = 8;
+const MULTI_REPO_CONCURRENCY = 4;
 const SYNC_SCRATCH_BUFFER = Buffer.allocUnsafe(STREAM_READ_CHUNK_BYTES);
 const UNBORN_HEAD_REGEX = /unknown revision|ambiguous argument 'HEAD'|bad revision 'HEAD'|needed a single revision/i;
 const NEWLINE_SPLIT_REGEX = /\r?\n/;
@@ -201,20 +202,23 @@ function parseStatusEntries(nameStatus: string): ParsedStatusEntry[] {
 type UncommittedFilesResult = { files: FileStatus[]; fileCount: number; totalInsertions: number; totalDeletions: number };
 
 function buildFilesFromEntries(
-  entries: ParsedStatusEntry[], numstatsMap: NumstatCommitMap, untrackedCounts: Map<string, number>, omitFiles = false,
+  entries: ParsedStatusEntry[], numstatsMap: NumstatCommitMap, untrackedCounts: Map<string, number>, omitFiles = false, filesOnly = false,
 ): UncommittedFilesResult {
   const files: FileStatus[] = [];
   let totalInsertions = 0;
   let totalDeletions = 0;
   for (const { mappedStatus, isUntracked, file, oldFile } of entries) {
-    const stats: { insertions: number; deletions: number; isBinary?: boolean } =
-      numstatsMap.get(file) ?? { insertions: isUntracked ? (untrackedCounts.get(file) ?? 0) : 0, deletions: 0 };
+    const stats: { insertions: number; deletions: number; isBinary?: boolean } = filesOnly
+      ? { insertions: 0, deletions: 0 }
+      : (numstatsMap.get(file) ?? { insertions: isUntracked ? (untrackedCounts.get(file) ?? 0) : 0, deletions: 0 });
     totalInsertions += stats.insertions;
     totalDeletions += stats.deletions;
     if (omitFiles) continue;
     const flatFile = flattenString(file);
     const lang = getLanguage(flatFile);
-    const item: FileStatus = { status: flattenString(mappedStatus), file: flatFile, insertions: stats.insertions, deletions: stats.deletions };
+    const item: FileStatus = filesOnly
+      ? { status: flattenString(mappedStatus), file: flatFile }
+      : { status: flattenString(mappedStatus), file: flatFile, insertions: stats.insertions, deletions: stats.deletions };
     if (oldFile) item.oldFile = flattenString(oldFile);
     if (lang) item.language = lang;
     if (stats.isBinary) item.isBinary = true;
@@ -224,44 +228,51 @@ function buildFilesFromEntries(
 }
 
 function parseUncommittedFiles(
-  cwd: string, nameStatus: string, numstatsMap: NumstatCommitMap, omitFiles = false,
+  cwd: string, nameStatus: string, numstatsMap: NumstatCommitMap, omitFiles = false, filesOnly = false,
 ): UncommittedFilesResult {
   const entries = parseStatusEntries(nameStatus);
   if (entries.length === 0) return { files: [], fileCount: 0, totalInsertions: 0, totalDeletions: 0 };
-  const realCwd = fs.realpathSync(path.resolve(cwd));
   const untrackedCounts = new Map<string, number>();
-  for (const e of entries) {
-    if (e.isUntracked && !numstatsMap.has(e.file)) untrackedCounts.set(e.file, countUntrackedLines(realCwd, e.file));
+  if (!filesOnly) {
+    let realCwd: string | undefined;
+    for (const e of entries) {
+      if (e.isUntracked && !numstatsMap.has(e.file)) {
+        realCwd ??= fs.realpathSync(path.resolve(cwd));
+        untrackedCounts.set(e.file, countUntrackedLines(realCwd, e.file));
+      }
+    }
   }
-  return buildFilesFromEntries(entries, numstatsMap, untrackedCounts, omitFiles);
+  return buildFilesFromEntries(entries, numstatsMap, untrackedCounts, omitFiles, filesOnly);
 }
 
 async function parseUncommittedFilesAsync(
-  cwd: string, nameStatus: string, numstatsMap: NumstatCommitMap, omitFiles = false,
+  cwd: string, nameStatus: string, numstatsMap: NumstatCommitMap, omitFiles = false, filesOnly = false,
 ): Promise<UncommittedFilesResult> {
   const entries = parseStatusEntries(nameStatus);
   if (entries.length === 0) return { files: [], fileCount: 0, totalInsertions: 0, totalDeletions: 0 };
-  const realCwd = fs.realpathSync(path.resolve(cwd));
-  const untrackedFiles: string[] = [];
-  for (const e of entries) {
-    if (e.isUntracked && !numstatsMap.has(e.file)) untrackedFiles.push(e.file);
-  }
   const untrackedCounts = new Map<string, number>();
-  if (untrackedFiles.length > 0) {
-    const nextIdxRef = { i: 0 };
-    const drainWorker = async (): Promise<void> => {
-      const buf = Buffer.allocUnsafe(STREAM_READ_CHUNK_BYTES);
-      const step = async (): Promise<void> => {
-        if (nextIdxRef.i >= untrackedFiles.length) return;
-        const file = untrackedFiles[nextIdxRef.i++];
-        if (file !== undefined) untrackedCounts.set(file, await countUntrackedLinesAsync(realCwd, file, buf));
+  if (!filesOnly) {
+    const untrackedFiles: string[] = [];
+    for (const e of entries) {
+      if (e.isUntracked && !numstatsMap.has(e.file)) untrackedFiles.push(e.file);
+    }
+    if (untrackedFiles.length > 0) {
+      const realCwd = fs.realpathSync(path.resolve(cwd));
+      const nextIdxRef = { i: 0 };
+      const drainWorker = async (): Promise<void> => {
+        const buf = Buffer.allocUnsafe(STREAM_READ_CHUNK_BYTES);
+        const step = async (): Promise<void> => {
+          if (nextIdxRef.i >= untrackedFiles.length) return;
+          const file = untrackedFiles[nextIdxRef.i++];
+          if (file !== undefined) untrackedCounts.set(file, await countUntrackedLinesAsync(realCwd, file, buf));
+          await step();
+        };
         await step();
       };
-      await step();
-    };
-    await Promise.allSettled(Array.from({ length: Math.min(UNTRACKED_ASYNC_CONCURRENCY, untrackedFiles.length) }, drainWorker));
+      await Promise.allSettled(Array.from({ length: Math.min(UNTRACKED_ASYNC_CONCURRENCY, untrackedFiles.length) }, drainWorker));
+    }
   }
-  return buildFilesFromEntries(entries, numstatsMap, untrackedCounts, omitFiles);
+  return buildFilesFromEntries(entries, numstatsMap, untrackedCounts, omitFiles, filesOnly);
 }
 
 function resolveMaxPatchLen(args: CliArgs): number {
@@ -326,18 +337,20 @@ export function getUncommittedState(args: CliArgs, cwd: string = process.cwd()):
     throw formatGitStatusFailure(statusRes.error, statusRes.status, typeof statusRes.stderr === 'string' ? statusRes.stderr : '');
   }
   const nameStatus = statusRes.stdout;
+  const filesOnly = Boolean(args['files-only']);
   const skipDiffs = Boolean(args['no-body']) || nameStatus === '';
-  const numstat = skipDiffs ? '' : (runSyncDiffWithUnbornFallback(
+  const skipNumstat = skipDiffs || filesOnly;
+  const numstat = skipNumstat ? '' : (runSyncDiffWithUnbornFallback(
     [...UNCOMMITTED_DIFF_PREFIX, '--numstat', '-z', 'HEAD', ...pathFilter],
     [...UNCOMMITTED_DIFF_PREFIX, '--cached', '--numstat', '-z', ...pathFilter], execOpts) ?? '');
-  const wantPatch = !skipDiffs && wantsPatchOutput(args);
+  const wantPatch = !skipDiffs && !filesOnly && wantsPatchOutput(args);
   const diffCtx = diffContext !== undefined ? [`-U${diffContext}`] : [];
   const patch = wantPatch ? runSyncDiffWithUnbornFallback(
     [...UNCOMMITTED_DIFF_PREFIX, ...diffCtx, 'HEAD', ...pathFilter],
     [...UNCOMMITTED_DIFF_PREFIX, '--cached', ...diffCtx, ...pathFilter], execOpts) : undefined;
   const filesResult = args['no-body']
     ? { files: [], fileCount: 0, totalInsertions: 0, totalDeletions: 0 }
-    : parseUncommittedFiles(cwd, nameStatus, parseUncommittedNumstat(numstat), Boolean(args.summary));
+    : parseUncommittedFiles(cwd, nameStatus, parseUncommittedNumstat(numstat), Boolean(args.summary), filesOnly);
   return finalizeUncommittedEntry(filesResult, patch, userConfigRaw, resolveMaxPatchLen(args));
 }
 
@@ -401,22 +414,24 @@ export async function getUncommittedStateAsync(args: CliArgs, cwd: string = proc
   const { env, userConfigRaw } = await buildSafeUncommittedGitContextAsync(cwd);
   const execOpts = { cwd, env, encoding: 'utf-8' as const, maxBuffer: GIT_CMD_MAX_BUFFER, timeout: GIT_TIMEOUT_MS, windowsHide: true };
   const pathFilter = args.path ? ['--', args.path] : [];
+  const filesOnly = Boolean(args['files-only']);
   const skipDiffs = Boolean(args['no-body']);
+  const skipNumstat = skipDiffs || filesOnly;
   const untrackedFlag = skipDiffs ? '-uno' : '-uall';
-  const wantPatch = !skipDiffs && wantsPatchOutput(args);
+  const wantPatch = !skipDiffs && !filesOnly && wantsPatchOutput(args);
   const diffCtx = diffContext !== undefined ? [`-U${diffContext}`] : [];
   const maxPatchLen = resolveMaxPatchLen(args);
   const runGit = (gitArgs: string[]): Promise<string> => execFileAsync('git', gitArgs, execOpts).then(r => r.stdout);
 
   const [statusRes, numstatRes, patchRes] = await Promise.allSettled([
     runGit([...UNCOMMITTED_STATUS_PREFIX, untrackedFlag, ...pathFilter]),
-    skipDiffs ? Promise.resolve('') : runGit([...UNCOMMITTED_DIFF_PREFIX, '--numstat', '-z', 'HEAD', ...pathFilter]),
+    skipNumstat ? Promise.resolve('') : runGit([...UNCOMMITTED_DIFF_PREFIX, '--numstat', '-z', 'HEAD', ...pathFilter]),
     wantPatch ? runGitDiffBoundedAsync([...UNCOMMITTED_DIFF_PREFIX, ...diffCtx, 'HEAD', ...pathFilter], cwd, maxPatchLen, env) : Promise.resolve<BoundedDiffResult | undefined>(undefined),
   ]);
   if (statusRes.status === 'rejected') throw formatGitStatusFailure(statusRes.reason);
 
   const warnDiff = (op: string, r: unknown): void => console.warn(`[lib-git-history] Warning: ${op} failed: ${sanitizeLogText(extractSettledRejectionText(r).trim())}`);
-  const needsNumstatFallback = !skipDiffs && numstatRes.status === 'rejected' && isUnbornHeadError(extractSettledRejectionText(numstatRes.reason));
+  const needsNumstatFallback = !skipNumstat && numstatRes.status === 'rejected' && isUnbornHeadError(extractSettledRejectionText(numstatRes.reason));
   const needsPatchFallback = wantPatch && patchRes.status === 'rejected' && isUnbornHeadError(extractSettledRejectionText(patchRes.reason));
   let numstat = numstatRes.status === 'fulfilled' ? numstatRes.value : '';
   let patchResult = patchRes.status === 'fulfilled' ? patchRes.value : undefined;
@@ -435,11 +450,41 @@ export async function getUncommittedStateAsync(args: CliArgs, cwd: string = proc
       else warnDiff('git diff --cached patch', cachedPatch.reason);
     }
   }
-  if (!skipDiffs && !needsNumstatFallback && numstatRes.status === 'rejected') warnDiff('git diff --numstat', numstatRes.reason);
+  if (!skipNumstat && !needsNumstatFallback && numstatRes.status === 'rejected') warnDiff('git diff --numstat', numstatRes.reason);
   if (wantPatch && !needsPatchFallback && patchRes.status === 'rejected') warnDiff('git diff patch', patchRes.reason);
 
   const filesResult = skipDiffs
     ? { files: [], fileCount: 0, totalInsertions: 0, totalDeletions: 0 }
-    : await parseUncommittedFilesAsync(cwd, statusRes.value, parseUncommittedNumstat(numstat), Boolean(args.summary));
+    : await parseUncommittedFilesAsync(cwd, statusRes.value, parseUncommittedNumstat(numstat), Boolean(args.summary), filesOnly);
   return finalizeUncommittedEntry(filesResult, patchResult?.patch, userConfigRaw, maxPatchLen, Boolean(patchResult?.capped));
+}
+
+export type MultiRepoUncommittedItem =
+  | { cwd: string; ok: true; entry: CommitEntry }
+  | { cwd: string; ok: false; error: string };
+
+/** [INTENT]: Bounded-concurrency multi-repo `--uncommitted` batch runner avoiding N separate Bun process startups. */
+export async function getMultiRepoUncommittedStatesAsync(
+  args: CliArgs, cwds: readonly string[],
+): Promise<MultiRepoUncommittedItem[]> {
+  const results = new Array<MultiRepoUncommittedItem>(cwds.length);
+  const nextRef = { i: 0 };
+  const worker = async (): Promise<void> => {
+    const step = async (): Promise<void> => {
+      if (nextRef.i >= cwds.length) return;
+      const idx = nextRef.i++;
+      const repoCwd = cwds[idx];
+      if (repoCwd === undefined) return;
+      try {
+        results[idx] = { cwd: repoCwd, ok: true, entry: await getUncommittedStateAsync(args, repoCwd) };
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        results[idx] = { cwd: repoCwd, ok: false, error: scrubCredentialUrls(msg) };
+      }
+      await step();
+    };
+    await step();
+  };
+  await Promise.allSettled(Array.from({ length: Math.min(MULTI_REPO_CONCURRENCY, cwds.length) }, worker));
+  return results;
 }
