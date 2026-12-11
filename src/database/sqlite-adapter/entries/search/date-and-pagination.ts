@@ -65,7 +65,7 @@ function getRecentEntriesByImportance(
     })
     const cte = exclCte !== undefined ? `${exclCte.cteSql},\n            ${baseCte}` : baseCte
 
-    const fetchLimit = limit > 0 ? limit + 1 : limit
+    const fetchLimit = limit + 1
     const params: unknown[] = [...(exclCte !== undefined ? exclCte.cteParams : [])]
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
@@ -91,7 +91,7 @@ function getRecentEntriesByImportance(
             ORDER BY top.importanceScore DESC, e.timestamp DESC, e.id DESC
         `)
     const allRows = stmt.all(params)
-    const hasMore = limit > 0 && allRows.length > limit
+    const hasMore = allRows.length > limit
     const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
     if (hasMore) {
@@ -174,13 +174,13 @@ export function getRecentEntries(
         WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeSql}
         ORDER BY timestamp DESC, id DESC LIMIT ?${offsetClause}
     `)
-    const fetchLimit = limit > 0 ? limit + 1 : limit
+    const fetchLimit = limit + 1
     params.push(fetchLimit)
     if (offsetClause !== '') {
         params.push(effectiveOffset)
     }
     const allRows = stmt.all(params)
-    const hasMore = limit > 0 && allRows.length > limit
+    const hasMore = allRows.length > limit
     const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
     if (hasMore) {
@@ -223,12 +223,12 @@ export function getEntriesPage(
         ORDER BY timestamp ${sortDir}, id ${sortDir} 
         LIMIT ? OFFSET ?
     `)
-    const fetchLimit = limit > 0 ? limit + 1 : limit
+    const fetchLimit = limit + 1
     const projectParam = projectNumber !== undefined ? [projectNumber] : []
     const allRows = scoped
         ? stmt.all([scopeId, ...projectParam, fetchLimit, offset])
         : stmt.all([...projectParam, fetchLimit, offset])
-    const hasMore = limit > 0 && allRows.length > limit
+    const hasMore = allRows.length > limit
     const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
     if (hasMore) {
@@ -317,7 +317,7 @@ function buildDateRangeQuery(
             options?.prNumber !== undefined ||
             options?.workflowRunId !== undefined)
     const limit = options?.limit ?? 500
-    params.push(limit > 0 ? limit + 1 : limit, offset)
+    params.push(limit + 1, offset)
     const sql = formatDateRangeSql(
         conditions, useImportance, scopedCte, hasProject, includeArchived,
         cteExtraConds, hasWsCte, unscopedEntitySeek, exclCte?.cteSql
@@ -404,7 +404,7 @@ export function searchByDateRange(
     )
     if (!Number.isSafeInteger(offset) || offset < 0) return { entries: [] }
     const allRows = db.prepare(sql).all(params)
-    const hasMore = limit > 0 && allRows.length > limit
+    const hasMore = allRows.length > limit
     const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
     if (hasMore) {

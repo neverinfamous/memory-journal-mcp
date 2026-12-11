@@ -42,7 +42,12 @@ describe('ConfigResolver', () => {
             }
             return regularFileStat
         }) as typeof fs.lstatSync)
-        vi.mocked(fs.openSync).mockReturnValue(42)
+        vi.mocked(fs.openSync).mockImplementation(((p: fs.PathLike) => {
+            if (!fs.existsSync(p)) {
+                throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+            }
+            return 42
+        }) as typeof fs.openSync)
         vi.mocked(fs.fstatSync).mockReturnValue(regularFileStat)
         vi.mocked(fs.closeSync).mockImplementation(() => undefined)
     })
