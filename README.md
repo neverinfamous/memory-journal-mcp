@@ -504,6 +504,9 @@ When the user initializes the session context by executing the `load-briefing` p
 - **Session Summaries**: Use `entry_type: "retrospective"`, tag `"session-summary"`, and include all 4 H2 headings (`## Accomplished`, `## Unfinished / Blocked`, `## Context for Next Session`, `## Commits`, plus `auto_context: { commits: ["<sha>"] }` when commits occurred).
 </details>
 
+> [!TIP]
+> For the full copy-pasteable `AGENTS.md` / `GEMINI.md` ruleset (Orientation & Recovery, Hybrid Recall, 7-Dim Writes, Update Hygiene, Session Summaries, and Agent Friction Capture), see **[Recommended AGENTS.md / GEMINI.md Rules →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#recommended-agentsmd--geminimd-rules)**.
+
 ---
 
 ### Control Access with Tool Filtering
