@@ -295,10 +295,25 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         rootCmd.parse(['node', 'mj', '--json', 'project', 'list'], { from: 'node' })
         const dumpSpy = vi.spyOn(dumpConfigMod, 'dumpConfigAndExit').mockImplementation(() => undefined as never)
         const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-        const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('mj-proj-cfg-')))
-        projectListAction({ config: missingCfg, dumpConfig: true }, subCmd)
-        const afterTmp = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('mj-proj-cfg-'))
-        expect(afterTmp.filter((n) => !beforeTmp.has(n))).toEqual([])
+        const isolatedTmp = path.join(dir, 'tmp')
+        fs.mkdirSync(isolatedTmp, { recursive: true })
+        const prevTmpEnv = {
+            TMPDIR: process.env['TMPDIR'],
+            TEMP: process.env['TEMP'],
+            TMP: process.env['TMP'],
+        }
+        process.env['TMPDIR'] = isolatedTmp
+        process.env['TEMP'] = isolatedTmp
+        process.env['TMP'] = isolatedTmp
+        try {
+            projectListAction({ config: missingCfg, dumpConfig: true }, subCmd)
+        } finally {
+            for (const [k, v] of Object.entries(prevTmpEnv)) {
+                if (v === undefined) Reflect.deleteProperty(process.env, k)
+                else process.env[k] = v
+            }
+        }
+        expect(fs.readdirSync(isolatedTmp).filter((n) => n.startsWith('mj-proj-cfg-'))).toEqual([])
         expect(dumpSpy).toHaveBeenCalledTimes(1)
         expect(stdoutSpy).toHaveBeenCalledWith('{}\n')
     })
