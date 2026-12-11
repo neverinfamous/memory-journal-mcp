@@ -65,7 +65,7 @@ We especially welcome contributions in these areas:
 ### Ongoing Enhancements
 
 - **Code Mode (`mj.*`)** workflow patterns and sandbox ergonomics
-- **Cognitive Management System (CMS)** & Hush Protocol refinements
+- **Cognitive Management System (CMS)** refinements
 - **Multi-project & team federation** observability
 
 ## 🧪 Testing Your Changes

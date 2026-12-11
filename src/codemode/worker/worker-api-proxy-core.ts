@@ -331,11 +331,12 @@ function attachVirtualNamespaces(
 }
 
 function formatRpcExecutionError(err: unknown): Record<string, unknown> {
+    const isValidation = err instanceof Error && err.name === 'RangeError'
     return {
         success: false,
         error: err instanceof Error ? err.message : String(err),
-        code: 'EXECUTION_ERROR',
-        category: 'execution',
+        code: isValidation ? 'VALIDATION_ERROR' : 'EXECUTION_ERROR',
+        category: isValidation ? 'validation' : 'execution',
         recoverable: true,
     }
 }

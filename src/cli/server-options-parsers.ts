@@ -94,7 +94,7 @@ export function validateProjectRegistryObject(
             }
             entry.path = resolvedPath
         }
-        return validated
+        return Object.freeze(validated)
     } catch (e: unknown) {
         throw new Error(`Failed to parse PROJECT_REGISTRY: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
     }

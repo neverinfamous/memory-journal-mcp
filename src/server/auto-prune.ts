@@ -3,7 +3,7 @@
  *
  * Importance-based garbage collector that archives, soft-deletes, or hard-deletes
  * old, low-importance journal entries. Runs on startup, via CLI (`admin prune`),
- * or via MCP (`run_auto_prune`, e.g. nightly CMS-02 maintenance).
+ * or via MCP (`run_auto_prune`, e.g. scheduled maintenance).
  *
  * Algorithm:
  *   1. Probe lifecycle candidates first via dry-run; skip backup creation if 0 candidates match.
@@ -46,9 +46,7 @@ async function rotatePrePruneBackups(db: IDatabaseAdapter): Promise<void> {
     )
 }
 
-// ============================================================================
 // Types
-// ============================================================================
 
 export interface AutoPruneOptions {
     /** Archive active entries older than this many days */
@@ -82,9 +80,7 @@ export interface AutoPruneResult {
     aborted?: boolean
 }
 
-// ============================================================================
 // Core
-// ============================================================================
 
 async function createPrePruneSafetyBackup(db: IDatabaseAdapter): Promise<{ backupFile: string | null; aborted: boolean }> {
     try {
@@ -276,14 +272,14 @@ export async function runAutoPrune(
         )
     }
 
-    // ── Step 1: Dry-run probe before safety backup ──────────────────────
+    // Step 1: Dry-run probe before safety backup
     if (!probeLifecycleHasCandidates(db, options)) {
         const zeroCounts = { archivedCount: 0, prunedCount: 0, hardDeletedCount: 0 }
         finalizeLivePrune(db, options, zeroCounts)
         return buildAutoPruneResult(options, zeroCounts, null)
     }
 
-    // ── Step 2: Safety backup (only when >= 1 candidate will mutate) ────
+    // Step 2: Safety backup (only when >= 1 candidate will mutate)
     const safety = await createPrePruneSafetyBackup(db)
     if (safety.aborted) {
         return buildAutoPruneResult(
@@ -295,7 +291,7 @@ export async function runAutoPrune(
     }
     const backupFile = safety.backupFile
 
-    // ── Step 3: Live prune via adapter ──────────────────────────────────
+    // Step 3: Live prune via adapter
     const result = db.executeDataLifecycle({
         archiveOlderThanDays,
         pruneOlderThanDays,

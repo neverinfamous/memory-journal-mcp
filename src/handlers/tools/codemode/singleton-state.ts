@@ -1,6 +1,7 @@
 import type { ToolDefinition, ToolContext, ProjectRegistryEntry } from '../../../types/index.js'
 import type { ToolFilterConfig } from '../../../types/filtering.js'
 import { createSandboxPool, type ISandboxPool } from '../../../codemode/sandbox-factory.js'
+import { WorkerSandboxPool } from '../../../codemode/worker-sandbox-pool.js'
 import { CodeModeSecurityManager } from '../../../codemode/security.js'
 import { createJournalApi, getCachedSandboxSchemas, type JournalApi } from '../../../codemode/api/journal-api.js'
 import type { RegistryOpsConfig } from '../../../codemode/api/types.js'
@@ -22,14 +23,17 @@ import { getGitTools } from '../git.js'
 import { getBackupTools } from '../backup.js'
 import { getTeamTools } from '../team/index.js'
 
-// ============================================================================
 // Singleton State & Caching
-// ============================================================================
 
 let globalSandboxPool: ISandboxPool | null = null
 
 export function getSandboxPool(): ISandboxPool {
-    globalSandboxPool ??= createSandboxPool()
+    if (
+        globalSandboxPool === null ||
+        (globalSandboxPool instanceof WorkerSandboxPool && globalSandboxPool.isDisposed)
+    ) {
+        globalSandboxPool = createSandboxPool()
+    }
     return globalSandboxPool
 }
 

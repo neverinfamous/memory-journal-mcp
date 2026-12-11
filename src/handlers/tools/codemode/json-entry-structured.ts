@@ -259,7 +259,7 @@ const UPDATE_META_KEYS = [
     'impact_score', 'impactScore', 'impact', 'trust_score', 'trustScore', 'trust',
     'target_workspace_id', 'targetWorkspaceId', 'is_personal', 'isPersonal',
     'share_with_team', 'shareWithTeam', 'is_archived', 'isArchived', 'auto_link', 'autoLink',
-    'relationships', 'anchors', 'auto_context', 'autoContext',
+    'auto_index', 'autoIndex', 'relationships', 'anchors', 'auto_context', 'autoContext',
 ] as const
 
 function hasEntryUpdateMetadata(signals: PayloadSignals, target: Record<string, unknown>, original: Record<string, unknown>): boolean {

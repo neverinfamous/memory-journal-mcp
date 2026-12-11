@@ -24,8 +24,8 @@
 
 | Tool                   | Happy Path             | Domain Error Test                                                       | Zod Empty Param (`{}`)            | Zod Type Mismatch                             |
 | ---------------------- | ---------------------- | ----------------------------------------------------------------------- | --------------------------------- | --------------------------------------------- |
-| `search_entries`       | Search by valid string | `min_trust_score: 1.5`, `max_content_chars: 10`, `validation_status: "bogus"` | ⚠️ Should return validation error | `limit: "abc", fts_weight: "abc", include_highlights: "abc", compact: "yes"`  |
-| `search_by_date_range` | Search valid range (`compact: true, max_content_chars: 120`) | `start_date: "2026-12-31", end_date: "2026-01-01"` (inverted), `max_content_chars: 10` (`VALIDATION_ERROR`) | ⚠️ Should return validation error | `start_date: "Jan 1"`, `compact: "yes"` |
+| `search_entries`       | Search by valid string (`max_content_bytes: 120`) | `min_trust_score: 1.5`, `max_content_chars: 10`, `max_content_bytes: 10` / `150001`, `validation_status: "bogus"` | ⚠️ Should return validation error | `limit: "abc", fts_weight: "abc", include_highlights: "abc", compact: "yes"`  |
+| `search_by_date_range` | Search valid range (`compact: true, max_content_chars: 120, max_content_bytes: 180`) | `start_date: "2026-12-31", end_date: "2026-01-01"` (inverted), `max_content_chars: 10`, `max_content_bytes: 10` / `150001` (`VALIDATION_ERROR`) | ⚠️ Should return validation error | `start_date: "Jan 1"`, `compact: "yes"` |
 | `semantic_search`      | Search by meaning      | Vector manager unavailable (returns `{ success: false, error: "..." }`) | ⚠️ Should return validation error | `limit: "abc"`, `similarity_threshold: "abc"` |
 
 ## 2. Integrity & Boundary Testing

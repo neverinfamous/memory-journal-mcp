@@ -227,7 +227,7 @@ describe('Pass 130 Performance Audit Remediations', () => {
         // Template lookup hit kanban: cache instead of querying GraphQL
         expect(graphqlWithAuth).toHaveBeenCalledTimes(5)
         // Only invalidated once in finally (not twice)
-        expect(invalidateCache).toHaveBeenCalledTimes(2) // 'kanban:' and 'context:repo'
+        expect(invalidateCache).toHaveBeenCalledTimes(3) // 'kanban:', 'project-id:', and 'context:repo'
     })
 
     it('M4–M9: chunk-pooling embedBatch, format staleness hasVectors, healer fast-path, isUseTestDbKey, highlights, and teamVectorManager guard', async () => {
@@ -301,8 +301,8 @@ describe('Pass 130 Performance Audit Remediations', () => {
         expect(isTeamRbacActive).not.toHaveBeenCalled()
     })
 
-    it('AP1–AP5: bumps AUDIT_PROMPT_REVISION to 2026-12-07-audit-pass154 and embeds Pass 130 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+    it('AP1–AP5: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass157 and embeds Pass 130 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
         const perfDef = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
             perfDef.handler(
@@ -311,7 +311,7 @@ describe('Pass 130 Performance Audit Remediations', () => {
             )
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass154')
+        expect(text).toContain('Prompt revision: 2026-12-10-audit-pass172')
         expect(text).toContain("AND col != 'none'")
         expect(text).toContain('catalog-vs-payload scan inversions')
     })

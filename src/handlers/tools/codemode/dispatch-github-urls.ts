@@ -38,6 +38,9 @@ function resolveGithubUrlScope(
     sessionWorkspaceId: string | undefined,
     sessionProjectId: number | string | undefined
 ): { allowed: boolean; repoHint: string | undefined; unregisteredWs: string | undefined } {
+    if (sessionContext.config?.runtime?.networkTransport === true) {
+        return { allowed: false, repoHint: undefined, unregisteredWs: undefined }
+    }
     const rawTargetWs =
         typeof paramsObj['target_workspace_id'] === 'string' &&
         paramsObj['target_workspace_id'].trim() !== ''
@@ -97,6 +100,7 @@ export async function autoPopulateGithubUrls(
     sessionWorkspaceId: string | undefined,
     sessionProjectId: number | string | undefined
 ): Promise<void> {
+    if (sessionContext.config?.runtime?.networkTransport === true) return
     const issueNum =
         paramsObj['issue_url'] === undefined ? parsePositiveProjectNumber(paramsObj['issue_number']) : undefined
     const prNum =

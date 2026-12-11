@@ -18,6 +18,8 @@ interface RateLimitEntry {
 }
 
 const RATE_LIMIT_WINDOW_MS = 60_000
+// [INVARIANT]: validateSandboxCode() skips DEFAULT_SECURITY_CONFIG.blockedPatterns unless this
+// fast-path regex matches; keep in sync with src/codemode/types.ts.
 const DEFAULT_BLOCKED_FAST_RE =
     /\b(?:require|import|process|global|globalThis|eval|Function|__proto__|constructor|getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__|Reflect|Symbol|Proxy|with|child_process|fs|net|http|https)\b/i
 
@@ -28,9 +30,7 @@ const DEFAULT_MAX_CODE_LENGTH = CACHED_DEFAULT_SECURITY_CONFIG.maxCodeLength
 const DEFAULT_BLOCKED_PATTERNS = CACHED_DEFAULT_SECURITY_CONFIG.blockedPatterns
 const VALIDATE_CODE_CACHE = new Map<string, ValidationResult>()
 
-// =============================================================================
 // Security Manager
-// =============================================================================
 
 /**
  * Stateless code validation against Code Mode security policies (allocates no rate-limit timers).
@@ -58,7 +58,10 @@ export function validateSandboxCode(
         }
     }
 
-    if (Buffer.byteLength(code, 'utf-8') > resolvedConfig.maxCodeLength) {
+    if (
+        code.length * 3 > resolvedConfig.maxCodeLength &&
+        Buffer.byteLength(code, 'utf-8') > resolvedConfig.maxCodeLength
+    ) {
         return {
             valid: false,
             errors: [`Code exceeds maximum length of ${String(resolvedConfig.maxCodeLength)} bytes`],
@@ -137,9 +140,7 @@ export class CodeModeSecurityManager {
         clearInterval(this.cleanupInterval)
     }
 
-    // =========================================================================
     // Code Validation
-    // =========================================================================
 
     /**
      * Validate code against all security policies.
@@ -149,9 +150,7 @@ export class CodeModeSecurityManager {
         return validateSandboxCode(code, this.config)
     }
 
-    // =========================================================================
     // Rate Limiting
-    // =========================================================================
 
     /**
      * Check if a client has exceeded the rate limit.
@@ -206,9 +205,7 @@ export class CodeModeSecurityManager {
         }
     }
 
-    // =========================================================================
     // Result Validation
-    // =========================================================================
 
     /**
      * Validate that a result does not exceed size limits.
@@ -283,9 +280,7 @@ export class CodeModeSecurityManager {
         }
     }
 
-    // =========================================================================
     // Accessors
-    // =========================================================================
 
     /** Get the current security configuration */
     getConfig(): Readonly<SecurityConfig> {

@@ -25,9 +25,7 @@ import {
     ConsolidateAuthorsOutputSchema,
 } from './alias-schemas.js'
 
-// ============================================================================
 // Handlers
-// ============================================================================
 
 function scopedWorkspace(
     workspaceId: string | undefined,
@@ -211,9 +209,7 @@ function handleConsolidateAuthors(context: ToolContext) {
     }
 }
 
-// ============================================================================
 // Tool Registration
-// ============================================================================
 
 function createTeamConsolidateAuthorsTool(context: ToolContext): ToolDefinition {
     return {

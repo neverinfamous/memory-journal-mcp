@@ -156,27 +156,3 @@ export function rowsToEntries(tagsMgr: TagsManager, rows: unknown[]): JournalEnt
 export function rowToObject(row: unknown): Record<string, unknown> | undefined {
     return isRecord(row) ? row : undefined
 }
-
-/**
- * Typed wrapper for `db.prepare(sql).get(…params)`.
- * Returns the row typed as `Record<string, unknown>` for safe access.
- */
-export function queryRow(
-    db: Database,
-    sql: string,
-    ...params: unknown[]
-): Record<string, unknown> | undefined {
-    return db.prepare<unknown[], Record<string, unknown>>(sql).get(...params)
-}
-
-/**
- * Typed wrapper for `db.prepare(sql).all(…params)`.
- * Returns rows typed as `Record<string, unknown>[]` for safe access.
- */
-export function queryRows(
-    db: Database,
-    sql: string,
-    ...params: unknown[]
-): Record<string, unknown>[] {
-    return db.prepare<unknown[], Record<string, unknown>>(sql).all(...params)
-}

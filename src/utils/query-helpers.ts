@@ -8,16 +8,8 @@
  * try/catch instead of causing raw -32602 protocol errors.
  */
 
-// =============================================================================
-// Constants
-// =============================================================================
-
 /** Default number of rows returned by query tools */
 export const DEFAULT_QUERY_LIMIT = 100
-
-// =============================================================================
-// Coercion Functions
-// =============================================================================
 
 const CANONICAL_DECIMAL_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
 const CANONICAL_NON_NEG_INT_RE = /^(?:0|[1-9]\d*)$/

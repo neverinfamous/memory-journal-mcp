@@ -14,10 +14,6 @@ export {
     assertSafeFilePathAsync,
 } from './path-safety-async.js'
 
-// ============================================================================
-// Typed Security Errors
-// ============================================================================
-
 /**
  * Thrown when an invalid date format pattern is detected
  */
@@ -27,10 +23,6 @@ export class InvalidDateFormatError extends SecurityError {
         this.name = 'InvalidDateFormatError'
     }
 }
-
-// ============================================================================
-// Date Format Validation
-// ============================================================================
 
 /**
  * Whitelist of allowed strftime format patterns for SQLite.
@@ -67,10 +59,6 @@ export function validateDateFormatPattern(groupBy: string): string {
     return format
 }
 
-// ============================================================================
-// Search Query Sanitization
-// ============================================================================
-
 /**
  * Escapes special characters in LIKE patterns to prevent injection.
  * SQLite LIKE uses % and _ as wildcards.
@@ -89,10 +77,6 @@ export function sanitizeSearchQuery(query: string): string {
     return query.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_')
 }
 
-// ============================================================================
-// Path Validation
-// ============================================================================
-
 /**
  * Validates that a filename does not contain path traversal characters.
  *
@@ -104,10 +88,6 @@ export function assertNoPathTraversal(filename: string): void {
         throw new PathTraversalError(filename)
     }
 }
-
-// ============================================================================
-// Error Message Sanitization
-// ============================================================================
 
 export const SENSITIVE_KEY_RE =
     /(?:token|secret|password|passwd|passphrase|authorization|auth[-_]?header|api[-_]?key|apikey|encryption[-_]?key|webhook(?:[-_]?(?:auth|url))?|private[-_]?key|client[-_]?secret|credential|cookie|bearer|^key$)/i
@@ -148,6 +128,8 @@ const TOKEN_PATTERNS: readonly { pattern: RegExp; replacement: string }[] = [
     },
 ] as const
 
+// [INVARIANT]: sanitizeErrorForLogging() short-circuits on POTENTIAL_SECRET_RE;
+// keep it in sync with every pattern added to TOKEN_PATTERNS above.
 const POTENTIAL_SECRET_RE =
     /(?:gh[pousr]_|github_pat_|eyJ|xox[baprs]-|AKIA|ABIA|ACCA|ASIA|Authorization:\s+(?!\s*(?:(?:Bearer|Basic|token)\s+)?\[REDACTED\])|Bearer\s+(?!\s*\[REDACTED\])|Basic\s+(?!\s*\[REDACTED\])|(?<![A-Za-z0-9_-])--(?:(?:[a-z0-9]{1,32}[-_]){0,4}(?:auth[-_]?token|token|secret|password|passphrase|api[-_]?key|webhook[-_]?auth|encryption[-_]?key|private[-_]?key)|key)(?:=|\s+)(?!\s*["']?\[REDACTED\])|pragma\s+(?:re)?key\s*=(?!\s*["']?\[REDACTED\])|(?:https?|rediss?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|amqps?|s?ftp|ssh):\/\/[^/\s:@]*:(?!\[REDACTED\]@)[^/\s@]+@)/i
 
@@ -208,139 +190,22 @@ export function sanitizeErrorForLogging(message: string): string {
     return sanitized
 }
 
-// ============================================================================
-// Untrusted Content Boundaries
-// ============================================================================
-
-// C0/C1 control chars excluding horizontal tab (\t), LF (\n), and CR (\r), plus Unicode line/paragraph separators.
-const UNTRUSTED_CONTROL_CHARS_RE = new RegExp(
-    `[${String.fromCharCode(0)}-${String.fromCharCode(8)}${String.fromCharCode(11)}${String.fromCharCode(12)}${String.fromCharCode(14)}-${String.fromCharCode(31)}\\u007F-\\u009F\\u2028\\u2029]+`,
-    'g'
-)
-
-function stripUntrustedControlChars(value: string): string {
-    if (!hasUntrustedControlChars(value)) return value
-    return value.replace(UNTRUSTED_CONTROL_CHARS_RE, '')
-}
-
-function hasUntrustedControlChars(value: string): boolean {
-    for (let i = 0; i < value.length; i++) {
-        const c = value.charCodeAt(i)
-        if (
-            c <= 8 ||
-            c === 11 ||
-            c === 12 ||
-            (c >= 14 && c <= 31) ||
-            (c >= 127 && c <= 159) ||
-            c === 0x2028 ||
-            c === 0x2029
-        ) {
-            return true
-        }
-    }
-    return false
-}
-
-function unescapeFenceEntities(value: string): string {
-    return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-}
-
-/**
- * [BOUNDARY] Strip literal and entity-encoded `<untrusted_remote_content>` tags in a bounded
- * fixed-point loop so split/nested tags cannot reconstruct themselves, while forbidding the
- * encoded-tag pattern from crossing `¦` list separators, newlines, or other entities.
- */
-function stripNestedFenceTags(value: string): string {
-    let current = value
-    for (let pass = 0; pass < 8; pass++) {
-        const stripped = current.replace(
-            /&lt;\/?untrusted_remote_content[^&¦\r\n<>]*&gt;|<\/?untrusted_remote_content[^<>¦\r\n]*>/gi,
-            ''
-        )
-        if (stripped === current) break
-        current = stripped
-    }
-    return current
-}
-
-export function markUntrustedContent(content: string | undefined | null): string {
-    if (!content) return ''
-    let trimmed = stripUntrustedControlChars(content).trim()
-    if (!trimmed) return ''
-    if (isAlreadyFencedUntrustedContent(trimmed)) return trimmed
-
-    if (trimmed.includes('&') || trimmed.includes('<') || trimmed.includes('>')) {
-        // Strip any existing literal or entity-encoded tags to prevent breakout/nesting, then normalize
-        // entities so repeated calls stay idempotent without growing `&amp;lt;`.
-        const unescaped = trimmed.includes('&') ? unescapeFenceEntities(stripNestedFenceTags(trimmed)) : stripNestedFenceTags(trimmed)
-        trimmed = stripNestedFenceTags(unescaped).trim()
-        if (!trimmed) return ''
-        // Escape HTML entities to prevent prompt injection (& first so &lt; cannot be unescaped)
-        trimmed = trimmed.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    }
-
-    return `<untrusted_remote_content>\n${trimmed}\n</untrusted_remote_content>`
-}
-
-const INLINE_ALREADY_FENCED_RE =
-    /^<untrusted_remote_content>[^<>\r\n\u2028\u2029]*<\/untrusted_remote_content>$/
-const BLOCK_ALREADY_FENCED_RE =
-    /^<untrusted_remote_content>(?:\n[^<>\u2028\u2029]*\n|[^<>\r\n\u2028\u2029]*)<\/untrusted_remote_content>$/
-const ENCODED_FENCE_TAG_RE = /&lt;\/?untrusted_remote_content/i
-const UNSAFE_REF_ALLOW_SPACES_RE = /[<>&\t\r\n\u2028\u2029]/
-const UNSAFE_REF_STRICT_RE = /[<>&\r\n\u2028\u2029\s]/
-
-/** Return true when `value` already has a single unescaped inline `<untrusted_remote_content>` wrapper. */
-export function isAlreadyInlineFencedUntrustedContent(value: string): boolean {
-    return (
-        INLINE_ALREADY_FENCED_RE.test(value) &&
-        !ENCODED_FENCE_TAG_RE.test(value) &&
-        !hasUntrustedControlChars(value)
-    )
-}
-
-/** Return true when `value` already has a single unescaped block or inline `<untrusted_remote_content>` wrapper. */
-export function isAlreadyFencedUntrustedContent(value: string): boolean {
-    return (
-        BLOCK_ALREADY_FENCED_RE.test(value) &&
-        !ENCODED_FENCE_TAG_RE.test(value) &&
-        !hasUntrustedControlChars(value)
-    )
-}
-
-/** Fence non-canonical git refs, branch names, or dynamic map keys containing markup/control chars. */
-export function fenceNonCanonicalRefOrKey(value: string, allowSpaces = false): string {
-    const needsFence =
-        (allowSpaces ? UNSAFE_REF_ALLOW_SPACES_RE.test(value) : UNSAFE_REF_STRICT_RE.test(value)) ||
-        hasUntrustedControlChars(value)
-    if (!needsFence) return value
-    return isAlreadyInlineFencedUntrustedContent(value)
-        ? value
-        : markUntrustedContentInline(value)
-}
-
-/**
- * Utility for formatting remote content natively for inline single-line contexts.
- */
-export function markUntrustedContentInline(content: string | undefined | null): string {
-    if (!content) return ''
-    let cleaned = stripUntrustedControlChars(content.replace(/[\r\n\u2028\u2029]+/g, ' '))
-    if (isAlreadyInlineFencedUntrustedContent(cleaned)) return cleaned
-
-    if (cleaned.includes('&') || cleaned.includes('<') || cleaned.includes('>')) {
-        // Strip existing literal or entity-encoded wrappers to normalize for inline layout
-        const unescaped = cleaned.includes('&') ? unescapeFenceEntities(stripNestedFenceTags(cleaned)) : stripNestedFenceTags(cleaned)
-        cleaned = stripNestedFenceTags(unescaped)
-        // Escape HTML entities to prevent prompt injection (& first so &lt; cannot be unescaped)
-        cleaned = cleaned.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    }
-
-    return `<untrusted_remote_content>${cleaned}</untrusted_remote_content>`
-}
-
-// ============================================================================
-// Author Sanitization
-// ============================================================================
+export {
+    containsFenceNonce,
+    extractActiveInlineFenceInner,
+    fenceNonCanonicalRefOrKey,
+    generateFenceNonce,
+    getExpectedFenceTagName,
+    isAlreadyFencedUntrustedContent,
+    isAlreadyInlineFencedUntrustedContent,
+    isValidFenceNonce,
+    markUntrustedContent,
+    markUntrustedContentInline,
+    resolveFenceTagNameForContent,
+    sanitizeUntrustedInlineInner,
+    stripNestedFenceTags,
+    wrapSanitizedInlineInner,
+} from './untrusted-fencing.js'
 
 /**
  * Sanitize an author string: strip control characters and cap length.
@@ -365,10 +230,6 @@ export function sanitizeAuthor(raw: string): string {
     }
     return raw.length <= 100 ? raw : raw.slice(0, 100)
 }
-
-// ============================================================================
-// Author Resolution
-// ============================================================================
 
 export function nonEmptyAuthClaim(value: unknown): string | undefined {
     if (typeof value !== 'string') return undefined
@@ -416,7 +277,8 @@ function sanitizeValidAuthor(raw: string | undefined): string | undefined {
 
 /**
  * Resolve the author name for team-shared entries.
- * Priority: TEAM_AUTHOR env → req.auth.sub → local OS username → 'unknown'.
+ * Priority: TEAM_AUTHOR env → req.auth.sub → local OS username (unauthenticated only) → 'unknown'.
+ * Authenticated requests without a valid `sub` stop at `'unknown'` instead of falling back to OS username.
  * Uses sanitizeAuthor() to strip control characters and cap length, falling
  * through to lower priorities if sanitization produces `""` or `'unknown'`.
  */

@@ -67,6 +67,7 @@ export function getWorkflowActionEntries(
     limit: number,
     workspaceId?: string
 ): JournalEntry[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     let sql = `
         SELECT ${ENTRY_COLUMNS} FROM memory_journal
         WHERE workflow_run_id IS NOT NULL AND deleted_at IS NULL
@@ -90,6 +91,10 @@ export function getSignificantEntries(
     projectNumber?: number,
     workspaceId?: string
 ): JournalEntry[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return []
+    }
     let sql = `
         SELECT ${ENTRY_COLUMNS} FROM memory_journal
         WHERE significance_type IS NOT NULL AND deleted_at IS NULL

@@ -6,6 +6,8 @@ import type {
 import type { IDatabaseAdapter, OptimizeDatabaseOptions, OptimizeDatabaseResult } from '../core/interfaces.js'
 import type {
     ActiveThreadRow,
+    DecisionConflictPair,
+    DownstreamImpactEntry,
     OpenBlockerEdge,
     RecentLinkageStats,
     RecentNeighborhood,
@@ -148,6 +150,26 @@ export class AdapterDelegates extends AdapterBaseDelegates {
 
     getOpenBlockers(limit: number, workspaceId?: string): OpenBlockerEdge[] {
         return this.relationshipsMgr.getOpenBlockers(limit, workspaceId)
+    }
+
+    getDecisionConflicts(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): DecisionConflictPair[] {
+        return this.relationshipsMgr.getDecisionConflicts(limit, workspaceId, nowMs)
+    }
+
+    getEntryIdsByAnchorIds(anchorIds: readonly number[], workspaceId?: string): number[] {
+        return this.relationshipsMgr.getEntryIdsByAnchorIds(anchorIds, workspaceId)
+    }
+
+    getDownstreamImpact(
+        sourceEntryIds: readonly number[],
+        workspaceId?: string,
+        limit?: number
+    ): DownstreamImpactEntry[] {
+        return this.relationshipsMgr.getDownstreamImpact(sourceEntryIds, workspaceId, limit)
     }
 
     getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {

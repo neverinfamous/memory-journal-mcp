@@ -139,17 +139,25 @@ export async function writeMetricsSnapshotFile(filePath: string, state: string):
 /** Reads a metrics snapshot without following symlinks, sweeping stale temp files and enforcing a 10 MB cap. */
 export async function readMetricsSnapshotFile(filePath: string): Promise<string | undefined> {
     await cleanupStaleMetricsTempFiles(filePath)
-    try {
-        await assertSafeMetricsTarget(filePath, false)
-    } catch (err: unknown) {
-        if (readErrCode(err) === 'ENOENT') return undefined
-        throw err
+    if (fsConstants.O_NOFOLLOW === undefined) {
+        try {
+            await assertSafeMetricsTarget(filePath, false)
+        } catch (err: unknown) {
+            if (readErrCode(err) === 'ENOENT') return undefined
+            throw err
+        }
     }
     let handle: fs.FileHandle
     try {
         handle = await fs.open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
     } catch (err: unknown) {
-        if (readErrCode(err) === 'ENOENT') return undefined
+        const code = readErrCode(err)
+        if (code === 'ENOENT') return undefined
+        if (code === 'ELOOP') {
+            throw new Error(`Refusing to load symlink or non-regular metrics file: ${filePath}`, {
+                cause: err,
+            })
+        }
         throw err
     }
     try {

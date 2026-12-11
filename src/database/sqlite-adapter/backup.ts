@@ -34,6 +34,10 @@ interface BackupEntry {
     createdAt: string
 }
 
+function isInMemoryDbPath(dbPath: string | undefined): boolean {
+    return dbPath === ':memory:' || (dbPath?.startsWith('file::memory:') ?? false)
+}
+
 export class BackupManager {
     private cachedBackupsDir: string | null = null
     private cachedBackupsDirMtimeNs = -1n
@@ -53,7 +57,7 @@ export class BackupManager {
     async exportToFile(
         backupName?: string
     ): Promise<{ filename: string; path: string; sizeBytes: number }> {
-        if (this.ctx.getDbPath() === ':memory:') {
+        if (isInMemoryDbPath(this.ctx.getDbPath())) {
             throw new Error(
                 "Backup failed: cannot export file backup from an in-memory (':memory:') database"
             )
@@ -139,7 +143,7 @@ export class BackupManager {
     }
 
     listBackups(): BackupEntry[] {
-        if (this.ctx.getDbPath?.() === ':memory:') {
+        if (isInMemoryDbPath(this.ctx.getDbPath?.())) {
             return []
         }
         const backupsDir = this.ctx.getBackupsDir()
@@ -221,7 +225,7 @@ export class BackupManager {
         if (!Number.isSafeInteger(keepCount) || keepCount < 1) {
             throw new ValidationError('keepCount must be at least 1')
         }
-        if (this.ctx.getDbPath?.() === ':memory:') {
+        if (isInMemoryDbPath(this.ctx.getDbPath?.())) {
             throw new ValidationError('Cannot prune backups for an in-memory database')
         }
 
@@ -269,7 +273,7 @@ export class BackupManager {
      * mutating the live database or creating sidecars in backupsDir.
      */
     async validateRestoreTarget(filename: string): Promise<void> {
-        if (this.ctx.getDbPath() === ':memory:') {
+        if (isInMemoryDbPath(this.ctx.getDbPath())) {
             throw new ValidationError(
                 "Restore failed: cannot restore file backup into an in-memory (':memory:') database"
             )
@@ -295,7 +299,7 @@ export class BackupManager {
         previousEntryCount: number
         newEntryCount: number
     }> {
-        if (this.ctx.getDbPath() === ':memory:') {
+        if (isInMemoryDbPath(this.ctx.getDbPath())) {
             throw new ValidationError(
                 "Restore failed: cannot restore file backup into an in-memory (':memory:') database"
             )

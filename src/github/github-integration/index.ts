@@ -267,33 +267,44 @@ export class GitHubIntegration {
         if (milestonesResult.status === 'rejected') degraded.push('milestones')
     }
 
+    private resolveTargetRepoInfo(
+        detected: RepoInfo,
+        isSameRepoTarget: boolean,
+        target?: { owner: string; repo: string }
+    ): RepoInfo {
+        if (target === undefined) return detected
+        if (isSameRepoTarget) return { ...detected, owner: target.owner, repo: target.repo }
+        return {
+            owner: target.owner,
+            repo: target.repo,
+            branch: null,
+            remoteUrl: `https://github.com/${target.owner}/${target.repo}`,
+        }
+    }
+
     async getRepoContext(
         abortSignal?: AbortSignal,
-        target?: { owner: string; repo: string }
+        target?: { owner: string; repo: string },
+        options?: { skipLocalGit?: boolean }
     ): Promise<ProjectContext> {
-        const cacheKey =
+        const skipLocalGit = options?.skipLocalGit === true
+        const cacheKeyBase =
             target !== undefined ? `context:repo:${target.owner}/${target.repo}` : 'context:repo'
+        const cacheKey = skipLocalGit ? `${cacheKeyBase}:nolocal` : cacheKeyBase
         const cached = this.client.getCached(cacheKey)
         if (isCachedProjectContext(cached)) return cached
 
-        const detected = await this.repositoryManager.getRepoInfo()
+        const detected = skipLocalGit
+            ? { owner: null, repo: null, branch: null, remoteUrl: null }
+            : await this.repositoryManager.getRepoInfo()
         const isSameRepoTarget =
-            target === undefined ||
-            ((detected.owner?.toLowerCase() ?? '') === target.owner.toLowerCase() &&
-                (detected.repo?.toLowerCase() ?? '') === target.repo.toLowerCase())
+            !skipLocalGit &&
+            (target === undefined ||
+                ((detected.owner?.toLowerCase() ?? '') === target.owner.toLowerCase() &&
+                    (detected.repo?.toLowerCase() ?? '') === target.repo.toLowerCase()))
         // [INVARIANT] When an explicit target differs from CWD's detected repo, never leak
         // CWD branch, remoteUrl, or HEAD commit onto the target repo context.
-        const repoInfo =
-            target !== undefined
-                ? isSameRepoTarget
-                    ? { ...detected, owner: target.owner, repo: target.repo }
-                    : {
-                          owner: target.owner,
-                          repo: target.repo,
-                          branch: null,
-                          remoteUrl: `https://github.com/${target.owner}/${target.repo}`,
-                      }
-                : detected
+        const repoInfo = this.resolveTargetRepoInfo(detected, isSameRepoTarget, target)
 
         const context: ProjectContext = {
             repoName: repoInfo.repo,
@@ -335,6 +346,7 @@ export class GitHubIntegration {
             }
         }
 
+        // [INVARIANT]: Never cache degraded partial results or transient GitHub/git failures persist for the 5-min TTL.
         if (degraded.length > 0) {
             context.degraded = degraded
         } else {

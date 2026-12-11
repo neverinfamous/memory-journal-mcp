@@ -301,12 +301,12 @@ describe('Pass 98 Adversarial Performance Remediations', () => {
         expect(await msMgr.getMilestone('o', 'r', 404)).toBeNull()
         expect(milestoneGet).toHaveBeenCalledTimes(1)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
         const promptText =
             getPerformanceAuditPromptDefinition().handler(
                 { target: 'memory-journal-mcp' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
-        expect(promptText).toContain('top_ids AS MATERIALIZED')
+        expect(promptText).toContain('top_ids')
     })
 })

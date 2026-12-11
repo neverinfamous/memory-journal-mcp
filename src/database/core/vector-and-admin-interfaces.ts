@@ -2,12 +2,16 @@ import type { JournalEntry } from '../../types/index.js'
 import type { DigestSnapshot } from '../sqlite-adapter/entries/digest.js'
 import type {
     ActiveThreadRow,
+    DecisionConflictPair,
+    DownstreamImpactEntry,
     OpenBlockerEdge,
     RecentLinkageStats,
     RecentNeighborhood,
     StaleAnchorSummary,
 } from '../sqlite-adapter/graph-pivots.js'
 import type { RepoMapAnchorSummary } from '../sqlite-adapter/repo-map-anchors.js'
+
+export type { DecisionConflictPair, DownstreamImpactEntry }
 
 export interface VectorSearchRow {
     entry_id: number
@@ -278,6 +282,17 @@ export interface IDatabaseVectorAndAdminAdapter {
         }[]
     >
     getOpenBlockers?(limit: number, workspaceId?: string): OpenBlockerEdge[]
+    getDecisionConflicts?(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): DecisionConflictPair[]
+    getEntryIdsByAnchorIds?(anchorIds: readonly number[], workspaceId?: string): number[]
+    getDownstreamImpact?(
+        sourceEntryIds: readonly number[],
+        workspaceId?: string,
+        limit?: number
+    ): DownstreamImpactEntry[]
     getStaleAnchorSummary?(limit: number, workspaceId?: string): StaleAnchorSummary
     getAnchoredEntriesForPaths?(
         dirtyPaths: readonly string[],

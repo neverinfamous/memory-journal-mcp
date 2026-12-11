@@ -44,9 +44,7 @@ function sanitizeMemberRecord<
     }
 }
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 const UNSUPPORTED_MEMBER_RESPONSE = {
     success: false,

@@ -242,21 +242,22 @@ export function createProgram(): Command {
             // Ensure error messages strictly go to stderr to maintain stdout discipline
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
+                const redacted = formatCliError(str)
                 void import('../utils/issue-logger.js')
                     .then(({ logAgentIssue }) => {
                         logAgentIssue({
                             source: 'CLI',
                             action: 'commander-parsing',
                             input: process.argv.slice(2),
-                            error: str.trim()
+                            error: redacted.trim()
                         });
                     })
                     .catch(() => undefined);
 
-                if (str.includes('unknown option')) {
-                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${str}`)
+                if (redacted.includes('unknown option')) {
+                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${redacted}`)
                 } else {
-                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: ${str}`)
+                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: ${redacted}`)
                 }
             }
         })

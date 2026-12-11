@@ -8,10 +8,12 @@ import { isSensitiveAuditTarget } from '../../src/audit/audit-query-helpers.js'
 import { enforceAccessBoundary } from '../../src/auth/validation.js'
 import {
     checkJsonStringStructuralBounds,
+    parseByteSizeValue,
     parseNestedStringContextPayload,
     parseStringContextPayload,
     parseTopLevelStringContextPayload,
 } from '../../src/codemode/shared-context-parsers.js'
+import { extractNestedContextRecord } from '../../src/codemode/worker/nested-exec-payload.js'
 import { createSandboxExecutor } from '../../src/codemode/worker/nested-exec-scope.js'
 import { deepFreezeContextClone } from '../../src/codemode/worker/result-proxy-aliases.js'
 import type { ExecutionLifecycleState } from '../../src/codemode/worker/sandbox-globals.js'
@@ -245,7 +247,7 @@ describe('Security Audit Pass 141 Regressions', () => {
     })
 
     it('AP1-AP3: bumps AUDIT_PROMPT_REVISION to Pass 141 and embeds Pass 141 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
         const def = getSecurityAuditPromptDefinition()
         const mockDb: Parameters<typeof def.handler>[1] = Object.assign(
             Object.create(null) as object,
@@ -265,7 +267,7 @@ describe('Security Audit Pass 141 Regressions', () => {
         ) {
             text = firstMsg.content.text
         }
-        expect(text).toContain('Prompt revision: 2026-12-07-audit-pass154')
+        expect(text).toContain('Prompt revision: 2026-12-10-audit-pass172')
     })
 
     it('parseTopLevelStringContextPayload and buildSandboxUserContext fail closed on malformed JSON wrapper strings', () => {
@@ -277,6 +279,19 @@ describe('Security Audit Pass 141 Regressions', () => {
             '{"workspace_id":"x","content":"bad"quote"}',
             '{"content":"missing closing brace"',
             '[{"content":"bad"quote"}]',
+            '[[{"content":"bad"quote"}]]',
+            '[1, {"content":"bad"quote"}]',
+            '{"a\\nb":"bad"quote"}',
+            `{"${'k'.repeat(80)}":"bad"quote"}`,
+            '{content: "bad"quote"}',
+            'content: "# [CMS-08] Repo Map\\n\\nBody"',
+            '"content": "# Hello"',
+            '"content":\r\n  "# Hello"',
+            '"content": "hello",',
+            'content: "truncated',
+            "text: 'hello'",
+            'entry:\n  {"content":"x"}',
+            'updates: [{"entry_id":1}]',
         ]
         for (const variant of malformedVariants) {
             const res = parseTopLevelStringContextPayload(variant)
@@ -284,6 +299,26 @@ describe('Security Audit Pass 141 Regressions', () => {
             if (!res.ok) {
                 expect(res.error).toContain('Malformed JSON string in context parameter')
             }
+        }
+        expect(parseNestedStringContextPayload('content: "# Nested"').ok).toBe(false)
+
+        const plainProseVariants = [
+            'content: plain unquoted note',
+            '# Normal Markdown Heading\nBody',
+            'content: "quoted phrase" followed by prose',
+            'content: "alpha" vs "beta"',
+            'content: "Draft 1"\n\nReview: "LGTM"',
+            'updates: [WIP] Migrated auth',
+            'updates: [x] Done',
+            'entry: {id} is required',
+            `[Session] ${','.repeat(30_000)} [end]`,
+            `{ const items = "${','.repeat(30_000)}"; }`,
+        ]
+        for (const plain of plainProseVariants) {
+            expect(parseTopLevelStringContextPayload(plain)).toEqual({
+                ok: true,
+                value: { content: plain, text: plain, raw: plain },
+            })
         }
 
         const mockSessionCtx = {} as Parameters<typeof buildSandboxUserContext>[1]
@@ -317,5 +352,22 @@ describe('Security Audit Pass 141 Regressions', () => {
         const overDepth = parseTopLevelStringContextPayload(deepJson)
         expect(jsonParseSpy).not.toHaveBeenCalled()
         expect(overDepth.ok).toBe(false)
+
+        expect(parseTopLevelStringContextPayload(`[Session] ${','.repeat(30_000)} [end]`).ok).toBe(
+            true
+        )
+        expect(jsonParseSpy).not.toHaveBeenCalled()
+
+        expect(parseByteSizeValue(`1${'0'.repeat(304)}mb`)).toBeUndefined()
+        expect(parseByteSizeValue('0.1b')).toBeUndefined()
+        expect(() =>
+            extractNestedContextRecord({ context: '{"content":"bad"quote"}' })
+        ).toThrow(/Malformed JSON string/)
+        const protoSanitized = parseTopLevelStringContextPayload('{"content":"ok","__proto__":{"x":1},"constructor":1}')
+        expect(protoSanitized.ok).toBe(true)
+        if (protoSanitized.ok) {
+            expect(Object.hasOwn(protoSanitized.value, 'constructor')).toBe(false)
+            expect(Object.hasOwn(protoSanitized.value, '__proto__')).toBe(false)
+        }
     })
 })

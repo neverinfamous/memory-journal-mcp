@@ -161,11 +161,18 @@ export const MarkAnchorsStaleSchemaMcp = z.preprocess(
     })
 )
 
-const MarkAnchorsStaleOutputSchema = z
+const DownstreamImpactItemSchema = z.object({
+    entry_id: z.number(),
+    relationship_type: z.string(),
+    source_entry_id: z.number(),
+})
+
+export const MarkAnchorsStaleOutputSchema = z
     .object({
         success: z.boolean().optional(),
         updated_count: z.number().optional(),
         not_found_ids: z.array(z.number()).optional(),
+        impacted_entries: z.array(DownstreamImpactItemSchema).optional(),
     })
     .extend(ErrorFieldsMixin.shape)
 
@@ -203,10 +210,14 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
 
                     let updatedCount = 0
                     const missingIds: number[] = []
+                    const invalidatedAnchorIds: number[] = []
                     db.executeInTransaction(() => {
                         for (const update of input.updates) {
                             if (db.updateAnchorStatus(update.id, update.status, wsId, scopedProject)) {
                                 updatedCount++
+                                if (update.status === 'invalidated') {
+                                    invalidatedAnchorIds.push(update.id)
+                                }
                             } else {
                                 missingIds.push(update.id)
                             }
@@ -225,10 +236,22 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
                             ...(missingIds.length > 0 ? { not_found_ids: missingIds } : {}),
                         }
                     }
+
+                    const sourceEntryIds =
+                        invalidatedAnchorIds.length > 0 &&
+                        typeof db.getEntryIdsByAnchorIds === 'function'
+                            ? db.getEntryIdsByAnchorIds(invalidatedAnchorIds, wsId)
+                            : []
+                    const impactedEntries =
+                        sourceEntryIds.length > 0 && typeof db.getDownstreamImpact === 'function'
+                            ? db.getDownstreamImpact(sourceEntryIds, wsId, 10)
+                            : []
+
                     return {
                         success: true,
                         updated_count: updatedCount,
                         ...(missingIds.length > 0 ? { not_found_ids: missingIds } : {}),
+                        ...(impactedEntries.length > 0 ? { impacted_entries: impactedEntries } : {}),
                     }
                 } catch (err) {
                     return formatHandlerError(err)

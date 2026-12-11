@@ -10,8 +10,11 @@ import {
 import {
     queryActiveThreads,
     queryAnchoredEntriesForPaths,
+    queryDecisionConflicts,
+    queryDownstreamImpact,
     queryEntriesSharingAnchors,
     queryEntriesSharingAnchorsBatch,
+    queryEntryIdsByAnchorIds,
     queryEntryIdsByCommitShas,
     queryOpenBlockers,
     queryRecentLinkageStats,
@@ -20,13 +23,15 @@ import {
     queryStaleAnchorSummary,
     querySupersededTargets,
     type ActiveThreadRow,
+    type DecisionConflictPair,
+    type DownstreamImpactEntry,
     type OpenBlockerEdge,
     type RecentLinkageStats,
     type RecentNeighborhood,
     type SharedAnchorPeer,
     type StaleAnchorSummary,
 } from './graph-pivots.js'
-import { CN_TAG_CTE_SQL, notInTagCteSql } from './graph-pivots-signals.js'
+import { CN_TAG_CTE_SQL } from './graph-pivots-signals.js'
 import {
     queryRepoMapAnchors,
     type RepoMapAnchorSummary,
@@ -95,6 +100,7 @@ export class RelationshipsManager {
      * relationships whose both endpoints are in that workspace are returned.
      */
     getRelationships(entryId: number, workspaceId?: string): Relationship[] {
+        if (!Number.isSafeInteger(entryId) || entryId <= 0) return []
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const peerFilter = scoped
@@ -128,16 +134,18 @@ export class RelationshipsManager {
     ): Map<number, Relationship[]> {
         const result = new Map<number, Relationship[]>()
         if (entryIds.length === 0) return result
+        const uniqueIds = Array.from(new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)))
+        if (uniqueIds.length === 0) return result
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
         const wsFilter = scoped ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
 
-        for (const id of entryIds) {
+        for (const id of uniqueIds) {
             result.set(id, [])
         }
 
         const seenRelIds = new Set<number>()
-        for (const { placeholders, params } of bucketInParams(entryIds, DUAL_IN_PARAM_BUCKETS)) {
+        for (const { placeholders, params } of bucketInParams(uniqueIds, DUAL_IN_PARAM_BUCKETS)) {
             const sql = `SELECT r.id, r.from_entry_id as fromEntryId, r.to_entry_id as toEntryId,
                                 r.relationship_type as relationshipType, r.description, r.created_at as createdAt
                          FROM relationships r
@@ -203,9 +211,10 @@ export class RelationshipsManager {
         limit: number,
         workspaceId?: string
     ): { entryId: number; content: string; totalLinks: number }[] {
+        if (!Number.isSafeInteger(limit) || limit <= 0) return []
         const scopeId = effectiveWorkspace(workspaceId)
         const scoped = scopeId !== '*'
-        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0 AND ${notInTagCteSql('endpoint', 'cn_tag')}`
+        const baseActiveFilter = `endpoint.deleted_at IS NULL AND peer.deleted_at IS NULL AND endpoint.is_archived = 0 AND peer.is_archived = 0`
         const peerFilter = scoped
             ? `${baseActiveFilter} AND endpoint.workspace_id = ? AND peer.workspace_id = ?`
             : baseActiveFilter
@@ -234,13 +243,18 @@ export class RelationshipsManager {
                          UNION ALL
                          ${linkTo}
                      ) counts
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM cn_tag ct
+                         CROSS JOIN entry_tags et ON et.entry_id = counts.entry_id AND et.tag_id = ct.id
+                     )
                      GROUP BY counts.entry_id
                      ORDER BY total_links DESC, counts.entry_id DESC
                      LIMIT ?
                  )
                  SELECT top.entry_id, top.total_links, m.content
                  FROM top
-                 JOIN memory_journal m ON top.entry_id = m.id`
+                 CROSS JOIN memory_journal m ON m.id = top.entry_id
+                 ORDER BY top.total_links DESC, top.entry_id DESC`
             )
             .all(...params)
 
@@ -269,12 +283,12 @@ export class RelationshipsManager {
                  WHERE e.deleted_at IS NULL${filter}
                    AND NOT EXISTS (
                        SELECT 1 FROM relationships r
-                       JOIN memory_journal p ON p.id = r.to_entry_id
+                       CROSS JOIN memory_journal p ON p.id = r.to_entry_id
                        WHERE r.from_entry_id = e.id AND r.to_entry_id != r.from_entry_id AND p.deleted_at IS NULL${peerFilter}
                    )
                    AND NOT EXISTS (
                        SELECT 1 FROM relationships r
-                       JOIN memory_journal p ON p.id = r.from_entry_id
+                       CROSS JOIN memory_journal p ON p.id = r.from_entry_id
                        WHERE r.to_entry_id = e.id AND r.from_entry_id != r.to_entry_id AND p.deleted_at IS NULL${peerFilter}
                    )`
             )
@@ -283,9 +297,7 @@ export class RelationshipsManager {
         return typeof row?.orphan_count === 'number' ? row.orphan_count : 0
     }
 
-    // ------------------------------------------------------------------
     // Graph pivots (briefing + memory://graph) — see graph-pivots.ts
-    // ------------------------------------------------------------------
 
     getRelationshipDegrees(entryIds: readonly number[], workspaceId?: string): Map<number, number> {
         return queryRelationshipDegrees(this.db, entryIds, workspaceId)
@@ -347,6 +359,26 @@ export class RelationshipsManager {
 
     getOpenBlockers(limit: number, workspaceId?: string): OpenBlockerEdge[] {
         return queryOpenBlockers(this.db, limit, workspaceId)
+    }
+
+    getDecisionConflicts(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): DecisionConflictPair[] {
+        return queryDecisionConflicts(this.db, limit, workspaceId, nowMs)
+    }
+
+    getEntryIdsByAnchorIds(anchorIds: readonly number[], workspaceId?: string): number[] {
+        return queryEntryIdsByAnchorIds(this.db, anchorIds, workspaceId)
+    }
+
+    getDownstreamImpact(
+        sourceEntryIds: readonly number[],
+        workspaceId?: string,
+        limit?: number
+    ): DownstreamImpactEntry[] {
+        return queryDownstreamImpact(this.db, sourceEntryIds, workspaceId, limit)
     }
 
     getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {

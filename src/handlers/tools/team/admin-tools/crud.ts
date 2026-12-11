@@ -205,7 +205,7 @@ async function executeTeamUpdateEntry(
         input.tags !== undefined ||
         input.entry_type !== undefined ||
         input.anchors !== undefined
-    if (context.teamVectorManager !== undefined && needsVectorReindex) {
+    if (input.auto_index !== false && context.teamVectorManager !== undefined && needsVectorReindex) {
         try {
             await context.teamVectorManager.addEntry(updated)
         } catch (indexErr) {

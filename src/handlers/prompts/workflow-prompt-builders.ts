@@ -72,7 +72,7 @@ ${markUntrustedContent(entrySummary)}
 
 **Execution:**
 - **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "retrospective", tags: ["session-summary"], auto_context: { commits: ["<sha>"] }${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\`.
-- **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<appDataDir>\\brain\\<conversation-id>\\scratch\\\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/session.md\``
+- **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/session.md\``
 }
 
 export function fetchTargetEntryContext(
@@ -127,7 +127,7 @@ export function buildUpdateEntryPromptText(params: {
 
 **Step 1: Identify the Target Entry**
 - The most recent entry has been pre-fetched below for your convenience. If the user did not specify an ID, you MUST update this pre-fetched entry.
-- You do NOT need to fetch it using mj.core.getEntryById unless the user asks to update a DIFFERENT entry ID.
+- You do NOT need to fetch it using ${target === 'team' ? 'mj.team.teamGetEntryById' : 'mj.core.getEntryById'} unless the user asks to update a DIFFERENT entry ID.
 ${entryContext}
 
 **Step 2: Apply Conditional Formatting Rules**
@@ -145,5 +145,5 @@ ${registryHint}- If you lose track of your project number, workspace, or agent I
 
 **Execution:**
 - **Option 1 (Code Mode / MCP Tool):** Execute via \`${updateApiCall}({ entry_id: <ENTRY_ID>, expected_version: <VERSION>, content: "..."${attributionArgs} })\`.
-- **Option 2 (CLI Scratch File):** Write your updated markdown file to your scratch directory (e.g. \`<appDataDir>\\brain\\<conversation-id>\\scratch\\\`) to avoid shell quotes. Then execute: \`memory-journal-mcp entry update ${target === 'team' ? '--team ' : ''}${cliFlags}--id <ENTRY_ID> --expected-version <VERSION> --file <scratch_dir>/updated_entry.md\``
+- **Option 2 (CLI Scratch File):** Write your updated markdown file to your scratch directory (e.g. \`<scratch_dir>\`) to avoid shell quotes. Then execute: \`memory-journal-mcp entry update ${target === 'team' ? '--team ' : ''}${cliFlags}--id <ENTRY_ID> --expected-version <VERSION> --file <scratch_dir>/updated_entry.md\``
 }

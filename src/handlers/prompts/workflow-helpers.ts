@@ -101,6 +101,7 @@ export function getProjectRegistryHint(briefingConfig?: Partial<BriefingConfig>)
     return ''
 }
 
+// [INVARIANT]: buildCliAttributionFlags() regex-parses the exact `, workspace_id: "...", project_number: N` format returned here.
 export function buildExplicitAttributionArgs(
     workspaceId: string,
     briefingConfig?: Partial<BriefingConfig>,
@@ -353,7 +354,7 @@ ${registryHint}- If you lose track of your project number, workspace, or agent I
 
 **Execution:**
 - **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "project_decision", tags: ["tag1"]${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\`.
-- **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<appDataDir>\\brain\\<conversation-id>\\scratch\\\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/entry.md\``
+- **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/entry.md\``
 }
 
 export function generateEntryPrompt(

@@ -18,10 +18,6 @@ import { extractBearerToken } from './transport-agnostic.js'
 
 export { extractBearerToken }
 
-// =============================================================================
-// Express Type Extensions
-// =============================================================================
-
 /**
  * Extended Express Request with auth context
  */
@@ -35,10 +31,6 @@ export interface AuthRequest extends Request {
     /** Request ID for tracing */
     requestId?: string
 }
-
-// =============================================================================
-// Configuration
-// =============================================================================
 
 /**
  * Auth middleware configuration
@@ -54,10 +46,6 @@ export interface AuthMiddlewareConfig {
     publicPaths?: string[]
 }
 
-// =============================================================================
-// Path Matching
-// =============================================================================
-
 /**
  * Check if a path matches any of the public path patterns
  *
@@ -67,7 +55,6 @@ export interface AuthMiddlewareConfig {
  * - Exact OAuth discovery and JWKS `/.well-known/*` paths are always public
  */
 function isPublicPath(path: string, publicPaths: string[]): boolean {
-    // Exact OAuth discovery & JWKS endpoints are public
     if (
         path === '/.well-known/oauth-authorization-server' ||
         path === '/.well-known/oauth-protected-resource' ||
@@ -78,12 +65,10 @@ function isPublicPath(path: string, publicPaths: string[]): boolean {
     }
 
     for (const pattern of publicPaths) {
-        // Exact match
         if (pattern === path) {
             return true
         }
 
-        // Wildcard match
         if (pattern.endsWith('/*')) {
             const prefix = pattern.slice(0, -2)
             if (path === prefix || path.startsWith(prefix + '/')) {
@@ -94,10 +79,6 @@ function isPublicPath(path: string, publicPaths: string[]): boolean {
 
     return false
 }
-
-// =============================================================================
-// Main Authentication Middleware
-// =============================================================================
 
 function sendMissingTokenResponse(res: Response, resourceServer: OAuthResourceServer): void {
     const error = new TokenMissingError(resourceServer.getResourceUri())
@@ -157,6 +138,7 @@ async function handleAuthRequest(
     const authReq: AuthRequest = req
     authReq.requestId = crypto.randomUUID()
 
+    // [BOUNDARY]: Non-GET/HEAD requests never bypass auth on publicPaths (prevents unauthenticated mutations on wildcard prefixes).
     if ((req.method === 'GET' || req.method === 'HEAD') && isPublicPath(req.path, publicPaths)) {
         if (logger.isLevelEnabled('debug')) {
             logger.debug(`Public path accessed: ${req.path}`, {
@@ -201,7 +183,7 @@ async function handleAuthRequest(
  * Create the main authentication middleware
  *
  * This middleware:
- * 1. Skips authentication for public paths (e.g., /.well-known/*)
+ * 1. Skips authentication for GET/HEAD requests to exact OAuth/JWKS discovery endpoints and configured publicPaths
  * 2. Extracts Bearer token from Authorization header
  * 3. Validates the token using the TokenValidator
  * 4. Attaches validated claims to req.auth
@@ -213,10 +195,6 @@ export function createAuthMiddleware(config: AuthMiddlewareConfig): RequestHandl
     return (req: Request, res: Response, next: NextFunction): Promise<void> =>
         handleAuthRequest(req, res, next, tokenValidator, resourceServer, publicPaths)
 }
-
-// =============================================================================
-// Scope Enforcement Middleware
-// =============================================================================
 
 /**
  * Middleware factory that requires a specific scope
@@ -347,10 +325,6 @@ export function requireToolScope(toolName: string): RequestHandler {
     }
 }
 
-// =============================================================================
-// Error Handler
-// =============================================================================
-
 /**
  * Error handler middleware for OAuth errors
  *
@@ -376,13 +350,8 @@ export function oauthErrorHandler(
         return
     }
 
-    // Pass to next error handler
     next(error)
 }
-
-// =============================================================================
-// Transport-Agnostic Auth (re-exports for backward compatibility)
-// =============================================================================
 
 export {
     createAuthenticatedContext,

@@ -16,9 +16,7 @@ import * as path from 'node:path'
 import { ValidationError } from '../../types/errors.js'
 import { BACKUP_CONTROL_CHAR_RE } from '../../database/sqlite-adapter/backup-helpers.js'
 
-// ============================================================================
 // Output Schemas
-// ============================================================================
 
 const BackupResultOutputSchema = z
     .object({
@@ -80,9 +78,7 @@ const CleanupBackupsOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 async function runLockedRestore(
     db: ToolContext['db'],

@@ -25,11 +25,22 @@ export {
     type StaleAnchorSummary,
 } from './graph-pivots-signals.js'
 export {
+    buildDecisionConflictsSql,
+    buildDownstreamImpactSql,
+    DECISION_CONFLICT_WINDOW_DAYS,
+    queryDecisionConflicts,
+    queryDownstreamImpact,
+    queryEntryIdsByAnchorIds,
+    type DecisionConflictPair,
+    type DownstreamImpactEntry,
+} from './graph-pivots-conflicts.js'
+export {
     isoDaysAgo,
     queryEntriesSharingAnchors,
     queryEntriesSharingAnchorsBatch,
     type SharedAnchorPeer,
 } from './graph-pivots-anchors.js'
+export { queryEntryIdsByCommitShas } from './graph-pivots-commits.js'
 
 export interface ActiveThreadRow {
     entryId: number
@@ -94,7 +105,7 @@ export function queryRelationshipDegrees(
     workspaceId?: string
 ): Map<number, number> {
     const result = new Map<number, number>()
-    const ids = [...new Set(entryIds.filter((id) => Number.isInteger(id) && id > 0))]
+    const ids = [...new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (ids.length === 0) return result
     const { scoped, id: ws } = scopeOf(workspaceId)
     const peerWs = scoped ? ' AND p.workspace_id = ?' : ''
@@ -122,14 +133,6 @@ function utcDateFloor(iso: string): string {
     return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : iso.slice(0, 10)
 }
 
-/**
- * Recency-weighted hubs of active work: scores non-`commit-narrative`, non-`session-summary` hubs
- * by deduplicated `(hub, peer)` links created on/after `sinceIso` (scanning covering
- * `idx_relationships_created_at`) with quadratic 3-day decay `1 / (1 + (d/3)^2)`. Inbound links
- * are capped at `3.0` and outbound links only count when the peer itself is recent (capped at
- * `1.5`), preventing older hubs, session recaps (already shown in `Summary:`), and automated
- * consolidation/commit-narrative chains from drowning out active threads.
- */
 /** [INTENT] Activity-score tuning: quadratic decay scale (days), inbound/outbound weight caps, hub-type weights, and damped commit-narrative inbound weight. */
 const ACTIVE_THREAD_DECAY_DAYS = '3.0'
 const ACTIVE_THREAD_INBOUND_CAP = '3.0'
@@ -231,7 +234,7 @@ export function querySupersededTargets(
     workspaceId?: string
 ): Set<number> {
     const out = new Set<number>()
-    const cleanIds = [...new Set(sourceIds.filter((id) => Number.isInteger(id) && id > 0))]
+    const cleanIds = [...new Set(sourceIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (cleanIds.length === 0) return out
     const { scoped, id: ws } = scopeOf(workspaceId)
     const wsClause = scoped ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
@@ -253,6 +256,14 @@ export function querySupersededTargets(
     return out
 }
 
+/**
+ * Recency-weighted hubs of active work: scores non-`commit-narrative`, non-`session-summary` hubs
+ * by deduplicated `(hub, peer)` links created on/after `sinceIso` (scanning covering
+ * `idx_relationships_created_at`) with quadratic 3-day decay `1 / (1 + (d/3)^2)`. Inbound links
+ * are capped at `3.0` and outbound links only count when the peer itself is recent (capped at
+ * `1.5`), preventing older hubs, session recaps (already shown in `Summary:`), and automated
+ * consolidation/commit-narrative chains from drowning out active threads.
+ */
 export function queryActiveThreads(
     db: Database,
     sinceIso: string,
@@ -260,6 +271,7 @@ export function queryActiveThreads(
     workspaceId?: string,
     nowIso: string = new Date().toISOString()
 ): ActiveThreadRow[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const fromWs = scoped ? ' AND mf.workspace_id = ?' : ''
     const toWs = scoped ? ' AND mt.workspace_id = ?' : ''
@@ -304,44 +316,6 @@ export function queryRecentLinkageStats(
     return { recentEntries: row?.recent ?? 0, unlinkedEntries: row?.unlinked ?? 0 }
 }
 
-/**
- * Map commit SHAs (full or abbreviated, case-insensitive) to the earliest live entry whose
- * `auto_context.commits` contains them. The earliest entry is normally the commit narrative,
- * which is more specific than a later session summary listing the same SHA.
- */
-export function queryEntryIdsByCommitShas(
-    db: Database,
-    shas: readonly string[],
-    workspaceId?: string
-): Map<string, number> {
-    const result = new Map<string, number>()
-    const wanted = [...new Set(shas.map((s) => s.trim().toLowerCase()).filter((s) => /^[0-9a-f]{7,40}$/.test(s)))]
-    if (wanted.length === 0) return result
-    const { scoped, id: ws } = scopeOf(workspaceId)
-    const entryWs = scoped ? ' AND workspace_id = ?' : ''
-    const params: unknown[] = scoped ? [ws, JSON.stringify(wanted)] : [JSON.stringify(wanted)]
-    const rows = db
-        .prepare<unknown[], { wanted: string; entry_id: number }>(
-            `WITH ctx AS MATERIALIZED (
-                 SELECT id, auto_context FROM memory_journal
-                 WHERE deleted_at IS NULL${entryWs}
-                   AND auto_context IS NOT NULL AND auto_context LIKE '%"commits"%'
-                   AND json_valid(auto_context) AND json_type(auto_context, '$.commits') = 'array'
-             )
-             SELECT s.value AS wanted, MIN(ctx.id) AS entry_id
-             FROM ctx, json_each(ctx.auto_context, '$.commits') j, json_each(?) s
-             WHERE j.type = 'text' AND length(trim(j.value)) >= 7
-               AND (
-                   substr(lower(trim(j.value)), 1, length(s.value)) = s.value
-                   OR (length(trim(j.value)) < length(s.value) AND substr(s.value, 1, length(trim(j.value))) = lower(trim(j.value)))
-               )
-             GROUP BY s.value`
-        )
-        .all(...params)
-    for (const row of rows) result.set(row.wanted, row.entry_id)
-    return result
-}
-
 function fetchEdgeEndpointNodes(
     db: Database,
     edges: readonly { from: number; to: number }[]
@@ -366,49 +340,8 @@ function fetchEdgeEndpointNodes(
     }))
 }
 
-/**
- * Compact recent neighborhood: edges touching an entry created on/after `sinceIso`
- * (newest relationships first, capped at `edgeLimit`), their endpoint nodes, and
- * recent entries with zero live links.
- */
-export function queryRecentNeighborhood(
-    db: Database,
-    sinceIso: string,
-    edgeLimit: number,
-    workspaceId?: string
-): RecentNeighborhood {
-    const { scoped, id: ws } = scopeOf(workspaceId)
-    const endpointWs = scoped ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?' : ''
-    const sinceFloor = utcDateFloor(sinceIso)
-    const entryWs = scoped ? ' AND e.workspace_id = ?' : ''
-    const windowRows = db
-        .prepare<unknown[], { id: number; is_linked: number }>(
-            `SELECT e.id AS id, ${linkedPredicate('e', scoped)} AS is_linked
-             FROM memory_journal e
-             WHERE e.deleted_at IS NULL AND e.is_archived = 0${entryWs}
-               AND e.timestamp >= ? AND julianday(e.timestamp) >= julianday(?)`
-        )
-        .all(...(scoped ? [ws, ws, ws, sinceFloor, sinceIso] : [sinceFloor, sinceIso]))
-
-    if (windowRows.length === 0) {
-        return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
-    }
-
-    const linkedIds: number[] = []
-    const unlinkedIds: number[] = []
-    for (const r of windowRows) {
-        if (r.is_linked === 0) unlinkedIds.push(r.id)
-        else linkedIds.push(r.id)
-    }
-    unlinkedIds.sort((a, b) => b - a)
-
-    if (linkedIds.length === 0) {
-        return { nodes: [], edges: [], unlinkedIds, recentEntries: windowRows.length }
-    }
-
-    const edgeRows = db
-        .prepare<unknown[], { from_id: number; to_id: number; type: string }>(
-            `WITH cn_tag AS MATERIALIZED (
+function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
+    return `WITH cn_tag AS MATERIALIZED (
                  SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
              ),
              recent AS MATERIALIZED (
@@ -443,6 +376,54 @@ export function queryRecentNeighborhood(
                  END ASC,
                  r.id DESC
              LIMIT ?`
+}
+
+/**
+ * Compact recent neighborhood: edges touching an entry created on/after `sinceIso`
+ * (newest relationships first, capped at `edgeLimit`), their endpoint nodes, and
+ * recent entries with zero live links.
+ */
+export function queryRecentNeighborhood(
+    db: Database,
+    sinceIso: string,
+    edgeLimit: number,
+    workspaceId?: string
+): RecentNeighborhood {
+    if (!Number.isSafeInteger(edgeLimit) || edgeLimit <= 0) {
+        return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
+    }
+    const { scoped, id: ws } = scopeOf(workspaceId)
+    const endpointWs = scoped ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?' : ''
+    const sinceFloor = utcDateFloor(sinceIso)
+    const entryWs = scoped ? ' AND e.workspace_id = ?' : ''
+    const windowRows = db
+        .prepare<unknown[], { id: number; is_linked: number }>(
+            `SELECT e.id AS id, ${linkedPredicate('e', scoped)} AS is_linked
+             FROM memory_journal e
+             WHERE e.deleted_at IS NULL AND e.is_archived = 0${entryWs}
+               AND e.timestamp >= ? AND julianday(e.timestamp) >= julianday(?)`
+        )
+        .all(...(scoped ? [ws, ws, ws, sinceFloor, sinceIso] : [sinceFloor, sinceIso]))
+
+    if (windowRows.length === 0) {
+        return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
+    }
+
+    const linkedIds: number[] = []
+    const unlinkedIds: number[] = []
+    for (const r of windowRows) {
+        if (r.is_linked === 0) unlinkedIds.push(r.id)
+        else linkedIds.push(r.id)
+    }
+    unlinkedIds.sort((a, b) => b - a)
+
+    if (linkedIds.length === 0) {
+        return { nodes: [], edges: [], unlinkedIds, recentEntries: windowRows.length }
+    }
+
+    const edgeRows = db
+        .prepare<unknown[], { from_id: number; to_id: number; type: string }>(
+            buildRecentNeighborhoodEdgesSql(endpointWs)
         )
         .all(...(scoped ? [JSON.stringify(linkedIds), ws, ws, edgeLimit] : [JSON.stringify(linkedIds), edgeLimit]))
     const edges = edgeRows.map((r) => ({ from: r.from_id, to: r.to_id, type: r.type }))

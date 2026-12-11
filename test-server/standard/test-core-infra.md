@@ -75,7 +75,7 @@ $env:PLAYWRIGHT_WORKERS='1'; pnpm exec playwright test --workers=1 --retries=0 t
 | Instruction levels  | `essential` (~1.4K) < `detailed` (~3.7K) < `full` (~7.0K tokens) via `--instruction-level` |
 | Tool annotations    | 112 tools, all with `annotations`                                    |
 | Filter instructions | Output confirms correct filtering of config sections                 |
-| Prompts API         | Successfully fetches and parses all 32 prompts                       |
+| Prompts API         | Successfully fetches and parses all 31 prompts                       |
 | Progress            | Both native and code-mode progress APIs successfully complete        |
 | Team DB Fallback    | Graceful rejection when TEAM_DB_PATH is missing                      |
 | Subscriptions       | Subscriptions are authorized via scope checks and emit notifications upon mutation |

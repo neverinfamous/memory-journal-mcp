@@ -285,9 +285,10 @@ export function hasGrepRecurse(args: readonly string[]): boolean {
   return false;
 }
 
-export function findBarrelName(dirPath: string, cache?: PathProbeCache): string | null {
+export function findBarrelName(dirPath: string, cache?: PathProbeCache, exclude?: (name: string) => boolean): string | null {
   if (cache !== undefined) cachedDirentMap(dirPath, cache);
   for (const barrel of BARREL_CANDIDATES) {
+    if (exclude !== undefined && exclude(barrel)) continue;
     if (isFilePath(path.join(dirPath, barrel), cache)) return barrel;
   }
   return null;

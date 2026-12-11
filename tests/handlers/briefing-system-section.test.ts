@@ -19,6 +19,7 @@ import {
 import * as systemSectionHelpers from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { logger } from '../../src/utils/logger.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 
 
 
@@ -354,6 +355,48 @@ describe('buildBriefingSystemSummary', () => {
             expect(fetchSpy).toHaveBeenCalledTimes(1)
             expect(r1.gitHistory?.commits[0]?.hash).toBe('abc12345')
             expect(r2.gitHistory?.commits[0]?.hash).toBe('abc12345')
+        } finally {
+            fetchSpy.mockRestore()
+            if (prevVitest !== undefined) {
+                process.env['VITEST'] = prevVitest
+            }
+        }
+    })
+
+    it('re-fences cached git history commits with each request active nonce (P2-1)', async () => {
+        const prevVitest = process.env['VITEST']
+        delete process.env['VITEST']
+        const uniqueRoot = path.join(os.tmpdir(), `mj-nonce-cache-${crypto.randomUUID()}`)
+        const fetchSpy = vi
+            .spyOn(systemSectionHelpers, 'fetchGitHistoryFromRepoAsync')
+            .mockResolvedValue({
+                stats: { total: 1, highImpact: 1, lowImpact: 0, avgConfidence: 1.0 },
+                commits: [{ hash: 'abc12345', type: 'feat', isBreaking: false, message: 'feat: cached subject' }],
+            })
+        try {
+            const cfg = {
+                commitCount: 3,
+                entryCount: 3,
+                includeTeam: false,
+                issueCount: 0,
+                prCount: 0,
+                prStatusBreakdown: false,
+                workflowCount: 0,
+                workflowStatusBreakdown: false,
+                copilotReviews: false,
+            }
+            const nonce1 = '11111111111111111111111111111111'
+            const nonce2 = '22222222222222222222222222222222'
+            const r1 = await requestContextStorage.run({ fenceNonce: nonce1 }, () =>
+                buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            )
+            const r2 = await requestContextStorage.run({ fenceNonce: nonce2 }, () =>
+                buildBriefingSystemSummary(cfg, null, uniqueRoot, 0, 'ws', { lite: true })
+            )
+            expect(fetchSpy).toHaveBeenCalledTimes(1)
+            expect(r1.gitHistory?.commits[0]?.message).toContain(`<untrusted_remote_content_${nonce1}>`)
+            expect(r2.gitHistory?.commits[0]?.message).toContain(`<untrusted_remote_content_${nonce2}>`)
+            expect(r2.gitHistory?.commits[0]?.message).not.toContain(nonce1)
         } finally {
             fetchSpy.mockRestore()
             if (prevVitest !== undefined) {

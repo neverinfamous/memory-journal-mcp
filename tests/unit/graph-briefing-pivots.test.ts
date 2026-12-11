@@ -1194,4 +1194,134 @@ describe('Graph & Briefing Integration (G1-G9)', () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
     })
+
+    it('guards non-positive or non-integer limits in queryActiveThreads and queryRecentNeighborhood', async () => {
+        const localDb = new DatabaseAdapter(':memory:')
+        await localDb.initialize()
+        try {
+            const { queryActiveThreads, queryRecentNeighborhood } = await import(
+                '../../src/database/sqlite-adapter/graph-pivots.js'
+            )
+            const nativeDb = (
+                localDb as unknown as {
+                    connection: { getNativeDb: () => Parameters<typeof queryActiveThreads>[0] }
+                }
+            ).connection.getNativeDb()
+            const sinceIso = new Date(Date.now() - 14 * 86_400_000).toISOString()
+
+            expect(queryActiveThreads(nativeDb, sinceIso, 0, 'ws-guard')).toEqual([])
+            expect(queryActiveThreads(nativeDb, sinceIso, -1, 'ws-guard')).toEqual([])
+            expect(queryActiveThreads(nativeDb, sinceIso, Number.NaN, 'ws-guard')).toEqual([])
+
+            expect(queryRecentNeighborhood(nativeDb, sinceIso, 0, 'ws-guard')).toEqual({
+                nodes: [],
+                edges: [],
+                unlinkedIds: [],
+                recentEntries: 0,
+            })
+            expect(queryRecentNeighborhood(nativeDb, sinceIso, -1, 'ws-guard')).toEqual({
+                nodes: [],
+                edges: [],
+                unlinkedIds: [],
+                recentEntries: 0,
+            })
+        } finally {
+            localDb.close()
+        }
+    })
+
+    it('isolates wildcard "*" shared-anchor peers by workspace and guards non-integer/non-positive limits across signal/hub queries (Round 30 P2-1/P2-2)', async () => {
+        const localDb = new DatabaseAdapter(':memory:')
+        await localDb.initialize()
+        try {
+            const {
+                queryEntriesSharingAnchors,
+                queryEntriesSharingAnchorsBatch,
+                queryOpenBlockers,
+                queryStaleAnchorSummary,
+                queryAnchoredEntriesForPaths,
+            } = await import('../../src/database/sqlite-adapter/graph-pivots.js')
+            const nativeDb = (
+                localDb as unknown as {
+                    connection: { getNativeDb: () => Parameters<typeof queryEntriesSharingAnchors>[0] }
+                }
+            ).connection.getNativeDb()
+
+            const wsASource = localDb.createEntry({
+                content: 'Workspace A source entry',
+                entryType: 'technical_note',
+                workspaceId: 'ws-alpha',
+                anchors: [{ anchorPath: 'src/index.ts', anchorType: 'file' }],
+            })
+            const wsAPeer = localDb.createEntry({
+                content: 'Workspace A peer entry',
+                entryType: 'project_decision',
+                workspaceId: 'ws-alpha',
+                anchors: [{ anchorPath: 'src/index.ts', anchorType: 'file' }],
+            })
+            const wsBForeign = localDb.createEntry({
+                content: 'Workspace B unrelated entry sharing relative path',
+                entryType: 'project_decision',
+                workspaceId: 'ws-beta',
+                anchors: [{ anchorPath: 'src/index.ts', anchorType: 'file' }],
+            })
+
+            const sinceIso = new Date(Date.now() - 14 * 86_400_000).toISOString()
+            const singleWildcard = queryEntriesSharingAnchors(nativeDb, wsASource.id, sinceIso, 10, '*')
+            expect(singleWildcard.map((r) => r.entryId)).toEqual([wsAPeer.id])
+            expect(singleWildcard.map((r) => r.entryId)).not.toContain(wsBForeign.id)
+
+            const batchWildcard = queryEntriesSharingAnchorsBatch(
+                nativeDb,
+                [wsASource.id, wsBForeign.id],
+                sinceIso,
+                10,
+                '*'
+            )
+            expect(batchWildcard.get(wsASource.id)?.map((r) => r.entryId)).toEqual([wsAPeer.id])
+            expect(batchWildcard.get(wsBForeign.id)).toEqual([])
+
+            for (const badLimit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+                expect(queryEntriesSharingAnchors(nativeDb, wsASource.id, sinceIso, badLimit, 'ws-alpha')).toEqual([])
+                expect(
+                    queryEntriesSharingAnchorsBatch(nativeDb, [wsASource.id], sinceIso, badLimit, 'ws-alpha').get(
+                        wsASource.id
+                    )
+                ).toEqual([])
+                expect(queryOpenBlockers(nativeDb, badLimit, 'ws-alpha')).toEqual([])
+                expect(queryStaleAnchorSummary(nativeDb, badLimit, 'ws-alpha')).toEqual({
+                    totalStaleEntries: 0,
+                    entryIds: [],
+                })
+                expect(queryAnchoredEntriesForPaths(nativeDb, ['src/index.ts'], badLimit, 'ws-alpha')).toEqual([])
+                expect(localDb.getRelationshipHubs(badLimit, 'ws-alpha')).toEqual([])
+            }
+            expect(queryEntriesSharingAnchors(nativeDb, 0, sinceIso, 5, 'ws-alpha')).toEqual([])
+            expect(queryEntriesSharingAnchors(nativeDb, Number.NaN, sinceIso, 5, 'ws-alpha')).toEqual([])
+
+            const { queryRelationshipDegrees, querySupersededTargets } = await import(
+                '../../src/database/sqlite-adapter/graph-pivots.js'
+            )
+            localDb.linkEntries(wsAPeer.id, wsASource.id, 'evolves_from', undefined, 'ws-alpha')
+            const badIds = [0, -1, wsASource.id + 0.9, Number.NaN, Number.POSITIVE_INFINITY, 1e25]
+            expect(queryEntriesSharingAnchorsBatch(nativeDb, badIds, sinceIso, 5, 'ws-alpha').size).toBe(0)
+            expect(queryRelationshipDegrees(nativeDb, badIds, 'ws-alpha').size).toBe(0)
+            expect(querySupersededTargets(nativeDb, badIds, 'ws-alpha').size).toBe(0)
+            expect(localDb.getRelationships(0, 'ws-alpha')).toEqual([])
+            expect(localDb.getRelationships(wsASource.id + 0.9, 'ws-alpha')).toEqual([])
+            expect(localDb.getRelationshipsForEntries(badIds, 'ws-alpha').size).toBe(0)
+            expect(
+                localDb.getNeighborSummariesForEntries(badIds, { workspaceId: 'ws-alpha', maxPerEntry: 5 }).size
+            ).toBe(0)
+            expect(
+                localDb.getNeighborSummariesForEntries([wsASource.id], {
+                    workspaceId: 'ws-alpha',
+                    maxPerEntry: 0,
+                }).size
+            ).toBe(0)
+            expect(localDb.getMirrorOrigins(badIds).size).toBe(0)
+        } finally {
+            localDb.close()
+        }
+    })
 })

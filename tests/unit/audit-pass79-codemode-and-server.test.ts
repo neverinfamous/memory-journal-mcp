@@ -295,10 +295,25 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         rootCmd.parse(['node', 'mj', '--json', 'project', 'list'], { from: 'node' })
         const dumpSpy = vi.spyOn(dumpConfigMod, 'dumpConfigAndExit').mockImplementation(() => undefined as never)
         const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-        const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('mj-proj-cfg-')))
-        projectListAction({ config: missingCfg, dumpConfig: true }, subCmd)
-        const afterTmp = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('mj-proj-cfg-'))
-        expect(afterTmp.filter((n) => !beforeTmp.has(n))).toEqual([])
+        const isolatedTmp = path.join(dir, 'tmp')
+        fs.mkdirSync(isolatedTmp, { recursive: true })
+        const prevTmpEnv = {
+            TMPDIR: process.env['TMPDIR'],
+            TEMP: process.env['TEMP'],
+            TMP: process.env['TMP'],
+        }
+        process.env['TMPDIR'] = isolatedTmp
+        process.env['TEMP'] = isolatedTmp
+        process.env['TMP'] = isolatedTmp
+        try {
+            projectListAction({ config: missingCfg, dumpConfig: true }, subCmd)
+        } finally {
+            for (const [k, v] of Object.entries(prevTmpEnv)) {
+                if (v === undefined) Reflect.deleteProperty(process.env, k)
+                else process.env[k] = v
+            }
+        }
+        expect(fs.readdirSync(isolatedTmp).filter((n) => n.startsWith('mj-proj-cfg-'))).toEqual([])
         expect(dumpSpy).toHaveBeenCalledTimes(1)
         expect(stdoutSpy).toHaveBeenCalledWith('{}\n')
     })
@@ -420,14 +435,14 @@ describe('Pass 79 Audit — Code Mode, Scope, Converters, CLI & Prompts', () => 
         expect(() => timeoutFn('not-a-fn', 0)).toThrow(TypeError)
         expect(normalizeParams('getEntryById', [42, { entry_id: undefined }])).toEqual({ entry_id: 42 })
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRes = await cqDef.handler(
             { target: 'src', copilot: 'false' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof cqDef.handler>[1]
         )
         const cqText = (cqRes as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-07-audit-pass154')
+        expect(cqText).toContain('Prompt revision: 2026-12-10-audit-pass172')
     })
 })

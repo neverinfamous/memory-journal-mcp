@@ -34,7 +34,7 @@ describe('SubscriptionManager', () => {
     it('tracks resource subscriptions correctly', () => {
         manager.registerServer(mockSessionId, mockMcpInstance)
         
-        manager.subscribe('memory://team/recent', mockSessionId)
+        expect(manager.subscribe('memory://team/recent', mockSessionId)).toBe(true)
         expect(manager['subscriptions'].get('memory://team/recent')?.has(mockSessionId)).toBe(true)
 
         manager.unsubscribe('memory://team/recent', mockSessionId)

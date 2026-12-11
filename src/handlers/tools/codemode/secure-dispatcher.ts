@@ -439,7 +439,7 @@ function applyAutoVersion(
     if (paramsObj['expected_version'] === undefined && typeof paramsObj['entry_id'] === 'number') {
         const entryId = paramsObj['entry_id']
         const targetDb = tool.group === 'team' ? sessionContext.teamDb : sessionContext.db
-        // Look the entry up in the workspace the call targets; without it the lookup silently
+        // [INVARIANT]: Look the entry up in the workspace the call targets; without it the lookup silently
         // defaults to 'default' and returns null for entries in any other workspace.
         let lookupWorkspace =
             typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : undefined

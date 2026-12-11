@@ -292,6 +292,7 @@ export function enforceTeamToolRbac(
 export function wrapWithRbac(context: ToolContext, tools: ToolDefinition[], defaultRequiredRole: TeamRole = 'member'): ToolDefinition[] {
     return tools.map(tool => {
         const originalHandler = tool.handler
+        // [SIDE-EFFECT]: Mutates tool.handler in place; avoid passing shared/cached ToolDefinition instances twice.
         tool.handler = async (params: unknown) => {
             try {
                 enforceTeamToolRbac(context, tool, params, defaultRequiredRole)

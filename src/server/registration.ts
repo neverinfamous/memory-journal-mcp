@@ -13,13 +13,22 @@ import { getPrompt } from '../handlers/prompts/index.js'
 import { auditOperation } from '../audit/interceptor.js'
 import { extractAuditScopeFromArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
-import { isRecord } from '../utils/type-guards.js'
+import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
 import {
+    generateFenceNonce,
+    isValidFenceNonce,
+    sanitizeErrorForLogging,
+} from '../utils/security-utils.js'
+import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
+import {
+    AuthorizationError,
     ConfigurationError,
+    PermissionError,
     ResourceNotFoundError,
     ValidationError,
 } from '../types/errors.js'
-import { formatZodError } from '../utils/error-helpers.js'
+import { InsufficientScopeError } from '../auth/errors.js'
+import { formatHandlerError, formatZodError } from '../utils/error-helpers.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import type { GitHubIntegration } from '../github/github-integration/index.js'
@@ -28,9 +37,7 @@ import {
     createAuditedResourceCallback,
 } from './resource-query-registration.js'
 
-// ============================================================================
 // Types
-// ============================================================================
 
 /** Raw resource definition from getResources() */
 export interface ResourceDefinition {
@@ -82,9 +89,7 @@ export type ResourceReadHandler = (
     }[]
 }>
 
-// ============================================================================
 // Resource Registration
-// ============================================================================
 
 const resourceTemplateCache = new Map<string, ResourceTemplate>()
 const resourceMetaCache = new WeakMap<ResourceDefinition, Map<string, ResourceRegistrationMeta>>()
@@ -107,8 +112,15 @@ function getCachedPromptArgsSchema(
     }
     let cached = promptArgsSchemaCache.get(promptDef)
     if (cached === undefined) {
-        const shape: Record<string, z.ZodType> = {}
+        const shape = createNullProtoRecord<z.ZodType>()
         for (const arg of promptDef.arguments) {
+            if (
+                arg.name === '__proto__' ||
+                arg.name === 'constructor' ||
+                arg.name === 'prototype'
+            ) {
+                continue
+            }
             const described = z.string().max(10_000).describe(arg.description)
             shape[arg.name] = arg.required === true ? described : described.optional()
         }
@@ -223,20 +235,90 @@ export function registerResources(
     attachResourceQueryHandler(server, runtime)
 }
 
-// ============================================================================
 // Prompt Registration
-// ============================================================================
 
 function extractPromptStringArgs(providedArgs: unknown): Record<string, string> {
-    const args: Record<string, string> = {}
+    const args = createNullProtoRecord<string>()
     if (isRecord(providedArgs)) {
         for (const [k, v] of Object.entries(providedArgs)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+                continue
+            }
             if (typeof v === 'string') {
                 args[k] = v
             }
         }
     }
     return args
+}
+
+function runWithPromptFenceNonce<T>(fn: () => Promise<T>): Promise<T> {
+    const existingCtx = getRequestContext()
+    return isValidFenceNonce(existingCtx?.fenceNonce)
+        ? fn()
+        : requestContextStorage.run(
+              { ...(existingCtx ?? {}), fenceNonce: generateFenceNonce() },
+              fn
+          )
+}
+
+async function executePromptDefinition(
+    promptDef: PromptDefinition,
+    providedArgs: unknown,
+    db: IDatabaseAdapter,
+    teamDb: IDatabaseAdapter | undefined,
+    github: GitHubIntegration | undefined,
+    briefingConfig: BriefingConfig | (() => BriefingConfig) | undefined,
+    runtime: ServerRuntime
+): Promise<GetPromptResult> {
+    const args = extractPromptStringArgs(providedArgs)
+    const resolvedBriefingConfig =
+        typeof briefingConfig === 'function' ? briefingConfig() : briefingConfig
+    let promptResult
+    try {
+        promptResult = await getPrompt(
+            promptDef.name,
+            args,
+            db,
+            teamDb,
+            github,
+            resolvedBriefingConfig,
+            runtime
+        )
+    } catch (error) {
+        if (
+            error instanceof ProtocolError ||
+            error instanceof InsufficientScopeError ||
+            error instanceof PermissionError ||
+            error instanceof AuthorizationError ||
+            error instanceof ConfigurationError
+        ) {
+            throw error
+        }
+        if (error instanceof ValidationError || error instanceof ResourceNotFoundError) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                sanitizeErrorForLogging(error.message)
+            )
+        }
+        if (error instanceof z.ZodError) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                sanitizeErrorForLogging(formatZodError(error))
+            )
+        }
+        const formatted = formatHandlerError(error)
+        throw new ProtocolError(ProtocolErrorCode.InternalError, formatted.error)
+    }
+    return {
+        messages: promptResult.messages.map((m) => ({
+            role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+            content: {
+                type: 'text' as const,
+                text: m.content.text,
+            },
+        })),
+    }
 }
 
 function createPromptCallback(
@@ -263,53 +345,20 @@ function createPromptCallback(
             auditLog,
             'prompt',
             promptDef.name,
-            async () => {
-                const executePrompt = async (): Promise<GetPromptResult> => {
-                    const args = extractPromptStringArgs(providedArgs)
-                    const resolvedBriefingConfig =
-                        typeof briefingConfig === 'function' ? briefingConfig() : briefingConfig
-                    let promptResult
-                    try {
-                        promptResult = await getPrompt(
-                            promptDef.name,
-                            args,
+            async () =>
+                await runtime.maintenanceManager.withActiveJob(() =>
+                    runWithPromptFenceNonce(() =>
+                        executePromptDefinition(
+                            promptDef,
+                            providedArgs,
                             db,
                             teamDb,
                             github,
-                            resolvedBriefingConfig,
+                            briefingConfig,
                             runtime
                         )
-                    } catch (error) {
-                        if (error instanceof ProtocolError) {
-                            throw error
-                        }
-                        if (
-                            error instanceof ValidationError ||
-                            error instanceof ResourceNotFoundError
-                        ) {
-                            throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
-                        }
-                        if (error instanceof z.ZodError) {
-                            throw new ProtocolError(
-                                ProtocolErrorCode.InvalidParams,
-                                formatZodError(error)
-                            )
-                        }
-                        throw error
-                    }
-                    return {
-                        messages: promptResult.messages.map((m) => ({
-                            role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-                            content: {
-                                type: 'text' as const,
-                                text: m.content.text,
-                            },
-                        })),
-                    }
-                }
-
-                return await runtime.maintenanceManager.withActiveJob(executePrompt)
-            },
+                    )
+                ),
             {
                 forceAudit,
                 capabilities: promptDef.capabilities,

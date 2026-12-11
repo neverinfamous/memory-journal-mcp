@@ -182,12 +182,20 @@ function parseLockRecordText(raw: string): LockRecord | null {
     }
 }
 
-function parseLockRecord(lockFile: string): LockRecord | null {
+function parseLockRecord(
+    lockFile: string
+): { ok: true; record: LockRecord | null } | { ok: false } {
     try {
         const raw = fs.readFileSync(lockFile, 'utf-8').trim()
-        return parseLockRecordText(raw)
-    } catch {
-        return null
+        return { ok: true, record: parseLockRecordText(raw) }
+    } catch (err: unknown) {
+        if (hasErrorCode(err, 'ENOENT')) return { ok: true, record: null }
+        logger.warning('Failed to read moved restore lock file', {
+            module: 'SqliteAdapter',
+            path: lockFile,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        return { ok: false }
     }
 }
 
@@ -236,9 +244,9 @@ function clearStaleLock(
     try {
         fs.renameSync(lockDir, staleDir)
         const movedLockFile = path.join(staleDir, path.basename(lockFile))
-        const movedRecord = parseLockRecord(movedLockFile)
-        let movedStillLive = false
-        if (lockRecordChanged(expected, movedRecord)) {
+        const movedRes = parseLockRecord(movedLockFile)
+        let movedStillLive = !movedRes.ok
+        if (movedRes.ok && lockRecordChanged(expected, movedRes.record)) {
             try {
                 movedStillLive = !isLockStale(lockDir, movedLockFile, runtime).stale
             } catch {

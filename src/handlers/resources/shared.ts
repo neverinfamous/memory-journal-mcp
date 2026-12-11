@@ -37,10 +37,7 @@ import {
     resolveMissingRepoFallback,
     resolveTargetRepoGithub,
 } from './github-repo-resolver.js'
-
-// ============================================================================
-// GitHub Resource Guard
-// ============================================================================
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 
 /** Successful result from resolveGitHubRepo */
 export interface GitHubRepoResolved {
@@ -76,6 +73,7 @@ export async function resolveGitHubRepo(
 
     const trimmedTarget = targetRepo?.trim()
     const normalizedTarget = trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    // [BOUNDARY]: Suppress default github when networkTransport === true and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
     let activeGithub =
         normalizedTarget === undefined && runtime?.networkTransport === true ? undefined : github
     let expectedOwner: string | undefined
@@ -92,12 +90,12 @@ export async function resolveGitHubRepo(
         const hasRegistry =
             config?.projectRegistry && Object.keys(config.projectRegistry).length > 0
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
                 hint: hasRegistry
                     ? 'Set GITHUB_TOKEN, or assure the dynamic repo URI correctly matches a registered project.'
                     : 'Set GITHUB_TOKEN securely.',
-            },
+            }),
             annotations: { lastModified },
         }
     }
@@ -114,9 +112,9 @@ export async function resolveGitHubRepo(
         owner.toLowerCase() !== expectedOwner.toLowerCase()
     ) {
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: `Repository owner mismatch: expected '${expectedOwner}', got '${owner}'`,
-            },
+            }),
             annotations: { lastModified },
         }
     }
@@ -184,10 +182,10 @@ export async function resolveScopedGitHubRepo(
             )
         }
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
                 hint: `Workspace '${effectiveTarget}' does not have a registered repository path.`,
-            },
+            }),
             annotations: { lastModified },
         }
     }
@@ -196,10 +194,10 @@ export async function resolveScopedGitHubRepo(
     const isNetworkTransport = context.runtime?.networkTransport === true
     if (hasRegistry || configuredDefault || isNetworkTransport || (ws !== 'default' && ws !== '*')) {
         return {
-            data: {
+            data: withResourceTokenMeta({
                 error: 'GitHub integration not available',
                 hint: `Workspace '${ws}' does not have a registered repository path.`,
-            },
+            }),
             annotations: { lastModified },
         }
     }
@@ -400,4 +398,62 @@ export function milestoneCompletionPct(openIssues: number, closedIssues: number)
  */
 export function withResourceTokenMeta(payload: object): unknown {
     return injectTokenEstimate(payload)
+}
+
+const ALLOWED_PIN_SESSION_ONLY_KEYS = new Set(['pin_session'])
+
+/**
+ * Strictly validate query parameter keys on a resource URI against an explicit allowlist,
+ * rejecting unknown or duplicate keys with `ProtocolErrorCode.InvalidParams`.
+ */
+export function parseAllowedResourceQuery(
+    uri: string,
+    allowedKeys: ReadonlySet<string>,
+    resourceLabel: string,
+    unknownKeyHint?: (key: string) => string
+): URLSearchParams {
+    const hashIdx = uri.indexOf('#')
+    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
+    const queryIdx = withoutHash.indexOf('?')
+    if (queryIdx === -1) return new URLSearchParams()
+    const params = new URLSearchParams(withoutHash.slice(queryIdx + 1))
+    const seenKeys = new Set<string>()
+    for (const key of params.keys()) {
+        if (!allowedKeys.has(key)) {
+            const hint = unknownKeyHint !== undefined ? unknownKeyHint(key) : ''
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for ${resourceLabel}.${hint} Supported parameters: ${Array.from(allowedKeys).join(', ')}.`
+            )
+        }
+        if (seenKeys.has(key)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                `Duplicate '${key}' query parameter for ${resourceLabel}.`
+            )
+        }
+        seenKeys.add(key)
+    }
+    return params
+}
+
+/**
+ * Strictly parse `?pin_session=true|false` from a resource URI, rejecting unknown keys,
+ * duplicates, or non-boolean values with `ProtocolErrorCode.InvalidParams`. Defaults to `true`.
+ */
+export function parsePinSessionOption(
+    uri: string,
+    allowedKeys: ReadonlySet<string> = ALLOWED_PIN_SESSION_ONLY_KEYS,
+    resourceLabel = 'memory://briefing'
+): boolean {
+    const params = parseAllowedResourceQuery(uri, allowedKeys, resourceLabel)
+    const raw = params.get('pin_session')
+    if (raw === null) return true
+    const normalized = raw.trim().toLowerCase()
+    if (normalized === 'true') return true
+    if (normalized === 'false') return false
+    throw new ProtocolError(
+        ProtocolErrorCode.InvalidParams,
+        "Invalid 'pin_session' query parameter: expected 'true' or 'false'"
+    )
 }

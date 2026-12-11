@@ -7,62 +7,25 @@
  */
 
 import {
+    ARRAY_SELF_ALIASES,
+    FAILED_ARRAY_METHODS,
     IMMUTABLE_PROXY_TRAPS,
+    ITERATOR_COLLECTION_KEYS,
+    MUTATOR_ARRAY_METHODS,
+    NON_PRIMARY_ARRAY_KEYS,
+    RESULT_COLLECTION_KEYS,
+    RESULT_LIST_ALIASES,
     SEARCH_ELEMENT_METHODS,
+    SUCCESS_ARRAY_METHODS,
+    type ResultProxyMemo,
     bindArrayMethod,
-    dictToItems,
+    getMemoDictItems,
+    getMemoProjectsDictItems,
     isCallable,
     isDictLike,
     resolvePaginationAndStatsProp,
     resolveWrappedAliasProp,
 } from './worker/result-proxy-aliases.js'
-
-const RESULT_COLLECTION_KEYS: ReadonlySet<string> = new Set([
-    'entries', 'results', 'projects', 'items', 'rows', 'tables',
-    'flags', 'groups', 'users', 'capabilities', 'metrics', 'events', 'records',
-    'logs', 'aliases', 'tags', 'issues', 'pullRequests', 'milestones', 'columns',
-    'comments', 'files', 'errors', 'backups', 'deleted', 'updated', 'notFound',
-    'history', 'relationships', 'members', 'data', 'nodes', 'edges', 'commits',
-    'changelog', 'revisions', 'entryIds', 'deletedIds', 'list', 'dataArray',
-])
-
-const ITERATOR_COLLECTION_KEYS: ReadonlySet<string> = new Set([
-    'entries', 'results', 'projects', 'items', 'issues', 'pullRequests',
-    'milestones', 'columns', 'comments', 'files', 'errors', 'backups',
-    'deleted', 'updated', 'notFound', 'history', 'relationships', 'members',
-    'nodes', 'edges', 'commits',
-])
-
-const FAILED_ARRAY_METHODS: ReadonlySet<string> = new Set([
-    'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
-    'flatMap', 'includes', 'indexOf', 'lastIndexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
-    'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed', 'sort', 'reverse',
-])
-
-const SUCCESS_ARRAY_METHODS: ReadonlySet<string> = new Set([
-    'find', 'map', 'filter', 'reduce', 'reduceRight', 'forEach', 'some', 'every',
-    'flatMap', 'includes', 'indexOf', 'lastIndexOf', 'findIndex', 'findLast', 'findLastIndex', 'join',
-    'at', 'concat', 'flat', 'with', 'slice', 'toSorted', 'toReversed',
-    'keys', 'values', 'entries',
-])
-
-const MUTATOR_ARRAY_METHODS: ReadonlySet<string> = new Set([
-    'push', 'pop', 'shift', 'unshift', 'splice', 'copyWithin', 'fill',
-])
-
-const ARRAY_SELF_ALIASES: ReadonlySet<string> = new Set([
-    'projects', 'entries', 'results', 'items', 'data', 'rows',
-    'relationships', 'members', 'tags', 'history', 'records', 'commits',
-])
-
-const RESULT_LIST_ALIASES: ReadonlySet<string> = new Set([
-    'data', 'items', 'entries', 'results', 'rows', 'dataArray', 'projects', 'list', 'records',
-])
-
-/** Secondary metadata arrays on single-item responses that must not trigger array-forwarding. */
-const NON_PRIMARY_ARRAY_KEYS: ReadonlySet<string> = new Set([
-    'suggested_links',
-])
 
 const DIGITS_RE = /^\d+$/
 
@@ -225,9 +188,20 @@ function findPrimaryArray(
     return undefined
 }
 
+function getMemoPrimaryArray(
+    targetRecord: Record<string, unknown>,
+    memo: ResultProxyMemo
+): unknown[] | undefined {
+    if (memo.primaryArr === undefined) {
+        memo.primaryArr = findPrimaryArray(targetRecord) ?? null
+    }
+    return memo.primaryArr ?? undefined
+}
+
 function resolveIteratorOrListAlias(
     targetRecord: Record<string, unknown>,
-    prop: string | symbol
+    prop: string | symbol,
+    memo: ResultProxyMemo
 ): ArrayForwardMatch {
     if (prop === Symbol.iterator) {
         const arrToYield = findPrimaryArray(targetRecord, ITERATOR_COLLECTION_KEYS)
@@ -238,23 +212,23 @@ function resolveIteratorOrListAlias(
             const proj = targetRecord['project']
             return { matched: true, value: function* () { yield proj } }
         }
-        if ('projects' in targetRecord && isObject(targetRecord['projects'])) {
-            const items = dictToItems(targetRecord['projects'])
-            return { matched: true, value: function* () { yield* items } }
+        const projItems = getMemoProjectsDictItems(targetRecord, memo)
+        if (projItems !== undefined) {
+            return { matched: true, value: function* () { yield* projItems } }
         }
-        if (isDictLike(targetRecord)) {
-            const items = dictToItems(targetRecord)
-            return { matched: true, value: function* () { yield* items } }
+        const dictItems = getMemoDictItems(targetRecord, memo)
+        if (dictItems !== undefined) {
+            return { matched: true, value: function* () { yield* dictItems } }
         }
     }
 
     if (typeof prop === 'string' && RESULT_LIST_ALIASES.has(prop)) {
-        const primaryArr = findPrimaryArray(targetRecord)
+        const primaryArr = getMemoPrimaryArray(targetRecord, memo)
         if (primaryArr !== undefined) return { matched: true, value: wrapResult(primaryArr) }
-        if ('projects' in targetRecord && isObject(targetRecord['projects'])) {
-            return { matched: true, value: wrapResult(dictToItems(targetRecord['projects'])) }
-        }
-        if (isDictLike(targetRecord)) return { matched: true, value: wrapResult(dictToItems(targetRecord)) }
+        const projItems = getMemoProjectsDictItems(targetRecord, memo)
+        if (projItems !== undefined) return { matched: true, value: wrapResult(projItems) }
+        const dictItems = getMemoDictItems(targetRecord, memo)
+        if (dictItems !== undefined) return { matched: true, value: wrapResult(dictItems) }
         if ('project' in targetRecord && isObject(targetRecord['project'])) {
             return { matched: true, value: wrapResult([targetRecord['project']]) }
         }
@@ -267,10 +241,11 @@ function resolveIteratorOrListAlias(
 
 function resolveLengthOrIndexAccess(
     targetRecord: Record<string, unknown>,
-    prop: string | symbol
+    prop: string | symbol,
+    memo: ResultProxyMemo
 ): ArrayForwardMatch {
     if (prop === 'length') {
-        const primaryArr = findPrimaryArray(targetRecord)
+        const primaryArr = getMemoPrimaryArray(targetRecord, memo)
         if (primaryArr !== undefined) {
             return { matched: true, value: primaryArr.length }
         }
@@ -288,45 +263,49 @@ function resolveLengthOrIndexAccess(
         if ('project' in targetRecord && isObject(targetRecord['project']) && idx === 0) {
             return { matched: true, value: maybeWrap(targetRecord['project']) }
         }
-        const primaryArr = findPrimaryArray(targetRecord)
+        const primaryArr = getMemoPrimaryArray(targetRecord, memo)
         if (primaryArr !== undefined) {
             return { matched: true, value: maybeWrap(primaryArr[idx]) }
         }
-        if ('projects' in targetRecord && isObject(targetRecord['projects'])) {
-            return { matched: true, value: maybeWrap(dictToItems(targetRecord['projects'])[idx]) }
+        const projItems = getMemoProjectsDictItems(targetRecord, memo)
+        if (projItems !== undefined) {
+            return { matched: true, value: maybeWrap(projItems[idx]) }
         }
-        if (isDictLike(targetRecord)) {
-            return { matched: true, value: maybeWrap(dictToItems(targetRecord)[idx]) }
+        const dictItems = getMemoDictItems(targetRecord, memo)
+        if (dictItems !== undefined) {
+            return { matched: true, value: maybeWrap(dictItems[idx]) }
         }
     }
     return { matched: false }
 }
 
-function resolveForwardableArray(targetRecord: Record<string, unknown>): unknown[] | undefined {
-    const primaryArr = findPrimaryArray(targetRecord)
+function resolveForwardableArray(
+    targetRecord: Record<string, unknown>,
+    memo: ResultProxyMemo
+): unknown[] | undefined {
+    const primaryArr = getMemoPrimaryArray(targetRecord, memo)
     if (primaryArr !== undefined) return primaryArr
     if ('project' in targetRecord && isObject(targetRecord['project'])) {
         return [targetRecord['project']]
     }
-    if ('projects' in targetRecord && isObject(targetRecord['projects'])) {
-        return dictToItems(targetRecord['projects'])
-    }
-    if (isDictLike(targetRecord)) {
-        return dictToItems(targetRecord)
-    }
+    const projItems = getMemoProjectsDictItems(targetRecord, memo)
+    if (projItems !== undefined) return projItems
+    const dictItems = getMemoDictItems(targetRecord, memo)
+    if (dictItems !== undefined) return dictItems
     return undefined
 }
 
 function resolveArrayMethodForwarding(
     targetRecord: Record<string, unknown>,
-    prop: string | symbol
+    prop: string | symbol,
+    memo: ResultProxyMemo
 ): ArrayForwardMatch {
     if (
         prop === 'sort' ||
         prop === 'reverse' ||
         (typeof prop === 'string' && SUCCESS_ARRAY_METHODS.has(prop))
     ) {
-        const arr = resolveForwardableArray(targetRecord)
+        const arr = resolveForwardableArray(targetRecord, memo)
         if (arr !== undefined) {
             if (prop === 'sort' || prop === 'reverse') {
                 return { matched: true, value: createNonMutatingOrderMethod(arr, prop) }
@@ -350,13 +329,14 @@ function resolveArrayMethodForwarding(
 
 function resolveArrayForwarding(
     targetRecord: Record<string, unknown>,
-    prop: string | symbol
+    prop: string | symbol,
+    memo: ResultProxyMemo
 ): ArrayForwardMatch {
-    const iterOrList = resolveIteratorOrListAlias(targetRecord, prop)
+    const iterOrList = resolveIteratorOrListAlias(targetRecord, prop, memo)
     if (iterOrList.matched) return iterOrList
-    const lenOrIdx = resolveLengthOrIndexAccess(targetRecord, prop)
+    const lenOrIdx = resolveLengthOrIndexAccess(targetRecord, prop, memo)
     if (lenOrIdx.matched) return lenOrIdx
-    return resolveArrayMethodForwarding(targetRecord, prop)
+    return resolveArrayMethodForwarding(targetRecord, prop, memo)
 }
 
 function isInternalSlotBuiltin(val: unknown): boolean {
@@ -375,7 +355,12 @@ function isInternalSlotBuiltin(val: unknown): boolean {
     )
 }
 
-function resolveWrappedObjectProp(target: object, prop: string | symbol, receiver: unknown): unknown {
+function resolveWrappedObjectProp(
+    target: object,
+    prop: string | symbol,
+    receiver: unknown,
+    memo: ResultProxyMemo
+): unknown {
     if (prop in target) {
         const val: unknown = Reflect.get(target, prop)
         return val !== null && typeof val === 'object' && !isInternalSlotBuiltin(val)
@@ -397,7 +382,7 @@ function resolveWrappedObjectProp(target: object, prop: string | symbol, receive
 
     if (prop === 'result') return receiver
 
-    const arrayForwarded = resolveArrayForwarding(target, prop)
+    const arrayForwarded = resolveArrayForwarding(target, prop, memo)
     return arrayForwarded.matched ? arrayForwarded.value : undefined
 }
 
@@ -458,13 +443,14 @@ export function wrapResult(result: unknown): unknown {
         return cacheProxyPair(result, createArrayResultProxy(targetObj))
     }
 
+    const memo: ResultProxyMemo = {}
     return cacheProxyPair(
         result,
         new Proxy(targetObj, {
             ownKeys: (target) => Reflect.ownKeys(target),
             getOwnPropertyDescriptor: (target, prop) => Reflect.getOwnPropertyDescriptor(target, prop),
             ...IMMUTABLE_PROXY_TRAPS,
-            get: (target, prop, receiver): unknown => resolveWrappedObjectProp(target, prop, receiver),
+            get: (target, prop, receiver): unknown => resolveWrappedObjectProp(target, prop, receiver, memo),
         })
     )
 }

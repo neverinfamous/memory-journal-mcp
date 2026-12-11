@@ -26,6 +26,7 @@ import { resolveHintCodemodeAccess } from '../core/instructions.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
@@ -87,11 +88,25 @@ function parseStrictBoolParam(
     )
 }
 
+const ALLOWED_REPO_MAP_QUERY_KEYS = new Set([
+    'path',
+    'depth',
+    'max_entries',
+    'include_git',
+    'include_anchors',
+])
+
 export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
-    const hashIdx = uri.indexOf('#')
-    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
-    const queryIdx = withoutHash.indexOf('?')
-    if (queryIdx === -1) {
+    const params = parseAllowedResourceQuery(
+        uri,
+        ALLOWED_REPO_MAP_QUERY_KEYS,
+        'memory://repo-map',
+        (key) =>
+            key === 'pin_session'
+                ? ' memory://repo-map is stateless (never pins session scope); omit pin_session.'
+                : ''
+    )
+    if (params.size === 0) {
         return {
             subpath: undefined,
             depth: DEFAULT_REPO_MAP_DEPTH,
@@ -100,7 +115,6 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
             includeAnchors: true,
         }
     }
-    const params = new URLSearchParams(withoutHash.slice(queryIdx + 1))
     const rawPath = params.get('path')
     if (rawPath !== null && rawPath.trim() === '') {
         throw new ProtocolError(
@@ -178,7 +192,7 @@ function resolveFallbackRepoMapTarget(
         return {
             workspaceId: configuredDefaultWs,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
-            ...localCwdPath(context),
+            ...(hasRegistry ? {} : localCwdPath(context)),
         }
     }
 
@@ -269,7 +283,7 @@ function resolveRepoMapTarget(
         return {
             workspaceId: ws,
             ...(projectNumber !== undefined ? { projectNumber } : {}),
-            ...localCwdPath(context),
+            ...(hasRegistry && ws.toLowerCase() !== 'default' ? {} : localCwdPath(context)),
         }
     }
 
@@ -367,7 +381,7 @@ export function getRepoMapResourceDefinitions(): InternalResourceDef[] {
             name: 'Repo Map',
             title: 'Live Repository Map',
             description:
-                'Live, read-only file tree with directory counts, single-pass cached git recency, SQLite entry anchors, curated/header labels, and code-map discovery. Query: ?path=<dir>&depth=1-4&max_entries=1-250&include_git=true|false&include_anchors=true|false.',
+                'Live, read-only, stateless file tree (never pins session scope) with directory counts, single-pass cached git recency, SQLite entry anchors, curated/header labels, and code-map discovery. Query: ?path=<dir>&depth=1-4&max_entries=1-250&include_git=true|false&include_anchors=true|false.',
         },
         {
             ...baseDef,

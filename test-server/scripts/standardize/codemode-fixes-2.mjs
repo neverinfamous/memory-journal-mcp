@@ -42,6 +42,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /\| `projectCount`[ \t]*\| ≥ 0 \(entries linked to workspace test-ws\)[ \t]*\|/,
       '| `projectCount`    | ≥ 1 (entries linked to workspace test-ws / project 999, including team) |'
     );
+    fixedContent = fixedContent.replace(
+      /^- search_entries supports compact, max_content_chars(?:, max_content_bytes)?, include_neighbors/m,
+      '- search_entries supports compact, max_content_chars, max_content_bytes, include_neighbors'
+    );
   }
   if (file === 'test-cm-search-advanced-part-2a.md') {
     fixedContent = fixedContent.replace(
@@ -199,6 +203,34 @@ export function applyCodemodeFixes2(file, fixedContent) {
     fixedContent = fixedContent.replace(
       /- `mj\.team\.teamGetMember` rejects nonexistent usernames by throwing an error\./,
       '- `mj.team.teamGetMember` rejects nonexistent usernames with a structured error (`success: false`).'
+    );
+  }
+  if (file === 'test-cm-team-crud-part-2.md') {
+    fixedContent = fixedContent.replace(
+      /^- `team_search\(workspace_id: "test-ws"\)` filters by text, tags, and combined(?: \(including `max_content_bytes`\))?$/m,
+      '- `team_search(workspace_id: "test-ws")` filters by text, tags, and combined (including `max_content_bytes`)'
+    );
+    fixedContent = fixedContent.replace(
+      /^- `cross_team_search` successfully aggregates entries across databases(?: \(supporting `max_content_bytes`\))?$/m,
+      '- `cross_team_search` successfully aggregates entries across databases (supporting `max_content_bytes`)'
+    );
+  }
+  if (file === 'test-cm-config-reload.md') {
+    fixedContent = fixedContent.replace(
+      /graph pivots \(`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`,(?: `Decision conflicts`,)? `Stale anchors`\)/,
+      'graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Decision conflicts`, `Stale anchors`)'
+    );
+  }
+  if (file === 'test-cm-admin-core.md') {
+    fixedContent = fixedContent.replace(
+      /^- `markAnchorsStale` successfully marks anchors as stale[^\n]*$/m,
+      '- `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries'
+    );
+  }
+  if (file === 'test-git.md') {
+    fixedContent = fixedContent.replace(
+      /\| Check entry staleness \| [^\n]+\|/,
+      '| Check entry staleness | Create throwaway anchored entry in `memory-journal-mcp`, run `mj.git.checkEntryStaleness({ entry_id, include_downstream_impact: true })`, then `mj.memory.deleteEntry({ entry_id, permanent: true })` (plus `{ entry_id: 1, workspace_id: "*" }`) | Evaluates anchor statuses (`valid` / `stale` / `invalidated`, surfacing 1-hop `impacted_entries` when `include_downstream_impact: true`); `{ entry_id: 1 }` fails in `test-ws` (no repo path) and skips cleanly under `workspace_id: "*"` (`skippedWorkspaces: ["test-ws"]`) |'
     );
   }
   if (file === 'test-cm-team-vector-errors-part-2.md') {

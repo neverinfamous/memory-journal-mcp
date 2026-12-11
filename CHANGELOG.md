@@ -7,6 +7,77 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 ### Features
 
+- route MCP SDK diagnostics through structured logger by **Chris LeRoux** ([6141d53](https://github.com/neverinfamous/memory-journal-mcp/commit/6141d536c9a8103092ec940f6939d9fb0cf1c8db))
+- modularize multi-language adversarial audit profiles and memory://help/audit/{lang} by **Chris LeRoux** ([183d592](https://github.com/neverinfamous/memory-journal-mcp/commit/183d592d2f6677a9039b5678cbe52af469c71048))
+- integrate downstream staleness, decision conflicts, byte caps, and nonce fencing in CMS prompts by **Chris LeRoux** ([ca26a27](https://github.com/neverinfamous/memory-journal-mcp/commit/ca26a274713db93cb6211a069a8e2d0ec0f45a16))
+- add per-response nonce fencing, utf8 search budget, decision conflicts, and downstream impact by **Chris LeRoux** ([7de510e](https://github.com/neverinfamous/memory-journal-mcp/commit/7de510e4876c8eb823349ff3422cb097c94f2f16))
+
+### Bug Fixes
+
+- preserve conflicting Kanban item/status/issue camelCase aliases by **Chris LeRoux** ([bf99c9c](https://github.com/neverinfamous/memory-journal-mcp/commit/bf99c9c39e9bd59e40d72b12c857d93dbdae2e02))
+- count undefined own keys and tighten TypedArray exactBytes in serialized-byte-bounds by **Chris LeRoux** ([968638d](https://github.com/neverinfamous/memory-journal-mcp/commit/968638db1d6f070153d79a4dfdf34df7ba9ae492))
+- harden Pass 172 byte bounds, scope control chars, and CLI error redaction by **Chris LeRoux** ([b1388b9](https://github.com/neverinfamous/memory-journal-mcp/commit/b1388b9f236d2be0ddcb0e093bc70776eaf9b7ed))
+- alias id AS tag_id in >240 excludeTags json_each CTE branch by **Chris LeRoux** ([a7ce4d8](https://github.com/neverinfamous/memory-journal-mcp/commit/a7ce4d8fd302deffcf62dfb753aa9ffbc27cc12e))
+- remediate Pass 170 code-quality findings across Subsystems A-D by **Chris LeRoux** ([3b522e8](https://github.com/neverinfamous/memory-journal-mcp/commit/3b522e8ebae22345b10bc7df0d3360ce5e54baac))
+- preserve codemode hot-reload provenance on invalid edits and sync code-map/AGENT_README by **Chris LeRoux** ([d240d21](https://github.com/neverinfamous/memory-journal-mcp/commit/d240d21db2a3342cda08886f0c766146baa5ca35))
+- align prompt capabilities, fallback alias normalization, and help E2E coverage by **Chris LeRoux** ([9807cab](https://github.com/neverinfamous/memory-journal-mcp/commit/9807cabdb876947fd3373820a8d54c87e00d8397))
+- harden O_EXCL backup copy cleanup, safe-int SQL guards, and target workspace alias parity by **Chris LeRoux** ([cd2628d](https://github.com/neverinfamous/memory-journal-mcp/commit/cd2628dc40550fc14514f8ead63b166964ebf54c))
+- restore requiresUserInput on missing networkTransport scope and align degradation E2E by **Chris LeRoux** ([18b23f4](https://github.com/neverinfamous/memory-journal-mcp/commit/18b23f46e0a270ded6b54ecdcfd4bb6f3ced55a8))
+- restore prompt budget/AP3 parity, worker RangeError validation code, and path-less networkTransport owner guard by **Chris LeRoux** ([50c2bed](https://github.com/neverinfamous/memory-journal-mcp/commit/50c2bed918932b804d2d3690b4e370c8fcfef372))
+- remediate Pass 167 Domain B CWD isolation findings (B5-H1, B5-M1) by **Chris LeRoux** ([08eb189](https://github.com/neverinfamous/memory-journal-mcp/commit/08eb1894fa683d2fbf61390428f15199973b8cf6))
+- remediate Pass 167 audit findings (B4-H1..B4-H3, B4-M1, AP1) by **Chris LeRoux** ([c1efed1](https://github.com/neverinfamous/memory-journal-mcp/commit/c1efed1d6a360a49e1518eb030a512544995b258))
+- remediate Pass 166 audit findings (B-H3, B-H4, B-M1, D-M1, AP1) by **Chris LeRoux** ([2a33030](https://github.com/neverinfamous/memory-journal-mcp/commit/2a330304b4d3275ad44074bf04588f547d2280c0))
+- remediate Pass 165 audit findings (B-H2, D-H2, D-L1, AP1-AP2) by **Chris LeRoux** ([a1d9222](https://github.com/neverinfamous/memory-journal-mcp/commit/a1d92221217e83e38939fe2bc55472273f79c34b))
+- remediate Pass 164 audit findings (B-H1, D-H1, D-M1, D-M2, AP1-AP2) by **Chris LeRoux** ([9f686af](https://github.com/neverinfamous/memory-journal-mcp/commit/9f686afd4f9f0d42f0ae2822b5b12f454bfa5741))
+- align MCP client callTool timeout with 120s Playwright timeout by **Chris LeRoux** ([b278633](https://github.com/neverinfamous/memory-journal-mcp/commit/b2786335a2d325d2ed92ab7195303d98f64d92a7))
+- harden Pass 8 Subsystem B limit, lock-read, and dbAdapter checks by **Chris LeRoux** ([b304e12](https://github.com/neverinfamous/memory-journal-mcp/commit/b304e12b6c9139a0b23c20c1c68de78628de90ee))
+- enforce safe-int limit and projectNumber guards in insights queries by **Chris LeRoux** ([a69cb49](https://github.com/neverinfamous/memory-journal-mcp/commit/a69cb4957f8edce83d2c6962b75a59fc3cf1d446))
+- bound tag-filtered BFS IN-list to DUAL_IN_PARAM_BUCKETS by **Chris LeRoux** ([8c147ea](https://github.com/neverinfamous/memory-journal-mcp/commit/8c147ea20e6c2487818039b47ee55de8e64fd3b3))
+- enforce safe-int limit, offset, and projectNumber bounds in Subsystem B by **Chris LeRoux** ([e8fa24c](https://github.com/neverinfamous/memory-journal-mcp/commit/e8fa24c4a192d6daeb7720e6dc678a7d9dcae1d9))
+- harden Pass 3 defense-in-depth findings in Subsystems A and B by **Chris LeRoux** ([66f5e25](https://github.com/neverinfamous/memory-journal-mcp/commit/66f5e254e5a8d0eeb71a07f2792a4b147c7336d5))
+- remediate Pass 159 code-quality findings (M1-M5, L1-L10) by **Chris LeRoux** ([abd593c](https://github.com/neverinfamous/memory-journal-mcp/commit/abd593ceb95112d2c27a9e8edb621612e0e3a7d5))
+- sanitize -32603 internal errors in mapResourceReadError by **Chris LeRoux** ([a0de860](https://github.com/neverinfamous/memory-journal-mcp/commit/a0de860d9802b0724c471e6d61a10b24dd844e1f))
+- include _meta.tokenEstimate on resolveScopedGitHubRepo early-return errors by **Chris LeRoux** ([5330b99](https://github.com/neverinfamous/memory-journal-mcp/commit/5330b99968a4fb55ff20008cc2f6316744de2ec2))
+- harden prompt error/proto/portability and resource query/icon/meta parity by **Chris LeRoux** ([de23f11](https://github.com/neverinfamous/memory-journal-mcp/commit/de23f11175d1f6129763854ae966dcf0bc38bc91))
+- support optional auto_index on update_entry/team_update_entry and clarify repo-map statelessness by **Chris LeRoux** ([a7b2467](https://github.com/neverinfamous/memory-journal-mcp/commit/a7b24676eb6aa84a9029ccbc9d4c6326eb2b63f6))
+- remediate pass 158 code-quality findings and prompt guards by **Chris LeRoux** ([21c1f9c](https://github.com/neverinfamous/memory-journal-mcp/commit/21c1f9c339cbd21764c5b113e583a1e6c0634ca0))
+- reject unbraced wrapper strings and harden context payload heuristics by **Chris LeRoux** ([16102e9](https://github.com/neverinfamous/memory-journal-mcp/commit/16102e975edd365245ae8a1b5025a941f8503672))
+- restore universal audit clauses, code-map tree, and TypeScript profile test bindings by **Chris LeRoux** ([fc3ce75](https://github.com/neverinfamous/memory-journal-mcp/commit/fc3ce7545490606be2f24d16d05f3386f7a76bda))
+- enforce Number.isSafeInteger positive ID filtering across batch queries by **Chris LeRoux** ([13f10d3](https://github.com/neverinfamous/memory-journal-mcp/commit/13f10d33daceee5b90afff9cfea3b3efa8652e70))
+- isolate wildcard shared-anchor peers and harden pivot/preview bounds by **Chris LeRoux** ([1b1a085](https://github.com/neverinfamous/memory-journal-mcp/commit/1b1a085b581322b86b6625ddb843d7a846248fd3))
+- restore Pass 67 explicitInvalidProject suppression of pathProject by **Chris LeRoux** ([a16978c](https://github.com/neverinfamous/memory-journal-mcp/commit/a16978c77af6587a23f522b9326f531e94a92b5a))
+- guard non-positive limits in queryActiveThreads and queryRecentNeighborhood by **Chris LeRoux** ([d46862b](https://github.com/neverinfamous/memory-journal-mcp/commit/d46862b78609a2ee0c69f94b5d54823001464c18))
+- prevent cross-request nonce caching, scope unscoped decision conflicts, and preserve path project audit scope by **Chris LeRoux** ([2741212](https://github.com/neverinfamous/memory-journal-mcp/commit/27412120d5c1c82a4b14982132eb3f99417ee709))
+- add compact projection to get_recent_entries and RPC cap healing hints by **Chris LeRoux** ([35a2f2f](https://github.com/neverinfamous/memory-journal-mcp/commit/35a2f2f3aa9aeb2d253b6e90d7c42be618a9f40f))
+- preserve explicit query project_number on non-repo-map URIs without conflicting workspace_id by **Chris LeRoux** ([3995693](https://github.com/neverinfamous/memory-journal-mcp/commit/399569310e9bd0690f131617816af8eb4c479c6d))
+- honor --dump-config before target resolution in admin repo-map by **Chris LeRoux** ([ae59808](https://github.com/neverinfamous/memory-journal-mcp/commit/ae598089dc99aeab1aa95a1ce3091def1c4eaa1f))
+- enforce post-realpath restricted checks, strict query validation, and URI-path audit scope by **Chris LeRoux** ([7a30040](https://github.com/neverinfamous/memory-journal-mcp/commit/7a3004025ebe90abaca216d00a06d5a2a4a60c43))
+- prevent blank Last updated newline crossover and bound missing subpath error by **Chris LeRoux** ([2528f73](https://github.com/neverinfamous/memory-journal-mcp/commit/2528f737430e380302b68531faae5e33d9444fd4))
+- pass --no-renames with 8s git timeout and expand nonce/CLI tests by **Chris LeRoux** ([3d22d2c](https://github.com/neverinfamous/memory-journal-mcp/commit/3d22d2cae036c4de5550a21aa05da0481c4c1c5b))
+- decouple git recency cache, bound drill target, and harden label sanitization by **Chris LeRoux** ([d23e3e6](https://github.com/neverinfamous/memory-journal-mcp/commit/d23e3e652b43e9570fd572c8aec3a272d2c2b8b5))
+- use null-prototype record in readAppendMetadata by **Chris LeRoux** ([c831c3c](https://github.com/neverinfamous/memory-journal-mcp/commit/c831c3c455e2c1497b5f7989745b9a29732dcda7))
+- avoid throwing inside preprocessMember in member-schemas by **Chris LeRoux** ([6c3f70c](https://github.com/neverinfamous/memory-journal-mcp/commit/6c3f70cb5364cebd439e8f6dfa9bf23ccf4bb999))
+- remediate Pass 2 code-quality findings in worker timeout and relaxed JSON parser by **Chris LeRoux** ([6db9f8a](https://github.com/neverinfamous/memory-journal-mcp/commit/6db9f8a76e8cfd7e03488be3696f7910e9faf041))
+- remediate Pass 155 code-quality findings and slim complexity hotspots by **Chris LeRoux** ([705c6d5](https://github.com/neverinfamous/memory-journal-mcp/commit/705c6d5d6967e37be13b7644ad063e6236f9e922))
+
+### Performance
+
+- gate metrics pre-open lstat on O_NOFOLLOW availability by **Chris LeRoux** ([dc9aa28](https://github.com/neverinfamous/memory-journal-mcp/commit/dc9aa289c76c7e6553524e6360badd14bf9d45bb))
+- remediate Pass 171 performance findings across Domains A-D by **Chris LeRoux** ([e089299](https://github.com/neverinfamous/memory-journal-mcp/commit/e0892993b361adf4dae4013f8c7295fc54bdac27))
+- remediate Pass 169 performance findings across Domains A-D by **Chris LeRoux** ([2469530](https://github.com/neverinfamous/memory-journal-mcp/commit/24695308cec33692cbc7a1a15271af040d3b327c))
+- remediate Pass 161 Code Mode worker, fencing, and repo-map findings by **Chris LeRoux** ([eeb38f4](https://github.com/neverinfamous/memory-journal-mcp/commit/eeb38f439c15b0a144df87802ffb5e81cce9b039))
+- remediate Pass 160 performance findings and AP1-AP2 by **Chris LeRoux** ([690add9](https://github.com/neverinfamous/memory-journal-mcp/commit/690add9272ca95634046085bc33245a7ff8adf9f))
+
+### Code Quality
+
+- port workflow criteria to adversarial-audit-skill and remove adversarial-audit-workflow by **Chris LeRoux** ([e6b2d4f](https://github.com/neverinfamous/memory-journal-mcp/commit/e6b2d4fa29996a6be8dbcf30a0e23c4be3430b66))
+
+_50 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v10.2.0 - 2026-12-08]
+
+### Features
+
 - canonicalize edges, add unlink tools, and optimize graph pivots by **Chris LeRoux** ([bf84ede](https://github.com/neverinfamous/memory-journal-mcp/commit/bf84edef3d319997a37223ea8a60c3e5f82a2d65))
 - add AP1-AP2 migration collision and mutating-tool parity gates to adversarial-plan-review by **Chris LeRoux** ([67fb121](https://github.com/neverinfamous/memory-journal-mcp/commit/67fb121da62ce6f45ffd31e9b2669512215f028e))
 
@@ -34,7 +105,7 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 - remove unused sync helpers and harden anchor tests by **Chris LeRoux** ([d89fca2](https://github.com/neverinfamous/memory-journal-mcp/commit/d89fca23ad588525fd393735cfddd10a220d8677))
 
-_25 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+_31 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v10.1.0 - 2026-12-06]
 

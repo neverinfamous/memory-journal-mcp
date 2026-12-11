@@ -6,84 +6,22 @@
  */
 
 import type { Database } from 'better-sqlite3'
-import { z } from 'zod'
 import { buildImportanceSqlExpression, buildImportanceCte } from './importance.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
 import { logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { extractPreview } from '../../../handlers/resources/core/briefing/preview-helpers.js'
 import { normalizeSqliteUtcTimestamp } from '../../../handlers/tools/git-staleness-noise.js'
+import type { DigestSnapshot, StaleProject, TopImportanceEntry } from './digest-schema.js'
+export {
+    digestSnapshotSchema,
+    parseDigestSnapshot,
+    type DigestSnapshot,
+    type StaleProject,
+    type TopImportanceEntry,
+} from './digest-schema.js'
 
-// ============================================================================
-// Types
-// ============================================================================
-
-/** A single stale project entry */
-export interface StaleProject {
-    projectNumber: number
-    lastEntryDate: string
-    daysSilent: number
-}
-
-/** A top-importance entry summary */
-export interface TopImportanceEntry {
-    id: number
-    score: number
-    preview: string
-}
-
-/** Full digest snapshot structure */
-export interface DigestSnapshot {
-    computedAt: string
-    // Activity
-    currentPeriodEntries: number
-    previousPeriodEntries: number
-    activityGrowthPercent: number | null
-    // Significance
-    currentPeriodSignificant: number
-    historicalAvgSignificant: number
-    significanceMultiplier: number | null
-    // Stale projects
-    staleProjects: StaleProject[]
-    // Relationship density
-    currentRelDensity: number
-    previousRelDensity: number
-    // Top importance
-    topImportanceEntries: TopImportanceEntry[]
-}
-
-/** Runtime schema for persisted digest snapshots read back from the database. */
-export const digestSnapshotSchema: z.ZodType<DigestSnapshot> = z.object({
-    computedAt: z.string(),
-    currentPeriodEntries: z.number(),
-    previousPeriodEntries: z.number(),
-    activityGrowthPercent: z.number().nullable(),
-    currentPeriodSignificant: z.number(),
-    historicalAvgSignificant: z.number(),
-    significanceMultiplier: z.number().nullable(),
-    staleProjects: z.array(
-        z.object({
-            projectNumber: z.number(),
-            lastEntryDate: z.string(),
-            daysSilent: z.number(),
-        })
-    ),
-    currentRelDensity: z.number(),
-    previousRelDensity: z.number(),
-    topImportanceEntries: z.array(
-        z.object({ id: z.number(), score: z.number(), preview: z.string() })
-    ),
-})
-
-/** Validate untrusted persisted data as a DigestSnapshot; returns null when it does not match. */
-export function parseDigestSnapshot(data: unknown): DigestSnapshot | null {
-    const result = digestSnapshotSchema.safeParse(data)
-    return result.success ? result.data : null
-}
-
-// ============================================================================
 // Digest Computation
-// ============================================================================
 
 /** Days after which a project is considered stale */
 const STALE_PROJECT_THRESHOLD_DAYS = 14
@@ -340,9 +278,7 @@ export function computeDigest(db: Database, workspaceId = 'default'): DigestSnap
     }
 }
 
-// ============================================================================
 // Snapshot Persistence (operates directly on Database for SqliteAdapter wiring)
-// ============================================================================
 
 /**
  * Encode the workspace into the snapshot_type key so one workspace's snapshots are never
@@ -416,24 +352,27 @@ export function getLatestAnalyticsSnapshot(
          LIMIT 5`
         )
         .all(workspaceSnapshotType(type, workspaceId))
-    const candidates: { id: number; createdAt: string; data: Record<string, unknown> }[] = []
-    for (const row of rows) {
-        const data = parseSnapshotData(row.data, row.id)
+    const normalized = rows.map((row) => {
+        const createdAt = normalizeSqliteUtcTimestamp(row.created_at)
+        return {
+            row,
+            createdAt,
+            createdAtMs: Date.parse(createdAt),
+        }
+    })
+    normalized.sort((a, b) => {
+        if (Number.isFinite(a.createdAtMs) && Number.isFinite(b.createdAtMs) && b.createdAtMs !== a.createdAtMs) {
+            return b.createdAtMs - a.createdAtMs
+        }
+        return b.row.id - a.row.id
+    })
+    for (const item of normalized) {
+        const data = parseSnapshotData(item.row.data, item.row.id)
         if (data !== null) {
-            candidates.push({
-                id: row.id,
-                createdAt: normalizeSqliteUtcTimestamp(row.created_at),
-                data,
-            })
+            return { id: item.row.id, createdAt: item.createdAt, data }
         }
     }
-    candidates.sort((a, b) => {
-        const aMs = Date.parse(a.createdAt)
-        const bMs = Date.parse(b.createdAt)
-        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
-        return b.id - a.id
-    })
-    return candidates[0] ?? null
+    return null
 }
 
 /**
@@ -445,6 +384,7 @@ export function getAnalyticsSnapshots(
     limit = 10,
     workspaceId?: string
 ): { id: number; createdAt: string; data: Record<string, unknown> }[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const rows = db
         .prepare<unknown[], SnapshotRow>(
             `SELECT id, created_at, data FROM analytics_snapshots
@@ -453,21 +393,23 @@ export function getAnalyticsSnapshots(
          LIMIT ?`
         )
         .all(workspaceSnapshotType(type, workspaceId), limit)
-    const snapshots: { id: number; createdAt: string; data: Record<string, unknown> }[] = []
+    const snapshots: { id: number; createdAt: string; createdAtMs: number; data: Record<string, unknown> }[] = []
     for (const r of rows) {
         const data = parseSnapshotData(r.data, r.id)
         if (data === null) continue
+        const createdAt = normalizeSqliteUtcTimestamp(r.created_at)
         snapshots.push({
             id: r.id,
-            createdAt: normalizeSqliteUtcTimestamp(r.created_at),
+            createdAt,
+            createdAtMs: Date.parse(createdAt),
             data,
         })
     }
     snapshots.sort((a, b) => {
-        const aMs = Date.parse(a.createdAt)
-        const bMs = Date.parse(b.createdAt)
-        if (Number.isFinite(aMs) && Number.isFinite(bMs) && bMs !== aMs) return bMs - aMs
+        if (Number.isFinite(a.createdAtMs) && Number.isFinite(b.createdAtMs) && b.createdAtMs !== a.createdAtMs) {
+            return b.createdAtMs - a.createdAtMs
+        }
         return b.id - a.id
     })
-    return snapshots
+    return snapshots.map(({ id, createdAt, data }) => ({ id, createdAt, data }))
 }

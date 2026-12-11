@@ -25,7 +25,11 @@ import {
     resourceProjectNumber,
     resourceWorkspace,
     type ResourceContext,
+    type ResourceResult,
 } from '../../shared.js'
+import { sanitizeDisplayIdentifier } from '../../fencing-helpers.js'
+import { resolveHintCodemodeAccess } from '../instructions.js'
+import { resolveToolHintName } from './graph-pivots-section.js'
 
 export interface BriefingScopeResolution {
     registry: ReturnType<typeof loadProjectRegistryFromConfig>
@@ -294,4 +298,51 @@ export function resolveBriefingScope(
             initialWorkspaceId
         ),
     }
+}
+
+export function buildUnresolvedRepoBriefing(
+    context: ResourceContext,
+    unresolvedRepo: string
+): ResourceResult {
+    const safeRepo = sanitizeDisplayIdentifier(unresolvedRepo)
+    const listHint = resolveToolHintName(
+        context.filterConfig,
+        'list_projects',
+        'mj.admin.listProjects',
+        'list_projects',
+        resolveHintCodemodeAccess(context)
+    )
+    const discoveryGuidance =
+        listHint !== ''
+            ? `Use \`${listHint}\` (or the project registry) to find a registered repository name`
+            : 'Check the project registry to find a registered repository name'
+    return {
+        data: `# Briefing · \`${safeRepo}\`\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. ${discoveryGuidance}, or read \`memory://briefing/default\`.`,
+        annotations: {
+            lastModified: new Date().toISOString(),
+        },
+    }
+}
+
+export function resolveSystemRepoPath(
+    context: ResourceContext,
+    config: typeof DEFAULT_BRIEFING_CONFIG,
+    hasRegistry: boolean,
+    activeRepoPath: string | undefined,
+    activeWorkspaceId: string | undefined,
+    targetRepo: string | undefined
+): string | null | undefined {
+    const hasExplicitTarget = targetRepo !== undefined && targetRepo.trim() !== ''
+    // [BOUNDARY] Over HTTP/stateless transports the server's working directory belongs to the host, so
+    // local git/CHANGELOG/code-map/health probes only run for registry-configured repo paths.
+    const suppressSystemCwd =
+        hasExplicitTarget ||
+        context.runtime?.networkTransport === true ||
+        (activeWorkspaceId !== undefined &&
+            activeWorkspaceId !== '*' &&
+            activeRepoPath === undefined &&
+            (activeWorkspaceId !== 'default' ||
+                hasRegistry ||
+                config.defaultWorkspaceId?.trim().toLowerCase() === 'default'))
+    return activeRepoPath ?? (suppressSystemCwd ? null : undefined)
 }

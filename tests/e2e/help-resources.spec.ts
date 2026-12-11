@@ -6,8 +6,9 @@
  *
  * Tests:
  * - memory://help (root group listing with tool counts)
- * - memory://help/{group} for all 10 tool groups
+ * - memory://help/{group} for all 11 tool groups
  * - memory://help/gotchas (field notes and critical patterns)
+ * - memory://help/audit and memory://help/audit/{lang}
  * - Content structure and non-empty responses
  *
  * Ported from db-mcp/tests/e2e/help-resources.spec.ts — adapted for memory-journal-mcp.
@@ -24,8 +25,9 @@ const HELP_GROUPS = [
     'backup',
     'codemode',
     'core',
-    'io',
+    'git',
     'github',
+    'io',
     'relationships',
     'search',
     'team',
@@ -65,13 +67,14 @@ test.describe('Help Resources', () => {
         }
     })
 
-    test('memory://help lists all 10 tool groups', async () => {
+    test('memory://help lists all 11 tool groups', async () => {
         const client = await createClient()
         try {
             const response = await client.readResource({ uri: 'memory://help' })
             const parsed = JSON.parse((response.contents[0] as { text: string }).text)
             const groupNames = (parsed.groups as Array<{ name: string }>).map((g) => g.name)
 
+            expect(parsed.totalGroups).toBe(HELP_GROUPS.length)
             for (const group of HELP_GROUPS) {
                 expect(groupNames, `Missing group: ${group}`).toContain(group)
             }
@@ -112,6 +115,46 @@ test.describe('Help Resources', () => {
             await expect(client.readResource({
                 uri: 'memory://help/nonexistentgroup',
             })).rejects.toThrow('not found')
+        } finally {
+            await client.close()
+        }
+    })
+
+    test('memory://help/audit returns language profile index', async () => {
+        const client = await createClient()
+        try {
+            const response = await client.readResource({ uri: 'memory://help/audit' })
+            const parsed = JSON.parse((response.contents[0] as { text: string }).text) as {
+                topic: string
+                languages: Array<{ language: string }>
+            }
+            expect(parsed.topic).toBe('audit')
+            const langs = parsed.languages.map((l) => l.language)
+            expect(langs).toEqual(
+                expect.arrayContaining(['typescript', 'python', 'powershell', 'go', 'rust'])
+            )
+        } finally {
+            await client.close()
+        }
+    })
+
+    test('memory://help/audit/typescript returns markdown audit checklist', async () => {
+        const client = await createClient()
+        try {
+            const response = await client.readResource({ uri: 'memory://help/audit/typescript' })
+            const text = (response.contents[0] as { text: string }).text
+            expect(text).toContain('# TypeScript')
+        } finally {
+            await client.close()
+        }
+    })
+
+    test('memory://help/audit?foo=bar rejects query parameters', async () => {
+        const client = await createClient()
+        try {
+            await expect(
+                client.readResource({ uri: 'memory://help/audit?foo=bar' })
+            ).rejects.toThrow('Query parameters are not supported')
         } finally {
             await client.close()
         }

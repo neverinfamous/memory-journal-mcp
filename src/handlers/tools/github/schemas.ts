@@ -5,10 +5,6 @@
 import { z } from 'zod'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 
-// ============================================================================
-// Issue Schemas
-// ============================================================================
-
 export const GitHubIssueOutputSchema = z
     .object({
         number: z.number(),
@@ -74,10 +70,6 @@ export const GitHubIssueResultOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
-// PR Schemas
-// ============================================================================
-
 export const GitHubPullRequestOutputSchema = z
     .object({
         number: z.number(),
@@ -132,10 +124,6 @@ export const GitHubPRResultOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
-// Context Schema
-// ============================================================================
-
 export const GitHubContextOutputSchema = z
     .object({
         repoName: z.string().nullable().optional(),
@@ -171,10 +159,6 @@ export {
     UpdateMilestoneOutputSchema,
     DeleteMilestoneOutputSchema,
 } from './kanban-milestone-schemas.js'
-
-// ============================================================================
-// Issue Lifecycle Schemas
-// ============================================================================
 
 export const CreateGitHubIssueWithEntryOutputSchema = z
     .object({
@@ -251,10 +235,6 @@ export const CloseGitHubIssueWithEntryOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
-// Insights Schema
-// ============================================================================
-
 export const RepoInsightsOutputSchema = z
     .object({
         success: z.boolean().optional(),
@@ -306,10 +286,6 @@ export const RepoInsightsOutputSchema = z
         instruction: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// ============================================================================
-// Copilot Review Schema
-// ============================================================================
 
 export const CopilotReviewCommentOutputSchema = z
     .object({

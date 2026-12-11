@@ -5,12 +5,16 @@
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { ValidationError } from '../../types/errors.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
+import type { AuditLanguage } from './language-profiles/types.js'
 import {
     auditArgsSchema,
+    auditArgsNoLanguageSchema,
     AUDIT_ARGUMENTS,
+    NON_LANGUAGE_AUDIT_ARGUMENTS,
     buildCopilotStep,
     buildPriorAuditSection,
     sanitizeCopilotTarget,
@@ -18,7 +22,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-07-audit-pass154'
+export const AUDIT_PROMPT_REVISION = '2026-12-10-audit-pass172'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -47,6 +51,8 @@ If \`memory://briefing/{repo}\` cannot be read, continue the audit (and use \`me
 
 export interface AuditPromptBodyContext {
     target: string
+    rawTarget: string | undefined
+    language: AuditLanguage | undefined
     copilotInstruction: string
     priorAuditSection: string
 }
@@ -60,15 +66,18 @@ export interface AuditPromptSpec {
     heading: string
     /** Builds the opt-in `gh copilot` command for the sanitized target. */
     copilotCommand: (copilotTarget: string) => string
+    /** Whether this prompt supports the `language` profile argument (default: `true`). */
+    supportsLanguage?: boolean
     body: (ctx: AuditPromptBodyContext) => string
 }
 
 export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromptDef {
+    const supportsLanguage = spec.supportsLanguage !== false
     return {
         name: spec.name,
         description: spec.description,
         icons: [ICON_PROMPT],
-        arguments: AUDIT_ARGUMENTS,
+        arguments: supportsLanguage ? AUDIT_ARGUMENTS : NON_LANGUAGE_AUDIT_ARGUMENTS,
         handler: (
             args: Record<string, string> | undefined,
             db: IDatabaseAdapter,
@@ -77,7 +86,14 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
             briefingConfig?: BriefingConfig,
             runtime?: object | null
         ) => {
-            const parsed = auditArgsSchema.parse(args ?? {})
+            if (!supportsLanguage && args?.['language'] !== undefined) {
+                throw new ValidationError(
+                    `Prompt '${spec.name}' does not accept the 'language' argument.`
+                )
+            }
+            const parsed = supportsLanguage
+                ? auditArgsSchema.parse(args ?? {})
+                : { ...auditArgsNoLanguageSchema.parse(args ?? {}), language: undefined }
             const scope = validateAdversarialPromptScope(
                 parsed.workspace_id,
                 parsed.project_number,
@@ -105,7 +121,13 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
                         role: 'user',
                         content: {
                             type: 'text',
-                            text: spec.body({ target, copilotInstruction, priorAuditSection }),
+                            text: spec.body({
+                                target,
+                                rawTarget: parsed.target,
+                                language: parsed.language,
+                                copilotInstruction,
+                                priorAuditSection,
+                            }),
                         },
                     },
                 ],
@@ -126,7 +148,7 @@ ${priorAuditSection}`
 }
 
 export function buildClosedLoopProposalGuidance(promptName: string): string {
-    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on concrete blind spots, false-positive traps, or workflow/diagnostic friction noticed during this run and include a concise **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or explicitly state \`None needed\` when clean) for portable refinements to \`${promptName}\` (strictly 100% repo-neutral JS/TS or general failure classes only — NEVER append repo-specific symbol names, internal filenames, or one-off fix histories; no machine-local paths or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). **Shift-Left Graduation First**: whenever a recurring defect class can be caught mechanically (ESLint AST rule, \`PreToolUse\` hook, schema/type check, or unit invariant test), propose graduating it into mechanical enforcement and pruning redundant prompt prose instead of lengthening the audit prompt. When invoked from a workspace starter prompt, companion skill, or scheduled automation, emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness-specific invariants to the target repository's \`AGENTS.md\` or invoking starter prompt.`
+    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on concrete blind spots, false-positive traps, or workflow/diagnostic friction noticed during this run and include a concise **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or explicitly state \`None needed\` when clean) for portable refinements to \`${promptName}\` or \`memory://help/audit/{lang}\` (strictly 100% repo-neutral failure classes only — NEVER append repo-specific symbol names, internal filenames, or one-off fix histories; no machine-local paths or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). **Shift-Left Graduation First**: whenever a recurring defect class can be caught mechanically (ESLint AST rule, Ruff rule, \`PSScriptAnalyzer\` rule, \`golangci-lint\`/\`govulncheck\`, \`cargo clippy\`/\`cargo-deny\`, lifecycle/\`PreToolUse\` hook, schema/type check, or unit invariant test), propose graduating it into mechanical enforcement and pruning redundant prompt prose instead of lengthening the audit prompt. When invoked from a workspace starter prompt, companion skill, or scheduled automation, emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness-specific invariants to the target repository's \`AGENTS.md\` or invoking starter prompt.`
 }
 
 export function buildClosedLoopApplySentence(): string {

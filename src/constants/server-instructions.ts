@@ -48,9 +48,7 @@ export interface LatestEntrySnapshot {
     content: string
 }
 
-// =============================================================================
 // Composable Instruction Segments
-// =============================================================================
 
 /**
  * All help keys that have content (for dynamic help pointer generation).
@@ -124,9 +122,7 @@ function buildActiveGroupsSummary(enabledTools: Set<string>): string {
     return summary
 }
 
-// =============================================================================
 // Public API
-// =============================================================================
 
 export type InstructionLevel = 'essential' | 'detailed' | 'full'
 
@@ -176,7 +172,7 @@ export function generateStandardInstructions(
         instructions += `\n\n**Latest**: #${String(latestEntry.id)} (${safeTimestamp}) ${safeEntryType}\n> ${fencedPreview}`
     }
 
-    // Always include help pointers, active groups summary, and prompts
+    // Always include help pointers; gate active groups summary and prompts on level !== 'essential'
     instructions += buildHelpPointers(groups)
     if (level !== 'essential') {
         instructions += buildActiveGroupsSummary(enabledTools)
@@ -229,7 +225,7 @@ export function generateCodeModeInstructions(
 
 /**
  * Help content keyed by group name.
- * 'gotchas' is the always-available help (memory://help/gotchas).
+ * 'gotchas' and 'templates' are the always-available help keys (memory://help/gotchas, memory://help/templates).
  * Other keys are feature-specific help (memory://help/{key}).
  */
 export const HELP_CONTENT: ReadonlyMap<string, string> = new Map([

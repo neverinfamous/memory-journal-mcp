@@ -221,6 +221,7 @@ export function resolveFallbackGitCwd(
             return defaultEntry.path
         }
         if (
+            config?.runtime?.networkTransport !== true &&
             hasGitAncestor(currentCwd) &&
             (registry === undefined || path.basename(currentCwd).toLowerCase() === defaultWs.toLowerCase())
         ) {
@@ -228,6 +229,11 @@ export function resolveFallbackGitCwd(
         }
         throw new ValidationError(
             `Configured workspace '${defaultWs}' did not resolve to an existing git repository path. ${formatRegisteredReposHint(registry)}`
+        )
+    }
+    if (config?.runtime?.networkTransport === true) {
+        throw new ValidationError(
+            `No git repository target was resolved on network transport. ${formatRegisteredReposHint(registry)} Pass repo, workspace_id, project_number, or an allowed cwd.`
         )
     }
     if (hasGitAncestor(currentCwd)) return currentCwd

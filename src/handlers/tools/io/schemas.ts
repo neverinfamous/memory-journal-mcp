@@ -53,10 +53,6 @@ function preprocessDirAlias(
     return obj ?? val
 }
 
-// ============================================================================
-// Export Entries Schemas
-// ============================================================================
-
 /** Strict schema — used inside handler for structured Zod errors */
 export const ExportEntriesSchema = z.preprocess(
     preprocessExportEntries,
@@ -111,10 +107,6 @@ export const ExportEntriesOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// ============================================================================
-// Export Markdown Schemas
-// ============================================================================
-
 /** Strict schema — handler validation */
 export const ExportMarkdownSchema = z.preprocess(
     (val: unknown) => preprocessDirAlias(val, 'output_dir'),
@@ -163,10 +155,6 @@ export const ExportMarkdownOutputSchema = z
         skipped: z.number().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// ============================================================================
-// Import Markdown Schemas
-// ============================================================================
 
 /** Strict schema — handler validation */
 export const ImportMarkdownSchema = z.preprocess(
@@ -224,10 +212,6 @@ export const ImportMarkdownOutputSchema = z
         dry_run: z.boolean().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// ============================================================================
-// Import External Schemas
-// ============================================================================
 
 /** Strict schema — handler validation */
 export const ImportExternalSchema = z.preprocess(

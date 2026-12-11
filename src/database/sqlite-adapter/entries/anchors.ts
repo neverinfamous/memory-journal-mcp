@@ -97,7 +97,7 @@ export function getRecentAnchoredEntries(
     projectNumber?: number,
     sessionId?: string
 ): { id: number; timestamp: string }[] {
-    if (limit <= 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const clauses = [
@@ -111,6 +111,9 @@ export function getRecentAnchoredEntries(
         params.push(scopeId)
     }
     if (projectNumber !== undefined) {
+        if (!Number.isSafeInteger(projectNumber) || projectNumber <= 0) {
+            return []
+        }
         clauses.push('m.project_number = ?')
         params.push(projectNumber)
     }

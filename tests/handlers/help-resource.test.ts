@@ -215,6 +215,61 @@ describe('Help Resource Handlers', () => {
         expect(typeof core.data).toBe('object')
     })
 
+    it('should serve memory://help/audit index and memory://help/audit/{lang} markdown profiles with strict query rejection', async () => {
+        const defs = getHelpResourceDefinitions()
+        const rootHelp = defs.find((d) => d.uri === 'memory://help')
+        const groupHelp = defs.find((d) => d.uri === 'memory://help/{group}')
+        const auditLangHelp = defs.find((d) => d.uri === 'memory://help/audit/{lang}')
+        expect(auditLangHelp).toBeDefined()
+
+        const rootRes = (await rootHelp!.handler('memory://help', getContext())) as any
+        expect(rootRes.data.auditProfiles).toEqual([
+            'typescript',
+            'python',
+            'powershell',
+            'go',
+            'rust',
+        ])
+
+        const auditOverview = (await groupHelp!.handler(
+            'memory://help/audit',
+            getContext()
+        )) as any
+        expect(auditOverview.data.topic).toBe('audit')
+        expect(auditOverview.data.languages).toHaveLength(5)
+
+        for (const [slug, expectedHeading] of [
+            ['typescript', '# TypeScript / Node.js / Bun Adversarial Audit Gates'],
+            ['ts', '# TypeScript / Node.js / Bun Adversarial Audit Gates'],
+            ['python', '# Python Adversarial Audit Gates'],
+            ['py', '# Python Adversarial Audit Gates'],
+            ['powershell', '# PowerShell Adversarial Audit Gates'],
+            ['pwsh', '# PowerShell Adversarial Audit Gates'],
+            ['go', '# Go Adversarial Audit Gates'],
+            ['golang', '# Go Adversarial Audit Gates'],
+            ['rust', '# Rust Adversarial Audit Gates'],
+            ['rs', '# Rust Adversarial Audit Gates'],
+        ] as const) {
+            const res = (await auditLangHelp!.handler(
+                `memory://help/audit/${slug}`,
+                getContext()
+            )) as { data: string; mimeType?: string }
+            expect(res.mimeType).toBe('text/markdown')
+            expect(res.data).toContain(expectedHeading)
+            expect(res.data).toContain('COMPLEXITY_OK')
+        }
+
+        expect(() =>
+            auditLangHelp!.handler('memory://help/audit/cobol', getContext())
+        ).toThrow('not found')
+        expect(() =>
+            auditLangHelp!.handler('memory://help/audit/rust?extra=1', getContext())
+        ).toThrow('Query parameters are not supported')
+        await expect(
+            rootHelp!.handler('memory://help?extra=1', getContext())
+        ).rejects.toThrow('Query parameters are not supported')
+    })
+
     describe('Schema parsing edge cases', () => {
         it('should handle invalid inputSchema in extractParameters', () => {
             expect(extractParameters(null)).toEqual([])

@@ -21,31 +21,6 @@ function toSnakeKey(key: string): string {
         .toLowerCase()
 }
 
-function needsSnakeCaseNormalization(
-    value: unknown,
-    depth: number,
-    opaqueTopLevelKeys?: ReadonlySet<string>
-): boolean {
-    if (depth > 12) return false
-    if (Array.isArray(value)) {
-        return value.some((item) => needsSnakeCaseNormalization(item, depth + 1))
-    }
-    if (!isPlainRecord(value)) return false
-    for (const k in value) {
-        if (!Object.hasOwn(value, k)) continue
-        if (FORBIDDEN_KEYS.has(k)) return true
-        if (UPPERCASE_RE.test(k)) return true
-        if (
-            OPAQUE_ANY_DEPTH_KEYS.has(k) ||
-            (depth === 0 && opaqueTopLevelKeys?.has(k) === true)
-        ) {
-            continue
-        }
-        if (needsSnakeCaseNormalization(value[k], depth + 1)) return true
-    }
-    return false
-}
-
 function handleControlFlagKey(
     obj: Record<string, unknown>,
     newObj: Record<string, unknown>,
@@ -95,9 +70,14 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['tech_debt_audit', ['tech_debt_audit', 'techDebtAudit']],
     ['entry_id', ['entry_id', 'entryId']],
     ['include_invalidated', ['include_invalidated', 'includeInvalidated']],
+    ['include_downstream_impact', ['include_downstream_impact', 'includeDownstreamImpact']],
+    ['max_content_bytes', ['max_content_bytes', 'maxContentBytes']],
     ['session_id', ['session_id', 'sessionId']],
     ['summary_only', ['summary_only', 'summaryOnly']],
     ['item_limit', ['item_limit', 'itemLimit']],
+    ['item_id', ['item_id', 'itemId']],
+    ['target_status', ['target_status', 'targetStatus']],
+    ['issue_number', ['issue_number', 'issueNumber']],
 ])
 
 function preserveCamelSnakeAliasConflict(
@@ -140,6 +120,19 @@ function preserveCamelSnakeAliasConflict(
     return true
 }
 
+function cloneCleanPrefix(
+    obj: Record<string, unknown>,
+    stopBeforeKey: string
+): Record<string, unknown> {
+    const out: Record<string, unknown> = {}
+    for (const pk in obj) {
+        if (pk === stopBeforeKey) break
+        if (!Object.hasOwn(obj, pk) || FORBIDDEN_KEYS.has(pk)) continue
+        out[pk] = obj[pk]
+    }
+    return out
+}
+
 /**
  * Recursively normalize camelCase/PascalCase object keys to snake_case while honoring
  * explicit `snake_case` precedence, undefined collisions, and opaque bag fields.
@@ -151,7 +144,6 @@ export function deepCamelToSnake(
 ): unknown {
     if (depth > 12) return obj
     if (Array.isArray(obj)) {
-        if (depth === 0 && !needsSnakeCaseNormalization(obj, 0, opaqueTopLevelKeys)) return obj
         let outArr: unknown[] | undefined
         for (let i = 0; i < obj.length; i++) {
             const item: unknown = obj[i]
@@ -164,43 +156,58 @@ export function deepCamelToSnake(
         return outArr ?? obj
     }
     if (!isPlainRecord(obj)) return obj
-    if (depth === 0 && !needsSnakeCaseNormalization(obj, 0, opaqueTopLevelKeys)) return obj
-    if (depth > 0 && !needsSnakeCaseNormalization(obj, depth)) return obj
 
-    const newObj: Record<string, unknown> = {}
+    let newObj: Record<string, unknown> | undefined
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
         const v = obj[k]
-        if (FORBIDDEN_KEYS.has(k)) continue
-        if (depth <= 2 && handleControlFlagKey(obj, newObj, k, v)) {
+        if (FORBIDDEN_KEYS.has(k)) {
+            newObj ??= cloneCleanPrefix(obj, k)
             continue
+        }
+        if (depth <= 2 && classifyControlFlagAlias(k) !== 'none') {
+            newObj ??= cloneCleanPrefix(obj, k)
+            if (handleControlFlagKey(obj, newObj, k, v)) continue
         }
         const snakeKey = toSnakeKey(k)
-        if (FORBIDDEN_KEYS.has(snakeKey)) continue
-        if (depth <= 2 && preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth)) {
+        if (FORBIDDEN_KEYS.has(snakeKey)) {
+            newObj ??= cloneCleanPrefix(obj, k)
             continue
+        }
+        if (depth <= 2 && k !== snakeKey) {
+            newObj ??= cloneCleanPrefix(obj, k)
+            if (preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth)) continue
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
+            newObj ??= cloneCleanPrefix(obj, k)
             continue
         }
-        if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
+        if (
+            v === undefined &&
+            newObj !== undefined &&
+            Object.hasOwn(newObj, snakeKey) &&
+            newObj[snakeKey] !== undefined
+        ) {
             continue
         }
         if (
             k !== snakeKey &&
             v === undefined &&
-            (Object.hasOwn(obj, snakeKey) || Object.hasOwn(newObj, snakeKey))
+            (Object.hasOwn(obj, snakeKey) || (newObj !== undefined && Object.hasOwn(newObj, snakeKey)))
         ) {
+            newObj ??= cloneCleanPrefix(obj, k)
             continue
         }
-        if (
+        const isOpaque =
             OPAQUE_ANY_DEPTH_KEYS.has(snakeKey) ||
             (depth === 0 && opaqueTopLevelKeys?.has(snakeKey) === true)
-        ) {
-            newObj[snakeKey] = v
-            continue
+        const nextVal = isOpaque ? v : deepCamelToSnake(v, depth + 1)
+        if (k !== snakeKey || nextVal !== v) {
+            newObj ??= cloneCleanPrefix(obj, k)
         }
-        newObj[snakeKey] = deepCamelToSnake(v, depth + 1)
+        if (newObj !== undefined) {
+            newObj[snakeKey] = nextVal
+        }
     }
-    return newObj
+    return newObj ?? obj
 }

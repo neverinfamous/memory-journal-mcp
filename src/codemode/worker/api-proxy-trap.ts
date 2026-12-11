@@ -8,6 +8,7 @@ import {
     API_OWN_KEYS,
     LAZY_TOP_LEVEL_METHOD_NAMES,
     getCanonicalHelpGroups,
+    getOrBuildWorkerMethodsMeta,
     wrapPromise,
     attachMethodIntrospection,
     createFactoryFnProxy,
@@ -311,18 +312,31 @@ export function wrapRootApiProxy(
     rootRef?: { current?: Record<string, unknown> },
     resolveLazyVirtual?: (prop: string, cache: Map<string, unknown>) => unknown
 ): Record<string, unknown> {
-    const groupNames = Object.keys(methods).filter((g) => g !== '_topLevel')
-    const virtualKeys = healingEnabled
-        ? ['schema', 'projects', 'project', 'tags', 'tag', 'system', 'adapters', 'context', 'getContext', 'get_context']
-        : ['schema', 'context']
-    const virtualKeySet = new Set(virtualKeys)
-    const concreteApiKeys = Array.from(new Set([...Object.keys(api), ...virtualKeys, ...groupNames]))
-    const groupSet = new Set(groupNames)
-    const rootOwnKeysSet = new Set<string>(concreteApiKeys)
-    if (healingEnabled) {
-        for (const topMethod of topLevelMethods) rootOwnKeysSet.add(topMethod)
+    const meta = getOrBuildWorkerMethodsMeta(methods)
+    const cachedKeys = healingEnabled ? meta.rootProxyKeysHealing : meta.rootProxyKeysStrict
+    const apiKeys = Object.keys(api)
+    const hasAllAttached = cachedKeys.attachedKeys.every((k) => Object.hasOwn(api, k))
+    const variant = hasAllAttached ? cachedKeys.withAttached : cachedKeys.bare
+    const hasExtraApiKeys = apiKeys.some((k) => !variant.concreteKeySet.has(k))
+
+    const groupSet = cachedKeys.groupSet
+    const virtualKeySet = cachedKeys.virtualKeySet
+    let concreteApiKeys: readonly string[]
+    let rootOwnKeysSet: ReadonlySet<string>
+    let rootOwnKeys: readonly string[]
+    if (!hasExtraApiKeys) {
+        concreteApiKeys = variant.concreteApiKeys
+        rootOwnKeysSet = variant.rootOwnKeysSet
+        rootOwnKeys = variant.rootOwnKeys
+    } else {
+        concreteApiKeys = Array.from(new Set([...apiKeys, ...variant.concreteApiKeys]))
+        const mutableOwnKeys = new Set<string>(concreteApiKeys)
+        if (healingEnabled) {
+            for (const topMethod of topLevelMethods) mutableOwnKeys.add(topMethod)
+        }
+        rootOwnKeysSet = mutableOwnKeys
+        rootOwnKeys = Array.from(mutableOwnKeys)
     }
-    const rootOwnKeys = Array.from(rootOwnKeysSet)
 
     const resolvedTopLevelCache = new Map<string, unknown>()
     const resolveLazyTopLevel = (methodName: string): unknown => {

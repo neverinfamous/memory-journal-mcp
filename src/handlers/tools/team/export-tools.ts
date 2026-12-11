@@ -181,9 +181,7 @@ async function executeTeamExportEntries(
     return { success: true, format, data, count: enriched.length, truncated }
 }
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 export function getTeamExportTools(context: ToolContext): ToolDefinition[] {
     const { teamDb } = context

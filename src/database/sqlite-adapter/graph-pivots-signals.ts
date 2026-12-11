@@ -57,15 +57,6 @@ function notTaggedSql(alias: string, tagName: string): string {
 }
 
 /**
- * [INVARIANT] Shared `commit-narrative` exclusion predicate used by the stale-anchor summary,
- * dirty-path pivot, and active-threads hub/peer filtering so automated commit narratives never
- * drown out high-signal notes/decisions.
- */
-export function notCommitNarrativeSql(alias: string): string {
-    return notTaggedSql(alias, 'commit-narrative')
-}
-
-/**
  * [INVARIANT] Shared `session-summary` exclusion predicate used by the stale-anchor summary and
  * active-threads hub filter so older session recaps (already represented by the `Summary:` row)
  * never crowd out decision/implementation hubs while still counting as peers.
@@ -99,7 +90,7 @@ export function queryOpenBlockers(
     limit: number,
     workspaceId?: string
 ): OpenBlockerEdge[] {
-    if (limit <= 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const fromWs = scoped ? ' AND f.workspace_id = ?' : ''
     const toWs = scoped ? ' AND t.workspace_id = ?' : ''
@@ -173,7 +164,7 @@ export function queryStaleAnchorSummary(
     workspaceId?: string,
     nowMs: number = Date.now()
 ): StaleAnchorSummary {
-    if (limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
+    if (!Number.isSafeInteger(limit) || limit <= 0) return { totalStaleEntries: 0, entryIds: [] }
     const { scoped, id: ws } = scopeOf(workspaceId)
     const sinceIso = new Date(nowMs - STALE_ANCHOR_WINDOW_DAYS * 86_400_000).toISOString()
     const params: unknown[] = [...(scoped ? [ws] : []), sinceIso.slice(0, 10), sinceIso, limit]
@@ -233,7 +224,7 @@ export function queryAnchoredEntriesForPaths(
     limit: number,
     workspaceId?: string
 ): number[] {
-    if (limit <= 0 || dirtyPaths.length === 0) return []
+    if (!Number.isSafeInteger(limit) || limit <= 0 || dirtyPaths.length === 0) return []
     const normalized = [...new Set(dirtyPaths.map(normalizeDirtyPath).filter(Boolean))].slice(
         0,
         MAX_DIRTY_PATH_LOOKUP

@@ -33,10 +33,6 @@ function parseDiscoveryUrl(metadataUrl: string): URL {
     return parsedUrl
 }
 
-// =============================================================================
-// Authorization Server Discovery
-// =============================================================================
-
 /**
  * Authorization Server Metadata Discovery
  *
@@ -50,6 +46,8 @@ export class AuthorizationServerDiscovery {
 
     private cachedMetadata: AuthorizationServerMetadata | null = null
     private cacheExpiry = 0
+    private cacheEpoch = 0
+    private inFlightDiscover: Promise<AuthorizationServerMetadata> | null = null
 
     constructor(config: AuthServerDiscoveryConfig) {
         // Normalize URL (remove trailing slash)
@@ -74,12 +72,30 @@ export class AuthorizationServerDiscovery {
      */
     async discover(): Promise<AuthorizationServerMetadata> {
         if (this.cachedMetadata && Date.now() < this.cacheExpiry) {
-            logger.info('Using cached authorization server metadata', {
-                module: 'AUTH',
-                operation: 'cache-hit',
-            })
+            if (logger.isLevelEnabled('debug')) {
+                logger.debug('Using cached authorization server metadata', {
+                    module: 'AUTH',
+                    operation: 'cache-hit',
+                })
+            }
             return this.cachedMetadata
         }
+
+        if (this.inFlightDiscover !== null) {
+            return this.inFlightDiscover
+        }
+
+        const epoch = this.cacheEpoch
+        const promise = this.executeDiscover(epoch).finally(() => {
+            if (this.inFlightDiscover === promise) {
+                this.inFlightDiscover = null
+            }
+        })
+        this.inFlightDiscover = promise
+        return promise
+    }
+
+    private async executeDiscover(epoch: number): Promise<AuthorizationServerMetadata> {
 
         const metadataUrl = `${this.authServerUrl}/.well-known/oauth-authorization-server`
         const parsedUrl = parseDiscoveryUrl(metadataUrl)
@@ -101,8 +117,10 @@ export class AuthorizationServerDiscovery {
                 this.timeout
             )
             this.validateMetadata(metadata)
-            this.cachedMetadata = metadata
-            this.cacheExpiry = Date.now() + this.cacheTtl * 1000
+            if (this.cacheEpoch === epoch) {
+                this.cachedMetadata = metadata
+                this.cacheExpiry = Date.now() + this.cacheTtl * 1000
+            }
 
             logger.info(`Authorization server metadata cached for ${String(this.cacheTtl)}s`, {
                 module: 'AUTH',
@@ -215,16 +233,10 @@ export class AuthorizationServerDiscovery {
         return metadata.jwks_uri
     }
 
-    /**
-     * Get token endpoint from metadata
-     */
     getTokenEndpoint(): string {
         return this.getMetadata().token_endpoint
     }
 
-    /**
-     * Get issuer from metadata
-     */
     getIssuer(): string {
         return this.getMetadata().issuer
     }
@@ -265,6 +277,8 @@ export class AuthorizationServerDiscovery {
      * Clear cached metadata
      */
     clearCache(): void {
+        this.cacheEpoch++
+        this.inFlightDiscover = null
         this.cachedMetadata = null
         this.cacheExpiry = 0
         logger.info('Authorization server metadata cache cleared', {
@@ -273,24 +287,14 @@ export class AuthorizationServerDiscovery {
         })
     }
 
-    /**
-     * Check if cache is valid
-     */
     isCacheValid(): boolean {
         return this.cachedMetadata !== null && Date.now() < this.cacheExpiry
     }
 
-    /**
-     * Get the authorization server URL
-     */
     getAuthServerUrl(): string {
         return this.authServerUrl
     }
 }
-
-// =============================================================================
-// Factory Function
-// =============================================================================
 
 /**
  * Create an Authorization Server Discovery instance

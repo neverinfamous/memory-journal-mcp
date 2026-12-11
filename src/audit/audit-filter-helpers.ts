@@ -1,6 +1,5 @@
 /**
  * Pre-compiled filter matching helpers for JSONL audit log searches.
- * Extracted from `audit-query-helpers.ts` to keep files <= 450 lines.
  */
 
 import type { AuditEntry, AuditSearchFilters } from './types.js'

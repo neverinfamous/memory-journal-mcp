@@ -81,12 +81,12 @@ function buildRelExistsClause(f: GraphScopeFilters): string {
     return `(
         EXISTS (
             SELECT 1 FROM relationships r
-            JOIN memory_journal mj_to ON r.to_entry_id = mj_to.id
+            CROSS JOIN memory_journal mj_to ON r.to_entry_id = mj_to.id
             WHERE r.from_entry_id = mj.id AND r.from_entry_id != r.to_entry_id AND mj_to.deleted_at IS NULL${f.toPeerScope}${f.relTypeSql}
         )
         OR EXISTS (
             SELECT 1 FROM relationships r
-            JOIN memory_journal mj_from ON r.from_entry_id = mj_from.id
+            CROSS JOIN memory_journal mj_from ON r.from_entry_id = mj_from.id
             WHERE r.to_entry_id = mj.id AND r.from_entry_id != r.to_entry_id AND mj_from.deleted_at IS NULL${f.fromPeerScope}${f.relTypeSql}
         )
     )`
@@ -193,6 +193,9 @@ export function visualizeRelationships(
     }[]
     edges: { from: string | number; to: string | number; label: string; type: string }[]
 } {
+    if (!Number.isSafeInteger(options.limit) || options.limit <= 0) {
+        return { nodes: [], edges: [] }
+    }
     const scopeId = effectiveWorkspace(options.workspaceId)
     const entryRows = queryGraphEntries(connection, options, scopeId)
 
@@ -240,7 +243,8 @@ function queryGraphEdges(
                  FROM relationships
                  WHERE from_entry_id IN (${chunk.placeholders})
                    AND to_entry_id IN (${chunk.placeholders})
-                   AND from_entry_id != to_entry_id${relTypeSql}`
+                   AND from_entry_id != to_entry_id${relTypeSql}
+                 ORDER BY from_entry_id ASC, to_entry_id ASC, relationship_type ASC`
             )
             .all(...chunk.params, ...chunk.params, ...relTypeParams)
         return rows.map((row) => ({
@@ -276,6 +280,12 @@ function queryGraphEdges(
             }
         }
     }
+    edges.sort(
+        (a, b) =>
+            Number(a.from) - Number(b.from) ||
+            Number(a.to) - Number(b.to) ||
+            a.type.localeCompare(b.type)
+    )
     return edges
 }
 
@@ -290,6 +300,7 @@ export function getRecentGraphRelationships(
     from_content: string
     to_content: string
 }[] {
+    if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const db = connection.getNativeDb()
     const scopeId = effectiveWorkspace(workspaceId)
     if (scopeId !== '*') {

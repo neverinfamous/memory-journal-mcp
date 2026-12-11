@@ -49,10 +49,6 @@ function sanitizeDigestSnapshot(snapshot: unknown): unknown {
     }
 }
 
-// ============================================================================
-// memory://insights/digest
-// ============================================================================
-
 export const digestInsightsResource: InternalResourceDef = {
     uri: 'memory://insights/digest',
     name: 'Analytics Digest',
@@ -99,10 +95,6 @@ export const digestInsightsResource: InternalResourceDef = {
         )
     },
 }
-
-// ============================================================================
-// memory://insights/team-collaboration
-// ============================================================================
 
 export const teamCollaborationResource: InternalResourceDef = {
     uri: 'memory://insights/team-collaboration',

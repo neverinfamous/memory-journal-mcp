@@ -263,11 +263,10 @@ export class AliasManager {
         return resultMap
     }
 
-    consolidateAuthors(
-        canonicalAuthor: string,
-        workspaceId?: string,
-        projectNumber?: number | null
-    ): number {
+    consolidateAuthors(canonicalAuthor: string, workspaceId?: string, projectNumber?: number | null): number {
+        if (projectNumber !== undefined && projectNumber !== null && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+            return 0
+        }
         try {
             const scopeId = effectiveWorkspace(workspaceId)
             const scoped = scopeId !== '*'

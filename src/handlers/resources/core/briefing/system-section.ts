@@ -3,14 +3,13 @@
  *
  * Assembles system-level metadata for the briefing resource:
  * server version, tool/resource/prompt surface area counts,
- * local time, unreleased change summary, test health indicators,
+ * local time, git commit history, last release age, test health indicators,
  * active filter state, and operational configuration context.
  *
  * File/git metadata is stored in lazy per-repo 60s-TTL LRU caches
  * (`CACHE_TTL_MS = 60_000`, `CACHE_MAX_ENTRIES = 32`) to bound repeated I/O.
  */
 
-import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 
 import { VERSION } from '../../../../version.js'
@@ -24,20 +23,17 @@ import { logger } from '../../../../utils/logger.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import type { BriefingConfig } from '../../shared.js'
 import {
+    fenceGitHistorySummary,
     fetchGitHistoryFromRepoAsync,
     formatBriefingLocalTime,
     parseGitCommitLines,
     readCodeMapPathAsync,
+    readContainedBoundedFileAsync,
     readLocalCheckAsync,
     resolveProjectRootAsync,
 } from './system-section-helpers.js'
 
 export { parseGitCommitLines }
-
-
-// ============================================================================
-// Types
-// ============================================================================
 
 export interface GitHistorySummary {
     stats?: {
@@ -118,10 +114,6 @@ export function parseTestHealth(content: string): TestHealth | null {
     }
 }
 
-// ============================================================================
-// Lazy Per-Repo TTL Caches
-// ============================================================================
-
 interface TtlCacheEntry<T> {
     value: T
     expiresAt: number
@@ -192,10 +184,6 @@ function loadWithTtlAndInFlight<T>(
     return promise
 }
 
-// ============================================================================
-// Last Release Age (from CHANGELOG.md)
-// ============================================================================
-
 const cachedLastReleaseDaysAgo = new Map<string, TtlCacheEntry<number | null>>()
 
 export function parseLastReleaseAge(content: string): number | null {
@@ -207,10 +195,6 @@ export function parseLastReleaseAge(content: string): number | null {
     return Math.max(0, Math.floor(elapsed / 86_400_000))
 }
 
-// ============================================================================
-// Public API
-// ============================================================================
-
 async function loadCachedGitHistoryAsync(
     commitCount: number,
     targetPath?: string | null
@@ -218,10 +202,10 @@ async function loadCachedGitHistoryAsync(
     if (commitCount <= 0 || targetPath === null) return null
     const root = targetPath || (await resolveProjectRootAsync())
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
-    return loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
+    const summary = await loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
         try {
             if (process.env['VITEST']) return null
-            return await fetchGitHistoryFromRepoAsync(root, commitCount)
+            return await fetchGitHistoryFromRepoAsync(root, commitCount, false)
         } catch (err: unknown) {
             logger.debug('Failed to get git history via child_process (non-critical)', {
                 module: 'BRIEFING',
@@ -231,34 +215,11 @@ async function loadCachedGitHistoryAsync(
             return null
         }
     })
+    return summary !== null ? fenceGitHistorySummary(summary) : null
 }
 
 async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
-    const handle = await fsPromises.open(path.join(root, 'README.md'), 'r')
-    try {
-        const buf = Buffer.allocUnsafe(2048)
-        const { bytesRead } = await handle.read(buf, 0, 2048, 0)
-        return buf.toString('utf-8', 0, bytesRead)
-    } finally {
-        await Promise.resolve(handle.close()).catch(() => undefined)
-    }
-}
-
-/** Read an optional UTF-8 file: absence (`ENOENT`/`ENOTDIR`) is silent, other I/O errors are logged. */
-async function readOptionalFileAsync(filePath: string, label: string): Promise<string | null> {
-    try {
-        return await fsPromises.readFile(filePath, 'utf-8')
-    } catch (error: unknown) {
-        const code = isRecord(error) ? error['code'] : undefined
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
-            logger.debug('Failed to read optional briefing file', {
-                module: 'BRIEFING',
-                operation: label,
-                error: error instanceof Error ? error.message : String(error),
-            })
-        }
-        return null
-    }
+    return (await readContainedBoundedFileAsync(root, ['README.md'], 2048, 'prefix')) ?? ''
 }
 
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
@@ -267,9 +228,11 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
         try {
-            const raw = await readOptionalFileAsync(
-                path.join(root, '.test-output', 'coverage', 'coverage-summary.json'),
-                'coverage-summary'
+            const raw = await readContainedBoundedFileAsync(
+                root,
+                ['.test-output', 'coverage', 'coverage-summary.json'],
+                262_144,
+                'exact'
             )
             if (raw !== null) {
                 const summary: unknown = JSON.parse(raw)
@@ -293,7 +256,8 @@ async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<Te
                 }
                 return { unitTests, e2eTests, coverage }
             }
-            return parseTestHealth(await readReadmeBadgeChunkAsync(root))
+            const readmeBadge = await readReadmeBadgeChunkAsync(root)
+            return readmeBadge === '' ? null : parseTestHealth(readmeBadge)
         } catch (error: unknown) {
             logger.debug('Failed to load briefing test health summary', {
                 module: 'BRIEFING',
@@ -315,7 +279,13 @@ async function loadCachedLastReleaseDaysAgoAsync(
         inflightLastReleaseDaysAgo,
         cacheKey,
         async () => {
-            const content = await readOptionalFileAsync(path.join(root, 'CHANGELOG.md'), 'changelog')
+            const content = await readContainedBoundedFileAsync(
+                root,
+                ['CHANGELOG.md'],
+                8192,
+                'prefix',
+                'changelog'
+            )
             return content !== null ? parseLastReleaseAge(content) : null
         }
     )

@@ -40,7 +40,6 @@ describe('Pass 20 prompt isolation fixes', () => {
             'adversarial-audit-seo',
             'adversarial-audit-skill',
             'adversarial-build-skill',
-            'adversarial-audit-workflow',
         ])
     })
 })

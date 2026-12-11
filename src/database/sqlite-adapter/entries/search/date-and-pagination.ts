@@ -15,7 +15,7 @@ import {
 } from '../../../workspace-scope.js'
 import {
     appendDateRangeFilters,
-    appendExcludedTagFilters,
+    buildExcludedTagsCte,
     buildImportanceSeedExtras,
     decodeDateRangeCursor,
 } from './date-range-filters.js'
@@ -32,6 +32,10 @@ function getRecentEntriesByImportance(
     excludeTags?: string[]
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    if (!Number.isSafeInteger(limit) || limit <= 0) return { entries: [] }
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return { entries: [] }
+    }
 
     let actualOffset = offset
     if (cursor !== undefined && cursor !== '') {
@@ -47,23 +51,25 @@ function getRecentEntriesByImportance(
             )
         }
     }
+    if (!Number.isSafeInteger(actualOffset) || actualOffset < 0) return { entries: [] }
     const importanceExpr = buildImportanceSqlExpression()
     const scoped = workspaceId !== '*'
     const hasProject = projectNumber !== undefined
-    const extraConds: string[] = []
-    const extraParams: unknown[] = []
-    appendExcludedTagFilters(extraConds, extraParams, excludeTags, 240, 'memory_journal')
+    const exclCte = buildExcludedTagsCte(excludeTags, 'memory_journal', 240)
+    const extraConds = exclCte !== undefined ? exclCte.conds : []
     const hasWsCte = scoped || hasProject || !includeArchived || extraConds.length > 0
-    const cte = buildImportanceCte(scoped, {
+    const baseCte = buildImportanceCte(scoped, {
         projectNumber: hasProject,
         includeArchived,
         extraConds,
     })
+    const cte = exclCte !== undefined ? `${exclCte.cteSql},\n            ${baseCte}` : baseCte
 
-    const params: unknown[] = []
+    const fetchLimit = limit + 1
+    const params: unknown[] = [...(exclCte !== undefined ? exclCte.cteParams : [])]
     if (scoped) params.push(workspaceId)
     if (hasProject) params.push(projectNumber)
-    params.push(...extraParams, limit, actualOffset)
+    params.push(fetchLimit, actualOffset)
 
     const topFromClause = hasWsCte
         ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
@@ -84,10 +90,11 @@ function getRecentEntriesByImportance(
             CROSS JOIN memory_journal e ON e.id = top.id
             ORDER BY top.importanceScore DESC, e.timestamp DESC, e.id DESC
         `)
-    const rows = stmt.all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = stmt.all(params)
+    const hasMore = allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         return { entries, nextCursor: encodeCursor({ offset: actualOffset + limit }) }
     }
     return { entries }
@@ -127,6 +134,7 @@ export function getRecentEntries(
     excludeTags?: string[]
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    if (!Number.isSafeInteger(limit) || limit <= 0) return { entries: [] }
     const scopeId = effectiveWorkspace(workspaceId)
 
     if (sortBy === 'importance' || sortBy === 'blended') {
@@ -142,41 +150,40 @@ export function getRecentEntries(
         )
     }
 
-    const params: unknown[] = []
-    if (scopeId !== '*') {
-        params.push(scopeId)
+    const exclCte = buildExcludedTagsCte(excludeTags, 'memory_journal', 240)
+    const params: unknown[] = [...(exclCte !== undefined ? exclCte.cteParams : [])]
+    if (scopeId !== '*') params.push(scopeId)
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return { entries: [] }
     }
-
-    let projectCondition = ''
-    if (projectNumber !== undefined) {
-        projectCondition = ' AND project_number = ?'
-        params.push(projectNumber)
-    }
+    const projectCondition = projectNumber !== undefined ? ' AND project_number = ?' : ''
+    if (projectNumber !== undefined) params.push(projectNumber)
 
     const { cursorCondition, cursorParams, effectiveOffset } = decodeRecentTimestampCursor(
         cursor,
         offset
     )
+    if (!Number.isSafeInteger(effectiveOffset) || effectiveOffset < 0) return { entries: [] }
     params.push(...cursorParams)
 
-    const excludeConds: string[] = []
-    appendExcludedTagFilters(excludeConds, params, excludeTags, 240, 'memory_journal')
-    const excludeSql = excludeConds.length > 0 ? ` AND ${excludeConds.join(' AND ')}` : ''
-
+    const withClause = exclCte !== undefined ? `WITH ${exclCte.cteSql}\n        ` : ''
+    const excludeSql = exclCte !== undefined ? ` AND ${exclCte.conds.join(' AND ')}` : ''
     const offsetClause = cursorCondition === '' && effectiveOffset > 0 ? ' OFFSET ?' : ''
     const stmt = db.prepare(`
-        SELECT ${ENTRY_COLUMNS} FROM memory_journal 
+        ${withClause}SELECT ${ENTRY_COLUMNS} FROM memory_journal 
         WHERE deleted_at IS NULL ${!includeArchived ? 'AND is_archived = 0' : ''} ${scopeId !== '*' ? 'AND workspace_id = ?' : ''} ${projectCondition} ${cursorCondition}${excludeSql}
         ORDER BY timestamp DESC, id DESC LIMIT ?${offsetClause}
     `)
-    params.push(limit)
+    const fetchLimit = limit + 1
+    params.push(fetchLimit)
     if (offsetClause !== '') {
         params.push(effectiveOffset)
     }
-    const rows = stmt.all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = stmt.all(params)
+    const hasMore = allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         if (cursorCondition === '' && effectiveOffset > 0) {
             return { entries, nextCursor: encodeCursor({ offset: effectiveOffset + limit }) }
         }
@@ -198,6 +205,12 @@ export function getEntriesPage(
     projectNumber?: number
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(offset) || offset < 0) {
+        return { entries: [] }
+    }
+    if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
+        return { entries: [] }
+    }
     const scopeId = effectiveWorkspace(workspaceId)
 
     const sortDir = order === 'asc' ? 'ASC' : 'DESC'
@@ -210,13 +223,15 @@ export function getEntriesPage(
         ORDER BY timestamp ${sortDir}, id ${sortDir} 
         LIMIT ? OFFSET ?
     `)
+    const fetchLimit = limit + 1
     const projectParam = projectNumber !== undefined ? [projectNumber] : []
-    const rows = scoped
-        ? stmt.all([scopeId, ...projectParam, limit, offset])
-        : stmt.all([...projectParam, limit, offset])
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = scoped
+        ? stmt.all([scopeId, ...projectParam, fetchLimit, offset])
+        : stmt.all([...projectParam, fetchLimit, offset])
+    const hasMore = allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         return { entries, nextCursor: encodeCursor({ offset: offset + limit }) }
     }
 
@@ -257,20 +272,18 @@ function buildDateRangeQuery(
     const scopedCte = targetWs !== '*'
     const hasProject = options?.projectNumber !== undefined
     const includeArchived = options?.includeArchived === true
+    const exclCte = buildExcludedTagsCte(options?.excludeTags, useImportance ? 'memory_journal' : 'e', 240)
     let cteExtraConds: string[] = []
     const conditions: string[] = []
-    const params: unknown[] = []
+    const params: unknown[] = [...(exclCte !== undefined ? exclCte.cteParams : [])]
     let hasWsCte = false
 
     if (useImportance) {
         if (scopedCte) params.push(targetWs)
         if (hasProject) params.push(options.projectNumber)
-        const extras = buildImportanceSeedExtras(
-            { ...options, startDate, endDate },
-            false,
-            'memory_journal'
-        )
+        const extras = buildImportanceSeedExtras({ ...options, startDate, endDate }, false, 'memory_journal', exclCte !== undefined)
         cteExtraConds = extras.conds
+        if (exclCte !== undefined) cteExtraConds.push(...exclCte.conds)
         params.push(...extras.params)
         hasWsCte = scopedCte || hasProject || !includeArchived || cteExtraConds.length > 0
     }
@@ -290,7 +303,8 @@ function buildDateRangeQuery(
             conditions.push('e.timestamp <= ?')
             params.push(normalizeDateRangeEnd(endDate))
         }
-        appendDateRangeFilters(conditions, params, options)
+        appendDateRangeFilters(conditions, params, options, exclCte !== undefined)
+        if (exclCte !== undefined) conditions.push(...exclCte.conds)
         if (hasKeyset) {
             conditions.push(`(e.timestamp < ? OR (e.timestamp = ? AND e.id < ?))`)
             params.push(keysetT, keysetT, keysetId)
@@ -303,16 +317,10 @@ function buildDateRangeQuery(
             options?.prNumber !== undefined ||
             options?.workflowRunId !== undefined)
     const limit = options?.limit ?? 500
-    params.push(limit, offset)
+    params.push(limit + 1, offset)
     const sql = formatDateRangeSql(
-        conditions,
-        useImportance,
-        scopedCte,
-        hasProject,
-        includeArchived,
-        cteExtraConds,
-        hasWsCte,
-        unscopedEntitySeek
+        conditions, useImportance, scopedCte, hasProject, includeArchived,
+        cteExtraConds, hasWsCte, unscopedEntitySeek, exclCte?.cteSql
     )
     return { sql, params, useImportance, offset, limit }
 }
@@ -325,13 +333,15 @@ function formatDateRangeSql(
     includeArchived: boolean,
     extraConds: readonly string[],
     hasWsCte: boolean,
-    unscopedEntitySeek: boolean
+    unscopedEntitySeek: boolean,
+    exclCteSql?: string
 ): string {
+    const exclPrefix = exclCteSql !== undefined ? `${exclCteSql},\n                ` : ''
     if (!useImportance) {
         if (unscopedEntitySeek) {
             // [INVARIANT] Unary `+` stops SQLite from preferring timestamp index over selective entity index on `*` queries.
             return `
-                WITH top_ids AS MATERIALIZED (
+                WITH ${exclPrefix}top_ids AS MATERIALIZED (
                     SELECT e.id FROM memory_journal e
                     WHERE ${conditions.join(' AND ')}
                     ORDER BY +e.timestamp DESC, +e.id DESC
@@ -343,22 +353,19 @@ function formatDateRangeSql(
                 ORDER BY e.timestamp DESC, e.id DESC
             `
         }
+        const withClause = exclCteSql !== undefined ? `WITH ${exclCteSql}\n            ` : ''
         return `
-            SELECT ${ALIASED_ENTRY_COLUMNS} FROM memory_journal e
+            ${withClause}SELECT ${ALIASED_ENTRY_COLUMNS} FROM memory_journal e
             WHERE ${conditions.join(' AND ')} ORDER BY e.timestamp DESC, e.id DESC LIMIT ? OFFSET ?
         `
     }
-    const cte = buildImportanceCte(scopedCte, {
-        projectNumber: hasProject,
-        includeArchived,
-        extraConds,
-    })
+    const cte = buildImportanceCte(scopedCte, { projectNumber: hasProject, includeArchived, extraConds })
     const fromClause = hasWsCte
         ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id`
         : `FROM memory_journal e`
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     return `
-        WITH ${cte},
+        WITH ${exclPrefix}${cte},
         top_ids AS MATERIALIZED (
             SELECT e.id, ${buildImportanceSqlExpression()} AS importanceScore
             ${fromClause}
@@ -382,15 +389,25 @@ export function searchByDateRange(
     options?: DateRangeQueryOptions
 ): { entries: JournalEntry[]; nextCursor?: string } {
     const { db, tagsMgr } = context
+    const rawLimit = options?.limit ?? 500
+    if (!Number.isSafeInteger(rawLimit) || rawLimit <= 0) return { entries: [] }
+    if (
+        options?.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        return { entries: [] }
+    }
     const { sql, params, useImportance, offset, limit } = buildDateRangeQuery(
         startDate,
         endDate,
         options
     )
-    const rows = db.prepare(sql).all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    if (!Number.isSafeInteger(offset) || offset < 0) return { entries: [] }
+    const allRows = db.prepare(sql).all(params)
+    const hasMore = allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
 
-    if (entries.length === limit && limit > 0) {
+    if (hasMore) {
         if (!useImportance) {
             const last = entries[entries.length - 1]
             if (last !== undefined) {

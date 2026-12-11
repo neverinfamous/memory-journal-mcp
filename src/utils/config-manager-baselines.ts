@@ -32,6 +32,7 @@ export function extractInitialFileNonBriefingValues(
     if (initialFile === null) {
         return {
             toolFilter: undefined,
+            codemodeInternalFullAccess: undefined,
             defaultWorkspaceId: undefined,
             defaultProjectNumber: undefined,
             projectRegistryJson: undefined,
@@ -41,6 +42,10 @@ export function extractInitialFileNonBriefingValues(
     const toolFilter =
         typeof initialFile['toolFilter'] === 'string' && initialFile['toolFilter'].trim() !== ''
             ? initialFile['toolFilter']
+            : undefined
+    const codemodeInternalFullAccess =
+        typeof initialFile['codemodeInternalFullAccess'] === 'boolean'
+            ? initialFile['codemodeInternalFullAccess']
             : undefined
     const defaultWorkspaceId =
         typeof initialFile['defaultWorkspaceId'] === 'string' &&
@@ -70,6 +75,7 @@ export function extractInitialFileNonBriefingValues(
         JSON.stringify(initialConfig.briefingConfig.projectRegistry) === projectRegistryJson
     return {
         toolFilter,
+        codemodeInternalFullAccess,
         defaultWorkspaceId,
         defaultProjectNumber,
         projectRegistryJson,

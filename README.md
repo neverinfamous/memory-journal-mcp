@@ -4,7 +4,7 @@
 
 [![npm](https://img.shields.io/npm/v/memory-journal-mcp)](https://www.npmjs.com/package/memory-journal-mcp) [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/memory-journal-mcp)](https://hub.docker.com/r/writenotenow/memory-journal-mcp) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Published-green)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/memory-journal-mcp) [![GitHub Stars](https://img.shields.io/github/stars/neverinfamous/memory-journal-mcp?style=social)](https://github.com/neverinfamous/memory-journal-mcp)
-![Coverage](https://img.shields.io/badge/Coverage-88.89%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-546%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
+![Coverage](https://img.shields.io/badge/Coverage-89.07%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-552%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
 
 **[📚 Full Documentation (Wiki)](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](./CHANGELOG.md)** • **[Security](./SECURITY.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
@@ -91,7 +91,7 @@ Showcasing the full power of the server, including Multi-Project Routing, Team C
 The `memory://briefing` resource is **dynamically assembled** at each session start with **zero-waste suppression** (any setting set to `0` or `false` skips both its rendered output and its underlying GitHub API, SQLite, or `git` work). By default, it automatically surfaces:
 
 - **Repository & Tracking:** Active branch (with ahead/behind sync indicators when non-zero), CI workflow status, local dirty tree status with anchored-decision overlap (`Dirty (XM, YU) · touches #id`, 0 queries on clean trees), open issues/PRs, active branch PR, Copilot reviews, and milestones.
-- **Journal & Graph:** Recent personal entries (prioritizing non-`commit-narrative` entries when `Git History` is enabled), optional team entries, session summaries, 14-day knowledge graph pivots (node degrees, non-`commit-narrative` active threads, unresolved `Blocked:` edges, 14-day `Stale anchors:` with semantic commit filtering and review-baseline clearing, commit→entry links, linkage rate), and recent git commits with `History-Impact` trailer velocity.
+- **Journal & Graph:** Recent personal entries (prioritizing non-`commit-narrative` entries when `Git History` is enabled), optional team entries, session summaries, 14-day knowledge graph pivots (node degrees, non-`commit-narrative` active threads, unresolved `Blocked:` edges, 14-day `Decision conflicts:`, 14-day `Stale anchors:` with semantic commit filtering and review-baseline clearing, commit→entry links, linkage rate), and recent git commits with `History-Impact` trailer velocity.
 - **Config & Insights:** Actionable config alerts only (read-only mode, missing team/GitHub config when enabled, I/O roots — omitted completely when empty), repo stats/traffic, analytics digest, optional health/deprecation alerts, and transient `Vector Maintenance` alerts (stale v1 vector indexes; auto-cleared after v2 upgrade).
 
 You control exactly what additional content your agent sees across three dimensions:
@@ -149,7 +149,7 @@ You control exactly what additional content your agent sees across three dimensi
 
 </details>
 
-**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Full customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
+**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** • **[Full customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config above):
 
@@ -392,7 +392,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 - _"Commit the changes and record a structured journal entry with the `commit` prompt or `create_entry`."_ (Automated lifecycles)
 - _"Draw a visual graph showing how my last 10 architectural decisions relate to each other."_ (Knowledge graph)
 
-**Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, and metrics/latency). Dynamic repo variants also support cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`).** **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)**
+**Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, and metrics/latency). Dynamic repo variants also support cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`).** **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)**
 
 ---
 
@@ -409,7 +409,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 | **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually using Mermaid diagrams.                                |
 | **Hybrid Search**             | Find entries instantly via a 4-stage FTS5/trigram cascade, structural filters, and anchor-enriched v2 chunk-pooled semantic embeddings. |
 | **Code Mode**                 | Execute multi-step operations efficiently in a sandboxed environment to reduce token usage.                          |
-| **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, live `memory://repo-map/{+repo}` & `code-map.md` pointers, actionable config alerts, conditional blockers/stale anchors, and `History-Impact` commit velocity. |
+| **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, live `memory://repo-map/{+repo}` & `code-map.md` pointers, actionable config alerts, conditional blockers/decision conflicts/stale anchors, and `History-Impact` commit velocity. |
 | **Live Repo Maps**            | Serve read-only, token-budgeted file trees (`memory://repo-map/{+repo}` & CLI `admin repo-map`) with live file counts, cached single-pass git recency, SQLite `entry_anchors`, automatic header/label extraction, and `code-map.md` section discovery for any repository with zero external scripts. |
 | **Reports & Analytics**       | Generate standups, retrospectives, PR summaries, digests, and period analyses.                                       |
 | **Heuristic Scoring**         | Optimize context delivery by scoring entries based on veracity and impact.                                           |
@@ -562,13 +562,13 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 
 ### 🎯 Workflow Prompts
 
-Specialized workflow prompts cover session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, and journal optimization. Additional prompts support CMS REM supervision, adversarial plan reviews, code & security audits, secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
+Specialized workflow prompts cover session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, and journal optimization. Additional prompts support CMS REM supervision, adversarial plan reviews, multi-language code/security/performance audits (`typescript`, `python`, `powershell`, `go`, `rust`), secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
 
 ### 📡 Resources
 
 See the **[Complete resources guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** for the full list of dynamic context resources, including `memory://briefing`, `memory://instructions`, GitHub integration endpoints, telemetry metrics, and templated views.
 
-- **Dynamic Resource Templates**: Resources `memory://briefing/{+repo}`, `memory://agent-context/{+repo}`, `memory://agent-id/{+repo}`, `memory://graph/{+repo}`, `memory://repo-map/{+repo}`, `memory://actions/recent/{+repo}`, `memory://github/status/{+repo}`, `memory://github/milestones/{+repo}`, `memory://milestones/{+repo}/{number}`, and `memory://kanban/{+repo}/{project_number}` accept an RFC 6570 `{+repo}` path parameter for targeted project context.
+- **Dynamic Resource Templates**: Resources `memory://briefing/{+repo}`, `memory://agent-context/{+repo}`, `memory://agent-id/{+repo}`, `memory://graph/{+repo}`, `memory://repo-map/{+repo}`, `memory://actions/recent/{+repo}`, `memory://github/status/{+repo}`, `memory://github/milestones/{+repo}`, `memory://milestones/{+repo}/{number}`, and `memory://kanban/{+repo}/{project_number}` accept an RFC 6570 `{+repo}` path parameter for targeted project context, and `memory://help/audit/{lang}` serves language-specific adversarial audit checklists.
 
 ---
 
@@ -801,7 +801,7 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 
 - **Deterministic error handling** - Every tool returns structured `{success, error, code, category, suggestion, recoverable}` responses with actionable context — no raw exceptions, no silent failures, no misleading messages
 - **Local-first** - All data stored locally, no external API calls (except optional GitHub)
-- **Input validation** - Zod schemas, content size limits, SQL injection prevention, and `<untrusted_remote_content>` prompt-injection boundary tagging
+- **Input validation** - Zod schemas, content size limits, SQL injection prevention, and per-response 128-bit nonce `<untrusted_remote_content_<32-hex>>` prompt-injection boundary tagging
 - **Path traversal protection** - `ALLOWED_IO_ROOTS` sandbox containment with URL-decode/symlink verification and backup path validation
 - **Multi-tenant & filter enforcement** - End-to-end `workspace_id` isolation across SQLite and Vector search, plus execution-layer `--tool-filter` enforcement across `tools/call`, Code Mode (`mj.*`), and fallback handlers
 - **MCP 2025-11-25 annotations & icons** - Behavioral hints (`readOnlyHint`, `destructiveHint`, etc.) and capability icons
@@ -821,6 +821,7 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 
 - **[GitHub Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** - Complete documentation
 - **[Session Briefings Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** - Adaptive briefing anatomy, 14-day graph pivots, stale-anchor lifecycle, and zero-waste tuning
+- **[Repo Maps Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** - Live file trees, single-pass git recency, SQLite entry-anchor rollups, curated/header labels, and code-map discovery
 - **[Examples & Deployment Templates](./examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak OAuth 2.1, and YAML config
 - **[Automations Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** - Nightly CMS consolidation (`CMS-02`), REM self-healing supervisor (`CMS-04`), optional Experience-Plane friction triage (`CMS-11`), and cross-client scheduling
 - **[Deployment Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Deployment)** - CI/CD pipeline, environments, and version bump checklist

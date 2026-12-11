@@ -200,7 +200,7 @@ export function selectSearchFromClause(
     joinClause: string
 ): string {
     if (useMaterializedFtsOuter) {
-        return `FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id ${joinClause}`
+        return `FROM fts_hits e ${joinClause}`
     }
     if (useFts) return `FROM ${ftsTable} fts CROSS JOIN memory_journal e ON e.id = fts.rowid ${joinClause}`
     if (needsImportance && hasWsCte) {
@@ -223,15 +223,17 @@ export function resolveSearchOrderExpressions(
     useUnscopedEntityOrder: boolean
 ): { orderExpr: string; outerOrderExpr: string } {
     if (sortBy === 'blended' && useFts) {
-        const rankExpr = useMaterializedFtsOuter ? 'fts.fts_rank' : 'rank'
+        const rankExpr = useMaterializedFtsOuter ? 'e.fts_rank' : 'rank'
+        const idCol = useMaterializedFtsOuter ? 'e.entry_id' : 'e.id'
         return {
-            orderExpr: `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, e.id DESC`,
+            orderExpr: `((-${rankExpr}) * (1.0 + 0.35 * importanceScore)) DESC, e.timestamp DESC, ${idCol} DESC`,
             outerOrderExpr: `((-top.fts_rank) * (1.0 + 0.35 * top.importanceScore)) DESC, e.timestamp DESC, e.id DESC`,
         }
     }
     if (needsImportance) {
+        const idCol = useMaterializedFtsOuter ? 'e.entry_id' : 'e.id'
         return {
-            orderExpr: `importanceScore DESC, e.timestamp DESC, e.id DESC`,
+            orderExpr: `importanceScore DESC, e.timestamp DESC, ${idCol} DESC`,
             outerOrderExpr: `top.importanceScore DESC, e.timestamp DESC, e.id DESC`,
         }
     }

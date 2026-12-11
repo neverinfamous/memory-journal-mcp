@@ -34,9 +34,7 @@ import {
 } from './audit-query-helpers.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
 
-// ============================================================================
 // Types
-// ============================================================================
 
 /** Tool handler function signature that the interceptor wraps */
 export type AuditToolHandlerFn = (args: Record<string, unknown>) => Promise<unknown>
@@ -57,9 +55,7 @@ export interface AuditInterceptor {
     around<T>(toolName: string, args: unknown, fn: () => Promise<T>): Promise<T>
 }
 
-// ============================================================================
 // Constants
-// ============================================================================
 
 /**
  * Write/admin scopes are always audited.
@@ -67,9 +63,7 @@ export interface AuditInterceptor {
  */
 const ALWAYS_AUDITED_SCOPES = new Set(['write', 'admin', 'team', 'audit', 'full'])
 
-// ============================================================================
 // Helpers
-// ============================================================================
 
 /**
  * Map a scope string to an AuditCategory.
@@ -289,9 +283,7 @@ async function executeAuditedTool<T>(
     }
 }
 
-// ============================================================================
 // Factory
-// ============================================================================
 
 /**
  * Create an audit interceptor bound to the given logger.

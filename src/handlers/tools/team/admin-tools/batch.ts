@@ -40,10 +40,11 @@ async function indexUpdatedTeamBatchEntries(
     const vectorUpdatedIds = new Set<number>()
     for (const u of input.updates) {
         if (
-            u.content !== undefined ||
-            u.tags !== undefined ||
-            u.entry_type !== undefined ||
-            u.anchors !== undefined
+            u.auto_index !== false &&
+            (u.content !== undefined ||
+                u.tags !== undefined ||
+                u.entry_type !== undefined ||
+                u.anchors !== undefined)
         ) {
             vectorUpdatedIds.add(u.entry_id)
         }
@@ -133,9 +134,7 @@ async function executeTeamBatchUpdate(
     }
 }
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
     const { teamDb } = context

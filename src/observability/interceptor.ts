@@ -22,16 +22,12 @@ import { getAuthContext } from '../auth/auth-context.js'
 import { isSilentTeamProbeActive } from '../codemode/rpc-context.js'
 import { isRecord } from '../utils/type-guards.js'
 
-// ============================================================================
 // Types
-// ============================================================================
 
 /** Handler function signature that the interceptor wraps */
 export type ToolHandlerFn = (args: Record<string, unknown>) => Promise<unknown>
 
-// ============================================================================
 // Guard Helpers
-// ============================================================================
 
 /**
  * Detect whether a tool result is a structured error response.
@@ -124,9 +120,7 @@ function reportToolErrorIssue(
     })
 }
 
-// ============================================================================
 // Interceptor Factory
-// ============================================================================
 
 /**
  * Wrap a tool handler with metrics collection.

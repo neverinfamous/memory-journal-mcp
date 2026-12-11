@@ -4,27 +4,46 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Command } from 'commander'
 import { extractAuditScopeFromUri } from '../../../src/audit/audit-query-helpers.js'
-import { resolveCliRepoTarget } from '../../../src/cli/commands/admin-repo-map.js'
+import { repoMapAction, resolveCliRepoTarget } from '../../../src/cli/commands/admin-repo-map.js'
+import * as dbHelperModule from '../../../src/cli/commands/db-helper.js'
 import { DatabaseAdapter } from '../../../src/database/sqlite-adapter/index.js'
 import { readCodeMapPathAsync } from '../../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { formatUserMessage } from '../../../src/handlers/resources/core/briefing/user-message.js'
 import { readResource } from '../../../src/handlers/resources/index.js'
+import * as asyncScannerModule from '../../../src/handlers/resources/repo-map/async-scanner.js'
 import {
     detectCodeMapSummaryAsync,
     isStillContainedDirectoryAsync,
+    readSmallRegularFileAsync,
     resolveSafeSubpathAsync,
     scanRepositoryTreeAsync,
 } from '../../../src/handlers/resources/repo-map/async-scanner.js'
+import {
+    hydrateNodeLabelsAsync,
+    parseStaticTreeLabelsAsync,
+} from '../../../src/handlers/resources/repo-map/labels.js'
+import { buildPromptsMarkdownTable, buildResourcesMarkdownTable } from '../../../scripts/update-code-map.js'
+import { getOrCreateInflightGitRecency } from '../../../src/handlers/resources/repo-map/cache.js'
+import * as gitRecencyModule from '../../../src/handlers/resources/repo-map/git-recency.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
     clearRepoMapCache,
     parseRepoMapQueryOptions,
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
-import { isSecretFileName } from '../../../src/handlers/resources/repo-map/scanner.js'
+import {
+    isSecretFileName,
+    parseCodeMapSummaryContent,
+} from '../../../src/handlers/resources/repo-map/scanner.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../../src/utils/maintenance-lock.js'
+import {
+    clearActiveSessionProject,
+    getActiveSessionProject,
+    setActiveSessionProject,
+} from '../../../src/utils/workspace-resolver.js'
 
 describe('memory://repo-map & memory://repo-map/{+repo}', () => {
     let tmpRoot: string
@@ -838,5 +857,656 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             anchors: null,
         })
         expect(md).toContain('... (+4 omitted at max_entries=2)')
+    })
+
+    it('does not negative-cache gitAvailable:false, coalesces concurrent git calls, and reuses scan cache across include_git toggles (M1)', async () => {
+        clearRepoMapCache()
+        let inflightFactoryCalls = 0
+        let resolveInflight!: (value: gitRecencyModule.GitRecencyResult) => void
+        const inflightPromise = new Promise<gitRecencyModule.GitRecencyResult>((resolve) => {
+            resolveInflight = resolve
+        })
+        const c1 = getOrCreateInflightGitRecency('repo-key', () => {
+            inflightFactoryCalls += 1
+            return inflightPromise
+        })
+        const c2 = getOrCreateInflightGitRecency('repo-key', () => {
+            inflightFactoryCalls += 1
+            return inflightPromise
+        })
+        expect(c1).toBe(c2)
+        expect(inflightFactoryCalls).toBe(1)
+        resolveInflight({
+            gitAvailable: false,
+            byFile: new Map(),
+            byDirDate: new Map(),
+        })
+        await Promise.all([c1, c2])
+
+        let gitCalls = 0
+        const scanSpy = vi.spyOn(asyncScannerModule, 'scanRepositoryTreeAsync')
+        const gitSpy = vi
+            .spyOn(gitRecencyModule, 'fetchGitRecencyAsync')
+            .mockImplementation(() => {
+                gitCalls += 1
+                if (gitCalls === 1) {
+                    return Promise.resolve({
+                        gitAvailable: false,
+                        byFile: new Map(),
+                        byDirDate: new Map(),
+                    })
+                }
+                return Promise.resolve({
+                    gitAvailable: true,
+                    byFile: new Map([['src/core/engine.ts', { sha: 'abc1234', date: '2026-12-08' }]]),
+                    byDirDate: new Map([['src', '2026-12-08']]),
+                })
+            })
+
+        try {
+            const r1 = await readResource(
+                'memory://repo-map/demo-repo?depth=2&include_git=true',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+            expect(gitSpy).toHaveBeenCalledTimes(1)
+            expect(String(r1.data)).toContain('Git: unavailable')
+
+            // Transient gitAvailable:false was NOT cached for 60s; next call recovers live git recency
+            // and reuses the cached tree scan without re-walking FS
+            const scansAfterCold = scanSpy.mock.calls.length
+            const r2 = await readResource(
+                'memory://repo-map/demo-repo?depth=2&include_git=true',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+            expect(gitSpy).toHaveBeenCalledTimes(2)
+            expect(scanSpy).toHaveBeenCalledTimes(scansAfterCold)
+            expect(String(r2.data)).not.toContain('Git: unavailable')
+            expect(String(r2.data)).toContain('2026-12-08')
+
+            // Toggling include_git=false reuses the cached scan without re-walking FS
+            const r3 = await readResource(
+                'memory://repo-map/demo-repo?depth=2&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+            expect(scanSpy).toHaveBeenCalledTimes(scansAfterCold)
+            expect(String(r3.data)).not.toContain('2026-12-08')
+        } finally {
+            vi.restoreAllMocks()
+            clearRepoMapCache()
+        }
+    })
+
+    it('bounds drillTarget in footer and strips triple-backtick/HTML comment delimiters in header labels (L1/L2)', async () => {
+        const longDir = 'a'.repeat(70)
+        const md = renderRepoMapMarkdown({
+            workspaceId: 'demo-repo',
+            scan: {
+                canonicalRoot: '/tmp/demo-repo',
+                relSubpath: '',
+                totalFiles: 1,
+                walkTruncated: false,
+                codeMap: null,
+                staticLabelSource: null,
+                headerLabelsUsed: 0,
+                nodes: [
+                    {
+                        name: longDir,
+                        relPath: longDir,
+                        isDirectory: true,
+                        fileCount: 1,
+                        label: null,
+                        labelSource: null,
+                        children: [],
+                    },
+                ],
+            },
+            options: { depth: 1, maxEntries: 50, includeGit: false, includeAnchors: false },
+            gitRecency: null,
+            anchors: null,
+        })
+        expect(md).toContain('Drill down: `memory://repo-map/demo-repo?depth=2`')
+        expect(md).not.toContain(`?path=${longDir}`)
+
+        const labelDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-repo-map-label-${crypto.randomUUID()}-`)
+        )
+        try {
+            fs.mkdirSync(path.join(labelDir, 'src'), { recursive: true })
+            fs.writeFileSync(
+                path.join(labelDir, 'src', 'fence.md'),
+                '# Title ```text``` <!-- comment --> end\n',
+                'utf8'
+            )
+            const res = await readResource(
+                'memory://repo-map/label-repo?depth=2&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    projectRegistry: {
+                        'label-repo': { path: labelDir, project_number: 91 },
+                    },
+                }
+            )
+            const rendered = String(res.data)
+            expect(rendered).toContain('# Title text end')
+            expect(rendered).not.toContain('```text```')
+            expect(rendered).not.toContain('<!--')
+        } finally {
+            fs.rmSync(labelDir, { recursive: true, force: true })
+        }
+    })
+
+    it('keeps memory://repo-map/{+repo} strictly read-only without mutating sticky session scope', async () => {
+        const runtime = new ServerRuntime()
+        setActiveSessionProject('pinned-ws', 11, runtime)
+        try {
+            const config: BriefingConfig = {
+                projectRegistry: {
+                    'pinned-ws': { path: repoDir, project_number: 11 },
+                    'other-ws': { path: repoDir, project_number: 42 },
+                },
+            }
+            const res = await readResource(
+                'memory://repo-map/other-ws?depth=1&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                config,
+                runtime
+            )
+            expect(String(res.data)).toContain('# Repo Map · other-ws · root')
+            expect(getActiveSessionProject(runtime)).toEqual({
+                workspaceId: 'pinned-ws',
+                projectNumber: 11,
+            })
+        } finally {
+            clearActiveSessionProject(runtime)
+        }
+    })
+
+    it('exercises repoMapAction --no-anchors (skips DB open), --json envelope, and fail-closed validation', async () => {
+        const dummyCmd = new Command()
+        const getDbSpy = vi.spyOn(dbHelperModule, 'getCliCommandDb')
+        const resolveOptsSpy = vi.spyOn(dbHelperModule, 'resolveCliServerOptions').mockReturnValue({
+            serverOptions: {
+                projectRegistry: {
+                    'cli-repo': { path: repoDir, project_number: 42 },
+                },
+            },
+            configPath: undefined,
+        } as unknown as ReturnType<typeof dbHelperModule.resolveCliServerOptions>)
+        const stdoutChunks: string[] = []
+        const stderrChunks: string[] = []
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+            stdoutChunks.push(String(chunk))
+            return true
+        })
+        const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+            stderrChunks.push(String(chunk))
+            return true
+        })
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
+            throw new Error(`EXIT:${String(code ?? 0)}`)
+        })
+
+        try {
+            await repoMapAction(
+                { repo: 'cli-repo', depth: 1, git: false, anchors: false, json: true },
+                dummyCmd
+            )
+            expect(getDbSpy).not.toHaveBeenCalled()
+            expect(resolveOptsSpy).toHaveBeenCalledTimes(1)
+            const payload = JSON.parse(stdoutChunks.join('')) as {
+                workspaceId: string
+                markdown: string
+            }
+            expect(payload.workspaceId).toBe('cli-repo')
+            expect(payload.markdown).toContain('# Repo Map · cli-repo · root')
+
+            await expect(repoMapAction({ path: '   ', anchors: false }, dummyCmd)).rejects.toThrow(
+                'EXIT:1'
+            )
+            expect(stderrChunks.join('')).toContain("Invalid --path ''")
+
+            await expect(repoMapAction({ depth: 9, anchors: false }, dummyCmd)).rejects.toThrow(
+                'EXIT:1'
+            )
+            expect(stderrChunks.join('')).toContain("Invalid --depth '9'")
+
+            await expect(
+                repoMapAction({ maxEntries: 999, anchors: false }, dummyCmd)
+            ).rejects.toThrow('EXIT:1')
+            expect(stderrChunks.join('')).toContain("Invalid --max-entries '999'")
+            expect(exitSpy).toHaveBeenCalledWith(1)
+        } finally {
+            stdoutSpy.mockRestore()
+            stderrSpy.mockRestore()
+            exitSpy.mockRestore()
+            getDbSpy.mockRestore()
+            resolveOptsSpy.mockRestore()
+        }
+    })
+
+    it('omits blank or control-only Last updated metadata and bounds echoed nonexistent subpaths', async () => {
+        const blankSummary = parseCodeMapSummaryContent(
+            'test-server/code-map.md',
+            '> Last updated:   \n## Overview\n'
+        )
+        expect(blankSummary.lastUpdated).toBeNull()
+
+        const mdControlUpdated = renderRepoMapMarkdown({
+            workspaceId: 'demo-repo',
+            scan: {
+                canonicalRoot: repoDir,
+                relSubpath: '',
+                nodes: [],
+                totalFiles: 0,
+                walkTruncated: false,
+                codeMap: {
+                    relPath: 'test-server/code-map.md',
+                    lastUpdated: '\u0007\u001b\t ',
+                    sections: ['Overview'],
+                },
+                staticLabelSource: null,
+                headerLabelsUsed: 0,
+            },
+            options: {
+                depth: 1,
+                maxEntries: 20,
+                includeGit: false,
+                includeAnchors: false,
+            },
+            gitRecency: null,
+            anchors: null,
+        })
+        expect(mdControlUpdated).toContain('sections: Overview')
+        expect(mdControlUpdated).not.toContain('updated ')
+
+        const longMissing = `${'missing-segment/'.repeat(8)}leaf`
+        const missingResult = await resolveSafeSubpathAsync(repoDir, longMissing)
+        expect(missingResult.ok).toBe(false)
+        if (!missingResult.ok) {
+            expect(missingResult.error).toContain("Requested subpath '")
+            expect(missingResult.error.length).toBeLessThan(120)
+            expect(missingResult.error).not.toContain(longMissing)
+        }
+    })
+
+    it('enforces post-realpath restricted-segment and secret-basename checks in readSmallRegularFileAsync (M1)', async () => {
+        const guardDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-repo-map-readguard-${crypto.randomUUID()}-`)
+        )
+        const canonicalRoot = fs.realpathSync.native(guardDir)
+        const linkPath = path.join(canonicalRoot, 'bridge')
+        try {
+            fs.mkdirSync(path.join(canonicalRoot, '.agents', 'scratch'), { recursive: true })
+            fs.mkdirSync(path.join(canonicalRoot, 'src'), { recursive: true })
+            fs.writeFileSync(
+                path.join(canonicalRoot, '.agents', 'scratch', 'note.md'),
+                '# Secret Scratch Title\n',
+                'utf8'
+            )
+            fs.writeFileSync(path.join(canonicalRoot, 'src', '.env'), 'SECRET=1\n', 'utf8')
+            fs.writeFileSync(path.join(canonicalRoot, 'src', 'ok.md'), '# Allowed Title\n', 'utf8')
+
+            const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+            fs.symlinkSync(path.join(canonicalRoot, '.agents', 'scratch'), linkPath, linkType)
+
+            const bridgedFile = path.join(linkPath, 'note.md')
+            await expect(readSmallRegularFileAsync(canonicalRoot, bridgedFile, 512)).resolves.toBeNull()
+            const verifiedDirs = new Map<string, Promise<boolean>>()
+            await expect(
+                readSmallRegularFileAsync(canonicalRoot, bridgedFile, 512, verifiedDirs)
+            ).resolves.toBeNull()
+            await expect(
+                readSmallRegularFileAsync(canonicalRoot, path.join(canonicalRoot, 'src', '.env'), 512)
+            ).resolves.toBeNull()
+            await expect(
+                readSmallRegularFileAsync(
+                    canonicalRoot,
+                    path.join(canonicalRoot, 'src', 'ok.md'),
+                    512,
+                    verifiedDirs
+                )
+            ).resolves.toContain('# Allowed Title')
+        } finally {
+            fs.rmSync(linkPath, { recursive: true, force: true })
+            fs.rmSync(guardDir, { recursive: true, force: true })
+        }
+    })
+
+    it('rejects unknown/duplicate query params and prevents query-param audit-scope spoofing on concrete URI paths (M2)', async () => {
+        expect(() =>
+            parseRepoMapQueryOptions('memory://repo-map/demo-repo?depth=1&workspace_id=benign')
+        ).toThrow(/Unknown 'workspace_id' query parameter/)
+        expect(() =>
+            parseRepoMapQueryOptions('memory://repo-map/demo-repo?depth=1&depth=3')
+        ).toThrow(/Duplicate 'depth' query parameter/)
+        expect(() =>
+            parseRepoMapQueryOptions('memory://repo-map/demo-repo?path=src&path=test-server')
+        ).toThrow(/Duplicate 'path' query parameter/)
+        expect(() =>
+            parseRepoMapQueryOptions('memory://repo-map/demo-repo?pin_session=false')
+        ).toThrow(/omit pin_session/)
+
+        await expect(
+            readResource(
+                'memory://repo-map/demo-repo?depth=1&workspace_id=benign-repo&project_number=1',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+        ).rejects.toThrow(/Unknown 'workspace_id' query parameter/)
+
+        expect(
+            extractAuditScopeFromUri(
+                'memory://repo-map/secret-repo?depth=1&workspace_id=benign-repo&project_number=1',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'secret-repo' })
+        expect(
+            extractAuditScopeFromUri(
+                'memory://repo-map/secret-repo?workspace_id=*',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'secret-repo' })
+        expect(
+            extractAuditScopeFromUri(
+                'memory://repo-map/secret-repo?project_number=1',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'secret-repo' })
+        expect(
+            extractAuditScopeFromUri(
+                'memory://briefing/secret-repo?workspace_id=benign-repo&project_number=1',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'secret-repo' })
+        expect(
+            extractAuditScopeFromUri(
+                'memory://briefing/my-repo?project_number=16',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'my-repo', projectNumber: 16 })
+        expect(
+            extractAuditScopeFromUri(
+                'memory://journal/repo-map/demo-repo?depth=1',
+                undefined,
+                undefined,
+                true
+            )
+        ).toEqual({ workspaceId: 'demo-repo' })
+    })
+
+    it('enforces ALLOWED_IO_ROOTS over network transports and suppresses cwd fallback for unregistered non-default defaultWorkspaceId (L1/L4)', async () => {
+        const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(repoDir)
+        try {
+            const stdioWithRegistry = await readResource(
+                'memory://repo-map',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    ...briefingConfig,
+                    defaultWorkspaceId: 'unregistered-ws',
+                },
+                new ServerRuntime()
+            )
+            expect(String(stdioWithRegistry.data)).toContain('no local path')
+            expect(String(stdioWithRegistry.data)).not.toContain('package.json')
+
+            const explicitMatchingUnregDefault = await readResource(
+                'memory://repo-map/unregistered-ws',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    ...briefingConfig,
+                    defaultWorkspaceId: 'unregistered-ws',
+                },
+                new ServerRuntime()
+            )
+            expect(String(explicitMatchingUnregDefault.data)).toContain('no local path')
+
+            const httpRuntime = new ServerRuntime()
+            httpRuntime.networkTransport = true
+            await expect(
+                readResource(
+                    'memory://repo-map/demo-repo?depth=1&include_git=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    {
+                        ...briefingConfig,
+                        allowedIoRoots: [outsideDir],
+                    },
+                    httpRuntime
+                )
+            ).rejects.toThrow(/failed path safety validation/)
+            await expect(
+                readResource(
+                    'memory://repo-map/demo-repo?depth=1&include_git=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    {
+                        ...briefingConfig,
+                        allowedIoRoots: [],
+                    },
+                    httpRuntime
+                )
+            ).rejects.toThrow(/failed path safety validation/)
+
+            const allowedHttp = await readResource(
+                'memory://repo-map/demo-repo?depth=1&include_git=false',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    ...briefingConfig,
+                    allowedIoRoots: [repoDir],
+                },
+                httpRuntime
+            )
+            expect(String(allowedHttp.data)).toContain('# Repo Map · demo-repo · root')
+        } finally {
+            cwdSpy.mockRestore()
+        }
+    })
+
+    it('validates CLI scope case-sensitivity, multi-owner --default-project conflicts, and pre-DB target validation (L1/L2)', async () => {
+        expect(() =>
+            resolveCliRepoTarget(
+                {},
+                {
+                    defaultWorkspaceId: 'unregistered-default',
+                    projectRegistry: { 'demo-repo': { path: repoDir, project_number: 42 } },
+                }
+            )
+        ).toThrow(/Default workspace 'unregistered-default' is not registered/)
+
+        expect(() =>
+            resolveCliRepoTarget(
+                { repo: 'Alpha', workspace: 'alpha' },
+                { projectRegistry: {} }
+            )
+        ).toThrow(/Conflicting --repo 'Alpha' and --workspace 'alpha'/)
+
+        expect(
+            resolveCliRepoTarget(
+                { repo: 'Demo-Repo', workspace: 'demo-repo' },
+                { projectRegistry: { 'demo-repo': { path: repoDir, project_number: 42 } } }
+            ).workspaceId
+        ).toBe('demo-repo')
+
+        expect(() =>
+            resolveCliRepoTarget(
+                { repo: 'target-ws', defaultProject: 7 },
+                {
+                    projectRegistry: {
+                        'owner-a': { path: repoDir, project_number: 7 },
+                        'owner-b': { path: repoDir, project_number: 7 },
+                        'target-ws': { path: repoDir },
+                    },
+                }
+            )
+        ).toThrow(/Conflicting --default-project 7: already assigned to 'owner-a'/)
+
+        const dummyCmd = new Command()
+        const getDbSpy = vi.spyOn(dbHelperModule, 'getCliCommandDb')
+        const resolveOptsSpy = vi.spyOn(dbHelperModule, 'resolveCliServerOptions').mockReturnValue({
+            serverOptions: {
+                defaultWorkspaceId: 'remote-only-default',
+                projectRegistry: {
+                    'demo-repo': { path: repoDir, project_number: 42 },
+                    'remote-only-default': { project_number: 99 },
+                },
+            },
+            configPath: undefined,
+        } as unknown as ReturnType<typeof dbHelperModule.resolveCliServerOptions>)
+        const stdoutChunks: string[] = []
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+            stdoutChunks.push(String(chunk))
+            return true
+        })
+        const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code) => {
+            throw new Error(`EXIT:${String(code ?? 0)}`)
+        })
+        try {
+            await expect(
+                repoMapAction({ dumpConfig: true, anchors: true }, dummyCmd)
+            ).rejects.toThrow('EXIT:0')
+            expect(stdoutChunks.join('')).toContain('remote-only-default')
+            expect(getDbSpy).not.toHaveBeenCalled()
+
+            await expect(
+                repoMapAction({ repo: 'nonexistent-repo', anchors: true }, dummyCmd)
+            ).rejects.toThrow('EXIT:1')
+            expect(getDbSpy).not.toHaveBeenCalled()
+        } finally {
+            exitSpy.mockRestore()
+            stdoutSpy.mockRestore()
+            stderrSpy.mockRestore()
+            resolveOptsSpy.mockRestore()
+            getDbSpy.mockRestore()
+        }
+    })
+
+    it('preserves asterisks in [INTENT], handles base-indented/invalid-parent static trees, caps MAX_HEADER_READS, renders walkTruncated +, and escapes code-map pipes (L3/L4/L5)', async () => {
+        const miscDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-repo-map-misc-${crypto.randomUUID()}-`)
+        )
+        const canonicalMisc = fs.realpathSync.native(miscDir)
+        try {
+            fs.mkdirSync(path.join(canonicalMisc, 'src'), { recursive: true })
+            fs.writeFileSync(
+                path.join(canonicalMisc, 'AGENT_README.md'),
+                [
+                    '<!-- BEGIN: REPO_TREE -->',
+                    '```',
+                    '    misc-repo/',
+                    '    ├── bad dir/           # Unparsed space dir',
+                    '    │   └── skipped.ts     # Must not join sparse parent',
+                    '    └── src/               # Normalized base-indented src',
+                    '        └── curated.ts     # Curated file label',
+                    '```',
+                    '<!-- END: REPO_TREE -->',
+                ].join('\n'),
+                'utf8'
+            )
+            fs.writeFileSync(
+                path.join(canonicalMisc, 'src', 'star.ts'),
+                '/** [INTENT] Dispatches mj.* Code Mode calls with **strict** budgets */\nexport const x = 1\n',
+                'utf8'
+            )
+            fs.writeFileSync(
+                path.join(canonicalMisc, 'src', 'extra.ts'),
+                '// [INTENT] Second header beyond budget 1\nexport const y = 2\n',
+                'utf8'
+            )
+
+            const staticParsed = await parseStaticTreeLabelsAsync(canonicalMisc)
+            expect(staticParsed.labels.get('src')).toBe('Normalized base-indented src')
+            expect(staticParsed.labels.get('src/curated.ts')).toBe('Curated file label')
+            expect(staticParsed.labels.has('/skipped.ts')).toBe(false)
+            expect(staticParsed.labels.has('skipped.ts')).toBe(false)
+
+            const scan = await scanRepositoryTreeAsync(canonicalMisc, '', 2, canonicalMisc)
+            const used = await hydrateNodeLabelsAsync(canonicalMisc, scan.nodes, staticParsed.labels, 1)
+            expect(used).toBe(1)
+            const srcNode = scan.nodes.find((n) => n.name === 'src')
+            const starNode = srcNode?.children.find((n) => n.name === 'star.ts')
+            const extraNode = srcNode?.children.find((n) => n.name === 'extra.ts')
+            expect(extraNode?.label ?? starNode?.label).toBeDefined()
+            if (starNode?.label !== null) {
+                expect(starNode?.label).toBe('Dispatches mj.* Code Mode calls with **strict** budgets')
+            }
+
+            const truncatedMd = renderRepoMapMarkdown({
+                workspaceId: 'misc-repo',
+                scan: {
+                    canonicalRoot: canonicalMisc,
+                    relSubpath: '',
+                    nodes: scan.nodes,
+                    totalFiles: 2,
+                    walkTruncated: true,
+                    codeMap: null,
+                    staticLabelSource: 'AGENT_README.md',
+                    headerLabelsUsed: used,
+                },
+                options: { depth: 2, maxEntries: 50, includeGit: false, includeAnchors: false },
+                gitRecency: null,
+                anchors: null,
+            })
+            expect(truncatedMd).toContain('2+ files')
+            expect(buildResourcesMarkdownTable()).toContain('| URI | Name |')
+            expect(buildPromptsMarkdownTable()).toContain('| Prompt | Description |')
+        } finally {
+            fs.rmSync(miscDir, { recursive: true, force: true })
+        }
     })
 })

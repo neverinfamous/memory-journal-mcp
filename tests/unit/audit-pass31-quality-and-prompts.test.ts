@@ -272,7 +272,7 @@ describe('Pass 31 Quality, Config, Prompt & Tooling Regressions (M1-M12, L1-L8, 
     })
 
     it('AP1-AP6: enforces canonical roots, multi-statement Detector 3 rules, fallback query hints, Copilot sanitization, and Win32 targets', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
 
         const def = getCodeQualityAuditPromptDefinition()
         const promptResult = def.handler({ target: 'src' }, db, {
@@ -280,7 +280,7 @@ describe('Pass 31 Quality, Config, Prompt & Tooling Regressions (M1-M12, L1-L8, 
             projectRegistry: TEST_REGISTRY,
         })
         const text = (promptResult.messages[0]?.content as { text: string }).text
-        expect(text).toContain("['src','app','apps','packages','components','lib','workers']")
+        expect(text).toContain("['src','cmd','internal','pkg','crates','app','apps','packages','components','lib','workers']")
 
         expect(
             hasExplicitPromptTarget({ projectRegistry: TEST_REGISTRY }, 'memory-journal-mcp', undefined)

@@ -10,6 +10,7 @@ import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { insertAnchors } from '../../src/database/sqlite-adapter/entries/anchors.js'
 import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 import {
+    assertNoStalenessAliasConflicts,
     CheckEntryStalenessInputSchemaMcp,
     CheckEntryStalenessParseSchema,
     GitAnalyzePatternsOptionsSchema,
@@ -133,6 +134,19 @@ describe('git-part2 strict schema, staleness, and wire validation coverage', () 
             expect(CheckEntryStalenessParseSchema.safeParse({ session_id: badWs }).success).toBe(false)
         }
         expect(CheckEntryStalenessParseSchema.safeParse({ workspace_id: '*' }).success).toBe(true)
+        expect(CheckEntryStalenessParseSchema.safeParse({ include_downstream_impact: true }).success).toBe(true)
+        expect(CheckEntryStalenessParseSchema.safeParse({ includeDownstreamImpact: true }).success).toBe(true)
+        expect(() =>
+            assertNoStalenessAliasConflicts(
+                CheckEntryStalenessParseSchema.parse({
+                    include_downstream_impact: true,
+                    includeDownstreamImpact: false,
+                })
+            )
+        ).toThrow(/Conflicting values provided for 'include_downstream_impact'/)
+        expect(
+            CheckEntryStalenessParseSchema.safeParse({ include_downstream_impact: 'true' }).success
+        ).toBe(false)
         expect(CheckEntryStalenessParseSchema.safeParse({ limit: 0 }).success).toBe(false)
         expect(CheckEntryStalenessParseSchema.safeParse({ limit: 51 }).success).toBe(false)
         expect(CheckEntryStalenessParseSchema.safeParse({ entry_id: 0 }).success).toBe(false)
@@ -249,6 +263,8 @@ describe('git-part2 strict schema, staleness, and wire validation coverage', () 
                         entryId: String(entry.id),
                         include_invalidated: false,
                         includeInvalidated: false,
+                        include_downstream_impact: true,
+                        includeDownstreamImpact: true,
                     },
                 })
             )
@@ -300,6 +316,8 @@ describe('git-part2 strict schema, staleness, and wire validation coverage', () 
                 ['check_entry_staleness', { workspace_id: 'test-repo', entry_id: 'abc' }, 'VALIDATION_ERROR'],
                 ['check_entry_staleness', { workspace_id: 'test-repo', entry_id: 1, entryId: 2 }, 'VALIDATION_ERROR'],
                 ['check_entry_staleness', { workspace_id: 'test-repo', include_invalidated: true, includeInvalidated: false }, 'VALIDATION_ERROR'],
+                ['check_entry_staleness', { workspace_id: 'test-repo', include_downstream_impact: true, includeDownstreamImpact: false }, 'VALIDATION_ERROR'],
+                ['check_entry_staleness', { workspace_id: 'test-repo', include_downstream_impact: 'true' }, 'VALIDATION_ERROR'],
                 ['check_entry_staleness', { workspace_id: 'test-repo', project_number: 5, projectNumber: 9 }, 'VALIDATION_ERROR'],
                 ['check_entry_staleness', { workspace_id: 'test-repo', limit: 0 }, 'VALIDATION_ERROR'],
                 ['check_entry_staleness', { workspace_id: 'test-repo', limit: 51 }, 'VALIDATION_ERROR'],

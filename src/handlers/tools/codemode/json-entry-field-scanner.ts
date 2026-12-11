@@ -4,6 +4,7 @@
  */
 
 import { skipLineOrBlockComment } from '../../../codemode/security-stripper.js'
+import { normalizeRelaxedJsonString } from '../../../codemode/normalizers/relaxed-json.js'
 
 export interface FieldMatchSpan {
     content: string
@@ -302,9 +303,7 @@ export function parseRelaxedJsonArray(rawArr: string): unknown[] | undefined {
         if (Array.isArray(parsed)) return toUnknownArray(parsed)
     } catch {
         try {
-            const normalized = rawArr
-                .replace(/'([^']*)'/g, '"$1"')
-                .replace(/([{,]\s*)([a-zA-Z0-9_$]+)\s*:/g, '$1"$2":')
+            const normalized = normalizeRelaxedJsonString(rawArr, true)
             const parsed: unknown = JSON.parse(normalized)
             if (Array.isArray(parsed)) return toUnknownArray(parsed)
         } catch {
@@ -319,7 +318,7 @@ export function parseRelaxedAutoContext(rawAutoContext: string): unknown {
         return JSON.parse(rawAutoContext)
     } catch {
         try {
-            const normalized = rawAutoContext.replace(/([{,]\s*)([a-zA-Z0-9_$]+)\s*:/g, '$1"$2":')
+            const normalized = normalizeRelaxedJsonString(rawAutoContext, true)
             return JSON.parse(normalized)
         } catch {
             return undefined

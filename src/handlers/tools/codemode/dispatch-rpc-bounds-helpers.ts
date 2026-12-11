@@ -5,7 +5,7 @@
 import type { ToolContext } from '../../../types/index.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
-import { findCanonicalRegistryKey, sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
+import { cwdMatchesRegistryPath, findCanonicalRegistryKey, sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { assertSafeDirectoryPath, PathTraversalError } from '../../../utils/security-utils.js'
 
 export type RegistryMap = NonNullable<ToolContext['config']>['projectRegistry']
@@ -267,4 +267,42 @@ export function collectNestedContainerRecords(
     const out: Record<string, unknown>[] = []
     collectNestedRecursive(rec, 0, maxDepth, new Set<object>(), out)
     return out
+}
+
+export function checkRecordCwdAgainstRpcBounds(
+    rawCwd: unknown,
+    effectivePinnedWs: string | undefined,
+    pinnedProj: number | undefined,
+    registry: RegistryMap
+): Record<string, unknown> | undefined {
+    if (typeof rawCwd !== 'string' || rawCwd.trim() === '') return undefined
+    const trimmedCwd = rawCwd.trim()
+    if (effectivePinnedWs !== undefined) {
+        const key = findCanonicalRegistryKey(effectivePinnedWs, registry) ?? effectivePinnedWs
+        const pinnedPath = registry?.[key]?.path
+        if (pinnedPath === undefined || pinnedPath.trim() === '' || !cwdMatchesRegistryPath(pinnedPath, trimmedCwd)) {
+            return validationErrResult(`cwd '${trimmedCwd}' conflicts with nested executeCode scope '${effectivePinnedWs}'.`)
+        }
+        return undefined
+    }
+    if (pinnedProj !== undefined) {
+        if (registry === undefined) {
+            return validationErrResult(
+                `cwd '${trimmedCwd}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`
+            )
+        }
+        const matchesProjectPath = Object.values(registry).some(
+            (entry) =>
+                entry.project_number === pinnedProj &&
+                entry.path !== undefined &&
+                entry.path.trim() !== '' &&
+                cwdMatchesRegistryPath(entry.path, trimmedCwd)
+        )
+        if (!matchesProjectPath) {
+            return validationErrResult(
+                `cwd '${trimmedCwd}' conflicts with nested executeCode project_number ${String(pinnedProj)}.`
+            )
+        }
+    }
+    return undefined
 }

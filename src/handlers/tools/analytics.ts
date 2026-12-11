@@ -206,14 +206,13 @@ const CrossProjectInsightsOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-/** Strict schema — used inside handler for structured Zod errors */
 const GetStatisticsSchema = z.object({
     group_by: z.enum(['day', 'week', 'month']).optional().default('week'),
     start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     project_breakdown: z.boolean().optional().default(false),
     workspace_id: StrictWorkspaceIdSchema.optional(),
-    project_number: z.unknown().optional(), // Allow injected project_number
+    project_number: z.unknown().optional(),
 }).strict()
 
 const STATISTICS_HINT_KEYS = ['timeframe', 'period', 'time'] as const
@@ -249,7 +248,6 @@ function omitNonStrictStatisticsKeys(params: unknown): unknown {
     return cleaned
 }
 
-/** Relaxed schema — passed to SDK inputSchema so Zod errors reach the handler */
 const GetStatisticsSchemaMcp = z.object({
     group_by: z
         .string()
@@ -267,7 +265,6 @@ const GetStatisticsSchemaMcp = z.object({
     time: z.unknown().optional().describe('Anti-Hallucination Hint: Use group_by instead of timeframe or time.'),
 })
 
-/** Strict schema — used inside handler for structured Zod errors */
 const CrossProjectInsightsInputSchema = z.object({
     start_date: z
         .string()
@@ -285,7 +282,7 @@ const CrossProjectInsightsInputSchema = z.object({
         .default(3)
         .describe('Minimum entries to include project'),
     workspace_id: StrictWorkspaceIdSchema.optional(),
-    project_number: z.unknown().optional(), // Allow injected project_number
+    project_number: z.unknown().optional(),
 }).strict()
 
 /** Strip anti-hallucination hint fields before strict cross-project schema parsing. */
@@ -306,7 +303,6 @@ export function omitNonStrictCrossProjectKeys(params: unknown): unknown {
     return cleaned
 }
 
-/** Relaxed schema — passed to SDK inputSchema so Zod errors reach the handler */
 const CrossProjectInsightsInputSchemaMcp = z.object({
     start_date: z.string().optional().describe('Start date (YYYY-MM-DD)'),
     end_date: z.string().optional().describe('End date (YYYY-MM-DD)'),

@@ -351,7 +351,7 @@ describe('Pass 23 Scope Isolation & Code Quality Regressions', () => {
                 })
 
                 const agentCtx = await readResource(
-                    'memory://agent-context/default?foo=1#bar',
+                    'memory://agent-context/default?pin_session=false#bar',
                     db,
                     undefined,
                     null,

@@ -61,6 +61,7 @@ function extractStatusMetadata(project: CreatedProjectV2Node): {
 function invalidateProjectCaches(client: GitHubClient, linkedRepo: boolean): void {
     if (typeof client.invalidateCache === 'function') {
         client.invalidateCache('kanban:')
+        client.invalidateCache('project-id:')
         if (linkedRepo) {
             client.invalidateCache('context:repo')
         }

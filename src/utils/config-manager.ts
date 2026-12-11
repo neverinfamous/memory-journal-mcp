@@ -364,6 +364,7 @@ export class ConfigManager extends EventEmitter {
         toolFilterFromFile: boolean,
         nextLastFileToolFilter: string | undefined,
         codemodeFromFile: boolean,
+        nextLastFileCodemode: boolean | undefined,
         nextBriefingKeysFromFile: ReadonlySet<BriefingConfigurableKey>,
         nextLastFileBriefingValues: ReadonlyMap<BriefingConfigurableKey, number | boolean>,
         scopeOutcome: ReloadedBriefingScopeResult
@@ -374,7 +375,12 @@ export class ConfigManager extends EventEmitter {
         for (const key of nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
         this.lastFileBriefingValues.clear()
         for (const [k, v] of nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
-        commitReloadNonBriefingValues(this.lastFileNonBriefing, nextLastFileToolFilter, scopeOutcome)
+        commitReloadNonBriefingValues(
+            this.lastFileNonBriefing,
+            nextLastFileToolFilter,
+            nextLastFileCodemode,
+            scopeOutcome
+        )
         if (scopeOutcome.scopeAccepted) {
             this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
             this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
@@ -409,6 +415,7 @@ export class ConfigManager extends EventEmitter {
                 toolFilterFromFile: this.toolFilterFromFile,
                 initialCodemodeFullAccess: this.initialCodemodeFullAccess,
                 codemodeBaseline: this.codemodeBaseline,
+                codemodeFromFile: this.codemodeFromFile,
                 initialBriefingBaseline: this.initialBriefingBaseline,
                 briefingKeysFromFile: this.briefingKeysFromFile,
                 lastFileBriefingValues: this.lastFileBriefingValues,
@@ -428,6 +435,7 @@ export class ConfigManager extends EventEmitter {
                 computed.nextToolFilterFromFile,
                 computed.nextLastFileToolFilter,
                 computed.nextCodemodeFromFile,
+                computed.nextLastFileCodemode,
                 computed.nextBriefingKeysFromFile,
                 computed.nextLastFileBriefingValues,
                 computed.scopeOutcome

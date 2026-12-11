@@ -23,9 +23,7 @@ function preprocessFrontmatterRelationship(item: unknown): unknown {
     return { type: rawType, target_id }
 }
 
-// ============================================================================
 // Types
-// ============================================================================
 
 export type FrontmatterAnchorStatus =
     | 'pending'
@@ -63,9 +61,7 @@ export interface ParseResult {
     body: string
 }
 
-// ============================================================================
 // Validation Schema
-// ============================================================================
 
 const FrontmatterAnchorSchema = z.union([
     z.string().trim().min(1).max(500),
@@ -104,9 +100,7 @@ const FrontmatterSchema = z.object({
     source: z.string().max(255).optional(),
 })
 
-// ============================================================================
 // Serializer
-// ============================================================================
 
 /**
  * Serialize frontmatter data into a JSON frontmatter block.
@@ -135,9 +129,7 @@ export function serializeFrontmatter(data: FrontmatterData | null | undefined): 
     return `---\n${JSON.stringify(cleanData, null, 2)}\n---\n`
 }
 
-// ============================================================================
 // Parser
-// ============================================================================
 
 const MAX_FM_HEADER_SCAN_CHARS = 200_005
 

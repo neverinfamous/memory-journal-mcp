@@ -16,8 +16,13 @@ const TOOL_MARKER_RE = /<!-- BEGIN: TOOL_MAPPING -->[\s\S]*?<!-- END: TOOL_MAPPI
 const RESOURCE_MARKER_RE = /<!-- BEGIN: RESOURCES -->[\s\S]*?<!-- END: RESOURCES -->/
 const PROMPT_MARKER_RE = /<!-- BEGIN: PROMPTS -->[\s\S]*?<!-- END: PROMPTS -->/
 const CRLF_RE = /\r\n/g
-const NEWLINE_RE = /\n/g
+const LINE_BREAK_RE = /\r?\n/g
+const PIPE_RE = /\|/g
 const STR_COLLATOR = new Intl.Collator('en')
+
+function escapeTableCell(text: string): string {
+    return text.replace(LINE_BREAK_RE, ' ').replace(PIPE_RE, '\\|')
+}
 
 export type ParsedCodeMapArgs = { ok: true; check: boolean } | { ok: false; error: string }
 
@@ -134,7 +139,7 @@ export function buildToolsMarkdownTable(): string {
         const toolList = Array.from(groupTools)
             .map((t) => `\`${t}\``)
             .join(', ')
-        toolsMd += `| **${group}** | ${toolList} |\n`
+        toolsMd += `| **${escapeTableCell(group)}** | ${toolList} |\n`
     }
     return toolsMd
 }
@@ -161,7 +166,7 @@ export function buildResourcesMarkdownTable(): string {
     let resourcesMd = `${summaryLine}\n\n| URI | Name |\n| --- | ---- |\n`
     const sortedResources = [...resources].sort((a, b) => STR_COLLATOR.compare(a.uri, b.uri))
     for (const res of sortedResources) {
-        resourcesMd += `| \`${res.uri}\` | ${res.name} |\n`
+        resourcesMd += `| \`${escapeTableCell(res.uri)}\` | ${escapeTableCell(res.name)} |\n`
     }
     return resourcesMd
 }
@@ -171,9 +176,9 @@ export function buildPromptsMarkdownTable(): string {
     let promptsMd = '| Prompt | Description |\n| ------ | ----------- |\n'
     const sortedPrompts = [...prompts].sort((a, b) => STR_COLLATOR.compare(a.name, b.name))
     for (const p of sortedPrompts) {
-        const cleanDesc = p.description.replace(NEWLINE_RE, ' ')
+        const cleanDesc = p.description.replace(LINE_BREAK_RE, ' ')
         const truncDesc = cleanDesc.length > 80 ? `${cleanDesc.substring(0, 80)}...` : cleanDesc
-        promptsMd += `| \`${p.name}\` | ${truncDesc} |\n`
+        promptsMd += `| \`${escapeTableCell(p.name)}\` | ${truncDesc.replace(PIPE_RE, '\\|')} |\n`
     }
     return promptsMd
 }
@@ -201,15 +206,15 @@ export function applyCodeMapSections(
     updated = updated
         .replace(
             TOOL_MARKER_RE,
-            `<!-- BEGIN: TOOL_MAPPING -->\n${sections.toolsMd}<!-- END: TOOL_MAPPING -->`
+            () => `<!-- BEGIN: TOOL_MAPPING -->\n${sections.toolsMd}<!-- END: TOOL_MAPPING -->`
         )
         .replace(
             RESOURCE_MARKER_RE,
-            `<!-- BEGIN: RESOURCES -->\n${sections.resourcesMd}<!-- END: RESOURCES -->`
+            () => `<!-- BEGIN: RESOURCES -->\n${sections.resourcesMd}<!-- END: RESOURCES -->`
         )
         .replace(
             PROMPT_MARKER_RE,
-            `<!-- BEGIN: PROMPTS -->\n${sections.promptsMd}<!-- END: PROMPTS -->`
+            () => `<!-- BEGIN: PROMPTS -->\n${sections.promptsMd}<!-- END: PROMPTS -->`
         )
 
     return { ok: true, content: updated, changed: updated !== originalNormalized }

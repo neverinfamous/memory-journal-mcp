@@ -336,10 +336,10 @@ export function buildGitHistoryLines(opts: BriefingUserMessageOptions): string[]
     return gitHistoryLines
 }
 
-function hasConventionalTypePrefix(message: string, type: string): boolean {
+export function hasConventionalTypePrefix(message: string, type: string): boolean {
     const lower = message
         .trimStart()
-        .replace(/^<untrusted_remote_content>\s*/i, '')
+        .replace(/^<untrusted_remote_content(?:_[0-9a-f]{32})?>\s*/i, '')
         .toLowerCase()
     const t = type.toLowerCase()
     return lower.startsWith(`${t}(`) || lower.startsWith(`${t}:`) || lower.startsWith(`${t}!:`)

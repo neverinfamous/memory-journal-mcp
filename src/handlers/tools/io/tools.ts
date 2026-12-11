@@ -210,9 +210,7 @@ export function getIoTools(context: ToolContext): ToolDefinition[] {
             },
         },
 
-        // ==================================================================
         // export_markdown
-        // ==================================================================
         {
             name: 'export_markdown',
             title: 'Export to Markdown Files',

@@ -376,10 +376,13 @@ function formatEscapedDelimiter(bsCount: number, delimiter: string): string {
 }
 
 export function escapeDelimiterChar(content: string, delimiter: string): string {
+    if (!content.includes(delimiter) && !content.includes('\\')) return content
     let result = ''
+    let sliceStart = 0
     let i = 0
     while (i < content.length) {
         if (content[i] === '\\') {
+            if (i > sliceStart) result += content.slice(sliceStart, i)
             let bsCount = 0
             while (i < content.length && content[i] === '\\') {
                 bsCount++
@@ -388,18 +391,15 @@ export function escapeDelimiterChar(content: string, delimiter: string): string 
             if (i < content.length && content[i] === delimiter) {
                 result += formatEscapedDelimiter(bsCount, delimiter)
                 i++
-            } else {
-                result += '\\'.repeat(bsCount)
-            }
+            } else result += '\\'.repeat(bsCount)
+            sliceStart = i
         } else if (content[i] === delimiter) {
+            if (i > sliceStart) result += content.slice(sliceStart, i)
             result += `\\${delimiter}`
-            i++
-        } else {
-            result += content[i]
-            i++
-        }
+            sliceStart = ++i
+        } else i++
     }
-    return result
+    return sliceStart < content.length ? result + content.slice(sliceStart) : result
 }
 
 /** Replace regex matches whose start offset falls outside string/template literals and comments. */

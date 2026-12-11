@@ -166,9 +166,11 @@ const STARTUP_REPO_INFO_TIMEOUT_MS = 8000
 
 async function readStartupRepoInfo(github: ReturnType<typeof getGitHubIntegration>): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
+    const repoInfoPromise = github.getRepoInfo()
+    void repoInfoPromise.catch(() => undefined)
     try {
         await Promise.race([
-            github.getRepoInfo(),
+            repoInfoPromise,
             new Promise<never>((_resolve, reject) => {
                 timer = setTimeout(() => {
                     reject(new Error('Timed out reading repository info during startup'))

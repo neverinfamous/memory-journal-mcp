@@ -45,6 +45,7 @@ vi.mock('../../src/transports/http/server/legacy-sse.js', () => ({
 
 vi.mock('../../src/utils/logger.js', () => ({
     logger: { info: vi.fn(), warning: vi.fn(), error: vi.fn(), debug: vi.fn() },
+    createMcpSdkLogger: vi.fn(() => ({ debug: vi.fn(), warn: vi.fn() })),
 }))
 
 vi.mock('../../src/auth/index.js', () => ({

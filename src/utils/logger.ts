@@ -6,6 +6,7 @@
  * Automatically sanitizes error fields to prevent token leakage.
  */
 
+import type { SdkLogger } from '@modelcontextprotocol/server'
 import { sanitizeErrorForLogging, SENSITIVE_KEY_RE } from './security-utils.js'
 import {
     isCrossRealmDate,
@@ -240,3 +241,55 @@ const rawLevel = rawLevelInput === 'warn' ? 'warning' : rawLevelInput
 const envLevel: LogLevel = isLogLevel(rawLevel) ? rawLevel : 'info'
 
 export const logger = new Logger(envLevel)
+
+function formatSdkLogCall(args: unknown[]): { message: string; extras?: unknown[] } | null {
+    if (args.length === 0) return null
+    const first = args[0]
+    let message: string
+    let extras: unknown[]
+    if (typeof first === 'string') {
+        message = first
+        extras = args.slice(1)
+    } else if (isCrossRealmError(first)) {
+        message = `${first.name}: ${first.message}`
+        extras = args.slice(1)
+    } else if (first === null || typeof first !== 'object') {
+        message = String(first)
+        extras = args.slice(1)
+    } else {
+        message = 'SDK diagnostic'
+        extras = args
+    }
+    return extras.length > 0 ? { message, extras } : { message }
+}
+
+/**
+ * [INTENT] Adapts the singleton stderr `Logger` to `@modelcontextprotocol/server`'s
+ * `SdkLogger` interface so SDK diagnostics are scrubbed, level-filtered, and kept off stdout.
+ */
+export function createMcpSdkLogger(moduleName = 'McpSdk'): SdkLogger {
+    return {
+        debug(...args: unknown[]): void {
+            if (!logger.isLevelEnabled('debug')) return
+            const formatted = formatSdkLogCall(args)
+            if (formatted === null) return
+            logger.debug(
+                formatted.message,
+                formatted.extras !== undefined
+                    ? { module: moduleName, args: formatted.extras }
+                    : { module: moduleName }
+            )
+        },
+        warn(...args: unknown[]): void {
+            if (!logger.isLevelEnabled('warning')) return
+            const formatted = formatSdkLogCall(args)
+            if (formatted === null) return
+            logger.warning(
+                formatted.message,
+                formatted.extras !== undefined
+                    ? { module: moduleName, args: formatted.extras }
+                    : { module: moduleName }
+            )
+        },
+    }
+}

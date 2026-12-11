@@ -89,7 +89,6 @@ export const PROJECT_KEYWORD_ALIASES: Record<string, string[]> = {
 }
 
 interface RegistryLookupIndex {
-    keyCount: number
     byLower: Map<string, string>
     bySlug: Map<string, string | null>
     byProjectNumber: Map<number, string[]>
@@ -98,23 +97,11 @@ interface RegistryLookupIndex {
 
 const REGISTRY_INDEX_CACHE = new WeakMap<object, RegistryLookupIndex>()
 
-function countOwnKeys(obj: object): number {
-    let count = 0
-    for (const k in obj) {
-        if (Object.hasOwn(obj, k)) count++
-    }
-    return count
-}
-
 function getRegistryLookupIndex(
     registry: Record<string, RegistryEntry | undefined>
 ): RegistryLookupIndex {
-    const cached = REGISTRY_INDEX_CACHE.get(registry)
-    if (cached !== undefined && Object.isFrozen(registry)) {
-        return cached
-    }
-    const keyCount = countOwnKeys(registry)
-    if (cached?.keyCount === keyCount) {
+    const cached = Object.isFrozen(registry) ? REGISTRY_INDEX_CACHE.get(registry) : undefined
+    if (cached !== undefined) {
         return cached
     }
     const byLower = new Map<string, string>()
@@ -140,13 +127,14 @@ function getRegistryLookupIndex(
     }
     nonSentinelEntries.sort(([a], [b]) => b.length - a.length)
     const index: RegistryLookupIndex = {
-        keyCount,
         byLower,
         bySlug,
         byProjectNumber,
         sortedNonSentinelEntries: nonSentinelEntries,
     }
-    REGISTRY_INDEX_CACHE.set(registry, index)
+    if (Object.isFrozen(registry)) {
+        REGISTRY_INDEX_CACHE.set(registry, index)
+    }
     return index
 }
 
@@ -162,17 +150,24 @@ function matchKeyCaseInsensitive(
     return slugMatch ?? undefined
 }
 
+const KEYWORD_ALIAS_TO_CANONICAL: ReadonlyMap<string, string> = (() => {
+    const map = new Map<string, string>()
+    for (const [canonicalKey, aliases] of Object.entries(PROJECT_KEYWORD_ALIASES)) {
+        for (const alias of aliases) {
+            const lower = alias.toLowerCase()
+            if (!map.has(lower)) map.set(lower, canonicalKey)
+        }
+    }
+    return map
+})()
+
 function matchAliasInTable(
     tokenLower: string,
     registry: Record<string, RegistryEntry | undefined>
 ): string | undefined {
-    for (const [canonicalKey, aliases] of Object.entries(PROJECT_KEYWORD_ALIASES)) {
-        if (aliases.some((a) => a.toLowerCase() === tokenLower)) {
-            const matched = matchKeyCaseInsensitive(canonicalKey, registry)
-            if (matched !== undefined) return matched
-        }
-    }
-    return undefined
+    const canonicalKey = KEYWORD_ALIAS_TO_CANONICAL.get(tokenLower)
+    if (canonicalKey === undefined) return undefined
+    return matchKeyCaseInsensitive(canonicalKey, registry)
 }
 
 export function findCanonicalRegistryKey(
@@ -374,7 +369,7 @@ export function pairStoredScope(
     registry: ProjectRegistry | undefined
 ): { workspaceId: string | undefined; projectNumber: number | null | undefined } {
     const concrete = persistedWorkspace(workspaceId)
-    if (concrete !== undefined && FORBIDDEN_PROJECT_KEYS.has(concrete)) {
+    if (concrete !== undefined && isForbiddenProjectKey(concrete)) {
         throw new ValidationError(`Invalid workspace_id '${concrete}'.`, {
             workspaceId: concrete,
         })

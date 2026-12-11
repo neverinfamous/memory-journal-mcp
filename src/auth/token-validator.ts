@@ -127,7 +127,7 @@ export class TokenValidator {
                 audience: this.audience,
                 clockTolerance: this.clockTolerance,
                 algorithms: this.algorithms,
-                // jose only checks `exp` when it is present. Require it so a validly signed token
+                // [INVARIANT]: jose only checks `exp` when present; require it so a signed token
                 // without an expiry cannot become a permanent credential.
                 requiredClaims: ['exp'],
             })

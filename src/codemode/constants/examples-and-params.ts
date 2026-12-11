@@ -7,9 +7,7 @@
  * - KEEP_PREFIX_GROUPS: groups that retain their prefix in method names
  */
 
-// =============================================================================
 // Group Examples (for help())
-// =============================================================================
 
 /**
  * Usage examples for each group's help() output
@@ -93,9 +91,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
     ],
 }
 
-// =============================================================================
 // Positional Parameter Mapping
-// =============================================================================
 
 /**
  * Maps method names to their parameter names for positional argument support.
@@ -223,9 +219,7 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     checkEntryStaleness: 'entry_id',
 }
 
-// =============================================================================
 // Tool Name -> Method Name Conversion
-// =============================================================================
 
 /**
  * Map group name to the prefix used in tool names.

@@ -34,6 +34,15 @@ const typedArrayLengthDesc =
     typedArrayProto !== null && typeof typedArrayProto === 'object'
         ? Object.getOwnPropertyDescriptor(typedArrayProto, 'length')
         : undefined
+const typedArrayByteLengthDesc =
+    typedArrayProto !== null && typeof typedArrayProto === 'object'
+        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')
+        : undefined
+const typedArrayBufferDesc =
+    typedArrayProto !== null && typeof typedArrayProto === 'object'
+        ? Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')
+        : undefined
+const dataViewBufferDesc = Object.getOwnPropertyDescriptor(DataView.prototype, 'buffer')
 const byteLengthDescriptors = [
     Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength'),
     Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength'),
@@ -42,11 +51,35 @@ const byteLengthDescriptors = [
         : undefined,
 ] as const
 
+function readBufferByteLengthFromDescriptors(buf: unknown): number {
+    if (buf === null || typeof buf !== 'object') return 0
+    for (let i = 1; i < byteLengthDescriptors.length; i++) {
+        const desc = byteLengthDescriptors[i]
+        if (desc === undefined) continue
+        try {
+            const len: unknown = desc.get?.call(buf)
+            if (typeof len === 'number') return safeNonNegativeInt(len)
+        } catch {
+            // Try next buffer intrinsic
+        }
+    }
+    return 0
+}
+
 function tryReadTypedArrayLength(cur: object): number | null {
     if (!utilTypes.isTypedArray(cur) || typedArrayLengthDesc === undefined) return null
     try {
         const len: unknown = typedArrayLengthDesc.get?.call(cur)
-        return typeof len === 'number' ? safeNonNegativeInt(len) : null
+        const byteLen: unknown = typedArrayByteLengthDesc?.get?.call(cur)
+        const buf: unknown = typedArrayBufferDesc?.get?.call(cur)
+        const backingByteLen = readBufferByteLengthFromDescriptors(buf)
+        return typeof len === 'number'
+            ? Math.max(
+                  safeNonNegativeInt(len),
+                  typeof byteLen === 'number' ? safeNonNegativeInt(byteLen) : 0,
+                  backingByteLen
+              )
+            : null
     } catch {
         return null
     }
@@ -69,11 +102,19 @@ function tryReadBoxedStringLength(cur: object): number | null {
 
 function tryReadByteBufferLength(cur: object): number | null {
     if (!utilTypes.isDataView(cur) && !utilTypes.isAnyArrayBuffer(cur)) return null
+    let backingByteLen = 0
+    if (utilTypes.isDataView(cur) && dataViewBufferDesc?.get !== undefined) {
+        try {
+            backingByteLen = readBufferByteLengthFromDescriptors(dataViewBufferDesc.get.call(cur))
+        } catch {
+            backingByteLen = 0
+        }
+    }
     for (const desc of byteLengthDescriptors) {
         if (desc === undefined) continue
         try {
             const len: unknown = desc.get?.call(cur)
-            if (typeof len === 'number') return safeNonNegativeInt(len)
+            if (typeof len === 'number') return Math.max(safeNonNegativeInt(len), backingByteLen)
         } catch {
             // Internal slot mismatch; try next byte-backed intrinsic
         }
@@ -136,30 +177,58 @@ function pushOwnObjectKeys(
     return extraCount
 }
 
+interface InputBoundsTraversalState {
+    count: number
+    root: object
+    ancestors: object[] | undefined
+    active: WeakSet<object> | undefined
+}
+
 function pushObjectChildren(
     cur: object,
     stack: unknown[],
-    ancestors: object[],
-    active: WeakSet<object>
+    state: InputBoundsTraversalState
 ): void {
-    active.add(cur)
-    ancestors.push(cur)
+    if (cur === state.root) return
+    state.active ??= new WeakSet([state.root])
+    state.ancestors ??= []
+    state.active.add(cur)
+    state.ancestors.push(cur)
     stack.push(POP_ANCESTOR)
+}
+
+function visitNativeErrorNode(
+    cur: object,
+    maxElements: number,
+    state: InputBoundsTraversalState,
+    stack: unknown[]
+): boolean {
+    const msg: unknown = Reflect.get(cur, 'message')
+    const stk: unknown = Reflect.get(cur, 'stack')
+    const msgCost = typeof msg === 'string' && msg.length > 65_536 ? maxElements + 1 : 0
+    const stkCost = typeof stk === 'string' && stk.length > 65_536 ? maxElements + 1 : 0
+    state.count += 1 + msgCost + stkCost
+    if (state.count > maxElements) return true
+    pushObjectChildren(cur, stack, state)
+    const cause: unknown = Reflect.get(cur, 'cause')
+    if (cause !== null && typeof cause === 'object') stack.push(cause)
+    const aggErrors: unknown = Reflect.get(cur, 'errors')
+    if (aggErrors !== null && typeof aggErrors === 'object') stack.push(aggErrors)
+    state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
+    return state.count > maxElements
 }
 
 function visitInputContainerNode(
     cur: object,
     maxElements: number,
-    state: { count: number },
-    stack: unknown[],
-    ancestors: object[],
-    active: WeakSet<object>
+    state: InputBoundsTraversalState,
+    stack: unknown[]
 ): boolean {
     if (Array.isArray(cur)) {
         const arrLen = safeNonNegativeInt(cur.length)
         state.count += 1 + arrLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, ancestors, active)
+        pushObjectChildren(cur, stack, state)
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, arrLen)
         if (state.count > maxElements) return true
         const arr = cur as readonly unknown[]
@@ -174,7 +243,7 @@ function visitInputContainerNode(
     if (boxedStrLen !== null) {
         state.count += 1 + boxedStrLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, ancestors, active)
+        pushObjectChildren(cur, stack, state)
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, boxedStrLen)
         return state.count > maxElements
     }
@@ -182,7 +251,7 @@ function visitInputContainerNode(
     if (typedLen !== null) {
         state.count += 1 + typedLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, ancestors, active)
+        pushObjectChildren(cur, stack, state)
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, typedLen)
         return state.count > maxElements
     }
@@ -190,7 +259,7 @@ function visitInputContainerNode(
     if (byteLen !== null) {
         state.count += 1 + byteLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, ancestors, active)
+        pushObjectChildren(cur, stack, state)
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         return state.count > maxElements
     }
@@ -198,7 +267,7 @@ function visitInputContainerNode(
     if (mapData !== null) {
         state.count += 1 + mapData.size * 2
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, ancestors, active)
+        pushObjectChildren(cur, stack, state)
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         if (state.count > maxElements) return true
         for (const [k, v] of mapData.entries) {
@@ -211,7 +280,7 @@ function visitInputContainerNode(
     if (setData !== null) {
         state.count += 1 + setData.size
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, ancestors, active)
+        pushObjectChildren(cur, stack, state)
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         if (state.count > maxElements) return true
         for (const item of setData.values) {
@@ -219,7 +288,8 @@ function visitInputContainerNode(
         }
         return false
     }
-    pushObjectChildren(cur, stack, ancestors, active)
+    if (utilTypes.isNativeError(cur)) return visitNativeErrorNode(cur, maxElements, state, stack)
+    pushObjectChildren(cur, stack, state)
     state.count += 1
     if (state.count > maxElements) return true
     state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
@@ -277,16 +347,20 @@ export function canReuseInputBoundsMark(
  */
 export function exceedsMaxToolInputElements(value: unknown, maxElements: number): boolean {
     if (!Number.isFinite(maxElements) || maxElements < 0) return false
+    if (value === null || typeof value !== 'object') return maxElements < 1
     const stack: unknown[] = [value]
-    const ancestors: object[] = []
-    const active = new WeakSet()
-    const state = { count: 0 }
+    const state: InputBoundsTraversalState = {
+        count: 0,
+        root: value,
+        ancestors: undefined,
+        active: undefined,
+    }
 
     while (stack.length > 0) {
         const cur = stack.pop()
         if (cur === POP_ANCESTOR) {
-            const exited = ancestors.pop()
-            if (exited !== undefined) active.delete(exited)
+            const exited = state.ancestors?.pop()
+            if (exited !== undefined) state.active?.delete(exited)
             continue
         }
         if (cur === null || typeof cur !== 'object') {
@@ -294,9 +368,12 @@ export function exceedsMaxToolInputElements(value: unknown, maxElements: number)
             if (state.count > maxElements) return true
             continue
         }
-        if (active.has(cur)) continue
-        if (visitInputContainerNode(cur, maxElements, state, stack, ancestors, active)) {
+        if (state.active?.has(cur)) continue
+        if (visitInputContainerNode(cur, maxElements, state, stack)) {
             return true
+        }
+        if (cur === state.root && stack.length > 0 && state.active === undefined) {
+            state.active = new WeakSet([state.root])
         }
     }
     return false

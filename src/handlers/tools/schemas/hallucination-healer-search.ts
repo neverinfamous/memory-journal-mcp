@@ -180,6 +180,7 @@ const SEARCH_KEY_ALIAS_MAP: Record<string, string> = {
     validationStatus: 'validation_status',
     sessionId: 'session_id',
     maxContentChars: 'max_content_chars',
+    maxContentBytes: 'max_content_bytes',
     includeNeighbors: 'include_neighbors',
 }
 
@@ -268,6 +269,7 @@ const CANONICAL_SEARCH_KEYS = new Set([
     'exact_match',
     'compact',
     'max_content_chars',
+    'max_content_bytes',
     'include_neighbors',
     'include_highlights',
     'include_facets',

@@ -2,7 +2,7 @@
  * memory-journal-mcp — Error Type Definitions
  *
  * Standardized error types for the harmonized error handling system
- * across all MCP servers (db-mcp, postgres-mcp, mysql-mcp, memory-journal-mcp).
+ * for memory-journal-mcp.
  */
 
 /**

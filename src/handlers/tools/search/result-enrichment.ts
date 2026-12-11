@@ -1,19 +1,22 @@
 /**
  * Search Group — Post-Pagination Result Enrichment
  *
- * Handles `compact` projection, surrogate-safe `max_content_chars` truncation,
- * universal `include_highlights` hydration across FTS/trigram/hybrid modes,
- * and store-partitioned 1-hop `include_neighbors` attachment with preview fencing.
+ * Handles `compact` projection, surrogate-safe `max_content_chars` and code-point-safe
+ * `max_content_bytes` truncation, universal `include_highlights` hydration across
+ * FTS/trigram/hybrid modes, and store-partitioned 1-hop `include_neighbors` attachment.
  */
 
 import type { IDatabaseAdapter, NeighborSummary } from '../../../database/core/interfaces.js'
 import { extractPreview } from '../../resources/core/briefing/preview-helpers.js'
 import { sliceUntrustedInline } from '../../resources/fencing-helpers.js'
 import { sanitizeAuthor } from '../../../utils/security-utils.js'
+import { truncateUtf8BytesSafe, utf8ByteLength } from '../../../utils/utf8-budget.js'
 import type { EntryWithSource } from './helpers.js'
 
 const TERM_SPLIT_RE = /[\s"'`.,:;()[\]{}<>/\\|!?]+/
 const DEFAULT_COMPACT_MAX_CHARS = 300
+const TRUNCATION_ELLIPSIS = '…'
+const TRUNCATION_ELLIPSIS_UTF8_BYTES = 3
 const MAX_NEIGHBORS_PER_ENTRY = 5
 const MAX_TOTAL_NEIGHBORS = 100
 const NEIGHBOR_PREVIEW_MAX_CHARS = 120
@@ -188,15 +191,92 @@ export function buildUniversalHighlights(
     return out
 }
 
-/** Apply `compact` field stripping and/or surrogate-safe `max_content_chars` truncation. */
+export interface CompactAndTruncationOptions {
+    compact?: boolean | undefined
+    maxContentChars?: number | undefined
+    maxContentBytes?: number | undefined
+}
+
+function applyContentTruncation(
+    next: Record<string, unknown>,
+    originalContent: string,
+    maxChars: number | undefined,
+    maxBytes: number | undefined
+): void {
+    let candidate = originalContent
+    let wasTruncated = false
+
+    if (maxChars !== undefined && candidate.length > maxChars) {
+        candidate = truncateSurrogateSafe(candidate, maxChars)
+        wasTruncated = true
+    }
+    if (maxBytes !== undefined) {
+        if (!wasTruncated && candidate.length * 3 > maxBytes && utf8ByteLength(candidate) > maxBytes) {
+            wasTruncated = true
+        }
+        if (wasTruncated) {
+            const bodyByteBudget = Math.max(0, maxBytes - TRUNCATION_ELLIPSIS_UTF8_BYTES)
+            if (candidate.length * 3 > bodyByteBudget) {
+                candidate = truncateUtf8BytesSafe(candidate, bodyByteBudget)
+            }
+        }
+    }
+    if (wasTruncated) {
+        next['content'] = `${candidate}${TRUNCATION_ELLIPSIS}`
+        next['contentLength'] = originalContent.length
+        next['truncated'] = true
+    }
+}
+
+export function formatSingleCompactOrTruncatedEntry(
+    entry: object,
+    options: CompactAndTruncationOptions & { omitSource?: boolean }
+): Record<string, unknown> {
+    const isCompact = options.compact === true
+    const maxChars =
+        options.maxContentChars ?? (isCompact ? DEFAULT_COMPACT_MAX_CHARS : undefined)
+    const maxBytes = options.maxContentBytes
+    const content: unknown = Reflect.get(entry, 'content')
+    const timestamp: unknown = Reflect.get(entry, 'timestamp')
+    if (typeof content !== 'string' || typeof timestamp !== 'string') {
+        return { ...entry }
+    }
+    if (!isCompact && maxChars === undefined && maxBytes === undefined) {
+        return { ...entry }
+    }
+
+    const next: Record<string, unknown> = isCompact
+        ? {
+              content,
+              timestamp,
+              ...(options.omitSource === true ? {} : { source: Reflect.get(entry, 'source') }),
+          }
+        : {}
+    for (const [key, val] of Object.entries(entry)) {
+        if (isCompact) {
+            if (key === 'content' || key === 'timestamp' || key === 'source') continue
+            if (COMPACT_STRIPPABLE_NULL_KEY_SET.has(key) && (val === null || val === undefined)) {
+                continue
+            }
+        } else if (options.omitSource === true && key === 'source') {
+            continue
+        }
+        next[key] = val
+    }
+    applyContentTruncation(next, content, maxChars, maxBytes)
+    return next
+}
+
+/** Apply `compact` field stripping and/or surrogate-safe char + UTF-8 byte content truncation. */
 export function applyCompactAndTruncation(
     entries: EntryWithSource[],
-    options: { compact?: boolean | undefined; maxContentChars?: number | undefined }
+    options: CompactAndTruncationOptions
 ): EntryWithSource[] {
     const isCompact = options.compact === true
     const maxChars =
         options.maxContentChars ?? (isCompact ? DEFAULT_COMPACT_MAX_CHARS : undefined)
-    if (!isCompact && maxChars === undefined) return entries
+    const maxBytes = options.maxContentBytes
+    if (!isCompact && maxChars === undefined && maxBytes === undefined) return entries
 
     return entries.map((entry) => {
         let next: EntryWithSource
@@ -219,12 +299,7 @@ export function applyCompactAndTruncation(
         } else {
             next = { ...entry }
         }
-        if (maxChars !== undefined && next.content.length > maxChars) {
-            const fullLen = next.content.length
-            next.content = `${truncateSurrogateSafe(next.content, maxChars)}…`
-            next['contentLength'] = fullLen
-            next['truncated'] = true
-        }
+        applyContentTruncation(next, entry.content, maxChars, maxBytes)
         return next
     })
 }

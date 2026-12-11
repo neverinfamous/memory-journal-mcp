@@ -94,6 +94,7 @@ function isSelectiveTagFilter(db: EntriesSharedContext['db'], tags: string[] | u
 
 function computeNextSearchCursor(
     entries: JournalEntry[],
+    hasMore: boolean,
     limit: number,
     useFts: boolean,
     needsImportance: boolean,
@@ -101,7 +102,7 @@ function computeNextSearchCursor(
     offset: number,
     strategy: MatchStrategy | undefined
 ): string | undefined {
-    if (entries.length !== limit || limit <= 0) return undefined
+    if (!hasMore || limit <= 0) return undefined
     if (!useFts && !needsImportance && queryStr.length === 0) {
         const last = entries[entries.length - 1]
         return last !== undefined ? encodeCursor({ t: last.timestamp, id: last.id }) : undefined
@@ -111,6 +112,16 @@ function computeNextSearchCursor(
         ...(!useFts && queryStr.length > 0 ? { degraded: true as const } : {}),
         ...(strategy !== undefined ? { strategy } : {}),
     })
+}
+
+function hasValidSearchBounds(limit: number, offset: number, projectNumber: number | undefined): boolean {
+    return (
+        Number.isSafeInteger(limit) &&
+        limit > 0 &&
+        Number.isSafeInteger(offset) &&
+        offset >= 0 &&
+        (projectNumber === undefined || (Number.isSafeInteger(projectNumber) && projectNumber > 0))
+    )
 }
 
 function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
@@ -127,6 +138,10 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         ftsHitsLimit,
     } = args
     const { db, tagsMgr } = context
+    const limit = options?.limit ?? 10
+    if (!hasValidSearchBounds(limit, position.offset, options?.projectNumber)) {
+        return { entries: [], ...(strategy !== undefined ? { matchStrategy: strategy } : {}) }
+    }
     const needsImportance = options?.sortBy === 'importance' || options?.sortBy === 'blended'
     const hasAnchorPath = options?.anchorPath !== undefined && options.anchorPath.trim() !== ''
     const useSelectiveTagSeed =
@@ -145,14 +160,16 @@ function executeSearchQuery(args: ExecuteQueryArgs): SearchPage {
         ftsHitsLimit,
         useSelectiveTagSeed
     )
-    const rows = db.prepare(sql).all(params)
-    const entries = rowsToEntries(tagsMgr, rows)
+    const allRows = db.prepare(sql).all(params)
+    const hasMore = limit > 0 && allRows.length > limit
+    const entries = rowsToEntries(tagsMgr, hasMore ? allRows.slice(0, limit) : allRows)
     if (!needsImportance && options?.skipImportanceAttachment !== true && entries.length > 0) {
         attachImportanceScoresToEntries(context, entries, options?.workspaceId)
     }
     const nextCursor = computeNextSearchCursor(
         entries,
-        options?.limit ?? 10,
+        hasMore,
+        limit,
         useFts,
         needsImportance,
         queryStr,

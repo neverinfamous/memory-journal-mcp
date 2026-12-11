@@ -21,11 +21,8 @@ export function sliceForLogScrub(raw: string): string {
 }
 
 export function isCrossRealmError(value: unknown): value is Error {
-    const isErrFn: unknown = Reflect.get(Error, 'isError')
-    if (typeof isErrFn === 'function') {
-        return Reflect.apply(isErrFn, Error, [value]) === true
-    }
-    return value instanceof Error
+    if (typeof value !== 'object' || value === null) return false
+    return utilTypes.isNativeError(value) || value instanceof Error
 }
 
 export function isCrossRealmDate(value: unknown): value is Date {

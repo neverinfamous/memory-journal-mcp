@@ -168,7 +168,9 @@ export class HttpTransport {
             (msg) => logger.error(msg, { module: 'HTTP' })
         )
         const isLocalhost = isLoopbackHost(host)
-        const hasAuth = Boolean(authToken) || this.config.oauthEnabled === true
+        const hasAuth =
+            (typeof authToken === 'string' && authToken.trim() !== '') ||
+            this.config.oauthEnabled === true
         this.installHostValidation(host, isLocalhost, hasAuth)
 
         this.app.use((req: Request, res: Response, next: () => void) => {

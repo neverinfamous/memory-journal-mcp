@@ -100,6 +100,7 @@ function queryTeamDateRangeAndMerge(
     const formatted = applyCompactAndTruncation(merged, {
         compact: input.compact,
         maxContentChars: input.max_content_chars,
+        maxContentBytes: input.max_content_bytes,
     })
     return {
         success: true,
@@ -199,7 +200,11 @@ function executeDateRangeSearch(
 
     const formatted = applyCompactAndTruncation(
         personalEntries.entries.map((e) => ({ ...e, source: 'personal' as const })),
-        { compact: input.compact, maxContentChars: input.max_content_chars }
+        {
+            compact: input.compact,
+            maxContentChars: input.max_content_chars,
+            maxContentBytes: input.max_content_bytes,
+        }
     )
     return {
         success: true,

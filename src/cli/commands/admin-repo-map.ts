@@ -9,7 +9,6 @@ import type { z } from 'zod'
 import {
     generateRepoMapMarkdown,
 } from '../../handlers/resources/repo-map/generator.js'
-import { resolveOwnedDefaultProjectNumber } from '../../utils/write-scope.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -22,7 +21,10 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
     isForbiddenProjectKey,
+    resolveOwnedDefaultProjectNumber,
+    sameWorkspaceScope,
     uniqueWorkspaceForProject,
+    workspacesForProject,
 } from '../../utils/write-scope.js'
 import type { adminRepoMapOptionsSchema } from '../schemas.js'
 import { formatCliError } from './cli-output.js'
@@ -73,6 +75,14 @@ function resolveDefaultCliRepoTarget(
             repoPath: entry.path,
         }
     }
+    if (
+        registry !== undefined &&
+        Object.keys(registry).length > 0 &&
+        defaultWs.toLowerCase() !== 'default'
+    ) {
+        throw new Error(`Default workspace '${defaultWs}' is not registered in projectRegistry.`)
+    }
+    assertMatchingDefaultProject(explicitDefaultProject, defaultWs, undefined, registry)
     const ownedDefaultProj = resolveOwnedDefaultProjectNumber(serverOptions, defaultWs, registry)
     return {
         workspaceId: defaultWs,
@@ -85,7 +95,9 @@ export function assertMatchingDefaultProject(
     defaultProject: number | undefined,
     matched: string,
     entryProjectNumber: number | undefined,
-    registry: Record<string, { path?: string | undefined; project_number?: number | undefined }>
+    registry:
+        | Record<string, { path?: string | undefined; project_number?: number | undefined }>
+        | undefined
 ): void {
     if (defaultProject === undefined) return
     if (entryProjectNumber !== undefined && defaultProject !== entryProjectNumber) {
@@ -94,10 +106,11 @@ export function assertMatchingDefaultProject(
         )
     }
     if (entryProjectNumber === undefined) {
-        const ownerWs = uniqueWorkspaceForProject(defaultProject, registry)
-        if (ownerWs !== undefined && ownerWs !== matched) {
+        const owners = workspacesForProject(defaultProject, registry)
+        const foreignOwner = owners.find((ws) => !sameWorkspaceScope(ws, matched, registry))
+        if (foreignOwner !== undefined) {
             throw new Error(
-                `Conflicting --default-project ${String(defaultProject)}: already assigned to '${ownerWs}'.`
+                `Conflicting --default-project ${String(defaultProject)}: already assigned to '${foreignOwner}'.`
             )
         }
     }
@@ -115,7 +128,12 @@ export function resolveCliRepoTarget(
     if (wsArg === '') {
         throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
     }
-    if (repoArg !== undefined && wsArg !== undefined && repoArg.toLowerCase() !== wsArg.toLowerCase()) {
+    const registry = serverOptions.projectRegistry
+    if (
+        repoArg !== undefined &&
+        wsArg !== undefined &&
+        !sameWorkspaceScope(repoArg, wsArg, registry)
+    ) {
         throw new Error(`Conflicting --repo '${repoArg}' and --workspace '${wsArg}' options.`)
     }
     const requested = repoArg ?? wsArg
@@ -127,7 +145,6 @@ export function resolveCliRepoTarget(
         )
     }
 
-    const registry = serverOptions.projectRegistry
     if (requested !== undefined && requested !== '') {
         const numMatch = /^#?(\d+)$/.exec(requested)
         const parsedNum =
@@ -151,6 +168,7 @@ export function resolveCliRepoTarget(
             }
         }
         if (requested.toLowerCase() === 'default') {
+            assertMatchingDefaultProject(options.defaultProject, 'default', undefined, registry)
             const projectNumber = resolveOwnedDefaultProjectNumber(serverOptions, 'default', registry)
             return {
                 workspaceId: 'default',
@@ -161,6 +179,7 @@ export function resolveCliRepoTarget(
         if (registry !== undefined && Object.keys(registry).length > 0) {
             throw new Error(`Project '${requested}' is not registered in projectRegistry.`)
         }
+        assertMatchingDefaultProject(options.defaultProject, requested, undefined, registry)
         const projectNumber = resolveOwnedDefaultProjectNumber(serverOptions, requested, registry)
         return {
             workspaceId: requested,
@@ -194,22 +213,19 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
 
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false
-    let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
-    let serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
-    if (includeAnchors) {
-        const opened = await getDb(options, command)
-        db = opened.db
-        serverOptions = opened.serverOptions
-    } else {
-        serverOptions = resolveCliServerOptions(options, command).serverOptions
-        if (options.dumpConfig === true) {
-            const { dumpConfigAndExit } = await import('../dump-config.js')
-            dumpConfigAndExit(serverOptions)
-        }
+    const { serverOptions } = resolveCliServerOptions(options, command)
+    if (options.dumpConfig === true) {
+        const { dumpConfigAndExit } = await import('../dump-config.js')
+        dumpConfigAndExit(serverOptions)
     }
+    let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
     let exitCode = 0
     try {
         const target = resolveCliRepoTarget(options, serverOptions)
+        if (includeAnchors) {
+            const opened = await getDb(options, command)
+            db = opened.db
+        }
         const anchors =
             includeAnchors && db !== undefined && typeof db.getRepoMapAnchors === 'function'
                 ? db.getRepoMapAnchors(target.workspaceId, target.projectNumber)

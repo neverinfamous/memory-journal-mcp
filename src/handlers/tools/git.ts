@@ -53,7 +53,7 @@ export {
 const MaxUnreleasedCountSchema = z.number().int().positive().max(5000)
 const MaxPatternCommitsSchema = z.number().int().positive().max(10000)
 const OptionalStrictProjectNumberSchema = StrictProjectNumberSchema.optional()
-const CheckEntryStalenessOutputSchema = z
+export const CheckEntryStalenessOutputSchema = z
     .object({
         success: z.boolean().optional(),
         results: z
@@ -66,6 +66,15 @@ const CheckEntryStalenessOutputSchema = z
                     commitsSince: z.number(),
                     isDeleted: z.boolean(),
                     error: z.string().optional(),
+                })
+            )
+            .optional(),
+        impacted_entries: z
+            .array(
+                z.object({
+                    entry_id: z.number(),
+                    relationship_type: z.string(),
+                    source_entry_id: z.number(),
                 })
             )
             .optional(),

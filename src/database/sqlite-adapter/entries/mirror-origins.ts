@@ -29,8 +29,8 @@ function hasOriginColumn(db: Database): boolean {
  */
 export function getMirrorOrigins(db: Database, entryIds: readonly number[]): Map<number, number> {
     const origins = new Map<number, number>()
-    if (entryIds.length === 0 || !hasOriginColumn(db)) return origins
-    const unique = Array.from(new Set(entryIds))
+    const unique = Array.from(new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0)))
+    if (unique.length === 0 || !hasOriginColumn(db)) return origins
     for (const { placeholders, params } of bucketInParams(unique)) {
         const rows = db
             .prepare<unknown[], { id: number; originPersonalId: number }>(

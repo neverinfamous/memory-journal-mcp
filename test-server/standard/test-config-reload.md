@@ -50,7 +50,7 @@ It ensures that the `update_configuration` tool properly updates the configurati
 ## Step 3: Verify Runtime State & Filter Enforcement
 
 1. Read `memory://briefing` again:
-   - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).
+   - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Decision conflicts`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).
 2. Read `memory://health` (and re-inspect `tools/list` where supported):
    - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 95` out of `112`, since `update_configuration` stays always enabled).
 3. Call an excluded `-admin` tool directly (e.g. `list_projects({ use_test_db: true })`):

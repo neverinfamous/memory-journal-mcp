@@ -6,6 +6,7 @@ import { resolveIssueUrl } from '../../../utils/github-helpers.js'
 import {
     buildCreateEntryInput,
     executeGetEntryById,
+    formatCompactEntryPayload,
     indexCreatedEntry,
     recordTeamShareOutcome,
     resolveAndApplyCreateLinks,
@@ -185,10 +186,24 @@ function executeGetRecentEntries(
             input.offset,
             input.exclude_tags
         )
+        const needsProjection =
+            input.compact ||
+            input.max_content_chars !== undefined ||
+            input.max_content_bytes !== undefined
+        const entries = needsProjection
+            ? result.entries.map((e) =>
+                  formatCompactEntryPayload(
+                      e,
+                      input.compact,
+                      input.max_content_chars,
+                      input.max_content_bytes
+                  )
+              )
+            : result.entries
         return {
             success: true,
-            entries: result.entries,
-            count: result.entries.length,
+            entries,
+            count: entries.length,
             next_cursor: result.nextCursor,
             hasMore: !!result.nextCursor,
         }

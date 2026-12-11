@@ -7,7 +7,6 @@ import type { RpcRequest, RpcResponse } from './types.js'
 import { runWithRpcExecutionOverrides, type RpcExecutionOverrides } from './rpc-context.js'
 import {
     markValidatedToolInput,
-    exceedsMaxToolInputElements,
     resolveEffectiveMaxToolInputElements,
 } from '../utils/tool-input-bounds.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
@@ -163,10 +162,18 @@ function isRpcMethodAllowed(
         : allowedMethods.has(method)
 }
 
+function countOwnKeys(obj: Record<string, unknown>): number {
+    let count = 0
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k)) count++
+    }
+    return count
+}
+
 function canReuseRpcBoundsMark(rawArg: unknown, interceptedArg: unknown): boolean {
     if (rawArg === interceptedArg) return true
     if (!isRecord(rawArg) || !isRecord(interceptedArg)) return false
-    if (Object.keys(interceptedArg).length > Object.keys(rawArg).length) return false
+    if (countOwnKeys(interceptedArg) > countOwnKeys(rawArg)) return false
     for (const k in interceptedArg) {
         if (!Object.hasOwn(interceptedArg, k)) continue
         const val = interceptedArg[k]
@@ -185,22 +192,14 @@ function prepareSafeRpcArgs(
     const rawArgs = Array.isArray(req.args) ? req.args : []
     if (rawArgs.length === 0) return { ok: true, args: rawArgs }
     const maxElements = resolveEffectiveMaxToolInputElements(configuredMaxToolInputElements)
-    if (exceedsMaxToolInputElements(rawArgs, maxElements)) {
-        return {
-            ok: false,
-            result: {
-                success: false,
-                error: `Tool input exceeds maximum of ${String(maxElements)} elements.`,
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                recoverable: false,
-            },
-        }
-    }
     const byteLimitErr = checkSerializedByteLimit(
         rawArgs,
         MAX_RPC_ARGS_BYTES,
-        `Tool input exceeds maximum serialized size of ${String(MAX_RPC_ARGS_BYTES)} bytes.`
+        `Tool input exceeds maximum serialized size of ${String(MAX_RPC_ARGS_BYTES)} bytes.`,
+        {
+            maxElements,
+            errorMsg: `Tool input exceeds maximum of ${String(maxElements)} elements.`,
+        }
     )
     if (byteLimitErr !== null) {
         return {
@@ -292,7 +291,7 @@ export function createHostRpcMessageHandler(
                 id: msg.id,
                 result: {
                     success: false,
-                    error: `Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests`,
+                    error: `🛠️ AUTONOMOUS HEALING: Too many concurrent RPC calls: exceeds maximum of ${String(MAX_CONCURRENT_RPC_CALLS)} in-flight requests. Chunk Promise.all batches to <= 16 concurrent mj.* calls (or iterate sequentially).`,
                     code: 'VALIDATION_ERROR',
                     category: 'validation',
                     recoverable: true,

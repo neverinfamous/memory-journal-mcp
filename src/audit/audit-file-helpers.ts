@@ -1,6 +1,5 @@
 /**
  * Symlink-safe filesystem, backward-seek, and rotation helpers for `audit-logger.ts`.
- * Extracted from `audit-query-helpers.ts` to keep file lengths <= 450 lines.
  */
 
 import { constants as fsConstants } from 'node:fs'
@@ -150,7 +149,7 @@ export async function searchAuditFileBackward(
     if (remainingLimit <= 0) {
         return { skippedLines: 0, limitReached: true }
     }
-    if (await isUnsafeSymlinkOrSpecialFile(filePath)) {
+    if (fsConstants.O_NOFOLLOW === undefined && (await isUnsafeSymlinkOrSpecialFile(filePath))) {
         return { skippedLines: 0, limitReached: false }
     }
     let fh: Awaited<ReturnType<typeof open>>
@@ -184,14 +183,24 @@ export async function searchAuditFileBackward(
  * preventing symlink TOCTOU races between `lstat` and path-based `appendFile`/`chmod`.
  */
 export async function appendRegularFileNoFollow(filePath: string, payload: string): Promise<void> {
-    if (await isUnsafeSymlinkOrSpecialFile(filePath)) {
+    if (fsConstants.O_NOFOLLOW === undefined && (await isUnsafeSymlinkOrSpecialFile(filePath))) {
         throw new Error(`Refusing to write log to symlink or non-regular file: ${filePath}`)
     }
-    const fh = await open(
-        filePath,
-        fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0),
-        0o600
-    )
+    let fh: Awaited<ReturnType<typeof open>>
+    try {
+        fh = await open(
+            filePath,
+            fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0),
+            0o600
+        )
+    } catch (err: unknown) {
+        if (getErrnoCode(err) === 'ELOOP') {
+            throw new Error(`Refusing to write log to symlink or non-regular file: ${filePath}`, {
+                cause: err,
+            })
+        }
+        throw err
+    }
     try {
         const info = await fh.stat()
         if (!info.isFile()) {

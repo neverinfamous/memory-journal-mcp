@@ -24,6 +24,7 @@ import { isRecord } from '../../../utils/type-guards.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
+import { generateFenceNonce, isValidFenceNonce } from '../../../utils/security-utils.js'
 import { setFallbackProjectRegistryLoader } from '../../../codemode/normalizers/generic-field-aliases.js'
 import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
 import type { ServerContext, ServerOptions } from '../types.js'
@@ -202,17 +203,19 @@ async function runWithBoundToolContext(
     request: unknown,
     extra: unknown
 ): Promise<unknown> {
+    const needsFenceNonce = !isValidFenceNonce(existingReqCtx?.fenceNonce)
     const needsHealingOverride = !healingEnabled && existingReqCtx?.agentHealing !== false
     const needsRegistryBind =
         boundRegistry !== undefined &&
         (existingReqCtx?.hasProjectRegistry !== true ||
             existingReqCtx.projectRegistry !== boundRegistry)
-    if (!needsHealingOverride && !needsRegistryBind) {
+    if (!needsFenceNonce && !needsHealingOverride && !needsRegistryBind) {
         return originalHandler(request, extra)
     }
     return requestContextStorage.run(
         {
             ...(existingReqCtx ?? {}),
+            ...(needsFenceNonce ? { fenceNonce: generateFenceNonce() } : {}),
             ...(needsHealingOverride ? { agentHealing: false } : {}),
             ...(needsRegistryBind
                 ? { hasProjectRegistry: true, projectRegistry: boundRegistry }
@@ -220,6 +223,32 @@ async function runWithBoundToolContext(
         },
         () => originalHandler(request, extra)
     )
+}
+
+function dispatchUnknownToolWithNonce(
+    unknownToolName: string,
+    rawArgs: unknown,
+    healingEnabled: boolean,
+    prompts: PromptDefinition[],
+    context: ServerContext,
+    options: ServerOptions,
+    allTools: ToolRegistration[],
+    allToolNames: Set<string>,
+    customToolHandlerConfig: ToolHandlerConfig
+): Promise<unknown> {
+    const normalizedToolArgs = isRecord(rawArgs) ? rawArgs : {}
+    const existingUnknownCtx = getRequestContext()
+    const runUnknown = (): Promise<unknown> =>
+        handleUnknownTool(
+            unknownToolName, normalizedToolArgs, healingEnabled, prompts,
+            context, options, allTools, allToolNames, customToolHandlerConfig
+        )
+    return isValidFenceNonce(existingUnknownCtx?.fenceNonce)
+        ? runUnknown()
+        : requestContextStorage.run(
+              { ...(existingUnknownCtx ?? {}), fenceNonce: generateFenceNonce() },
+              runUnknown
+          )
 }
 
 async function executeInterceptedToolCall(
@@ -273,9 +302,8 @@ async function executeInterceptedToolCall(
         applyCreateWorkspaceScope(params, customToolHandlerConfig, liveBriefing, context.runtime)
 
         if (params?.name !== undefined && params.name !== '' && !allToolNames.has(params.name)) {
-            const normalizedToolArgs = isRecord(params.arguments) ? params.arguments : {}
-            return await handleUnknownTool(
-                params.name, normalizedToolArgs, healingEnabled, prompts,
+            return await dispatchUnknownToolWithNonce(
+                params.name, params.arguments, healingEnabled, prompts,
                 context, options, allTools, allToolNames, customToolHandlerConfig
             )
         }

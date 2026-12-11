@@ -5,10 +5,8 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type * as vm from 'node:vm'
-import { readProjectRegistryPayload } from './registry-state.js'
 import {
     parseNestedStringContextPayload,
-    parseStringContextPayload,
 } from '../shared-context-parsers.js'
 import { runWithNestedRpcOverrides, type ScopedRpcOverrides } from './nested-exec-runner.js'
 import type { ExecutionLifecycleState } from './sandbox-globals.js'
@@ -16,11 +14,9 @@ import { getOrCompileVmScript, validateAndWrapNestedCode } from './script-and-me
 import {
     dispatchSynthesizedNestedEntry,
     enforceNestedResultLimit,
-    extractNestedAutoVersion,
     extractNestedContextRecord,
     extractNestedMaxResultSize,
     extractNestedSessionId,
-    extractNestedTimeoutMs,
     hasExplicitNestedEntryId,
     invokeShimGroupMethod,
     mergeNestedSynthesizedScope,
@@ -31,12 +27,12 @@ import {
 } from './nested-exec-payload.js'
 import { resolveSnapshottedNestedArgs } from './nested-exec-snapshot-helpers.js'
 import {
-    isPlainRecord,
-    isProjectStringValue,
-    parseProjectNumberCandidate,
-    readNarrowedWorkspace,
+    extractNestedTimeoutMs,
     resolveNestedBooleanFlag,
-    uniqueWorkspaceForProjectNum,
+    resolveNestedNarrowedScope,
+    resolveOptionalNestedBooleanFlag,
+} from './nested-exec-flags.js'
+import {
     validateNestedExecScope,
 } from './nested-exec-validation.js'
 
@@ -79,76 +75,17 @@ export interface SandboxExecutorOptions {
     nestedDepth?: number
 }
 
-function resolveNestedNarrowedScope(
-    argRec: Record<string, unknown> | undefined,
-    pinnedWorkspace: string | undefined,
-    pinnedProjectNumber: number | undefined,
-    projectRegistryRaw: unknown,
-    preParsedContext?: Record<string, unknown>
-): { workspaceId?: string; projectNumber?: number } {
-    if (
-        argRec === undefined ||
-        (pinnedWorkspace !== undefined && pinnedProjectNumber !== undefined)
-    ) {
-        return {}
-    }
-    const registry = readProjectRegistryPayload(projectRegistryRaw)
-    const rawCtx = argRec['context']
-    const ctxRec = isPlainRecord(rawCtx)
-        ? rawCtx
-        : typeof rawCtx === 'string'
-          ? (preParsedContext ?? parseStringContextPayload(rawCtx))
-          : undefined
-    const sources = ctxRec !== undefined ? [argRec, ctxRec] : [argRec]
-    let workspaceId =
-        pinnedWorkspace === undefined ? readNarrowedWorkspace(sources, registry) : undefined
-
-    let projectNumber: number | undefined
-    if (pinnedProjectNumber === undefined) {
-        for (const src of sources) {
-            for (const key of ['project_number', 'projectNumber', 'project_id', 'projectId', 'project'] as const) {
-                const rawProj = src[key]
-                if (rawProj === undefined || rawProj === null || rawProj === '') continue
-                if (key === 'project' && isProjectStringValue(rawProj)) continue
-                const parsed = parseProjectNumberCandidate(rawProj, registry)
-                if (parsed !== null) {
-                    projectNumber = parsed
-                    break
-                }
-            }
-            if (projectNumber !== undefined) break
-        }
-        if (projectNumber === undefined && workspaceId !== undefined && workspaceId.toLowerCase() !== 'default') {
-            const regProj = registry?.[workspaceId]?.project_number
-            if (typeof regProj === 'number' && Number.isSafeInteger(regProj) && regProj > 0) {
-                projectNumber = regProj
-            }
-        }
-    }
-    if (workspaceId === undefined && pinnedWorkspace === undefined) {
-        const effectiveProj = projectNumber ?? pinnedProjectNumber
-        if (effectiveProj !== undefined) {
-            workspaceId = uniqueWorkspaceForProjectNum(effectiveProj, registry)
-        }
-    }
-
-    return {
-        ...(workspaceId !== undefined ? { workspaceId } : {}),
-        ...(projectNumber !== undefined ? { projectNumber } : {}),
-    }
-}
-
 function buildIsolationOverrides(
     argRec: Record<string, unknown> | undefined,
     timeoutMs: number,
     outerMaxResultSize: number | undefined,
     narrowed: { workspaceId?: string; projectNumber?: number },
+    autoVersion: boolean | undefined,
     preParsedContext?: Record<string, unknown>
 ): NestedExecIsolationOverrides | undefined {
     const nestedTimeout = extractNestedTimeoutMs(argRec, timeoutMs)
     const nestedContext = extractNestedContextRecord(argRec, preParsedContext)
     const sessionId = extractNestedSessionId(argRec, preParsedContext)
-    const autoVersion = extractNestedAutoVersion(argRec)
     const maxResultSize = extractNestedMaxResultSize(argRec, outerMaxResultSize, preParsedContext)
     const res: NestedExecIsolationOverrides = {
         ...(nestedTimeout !== undefined ? { timeoutMs: nestedTimeout } : {}),
@@ -363,6 +300,10 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
         p.argRec, 'usetestdb', "Conflicting values provided for 'use_test_db' and 'useTestDb'."
     )
     if ('error' in testDbRes) return { success: false, error: testDbRes.error, code: 'VALIDATION_ERROR' }
+    const autoVerRes = resolveOptionalNestedBooleanFlag(
+        p.argRec, 'autoversion', "Conflicting values provided for 'auto_version' and 'autoVersion'."
+    )
+    if ('error' in autoVerRes) return { success: false, error: autoVerRes.error, code: 'VALIDATION_ERROR' }
     const effectiveReadonly = p.readonlyMode === true || roRes.value
     const effectiveDryRun = p.dryRunMode === true || dryRes.value
     const effectiveUseTestDb = p.useTestDbMode === true || testDbRes.value
@@ -372,7 +313,7 @@ async function runValidatedNestedCall(p: ExecuteValidatedNestedParams): Promise<
     const narrowed = resolveNestedNarrowedScope(
         p.argRec, p.pinnedWorkspace, p.pinnedProjectNumber, p.projectRegistryRaw, preParsedContext
     )
-    const isolation = buildIsolationOverrides(p.argRec, p.timeoutMs, p.maxResultSize, narrowed, preParsedContext)
+    const isolation = buildIsolationOverrides(p.argRec, p.timeoutMs, p.maxResultSize, narrowed, autoVerRes.value, preParsedContext)
     const fastPathRpcOverrides = buildFastPathRpcOverrides(
         p, narrowed, effectiveReadonly, effectiveDryRun, effectiveUseTestDb, isolation
     )

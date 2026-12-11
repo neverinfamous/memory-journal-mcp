@@ -75,7 +75,7 @@ describe('Pass 136 Performance Audit Remediations', () => {
                 'fts_content',
                 ['perfor']
             )
-            expect(builtFts.sql).toContain('FROM fts_hits fts CROSS JOIN memory_journal e ON e.id = fts.entry_id')
+            expect(builtFts.sql).toContain('FROM fts_hits e LEFT JOIN rel_stats rs ON e.entry_id = rs.entry_id')
             expect(builtFts.sql).toContain("mj.content LIKE '%' || ? || '%'")
 
             const builtSelective = buildSearchQuery(
@@ -223,7 +223,7 @@ describe('Pass 136 Performance Audit Remediations', () => {
         await mgr.closeIssue('owner', 'repo', 7)
         expect(client.getCached('issue-comments:owner:repo:7')).toBeUndefined()
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
         const promptDir = makeTempDir('mj-p136-prompt')
         const promptDb = new DatabaseAdapter(path.join(promptDir, 'prompt.db'), {
             projectRegistry: {},

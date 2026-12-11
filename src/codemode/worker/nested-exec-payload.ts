@@ -10,9 +10,8 @@ import { isCallable, isObjectOrFunction } from './result-proxy-aliases.js'
 import { serializeAndEnforceEgress } from './result-compactor.js'
 import {
     appendOptionalQuerySearchFields,
-    normalizeUserContextPayload,
     parseByteSizeValue,
-    parseStringContextPayload,
+    parseNestedStringContextPayload,
 } from '../shared-context-parsers.js'
 import { matchesNormalizedModeFlagKey } from './nested-exec-validation.js'
 
@@ -203,30 +202,7 @@ export function dispatchSynthesizedNestedEntry(
     return invokeCreateEntry(nextPayload)
 }
 
-/**
- * Extracts and clamps nested `timeout` / `timeout_ms` / `timeoutMs` against the outer timeout budget.
- */
-export function extractNestedTimeoutMs(
-    argRec: Record<string, unknown> | undefined,
-    outerTimeoutMs: number
-): number | undefined {
-    if (argRec === undefined) return undefined
-    const raw = argRec['timeout'] ?? argRec['timeout_ms'] ?? argRec['timeoutMs']
-    const num =
-        typeof raw === 'number'
-            ? raw
-            : typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw.trim())
-              ? Number(raw.trim())
-              : Number.NaN
-    if (!Number.isFinite(num) || num <= 0) return undefined
-    const safeOuter =
-        Number.isFinite(outerTimeoutMs) && outerTimeoutMs > 0 ? Math.max(1, Math.ceil(outerTimeoutMs)) : 1
-    return Math.min(safeOuter, Math.max(1, Math.ceil(num)))
-}
-
-function isNestedPlainRecord(val: unknown): val is Record<string, unknown> {
-    return typeof val === 'object' && val !== null && !Array.isArray(val)
-}
+export { extractNestedTimeoutMs } from './nested-exec-flags.js'
 
 const MAX_NESTED_CONTEXT_BYTES = 128 * 1024
 
@@ -241,12 +217,15 @@ export function extractNestedContextRecord(
     if (argRec === undefined) return undefined
     const rawCtx = argRec['context']
     if (rawCtx === undefined || rawCtx === null) return undefined
-    if (isNestedPlainRecord(rawCtx)) return { ...rawCtx }
+    if (isRecord(rawCtx)) return { ...rawCtx }
     if (typeof rawCtx === 'string') {
         if (Buffer.byteLength(rawCtx, 'utf8') > MAX_NESTED_CONTEXT_BYTES) {
             throw new Error(`Nested executeCode context exceeds maximum ${String(MAX_NESTED_CONTEXT_BYTES)} bytes`)
         }
-        return preParsedContext !== undefined ? { ...preParsedContext } : parseStringContextPayload(rawCtx)
+        if (preParsedContext !== undefined) return { ...preParsedContext }
+        const parsed = parseNestedStringContextPayload(rawCtx)
+        if (!parsed.ok) throw new Error(parsed.error)
+        return parsed.value
     }
     return { value: rawCtx, raw: rawCtx }
 }
@@ -260,25 +239,21 @@ export function extractNestedSessionId(
     const raw = argRec['session_id'] ?? argRec['sessionId']
     if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
     const rawCtx = argRec['context']
-    const ctx = isNestedPlainRecord(rawCtx)
-        ? rawCtx
-        : typeof rawCtx === 'string'
-          ? (preParsedContext ?? parseStringContextPayload(rawCtx))
-          : undefined
+    let ctx: Record<string, unknown> | undefined
+    if (isRecord(rawCtx)) {
+        ctx = rawCtx
+    } else if (typeof rawCtx === 'string') {
+        if (preParsedContext !== undefined) {
+            ctx = preParsedContext
+        } else {
+            const parsed = parseNestedStringContextPayload(rawCtx)
+            ctx = parsed.ok ? parsed.value : undefined
+        }
+    }
     if (ctx !== undefined) {
         const ctxRaw = ctx['session_id'] ?? ctx['sessionId']
         if (typeof ctxRaw === 'string' && ctxRaw.trim() !== '') return ctxRaw.trim()
     }
-    return undefined
-}
-
-/** Extracts boolean `auto_version` / `autoVersion` from nested `executeCode` arguments when provided. */
-export function extractNestedAutoVersion(
-    argRec: Record<string, unknown> | undefined
-): boolean | undefined {
-    if (argRec === undefined) return undefined
-    if (typeof argRec['auto_version'] === 'boolean') return argRec['auto_version']
-    if (typeof argRec['autoVersion'] === 'boolean') return argRec['autoVersion']
     return undefined
 }
 
@@ -292,35 +267,48 @@ export function extractNestedMaxResultSize(
     preParsedContext?: Record<string, unknown>
 ): number | undefined {
     if (argRec === undefined) return undefined
-    const nestedCtxRaw = argRec['context']
-    const nestedCtx =
-        preParsedContext ??
-        (isNestedPlainRecord(nestedCtxRaw) || typeof nestedCtxRaw === 'string'
-            ? normalizeUserContextPayload(nestedCtxRaw)
-            : undefined)
-    const direct = parseByteSizeValue(
+    const directArg = parseByteSizeValue(
         argRec['max_result_size'] ??
             argRec['maxResultSize'] ??
             argRec['max_result_size_bytes'] ??
             argRec['maxResultSizeBytes'] ??
             argRec['max_bytes'] ??
-            argRec['maxBytes'] ??
-            nestedCtx?.['max_result_size'] ??
-            nestedCtx?.['maxResultSize'] ??
-            nestedCtx?.['max_result_size_bytes'] ??
-            nestedCtx?.['maxResultSizeBytes'] ??
-            nestedCtx?.['max_bytes'] ??
-            nestedCtx?.['maxBytes'],
+            argRec['maxBytes'],
         'b'
     )
-    const kb = parseByteSizeValue(
-        argRec['max_result_size_kb'] ??
-            argRec['maxResultSizeKb'] ??
-            nestedCtx?.['max_result_size_kb'] ??
-            nestedCtx?.['maxResultSizeKb'],
+    const kbArg = parseByteSizeValue(
+        argRec['max_result_size_kb'] ?? argRec['maxResultSizeKb'],
         'kb'
     )
-    const requested = direct ?? kb
+    let requested = directArg ?? kbArg
+    if (requested === undefined) {
+        const nestedCtxRaw = argRec['context']
+        let nestedCtx: Record<string, unknown> | undefined = preParsedContext
+        if (nestedCtx === undefined) {
+            if (isRecord(nestedCtxRaw)) {
+                nestedCtx = nestedCtxRaw
+            } else if (typeof nestedCtxRaw === 'string') {
+                const parsed = parseNestedStringContextPayload(nestedCtxRaw)
+                nestedCtx = parsed.ok ? parsed.value : undefined
+            }
+        }
+        if (nestedCtx !== undefined) {
+            const directCtx = parseByteSizeValue(
+                nestedCtx['max_result_size'] ??
+                    nestedCtx['maxResultSize'] ??
+                    nestedCtx['max_result_size_bytes'] ??
+                    nestedCtx['maxResultSizeBytes'] ??
+                    nestedCtx['max_bytes'] ??
+                    nestedCtx['maxBytes'],
+                'b'
+            )
+            const kbCtx = parseByteSizeValue(
+                nestedCtx['max_result_size_kb'] ?? nestedCtx['maxResultSizeKb'],
+                'kb'
+            )
+            requested = directCtx ?? kbCtx
+        }
+    }
     if (requested === undefined) return undefined
     const ceiling =
         outerMaxResultSize !== undefined && outerMaxResultSize > 0
@@ -368,7 +356,7 @@ export function mergeNestedSynthesizedScope(
     pinnedProjectNumber: number | undefined,
     preParsedContext?: Record<string, unknown>
 ): unknown {
-    if (!isNestedPlainRecord(payload)) return payload
+    if (!isRecord(payload)) return payload
     const merged: Record<string, unknown> = { ...payload }
     for (const key in merged) {
         if (!Object.hasOwn(merged, key)) continue
@@ -411,6 +399,7 @@ export async function raceWithSandboxTimeout<T>(
         handle.unref()
         activeTimers?.add(handle)
     })
+    void promise.catch(() => undefined)
     try {
         return await Promise.race([promise, timeoutPromise])
     } finally {
@@ -439,7 +428,7 @@ export function enforceNestedResultLimit(rawResult: unknown, maxResultSize: numb
 
 /** True when a nested entry shortcut payload targets an existing entry for update. */
 export function hasExplicitNestedEntryId(payload: unknown): boolean {
-    if (!isNestedPlainRecord(payload)) return false
+    if (!isRecord(payload)) return false
     const idVal = payload['entry_id'] ?? payload['entryId'] ?? payload['id']
     return idVal !== undefined && idVal !== null
 }

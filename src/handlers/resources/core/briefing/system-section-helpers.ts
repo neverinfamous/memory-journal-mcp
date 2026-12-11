@@ -14,6 +14,7 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
+import { logger } from '../../../../utils/logger.js'
 import { fenceNonCanonicalRefOrKey } from '../../../../utils/security-utils.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { sliceUntrustedInline } from '../../fencing-helpers.js'
@@ -98,7 +99,11 @@ function parseCommitImpactTrailer(raw: string | undefined): number | undefined {
     return Number.isFinite(num) ? num : undefined
 }
 
-export function parseGitCommitLines(out: string, commitCount: number): GitHistorySummary {
+export function parseGitCommitLines(
+    out: string,
+    commitCount: number,
+    fence = true
+): GitHistorySummary {
     const lines = out
         .split('\n')
         .map((l) => l.trim())
@@ -114,7 +119,8 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
         const line = lines[i] ?? ''
         const usesUs = line.includes('\x1f')
         const parts = usesUs ? line.split('\x1f') : line.split('|')
-        const hash = fenceNonCanonicalRefOrKey((parts[0] ?? '').trim())
+        const rawHash = (parts[0] ?? '').trim()
+        const hash = fence ? fenceNonCanonicalRefOrKey(rawHash) : rawHash
         const lastPart = (parts[parts.length - 1] ?? '').trim()
         const impactTrailer =
             usesUs && parts.length >= 3 ? parseCommitImpactTrailer(lastPart) : undefined
@@ -142,14 +148,14 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
             }
         }
         if (filteredCommits.length < cap && !isBadgeNoiseCommitSubject(subject)) {
+            const clippedSubject = clipPreview(subject, MAX_COMMIT_SUBJECT_LEN)
             filteredCommits.push({
                 hash,
                 ...(commitType !== undefined ? { type: commitType } : {}),
                 isBreaking,
-                message: sliceUntrustedInline(
-                    clipPreview(subject, MAX_COMMIT_SUBJECT_LEN),
-                    MAX_COMMIT_SUBJECT_LEN + 1
-                ),
+                message: fence
+                    ? sliceUntrustedInline(clippedSubject, MAX_COMMIT_SUBJECT_LEN + 1)
+                    : clippedSubject,
             })
         }
     }
@@ -162,6 +168,18 @@ export function parseGitCommitLines(out: string, commitCount: number): GitHistor
             avgConfidence: 1.0,
         },
         commits: filteredCommits,
+    }
+}
+
+/** Fence cached raw git commit fields with the active request's nonce on each read. */
+export function fenceGitHistorySummary(summary: GitHistorySummary): GitHistorySummary {
+    return {
+        ...summary,
+        commits: summary.commits.map((c) => ({
+            ...c,
+            hash: fenceNonCanonicalRefOrKey(c.hash),
+            message: sliceUntrustedInline(c.message, MAX_COMMIT_SUBJECT_LEN + 1),
+        })),
     }
 }
 
@@ -193,7 +211,8 @@ export function formatBriefingLocalTime(now = new Date()): string {
  */
 export async function fetchGitHistoryFromRepoAsync(
     root: string,
-    commitCount: number
+    commitCount: number,
+    fence = true
 ): Promise<GitHistorySummary> {
     const fetchLimit = Math.max(1, commitCount) + BADGE_NOISE_FETCH_BUFFER
     const { stdout } = await execFileAsync(
@@ -214,7 +233,7 @@ export async function fetchGitHistoryFromRepoAsync(
             env: getSanitizedGitEnv(),
         }
     )
-    return parseGitCommitLines(stdout, commitCount)
+    return parseGitCommitLines(stdout, commitCount, fence)
 }
 
 async function isSafeCodeMapCandidateAsync(
@@ -252,16 +271,86 @@ export async function readCodeMapPathAsync(root: string | null): Promise<string 
     return checks.find((p): p is NonNullable<typeof p> => p !== null) ?? null
 }
 
+/**
+ * Safely read at most `maxBytes` from a non-symlink regular file under `root`
+ * without excluding `.test-output` or `coverage` via `IGNORED_DIR_NAMES`.
+ */
+export async function readContainedBoundedFileAsync(
+    root: string,
+    relSegments: readonly string[],
+    maxBytes: number,
+    mode: 'prefix' | 'exact',
+    label?: string
+): Promise<string | null> {
+    if (relSegments.length === 0) return null
+    const canonicalRoot = await fsPromises.realpath(root).catch(() => null)
+    if (canonicalRoot === null) return null
+
+    let curDir = canonicalRoot
+    for (let i = 0; i < relSegments.length - 1; i++) {
+        const seg = relSegments[i]
+        if (seg === undefined || seg === '' || seg === '.' || seg === '..') return null
+        curDir = path.join(curDir, seg)
+        // eslint-disable-next-line no-await-in-loop -- sequential segment lstat verifies symlink-free parent chain
+        const dirStat = await fsPromises.lstat(curDir).catch(() => null)
+        if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return null
+    }
+
+    const fileSeg = relSegments[relSegments.length - 1]
+    if (fileSeg === undefined || fileSeg === '' || fileSeg === '.' || fileSeg === '..') return null
+    const targetPath = path.join(curDir, fileSeg)
+    if (!isPathContained(canonicalRoot, targetPath)) return null
+
+    const fileStat = await fsPromises.lstat(targetPath).catch(() => null)
+    if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
+        if (fileStat && !fileStat.isFile() && label !== undefined) {
+            logger.debug('Failed to read optional briefing file', {
+                module: 'BRIEFING',
+                operation: label,
+                error: fileStat.isDirectory() ? 'EISDIR: illegal operation on a directory' : 'Not a regular file',
+            })
+        }
+        return null
+    }
+
+    const realTarget = await fsPromises.realpath(targetPath).catch(() => null)
+    if (realTarget === null || !isPathContained(canonicalRoot, realTarget)) return null
+
+    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
+    const handle = await fsPromises.open(realTarget, fs.constants.O_RDONLY | noFollow).catch(() => null)
+    if (!handle) return null
+    try {
+        const openedStat = await handle.stat()
+        if (!openedStat.isFile()) return null
+        if (mode === 'exact' && openedStat.size > maxBytes) return null
+        const readLen = Math.min(maxBytes, Math.max(0, openedStat.size))
+        if (readLen === 0) return ''
+        const buf = Buffer.allocUnsafe(readLen)
+        const { bytesRead } = await handle.read(buf, 0, readLen, 0)
+        return buf.toString('utf-8', 0, bytesRead)
+    } catch {
+        return null
+    } finally {
+        await Promise.resolve(handle.close()).catch(() => undefined)
+    }
+}
+
 /** Read `.test-output/health-status.json` `ok` flag (null when absent/invalid). */
 export async function readLocalCheckAsync(root: string | null): Promise<boolean | null> {
     if (root === null) return null
-    return fsPromises
-        .readFile(path.join(root, '.test-output', 'health-status.json'), 'utf-8')
-        .then((content) => {
-            const parsed: unknown = JSON.parse(content)
-            return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
-        })
-        .catch(() => null)
+    const content = await readContainedBoundedFileAsync(
+        root,
+        ['.test-output', 'health-status.json'],
+        16_384,
+        'exact'
+    )
+    if (content === null) return null
+    try {
+        const parsed: unknown = JSON.parse(content)
+        return isRecord(parsed) && typeof parsed['ok'] === 'boolean' ? parsed['ok'] : null
+    } catch {
+        return null
+    }
 }
 
 /** Async non-blocking repository indicator probe for briefing system summary. */

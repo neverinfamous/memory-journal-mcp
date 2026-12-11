@@ -16,9 +16,7 @@ import {
     CORS_PREFLIGHT_MAX_AGE_SECONDS,
 } from './types.js'
 
-// =============================================================================
 // Client IP Extraction
-// =============================================================================
 
 /**
  * Extract the client IP address from the request.
@@ -31,9 +29,7 @@ export function getClientIp(req: Request): string {
     return req.ip ?? req.socket.remoteAddress ?? 'unknown'
 }
 
-// =============================================================================
 // Rate Limiting
-// =============================================================================
 
 const BEARER_PREFIX_RE = /^Bearer\s+(\S+)/i
 const MAX_IP_DIGEST_CACHE = 1024
@@ -151,9 +147,7 @@ export function checkRateLimit(
     return { allowed: true }
 }
 
-// =============================================================================
 // Security Headers
-// =============================================================================
 
 /**
  * Set security headers for all responses.
@@ -175,9 +169,7 @@ export function setSecurityHeaders(res: Response, config: HttpTransportConfig): 
     }
 }
 
-// =============================================================================
 // CORS
-// =============================================================================
 
 /** True when a hostname/bind host refers to a loopback interface. */
 export function isLoopbackHost(host: string): boolean {
@@ -210,7 +202,9 @@ function getCachedCorsPolicy(config: HttpTransportConfig): CachedCorsPolicy {
     const originsRef = config.corsOrigins
     const originsLen = originsRef?.length ?? 0
     const isLocalhost = isLoopbackHost(config.host ?? '')
-    const hasAuth = Boolean(config.authToken) || config.oauthEnabled === true
+    const hasAuth =
+        (typeof config.authToken === 'string' && config.authToken.trim() !== '') ||
+        config.oauthEnabled === true
     const cached = CORS_POLICY_CACHE.get(config)
     if (
         cached !== undefined &&

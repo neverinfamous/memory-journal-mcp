@@ -58,10 +58,11 @@ test.describe('Payload Contracts: GitHub Config Degradation', () => {
         expect(payload.requiresUserInput).toBe(true)
     })
 
-    test('get_github_context degrades gracefully to returning missing state', async () => {
+    test('get_github_context degrades gracefully with fail-closed scope error on HTTP transport', async () => {
         const payload = (await callToolAndParse(client, 'get_github_context', {})) as any
 
-        expect(payload.repoName).toBeNull()
-        expect(payload.issueCount).toBe(0)
+        expect(payload.success).toBe(false)
+        expect(payload.code).toBe('VALIDATION_ERROR')
+        expect(payload.requiresUserInput).toBe(true)
     })
 })

@@ -310,9 +310,9 @@ export function createSearchDomainProxy(target: Record<string, unknown>): unknow
 
 function readAppendMetadata(value: unknown): Record<string, unknown> | undefined {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-    const record: Record<string, unknown> = {}
+    const record = createNullProtoRecord()
     for (const [key, entry] of Object.entries(value)) {
-        record[key] = entry
+        if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') record[key] = entry
     }
     return record
 }

@@ -264,22 +264,23 @@ describe('Pass 77 Audit — Storage, Briefing, Resources & Utilities', () => {
         expect(settledGit.localGitStatus.degraded).toBe(true)
         expect(settledGit.degradedReasons.some((r) => r.includes('git status failed'))).toBe(true)
 
-        let capturedLimit: number | undefined
-        const graphMd = buildGraphNeighborhoodMarkdown(
-            'memory://graph/repo-alpha?limit=05',
-            {
-                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: TEST_REGISTRY },
-                db: {
-                    getRecentNeighborhood: (_s: string, lim: number) => {
-                        capturedLimit = lim
-                        return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
-                    },
-                } as never,
-            },
-            'repo-alpha'
-        )
-        expect(capturedLimit).toBe(15)
-        expect(graphMd).toContain('# Graph neighborhood')
+        expect(() =>
+            buildGraphNeighborhoodMarkdown(
+                'memory://graph/repo-alpha?limit=05',
+                {
+                    briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: TEST_REGISTRY },
+                    db: {
+                        getRecentNeighborhood: () => ({
+                            nodes: [],
+                            edges: [],
+                            unlinkedIds: [],
+                            recentEntries: 0,
+                        }),
+                    } as never,
+                },
+                'repo-alpha'
+            )
+        ).toThrow(/Invalid 'limit'/)
 
         const dir = makeTempDir('mj-p77-tools-')
         const db = new DatabaseAdapter(path.join(dir, 'proj.db'))

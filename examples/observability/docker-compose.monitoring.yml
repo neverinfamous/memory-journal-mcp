@@ -117,7 +117,7 @@ services:
       - mj-monitoring-net
 
   alloy:
-    image: grafana/alloy:v1.22.0
+    image: grafana/alloy:v1.22.1
     container_name: mj-monitoring-alloy
     command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
     restart: unless-stopped
@@ -144,7 +144,7 @@ services:
       - mj-monitoring-net
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     container_name: mj-monitoring-grafana
     restart: unless-stopped
     stop_grace_period: 30s

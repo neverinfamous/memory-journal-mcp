@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/memory-journal-mcp)](https://www.npmjs.com/package/memory-journal-mcp) [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/memory-journal-mcp)](https://hub.docker.com/r/writenotenow/memory-journal-mcp) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Published-green)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/memory-journal-mcp) [![GitHub Stars](https://img.shields.io/github/stars/neverinfamous/memory-journal-mcp?style=social)](https://github.com/neverinfamous/memory-journal-mcp)
-![Coverage](https://img.shields.io/badge/Coverage-88.89%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-546%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
+![Coverage](https://img.shields.io/badge/Coverage-89.07%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-552%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
 
 **[GitHub](https://github.com/neverinfamous/memory-journal-mcp)** • **[Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/memory-journal-mcp/blob/main/CHANGELOG.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
@@ -125,7 +125,7 @@ Specialized workflow prompts for session briefing, standup & retro prep, goal tr
 
 ### 📡 **Resources**
 
-Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, metrics/latency, and more) plus dynamic repo variants for cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`). **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)**
+Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, metrics/latency, and more) plus dynamic repo variants for cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`). **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)**
 
 ### ⚡ Cut Token Usage with Code Mode
 
@@ -208,7 +208,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
         "-v", "/path/to/shared/team.db:/app/data/team.db:rw",
         "-v", "/path/to/your/projects:/app/projects:ro",
         "-v", "/path/to/rules.md:/app/rules.md:ro",
-        "-v", "/path/to/skills:/app/skills:ro",
+        "-v", "/path/to/skills:/app/user-skills:ro",
         "writenotenow/memory-journal-mcp:latest",
         "--tool-filter", "codemode"
       ],
@@ -216,12 +216,12 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
         "GITHUB_TOKEN": "ghp_your_token_here",
         "TEAM_DB_PATH": "/app/data/team.db",
         "PROJECT_REGISTRY": "{\"my-repo\":{\"path\":\"/app/projects/repo1\",\"project_number\":1},\"other-repo\":{\"path\":\"/app/projects/repo2\",\"project_number\":5}}",
-        "ALLOWED_IO_ROOTS": "/app/projects,/app/data,/app/skills",
+        "ALLOWED_IO_ROOTS": "/app/projects,/app/data,/app/user-skills",
         "AUTO_REBUILD_INDEX": "true",
         "EMBEDDING_MODEL": "Xenova/all-MiniLM-L6-v2",
         "CODEMODE_INTERNAL_FULL_ACCESS": "true",
         "RULES_FILE_PATH": "/app/rules.md",
-        "SKILLS_DIR_PATH": "/app/skills",
+        "SKILLS_DIR_PATH": "/app/user-skills",
         "MEMORY_JOURNAL_WORKFLOW_SUMMARY": "/deploy: prod deployment | /audit: security scan",
         "AUDIT_LOG_PATH": "/app/data/mcp-audit.jsonl",
         "TEAM_AUTHOR": "your_username"
@@ -233,7 +233,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
 #### 📋 Customizing the Session Briefing
 
-The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (non-`commit-narrative` active threads, blockers, 14-day semantic stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
+The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (non-`commit-narrative` active threads, blockers, decision conflicts, 14-day semantic stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
 
 - **Focus** — `MEMORY_JOURNAL_MCP_TOOL_FILTER` (CLI: `--tool-filter`, config file key: `"toolFilter"`): `full` (default), `starter`, `essential`, `readonly`, or `codemode`
 - **Journal Content** — `BRIEFING_ENTRY_COUNT`, `BRIEFING_SUMMARY_COUNT`, `BRIEFING_COMMIT_COUNT`, `BRIEFING_IMPORTANCE_THRESHOLD`, `BRIEFING_INCLUDE_TEAM`, `BRIEFING_GRAPH`, `BRIEFING_INSIGHTS`
@@ -241,7 +241,7 @@ The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) wi
 
 Set `RULES_FILE_PATH` and `SKILLS_DIR_PATH` to surface agent rules and skills as companion resources. In multi-repo setups, agents read `memory://briefing/{+repo}` for repo-scoped context.
 
-**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
+**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config array above):
 

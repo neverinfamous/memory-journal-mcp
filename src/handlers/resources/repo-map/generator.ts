@@ -9,13 +9,14 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo-map-anchors.js'
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import { assertSafeDirectoryPathAsync } from '../../../utils/path-safety-async.js'
-import { assertOperatorPathNotSymlinkEscapeAsync } from '../core/utilities-skills.js'
+import { assertOperatorPathNotSymlinkEscapeAsync } from '../../../utils/operator-path-safety.js'
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import { fetchGitRecencyAsync } from './git-recency.js'
 import {
     getCachedGitRecency,
     getCachedScan,
     getCachedStaticRoot,
+    getOrCreateInflightGitRecency,
     setCachedGitRecency,
     setCachedScan,
     setCachedStaticRoot,
@@ -85,12 +86,13 @@ async function resolveGitRecencyCached(
     if (!skipCache) {
         const cached = getCachedGitRecency(rootKey)
         if (cached !== undefined) return cached.value
-    }
-    const resolved = await fetchGitRecencyAsync(canonicalRoot)
-    if (!skipCache) {
+        const resolved = await getOrCreateInflightGitRecency(rootKey, () =>
+            fetchGitRecencyAsync(canonicalRoot)
+        )
         setCachedGitRecency(rootKey, resolved)
+        return resolved
     }
-    return resolved
+    return fetchGitRecencyAsync(canonicalRoot)
 }
 
 async function validateRepoRootPathAsync(params: GenerateRepoMapParams): Promise<string> {
@@ -135,7 +137,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
     if (!sub.ok) throw new ProtocolError(ProtocolErrorCode.InvalidParams, sub.error)
 
     const rootKey = process.platform === 'win32' ? canonicalRoot.toLowerCase() : canonicalRoot
-    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}\0${String(params.options.includeGit)}`
+    const cacheKey = `${rootKey}\0${sub.relPosix}\0${String(params.options.depth)}`
     const skipCache = params.skipCache === true
     const cached = skipCache ? undefined : getCachedScan(cacheKey)
 
@@ -143,19 +145,29 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
     let gitRecency: GitRecencyResult | null
     if (cached !== undefined) {
         scan = cached.scan
-        gitRecency = cached.gitRecency
+        gitRecency = await resolveGitRecencyCached(
+            rootKey,
+            canonicalRoot,
+            params.options.includeGit,
+            skipCache
+        )
     } else {
-        const [tree, staticRoot, resolvedGit] = await Promise.all([
-            scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
-            resolveStaticRootMetadata(rootKey, canonicalRoot, skipCache),
+        const [{ tree, staticRoot, headerLabelsUsed }, resolvedGit] = await Promise.all([
+            (async () => {
+                const [treeRes, staticRes] = await Promise.all([
+                    scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
+                    resolveStaticRootMetadata(rootKey, canonicalRoot, skipCache),
+                ])
+                const used = await hydrateNodeLabelsAsync(
+                    canonicalRoot,
+                    treeRes.nodes,
+                    staticRes.staticLabels
+                )
+                return { tree: treeRes, staticRoot: staticRes, headerLabelsUsed: used }
+            })(),
             resolveGitRecencyCached(rootKey, canonicalRoot, params.options.includeGit, skipCache),
         ])
         gitRecency = resolvedGit
-        const headerLabelsUsed = await hydrateNodeLabelsAsync(
-            canonicalRoot,
-            tree.nodes,
-            staticRoot.staticLabels
-        )
         scan = {
             canonicalRoot,
             relSubpath: sub.relPosix,
@@ -166,7 +178,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
             staticLabelSource: staticRoot.staticLabelSource,
             headerLabelsUsed,
         }
-        if (!skipCache) setCachedScan(cacheKey, scan, gitRecency)
+        if (!skipCache) setCachedScan(cacheKey, scan)
     }
 
     return renderRepoMapMarkdown({

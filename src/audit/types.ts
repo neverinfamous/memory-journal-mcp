@@ -89,9 +89,7 @@ export interface AuditConfig {
     maxSizeBytes: number
 }
 
-// =============================================================================
 // Default configuration constants
-// =============================================================================
 
 /** Default maximum JSONL audit log size before rotation (10 MB). */
 export const DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES = 10 * 1024 * 1024

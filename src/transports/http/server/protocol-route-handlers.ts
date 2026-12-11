@@ -3,7 +3,7 @@ import { createMcpHandler, type McpServer } from '@modelcontextprotocol/server'
 import { randomUUID } from 'node:crypto'
 import type { Request, Response, NextFunction } from 'express'
 import type { McpServerFactory } from '../../../server/mcp-server/index.js'
-import { logger } from '../../../utils/logger.js'
+import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isPlaceholderAuthToken } from '../../../utils/security-utils.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import type { HttpTransportConfig } from '../types.js'
@@ -128,7 +128,7 @@ export function createStatelessHandler(
                 }
                 return server
             },
-            { legacy: 'reject' }
+            { legacy: 'reject', logger: createMcpSdkLogger('McpHttpHandler') }
         ),
         { maxRequestBodySize: state.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES }
     )
@@ -288,12 +288,7 @@ export function createPostHandler(
                 } else {
                     requestContextStorage.run(
                         {
-                            ...(prevCtx?.ip !== undefined ? { ip: prevCtx.ip } : {}),
-                            ...(prevCtx?.agentHealing !== undefined ? { agentHealing: prevCtx.agentHealing } : {}),
-                            ...(prevCtx?.useTestDb !== undefined ? { useTestDb: prevCtx.useTestDb } : {}),
-                            ...(prevCtx?.progress !== undefined ? { progress: prevCtx.progress } : {}),
-                            ...(prevCtx?.hasProjectRegistry !== undefined ? { hasProjectRegistry: prevCtx.hasProjectRegistry } : {}),
-                            ...(prevCtx?.projectRegistry !== undefined ? { projectRegistry: prevCtx.projectRegistry } : {}),
+                            ...(prevCtx ?? {}),
                             ephemeralSessionProject: {},
                         },
                         () => {

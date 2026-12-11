@@ -123,6 +123,39 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
         // Only the real anchor is counted; the unknown id is reported instead of inflating the count.
         expect(parsed).toHaveProperty('updated_count', 1)
         expect(parsed.not_found_ids).toEqual([999999])
+        expect(parsed.impacted_entries).toBeUndefined()
+
+        // Link a dependent entry and transition the anchor to `invalidated` -> `impacted_entries` passes outputSchema
+        const dependent = await client.callTool({
+            name: 'create_entry',
+            arguments: {
+                workspace_id: 'default',
+                project_number: 1,
+                content: 'Playwright e2e dependent implementation entry',
+                relationships: [{ targetId: createdParsed.entry.id, relationType: 'implements' }],
+            },
+        })
+        const dependentParsed = getOutput(dependent) as any
+        expect(dependentParsed).toHaveProperty('success', true)
+
+        const invalidatedResp = await client.callTool({
+            name: 'mark_anchors_stale',
+            arguments: {
+                workspace_id: 'default',
+                updates: [{ id: anchorId, status: 'invalidated' }],
+            },
+        })
+        expect(invalidatedResp.isError).toBeUndefined()
+        const invalidatedParsed = getOutput(invalidatedResp) as any
+        expect(invalidatedParsed).toHaveProperty('success', true)
+        expect(invalidatedParsed).toHaveProperty('updated_count', 1)
+        expect(invalidatedParsed.impacted_entries).toEqual([
+            {
+                entry_id: dependentParsed.entry.id,
+                relationship_type: 'implements',
+                source_entry_id: createdParsed.entry.id,
+            },
+        ])
     })
 
     test('should execute get_recent_entries and return entries array', async () => {

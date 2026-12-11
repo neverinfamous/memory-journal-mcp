@@ -122,6 +122,7 @@ export const TeamUpdateEntrySchema = z.preprocess(
             trust_score: z.preprocess(coerceFiniteNumberString, z.number().min(0).max(1)).optional(),
             validation_status: z.enum(['passed', 'none', 'failed']).optional(),
             session_id: z.string().max(255).nullable().optional(),
+            auto_index: z.boolean().optional(),
             anchors: z
                 .array(
                     z
@@ -201,6 +202,10 @@ export const TeamUpdateEntrySchemaMcp = z.preprocess(
                 .nullable()
                 .optional()
                 .describe('Agent session ID for thread isolation (usually conversation ID).'),
+            auto_index: z
+                .boolean()
+                .optional()
+                .describe('Automatically re-index the updated team entry for vector search (default: true).'),
             anchors: z
                 .array(
                     z.object({

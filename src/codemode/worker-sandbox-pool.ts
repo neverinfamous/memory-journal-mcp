@@ -110,6 +110,7 @@ export class WorkerSandboxPool {
     }
 
     private pickAvailableSandbox(): WorkerSandbox | null {
+        if (this.disposed) return null
         const len = this.pool.length
         if (len > 0) {
             const start = this.nextWorkerCursor % len
@@ -181,6 +182,13 @@ export class WorkerSandboxPool {
         maxResultSizeOverride?: number,
         modeFlags?: PoolModeFlags
     ): Promise<SandboxResult> {
+        if (this.disposed) {
+            return {
+                success: false,
+                error: 'Sandbox pool is disposed',
+                metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+            }
+        }
         let availableSandbox =
             this.waitQueue.length === 0 ? this.pickAvailableSandbox() : null
         let reservedForUs = false
@@ -217,6 +225,10 @@ export class WorkerSandboxPool {
             }
             this.releaseSandboxToNextWaiter(availableSandbox)
         }
+    }
+
+    get isDisposed(): boolean {
+        return this.disposed
     }
 
     getActiveCount(): number {

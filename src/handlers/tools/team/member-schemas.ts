@@ -3,7 +3,6 @@
  */
 
 import { z } from 'zod'
-import { ValidationError } from '../../../types/errors.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
@@ -12,16 +11,10 @@ import { AUTHOR_CONTROL_CHAR_RE, strictAuthorField } from './alias-schemas.js'
 const authorAliases = ['path', 'target', 'target_user', 'user', 'name', 'account', 'username', 'member']
 const roleAliases = ['keep', 'mode', 'type', 'level', 'permission']
 
-function preprocessMemberBase(val: unknown, rejectWorkspaceId: boolean): unknown {
+function preprocessMember(val: unknown): unknown {
     if (!isRecord(val)) return val
 
     const obj: Record<string, unknown> = { ...val }
-    if (rejectWorkspaceId && obj['workspace_id'] !== undefined) {
-        throw new ValidationError(
-            'workspace_id is not accepted. Team membership is global and has no workspace column.',
-            { field: 'workspace_id' }
-        )
-    }
     if (getRequestContext()?.agentHealing === false) return val
 
     let modified = false
@@ -52,8 +45,11 @@ function preprocessMemberBase(val: unknown, rejectWorkspaceId: boolean): unknown
     return modified ? obj : val
 }
 
-const preprocessMember = (val: unknown): unknown => preprocessMemberBase(val, true)
-const preprocessMemberMcp = (val: unknown): unknown => preprocessMemberBase(val, false)
+const rejectedWorkspaceIdField = z
+    .undefined({
+        error: 'workspace_id is not accepted. Team membership is global and has no workspace column.',
+    })
+    .optional()
 
 export const TeamMemberOutputSchema = z.object({
     id: z.number().int(),
@@ -81,12 +77,13 @@ export const TeamAddMemberSchema = z.preprocess(
                 })
                 .optional()
                 .describe('Optional display name'),
+            workspace_id: rejectedWorkspaceIdField,
         })
         .strict()
 )
 
 export const TeamAddMemberSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
+    preprocessMember,
     z
         .object({
             author: z.string().optional().describe('The author ID/username to add'),
@@ -101,12 +98,13 @@ export const TeamRemoveMemberSchema = z.preprocess(
     z
         .object({
             author: strictAuthorField('The author ID/username to remove'),
+            workspace_id: rejectedWorkspaceIdField,
         })
         .strict()
 )
 
 export const TeamRemoveMemberSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
+    preprocessMember,
     z
         .object({
             author: z.string().optional().describe('The author ID/username to remove'),
@@ -120,12 +118,13 @@ export const TeamUpdateMemberRoleSchema = z.preprocess(
         .object({
             author: strictAuthorField('The author ID/username to update'),
             role: z.enum(['admin', 'member', 'viewer']).describe('The new role to assign'),
+            workspace_id: rejectedWorkspaceIdField,
         })
         .strict()
 )
 
 export const TeamUpdateMemberRoleSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
+    preprocessMember,
     z
         .object({
             author: z.string().optional().describe('The author ID/username to update'),
@@ -139,12 +138,13 @@ export const TeamGetMemberSchema = z.preprocess(
     z
         .object({
             author: strictAuthorField('The author ID/username to fetch'),
+            workspace_id: rejectedWorkspaceIdField,
         })
         .strict()
 )
 
 export const TeamGetMemberSchemaMcp = z.preprocess(
-    preprocessMemberMcp,
+    preprocessMember,
     z
         .object({
             author: z.string().optional().describe('The author ID/username to fetch'),

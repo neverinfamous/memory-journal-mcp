@@ -20,9 +20,7 @@ function truncateCopilotCommentBody(body: string): string {
         : body
 }
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 const GetCopilotReviewsInputSchema = z.object({
     ...githubScopeInputFields,

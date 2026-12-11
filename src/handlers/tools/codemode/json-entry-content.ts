@@ -154,6 +154,7 @@ export function copyOptionalEntryFields(
         ['share_with_team', ['share_with_team', 'shareWithTeam']],
         ['is_archived', ['is_archived', 'isArchived']],
         ['auto_link', ['auto_link', 'autoLink']],
+        ['auto_index', ['auto_index', 'autoIndex']],
     ] as const) {
         const raw = firstDefinedAlias(target, fallback, aliases)
         if (typeof raw === 'boolean') entryParams[outKey] = raw

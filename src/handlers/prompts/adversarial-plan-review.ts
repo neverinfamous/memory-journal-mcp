@@ -15,6 +15,10 @@ import {
     buildSharedAuditPreamble,
 } from './adversarial-audit-factory.js'
 import {
+    buildAuditLanguageSection,
+    type AuditLanguage,
+} from './language-profiles/index.js'
+import {
     planReviewArgsSchema,
     PLAN_REVIEW_ARGUMENTS,
     buildCopilotStep,
@@ -154,12 +158,15 @@ After refinement, Agent B must re-score each dimension and confirm zero unresolv
 
 function buildPlanReviewPromptText(
     topic: string,
+    rawTopic: string | undefined,
     depth: ReviewDepth,
+    language: AuditLanguage | undefined,
     dimensionsTable: string,
     copilotInstruction: string,
     priorContextSection: string
 ): string {
     const shiftLeftGates = buildShiftLeftDesignGates(depth)
+    const languageSection = buildAuditLanguageSection('plan-review', language, rawTopic)
 
     return `# Adversarial Plan Review: "${topic}"
 
@@ -175,6 +182,8 @@ Execute a multi-pass adversarial planning workflow for this topic. You will alte
 2. **Agent B (Reviewer)** — Critically review the plan against shift-left quality, security, and performance gates, scoring each dimension and flagging blocking weaknesses
 
 ### Phase 1: Codebase Grounding & Draft Plan (Agent A)
+
+${languageSection}
 
 Read the target files, verify all cited APIs, schemas, and indexes, and check line counts for any touched files \`>= 470\` lines (watch-list ceiling \`500\`) before drafting.
 
@@ -256,7 +265,9 @@ function handlePlanReviewPrompt(
                     type: 'text' as const,
                     text: buildPlanReviewPromptText(
                         topic,
+                        parsed.topic,
                         depth,
+                        parsed.language,
                         dimensionsTable,
                         copilotInstruction,
                         priorContextSection
@@ -271,7 +282,7 @@ export function getPlanReviewPromptDefinition(): InternalPromptDef {
     return {
         name: 'adversarial-plan-review',
         description:
-            'Bootstrap an adversarial planning workflow with structured review dimensions, scoring rubric, and prior plan context from the journal. Optional parameters: topic, depth, copilot, workspace_id, project_number.',
+            'Bootstrap an adversarial planning workflow with structured review dimensions, scoring rubric, multi-language shift-left gates, and prior plan context from the journal. Optional parameters: topic, depth, language, copilot, workspace_id, project_number.',
         icons: [ICON_PROMPT],
         arguments: PLAN_REVIEW_ARGUMENTS,
         handler: (

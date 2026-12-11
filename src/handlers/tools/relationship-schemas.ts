@@ -43,9 +43,7 @@ function coerceCanonicalId(v: number | string | undefined): number | undefined {
     return parsePositiveProjectNumber(v) ?? Number.NaN
 }
 
-// ============================================================================
 // Input Schemas
-// ============================================================================
 
 function addConflictIfDifferent(
     values: readonly unknown[],
@@ -342,9 +340,7 @@ export const VisualizeInputSchemaMcp = z
         }
     })
 
-// ============================================================================
 // Output Schemas
-// ============================================================================
 
 export const LinkEntriesOutputSchema = z
     .object({

@@ -4,16 +4,12 @@
  * Scope definitions and enforcement utilities for
  * granular access control.
  *
- * Scope Hierarchy:  full ⊃ admin ⊃ write ⊃ read
+ * Scope Hierarchy:  full ⊃ admin ⊃ {write ⊃ read, team, audit}
  *
  * Note: memory-journal-mcp uses only base scopes (no wildcard patterns).
  */
 
 import type { ToolGroup } from '../types/index.js'
-
-// =============================================================================
-// Scope Constants
-// =============================================================================
 
 /**
  * Standard OAuth scopes for memory-journal-mcp
@@ -45,10 +41,6 @@ const BASE_SCOPE_SET = new Set<string>(BASE_SCOPES)
  * All supported scope patterns for metadata
  */
 export const SUPPORTED_SCOPES = ['read', 'write', 'admin', 'full', 'team', 'audit'] as const
-
-// =============================================================================
-// Scope to Tool Group Mapping
-// =============================================================================
 
 /**
  * Declarative mapping from tool group to required minimum scope.
@@ -202,10 +194,6 @@ export const WRITE_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.WRITE)
  */
 export const ADMIN_SCOPE_GROUPS: ToolGroup[] = groupsForScope(SCOPES.ADMIN)
 
-// =============================================================================
-// Scope Parsing
-// =============================================================================
-
 /**
  * Parse a scope string (space-delimited) into an array
  */
@@ -233,10 +221,6 @@ export function resolveEnvAuthScopes(
     return parsed.every((s) => isValidScope(s)) ? parsed : [SCOPES.READ]
 }
 
-// =============================================================================
-// Scope Validation
-// =============================================================================
-
 /**
  * Check if a scope is valid (matches known scopes)
  */
@@ -246,15 +230,13 @@ export function isValidScope(scope: string): boolean {
 
 /**
  * Check if granted scopes include the required scope.
- * Respects the scope hierarchy: full ⊃ admin ⊃ write ⊃ read
+ * Respects the scope hierarchy: full ⊃ admin ⊃ {write ⊃ read, team, audit}
  */
 export function hasScope(grantedScopes: string[], requiredScope: string): boolean {
-    // Full scope grants everything
     if (grantedScopes.includes(SCOPES.FULL)) {
         return true
     }
 
-    // Direct match
     if (grantedScopes.includes(requiredScope)) {
         return true
     }
@@ -271,7 +253,6 @@ export function hasScope(grantedScopes: string[], requiredScope: string): boolea
         }
     }
 
-    // Write scope includes read
     if (requiredScope === SCOPES.READ) {
         if (grantedScopes.includes(SCOPES.WRITE)) {
             return true
@@ -308,10 +289,6 @@ export function hasWriteScope(scopes: string[]): boolean {
 export function hasReadScope(scopes: string[]): boolean {
     return scopes.includes('read') || hasWriteScope(scopes)
 }
-
-// =============================================================================
-// Tool Group Utilities
-// =============================================================================
 
 /**
  * Get tool groups accessible with given scopes

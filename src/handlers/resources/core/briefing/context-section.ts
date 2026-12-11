@@ -1,8 +1,8 @@
 /**
  * Briefing — Context Section Builders
  *
- * Builds the journal, team, rules-file, and skills-directory
- * context sections for the briefing resource.
+ * Builds the journal context section for the briefing resource
+ * and re-exports `buildTeamContext` and `buildGraphContext`.
  */
 
 import { sliceUntrustedInline, type BriefingConfig, type ResourceContext } from '../../shared.js'
@@ -10,6 +10,13 @@ import type { JournalEntry } from '../../../../types/index.js'
 import type { MirrorCandidate } from '../../../../utils/team-mirror.js'
 import { extractPreview } from './preview-helpers.js'
 import { logger } from '../../../../utils/logger.js'
+import {
+    collectMirrorCandidates,
+    formatSummaryEntries,
+    type BriefingEntryItem,
+} from './summary-helpers.js'
+
+export type { BriefingEntryItem }
 
 export {
     buildGraphContext,
@@ -18,24 +25,14 @@ export {
     type TeamContext,
 } from './team-and-graph-context.js'
 
-// ============================================================================
 // Journal Context
-// ============================================================================
 
 /** Content preview length for briefing entry summaries */
 const PREVIEW_LENGTH = 120
 
-/** Unfenced multi-line preview (markers stripped, CMS-04 headings skipped, home paths redacted). */
+/** Unfenced multi-line preview (markers stripped, session-summary headings skipped, home paths redacted). */
 export function cleanPreview(content: string | undefined | null, length: number): string {
     return extractPreview(content, length)
-}
-
-export interface BriefingEntryItem {
-    id: number
-    timestamp: string
-    type: string
-    preview: string
-    rawDedupText?: string | undefined
 }
 
 export interface JournalContext {
@@ -53,7 +50,6 @@ export function extractEntries(result: JournalEntry[] | { entries: JournalEntry[
     if (Array.isArray(result)) return result
     return 'entries' in result ? result.entries : []
 }
-
 
 
 function hasEntryTag(entry: JournalEntry, targetLower: string): boolean {
@@ -149,41 +145,6 @@ function createImportanceFilter(
             return score >= threshold
         })
     }
-}
-
-function collectMirrorCandidates(
-    includeTeam: boolean,
-    finalSummaryEntries: readonly JournalEntry[],
-    rawRecentEntries: readonly JournalEntry[]
-): MirrorCandidate[] {
-    if (!includeTeam) return []
-    const seenMirrorIds = new Set<number>()
-    const mirrorCandidates: MirrorCandidate[] = []
-    for (const e of [...finalSummaryEntries, ...rawRecentEntries]) {
-        if (seenMirrorIds.has(e.id)) continue
-        seenMirrorIds.add(e.id)
-        mirrorCandidates.push({
-            id: e.id,
-            content: e.content,
-            timestamp: e.timestamp,
-            ...(e.workspaceId !== undefined ? { workspaceId: e.workspaceId } : {}),
-        })
-    }
-    return mirrorCandidates
-}
-
-function formatSummaryEntries(summaryEntries: JournalEntry[]): BriefingEntryItem[] {
-    return summaryEntries.map((entry: JournalEntry) => {
-        // [INTENT] First meaningful line: an H1 title, else the first Accomplished bullet (never a bare CMS-04 heading).
-        const titleLine = extractPreview(entry.content, PREVIEW_LENGTH, { firstLineOnly: true })
-        return {
-            id: entry.id,
-            timestamp: entry.timestamp,
-            type: entry.entryType,
-            preview: sliceUntrustedInline(titleLine, PREVIEW_LENGTH + 1),
-            rawDedupText: extractPreview(entry.content, 240, { firstLineOnly: true }),
-        }
-    })
 }
 
 /**

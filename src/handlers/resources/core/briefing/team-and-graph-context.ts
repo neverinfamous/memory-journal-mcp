@@ -20,10 +20,6 @@ import { cleanPreview, extractEntries } from './context-section.js'
 import { previewLabel } from './graph-pivots-section.js'
 import { hasCodemodeFullAccess } from '../instructions.js'
 
-// ============================================================================
-// Team Context
-// ============================================================================
-
 /** Team DB preview length */
 const TEAM_PREVIEW_LENGTH = 60
 
@@ -209,10 +205,6 @@ export function buildTeamContext(
         return undefined
     }
 }
-
-// ============================================================================
-// Graph Context
-// ============================================================================
 
 export interface GraphSummary {
     totalRelationships: number

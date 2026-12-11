@@ -16,7 +16,10 @@ import {
     escapeCell,
     fenceUntrustedList,
     sanitizeDisplayIdentifier,
+    sliceUntrustedInline,
 } from '../../fencing-helpers.js'
+
+const CONFLICT_ANCHOR_MAX_CHARS = 80
 
 export interface GraphLineOptions {
     graphPivots?: BriefingGraphPivots
@@ -51,6 +54,42 @@ function expandHint(opts: GraphLineOptions): string {
         : '`visualize_relationships`'
 }
 
+function formatDecisionConflictsText(
+    conflicts: NonNullable<NonNullable<GraphLineOptions['graphPivots']>['decisionConflicts']>
+): string {
+    return conflicts
+        .map((c) => {
+            const fencedPath = escapeCell(
+                sliceUntrustedInline(c.anchorPath, CONFLICT_ANCHOR_MAX_CHARS, '…')
+            )
+            const extra = c.sharedAnchorCount > 1 ? ` +${String(c.sharedAnchorCount - 1)}` : ''
+            return `#${String(c.newerEntryId)} ↔ #${String(c.olderEntryId)} (${fencedPath}${extra})`
+        })
+        .join(', ')
+}
+
+function buildCausalAndSignalLine(
+    graphSummary: GraphSummary,
+    pivots: BriefingGraphPivots
+): string {
+    const causalParts = [`Causal: ${escapeCell(causalText(graphSummary))}`]
+    if (pivots.openBlockers && pivots.openBlockers.length > 0) {
+        const blockerText = pivots.openBlockers
+            .map((b) => `#${String(b.blockedId)} ← #${String(b.blockerId)}`)
+            .join(', ')
+        causalParts.push(`Blocked: ${blockerText}`)
+    }
+    if (pivots.decisionConflicts && pivots.decisionConflicts.length > 0) {
+        causalParts.push(`Decision conflicts: ${formatDecisionConflictsText(pivots.decisionConflicts)}`)
+    }
+    if (pivots.staleAnchors && pivots.staleAnchors.totalStaleEntries > 0) {
+        const ids = pivots.staleAnchors.entryIds.map((id) => `#${String(id)}`).join(', ')
+        const idSuffix = ids.length > 0 ? ` (${ids})` : ''
+        causalParts.push(`Stale anchors: ${String(pivots.staleAnchors.totalStaleEntries)}${idSuffix}`)
+    }
+    return causalParts.join(' · ')
+}
+
 export function buildGraphLines(
     graphSummary: GraphSummary | undefined,
     opts: GraphLineOptions = {}
@@ -60,7 +99,8 @@ export function buildGraphLines(
         pivots !== undefined &&
         (pivots.unlinkedEntries > 0 ||
             (pivots.staleAnchors?.totalStaleEntries ?? 0) > 0 ||
-            (pivots.openBlockers?.length ?? 0) > 0)
+            (pivots.openBlockers?.length ?? 0) > 0 ||
+            (pivots.decisionConflicts?.length ?? 0) > 0)
     if (!graphSummary || (graphSummary.totalRelationships === 0 && !hasPivotSignal)) {
         return []
     }
@@ -102,21 +142,7 @@ export function buildGraphLines(
         lines.push(`Hubs (all-time): ${escapeCell(hubsText(graphSummary))}`)
     }
 
-    const causalParts = [`Causal: ${escapeCell(causalText(graphSummary))}`]
-    if (pivots.openBlockers && pivots.openBlockers.length > 0) {
-        const blockerText = pivots.openBlockers
-            .map((b) => `#${String(b.blockedId)} ← #${String(b.blockerId)}`)
-            .join(', ')
-        causalParts.push(`Blocked: ${blockerText}`)
-    }
-    if (pivots.staleAnchors && pivots.staleAnchors.totalStaleEntries > 0) {
-        const ids = pivots.staleAnchors.entryIds.map((id) => `#${String(id)}`).join(', ')
-        const idSuffix = ids.length > 0 ? ` (${ids})` : ''
-        causalParts.push(
-            `Stale anchors: ${String(pivots.staleAnchors.totalStaleEntries)}${idSuffix}`
-        )
-    }
-    lines.push(causalParts.join(' · '))
+    lines.push(buildCausalAndSignalLine(graphSummary, pivots))
     const neighborhoodUri =
         opts.workspaceId !== undefined && opts.workspaceId !== '' && opts.workspaceId !== '*'
             ? `\`memory://graph/${sanitizeDisplayIdentifier(opts.workspaceId)}\``

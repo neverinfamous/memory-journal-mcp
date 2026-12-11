@@ -172,7 +172,7 @@ describe('CMS-04 REM Supervisor Healing (2026-12-06)', () => {
                 auto_index: false,
                 workspace_id: 'test-ws',
                 project_number: 1,
-                session_id: 'b0cc59bd-9637-4d78-a83f-b8ea94d7f141',
+                session_id: '00000000-0000-4000-8000-000000000003',
             }
             const parsed = BatchUpdateEntriesSchema.safeParse(input)
             expect(parsed.success).toBe(true)
@@ -225,14 +225,14 @@ describe('CMS-04 REM Supervisor Healing (2026-12-06)', () => {
                     updates: [{ entry_id: 1, content: 'updated' }],
                     workspace_id: 'test-ws',
                     project_number: 1,
-                    session_id: 'b0cc59bd-9637-4d78-a83f-b8ea94d7f141',
+                    session_id: '00000000-0000-4000-8000-000000000003',
                 },
                 {
                     workspaceId: 'test-ws',
                     projectId: 1,
                     explicitWorkspace: true,
                     explicitProject: true,
-                    sessionId: 'b0cc59bd-9637-4d78-a83f-b8ea94d7f141',
+                    sessionId: '00000000-0000-4000-8000-000000000003',
                     sessionContext: {
                         db,
                         config: {

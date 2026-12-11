@@ -19,9 +19,7 @@ import {
 } from './schemas.js'
 import * as path from 'node:path'
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 async function executeTeamBackup(
     teamDb: NonNullable<ToolContext['teamDb']>,

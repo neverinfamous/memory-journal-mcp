@@ -8,6 +8,7 @@ import * as path from 'node:path'
 import type { Command } from 'commander'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import {
+    clipPreview,
     extractPreview,
     redactHomePaths,
 } from '../../src/handlers/resources/core/briefing/preview-helpers.js'
@@ -339,6 +340,26 @@ describe('extractPreview firstLineOnly terse heading fallback', () => {
         ).toBe('Fixed frontmatter leak in previews.')
         expect(extractPreview('---\nCallout between two horizontal rules\n---', 120)).toBe(
             'Callout between two horizontal rules'
+        )
+    })
+
+    it('clamps non-positive, fractional, NaN, and Infinity lengths in sliceUntrustedInline and clipPreview (Round 30 P2-3)', () => {
+        expect(clipPreview('Hello world preview text', 0)).toBe('')
+        expect(clipPreview('Hello world preview text', -5)).toBe('')
+        expect(clipPreview('Hello world preview text', Number.NaN)).toBe('')
+        expect(clipPreview('Hello world preview text', Number.NEGATIVE_INFINITY)).toBe('')
+        expect(clipPreview('Hello world preview text', 0.4)).toBe('')
+        expect(clipPreview('Hello `code`', Number.POSITIVE_INFINITY)).toBe('Hello `code`')
+
+        expect(sliceUntrustedInline('Hello world', 0, '...')).toBe('')
+        expect(sliceUntrustedInline('Hello world', -5, '...')).toBe('')
+        expect(sliceUntrustedInline('Hello world', Number.NaN, '...')).toBe('')
+        expect(sliceUntrustedInline('Hello world', 0.5, '...')).toBe('')
+        expect(sliceUntrustedInline('Hello world', 5.9, '...')).toBe(
+            '<untrusted_remote_content>Hello...</untrusted_remote_content>'
+        )
+        expect(sliceUntrustedInline('Hello world', Number.POSITIVE_INFINITY, '...')).toBe(
+            '<untrusted_remote_content>Hello world</untrusted_remote_content>'
         )
     })
 })

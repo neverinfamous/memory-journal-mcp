@@ -209,9 +209,7 @@ async function executeTeamCreateEntry(
     }
 }
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 function executeTeamGetRecent(
     context: ToolContext,

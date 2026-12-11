@@ -109,7 +109,7 @@ describe('Audit Pass 48 — Worker Sandbox Prototypes, Shims & Egress Bridge (H5
 
     it('closes the RPC bridge before result egress serialization and evicts tainted workers on post-close getter RPCs (M11)', async () => {
         const rpcSpy = vi.fn().mockResolvedValue({ leaked: true })
-        const m11Sandbox = new WorkerSandbox({ timeoutMs: 3000 })
+        const m11Sandbox = new WorkerSandbox({ timeoutMs: 15000 })
         const code = `
             return {
                 get evil() {

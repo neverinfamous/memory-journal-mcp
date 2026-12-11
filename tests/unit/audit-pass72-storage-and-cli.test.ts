@@ -138,8 +138,9 @@ describe('Pass 72 Audit — Audit, DB, Converters, Team Tools, CLI & Prompt Pari
                 db.createEntry({ content: `oauth only ${String(i)}`, workspaceId: 'ws-a', projectNumber: 1 })
             }
             const page1 = db.searchEntries('auth', { limit: 10, workspaceId: 'ws-a' })
-            expect(page1.nextCursor).toBeDefined()
-            const page2 = db.searchEntries('auth', { limit: 10, cursor: page1.nextCursor, workspaceId: 'ws-a' })
+            expect(page1.nextCursor).toBeUndefined()
+            const pastEndCursor = Buffer.from(JSON.stringify({ offset: 10 })).toString('base64url')
+            const page2 = db.searchEntries('auth', { limit: 10, cursor: pastEndCursor, workspaceId: 'ws-a' })
             expect(page2.entries).toEqual([])
             expect(page2.degraded).toBeUndefined()
 
@@ -279,7 +280,7 @@ describe('Pass 72 Audit — Audit, DB, Converters, Team Tools, CLI & Prompt Pari
                 'node', 'mj', 'search', '--query', '--foo_bar',
             ])
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-07-audit-pass154')
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
             const cq = await getCodeQualityAuditPromptDefinition().handler({}, db)
             const cqText = cq.messages[0]?.content.type === 'text' ? cq.messages[0].content.text : ''
             for (const tok of ['code-quality-audit', 'SCAN_OK scanned=', 'Do not add an audit plan file to the repository.']) {

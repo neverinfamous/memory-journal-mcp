@@ -5,6 +5,7 @@ import { createResourceReadHandler } from '../../src/server/mcp-server/tool-regi
 import { createServerInstance } from '../../src/server/mcp-server/tool-registration/register-tools.js'
 import { McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ConfigurationError, PermissionError } from '../../src/types/errors.js'
+import { InsufficientScopeError } from '../../src/auth/errors.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
@@ -72,6 +73,41 @@ describe('Registration Helpers', () => {
                 throw new Error('Expected ProtocolError')
             }
             expect(caught.code).toBe(ProtocolErrorCode.ResourceNotFound)
+        })
+
+        it('sanitizes unexpected internal errors to ProtocolError(-32603) in createResourceReadHandler', async () => {
+            const runtime = new ServerRuntime()
+            const readHandler = createResourceReadHandler(
+                {
+                    db: {
+                        getRecentEntries: () => {
+                            throw new Error('Bearer ghp_secretToken12345 at C:\\Users\\dev\\journal.db')
+                        },
+                    } as unknown as IDatabaseAdapter,
+                    vectorManager: undefined,
+                    github: undefined,
+                    teamDb: null,
+                    runtime,
+                    configManager: {
+                        getConfig: () => ({
+                            toolFilterConfig: {
+                                enabledTools: new Set<string>(),
+                                rules: [],
+                            },
+                            briefingConfig: {},
+                        }),
+                    },
+                } as unknown as ServerContext,
+                {} as ServerOptions
+            )
+
+            await expect(readHandler(new URL('memory://recent'), 'application/json')).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError &&
+                    err.code === ProtocolErrorCode.InternalError &&
+                    !err.message.includes('ghp_secretToken12345') &&
+                    !err.message.includes('C:\\Users\\dev')
+            )
         })
     })
 
@@ -146,6 +182,103 @@ describe('Registration Helpers', () => {
                     )
                 }
             )
+        })
+
+        it('sanitizes unexpected internal errors to ProtocolError(-32603) and passes through PermissionError/InsufficientScopeError', async () => {
+            const secretErrorDb = {
+                getRecentEntries: vi.fn().mockImplementation(() => {
+                    throw new Error('Bearer ghp_secretToken12345 at C:\\Users\\dev\\journal.db')
+                }),
+            } as unknown as IDatabaseAdapter
+            const permissionErrorDb = {
+                getRecentEntries: vi.fn().mockImplementation(() => {
+                    throw new PermissionError('Denied by RBAC')
+                }),
+            } as unknown as IDatabaseAdapter
+            const scopeErrorDb = {
+                getRecentEntries: vi.fn().mockImplementation(() => {
+                    throw new InsufficientScopeError('admin')
+                }),
+            } as unknown as IDatabaseAdapter
+            const mockRuntime = {
+                auditLogger: undefined,
+                maintenanceManager: {
+                    withActiveJob: vi.fn().mockImplementation(async (fn: () => Promise<unknown>) => fn()),
+                },
+            } as unknown as ServerRuntime
+
+            const server1 = new McpServer({ name: 'test', version: '1.0' })
+            server1.registerPrompt = vi.fn()
+            registerPrompts(server1, [{ name: 'session-summary' }], secretErrorDb, undefined, mockRuntime)
+            const secretHandler = vi.mocked(server1.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            await expect(secretHandler({})).rejects.toSatisfy((err: unknown) => {
+                return (
+                    err instanceof ProtocolError &&
+                    err.code === ProtocolErrorCode.InternalError &&
+                    !err.message.includes('ghp_secretToken12345') &&
+                    !err.message.includes('C:\\Users\\dev')
+                )
+            })
+
+            const server2 = new McpServer({ name: 'test', version: '1.0' })
+            server2.registerPrompt = vi.fn()
+            registerPrompts(server2, [{ name: 'session-summary' }], permissionErrorDb, undefined, mockRuntime)
+            const permHandler = vi.mocked(server2.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            await expect(permHandler({})).rejects.toThrow(PermissionError)
+
+            const server3 = new McpServer({ name: 'test', version: '1.0' })
+            server3.registerPrompt = vi.fn()
+            registerPrompts(server3, [{ name: 'session-summary' }], scopeErrorDb, undefined, mockRuntime)
+            const scopeHandler = vi.mocked(server3.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            await expect(scopeHandler({})).rejects.toThrow(InsufficientScopeError)
+        })
+
+        it('omits argsSchema on zero-arg prompts, includes it on optional-arg prompts, and strips prototype keys', async () => {
+            const mockDb = {
+                getRecentEntries: vi.fn().mockReturnValue([]),
+                getStatistics: vi.fn().mockReturnValue({ totalEntries: 0 }),
+            } as unknown as IDatabaseAdapter
+            const mockRuntime = {
+                auditLogger: undefined,
+                maintenanceManager: {
+                    withActiveJob: vi.fn().mockImplementation(async (fn: () => Promise<unknown>) => fn()),
+                },
+            } as unknown as ServerRuntime
+
+            const server = new McpServer({ name: 'test', version: '1.0' })
+            server.registerPrompt = vi.fn()
+
+            registerPrompts(
+                server,
+                [
+                    { name: 'prepare-standup' },
+                    {
+                        name: 'session-summary',
+                        arguments: [{ name: 'workspace_id', description: 'Workspace', required: false }],
+                    },
+                ],
+                mockDb,
+                undefined,
+                mockRuntime
+            )
+
+            const zeroArgMeta = vi.mocked(server.registerPrompt).mock.calls[0]?.[1]
+            const optArgMeta = vi.mocked(server.registerPrompt).mock.calls[1]?.[1]
+            expect(zeroArgMeta?.argsSchema).toBeUndefined()
+            expect(optArgMeta?.argsSchema).toBeDefined()
+
+            // Prototype-key injection on zero-arg prompt must not throw or pollute Object.prototype
+            const zeroArgHandler = vi.mocked(server.registerPrompt).mock.calls[0]?.[2] as (
+                args: unknown
+            ) => Promise<unknown>
+            const poisoned = JSON.parse('{"__proto__":"x","constructor":"y","prototype":"z"}') as unknown
+            await expect(zeroArgHandler(poisoned)).resolves.toBeDefined()
         })
     })
 

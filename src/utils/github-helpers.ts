@@ -82,8 +82,8 @@ export async function resolveIssueUrl(
         return resolveIssueUrlFromRepoPath(entry?.path, issueNumber, context.config?.runtime)
     }
 
-    // 2. Omitted project number and workspace may use the process repo cache.
-    if (context.github) {
+    // 2. Omitted project number and workspace may use the process repo cache (stdio only).
+    if (context.github && context.config?.runtime?.networkTransport !== true) {
         const host = resolveGithubHost()
         const cachedRepo =
             context.github.getCachedRepoInfo() ?? (await context.github.getRepoInfo())

@@ -1,21 +1,27 @@
 /**
  * Repo Map — Async Bounded Filesystem Scanner & Code-Map Detector
  *
- * [BOUNDARY] Mirrors `scanner.ts` symlink-free containment checks using non-blocking
- * `fs.promises` I/O so large repository walks never stall the MCP server event loop.
+ * [BOUNDARY] Consumes shared symlink-free containment predicates and async prefix verifiers
+ * from `scanner.ts` using non-blocking `fs.promises` I/O so large repository walks never stall
+ * the MCP server event loop.
  */
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
 import {
     hasRestrictedSegments,
     IGNORED_DIR_NAMES,
     isIgnoredRelPath,
     isPathContained,
     isSecretFileName,
+    isVerifiedDirContainedAsync,
     NAME_COLLATOR,
     parseCodeMapSummaryContent,
+    validateRelativeSegments,
+    verifyContainedUnrestrictedDirAsync,
+    verifyPrefixSegmentsAsync,
 } from './scanner.js'
 import {
     CODE_MAP_CANDIDATES,
@@ -24,60 +30,9 @@ import {
     type RepoMapNode,
 } from './types.js'
 
-const CONTROL_CHAR_RE = /\p{Cc}/u
-const WIN_DRIVE_RE = /^[A-Za-z]:/
-
 interface WalkBudget {
     visited: number
     truncated: boolean
-}
-
-function validateRelativeSegments(
-    rawSubpath: string | undefined
-):
-    | { kind: 'root' }
-    | { kind: 'error'; error: string }
-    | { kind: 'segments'; normalized: string; segments: string[] } {
-    if (rawSubpath === undefined || rawSubpath === '') return { kind: 'root' }
-    const trimmed = rawSubpath.trim()
-    if (trimmed === '' || trimmed === '.' || trimmed === './') return { kind: 'root' }
-    if (
-        CONTROL_CHAR_RE.test(trimmed) ||
-        trimmed.startsWith('/') ||
-        trimmed.startsWith('\\') ||
-        WIN_DRIVE_RE.test(trimmed) ||
-        trimmed.includes(':')
-    ) {
-        return { kind: 'error', error: 'Invalid path parameter: must be a relative repository subpath.' }
-    }
-    const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/g, '')
-    const segments = normalized.split('/')
-    for (const seg of segments) {
-        if (seg === '' || seg === '.' || seg === '..') {
-            return {
-                kind: 'error',
-                error: 'Invalid path parameter: traversal or empty path segment rejected.',
-            }
-        }
-    }
-    if (hasRestrictedSegments(segments)) {
-        return { kind: 'error', error: 'Requested subpath targets an ignored or restricted directory.' }
-    }
-    return { kind: 'segments', normalized, segments }
-}
-
-async function verifyPrefixSegmentsAsync(
-    startPath: string,
-    segments: readonly string[]
-): Promise<boolean> {
-    let currentPath = startPath
-    for (const seg of segments) {
-        currentPath = path.join(currentPath, seg)
-        // eslint-disable-next-line no-await-in-loop -- sequential prefix walk rejects symlinked/non-dir segments before descent
-        const segStat = await fs.promises.lstat(currentPath)
-        if (segStat.isSymbolicLink() || !segStat.isDirectory()) return false
-    }
-    return true
 }
 
 export async function resolveSafeSubpathAsync(
@@ -114,25 +69,11 @@ export async function resolveSafeSubpathAsync(
             relPosix: resolvedRel !== '' ? resolvedRel : parsed.segments.join('/'),
         }
     } catch {
-        return { ok: false, error: `Requested subpath '${parsed.normalized}' does not exist.` }
+        return {
+            ok: false,
+            error: `Requested subpath '${sanitizeDisplayIdentifier(parsed.normalized, 64)}' does not exist.`,
+        }
     }
-}
-
-function isVerifiedDirContainedAsync(
-    canonicalRoot: string,
-    dirPath: string,
-    verifiedDirs: Map<string, Promise<boolean>>
-): Promise<boolean> {
-    const cached = verifiedDirs.get(dirPath)
-    if (cached !== undefined) return cached
-    const check = fs.promises
-        .realpath(dirPath)
-        .then(
-            (realDir) => isPathContained(canonicalRoot, realDir),
-            () => false
-        )
-    verifiedDirs.set(dirPath, check)
-    return check
 }
 
 /**
@@ -145,22 +86,34 @@ export async function readSmallRegularFileAsync(
     verifiedDirs?: Map<string, Promise<boolean>>
 ): Promise<string | null> {
     try {
+        if (!isPathContained(canonicalRoot, filePath) || isSecretFileName(path.basename(filePath))) {
+            return null
+        }
         const lstat = await fs.promises.lstat(filePath)
         if (lstat.isSymbolicLink() || !lstat.isFile()) return null
-        if (verifiedDirs !== undefined) {
-            const dirOk = await isVerifiedDirContainedAsync(
-                canonicalRoot,
-                path.dirname(filePath),
-                verifiedDirs
-            )
-            if (!dirOk) return null
-        }
+        const parentDir = path.dirname(filePath)
+        const dirOk =
+            verifiedDirs !== undefined
+                ? await isVerifiedDirContainedAsync(canonicalRoot, parentDir, verifiedDirs)
+                : await verifyContainedUnrestrictedDirAsync(canonicalRoot, parentDir)
+        if (!dirOk) return null
         const openTarget =
             verifiedDirs !== undefined
                 ? filePath
                 : await (async () => {
                       const realFile = await fs.promises.realpath(filePath)
-                      return isPathContained(canonicalRoot, realFile) ? realFile : null
+                      if (
+                          !isPathContained(canonicalRoot, realFile) ||
+                          isSecretFileName(path.basename(realFile))
+                      ) {
+                          return null
+                      }
+                      const relReal = path.relative(canonicalRoot, realFile).replace(/\\/g, '/')
+                      if (relReal === '') return null
+                      const dirSegments = relReal.split('/').slice(0, -1)
+                      return dirSegments.length > 0 && hasRestrictedSegments(dirSegments)
+                          ? null
+                          : realFile
                   })()
         if (openTarget === null) return null
         const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0

@@ -37,7 +37,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install pnpm
-        run: npm install -g pnpm@12.26.0
+        run: npm install -g pnpm@12.28.0
 
       - name: Install dependencies
         env:

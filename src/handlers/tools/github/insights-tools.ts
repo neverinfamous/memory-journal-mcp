@@ -181,9 +181,7 @@ const RepoInsightsSchemaMcp = z.object({
         .describe('Repository name - LEAVE EMPTY to auto-detect'),
 })
 
-// ============================================================================
 // Tool Definitions
-// ============================================================================
 
 export function getGitHubInsightsTools(context: ToolContext): ToolDefinition[] {
     return [

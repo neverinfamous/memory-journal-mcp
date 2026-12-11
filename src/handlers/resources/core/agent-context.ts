@@ -14,6 +14,7 @@ import {
 } from '../../../utils/write-scope.js'
 import {
     getBaseUri,
+    parsePinSessionOption,
     resolveOwnedDefaultProjectNumber,
     resourceProjectNumber,
     resourceWorkspace,
@@ -33,12 +34,6 @@ function extractQueryString(uri: string): string | undefined {
     const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
     const queryIdx = withoutHash.indexOf('?')
     return queryIdx === -1 ? undefined : withoutHash.slice(queryIdx + 1)
-}
-
-function parsePinSessionOption(uri: string): boolean {
-    const rawQuery = extractQueryString(uri)
-    if (rawQuery === undefined) return true
-    return new URLSearchParams(rawQuery).get('pin_session')?.trim().toLowerCase() !== 'false'
 }
 
 const YAML_RESERVED_SCALAR_RE =
@@ -147,10 +142,16 @@ function formatUnresolvedAgentContext(trimmedRepo: string, context: ResourceCont
     }
 }
 
+const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
+
 function handleAgentContextResource(uri: string, context: ResourceContext): ResourceResult {
     const config = context?.briefingConfig
     const fallbackRegistry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
-    const pinSession = parsePinSessionOption(uri)
+    const pinSession = parsePinSessionOption(
+        uri,
+        ALLOWED_AGENT_CONTEXT_QUERY_KEYS,
+        'memory://agent-context'
+    )
 
     const match = /^memory:\/\/(?:agent-context|agent-id)(?:\/(.+))?$/.exec(getBaseUri(uri))
     const rawRepo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined

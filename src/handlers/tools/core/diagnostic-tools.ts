@@ -46,7 +46,10 @@ const TestErrorHandlingOutputSchema = z.object({}).extend(ErrorFieldsMixin.shape
 const TestErrorHandlingZodDemoSchema = z.object({ required_field: z.string() })
 
 function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms))
+    return new Promise((resolve) => {
+        const timer = setTimeout(resolve, ms)
+        timer.unref?.()
+    })
 }
 
 async function executeTriggerProgress(

@@ -21,9 +21,7 @@ import {
 } from '../../../utils/write-scope.js'
 import { TeamGetEntryByIdSchema } from './schemas.js'
 
-// ============================================================================
 // Constants
-// ============================================================================
 
 export const TEAM_DB_NOT_CONFIGURED =
     'Team database not configured. Set TEAM_DB_PATH environment variable to enable team collaboration.'
@@ -60,9 +58,7 @@ export function assertCanonicalFallbackToolAllowed(
     }
 }
 
-// ============================================================================
 // Author Helpers
-// ============================================================================
 
 /**
  * Batch-fetch author names for a list of entry IDs.

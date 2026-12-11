@@ -3,7 +3,7 @@
  *
  * [INVARIANT] Every briefing/graph/agent-context preview goes through `extractPreview` so the
  * Journal row, Active threads, `memory://graph` nodes and session-entry lists agree on marker
- * stripping, CMS-04 heading skipping and home-path redaction. Callers fence the result.
+ * stripping, session-summary heading skipping and home-path redaction. Callers fence the result.
  */
 
 import {
@@ -11,12 +11,12 @@ import {
     stripBoldAndSummaryPrefix,
 } from './preview-markdown-helpers.js'
 
-const PREVIEW_FENCE_OPEN_RE = /^<untrusted_remote_content>\r?\n?/i
-const PREVIEW_FENCE_CLOSE_RE = /\r?\n?<\/untrusted_remote_content>$/i
-const CLOSING_FENCE_TAG_RE = /<\/untrusted_remote_content>/i
-const INLINE_FENCE_TAG_RE = /<\/?untrusted_remote_content>/gi
+const PREVIEW_FENCE_OPEN_RE = /^<untrusted_remote_content(?:_[0-9a-f]{32})?>\r?\n?/i
+const PREVIEW_FENCE_CLOSE_RE = /\r?\n?<\/untrusted_remote_content(?:_[0-9a-f]{32})?>$/i
+const CLOSING_FENCE_TAG_RE = /<\/untrusted_remote_content(?:_[0-9a-f]{32})?>/i
+const INLINE_FENCE_TAG_RE = /<\/?untrusted_remote_content(?:_[0-9a-f]{32})?>/gi
 
-/** CMS-04 session-summary H2 headings and standalone `# Session Summary` carry no signal alone. */
+/** Session-summary H2 headings and standalone `# Session Summary` carry no signal alone. */
 const CMS_HEADING_RE =
     /^#{1,6}[^\w#]*(?:Session Summary(?:\s*:\s*(?:Accomplished|Unfinished\s*\/\s*Blocked|Context for Next Session|Commits))?|Accomplished|Unfinished\s*\/\s*Blocked|Context for Next Session|Commits)\s*(?::\s*)?$/i
 /** Inline legacy form `## Accomplished - did X`. */
@@ -126,7 +126,7 @@ function stripLeadingMarkers(line: string): string {
     return out
 }
 
-/** Meaningful content lines: markers stripped, YAML frontmatter, CMS-04 headings, code fences, HRs and trailers dropped. */
+/** Meaningful content lines: markers stripped, YAML frontmatter, session-summary headings, code fences, HRs and trailers dropped. */
 export function previewLines(
     content: string | null | undefined,
     options: { skipHeadings?: boolean } = {}
@@ -252,15 +252,19 @@ function lastIdentifierSeparator(text: string): number {
 
 /** Clip to `length`, preferring a sentence boundary, then a word boundary. */
 export function clipPreview(text: string, length: number): string {
-    if (text.length <= length) return balanceTrailingBackticks(text)
+    if (Number.isNaN(length) || length <= 0) return ''
+    if (!Number.isFinite(length)) return balanceTrailingBackticks(text)
+    const cap = Math.floor(length)
+    if (cap <= 0) return ''
+    if (text.length <= cap) return balanceTrailingBackticks(text)
     // [INVARIANT] Probe one char past the cut so `commit.ts` is not mistaken for a sentence end.
-    const probe = text.slice(0, length + 1)
-    const sentence = findSentenceBoundary(probe, Math.floor(length * 0.4) + 1)
+    const probe = text.slice(0, cap + 1)
+    const sentence = findSentenceBoundary(probe, Math.floor(cap * 0.4) + 1)
     if (sentence !== null) return balanceTrailingBackticks(sentence)
-    const cut = safeSliceEnd(text, length)
+    const cut = safeSliceEnd(text, cap)
     const truncated = text.slice(0, cut)
     const lastSpace = truncated.lastIndexOf(' ')
-    const boundary = lastSpace > length * 0.6 ? lastSpace : cut
+    const boundary = lastSpace > cap * 0.6 ? lastSpace : cut
     const slice = text.slice(0, safeSliceEnd(text, boundary)).trimEnd()
     const open = findOpenBacktickRun(slice)
     // [INVARIANT] If clipping landed inside an author-balanced code span and dropping it would
@@ -270,10 +274,10 @@ export function clipPreview(text: string, length: number): string {
         const closingRun = '`'.repeat(open.runLen)
         const droppedLen = open.index > 0 ? slice.slice(0, open.index).trimEnd().length : 0
         if (
-            droppedLen < Math.floor(length * 0.6) &&
+            droppedLen < Math.floor(cap * 0.6) &&
             text.includes(closingRun, slice.length)
         ) {
-            const maxContentLen = Math.max(open.index + open.runLen, length - open.runLen)
+            const maxContentLen = Math.max(open.index + open.runLen, cap - open.runLen)
             const capped =
                 slice.length > maxContentLen
                     ? slice.slice(0, safeSliceEnd(slice, maxContentLen))

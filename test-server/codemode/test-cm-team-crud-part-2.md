@@ -94,8 +94,8 @@ return {
 
 - `team_create_entry(workspace_id: "test-ws")` with auto-detected and explicit `author` works
 - `team_get_recent(workspace_id: "test-ws")` returns entries with `author` field
-- `team_search(workspace_id: "test-ws")` filters by text, tags, and combined
-- `cross_team_search` successfully aggregates entries across databases
+- `team_search(workspace_id: "test-ws")` filters by text, tags, and combined (including `max_content_bytes`)
+- `cross_team_search` successfully aggregates entries across databases (supporting `max_content_bytes`)
 - `team_get_entry_by_id(workspace_id: "test-ws")` returns entry detail with `importance` and optional `relationships`
 - `team_list_tags` returns tag list from team database
 - `team_search_by_date_range(workspace_id: "test-ws")` filters by date range, type, and tags

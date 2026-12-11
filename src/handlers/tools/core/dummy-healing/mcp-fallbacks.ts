@@ -169,6 +169,7 @@ export async function handleReadResource(
                 _healing_note: `🛠️ AUTONOMOUS HEALING: '${toolName}' was called as an MCP tool instead of an MCP resource read. The resource '${uri}' was resolved successfully.`,
             }
         } catch (err) {
+            // [BOUNDARY]: Auth/permission errors must rethrow rather than degrade into fallback responses.
             if (err instanceof PermissionError || err instanceof AuthorizationError) throw err
             if (err instanceof ValidationError) return formatHandlerError(err)
             return {
@@ -304,6 +305,7 @@ export async function handleServerInfo(
                 healthData = res.data
             }
         } catch (err: unknown) {
+            // [BOUNDARY]: Auth/permission errors must rethrow rather than degrade into fallback responses.
             if (err instanceof PermissionError || err instanceof AuthorizationError) throw err
             healthReadFailed = true
         }

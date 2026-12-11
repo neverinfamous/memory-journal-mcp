@@ -4,6 +4,7 @@
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
+import { markUntrustedContentInline } from '../../utils/security-utils.js'
 import { isRecord } from '../../utils/type-guards.js'
 
 function readCountMap(raw: unknown): Record<string, number> | undefined {
@@ -46,7 +47,7 @@ function formatProjectBreakdown(stats: Record<string, unknown>): string {
             typeof item['name'] === 'string' && item['name'] !== ''
                 ? item['name']
                 : `Project ${String(pNum)}`
-        text += `| ${escapeBreakdownCell(rawName)} | ${String(pNum)} | ${String(count)} |\n`
+        text += `| ${markUntrustedContentInline(escapeBreakdownCell(rawName))} | ${String(pNum)} | ${String(count)} |\n`
     }
     return text
 }
@@ -57,7 +58,7 @@ function formatTopEntryTypes(stats: Record<string, unknown>): string {
     const types = Object.entries(entriesByType)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 5)
-        .map(([k, v]) => `${k} (${String(v)})`)
+        .map(([k, v]) => `${markUntrustedContentInline(k.replace(/[\r\n\u2028\u2029]+/g, ' '))} (${String(v)})`)
         .join(', ')
     return `\n- Top Entry Types: ${types}`
 }

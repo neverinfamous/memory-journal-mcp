@@ -42,7 +42,7 @@ A clear and concise description of what actually happened.
 **Memory Journal MCP:**
 
 - Version/Tag: [e.g. v10.0.0, :latest, sha-<short>]
-- Installation Method: [Docker Hub, local build, manual]
+- Installation Method: [npm, Docker Hub, local build, manual]
 
 ## 📋 Configuration
 

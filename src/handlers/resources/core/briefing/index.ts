@@ -1,8 +1,8 @@
 /**
  * Briefing Resource — Barrel
  *
- * Composes the sub-modules (GitHub, context, user message) into the
- * single `briefingResource` definition exported for MCP registration.
+ * Composes the sub-modules (GitHub, context, user message) into
+ * `briefingResource` and `dynamicBriefingResource` exported for MCP registration.
  */
 
 import { ICON_BRIEFING } from '../../../../constants/icons.js'
@@ -16,9 +16,9 @@ import {
 import {
     DEFAULT_BRIEFING_CONFIG,
     getBaseUri,
+    parsePinSessionOption,
     safeDecodeUriSegment,
 } from '../../shared.js'
-import { sanitizeDisplayIdentifier } from '../../fencing-helpers.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
 import type { BriefingConfig, InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
 import { buildGitHubSection } from './github-section.js'
@@ -38,7 +38,11 @@ import {
     resolveBriefingToolNaming,
     resolveToolHintName,
 } from './graph-pivots-section.js'
-import { resolveBriefingScope } from './scope-resolver.js'
+import {
+    buildUnresolvedRepoBriefing,
+    resolveBriefingScope,
+    resolveSystemRepoPath,
+} from './scope-resolver.js'
 import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
 import { resolveHintCodemodeAccess } from '../instructions.js'
 import {
@@ -48,14 +52,6 @@ import {
 } from './fan-out.js'
 
 export { yieldForAsyncFanOut } from './fan-out.js'
-
-function parsePinSessionOption(uri: string): boolean {
-    const hashIdx = uri.indexOf('#')
-    const withoutHash = hashIdx === -1 ? uri : uri.slice(0, hashIdx)
-    const queryIdx = withoutHash.indexOf('?')
-    if (queryIdx === -1) return true
-    return new URLSearchParams(withoutHash.slice(queryIdx + 1)).get('pin_session')?.trim().toLowerCase() !== 'false'
-}
 
 export const briefingResource: InternalResourceDef = {
     uri: 'memory://briefing',
@@ -303,50 +299,6 @@ function renderBriefingUserMessage(params: {
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
         ...(vectorUpgradeNotice !== undefined ? { vectorUpgradeNotice } : {}),
     })
-}
-
-function buildUnresolvedRepoBriefing(context: ResourceContext, unresolvedRepo: string): ResourceResult {
-    const safeRepo = sanitizeDisplayIdentifier(unresolvedRepo)
-    const listHint = resolveToolHintName(
-        context.filterConfig,
-        'list_projects',
-        'mj.admin.listProjects',
-        'list_projects',
-        resolveHintCodemodeAccess(context)
-    )
-    const discoveryGuidance =
-        listHint !== ''
-            ? `Use \`${listHint}\` (or the project registry) to find a registered repository name`
-            : 'Check the project registry to find a registered repository name'
-    return {
-        data: `# Briefing · \`${safeRepo}\`\n\nWorkspace \`${safeRepo}\` is not a registered project in \`projectRegistry\`. ${discoveryGuidance}, or read \`memory://briefing/default\`.`,
-        annotations: {
-            lastModified: new Date().toISOString(),
-        },
-    }
-}
-
-function resolveSystemRepoPath(
-    context: ResourceContext,
-    config: typeof DEFAULT_BRIEFING_CONFIG,
-    hasRegistry: boolean,
-    activeRepoPath: string | undefined,
-    activeWorkspaceId: string | undefined,
-    targetRepo: string | undefined
-): string | null | undefined {
-    const hasExplicitTarget = targetRepo !== undefined && targetRepo.trim() !== ''
-    // [BOUNDARY] Over HTTP/stateless transports the server's working directory belongs to the host, so
-    // local git/CHANGELOG/code-map/health probes only run for registry-configured repo paths.
-    const suppressSystemCwd =
-        hasExplicitTarget ||
-        context.runtime?.networkTransport === true ||
-        (activeWorkspaceId !== undefined &&
-            activeWorkspaceId !== '*' &&
-            activeRepoPath === undefined &&
-            (activeWorkspaceId !== 'default' ||
-                hasRegistry ||
-                config.defaultWorkspaceId?.trim().toLowerCase() === 'default'))
-    return activeRepoPath ?? (suppressSystemCwd ? null : undefined)
 }
 
 function buildBriefingSyncSections(

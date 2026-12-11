@@ -5,7 +5,7 @@
  * as a structured, YAML-style text payload with a session summary
  * including token totals and error counts.
  *
- * Per mcp-builder §2.3: annotated as ASSISTANT_FOCUSED (agent-only).
+ * Annotated as ASSISTANT_FOCUSED (agent-only).
  *
  * When telemetry logging is not configured, returns a brief informational
  * message with a setup hint.
@@ -15,7 +15,13 @@
  * avoiding loading entire telemetry logs into memory.
  */
 
-import type { InternalResourceDef, ResourceContext, ResourceResult } from '../handlers/resources/shared.js'
+import {
+    parseAllowedResourceQuery,
+    type InternalResourceDef,
+    type ResourceContext,
+    type ResourceResult,
+} from '../handlers/resources/shared.js'
+import { ICON_ADMIN } from '../constants/icons.js'
 import { ASSISTANT_FOCUSED, withCacheHints } from '../utils/resource-annotations.js'
 import { SENSITIVE_KEY_RE, sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { createNullProtoRecord, isRecord } from '../utils/type-guards.js'
@@ -31,6 +37,8 @@ import {
     matchesAuditFilters,
 } from './audit-query-helpers.js'
 
+const ALLOWED_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
+
 function parseAuditResourceQueryScope(
     uri: string,
     runtime?: object | null
@@ -38,6 +46,7 @@ function parseAuditResourceQueryScope(
     workspaceId?: string
     projectNumber?: number
 } {
+    parseAllowedResourceQuery(uri, ALLOWED_AUDIT_QUERY_KEYS, 'memory://audit')
     const details = extractAuditScopeFromUriDetails(uri)
     if (details.explicitBlankWorkspace === true) {
         throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
@@ -69,10 +78,8 @@ function parseAuditResourceQueryScope(
 
 async function fetchAuditEntries(
     auditLogger: AuditLogger,
-    uri: string,
-    runtime?: object | null
+    scopeFilter: { workspaceId?: string; projectNumber?: number }
 ): Promise<AuditEntry[]> {
-    const scopeFilter = parseAuditResourceQueryScope(uri, runtime)
     const hasScopeFilter =
         scopeFilter.workspaceId !== undefined || scopeFilter.projectNumber !== undefined
     if (!hasScopeFilter) {
@@ -352,6 +359,7 @@ async function handleAuditResourceRead(
     getLogger: () => AuditLogger | null,
     runtime?: object | null
 ): Promise<ResourceResult> {
+    const scopeFilter = parseAuditResourceQueryScope(uri, runtime)
     const lastModified = new Date().toISOString()
     const auditLogger = getLogger()
 
@@ -364,7 +372,7 @@ async function handleAuditResourceRead(
         }
     }
 
-    const entries = await fetchAuditEntries(auditLogger, uri, runtime)
+    const entries = await fetchAuditEntries(auditLogger, scopeFilter)
     if (entries.length === 0) {
         const note =
             typeof auditLogger.isStderrOnly === 'function' && auditLogger.isStderrOnly()
@@ -405,9 +413,7 @@ async function handleAuditResourceRead(
     }
 }
 
-// ============================================================================
 // Resource Factory
-// ============================================================================
 
 /**
  * Returns the InternalResourceDef for memory://audit.
@@ -427,6 +433,7 @@ export function getAuditResourceDef(getLogger: () => AuditLogger | null): Intern
             'Each entry includes tool name, scope, duration, token estimates, and error status. ' +
             'Includes a session summary with total token consumption and error count.',
         mimeType: 'text/plain',
+        icons: [ICON_ADMIN],
         annotations: withCacheHints(0, 'none', ASSISTANT_FOCUSED),
         capabilities: {
             requiresAuditScope: true,

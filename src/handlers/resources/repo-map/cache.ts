@@ -16,7 +16,6 @@ import {
 
 export interface CachedScanPayload {
     scan: RepoMapScanResult
-    gitRecency: GitRecencyResult | null
     expiresAt: number
 }
 
@@ -35,6 +34,7 @@ export interface CachedGitRecencyPayload {
 const scanCache = new Map<string, CachedScanPayload>()
 const staticRootCache = new Map<string, CachedStaticRootPayload>()
 const gitRecencyCache = new Map<string, CachedGitRecencyPayload>()
+const inflightGitRecency = new Map<string, Promise<GitRecencyResult>>()
 
 function getLruEntry<T extends { expiresAt: number }>(
     cache: Map<string, T>,
@@ -76,18 +76,15 @@ export function clearRepoMapCache(): void {
     scanCache.clear()
     staticRootCache.clear()
     gitRecencyCache.clear()
+    inflightGitRecency.clear()
 }
 
 export function getCachedScan(key: string): CachedScanPayload | undefined {
     return getLruEntry(scanCache, key)
 }
 
-export function setCachedScan(
-    key: string,
-    scan: RepoMapScanResult,
-    gitRecency: GitRecencyResult | null
-): void {
-    setLruEntry(scanCache, key, { scan, gitRecency, expiresAt: Date.now() + SCAN_CACHE_TTL_MS })
+export function setCachedScan(key: string, scan: RepoMapScanResult): void {
+    setLruEntry(scanCache, key, { scan, expiresAt: Date.now() + SCAN_CACHE_TTL_MS })
 }
 
 export function getCachedStaticRoot(key: string): CachedStaticRootPayload | undefined {
@@ -113,8 +110,25 @@ export function getCachedGitRecency(key: string): CachedGitRecencyPayload | unde
 }
 
 export function setCachedGitRecency(key: string, value: GitRecencyResult | null): void {
+    // [INVARIANT] Never negative-cache transient git failures for the 60s TTL.
+    if (!value?.gitAvailable) return
     setLruEntry(gitRecencyCache, key, {
         value,
         expiresAt: Date.now() + SCAN_CACHE_TTL_MS,
     })
+}
+
+export function getOrCreateInflightGitRecency(
+    key: string,
+    factory: () => Promise<GitRecencyResult>
+): Promise<GitRecencyResult> {
+    const existing = inflightGitRecency.get(key)
+    if (existing !== undefined) return existing
+    const promise = factory().finally(() => {
+        if (inflightGitRecency.get(key) === promise) {
+            inflightGitRecency.delete(key)
+        }
+    })
+    inflightGitRecency.set(key, promise)
+    return promise
 }

@@ -3,7 +3,7 @@
  *
  * Serves the six memory://metrics/* resources from
  * ServerRuntime.metrics. All payloads use YAML/key-value text
- * for token efficiency (mcp-builder §1.1).
+ * for token efficiency.
  *
  * Resources:
  *   memory://metrics/summary   — HIGH_PRIORITY   — aggregate call/error/token stats
@@ -11,7 +11,7 @@
  *   memory://metrics/resources — MEDIUM_PRIORITY — per-resource read frequency breakdown
  *   memory://metrics/system    — MEDIUM_PRIORITY — process memory, uptime, Node version
  *   memory://metrics/users     — LOW_PRIORITY    — per-user call count breakdown
- *   memory://metrics/latency   — LOW_PRIORITY    — per-tool p50/p95/p99 latency percentiles
+ *   memory://metrics/latency   — MEDIUM_PRIORITY — per-tool p50/p95/p99 latency percentiles
  */
 
 import {
@@ -21,19 +21,12 @@ import {
 } from '../../../utils/resource-annotations.js'
 import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
 import { sliceUntrustedInline } from '../uri-and-fencing.js'
+import { ICON_ANALYTICS } from '../../../constants/icons.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
-
-// ============================================================================
-// Helpers
-// ============================================================================
 
 function nowIso(): string {
     return new Date().toISOString()
 }
-
-// ============================================================================
-// memory://metrics/summary
-// ============================================================================
 
 export const metricsSummaryResource: InternalResourceDef = {
     uri: 'memory://metrics/summary',
@@ -43,6 +36,7 @@ export const metricsSummaryResource: InternalResourceDef = {
         'Aggregate metrics across all tool calls since server start. ' +
         'Includes total calls, errors, duration, and token estimates.',
     mimeType: 'text/plain',
+    icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.9, ASSISTANT_FOCUSED)),
     handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
         const lastModified = nowIso()
@@ -78,10 +72,6 @@ export const metricsSummaryResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/tokens
-// ============================================================================
-
 export const metricsTokensResource: InternalResourceDef = {
     uri: 'memory://metrics/tokens',
     name: 'Metrics Tokens',
@@ -90,6 +80,7 @@ export const metricsTokensResource: InternalResourceDef = {
         'Per-tool token usage breakdown sorted by total output tokens. ' +
         'Use this to identify which tools are consuming the most context window.',
     mimeType: 'text/plain',
+    icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
         const lastModified = nowIso()
@@ -119,10 +110,6 @@ export const metricsTokensResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/resources
-// ============================================================================
-
 export const metricsResourcesResource: InternalResourceDef = {
     uri: 'memory://metrics/resources',
     name: 'Metrics Resources',
@@ -131,6 +118,7 @@ export const metricsResourcesResource: InternalResourceDef = {
         'Per-resource read frequency breakdown sorted by total reads. ' +
         'Use this to identify which resources are accessed most often.',
     mimeType: 'text/plain',
+    icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
         const lastModified = nowIso()
@@ -163,10 +151,6 @@ export const metricsResourcesResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/system
-// ============================================================================
-
 export const metricsSystemResource: InternalResourceDef = {
     uri: 'memory://metrics/system',
     name: 'Metrics System',
@@ -174,6 +158,7 @@ export const metricsSystemResource: InternalResourceDef = {
     description:
         'Process-level system metrics: memory usage, uptime, Node.js version, and platform.',
     mimeType: 'text/plain',
+    icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
         const lastModified = nowIso()
@@ -199,10 +184,6 @@ export const metricsSystemResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/users
-// ============================================================================
-
 export const metricsUsersResource: InternalResourceDef = {
     uri: 'memory://metrics/users',
     name: 'Metrics Users',
@@ -211,6 +192,7 @@ export const metricsUsersResource: InternalResourceDef = {
         'Per-user tool call counts. Populated when user identifiers are provided ' +
         'via OAuth or request metadata. Returns empty breakdown when no user tracking configured.',
     mimeType: 'text/plain',
+    icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.4, ASSISTANT_FOCUSED)),
     capabilities: { requiresAuditScope: true },
     handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
@@ -243,10 +225,6 @@ export const metricsUsersResource: InternalResourceDef = {
     },
 }
 
-// ============================================================================
-// memory://metrics/latency
-// ============================================================================
-
 export const metricsLatencyResource: InternalResourceDef = {
     uri: 'memory://metrics/latency',
     name: 'Metrics Latency',
@@ -255,6 +233,7 @@ export const metricsLatencyResource: InternalResourceDef = {
         'Per-tool latency percentiles (p50, p95, p99) with min/max bounds. ' +
         'Use this to identify tools with problematic tail latency.',
     mimeType: 'text/plain',
+    icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
         const lastModified = nowIso()
@@ -285,10 +264,6 @@ export const metricsLatencyResource: InternalResourceDef = {
         return { data: text, annotations: { lastModified } }
     },
 }
-
-// ============================================================================
-// Convenience: all six metrics resources
-// ============================================================================
 
 export function getMetricsResourceDefinitions(): InternalResourceDef[] {
     return [

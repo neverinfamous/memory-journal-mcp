@@ -159,7 +159,8 @@ function appendImportanceScalarExtras(
 export function buildImportanceSeedExtras(
     options: ImportanceSeedExtraOptions | undefined,
     hasAnchorSeed: boolean,
-    tableAlias = 'memory_journal'
+    tableAlias = 'memory_journal',
+    skipExcludeTags = false
 ): {
     conds: string[]
     params: unknown[]
@@ -175,7 +176,7 @@ export function buildImportanceSeedExtras(
             ? expandTagFilterValues(options.tags)
             : []
     const expandedExcluded =
-        options?.excludeTags !== undefined && options.excludeTags.length > 0
+        !skipExcludeTags && options?.excludeTags !== undefined && options.excludeTags.length > 0
             ? expandTagFilterValues(options.excludeTags)
             : []
     const tagMaxInline =
@@ -214,6 +215,38 @@ function appendExcludedTagFiltersFromExpanded(
     // [INVARIANT] Read-side fallback: untagged legacy session-commits rows are also excluded.
     if (excludesCommitNarrative(expandedExcluded)) {
         conditions.push(legacyCommitExclusionSql(tableAlias))
+    }
+}
+
+/**
+ * Build a materialized `excl_tags` CTE for CTE-backed queries (`getRecentEntriesByImportance`).
+ */
+export function buildExcludedTagsCte(
+    excludeTags: readonly string[] | undefined,
+    tableAlias = 'e',
+    maxInline = 240
+): { cteSql: string; cteParams: unknown[]; conds: string[] } | undefined {
+    if (excludeTags === undefined || excludeTags.length === 0) return undefined
+    const expandedExcluded = expandTagFilterValues(excludeTags)
+    if (expandedExcluded.length === 0) return undefined
+    const lowered = expandedExcluded.map((t) => t.toLowerCase())
+    const idExpr = tableAlias !== '' ? `${tableAlias}.id` : 'memory_journal.id'
+    const membership = chunkedInPredicate(
+        lowered,
+        (placeholders) => `LOWER(name) IN (${placeholders})`,
+        'OR',
+        maxInline
+    )
+    const conds = [
+        `NOT EXISTS (SELECT 1 FROM excl_tags ct CROSS JOIN entry_tags et ON et.entry_id = ${idExpr} AND et.tag_id = ct.tag_id)`,
+    ]
+    if (excludesCommitNarrative(expandedExcluded)) {
+        conds.push(legacyCommitExclusionSql(tableAlias))
+    }
+    return {
+        cteSql: `excl_tags AS MATERIALIZED (SELECT id AS tag_id FROM tags WHERE ${membership.sql})`,
+        cteParams: membership.params,
+        conds,
     }
 }
 
@@ -265,11 +298,14 @@ export function appendCombinedTagFilters(
     params: unknown[],
     tags: string[] | undefined,
     excludeTags: string[] | undefined,
-    skipPositive = false
+    skipPositive = false,
+    skipExclude = false
 ): void {
     const expandedTags = !skipPositive && tags !== undefined && tags.length > 0 ? expandTagFilterValues(tags) : []
     const expandedExcluded =
-        excludeTags !== undefined && excludeTags.length > 0 ? expandTagFilterValues(excludeTags) : []
+        !skipExclude && excludeTags !== undefined && excludeTags.length > 0
+            ? expandTagFilterValues(excludeTags)
+            : []
     const tagMaxInline =
         expandedTags.length + expandedExcluded.length > MAX_COMBINED_INLINE_TAGS_BUDGET ? 0 : 240
     if (expandedTags.length > 0) {
@@ -303,9 +339,10 @@ export function appendDateRangeFilters(
               prNumber?: number
               workflowRunId?: number
           }
-        | undefined
+        | undefined,
+    skipExclude = false
 ): void {
-    appendCombinedTagFilters(conditions, params, options?.tags, options?.excludeTags, false)
+    appendCombinedTagFilters(conditions, params, options?.tags, options?.excludeTags, false, skipExclude)
 
     if (options?.entryType !== undefined) {
         conditions.push(`e.entry_type = ?`)

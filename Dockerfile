@@ -2,8 +2,8 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-12-07 on node:26.13.1-alpine3.23
-#   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high.
+# - Last Docker Scout scan: 2026-12-10 on node:26.13.1-alpine3.23
+#   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high (0M / 0L, 178 packages).
 #   Previously recorded Alpine OS findings had no fixed package (accepted until fixed;
 #   re-check with `docker scout cves` on each base image or Alpine package update):
 #     - git 2.52.1-r0      HIGH   CVE-2025-66413  (Git for Windows NTLM; Alpine marks it unfixed. The November 2026 Git CVEs are fixed in 2.52.1.)
@@ -13,7 +13,7 @@
 # - Runtime vs bundled: the production stage contains only the app (dist/), production node_modules
 #   (`pnpm install --prod`), git/curl/ca-certificates and the Alpine libs upgraded below.
 #   npm and npx are removed from the runtime image; pnpm exists only in the
-#   builder stage (pinned to pnpm@12.26.0 to match pnpm-lock.yaml / pnpm-workspace.yaml).
+#   builder stage (pinned to pnpm@12.28.0 to match pnpm-lock.yaml / pnpm-workspace.yaml).
 # - Dependency pins live in pnpm-workspace.yaml `overrides` (mirrored in package.json) and .pnpmfile.cjs;
 #   .pnpmfile.cjs MUST be copied into every install stage or `--frozen-lockfile` fails the pnpmfile checksum.
 # - Both production (`pnpm install --prod`) and dev (`pnpm audit`) trees have 0 npm advisory findings.
@@ -29,7 +29,7 @@ RUN apk add --no-cache python3 make g++ gettext 'git>=2.52.1-r0' 'busybox>=1.37.
     apk upgrade --no-cache
 
 # Install pnpm to ensure reproducible builds across the ecosystem
-RUN npm install -g pnpm@12.26.0 && npm cache clean --force
+RUN npm install -g pnpm@12.28.0 && npm cache clean --force
 
 # Copy package files first for better layer caching
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs ./

@@ -9,8 +9,6 @@ import {
 } from '@modelcontextprotocol/server'
 import { callTool } from '../../../handlers/tools/index.js'
 import { DUMMY_SQL_EXECUTION_TOOL_NAMES } from '../../../handlers/tools/core/dummy-healing/alias-catalog.js'
-import { validateResourceSubscription } from '../../../handlers/resources/index.js'
-import { ResourceNotFoundError } from '../../../types/errors.js'
 import type { BriefingConfig } from '../../../handlers/resources/shared.js'
 import type { ToolRegistration, ToolHandlerConfig } from '../../../types/index.js'
 import {
@@ -22,7 +20,7 @@ import {
 import { getSerializedPayloadJson, injectTokenEstimate } from '../../../observability/token-estimator.js'
 import { VERSION } from '../../../version.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
-import { logger } from '../../../utils/logger.js'
+import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import type { ServerContext, ServerOptions } from '../types.js'
@@ -291,7 +289,7 @@ function registerAllToolsOnServer(
     for (const tool of allTools) {
         const toolOptions = buildToolRegistrationOptions(tool)
         const hasInputSchema = toolOptions.inputSchema !== undefined
-        const hasOutputSchema = Boolean(tool.outputSchema)
+        const hasOutputSchema = toolOptions.outputSchema !== undefined
 
         server.registerTool<StandardSchemaWithJSON, StandardSchemaWithJSON>(
             tool.name,
@@ -313,6 +311,8 @@ function registerAllToolsOnServer(
     }
 }
 
+import { handleSubscribeRequest } from './resource-read-errors.js'
+
 function attachResourceAndSubscriptionHandlers(
     server: McpServer,
     context: ServerContext,
@@ -323,43 +323,9 @@ function attachResourceAndSubscriptionHandlers(
     registerResources(server, resources, handleResourceRead, context.runtime)
     if (options.statelessHttp === true) return
 
-    server.server.setRequestHandler('resources/subscribe', (request, extra) => {
-        const sessionId =
-            isRecord(extra) && typeof extra.sessionId === 'string'
-                ? extra.sessionId
-                : undefined
-        const transportSessionId =
-            sessionId !== undefined && sessionId !== '' ? sessionId : 'stdio'
-
-        const liveBriefing = resolveActiveBriefingConfig(
-            context.configManager.getConfig().briefingConfig,
-            context.allowedIoRoots
-        )
-        try {
-            validateResourceSubscription(
-                request.params.uri,
-                context.runtime,
-                context.teamDb ?? undefined,
-                liveBriefing
-            )
-        } catch (error) {
-            if (error instanceof ResourceNotFoundError) {
-                throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
-            }
-            throw error
-        }
-
-        if (
-            (options.transport === 'http' || options.statelessHttp === true) &&
-            (sessionId === undefined || sessionId === '')
-        ) {
-            return {}
-        }
-
-        globalSubscriptionManager.registerServer(transportSessionId, server)
-        globalSubscriptionManager.subscribe(request.params.uri, transportSessionId)
-        return {}
-    })
+    server.server.setRequestHandler('resources/subscribe', (request, extra) =>
+        handleSubscribeRequest(server, context, options, request.params.uri, extra)
+    )
 
     server.server.setRequestHandler('resources/unsubscribe', (request, extra) => {
         if (Buffer.byteLength(request.params.uri, 'utf8') > 8192) {
@@ -419,7 +385,7 @@ export function createServerInstance(
         {
             capabilities: {
                 logging: {},
-                prompts: { listChanged: true },
+                prompts: { listChanged: false },
                 tools: { listChanged: true },
                 resources: {
                     subscribe: options.statelessHttp !== true,
@@ -428,6 +394,7 @@ export function createServerInstance(
                 experimental: { progress: {} },
             },
             instructions: buildServerInstructions(context, options, prompts, allToolNames, readOnlyHints),
+            logger: createMcpSdkLogger('McpSdk'),
             maxToolInputElements: resolveEffectiveMaxToolInputElements(options.maxToolInputElements),
         }
     )

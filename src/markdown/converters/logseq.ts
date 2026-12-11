@@ -22,20 +22,34 @@ import {
     toBoundedTags,
 } from './utils.js'
 
+const LOGSEQ_PROP_RE = /^([ \t]*)([a-zA-Z0-9_-]+)::[ \t]+([^\s\r\n][^\r\n]*)$/
+const LOGSEQ_TAG_SPLIT_RE = /[, ]+/
+const LOGSEQ_LEADING_HASH_RE = /^#/
+const LOGSEQ_TODO_RE = /^\s*-\s+(?:TODO|LATER)\b/
+const LOGSEQ_TODO_REPLACE_RE = /^(\s*-\s+)(?:TODO|LATER)\s+/
+const LOGSEQ_DONE_RE = /^\s*-\s+(?:DONE|NOW)\b/
+const LOGSEQ_DONE_REPLACE_RE = /^(\s*-\s+)(?:DONE|NOW)\s+/
+const LOGSEQ_INLINE_TAG_RE = /(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g
+const LOGSEQ_WIKILINK_RE = /\[\[([^\][\r\n]{1,500})\]\]/g
+const LOGSEQ_JOURNAL_DATE_RE = /\b(\d{4}_\d{2}_\d{2})\b/
+const LOGSEQ_JOURNALS_PATH_RE = /(?:^|\/)journals\//i
+const LOGSEQ_FENCE_RE = /^(?:(`{3,})[^`]*$|(~{3,}))/
+const LOGSEQ_CR_RE = /\r\n?/g
+
 function applyLogseqPropertyLine(
     line: string,
     mjMeta: FrontmatterData,
     mergedTags: Set<string>
 ): boolean {
-    const propMatch = /^([ \t]*)([a-zA-Z0-9_-]+)::[ \t]+([^\s\r\n][^\r\n]*)$/.exec(line)
+    const propMatch = LOGSEQ_PROP_RE.exec(line)
     if (propMatch === null) return false
     const [, , key, val] = propMatch
     const k = key?.toLowerCase()
     const v = val?.trim()
     if (k === 'tags' && v !== undefined && v !== '') {
-        for (const rawTag of v.split(/[, ]+/)) {
+        for (const rawTag of v.split(LOGSEQ_TAG_SPLIT_RE)) {
             const trimmed = rawTag.trim()
-            if (trimmed !== '') addBoundedTag(mergedTags, trimmed.replace(/^#/, ''))
+            if (trimmed !== '') addBoundedTag(mergedTags, trimmed.replace(LOGSEQ_LEADING_HASH_RE, ''))
         }
     } else if (k === 'date' && v !== undefined && v !== '') {
         const formatted = formatToISODate(v)
@@ -59,23 +73,23 @@ function transformLogseqLine(
     let hasTask = false
     let hasDoneTask = false
     if (line.includes('-')) {
-        if (/^\s*-\s+(?:TODO|LATER)\b/.test(line)) {
-            line = line.replace(/^(\s*-\s+)(?:TODO|LATER)\s+/, '$1[ ] ')
+        if (LOGSEQ_TODO_RE.test(line)) {
+            line = line.replace(LOGSEQ_TODO_REPLACE_RE, '$1[ ] ')
             hasTask = true
-        } else if (/^\s*-\s+(?:DONE|NOW)\b/.test(line)) {
-            line = line.replace(/^(\s*-\s+)(?:DONE|NOW)\s+/, '$1[x] ')
+        } else if (LOGSEQ_DONE_RE.test(line)) {
+            line = line.replace(LOGSEQ_DONE_REPLACE_RE, '$1[x] ')
             hasDoneTask = true
         }
     }
 
     if (line.includes('#')) {
-        for (const match of line.matchAll(/(^|\s)#([a-zA-Z0-9_-]{1,128})\b/g)) {
+        for (const match of line.matchAll(LOGSEQ_INLINE_TAG_RE)) {
             if (match[2]) addBoundedTag(mergedTags, match[2].toLowerCase())
         }
     }
 
     if (line.includes('[[')) {
-        line = line.replace(/\[\[([^\][\r\n]{1,500})\]\]/g, (_match: string, inner: string) => {
+        line = line.replace(LOGSEQ_WIKILINK_RE, (_match: string, inner: string) => {
             const parts = inner.split('|')
             return (parts.length > 1 ? parts[1] : parts[0]) ?? ''
         })
@@ -93,7 +107,7 @@ function inferLogseqEntryMetadata(
 ): void {
     const posixFile = filename.replace(/\\/g, '/')
     const baseFilename = posix.basename(posixFile)
-    const journalMatch = /\b(\d{4}_\d{2}_\d{2})\b/.exec(baseFilename)
+    const journalMatch = LOGSEQ_JOURNAL_DATE_RE.exec(baseFilename)
     if (journalMatch?.[1] && !mjMeta.timestamp) {
         const formatted = formatToISODate(`${journalMatch[1].replace(/_/g, '-')}T12:00:00Z`)
         if (formatted !== undefined) {
@@ -101,7 +115,7 @@ function inferLogseqEntryMetadata(
         }
     }
     if (defaultEntryType) return
-    if (journalMatch || /(?:^|\/)journals\//i.test(posixFile)) {
+    if (journalMatch || LOGSEQ_JOURNALS_PATH_RE.test(posixFile)) {
         mjMeta.entry_type = 'standup'
     } else if (hasDoneTasks && !hasTasks) {
         mjMeta.entry_type = 'feature_implementation'
@@ -128,7 +142,7 @@ export function convertLogseq(
     let hasDoneTasks = false
 
     const cleanBody = body.charCodeAt(0) === 0xfeff ? body.slice(1) : body
-    const normalizedBody = cleanBody.includes('\r') ? cleanBody.replace(/\r\n?/g, '\n') : cleanBody
+    const normalizedBody = cleanBody.includes('\r') ? cleanBody.replace(LOGSEQ_CR_RE, '\n') : cleanBody
     const mayHaveFence = normalizedBody.includes('```') || normalizedBody.includes('~~~')
     let openFence: { marker: string; minLen: number } | undefined
     for (const rawLine of normalizedBody.split('\n')) {
@@ -143,7 +157,7 @@ export function convertLogseq(
         }
         const firstCh = trimmedLine.charCodeAt(0)
         if (mayHaveFence && (firstCh === 0x60 || firstCh === 0x7e)) {
-            const fenceMatch = /^(?:(`{3,})[^`]*$|(~{3,}))/.exec(trimmedLine)
+            const fenceMatch = LOGSEQ_FENCE_RE.exec(trimmedLine)
             const marker = fenceMatch?.[1] ?? fenceMatch?.[2]
             if (marker !== undefined) {
                 openFence = { marker: marker[0] ?? '`', minLen: marker.length }

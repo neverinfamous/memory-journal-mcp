@@ -324,6 +324,12 @@ export function assignScopedOpExtraFields(
     if (fnPath === 'mj.core.getEntryById') {
         const incRelRaw = firstDefinedAlias(target, fb, ['include_relationships', 'includeRelationships'])
         if (typeof incRelRaw === 'boolean') params['include_relationships'] = incRelRaw
+        const compactRaw = firstDefinedAlias(target, fb, ['compact'])
+        if (typeof compactRaw === 'boolean') params['compact'] = compactRaw
+        const maxCharsRaw = firstDefinedAlias(target, fb, ['max_content_chars', 'maxContentChars'])
+        if (typeof maxCharsRaw === 'number' && Number.isFinite(maxCharsRaw)) {
+            params['max_content_chars'] = maxCharsRaw
+        }
         const sourceRaw = firstDefinedAlias(target, fb, ['source'])
         if (typeof sourceRaw === 'string' && sourceRaw.trim() !== '') {
             params['source'] = sourceRaw.trim().toLowerCase()

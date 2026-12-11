@@ -1,11 +1,11 @@
-import type { Database } from 'better-sqlite3'
-
 /**
- * Shared SQLite Row Mapping Helpers
+ * Shared SQLite Row Mapping & Query Helpers
  *
- * Extracts the first row from an IDatabaseConnection query result array into
- * a column-keyed record for adapter submodules.
+ * Provides `runImmediateWriteTx`, `getSingleRow`, `bucketInParams`, and
+ * `chunkedInPredicate` for adapter submodules.
  */
+
+import type { Database } from 'better-sqlite3'
 
 /** Acquire `BEGIN IMMEDIATE` for top-level write transactions so WAL writers honor `busy_timeout`, keeping savepoints when nested. */
 export function runImmediateWriteTx<T>(db: Database, fn: () => T): T {

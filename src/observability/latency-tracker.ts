@@ -6,8 +6,8 @@
  *
  * Design:
  *   - One sorted number[] per tool name for O(1) percentile lookup
- *   - One parallel insertion-order number[] per tool for FIFO eviction
- *   - Binary-search insert: O(log n) per record
+ *   - One parallel ring-buffer number[] (`insertionOrder` + `head`) per tool for O(1) FIFO eviction
+ *   - Binary-search lookup O(log n) with sorted-array shift/splice O(n) per record
  *   - Configurable max samples per tool (default: 1000)
  *   - Nearest-rank percentile method (industry standard)
  */
@@ -31,10 +31,6 @@ interface ToolLatencyData {
     head: number
 }
 
-/**
- * Safely read an element from a number array at a given index.
- * Returns 0 if the index is out of bounds.
- */
 function safeAt(arr: number[], idx: number): number {
     return arr[idx] ?? 0
 }
@@ -131,7 +127,6 @@ export class LatencyTracker {
             entry.insertionOrder.push(durationMs)
         }
 
-        // Binary-search insert into sorted array
         const insertIdx = binarySearchInsertIndex(entry.sorted, durationMs)
         entry.sorted.splice(insertIdx, 0, durationMs)
     }

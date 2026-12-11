@@ -66,7 +66,7 @@ export const handler = async (params: unknown) => {
 }
 ```
 
-All errors must extend `MemoryJournalMcpError` (`ValidationError`, `ResourceNotFoundError`, `QueryError`, `ConnectionError`, `ConfigurationError`, `PermissionError` re-exported from `src/types/index.ts`; `AuthorizationError`, `ConflictError`, `AggregateMcpError` exported directly from `src/types/errors.ts`; `SecurityError`, `InvalidDateFormatError`, `PathTraversalError` in `src/utils/security-utils.ts`; and `OAuthError` (plus concrete `OAuthError` subclasses in `src/auth/errors.ts`)).
+All errors must extend `MemoryJournalMcpError` (`ValidationError`, `ResourceNotFoundError`, `QueryError`, `ConnectionError`, `ConfigurationError`, `PermissionError` re-exported from `src/types/index.ts`; `AuthorizationError`, `ConflictError`, `AggregateMcpError` exported directly from `src/types/errors.ts`; `SecurityError`, `InvalidDateFormatError`, `PathTraversalError`, and per-response nonce fencing helpers in `src/utils/untrusted-fencing.ts` re-exported via `src/utils/security-utils.ts`; and `OAuthError` (plus concrete `OAuthError` subclasses in `src/auth/errors.ts`)).
 
 ### 3. Multi-Tenancy & `workspace_id`
 
@@ -92,7 +92,7 @@ Read the workspace briefing via `memory://briefing/{+repo}` (or use the `load-br
 When provided, the briefing contains:
 
 - `memory://briefing` (or `memory://briefing/{+repo}` for multi-repo environments)
-- This provides ~1k–1.4k tokens of high-value ambient context: GitHub CI status, active milestones, live `Map: memory://repo-map/{+repo}` and conditional `Code map:` pointers, recent git commits & `History-Impact` velocity, transient `Vector Maintenance` alerts (rendered only while `formatVersionStale && itemCount > 0 && !rebuildInProgress`, Team RBAC + tool-filter aware, disappearing once upgraded to v2), and compact graph pivots (degrees on recent/summary IDs, deduplicated active graph threads, unresolved `Blocked:` edges, `Stale anchors:`/`Dirty touches:` anchor pivots, commit→entry map, 14d linkage rate; disable via `--no-briefing-graph` / `BRIEFING_GRAPH=false` or `--no-briefing-insights` / `BRIEFING_INSIGHTS=false`). Server/DB health lives in `memory://health` (exposing personal and `teamDatabase.vectorIndex` `formatVersionStale`, `rebuildInProgress`, and `rebuildProgress`); upgrade large corpora without hitting Code Mode's 30s timeout via single-flight `rebuild_vector_index` / `team_rebuild_vector_index({ workspace_id: '*', background: true })` (fails closed on `MAINTENANCE_MODE`) or CLI `memory-journal-mcp admin rebuild-index [--team] --all-workspaces` (small corpora `<= 1,000` entries auto-upgrade 15s post-boot; opt large DBs in via `--auto-upgrade-vectors` / `AUTO_UPGRADE_VECTORS`).
+- This provides ~1k–1.4k tokens of high-value ambient context: GitHub CI status, active milestones, live `Map: memory://repo-map/{+repo}` and conditional `Code map:` pointers, recent git commits & `History-Impact` velocity, transient `Vector Maintenance` alerts (rendered only while `formatVersionStale && itemCount > 0 && !rebuildInProgress`, Team RBAC + tool-filter aware, disappearing once upgraded to v2), and compact graph pivots (degrees on recent/summary IDs, deduplicated active graph threads, unresolved `Blocked:` edges, `Decision conflicts:` pairs, `Stale anchors:`/`Dirty touches:` anchor pivots, commit→entry map, 14d linkage rate; disable via `--no-briefing-graph` / `BRIEFING_GRAPH=false` or `--no-briefing-insights` / `BRIEFING_INSIGHTS=false`). Server/DB health lives in `memory://health` (exposing personal and `teamDatabase.vectorIndex` `formatVersionStale`, `rebuildInProgress`, and `rebuildProgress`); upgrade large corpora without hitting Code Mode's 30s timeout via single-flight `rebuild_vector_index` / `team_rebuild_vector_index({ workspace_id: '*', background: true })` (fails closed on `MAINTENANCE_MODE`) or CLI `memory-journal-mcp admin rebuild-index [--team] --all-workspaces` (small corpora `<= 1,000` entries auto-upgrade 15s post-boot; opt large DBs in via `--auto-upgrade-vectors` / `AUTO_UPGRADE_VECTORS`).
 - A repo-scoped briefing read pins the session's active workspace/project scope; append `?pin_session=false` (e.g. `memory://briefing/{+repo}?pin_session=false`) to preview a secondary repo without re-pinning.
 
 Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://repo-map/{+repo}` (`?path=<dir>&depth=1-4`) for a live, read-only file tree with directory counts, single-pass cached git recency, live SQLite `entry_anchors`, curated/header labels, and `code-map.md` section discovery (also via `memory-journal-mcp admin repo-map`). For mid-session context recovery (project number, workspace, or agent ID), query `memory://agent-context` / `memory://agent-context/{+repo}` (append `?session_id=<conversation-id>` after context compaction to recover recent link targets), and read `memory://graph` / `memory://graph/{+repo}` to scan workspace-scoped 14-day `edges (prioritized, newest first)` (Tier 0 causal `blocked_by`/`caused`/`resolved` > Tier 1 non-narrative structural > Tier 2 `commit-narrative`, default 15, `?limit=` up to 100) and unlinked IDs without fetching full entry bodies.
@@ -139,7 +139,7 @@ memory-journal-mcp/
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
-├── releases/ (47 files)                     # Release notes archive
+├── releases/ (48 files)                     # Release notes archive
 ├── scripts/                                 # Codegen, vendor sync, DB encryption, and QA automation scripts
 │   ├── check-orphans.mjs                    # Scans readonly SQLite DB for orphaned journal entries
 │   ├── check-unassigned-entries.ts          # Audits DB entries missing workspace/project assignment
@@ -165,26 +165,26 @@ memory-journal-mcp/
 │   ├── audit/ (12 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (36 files)                      # CLI option parsing, config loading, and admin subcommands
-│   ├── codemode/ (89 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
+│   ├── codemode/ (95 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (107 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (110 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (270 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (284 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
-│   ├── server/ (29 files)                   # MCP server factory, briefing, and capability wiring
+│   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
-│   ├── utils/ (42 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── utils/ (46 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (178 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (179 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
-│   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
-│   ├── scripts/ (22 files)                  # Prompt standardization generator and tool-map.json
+│   ├── infrastructure/ (32 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
+│   ├── scripts/ (33 files)                  # Prompt standardization generator and tool-map.json
 │   ├── standard/ (68 files)                 # Direct MCP tool manual test prompts and coordinator workflow
 │   ├── usability/ (69 files)                # Hallucination/fuzzing prompts and coordinator workflow
 │   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map
@@ -201,14 +201,14 @@ memory-journal-mcp/
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
-│   ├── handlers/ (85 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (86 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (234 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (251 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

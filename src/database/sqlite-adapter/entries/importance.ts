@@ -127,7 +127,8 @@ export function buildScopedFtsImportanceCte(
     const limitClause = options?.maxHits !== undefined ? '\n            ORDER BY fts.rank LIMIT ?' : ''
     return `
         fts_hits AS MATERIALIZED (
-            SELECT fts.rowid AS entry_id, fts.rank AS fts_rank, mj.workspace_id AS workspace_id
+            SELECT fts.rowid AS entry_id, fts.rank AS fts_rank, mj.workspace_id AS workspace_id,
+                   mj.impact_score, mj.significance_type, mj.timestamp, mj.trust_score, mj.validation_status
             FROM ${ftsTable} fts
             CROSS JOIN memory_journal mj ON mj.id = fts.rowid
             WHERE ${conds.join(' AND ')}${limitClause}

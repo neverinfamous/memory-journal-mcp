@@ -94,6 +94,7 @@ export function enrichPagedSearchEntries(
     enriched = applyCompactAndTruncation(enriched, {
         compact: input.compact,
         maxContentChars: input.max_content_chars,
+        maxContentBytes: input.max_content_bytes,
     })
     return { entries: enriched, ...(highlights !== undefined ? { highlights } : {}) }
 }

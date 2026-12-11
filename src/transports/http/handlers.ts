@@ -15,9 +15,7 @@ import { getClientIp } from './security.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { formatPrometheusMetrics } from '../../observability/index.js'
 
-// =============================================================================
 // Health Check
-// =============================================================================
 
 /**
  * Handle the /health endpoint
@@ -29,9 +27,7 @@ export function handleHealthCheck(_req: Request, res: Response): void {
     })
 }
 
-// =============================================================================
 // Prometheus Metrics
-// =============================================================================
 
 /**
  * Handle the /metrics endpoint (Prometheus format)
@@ -62,9 +58,7 @@ export function handlePrometheusMetrics(runtime: ServerRuntime): (req: Request, 
     }
 }
 
-// =============================================================================
 // Root Info
-// =============================================================================
 
 /**
  * Handle the / endpoint — helpful for browser visitors and debugging
@@ -87,9 +81,7 @@ export function handleRootInfo(_req: Request, res: Response): void {
     })
 }
 
-// =============================================================================
 // Bearer Token Auth Middleware
-// =============================================================================
 
 let cachedScopeEnv: string | undefined
 let cachedParsedScopes: readonly string[] | undefined

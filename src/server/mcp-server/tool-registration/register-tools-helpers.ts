@@ -1,14 +1,11 @@
-import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { z } from 'zod'
 import { readResource } from '../../../handlers/resources/index.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
-import { ResourceNotFoundError, ValidationError } from '../../../types/errors.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
-import { formatHandlerError, formatZodError } from '../../../utils/error-helpers.js'
+import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
 import { markResourceReadTelemetryRecorded } from '../../resource-query-registration.js'
 import { findCanonicalRegistryKey, getActiveSessionProject } from '../../../utils/workspace-resolver.js'
@@ -19,6 +16,7 @@ import {
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
 } from '../../../utils/write-scope.js'
+import { mapResourceReadError, normalizeRfc3339 } from './resource-read-errors.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -342,7 +340,7 @@ export function attachStdioCloseCleanup(
 export function syncLiveHandlerConfig(
     target: ToolHandlerConfig,
     liveConfig: ReturnType<ServerContext['configManager']['getConfig']>,
-    options: ServerOptions,
+    _options: ServerOptions,
     liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
 ): void {
     if (target.briefingConfig !== liveBriefing) {
@@ -351,7 +349,7 @@ export function syncLiveHandlerConfig(
     if (target.filterConfig !== liveConfig.toolFilterConfig) {
         target.filterConfig = liveConfig.toolFilterConfig
     }
-    const nextFullAccess = liveConfig.codemodeInternalFullAccess ?? options.codemodeInternalFullAccess
+    const nextFullAccess = liveConfig.codemodeInternalFullAccess
     if (target.codemodeInternalFullAccess !== nextFullAccess) {
         target.codemodeInternalFullAccess = nextFullAccess
     }
@@ -364,32 +362,6 @@ export function syncLiveHandlerConfig(
     if (target.projectRegistry !== liveBriefing.projectRegistry) {
         target.projectRegistry = liveBriefing.projectRegistry
     }
-}
-
-function normalizeRfc3339(ts: string): string {
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(ts)) {
-        return `${ts.replace(' ', 'T')}Z`
-    }
-    return ts
-}
-
-/**
- * Map domain/validation resource-read exceptions to JSON-RPC ProtocolError codes.
- */
-function mapResourceReadError(error: unknown): never {
-    if (error instanceof ProtocolError) {
-        throw error
-    }
-    if (error instanceof ResourceNotFoundError) {
-        throw new ProtocolError(ProtocolErrorCode.ResourceNotFound, error.message)
-    }
-    if (error instanceof ValidationError) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, error.message)
-    }
-    if (error instanceof z.ZodError) {
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, formatZodError(error))
-    }
-    throw error
 }
 
 /**

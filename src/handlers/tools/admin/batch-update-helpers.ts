@@ -185,11 +185,12 @@ function collectBatchReindexIds(
     const ids = new Set<number>()
     for (const u of updates) {
         if (
-            u.content !== undefined ||
-            u.target_workspace_id !== undefined ||
-            u.tags !== undefined ||
-            u.entry_type !== undefined ||
-            u.anchors !== undefined
+            u.auto_index !== false &&
+            (u.content !== undefined ||
+                u.target_workspace_id !== undefined ||
+                u.tags !== undefined ||
+                u.entry_type !== undefined ||
+                u.anchors !== undefined)
         ) {
             ids.add(u.entry_id)
         }

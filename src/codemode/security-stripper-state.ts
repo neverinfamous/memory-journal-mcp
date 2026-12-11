@@ -389,8 +389,8 @@ function trackPunctuationTokenInner(ch: string, prevToken: string, state: Delimi
             ch,
             prevToken,
             state,
-            () => closeBraceForPunct(state),
-            () => isAtPendingClassTop(state)
+            closeBraceForPunct,
+            isAtPendingClassTop
         )
         if (pb !== null) return pb
     }

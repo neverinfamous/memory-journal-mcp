@@ -7,7 +7,7 @@
  * commits/{project_number}/by-issue, commits/{project_number}/by-pr
  */
 
-import { ICON_ISSUE, ICON_PR } from '../../constants/icons.js'
+import { ICON_GIT, ICON_GITHUB, ICON_ISSUE, ICON_PR } from '../../constants/icons.js'
 import { ASSISTANT_FOCUSED, MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext } from './shared.js'
 import {
@@ -57,14 +57,14 @@ function handleProjectTimelineResource(uri: string, context: ResourceContext): u
     )
     const scope = resolveProjectScope(context, projectNumber)
     if (scope.hint !== undefined) {
-        return {
+        return withTokenMeta({
             projectNumber,
             status: 'unresolved',
             error: scope.hint,
             entries: [],
             count: 0,
             hint: scope.hint,
-        }
+        })
     }
     const { entries } = context.db.searchEntries('', {
         workspaceId: scope.workspaceId,
@@ -238,7 +238,7 @@ async function handleProjectCommitsResource(
     )
     const scope = resolveProjectScope(context, projectNumber)
     if (scope.hint !== undefined) {
-        return {
+        return withTokenMeta({
             projectNumber,
             status: 'unresolved',
             error: scope.hint,
@@ -247,7 +247,7 @@ async function handleProjectCommitsResource(
             enrichedCommits: [],
             count: 0,
             hint: scope.hint,
-        }
+        })
     }
 
     const { entries } = context.db.searchEntries('', {
@@ -289,7 +289,13 @@ async function handleCommitsByIssueResource(
     )
     const scope = resolveProjectScope(context, projectNumber)
     if (scope.hint !== undefined) {
-        return { projectNumber, status: 'unresolved', error: scope.hint, issues: [], hint: scope.hint }
+        return withTokenMeta({
+            projectNumber,
+            status: 'unresolved',
+            error: scope.hint,
+            issues: [],
+            hint: scope.hint,
+        })
     }
     const { entries } = context.db.searchEntries('', {
         workspaceId: scope.workspaceId,
@@ -318,7 +324,13 @@ async function handleCommitsByPrResource(
     )
     const scope = resolveProjectScope(context, projectNumber)
     if (scope.hint !== undefined) {
-        return { projectNumber, status: 'unresolved', error: scope.hint, pullRequests: [], hint: scope.hint }
+        return withTokenMeta({
+            projectNumber,
+            status: 'unresolved',
+            error: scope.hint,
+            pullRequests: [],
+            hint: scope.hint,
+        })
     }
     const { entries } = context.db.searchEntries('', {
         workspaceId: scope.workspaceId,
@@ -347,6 +359,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Activity Timeline',
             description: 'Project activity timeline',
             mimeType: 'application/json',
+            icons: [ICON_GITHUB],
             annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleProjectTimelineResource,
         },
@@ -386,6 +399,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Commits from Summaries',
             description: 'Aggregates all commit SHAs from session summary auto_context',
             mimeType: 'application/json',
+            icons: [ICON_GIT],
             annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleProjectCommitsResource,
         },
@@ -395,6 +409,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Commits Grouped by Issue',
             description: 'Groups project commits by referenced GitHub issues',
             mimeType: 'application/json',
+            icons: [ICON_GIT],
             annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleCommitsByIssueResource,
         },
@@ -404,6 +419,7 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             title: 'Project Commits Grouped by PR',
             description: 'Groups project commits by referenced GitHub pull requests',
             mimeType: 'application/json',
+            icons: [ICON_GIT],
             annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleCommitsByPrResource,
         },

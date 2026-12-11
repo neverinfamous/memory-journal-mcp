@@ -157,7 +157,12 @@ export async function fetchProjectIdFromSources(
     repo?: string
 ): Promise<string | null> {
     const kanbanCacheKey = `kanban:${owner}:${String(projectNumber)}:${repo ?? ''}`
+    const projectIdCacheKey = `project-id:${owner}:${String(projectNumber)}:${repo ?? ''}`
     if (typeof client.getCached === 'function') {
+        const cachedProjectId = client.getCached(projectIdCacheKey)
+        if (typeof cachedProjectId === 'string' || cachedProjectId === null) {
+            return cachedProjectId
+        }
         const cached = client.getCached(kanbanCacheKey)
         if (isCachedKanbanBoardOrNull(cached)) {
             return cached?.projectId ?? null
@@ -194,5 +199,9 @@ export async function fetchProjectIdFromSources(
         }
         return probeAt(index + 1)
     }
-    return probeAt(0)
+    const resolvedId = await probeAt(0)
+    if (typeof client.setCache === 'function') {
+        client.setCache(projectIdCacheKey, resolvedId)
+    }
+    return resolvedId
 }

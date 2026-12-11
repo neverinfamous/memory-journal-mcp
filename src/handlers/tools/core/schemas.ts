@@ -135,7 +135,7 @@ export const CreateEntrySchema = z.preprocess(
                             "[ANTI-HALLUCINATION] Entries tagged 'commit-narrative' or 'session-summary' (when providing auto_context) MUST include an auto_context with a non-empty 'commits' array.",
                             "In Code Mode, pass it as a plain object: { \"commits\": [\"<sha>\"] }",
                             "or as a pre-stringified JSON string: JSON.stringify({ \"commits\": [\"<sha>\"] }).",
-                            "Example: await mj.core.create_entry({ ..., auto_context: { \"commits\": [\"abc1234\"] } })",
+                            "Example: await mj.core.createEntry({ ..., auto_context: { \"commits\": [\"abc1234\"] } })",
                         ].join(' '),
                     });
                 }
@@ -349,6 +349,9 @@ export const GetRecentEntriesSchema = z.preprocess(
         offset: z.preprocess(coerceIntString, z.number().int().min(0)).optional().default(0),
         include_archived: z.boolean().optional().default(false),
         exclude_tags: z.array(z.string().max(100)).max(50).optional(),
+        compact: z.boolean().optional().default(false),
+        max_content_chars: z.preprocess(coerceIntString, z.number().int().min(50).max(50_000)).optional(),
+        max_content_bytes: z.preprocess(coerceIntString, z.number().int().min(50).max(150_000)).optional(),
     })
         .strict()
         .superRefine(rejectConflictingCursorOffset)
@@ -373,6 +376,9 @@ export const GetRecentEntriesSchemaMcp = z.preprocess(
         offset: relaxedNumber().optional().default(0).describe('Zero-based offset for pagination (used when cursor is not provided)'),
         include_archived: z.boolean().optional().default(false).describe('Include archived entries in results'),
         exclude_tags: z.array(z.string()).optional().describe('Exclude entries having any of these tags'),
+        compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
+        max_content_chars: relaxedNumber().optional().describe('Maximum content characters per entry (50-50000)'),
+        max_content_bytes: relaxedNumber().optional().describe('Code-point-safe maximum UTF-8 content bytes per entry (50-150000)'),
     })
 )
 

@@ -5,14 +5,18 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { logger } from '../../../utils/logger.js'
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../../utils/resource-annotations.js'
+import {
+    assertOperatorPathNotSymlinkEscape,
+    assertOperatorPathNotSymlinkEscapeAsync,
+} from '../../../utils/operator-path-safety.js'
 import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import {
-    assertSafeDirectoryPath,
     assertSafeDirectoryPathAsync,
-    assertSafeFilePath,
     assertSafeFilePathAsync,
-    fenceNonCanonicalRefOrKey,
-} from '../../../utils/security-utils.js'
+} from '../../../utils/path-safety-async.js'
+import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
+
+export { assertOperatorPathNotSymlinkEscape, assertOperatorPathNotSymlinkEscapeAsync }
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
 import { extractPreview } from './briefing/preview-helpers.js'
@@ -38,80 +42,6 @@ function stripHtmlComments(text: string): string {
 }
 
 export const READ_NOFOLLOW_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
-
-/** Return true if `currentPath` or any ancestor up to `root` is a symbolic link. */
-async function hasSymlinkAncestorAsync(currentPath: string, root: string): Promise<boolean> {
-    let current = currentPath
-    for (;;) {
-        // eslint-disable-next-line no-await-in-loop -- sequential ancestor walk short-circuits on first symlink
-        const st = await fs.promises.lstat(current).catch(() => null)
-        if (st?.isSymbolicLink() === true) return true
-        if (current === root) return false
-        const parent = path.dirname(current)
-        if (parent === current) return false
-        current = parent
-    }
-}
-
-/**
- * [BOUNDARY] Reject symlinked operator paths (or any symlinked ancestor directory) unless
- * their resolved target stays within explicitly configured `allowedRoots`.
- */
-export async function assertOperatorPathNotSymlinkEscapeAsync(
-    targetPath: string,
-    allowedRoots: readonly string[],
-    isDirectory: boolean
-): Promise<void> {
-    if (hasUncOrWinDevicePrefix(targetPath, allowedRoots)) {
-        throw new Error('UNC or Win32 device path is not permitted outside configured allowed roots')
-    }
-    const resolved = path.resolve(targetPath)
-    const root = path.parse(resolved).root
-    const hasSymlink = await hasSymlinkAncestorAsync(resolved, root)
-    if (!hasSymlink) return
-    if (allowedRoots.length === 0) {
-        throw new Error('Symlinked target or ancestor directory is not permitted')
-    }
-    if (isDirectory) {
-        await assertSafeDirectoryPathAsync(targetPath, [...allowedRoots])
-    } else {
-        await assertSafeFilePathAsync(targetPath, [...allowedRoots])
-    }
-}
-
-export function assertOperatorPathNotSymlinkEscape(
-    targetPath: string,
-    allowedRoots: readonly string[],
-    isDirectory: boolean
-): void {
-    if (hasUncOrWinDevicePrefix(targetPath, allowedRoots)) {
-        throw new Error('UNC or Win32 device path is not permitted outside configured allowed roots')
-    }
-    const resolved = path.resolve(targetPath)
-    const root = path.parse(resolved).root
-    let current = resolved
-    let hasSymlink = false
-    for (;;) {
-        const st = fs.lstatSync(current, { throwIfNoEntry: false })
-        if (st?.isSymbolicLink() === true) {
-            hasSymlink = true
-            break
-        }
-        if (current === root) break
-        const parent = path.dirname(current)
-        if (parent === current) break
-        current = parent
-    }
-    if (!hasSymlink) return
-    if (allowedRoots.length === 0) {
-        throw new Error('Symlinked target or ancestor directory is not permitted')
-    }
-    if (isDirectory) {
-        assertSafeDirectoryPath(targetPath, [...allowedRoots])
-    } else {
-        assertSafeFilePath(targetPath, [...allowedRoots])
-    }
-}
 
 interface CachedSkillEntry {
     skills: { name: string; path: string; excerpt: string; source: string }[]
@@ -188,21 +118,27 @@ async function readSingleSkillEntry(
         try {
             const stats = await handle.stat()
             if (!stats.isFile() || stats.size > 1024 * 1024) return null
-            content = await handle.readFile({ encoding: 'utf8' })
+            const bytesToRead = Math.min(stats.size, 8192)
+            if (bytesToRead === 0) {
+                content = ''
+            } else {
+                const buf = Buffer.allocUnsafe(bytesToRead)
+                const { bytesRead } = await handle.read(buf, 0, bytesToRead, 0)
+                content = buf.toString('utf8', 0, bytesRead)
+            }
         } finally {
             await Promise.resolve(handle.close()).catch(() => undefined)
         }
         const bodyContent = stripHtmlComments(content)
         // [INVARIANT] Route skill excerpts through `extractPreview` (`skipHeadings: true`) so YAML
         // frontmatter, GFM alert headers (`> [!NOTE]`), inline link URLs, fenced blocks, HRs, and
-        // unclosed backticks never leak raw.
+        // unclosed backticks never leak raw. Store raw unfenced preview in the cross-request TTL
+        // cache and fence per request in `buildSkillsPayloadResult()`.
         const preview = extractPreview(bodyContent, SKILL_EXCERPT_LENGTH, {
             firstLineOnly: true,
             skipHeadings: true,
         })
-        const excerpt =
-            preview !== '' ? sliceUntrustedInline(preview, SKILL_EXCERPT_LENGTH + 1) : ''
-        return { name: skillName, path: skillMdPath, excerpt, source }
+        return { name: skillName, path: skillMdPath, excerpt: preview, source }
     } catch (err) {
         logger.debug('Skipped unreadable skill entry', {
             module: 'UtilitiesResource',
@@ -223,7 +159,13 @@ async function scanSkillsDir(
     let entries: fs.Dirent[]
     try {
         entries = await fs.promises.readdir(dir, { withFileTypes: true })
-    } catch {
+    } catch (err: unknown) {
+        logger.warning('Failed to read skills directory', {
+            module: 'UtilitiesResource',
+            source,
+            error: err instanceof Error ? err.message : String(err),
+        })
+        if (source === 'user') throw err
         return []
     }
     if (entries.length > MAX_SKILLS_DIR_ENTRIES) {
@@ -301,7 +243,8 @@ function buildSkillsPayloadResult(
         // Prevent path disclosure of host directories; fence non-canonical directory names.
         skills: skills.map((s) => ({
             name: fenceNonCanonicalRefOrKey(s.name),
-            excerpt: s.excerpt,
+            excerpt:
+                s.excerpt !== '' ? sliceUntrustedInline(s.excerpt, SKILL_EXCERPT_LENGTH + 1) : '',
             source: s.source,
         })),
         count: skills.length,

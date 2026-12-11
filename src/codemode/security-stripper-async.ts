@@ -335,12 +335,12 @@ function isNonAsyncObjMethodParen(state: ForOfStateLike, isCtrl: boolean): boole
     )
 }
 
-function handleOpenParenPunctuation(
+function handleOpenParenPunctuation<T extends ForOfStateLike>(
     prevToken: string,
-    state: ForOfStateLike,
-    isAtPendingClassTop: () => { isDecl: boolean; braceDepth: number; parenDepth: number; inExtends: boolean } | undefined
+    state: T,
+    isAtPendingClassTop: (state: T) => { isDecl: boolean; braceDepth: number; parenDepth: number; inExtends: boolean } | undefined
 ): string {
-    const clsTop = isAtPendingClassTop()
+    const clsTop = isAtPendingClassTop(state)
     if (clsTop !== undefined && !clsTop.inExtends) state.pendingClasses.pop()
     const inStmtInterior = state.braceStack.at(-1)?.stmtInterior !== false
     const isFor = inStmtInterior && (prevToken === 'for' || (state.awaitingForParen && prevToken === 'await'))
@@ -367,12 +367,12 @@ function handleOpenParenPunctuation(
     return '('
 }
 
-export function handleParenOrBracePunctuation(
+export function handleParenOrBracePunctuation<T extends ForOfStateLike>(
     ch: string,
     prevToken: string,
-    state: ForOfStateLike,
-    popBraceAndCheckBlock: () => boolean,
-    isAtPendingClassTop: () => { isDecl: boolean; braceDepth: number; parenDepth: number; inExtends: boolean } | undefined
+    state: T,
+    popBraceAndCheckBlock: (state: T) => boolean,
+    isAtPendingClassTop: (state: T) => { isDecl: boolean; braceDepth: number; parenDepth: number; inExtends: boolean } | undefined
 ): string | null {
     if (ch === '(') return handleOpenParenPunctuation(prevToken, state, isAtPendingClassTop)
     if (ch === ')') {
@@ -408,7 +408,7 @@ export function handleParenOrBracePunctuation(
         state.pendingLabel = false
         state.lastParenWasFnExpr = false
         resetPendingAsyncFlags(state.asyncTracker)
-        const closesAsBlock = popBraceAndCheckBlock()
+        const closesAsBlock = popBraceAndCheckBlock(state)
         pruneConciseArrows(
             ch,
             state.asyncTracker,

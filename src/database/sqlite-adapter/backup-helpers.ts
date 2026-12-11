@@ -5,19 +5,17 @@ import { logger } from '../../utils/logger.js'
 import { assertNoPathTraversal } from '../../utils/security-utils.js'
 import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import type { IDatabaseConnection } from '../core/interfaces.js'
-import { applySqlCipherKey, hasSqlCipherKey } from './sqlcipher-key.js'
-import { loadVecExtensionOnDb } from './connection-pragmas.js'
+import { hasSqlCipherKey } from './sqlcipher-key.js'
 import {
     clearActiveInProcessRestoreLock,
     getActiveInProcessRestoreToken,
     readDiskRestoreLockInfo,
 } from './restore-lock.js'
 import {
-    assertBackupHeaderAndCipherFormat,
-    assertHasMemoryJournalTable,
-    assertSafeBackupSchemaPreIntegrity,
+    assertIncomingBackupIntact,
     copyRegularFileNoFollow,
 } from './backup-schema-guard.js'
+export { assertIncomingBackupIntact } from './backup-schema-guard.js'
 
 function hasErrorCode(err: unknown, code: string): boolean {
     return typeof err === 'object' && err !== null && 'code' in err && err.code === code
@@ -57,47 +55,6 @@ export async function unlinkWithSidecars(filePath: string): Promise<void> {
         unlinkBestEffort(`${filePath}-wal`),
         unlinkBestEffort(`${filePath}-shm`),
     ])
-}
-
-/** Verify a SQLite backup file opens cleanly and passes `PRAGMA integrity_check`. */
-export async function assertIncomingBackupIntact(backupPath: string): Promise<void> {
-    try {
-        const cipherRequired = hasSqlCipherKey()
-        assertBackupHeaderAndCipherFormat(backupPath, cipherRequired)
-        const Database = (await import('better-sqlite3')).default
-        const tempDb = new Database(backupPath, { fileMustExist: true, readonly: true })
-        try {
-            applySqlCipherKey(tempDb)
-            const { hasVecTable } = assertSafeBackupSchemaPreIntegrity(tempDb)
-            if (hasVecTable) {
-                await loadVecExtensionOnDb(tempDb, () => tempDb.open)
-            }
-
-            const tempStmt = tempDb.prepare('PRAGMA integrity_check')
-            const result: unknown = tempStmt.get()
-            const integrityResult: unknown =
-                typeof result === 'object' && result !== null
-                    ? Object.values(result)[0]
-                    : undefined
-            if (integrityResult !== 'ok') {
-                throw new Error(`Integrity check failed: ${String(integrityResult)}`)
-            }
-            const foreignKeyRows: unknown = tempDb.pragma('foreign_key_check')
-            if (Array.isArray(foreignKeyRows) && foreignKeyRows.length > 0) {
-                throw new Error(
-                    `Foreign key check failed: ${String(foreignKeyRows.length)} violation(s)`
-                )
-            }
-            assertHasMemoryJournalTable(tempDb)
-        } finally {
-            tempDb.close()
-        }
-    } catch (err) {
-        throw new Error(
-            `Incoming backup file is invalid or corrupt. Rejecting restore. Details: ${err instanceof Error ? err.message : String(err)}`,
-            { cause: err }
-        )
-    }
 }
 
 /** Truncate the WAL. Throws unless the driver explicitly confirms `busy === 0`. */
@@ -220,7 +177,8 @@ export async function resolveValidatedRestorePath(
     assertNoPathTraversal(filename)
     assertNoPathTraversal(decodedFilename)
 
-    const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p)
+    const fold = (p: string): string =>
+        process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p
     const resolvedBackupsDir = path.resolve(backupsDir)
     const backupPath = path.resolve(backupsDir, filename)
     const relToBackups = path.relative(fold(resolvedBackupsDir), fold(backupPath))

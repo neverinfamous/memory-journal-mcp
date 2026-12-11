@@ -151,34 +151,38 @@ These prompts manage local git repository interactions.
 These prompts execute deep, parallelized audits using subagents.
 
 ### `adversarial-plan-review`
-**Description**: Comprehensive architectural review with Shift-Left Design Gates (schema, SQLite, security, watch-list boundaries).
+**Description**: Comprehensive architectural review with multi-language Shift-Left Design Gates (schema, SQLite, security, watch-list boundaries).
 - **Arguments**:
   - `topic` (optional) - The topic or feature to review.
   - `depth` (optional) - Review depth profile (`light` | `standard` | `deep`, default: `standard`).
+  - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; aliases: `ts`/`js`, `py`, `ps1`/`pwsh`, `golang`, `rs`; default: `auto`).
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
   - `workspace_id` (optional) - Target workspace ID for prior review context.
   - `project_number` (optional) - Target GitHub project number for prior review context.
 
 ### `adversarial-audit-code-quality`
-**Description**: Deep code quality audit with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
+**Description**: Multi-language deep code quality audit (`typescript`, `python`, `powershell`, `go`, `rust`, paired with `memory://help/audit/{lang}`) with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
+  - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; default: `auto`).
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
   - `workspace_id` (optional) - Target workspace ID for prior audit context.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-security`
-**Description**: Deep security audit with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
+**Description**: Multi-language deep security audit (`typescript`, `python`, `powershell`, `go`, `rust`, paired with `memory://help/audit/{lang}`) with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
+  - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; default: `auto`).
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
   - `workspace_id` (optional) - Target workspace ID for prior audit context.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-performance`
-**Description**: Deep performance audit with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
+**Description**: Multi-language deep performance audit (`typescript`, `python`, `powershell`, `go`, `rust`, paired with `memory://help/audit/{lang}`) with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
+  - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; default: `auto`).
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
   - `workspace_id` (optional) - Target workspace ID for prior audit context.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
@@ -206,14 +210,6 @@ These prompts execute deep, parallelized audits using subagents.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
   - `workspace_id` (optional) - Target workspace ID for prior skill-build context.
   - `project_number` (optional) - Target GitHub project number for prior skill-build context.
-
-### `adversarial-audit-workflow`
-**Description**: Audit an agent workflow configuration.
-- **Arguments**:
-  - `target` (optional) - The workflow to audit.
-  - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
-  - `workspace_id` (optional) - Target workspace ID for prior audit context.
-  - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ---
 
