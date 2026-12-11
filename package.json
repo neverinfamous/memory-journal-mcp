@@ -1,6 +1,6 @@
 {
   "name": "memory-journal-mcp",
-  "version": "10.2.0",
+  "version": "10.3.0",
   "description": "Persistent knowledge graphs and intelligent context recall across fragmented AI threads.",
   "type": "module",
   "main": "dist/index.js",

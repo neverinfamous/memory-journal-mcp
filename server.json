@@ -3,7 +3,7 @@
     "name": "io.github.neverinfamous/memory-journal-mcp",
     "title": "Memory Journal MCP",
     "description": "Persistent knowledge graphs and intelligent context recall across fragmented AI threads.",
-    "version": "10.2.0",
+    "version": "10.3.0",
     "packages": [
         {
             "registryType": "oci",
