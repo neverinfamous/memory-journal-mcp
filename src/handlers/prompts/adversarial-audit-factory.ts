@@ -152,12 +152,12 @@ export function buildClosedLoopProposalGuidance(promptName: string): string {
 }
 
 export function buildClosedLoopApplySentence(): string {
-    return 'At wrap-up, apply user-approved `AP*`/`SP*` updates (bumping `AUDIT_PROMPT_REVISION` and prompt tests, then rebuilding/restarting the MCP server if prompt handlers changed) and any approved starter prompt or skill updates.'
+    return 'At wrap-up, apply any user-approved `AP*`/`SP*` self-improvements (bumping `AUDIT_PROMPT_REVISION` and prompt tests, rebuilding/restarting the MCP server if prompt handlers changed) and approved starter prompt or companion skill updates.'
 }
 
 export function buildAuditCommitAndRunStep(
     stepNumber: number,
     auditKind: 'code-quality' | 'performance' | 'security'
 ): string {
-    return `${String(stepNumber)}. Commit with the target repository's own commit helper when one exists (omitting manual \`--confidence\` when validation passes). Do not add an audit plan file to the repository. When a registered \`(workspace_id, project_number)\` pair exists, record \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome\`, \`open_counts\`, \`fixed_counts\`, optional \`entry_id\`).\n**Rule**: If you don't make changes, do not commit.`
+    return `${String(stepNumber)}. Commit via the target repo's commit helper when one exists (omitting manual \`--confidence\` when validation passes). Never add an audit plan file to the repo. When a registered \`(workspace_id, project_number)\` pair exists, record \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome\`, \`open_counts\`, \`fixed_counts\`, optional \`entry_id\`).\n**Rule**: If you don't make changes, do not commit.`
 }

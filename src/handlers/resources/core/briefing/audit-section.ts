@@ -92,20 +92,22 @@ function resolveConfiguredAuditProfile(
 }
 
 export async function loadBriefingAuditAssuranceAsync(params: {
-    db: IDatabaseAdapter
+    db: IDatabaseAdapter | undefined
     workspaceId: string
     config?: BriefingConfig
     repoRoot: string | null | undefined
     headHashHint?: string | undefined
     networkTransport?: boolean | undefined
 }): Promise<BriefingAuditAssurance | undefined> {
+    if (params.db === undefined) return undefined
+    const db = params.db
     const ws = params.workspaceId.trim()
     if (ws === '' || ws === '*') return undefined
     const configuredProfile = resolveConfiguredAuditProfile(ws, params.config)
     const effectiveProfile = resolveEffectiveAuditProfile(configuredProfile)
 
     // [INVARIANT] O(1) synchronous SQLite fast-path: zero Git subprocesses when 0 audit runs exist.
-    const latestRunId = params.db.getLatestAuditRunId?.(ws) ?? null
+    const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
     if (latestRunId === null) {
         return {
             trustScore: BASELINE_TRUST_SCORE,
@@ -134,7 +136,7 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     if (inflight !== undefined) return inflight
 
     const loader = (async (): Promise<BriefingAuditAssurance> => {
-        const runs = params.db.getRecentAuditRunsByKind?.(ws, 16) ?? []
+        const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
         const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
         const evalRes = canUseGit
             ? evaluateGitAuditTrust({

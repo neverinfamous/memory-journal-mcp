@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: December 9, 2026
+> Last updated: December 12, 2026
 
 ---
 
@@ -39,7 +39,7 @@ src/
 │   ├── server-options-groups.ts          # Grouped briefing/auth/team server option resolvers
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
-│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-helpers.ts, exec.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
+│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-helpers.ts, exec.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
 ├── index.ts                              # Barrel re-export for library consumers
 ├── version.ts                            # Version SSoT — reads package.json, exports VERSION
 │
@@ -222,11 +222,12 @@ src/
 │   ├── adapter-factory.ts                # Database adapter factory (creates SqliteAdapter)
 │   ├── workspace-scope.ts                # Workspace scoping & wildcard resolution helpers
 │   ├── core/
+│   │   ├── audit-runs-interfaces.ts      # audit_runs record, query & adapter delegate contracts
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   ├── vector-and-admin-interfaces.ts # Vector, insight, graph & backup interface contracts
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-035)
-│   │   ├── 001-init.ts ... 035-canonicalize-relationships-and-covering-indexes.ts
+│   ├── migrations/                       # Versioned database migrations (001-036)
+│   │   ├── 001-init.ts ... 036-add-audit-runs.ts
 │   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry
@@ -234,8 +235,9 @@ src/
 │   └── sqlite-adapter/
 │       ├── index.ts                      # SqliteAdapter class barrel
 │       ├── database-adapter.ts           # SqliteAdapter concrete implementation
-│       ├── adapter-base-delegates.ts     # Base delegate layer (connection, managers, operations)
+│       ├── adapter-base-delegates.ts     # Base delegate layer (connection, managers, operations, audit_runs)
 │       ├── adapter-delegates.ts          # Domain operation delegate wiring
+│       ├── audit-runs.ts                 # STRICT audit_runs ledger CRUD, partitioned top-N per-kind lookup & same-workspace entry_id guard
 │       ├── native-connection.ts          # better-sqlite3-multiple-ciphers connection management
 │       ├── connection-pragmas.ts         # SQLite PRAGMA, extension loading & FTS rebuild detection
 │       ├── sqlcipher-key.ts              # SQLCipher key resolution & pragma application
@@ -391,7 +393,13 @@ src/
     │   ├── dummy-filter-helpers.ts       # Tool-filter checks for autonomous fallback shims
     │   ├── tool-cache-helpers.ts         # Cached tool-map dependency tracking
     │   ├── write-workspace.ts            # Canonical write workspace/project resolver
-    │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness)
+    │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness, audit-driven trust)
+    │   ├── audit-trust.ts                # record_audit_run, get_audit_trust & list_audit_runs MCP tool handlers
+    │   ├── audit-trust-git.ts            # Single-pass 501-commit SHA-ancestry scanner, rename tracker & git ls-tree new-file guard
+    │   ├── audit-trust-paths.ts          # Big Four / domain audit constants, monotonic outcome guards & POSIX path validators
+    │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input/output schemas & alias normalizers
+    │   ├── audit-trust-scoring.ts        # Git-anchored & DB-only audit trust scoring engine (0.25 baseline + 0.55 Big Four + 0.20 audit_profile)
+    │   ├── audit-trust-summary.ts        # Per-kind audit freshness & coverage summary builders
     │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers
     │   ├── git-staleness.ts              # Anchor staleness resolution & evaluation helpers
     │   ├── git-staleness-noise.ts        # Non-semantic commit classifier, fail-closed counter & review baseline
@@ -512,6 +520,7 @@ src/
     │       ├── utilities-skills.ts       # memory://skills resource (O_NOFOLLOW, symlink-escape & path redaction)
     │       └── briefing/
     │           ├── index.ts              # memory://briefing resource (assembles sections)
+    │           ├── audit-section.ts      # Briefing Assurance row (0-run SQLite fast-path + 60s LRU cache)
     │           ├── fan-out.ts            # Bounded cold-cache fan-out gate & async section settlement
     │           ├── scope-resolver.ts     # Workspace, project & repo scope resolution for briefing
     │           ├── context-section.ts    # Journal context section (entry count, recent entries, summaries)
