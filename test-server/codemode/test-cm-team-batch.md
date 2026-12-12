@@ -40,11 +40,17 @@ const bCreated = await mj.team.teamBatchCreateEntries({
 if (!bCreated.success) return { success: false, error: bCreated.error }
 const [id1, id2] = bCreated.entryIds
 
-// Batch Update
+// Batch Update (including per-item auto_index: false)
 const bUpdated = await mj.team.teamBatchUpdateEntries({
   workspace_id: "test-ws",
   updates: [
-    { entry_id: id1, content: 'CM4 team batch 1 updated' }
+    { entry_id: id1, content: 'CM4 team batch 1 updated', auto_index: false }
+  ]
+})
+const bBadAutoIndex = await mj.team.teamBatchUpdateEntries({
+  workspace_id: "test-ws",
+  updates: [
+    { entry_id: id1, content: 'bad auto_index', auto_index: 'yes' }
   ]
 })
 

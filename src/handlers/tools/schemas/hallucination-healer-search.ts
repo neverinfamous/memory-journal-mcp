@@ -18,6 +18,14 @@ import {
 } from './constants-and-primitives.js'
 
 const SEARCH_ENTRY_TYPE_SET = new Set<string>(ENTRY_TYPES)
+const SEARCH_MODE_HEAL_MAP = new Map<string, string>([
+    ['keyword', 'fts'],
+    ['fulltext', 'fts'],
+    ['full-text', 'fts'],
+    ['full_text', 'fts'],
+    ['fts5', 'fts'],
+    ['text', 'fts'],
+])
 
 export function healTagListField(obj: Record<string, unknown>, fieldKey: string): boolean {
     let modified = false
@@ -309,6 +317,10 @@ function isCanonicalDirectSearchRecord(obj: Record<string, unknown>): boolean {
     }
     const vs = obj['validation_status']
     if (vs !== undefined && vs !== 'none' && vs !== 'passed' && vs !== 'failed') return false
+    const mode = obj['mode']
+    if (mode !== undefined && mode !== 'auto' && mode !== 'fts' && mode !== 'semantic' && mode !== 'hybrid') {
+        return false
+    }
     const arch = obj['include_archived']
     if (arch !== undefined && typeof arch !== 'boolean') return false
     if (typeof obj['project_number'] === 'string' || typeof obj['entry_id'] === 'string') return false
@@ -378,6 +390,13 @@ export function healSearchPayload(val: unknown): unknown {
         const healedStatus = VALIDATION_STATUS_HEAL_MAP.get(obj['validation_status'].trim().toLowerCase())
         if (healedStatus !== undefined && obj['validation_status'] !== healedStatus) {
             obj['validation_status'] = healedStatus
+            modified = true
+        }
+    }
+    if ('mode' in obj && typeof obj['mode'] === 'string') {
+        const healedMode = SEARCH_MODE_HEAL_MAP.get(obj['mode'].trim().toLowerCase())
+        if (healedMode !== undefined && obj['mode'] !== healedMode) {
+            obj['mode'] = healedMode
             modified = true
         }
     }

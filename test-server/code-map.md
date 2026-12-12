@@ -226,8 +226,8 @@ src/
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   ├── vector-and-admin-interfaces.ts # Vector, insight, graph & backup interface contracts
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-036)
-│   │   ├── 001-init.ts ... 036-add-audit-runs.ts
+│   ├── migrations/                       # Versioned database migrations (001-037)
+│   │   ├── 001-init.ts ... 037-add-audit-runs-entry-id-index.ts
 │   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry
@@ -928,7 +928,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | File / Directory                                       | Purpose                                                                                                                                              |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
-| `test-server/tool-reference.md`                        | Categorized 112-tool inventory                                                                                                                       |
+| `test-server/tool-reference.md`                        | Categorized 115-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
 | `test-server/standard/`                                | Deterministic Direct MCP test track (65 modular `test-*.md` files / 68 `.md` total incl. `coordinator-workflow.md`)                                  |

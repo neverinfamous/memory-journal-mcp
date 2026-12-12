@@ -53,13 +53,13 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 
 | Test                    | Code (readonly: false, default)                                                                                                 | Expected Result                |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| Create works in default | `const r = await mj.core.createEntry({ workspace_id: "test-ws", content: "readonly=false test"}); return { success: r.success, id: r.entry?.id };` | `success: true`, entry created |
+| Create works in default | `const r = await mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "readonly=false test" }); return { success: r.success, id: r.entry?.id };` | `success: true`, entry created |
 
 ### 18.4 Cleanup
 
 | Test                   | Code                                                                      | Expected Result |
 | ---------------------- | ------------------------------------------------------------------------- | --------------- |
-| Clean up test artifact | `return await mj.admin.deleteEntry({entry_id: <ID_FROM_PREVIOUS_STEP>, expected_version: 1});` | `success: true` |
+| Clean up test artifact | `return await mj.admin.deleteEntry({ workspace_id: "test-ws", project_number: 999, entry_id: <ID_FROM_PREVIOUS_STEP>, expected_version: 1, permanent: true });` | `success: true` |
 
 ---
 

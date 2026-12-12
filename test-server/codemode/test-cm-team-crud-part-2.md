@@ -41,6 +41,7 @@ Test team CRUD operations, error paths, and date range search through Code Mode.
 | Invalid date range | `return await mj.team.teamSearchByDateRange({ workspace_id: "test-ws", start_date: "Jan 1", end_date: "Jan 31" });`                          | `{ success: false, error: "..." }` |
 | Merge same tag     | `return await mj.team.teamMergeTags({ source_tag: "x", target_tag: "x", workspace_id: "test-ws" });`                                                            | `{ success: false, error: "..." }` |
 | Link nonexistent   | `return await mj.team.teamLinkEntries({ workspace_id: "test-ws", from_entry_id: 999999, to_entry_id: 1, relationship_type: "references" });` | `{ success: false, error: "..." }` |
+| `max_content_bytes` valid & bounds | `const ok = await mj.team.teamSearch({ workspace_id: "test-ws", max_content_bytes: 120 }); const low = await mj.team.teamSearch({ workspace_id: "test-ws", max_content_bytes: 10 }); const high = await mj.team.teamSearch({ workspace_id: "test-ws", max_content_bytes: 150001 }); return { ok: ok.success, lowErr: low.code, highErr: high.code };` | `ok: true`, `lowErr: "VALIDATION_ERROR"`, `highErr: "VALIDATION_ERROR"` |
 
 ### 28.3 Team Date Range Search
 

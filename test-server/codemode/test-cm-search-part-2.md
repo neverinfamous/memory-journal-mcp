@@ -132,6 +132,7 @@ return {
 | Invalid date format | `return await mj.search.searchByDateRange({ workspace_id: "test-ws", start_date: "Jan 1", end_date: "Jan 31" });`          | `{ success: false, error: "..." }` with YYYY-MM-DD hint     |
 | Inverted date range | `return await mj.search.searchByDateRange({ workspace_id: "test-ws", start_date: "2026-12-31", end_date: "2026-01-01" });` | `{ success: false, error: "..." }` start must be before end |
 | Query too long      | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "a".repeat(300) });`                               | `{ success: false, error: "..." }` with Zod validation hint |
+| `max_content_bytes` valid & bounds | `const ok = await mj.search.searchEntries({ workspace_id: "test-ws", max_content_bytes: 120 }); const low = await mj.search.searchEntries({ workspace_id: "test-ws", max_content_bytes: 10 }); const high = await mj.search.searchEntries({ workspace_id: "test-ws", max_content_bytes: 150001 }); return { ok: ok.success, lowErr: low.code, highErr: high.code };` | `ok: true`, `lowErr: "VALIDATION_ERROR"`, `highErr: "VALIDATION_ERROR"` |
 
 ## Success Criteria
 

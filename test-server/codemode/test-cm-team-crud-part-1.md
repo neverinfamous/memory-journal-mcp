@@ -87,6 +87,11 @@ const detailNoRels = await mj.team.teamGetEntryById({
   entry_id: created.entry.id,
   include_relationships: false,
 })
+const detailWithSession = await mj.team.teamGetEntryById({
+  workspace_id: "test-ws",
+  entry_id: created.entry.id,
+  session_id: 'cm4-session-check',
+})
 const tags = await mj.team.teamListTags({ workspace_id: "test-ws" })
 
 return {
@@ -107,6 +112,7 @@ return {
   detailHasEntry: !!detail.entry,
   detailHasImportance: !!detail.importance,
   detailNoRelsEmpty: !detailNoRels.relationships?.length,
+  detailWithSessionOk: detailWithSession.success === true,
   tagCount: tags.tags?.length ?? 0,
 }
 ```

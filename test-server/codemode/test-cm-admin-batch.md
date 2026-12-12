@@ -38,10 +38,15 @@ const bCreated = await mj.admin.batchCreateEntries({
 })
 const [id1, id2] = bCreated.entryIds
 
-// Batch Update
+// Batch Update (including per-item auto_index: false)
 const bUpdated = await mj.admin.batchUpdateEntries({
   updates: [
-    { entry_id: id1, content: 'CM4 batch entry 1 updated' }
+    { entry_id: id1, content: 'CM4 batch entry 1 updated', auto_index: false }
+  ]
+})
+const bBadAutoIndex = await mj.admin.batchUpdateEntries({
+  updates: [
+    { entry_id: id1, content: 'bad auto_index', auto_index: 'yes' }
   ]
 })
 

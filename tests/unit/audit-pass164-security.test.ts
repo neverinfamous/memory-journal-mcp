@@ -114,8 +114,8 @@ describe('Pass 164 security audit regressions', () => {
         }
     })
 
-    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-12-audit-pass175 and embeds new gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass175')
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-12-audit-pass176 and embeds new gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass176')
         const def = getSecurityAuditPromptDefinition()
         const res = await def.handler(
             {},
@@ -130,7 +130,7 @@ describe('Pass 164 security audit regressions', () => {
             undefined
         )
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-12-audit-pass175')
+        expect(text).toContain('Prompt revision: 2026-12-12-audit-pass176')
         expect(text).toContain('util.types')
         expect(text).toContain('remote-transport CWD suppression parity')
     })

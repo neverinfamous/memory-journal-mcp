@@ -41,6 +41,10 @@ const codemodeHallucinationFixes = {
   'mj.team.createEntry': 'mj.team.teamCreateEntry',
   'mj.team.deleteEntry': 'mj.team.teamDeleteEntry',
   'mj.team.updateEntry': 'mj.team.teamUpdateEntry',
+  'mj.memory.createEntry': 'mj.core.createEntry',
+  'mj.memory.getEntryById': 'mj.core.getEntryById',
+  'mj.memory.updateEntry': 'mj.admin.updateEntry',
+  'mj.memory.deleteEntry': 'mj.admin.deleteEntry',
 };
 
 const CODEMODE_HALLUCINATION_RULES = Object.entries(codemodeHallucinationFixes).map(([bad, good]) => [

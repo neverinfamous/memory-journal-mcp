@@ -52,7 +52,7 @@ const GROUP_DESCRIPTIONS: Record<string, string> = {
     io: 'Markdown & external knowledge-base import/export (JSON frontmatter, Notion/Obsidian/Logseq)',
     admin: 'Runtime config, entry mutations, batch operations, auto-pruning, project registry, and audit logs',
     github: 'GitHub integration — issues, PRs, milestones, workflow runs, Kanban boards',
-    git: 'Git history mining — commit search, release tracking, pattern analysis, and entry anchor staleness checks',
+    git: 'Git history mining — commit search, release tracking, pattern analysis, entry anchor staleness checks, and audit-run ledger & dynamic trust scoring',
     backup: 'Create and restore database backups',
     team: 'Team collaboration — shared entries, cross-project insights, team analytics',
     codemode: 'Sandboxed JavaScript execution with access to the journal API',

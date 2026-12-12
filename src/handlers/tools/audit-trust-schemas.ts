@@ -303,7 +303,7 @@ export const ListAuditRunsSchemaMcp = z
         outcome: z
             .enum(['converged', 'passed', 'findings_open'])
             .optional()
-            .describe('Optional outcome filter.'),
+            .describe("Optional outcome filter ('converged' | 'passed' | 'findings_open')."),
         limit: relaxedNumber().optional().describe('Maximum runs to return (1..500, default: 50).'),
         offset: relaxedNumber().optional().describe('Pagination offset (>= 0, default: 0).'),
     })

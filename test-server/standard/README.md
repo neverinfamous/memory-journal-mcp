@@ -1,7 +1,7 @@
 # Standard Feature Tests
 
 ## Value Proposition
-**Validate Capabilities Instantly.** Ensure rock-solid reliability across 112 MCP tools. Catch regressions early. Maintain perfect data integrity. Empower AI agents with deterministic, isolated test workflows.
+**Validate Capabilities Instantly.** Ensure rock-solid reliability across 115 MCP tools. Catch regressions early. Maintain perfect data integrity. Empower AI agents with deterministic, isolated test workflows.
 
 > **This README is optimized for AI agent consumption.**
 
@@ -21,18 +21,12 @@ Certain boundary and transport checks (such as 50 KB+ payloads, stdio pipe frami
 | --- | --- | --- |
 | `tests/e2e/boundary.spec.ts` + `tests/e2e/security.spec.ts` | Verifies HTTP `413 Payload Too Large` (`> 1 MB`) and `create_entry` `50k`/`50,001`/`100k` length + type-mismatch boundaries | `test-integrity-part1.md` |
 | `tests/e2e/stdio-transport.spec.ts` | Verifies stdio pipe `content` capacity (`50k`/`50,001`/`100k`) and SDK/team Zod coercion boundaries without `-32602` leakage | `test-integrity-part2.md` |
-| `tests/handlers/tool-output-schemas.test.ts` + `tests/e2e/tools.spec.ts` | Verifies all 111 standard tools define `outputSchema` and advertise schemas/annotations over MCP `tools/list` | `test-schemas.md` |
+| `tests/handlers/tool-output-schemas.test.ts` + `tests/e2e/tools.spec.ts` | Verifies all 114 standard tools define `outputSchema` and advertise schemas/annotations over MCP `tools/list` | `test-schemas.md` |
 | `tests/e2e/subscriptions.spec.ts` | Validates MCP real-time resource subscriptions on `memory://recent` and `memory://briefing` | `test-core-infra.md` |
 
 ## Track Token Consumption
 
-All test workflows in `test-server/standard/` require the agent to track and report the token estimate used during the test pass.
-
-**How to calculate:**
-
-- Every tool execution returns a `_meta.tokenEstimate` object in the response. Sum these values. (Estimates use a content-type-aware heuristic: prose=4.0, json=2.8, code=3.2 bytes/token).
-- _Alternatively_, you may read the `memory://metrics/summary` resource before and after testing to find the delta, or report the session totals via `memory://audit`.
-- Always provide this **Total Token Estimate** clearly in your final test report summary so the user can track context window consumption. The tokens tracked should only count the estimated tokens that actually entered the context window.
+Track session-level token usage by reading `memory://metrics/summary` before and after testing (do **not** manually sum per-call `_meta.tokenEstimate` values across tool outputs), or report session totals via `memory://audit` if enabled.
 
 ## Validate Telemetry Metrics
 

@@ -44,6 +44,14 @@ const updated = await mj.team.teamUpdateEntry({
   content: 'CM4 updated team content',
   tags: ['cm4-updated-team'],
   entry_type: 'technical_note',
+  auto_index: false,
+})
+const badAutoIndex = await mj.team.teamUpdateEntry({
+  workspace_id: "test-ws",
+  project_number: 999,
+  entry_id: id,
+  content: 'CM4 bad auto_index',
+  auto_index: 'yes',
 })
 const verify = await mj.team.teamGetEntryById({
   workspace_id: "test-ws",

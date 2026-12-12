@@ -100,6 +100,9 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - \`getUnreleasedCommits(params)\`
 - \`analyzeCommitPatterns(params)\`
 - \`checkEntryStaleness(params)\`
+- \`recordAuditRun(params)\`
+- \`getAuditTrust(params)\`
+- \`listAuditRuns(params)\`
 
 ### \`mj.backup\`
 - \`backupJournal(params)\`
