@@ -426,3 +426,43 @@ export function isSafeCustomIssuePattern(pattern: string, maxLen = 500): boolean
   if (!isSafeRegexPattern(pattern, maxLen)) return false;
   return !inspectLeadingSlice(pattern, 0, pattern.length, true).unsafe;
 }
+
+const MAX_ERE_PATTERN_LEN = 4096;
+const POSIX_RE_DUP_MAX = 255;
+
+function exceedsPosixDupMax(pattern: string, openIdx: number): boolean {
+  const close = pattern.indexOf('}', openIdx + 1);
+  if (close === -1) return false;
+  const parts = pattern.slice(openIdx + 1, close).split(',');
+  if (parts.length > 2) return false;
+  if (!parts.every((p, idx) => (idx === 1 && p === '') || /^\d+$/.test(p))) return false;
+  return parts.some((p) => p !== '' && Number(p) > POSIX_RE_DUP_MAX);
+}
+
+/** [INTENT]: Syntax-check `--grep` before passing `-E` to `git log` so unmatched `(`, `[`, or JS/PCRE modifiers degrade safely to `--fixed-strings`. */
+export function isValidExtendedRegex(pattern: string): boolean {
+  if (pattern.length > MAX_ERE_PATTERN_LEN) return false;
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') { i++; continue; }
+    if (inClass) {
+      if (ch === ']') inClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      if (pattern[i + 1] === '^') i++;
+      if (pattern[i + 1] === ']') i++;
+      continue;
+    }
+    if (ch === '(' && pattern[i + 1] === '?') return false;
+    if (ch === '{' && exceedsPosixDupMax(pattern, i)) return false;
+  }
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}

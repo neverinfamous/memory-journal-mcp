@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { spawn, execFileSync } from 'node:child_process';
 import type { CliArgs } from './cli.js';
+import { isValidExtendedRegex } from './security-regex.js';
 import {
   activeChildProcesses,
   cleanupActiveProcesses,
@@ -236,6 +237,9 @@ export function buildGitBaseArgs(args: CliArgs, targetRange: string | undefined)
   }
 
   if (args.author) gitArgs.push(`--author=${args.author}`);
+  if (args.search && args.grep) {
+    throw new Error('Cannot combine --search and --grep; use one or the other.');
+  }
   if (args.search) {
     gitArgs.push(`--grep=${args.search}`);
     gitArgs.push('--fixed-strings');
@@ -245,7 +249,11 @@ export function buildGitBaseArgs(args: CliArgs, targetRange: string | undefined)
     if (!gitArgs.includes('-i')) gitArgs.push('-i');
   }
   if (args.grep) {
-    if (!gitArgs.includes('-E')) gitArgs.push('-E');
+    if (isValidExtendedRegex(args.grep)) {
+      if (!gitArgs.includes('-E')) gitArgs.push('-E');
+    } else if (!gitArgs.includes('--fixed-strings')) {
+      gitArgs.push('--fixed-strings');
+    }
   }
   if (args.since) gitArgs.push(`--since=${args.since}`);
   if (args.until) gitArgs.push(`--until=${args.until}`);
