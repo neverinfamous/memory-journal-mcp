@@ -4,20 +4,17 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { readResource } from '../../src/handlers/resources/index.js'
-import { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from '../../src/handlers/resources/shared.js'
+import { type BriefingConfig } from '../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
-import { getActiveSessionProject } from '../../src/utils/workspace-resolver.js'
 import { disposeCodemodeResources } from '../../src/handlers/tools/codemode/singleton-state.js'
 import { createGraphBriefingFixture, type GraphBriefingFixture } from './helpers/graph-briefing-fixture.js'
 import type { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import type { ToolHandlerConfig } from '../../src/types/index.js'
 
 describe('Graph & Briefing Integration (Pass 13-15)', () => {
     let fixture: GraphBriefingFixture
     let db: DatabaseAdapter
     let teamDb: DatabaseAdapter
     let runtime: ServerRuntime
-    let config: ToolHandlerConfig
     let briefingConfig: BriefingConfig
     let seedEntry: GraphBriefingFixture['seedEntry']
 
@@ -26,7 +23,6 @@ describe('Graph & Briefing Integration (Pass 13-15)', () => {
         db = fixture.db
         teamDb = fixture.teamDb
         runtime = fixture.runtime
-        config = fixture.config
         briefingConfig = fixture.briefingConfig
         seedEntry = fixture.seedEntry
     })

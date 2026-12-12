@@ -66,7 +66,8 @@ export class RepositoryManager {
             const remotes = remotesSettled.value
             const branch = branchResult.current || null
             const origin = remotes.find((r) => r.name === 'origin')
-            const remoteUrl = sanitizeRemoteUrl(origin?.refs?.fetch || null)
+            const fetchRef = origin?.refs?.fetch
+            const remoteUrl = sanitizeRemoteUrl(fetchRef !== undefined && fetchRef !== '' ? fetchRef : null)
 
             const { owner, repo } = this.parseRemoteUrl(remoteUrl)
 
@@ -226,7 +227,7 @@ export class RepositoryManager {
             ])
             const dirtyPaths = [...dirtyPathSet].slice(0, 20)
             return {
-                branch: status.current || null,
+                branch: status.current !== null && status.current !== '' ? status.current : null,
                 modified: trackedChanges.size,
                 untracked: status.not_added?.length ?? 0,
                 isClean: status.isClean(),

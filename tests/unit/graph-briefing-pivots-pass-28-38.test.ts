@@ -4,7 +4,7 @@ import * as path from 'node:path'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { disposeCodemodeResources } from '../../src/handlers/tools/codemode/singleton-state.js'
 import { callTool } from '../../src/handlers/tools/index.js'
-import { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from '../../src/handlers/resources/shared.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import type { ToolHandlerConfig } from '../../src/types/index.js'
 import { createGraphBriefingFixture, type GraphBriefingFixture } from './helpers/graph-briefing-fixture.js'
@@ -14,18 +14,12 @@ describe('Graph & Briefing Integration (Pass 28-38)', () => {
     let tmpDir: string
     let db: DatabaseAdapter
     let teamDb: DatabaseAdapter
-    let runtime: ServerRuntime
-    let config: ToolHandlerConfig
-    let briefingConfig: BriefingConfig
 
     beforeEach(async () => {
         fixture = await createGraphBriefingFixture()
         tmpDir = fixture.tmpDir
         db = fixture.db
         teamDb = fixture.teamDb
-        runtime = fixture.runtime
-        config = fixture.config
-        briefingConfig = fixture.briefingConfig
     })
 
     afterEach(() => {

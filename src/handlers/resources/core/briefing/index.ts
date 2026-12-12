@@ -237,18 +237,18 @@ function renderBriefingUserMessage(params: {
     const toolNaming = resolveBriefingToolNaming(context.filterConfig)
     const toolHints = buildBriefingToolHints(context.filterConfig, resolveHintCodemodeAccess(context))
     const latestPreviews = journal.latestEntries.map(
-        (e) => `#${e.id} (${e.type})${degreeSuffix(graphPivots, e.id)}: ${e.preview}`
+        (e) => `#${String(e.id)} (${e.type})${degreeSuffix(graphPivots, e.id)}: ${e.preview}`
     )
     const teamLatestPreviews =
         config.includeTeam && team?.teamLatestEntries && team.teamLatestEntries.length > 0
-            ? team.teamLatestEntries.map((e) => `#${e.id} (${e.type}): ${e.preview}`)
+            ? team.teamLatestEntries.map((e) => `#${String(e.id)} (${e.type}): ${e.preview}`)
             : undefined
     const summaryPreviews = journal.sessionSummaries
         ? journal.sessionSummaries.map((s) => {
               const age = s.timestamp ? relativeAge(s.timestamp) : null
               const staleDays = age?.endsWith('d ago') ? Number.parseInt(age, 10) : 0
               const ageSuffix = Number.isFinite(staleDays) && staleDays >= 2 && age ? ` · ${age}` : ''
-              return `#${s.id} (${s.type})${degreeSuffix(graphPivots, s.id)}${ageSuffix}: ${s.preview}`
+              return `#${String(s.id)} (${s.type})${degreeSuffix(graphPivots, s.id)}${ageSuffix}: ${s.preview}`
           })
         : null
     const githubConfigured = resolveGithubApiConfigured(activeGithub, context.github)
@@ -335,7 +335,9 @@ async function buildBriefingData(
         return buildUnresolvedRepoBriefing(context, unresolvedRepo)
     }
 
-    const journalWorkspaceId = activeWorkspaceId || config.defaultWorkspaceId?.trim() || 'default'
+    const trimmedDefaultWs = config.defaultWorkspaceId?.trim() ?? ''
+    const journalWorkspaceId =
+        activeWorkspaceId ?? (trimmedDefaultWs.length > 0 ? trimmedDefaultWs : 'default')
     const systemRepoPath = resolveSystemRepoPath(
         context,
         config,

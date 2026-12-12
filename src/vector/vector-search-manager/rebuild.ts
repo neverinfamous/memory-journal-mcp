@@ -72,7 +72,7 @@ function recordEmbedError(entryId: number, err: unknown, stats: RebuildStats): v
     stats.errorsCount++
     const errorMessage = err instanceof Error ? err.message : String(err)
     stats.firstError ??= errorMessage
-    logger.error(`Failed to generate embedding for entry ${entryId}`, {
+    logger.error(`Failed to generate embedding for entry ${String(entryId)}`, {
         error: errorMessage,
     })
 }
@@ -290,7 +290,7 @@ async function processPageBatchesSequentially(
                 ctx.progress,
                 processedTotal,
                 ctx.totalEntries,
-                `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`
+                `Indexing... (${String(ctx.stats.indexed)} indexed, ${String(ctx.stats.skipped)} skipped)`
             )
         }
     }
@@ -323,7 +323,7 @@ async function runRebuildPagesSequentially(
             })
             if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
                 // eslint-disable-next-line no-await-in-loop -- emit ordered progress notification for fully-skipped page
-                await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${ctx.stats.indexed} indexed, ${ctx.stats.skipped} skipped)`)
+                await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${String(ctx.stats.indexed)} indexed, ${String(ctx.stats.skipped)} skipped)`)
             }
         } else {
             // Batch-prefetch anchors once per page (zero N+1)

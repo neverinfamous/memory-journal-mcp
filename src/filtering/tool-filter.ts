@@ -282,7 +282,7 @@ export function getFilterSummary(filterConfig: ToolFilterConfig): string {
     const enabled = filterConfig.enabledTools.size
     const { reduction } = calculateTokenSavings(total, enabled)
 
-    return `${enabled}/${total} tools enabled (${reduction.toFixed(0)}% reduction)`
+    return `${String(enabled)}/${String(total)} tools enabled (${reduction.toFixed(0)}% reduction)`
 }
 
 const READONLY_REGISTRATION_EXEMPT = new Set<string>(ALWAYS_ENABLED_TOOLS)

@@ -335,8 +335,8 @@ export function getStatistics(
 
     if (startDate || endDate) {
         result['dateRange'] = {
-            startDate: startDate || '',
-            endDate: endDate || '',
+            startDate: startDate ?? '',
+            endDate: endDate ?? '',
         }
     }
 
@@ -389,7 +389,10 @@ function buildProjectBreakdown(
 
         // 2. Fallback to URL parsing if not found in config
         if (!name) {
-            const url = r.sample_issue_url || r.sample_pr_url
+            const url =
+                r.sample_issue_url !== null && r.sample_issue_url !== ''
+                    ? r.sample_issue_url
+                    : r.sample_pr_url
             if (url) {
                 try {
                     const parsed = new URL(url)

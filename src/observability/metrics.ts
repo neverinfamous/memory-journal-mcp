@@ -216,15 +216,21 @@ export class MetricsAccumulator {
     }
 
     forEachToolMetric(cb: (toolName: string, data: ToolMetrics) => void): void {
-        this.toolData.forEach((data, toolName) => cb(toolName, data))
+        this.toolData.forEach((data, toolName) => {
+            cb(toolName, data)
+        })
     }
 
     forEachResourceMetric(cb: (uri: string, data: ResourceMetrics) => void): void {
-        this.resourceData.forEach((data, uri) => cb(uri, data))
+        this.resourceData.forEach((data, uri) => {
+            cb(uri, data)
+        })
     }
 
     forEachUserCount(cb: (user: string, count: number) => void): void {
-        this.userCounts.forEach((count, user) => cb(user, count))
+        this.userCounts.forEach((count, user) => {
+            cb(user, count)
+        })
     }
 
     /** Aggregate summary across all recorded tools and resources. */

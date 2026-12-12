@@ -8,5 +8,5 @@
         "incremental": true,
         "tsBuildInfoFile": "./node_modules/.cache/tsconfig.scripts.tsbuildinfo"
     },
-    "include": ["scripts/**/*.ts"]
+    "include": ["scripts/**/*.ts", "src/**/*.d.ts"]
 }

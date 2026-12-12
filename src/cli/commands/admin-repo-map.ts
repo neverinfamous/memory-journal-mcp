@@ -50,7 +50,8 @@ function resolveDefaultCliRepoTarget(
         }
     }
 
-    const defaultWs = explicitDefaultWs || 'default'
+    const defaultWs =
+        explicitDefaultWs !== undefined && explicitDefaultWs !== '' ? explicitDefaultWs : 'default'
     if (defaultWs === '*' || isForbiddenProjectKey(defaultWs)) {
         throw new Error(`Invalid default workspace '${defaultWs}' for admin repo-map.`)
     }

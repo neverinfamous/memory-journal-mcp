@@ -274,7 +274,7 @@ function formatCrossTeamEntries(
             id: typeof entry['id'] === 'number' ? entry['id'] : 0,
             entryType: typeof entry['entryType'] === 'string' ? entry['entryType'] : 'other',
             isPersonal: typeof entry['isPersonal'] === 'boolean' ? entry['isPersonal'] : false,
-            team_db: entry.team_db || '',
+            team_db: entry.team_db ?? '',
             source: entry.source,
             ...(author !== undefined ? { author } : {}),
         }

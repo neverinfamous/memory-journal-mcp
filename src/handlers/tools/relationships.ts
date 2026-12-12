@@ -155,18 +155,18 @@ function buildRelationshipMermaid(
             .replace(/\[/g, '(')
             .replace(/\]/g, ')')
         const entryTypeShort = (node.group || '').slice(0, 20).replace(/[\r\n`"]+/g, ' ')
-        mermaidLines.push(`    E${node.id}["#${node.id}: ${contentPreview}<br/>${entryTypeShort}"]`)
+        mermaidLines.push(`    E${String(node.id)}["#${String(node.id)}: ${contentPreview}<br/>${entryTypeShort}"]`)
     }
     mermaidLines.push('')
     for (const edge of results.edges) {
         const arrow = Object.hasOwn(MERMAID_REL_SYMBOLS, edge.type) ? MERMAID_REL_SYMBOLS[edge.type] : '-->'
         const safeEdgeType = edge.type.replace(/[\r\n`|]+/g, '_')
-        mermaidLines.push(`    E${String(edge.from)} ${arrow}|${safeEdgeType}| E${String(edge.to)}`)
+        mermaidLines.push(`    E${String(edge.from)} ${arrow ?? '-->'}|${safeEdgeType}| E${String(edge.to)}`)
     }
     mermaidLines.push('')
     for (const node of results.nodes) {
         const isPersonal = Boolean(node.metadata?.['is_personal'])
-        mermaidLines.push(`    style E${node.id} fill:${isPersonal ? '#E3F2FD' : '#FFF3E0'}`)
+        mermaidLines.push(`    style E${String(node.id)} fill:${isPersonal ? '#E3F2FD' : '#FFF3E0'}`)
     }
     mermaidLines.push('```')
     return mermaidLines.join('\n')

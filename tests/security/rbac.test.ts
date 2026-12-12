@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { enforceTeamRbac, enforceOwnership, getCallerIdentity } from '../../src/handlers/tools/team/rbac.js'
+import { enforceTeamRbac, enforceOwnership } from '../../src/handlers/tools/team/rbac.js'
 import { AuthorizationError } from '../../src/types/errors.js'
 import type { ToolContext } from '../../src/types/index.js'
-import type { TeamRole } from '../../src/database/core/interfaces.js'
 
 describe('Team RBAC Security', () => {
     let mockContext: Partial<ToolContext>

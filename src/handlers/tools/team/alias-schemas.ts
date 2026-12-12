@@ -81,7 +81,7 @@ export function strictAuthorField(description: string): z.ZodString {
         .min(1)
         .max(MAX_AUTHOR_LENGTH)
         .refine((v) => !AUTHOR_CONTROL_CHAR_RE.test(v), {
-            message: 'Author identifiers must not contain control characters',
+            error: 'Author identifiers must not contain control characters',
         })
         .describe(description)
 }

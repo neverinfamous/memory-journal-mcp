@@ -219,13 +219,13 @@ async function executeBatchCreateEntries(
     })
 
     const allErrors = [
-        ...errors.map((e) => new Error(`Item at index ${e.index} failed: ${e.error.message}`)),
+        ...errors.map((e) => new Error(`Item at index ${String(e.index)} failed: ${e.error.message}`)),
         ...indexErrors,
     ]
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
-            `Batch create partially failed: ${allErrors.length} operations failed`
+            `Batch create partially failed: ${String(allErrors.length)} operations failed`
         )
     }
 

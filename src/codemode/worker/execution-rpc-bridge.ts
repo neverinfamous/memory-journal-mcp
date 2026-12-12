@@ -325,7 +325,7 @@ function deepUnwrapResultProxies(
     if (utilTypes.isSet(unwrapped)) {
         return unwrapSetContainer(unwrapped, seen, depth, budget)
     }
-    if (utilTypes.isNativeError(unwrapped)) {
+    if (Error.isError(unwrapped)) {
         return budgetAndRecurseError(unwrapped, seen, depth, budget)
     }
     return unwrapPlainObject(unwrapped, seen, depth, budget)

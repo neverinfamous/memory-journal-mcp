@@ -33,7 +33,7 @@ const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>
         .min(1, `${fieldName} cannot be empty or whitespace.`)
         .max(maxLen)
         .refine((v) => v.trim().length > 0, {
-            message: `${fieldName} cannot be empty or whitespace.`,
+            error: `${fieldName} cannot be empty or whitespace.`,
         })
 
 const StrictGitTargetSchema = strictNonBlankString('Repository or workspace identifier', 255)

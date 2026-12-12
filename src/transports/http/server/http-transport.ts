@@ -164,8 +164,12 @@ export class HttpTransport {
             authToken,
             corsOrigins,
             this.config.oauthEnabled,
-            (msg) => logger.warning(msg, { module: 'HTTP' }),
-            (msg) => logger.error(msg, { module: 'HTTP' })
+            (msg) => {
+                logger.warning(msg, { module: 'HTTP' })
+            },
+            (msg) => {
+                logger.error(msg, { module: 'HTTP' })
+            }
         )
         const isLocalhost = isLoopbackHost(host)
         const hasAuth =

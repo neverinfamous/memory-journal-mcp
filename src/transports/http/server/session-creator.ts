@@ -179,9 +179,9 @@ function connectTransportToServer(
 
     sseTransports.set(sessionId, transport)
     transport.onclose = () => {
-        server.close().catch((err: unknown) =>
+        server.close().catch((err: unknown) => {
             logger.error('Error closing server on transport close', { error: String(err) })
-        )
+        })
     }
 
     // [INVARIANT] The server must be connected before the transport handles the first request.
@@ -265,6 +265,7 @@ function handleSessionCreation(
 }
 
 export function createSessionCreator(state: McpRouteState): SessionCreator {
-    return (req, res, next, _sid, isLegacySse = false) =>
+    return (req, res, next, _sid, isLegacySse = false) => {
         handleSessionCreation(state, req, res, next, _sid, isLegacySse)
+    }
 }

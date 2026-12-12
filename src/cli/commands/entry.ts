@@ -141,11 +141,11 @@ function writeCliEntryResult(
         )
     } else {
         const versionSuffix =
-            verb === 'updated' && entry.version !== undefined ? ` to version ${entry.version}` : ''
-        process.stderr.write(`Successfully ${verb} entry #${entry.id}${versionSuffix}\n`)
+            verb === 'updated' && entry.version !== undefined ? ` to version ${String(entry.version)}` : ''
+        process.stderr.write(`Successfully ${verb} entry #${String(entry.id)}${versionSuffix}\n`)
         for (const failure of linkFailures) {
             process.stderr.write(
-                `Warning: entry #${entry.id} was ${verb}, but linking to #${failure.target_id} failed: ${failure.error}\n`
+                `Warning: entry #${String(entry.id)} was ${verb}, but linking to #${String(failure.target_id)} failed: ${failure.error}\n`
             )
         }
     }
@@ -161,7 +161,7 @@ const CLI_CREATE_SCOPE_SCHEMA = z.object({
         .max(255, 'workspace_id must be 255 characters or fewer.'),
     project_number: z
         .number({
-            message: 'project_number is required. Entries must be assigned to a valid project.',
+            error: 'project_number is required. Entries must be assigned to a valid project.',
         })
         .int()
         .positive('project_number must be a positive project id.'),
@@ -411,7 +411,7 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
             await enforceCliUpdateTeamPermissions(db, config, entryId, existingEntry, trimmedTargetWs, rawWorkspaceOpt)
         }
         if (existingEntry === null) {
-            process.stderr.write(`Error: Entry #${entryId} not found or version mismatch.\n`)
+            process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
             throw new CliExitError(1)
         }
         const rawContent =
@@ -442,7 +442,7 @@ export async function updateEntryAction(...args: unknown[]): Promise<void> {
         })
         const result = db.updateEntry(entryId, updates)
         if (result === null) {
-            process.stderr.write(`Error: Entry #${entryId} not found or version mismatch.\n`)
+            process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
             throw new CliExitError(1)
         }
         const effectiveProjectNumber =

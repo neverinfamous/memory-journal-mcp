@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import DatabaseAdapter from 'better-sqlite3'
-import type { Database } from 'better-sqlite3'
 import { MigrationManager } from '../../src/database/migrations/migration-manager.js'
 import { Migration009AddEntryVersion } from '../../src/database/migrations/009-add-entry-version.js'
 import { Migration010AddAuthorAliases } from '../../src/database/migrations/010-add-author-aliases.js'

@@ -187,7 +187,7 @@ function validateDeletePreconditions(
         if (existing && existing.version !== expectedVersion) {
             return {
                 success: false,
-                error: `Concurrency conflict: Expected version ${expectedVersion} but found ${existing.version}. Please get the latest entry before deleting.`,
+                error: `Concurrency conflict: Expected version ${String(expectedVersion)} but found ${String(existing.version)}. Please get the latest entry before deleting.`,
                 code: 'CONCURRENCY_ERROR',
                 category: 'validation',
                 suggestion: 'Get the latest entry and use its version',

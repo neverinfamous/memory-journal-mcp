@@ -47,7 +47,7 @@ describe('Backup Manager Edge Cases', () => {
         fs.writeFileSync(realFile, 'dummy')
         try {
             fs.symlinkSync('real.db', symlink)
-        } catch (e) {
+        } catch {
             // Symlinks might require admin privileges on Windows. If it fails, we skip the assertion.
             return
         }

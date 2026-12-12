@@ -64,7 +64,7 @@ export function mergeNestedArgAndOptions(
     for (const group of NESTED_OPT_CONFLICT_GROUPS) {
         const vals = collectDefinedGroupVals(recs, group)
         if (vals.length > 1 && vals.some((v) => nestedOptValuesDiffer(v, vals[0]))) {
-            return { error: `Conflicting nested executeCode '${group[0]}' between argument and options.` }
+            return { error: `Conflicting nested executeCode '${group[0] ?? ''}' between argument and options.` }
         }
     }
     for (const [normName, label] of NESTED_NORMALIZED_MODE_FLAGS) {

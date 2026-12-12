@@ -103,8 +103,12 @@ export class LegacySSEServerTransport implements Transport {
                 logger.error('Error closing Legacy SSE transport', { error: String(closeErr) })
             })
         }
-        const onClose = (): void => onStreamAbort()
-        const onError = (err: Error): void => onStreamAbort(err)
+        const onClose = (): void => {
+            onStreamAbort()
+        }
+        const onError = (err: Error): void => {
+            onStreamAbort(err)
+        }
         if (typeof req.on === 'function') {
             req.on('close', onClose)
             req.on('error', onError)

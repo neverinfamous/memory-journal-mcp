@@ -172,7 +172,7 @@ const RestoreBackupSchema = z.object({
         .string()
         .min(1, 'filename cannot be empty')
         .max(255)
-        .refine((v) => v.trim().length > 0, { message: 'filename cannot be empty' }),
+        .refine((v) => v.trim().length > 0, { error: 'filename cannot be empty' }),
     confirm: z.boolean().optional(),
 }).strict()
 const BackupJournalSchemaMcp = z.object({
@@ -185,7 +185,7 @@ const BackupJournalSchema = z
             .string()
             .max(255)
             .refine((v) => !BACKUP_CONTROL_CHAR_RE.test(v), {
-                message: 'Invalid or unsafe backup filename.',
+                error: 'Invalid or unsafe backup filename.',
             })
             .optional(),
         compress: z.boolean().optional(),

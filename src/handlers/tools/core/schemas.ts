@@ -41,7 +41,7 @@ export const CreateEntrySchema = z.preprocess(
             .min(1)
             .max(MAX_CONTENT_LENGTH)
             .refine((val) => val.trim().length > 0, {
-                message: 'content cannot be empty or whitespace.',
+                error: 'content cannot be empty or whitespace.',
             }),
         tags: z.array(StrictTagNameSchema).max(100).optional(),
         is_personal: z.boolean().optional().default(true),
@@ -126,7 +126,7 @@ export const CreateEntrySchema = z.preprocess(
         }
         if (data.tags?.includes('commit-narrative') || (data.tags?.includes('session-summary') && data.auto_context)) {
             try {
-                const ac: unknown = JSON.parse(data.auto_context || '{}');
+                const ac: unknown = JSON.parse(data.auto_context !== '' ? (data.auto_context ?? '{}') : '{}');
                 const commits = isRecord(ac) ? ac['commits'] : undefined;
                 if (!Array.isArray(commits) || commits.length === 0) {
                     ctx.addIssue({

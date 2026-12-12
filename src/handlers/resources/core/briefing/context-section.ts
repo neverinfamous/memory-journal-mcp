@@ -168,7 +168,7 @@ export function safeBuildJournalContext(
             totalEntries: 0,
             latestEntries: [],
             lastModified: new Date().toISOString(),
-            workspaceId: activeWorkspaceId || config.defaultWorkspaceId || 'default',
+            workspaceId: activeWorkspaceId ?? config.defaultWorkspaceId ?? 'default',
             mirrorCandidates: [],
         }
     }
@@ -355,7 +355,7 @@ export function buildJournalContext(
     projectNumber?: number | null,
     activeWorkspaceId?: string
 ): JournalContext {
-    const targetWs = activeWorkspaceId || config.defaultWorkspaceId || 'default'
+    const targetWs = activeWorkspaceId ?? config.defaultWorkspaceId ?? 'default'
     const scopedProject = typeof projectNumber === 'number' ? projectNumber : undefined
     const totalEntries =
         scopedProject !== undefined

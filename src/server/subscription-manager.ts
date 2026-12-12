@@ -81,7 +81,7 @@ export class SubscriptionManager {
      * Returns `false` when per-session or global subscription limits reject the request.
      */
     public subscribe(uri: string, sessionId?: string): boolean {
-        if (!sessionId) {
+        if (sessionId === undefined || sessionId === '') {
             sessionId = 'stdio' // Fallback for stateless transports or stdio
         }
 
@@ -125,7 +125,7 @@ export class SubscriptionManager {
      * Unsubscribe a session from a resource URI.
      */
     public unsubscribe(uri: string, sessionId?: string): void {
-        if (!sessionId) {
+        if (sessionId === undefined || sessionId === '') {
             sessionId = 'stdio'
         }
 
@@ -173,7 +173,7 @@ export class SubscriptionManager {
         this.sessionUris.delete(sessionId)
         if (count > 0) {
             logger.debug(
-                `Session ${sessionId} disconnected, removed ${count} subscriptions`,
+                `Session ${sessionId} disconnected, removed ${String(count)} subscriptions`,
                 { module: 'SubscriptionManager' }
             )
         }

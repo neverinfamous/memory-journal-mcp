@@ -1,29 +1,21 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
-import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { callTool } from '../../src/handlers/tools/index.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { disposeCodemodeResources } from '../../src/handlers/tools/codemode/singleton-state.js'
 import { createGraphBriefingFixture, type GraphBriefingFixture } from './helpers/graph-briefing-fixture.js'
 import type { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import type { ToolHandlerConfig } from '../../src/types/index.js'
 import type { BriefingConfig } from '../../src/handlers/resources/shared.js'
 
 describe('Graph & Briefing Integration (Pass 16-21)', () => {
     let fixture: GraphBriefingFixture
     let db: DatabaseAdapter
-    let runtime: ServerRuntime
-    let config: ToolHandlerConfig
     let briefingConfig: BriefingConfig
 
     beforeEach(async () => {
         fixture = await createGraphBriefingFixture()
         db = fixture.db
-        runtime = fixture.runtime
-        config = fixture.config
         briefingConfig = fixture.briefingConfig
     })
 

@@ -42,7 +42,7 @@ async function readSingleExternalFile(
         }
         if (stats.size > MAX_IMPORT_FILE_BYTES) {
             throw new Error(
-                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${stats.size} bytes)`
+                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
         }
         const content = await handle.readFile('utf-8')
@@ -194,7 +194,7 @@ async function executeImportExternal(
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
         throw new AggregateMcpError(
-            `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`,
+            `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`,
             result.errors.map((e) => ({ message: e.error, file: e.file })),
             { result }
         )
@@ -240,7 +240,7 @@ async function executeImportMarkdown(
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
-        const message = `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`
+        const message = `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`
 
         throw new AggregateMcpError(
             message,

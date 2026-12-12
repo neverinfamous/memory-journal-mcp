@@ -63,7 +63,7 @@ export const TeamCreateEntrySchema = z.preprocess(
                 .min(1)
                 .max(MAX_CONTENT_LENGTH)
                 .refine((val) => val.trim().length > 0, {
-                    message: 'content cannot be empty or whitespace.',
+                    error: 'content cannot be empty or whitespace.',
                 }),
             entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
             tags: z.array(StrictTagNameSchema).max(100).optional().default([]),
@@ -157,7 +157,7 @@ export const TeamCreateEntrySchema = z.preprocess(
                 (data.tags?.includes('session-summary') && data.auto_context)
             ) {
                 try {
-                    const ac: unknown = JSON.parse(data.auto_context || '{}')
+                    const ac: unknown = JSON.parse(data.auto_context !== '' ? (data.auto_context ?? '{}') : '{}')
                     const commits = isRecord(ac) ? ac['commits'] : undefined
                     if (!Array.isArray(commits) || commits.length === 0) {
                         ctx.addIssue({

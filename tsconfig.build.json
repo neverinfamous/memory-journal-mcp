@@ -6,6 +6,6 @@
         "declarationMap": false,
         "incremental": false
     },
-    "files": ["src/index.ts"],
+    "files": ["src/index.ts", "src/types/es-error-is-error.d.ts"],
     "include": []
 }

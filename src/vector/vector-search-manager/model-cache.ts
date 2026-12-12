@@ -214,6 +214,6 @@ export async function loadDefaultEmbeddingSession(
     logger.info('Embedding model loaded')
 
     const testVec = await invokeSingleEmbeddingPipeline(pipeline, 'test')
-    logger.info(`Detected ${testVec.length} dimensions for ${modelName}`)
+    logger.info(`Detected ${String(testVec.length)} dimensions for ${modelName}`)
     return testVec.length
 }

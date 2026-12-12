@@ -278,7 +278,7 @@ function executeTeamDeleteEntry(
     ) {
         return {
             success: false,
-            error: `Team entry ${String(entry_id)} not found or lacks permission for project ${projectNumber}`,
+            error: `Team entry ${String(entry_id)} not found or lacks permission for project ${String(projectNumber)}`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the team entry ID and project number, and try again',
@@ -288,7 +288,7 @@ function executeTeamDeleteEntry(
     if (expected_version !== undefined && existing.version !== expected_version) {
         return {
             success: false,
-            error: `Concurrency conflict: Expected version ${expected_version} but found ${existing.version}. Please get the latest entry before deleting.`,
+            error: `Concurrency conflict: Expected version ${String(expected_version)} but found ${String(existing.version)}. Please get the latest entry before deleting.`,
             code: 'CONCURRENCY_ERROR',
             category: 'validation',
             suggestion: 'Get the latest entry and use its version',

@@ -298,10 +298,8 @@ vi.spyOn(process, 'exit').mockImplementation(function () {} as never)
 // ============================================================================
 
 import * as toolsModule from '../../src/handlers/tools/index.js'
-import * as resourcesModule from '../../src/handlers/resources/index.js'
-import * as promptsModule from '../../src/handlers/prompts/index.js'
 import { z } from 'zod'
-import { createServer, type ServerOptions } from '../../src/server/mcp-server/index.js'
+import { createServer } from '../../src/server/mcp-server/index.js'
 
 describe('McpServer', function () {
     beforeEach(function () {

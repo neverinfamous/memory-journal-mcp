@@ -19,7 +19,7 @@ export const CrossTeamSearchSchema = z.preprocess(
     healSearchPayload,
     z.object({
         query: z.string().min(1).max(250).refine((v) => v.trim().length > 0, {
-            message: 'query cannot be empty or whitespace.',
+            error: 'query cannot be empty or whitespace.',
         }),
         team_dbs: z.array(z.string().max(100)).max(50).optional().describe(
             'Specific team DB labels to search. Omit to search all configured DBs.'

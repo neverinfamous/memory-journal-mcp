@@ -57,7 +57,7 @@ export const TeamBackupSchema = z
             .string()
             .max(255)
             .refine((v) => !BACKUP_CONTROL_CHAR_RE.test(v), {
-                message: 'Invalid or unsafe backup filename.',
+                error: 'Invalid or unsafe backup filename.',
             })
             .optional()
             .describe('Optional custom backup filename stem'),

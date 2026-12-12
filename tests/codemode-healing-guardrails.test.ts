@@ -1146,7 +1146,6 @@ describe('Code Mode Anti-Hallucination & Healing Guardrails', () => {
 
         it('should route list_projects and get_project tool fallbacks correctly (Issue 2 regression)', async () => {
             const { getDummyHealingTools } = await import('../src/handlers/tools/core/dummy-healing.js')
-            const { getAdminTools } = await import('../src/handlers/tools/admin/index.js')
 
             const context = { config: { projectRegistry: {} }, db: {}, runtime: {}, github: {}, teamDb: {}, vectorManager: {} } as any
             const dummyTools = getDummyHealingTools(context)
@@ -1757,7 +1756,6 @@ return { success: true, projectId };
         })
 
         it('should route grep_search to search_entries when no path is provided', async () => {
-            let searchCalledWith: unknown = null
             const mockContext = {
                 db: {
                     getHealthStatus: () => ({ status: 'ok' }),
@@ -1768,8 +1766,7 @@ return { success: true, projectId };
             const dummyTools = getDummyHealingTools({
                 ...mockContext,
                 db: {
-                    searchEntries: (q: string) => {
-                        searchCalledWith = q
+                    searchEntries: () => {
                         return { entries: [{ id: 1, content: 'test match' }], total: 1, count: 1 }
                     },
                     searchFts: () => ({ entries: [{ id: 1, content: 'test match' }], total: 1, count: 1 }),

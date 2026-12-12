@@ -73,7 +73,7 @@ export const TeamAddMemberSchema = z.preprocess(
                 .min(1)
                 .max(100)
                 .refine((v) => !AUTHOR_CONTROL_CHAR_RE.test(v), {
-                    message: 'Display name must not contain control characters',
+                    error: 'Display name must not contain control characters',
                 })
                 .optional()
                 .describe('Optional display name'),

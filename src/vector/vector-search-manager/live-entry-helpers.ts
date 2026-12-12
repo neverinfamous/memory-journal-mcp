@@ -22,7 +22,7 @@ export function flushPendingVectorRemovals(
         try {
             dbAdapter.deleteVector(id)
         } catch (error) {
-            logger.warning(`Failed to remove entry ${id} from vector index post-rebuild`, { error })
+            logger.warning(`Failed to remove entry ${String(id)} from vector index post-rebuild`, { error })
         }
     }
 }

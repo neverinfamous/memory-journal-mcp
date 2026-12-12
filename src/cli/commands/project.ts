@@ -87,7 +87,7 @@ export function projectListAction(options: Record<string, unknown>, command: Com
         const projPath = typeof data['path'] === 'string' ? data['path'] : ''
         const projNum =
             typeof data['project_number'] === 'number' ? data['project_number'] : 'None'
-        process.stdout.write(`${name}: ${projPath} (Project Number: ${projNum})\n`)
+        process.stdout.write(`${name}: ${projPath} (Project Number: ${String(projNum)})\n`)
     }
 }
 

@@ -180,7 +180,7 @@ function querySingleFtsStore(
             options.projectNumber
         )
     }
-    return store.searchEntries(query || '', {
+    return store.searchEntries(query ?? '', {
         limit: perDbLimit,
         cursor,
         ...(isPersonalFilter !== undefined ? { isPersonal: isPersonalFilter } : {}),

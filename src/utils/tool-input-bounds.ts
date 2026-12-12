@@ -288,7 +288,7 @@ function visitInputContainerNode(
         }
         return false
     }
-    if (utilTypes.isNativeError(cur)) return visitNativeErrorNode(cur, maxElements, state, stack)
+    if (Error.isError(cur)) return visitNativeErrorNode(cur, maxElements, state, stack)
     pushObjectChildren(cur, stack, state)
     state.count += 1
     if (state.count > maxElements) return true

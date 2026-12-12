@@ -48,7 +48,7 @@ function resolveBatchEntryScope(
     )
     const requestedProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
     const requestedWs = e.workspace_id ?? rootWorkspaceId
-    const cacheKey = `${requestedWs ?? '\x01'}\0${requestedProject ?? ''}`
+    const cacheKey = `${requestedWs ?? '\x01'}\0${requestedProject !== undefined ? String(requestedProject) : ''}`
     const cached = scopeCache?.get(cacheKey)
     if (cached !== undefined) {
         return { e, wsId: cached.wsId, pNumber: cached.pNumber }

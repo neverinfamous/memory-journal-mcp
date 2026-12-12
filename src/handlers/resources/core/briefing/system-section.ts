@@ -200,7 +200,10 @@ async function loadCachedGitHistoryAsync(
     targetPath?: string | null
 ): Promise<GitHistorySummary | null> {
     if (commitCount <= 0 || targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
     const summary = await loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
         try {
@@ -224,7 +227,10 @@ async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
 
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
     if (targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
         try {
@@ -272,7 +278,10 @@ async function loadCachedLastReleaseDaysAgoAsync(
     targetPath?: string | null
 ): Promise<number | null> {
     if (targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(
         cachedLastReleaseDaysAgo,
@@ -293,7 +302,10 @@ async function loadCachedLastReleaseDaysAgoAsync(
 
 async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<string | null> {
     if (targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedCodeMapPath, inflightCodeMapPath, cacheKey, () =>
         readCodeMapPathAsync(root).catch((error: unknown) => {

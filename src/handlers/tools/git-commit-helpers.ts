@@ -175,7 +175,7 @@ export async function fetchCommits(
         grep: input.query,
         ...(input.summary === true ? { summary: true } : {}),
     }
-    const refName = input.ref || 'HEAD'
+    const refName = input.ref !== undefined && input.ref.length > 0 ? input.ref : 'HEAD'
     if (refName.trim().startsWith('-')) {
         throw new ValidationError('Invalid git ref: leading hyphen options are not allowed')
     }

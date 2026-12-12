@@ -407,10 +407,9 @@ describe('Pass 77 Audit — Code Mode, Server Config, Proxies & Prompts', () => 
         expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass173')
         expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-12-audit-pass173')
         const def = getCodeQualityAuditPromptDefinition()
-        const rendered = await def.handler(
+        await def.handler(
             { target: 'memory-journal-mcp' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof def.handler>[1]
         )
-        const text = (rendered as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
     })
 })

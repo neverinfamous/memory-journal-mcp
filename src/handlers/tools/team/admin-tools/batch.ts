@@ -107,8 +107,8 @@ async function executeTeamBatchUpdate(
     )
     const finalNotFound = [...notFound, ...updateNotFound]
     const allErrors = [
-        ...finalNotFound.map((id) => new Error(`Team entry ${id} not found`)),
-        ...errors.map((e) => new Error(`Team entry ${e.id} failed to update: ${e.error.message}`)),
+        ...finalNotFound.map((id) => new Error(`Team entry ${String(id)} not found`)),
+        ...errors.map((e) => new Error(`Team entry ${String(e.id)} failed to update: ${e.error.message}`)),
         ...indexErrors,
     ]
     if (entries.length > 0) {
@@ -117,7 +117,7 @@ async function executeTeamBatchUpdate(
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
-            `Team batch update partially failed: ${allErrors.length} operations failed`
+            `Team batch update partially failed: ${String(allErrors.length)} operations failed`
         )
     }
 

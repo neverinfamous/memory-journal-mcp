@@ -67,7 +67,7 @@ function renderMermaid(graph: RelationshipGraph): string {
     } else {
         mermaidLines.push(...graph.nodes.map(renderMermaidNode), '')
         for (const edge of graph.edges) {
-            const arrow = Object.hasOwn(REL_SYMBOLS, edge.type) ? REL_SYMBOLS[edge.type] : '-->'
+            const arrow = Object.hasOwn(REL_SYMBOLS, edge.type) ? (REL_SYMBOLS[edge.type] ?? '-->') : '-->'
             const safeEdgeType = edge.type.replace(/[\r\n`|]+/g, '_')
             mermaidLines.push(`    E${String(edge.from)} ${arrow}|${safeEdgeType}| E${String(edge.to)}`)
         }

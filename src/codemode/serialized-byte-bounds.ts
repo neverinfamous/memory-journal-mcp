@@ -371,7 +371,7 @@ export function estimateSerializedByteBounds(
     const collectionBounds = estimateCollectionByteBounds(val, limitBytes, seen, depth, elementBudget)
     if (collectionBounds !== null) return collectionBounds
 
-    if (utilTypes.isNativeError(val)) {
+    if (Error.isError(val)) {
         return estimateErrorByteBounds(val, limitBytes, seen, depth, elementBudget)
     }
 

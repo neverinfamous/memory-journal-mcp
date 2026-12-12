@@ -51,7 +51,9 @@ export class WorkerSandboxPool {
             this.options.minInstances = this.options.maxInstances
         }
         this.warmPool()
-        this.lifecycleTimer = setInterval(() => this.lifecycleSweep(), LIFECYCLE_INTERVAL_MS)
+        this.lifecycleTimer = setInterval(() => {
+            this.lifecycleSweep()
+        }, LIFECYCLE_INTERVAL_MS)
         this.lifecycleTimer.unref()
     }
 

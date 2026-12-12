@@ -63,7 +63,7 @@ export const UpdateEntrySchema = z.preprocess(
                 .min(1)
                 .max(MAX_CONTENT_LENGTH)
                 .refine((val) => val.trim().length > 0, {
-                    message: 'content cannot be empty or whitespace.',
+                    error: 'content cannot be empty or whitespace.',
                 })
                 .optional()
                 .refine(
@@ -78,7 +78,7 @@ export const UpdateEntrySchema = z.preprocess(
                         return !(startsWithSection && !hasAccomplished)
                     },
                     {
-                        message:
+                        error:
                             '[ANTI-HALLUCINATION] Do not send partial updates. The `content` field fully overwrites the existing entry. You must retrieve the entry first, append your changes, and send the full Markdown content back.',
                     }
                 ),
@@ -153,7 +153,7 @@ export const UpdateEntrySchema = z.preprocess(
                 data.session_id !== undefined ||
                 data.anchors !== undefined,
             {
-                message: 'At least one mutable field must be provided for update_entry',
+                error: 'At least one mutable field must be provided for update_entry',
             }
         )
 )

@@ -433,7 +433,7 @@ export class NativeConnectionManager implements IDatabaseConnection {
         }
         // vec0 does not support parameterized dimensions via '?'; validated positive int above
         this.ensureDb().exec(
-            `CREATE VIRTUAL TABLE IF NOT EXISTS vec_embeddings USING vec0(chunk_size=256, entry_id INTEGER PRIMARY KEY, embedding float[${dimensions}])`
+            `CREATE VIRTUAL TABLE IF NOT EXISTS vec_embeddings USING vec0(chunk_size=256, entry_id INTEGER PRIMARY KEY, embedding float[${String(dimensions)}])`
         )
     }
 

@@ -102,15 +102,15 @@ export function createPropagateContextMiddleware(
         }
 
         if (tokenClaims !== undefined && tokenClaims !== null) {
-            runWithReqCtx(() =>
+            runWithReqCtx(() => {
                 propagateCtx(
                     { authenticated: true, claims: tokenClaims, scopes: tokenClaims.scopes },
                     next
                 )
-            )
+            })
         } else if (isRecord(rawAuth)) {
             const normalizedClaims = extractNormalizedAuthClaims(rawAuth)
-            runWithReqCtx(() =>
+            runWithReqCtx(() => {
                 propagateCtx(
                     {
                         authenticated: true,
@@ -119,7 +119,7 @@ export function createPropagateContextMiddleware(
                     },
                     next
                 )
-            )
+            })
         } else {
             runWithReqCtx(next)
         }

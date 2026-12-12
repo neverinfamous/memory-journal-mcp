@@ -22,7 +22,7 @@ export async function moveIssueToDone(
     try {
         const board = await github.getProjectKanban(owner, projectNumber, repo)
         if (!board) {
-            return { moved: false, error: `Project #${projectNumber} not found`, projectNumber }
+            return { moved: false, error: `Project #${String(projectNumber)} not found`, projectNumber }
         }
         const doneOption = board.statusOptions.find((opt) => opt.name.toLowerCase() === 'done')
         if (!doneOption) {

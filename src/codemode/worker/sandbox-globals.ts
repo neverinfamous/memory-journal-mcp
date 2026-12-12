@@ -313,7 +313,9 @@ function createBlockedAndTimerGlobals(
         fetch: createFetchShim(),
         sleep: (ms: number) =>
             new Promise((resolve) => {
-                createSafeTimeout(() => resolve(undefined), ms)
+                createSafeTimeout(() => {
+                    resolve(undefined)
+                }, ms)
             }),
         setTimeout: createSafeTimeout,
         clearTimeout: clearSafeTimeout,

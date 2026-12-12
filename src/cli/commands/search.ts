@@ -28,7 +28,7 @@ export async function searchAction(query: string | undefined, options: z.infer<t
     let vectorManager: { dispose: () => Promise<void> } | undefined
 
     try {
-        const mode = options.mode || 'auto'
+        const mode = options.mode ?? 'auto'
         const limit = options.limit ?? 100
         const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
         const workspaceFilter = workspaceId !== undefined ? { workspaceId } : {}

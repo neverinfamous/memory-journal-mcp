@@ -53,7 +53,9 @@ export class VectorSearchManager {
 
     constructor(dbAdapter: IDatabaseAdapter, options?: { modelName?: string | undefined }) {
         this.dbAdapter = dbAdapter
-        this.modelName = options?.modelName || DEFAULT_MODEL
+        const requestedModel = options?.modelName
+        this.modelName =
+            requestedModel !== undefined && requestedModel !== '' ? requestedModel : DEFAULT_MODEL
     }
 
     public getModelName(): string { return this.modelName }
@@ -289,7 +291,7 @@ export class VectorSearchManager {
         try {
             return this.dbAdapter.deleteVector(entryId)
         } catch (error) {
-            logger.warning(`Failed to remove entry ${entryId} from vector index`, { error })
+            logger.warning(`Failed to remove entry ${String(entryId)} from vector index`, { error })
             return false
         }
     }

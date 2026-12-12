@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { Command } from 'commander'
 import * as fs from 'node:fs'
-import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 vi.mock('node:fs', async (importOriginal) => {

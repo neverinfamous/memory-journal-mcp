@@ -29,7 +29,7 @@ function rejectFsOperation(name: string): Promise<never> {
 
 const toStr = (val: unknown): string => {
     if (typeof val === 'string') return val
-    if (typeof val === 'number' || typeof val === 'boolean') return `${val}`
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val)
     return ''
 }
 

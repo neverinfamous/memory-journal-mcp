@@ -50,10 +50,10 @@ function createStrictDirPathSchema(fieldName: 'output_dir' | 'source_dir'): z.Zo
         .min(1)
         .max(500)
         .refine((v) => v.trim().length > 0, {
-            message: `${fieldName} cannot be empty or whitespace.`,
+            error: `${fieldName} cannot be empty or whitespace.`,
         })
         .refine((v) => !DIR_CONTROL_CHAR_RE.test(v), {
-            message: `${fieldName} cannot contain control or line-separator characters.`,
+            error: `${fieldName} cannot contain control or line-separator characters.`,
         })
 }
 
@@ -264,7 +264,7 @@ async function readAndConvertSingleExternalFile(
         }
         if (stats.size > MAX_IMPORT_FILE_BYTES) {
             throw new Error(
-                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${stats.size} bytes)`
+                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
         }
         const content = await handle.readFile('utf-8')

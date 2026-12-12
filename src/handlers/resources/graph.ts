@@ -94,7 +94,7 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                             workflowRunId: run.id,
                             workflowName: markUntrustedContentInline(run.name),
                             workflowStatus: markUntrustedContentInline(
-                                run.conclusion || run.status
+                                run.conclusion ?? run.status
                             ),
                         }))
 

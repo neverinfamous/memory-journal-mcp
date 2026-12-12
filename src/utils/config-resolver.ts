@@ -254,10 +254,10 @@ export class ConfigResolver {
         }
         const parsed = Object.is(rawParsed, -0) ? 0 : rawParsed
         if (min !== undefined && parsed < min) {
-            throw new ConfigurationError(`Configuration ${cliKey} must be at least ${min}`)
+            throw new ConfigurationError(`Configuration ${cliKey} must be at least ${String(min)}`)
         }
         if (max !== undefined && parsed > max) {
-            throw new ConfigurationError(`Configuration ${cliKey} must be at most ${max}`)
+            throw new ConfigurationError(`Configuration ${cliKey} must be at most ${String(max)}`)
         }
 
         return parsed

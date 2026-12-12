@@ -154,7 +154,7 @@ async function executeRunAutoPrune(
             archivedCount: teamRes.archivedCount,
             prunedCount: teamRes.prunedCount,
             hardDeletedCount: teamRes.hardDeletedCount,
-            backupFile: teamRes.backupFile || undefined,
+            backupFile: teamRes.backupFile !== '' ? (teamRes.backupFile ?? undefined) : undefined,
             dryRun: parsed.dry_run,
         }
     }
@@ -172,7 +172,7 @@ async function executeRunAutoPrune(
         archivedCount: pruneResult.archivedCount,
         prunedCount: pruneResult.prunedCount,
         hardDeletedCount: pruneResult.hardDeletedCount,
-        backupFile: pruneResult.backupFile || undefined,
+        backupFile: pruneResult.backupFile !== '' ? (pruneResult.backupFile ?? undefined) : undefined,
         dryRun: parsed.dry_run,
         ...teamOutcome.teamExtra,
     }

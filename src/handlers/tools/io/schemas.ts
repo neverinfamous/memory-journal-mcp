@@ -116,7 +116,7 @@ export const ExportMarkdownSchema = z.preprocess(
         .string()
         .min(1)
         .max(500)
-        .refine((v) => v.trim().length > 0, { message: 'output_dir cannot be empty or whitespace.' }),
+        .refine((v) => v.trim().length > 0, { error: 'output_dir cannot be empty or whitespace.' }),
     start_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     end_date: z.string().refine(isValidCalendarDate, DATE_FORMAT_MESSAGE).optional(),
     entry_types: z.array(z.enum(ENTRY_TYPES)).max(50).optional(),
@@ -165,7 +165,7 @@ export const ImportMarkdownSchema = z.preprocess(
         .string()
         .min(1)
         .max(500)
-        .refine((v) => v.trim().length > 0, { message: 'source_dir cannot be empty or whitespace.' }),
+        .refine((v) => v.trim().length > 0, { error: 'source_dir cannot be empty or whitespace.' }),
     dry_run: z.boolean().optional().default(false),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),
     project_number: StrictProjectNumberSchema.optional(),
@@ -222,7 +222,7 @@ export const ImportExternalSchema = z.preprocess(
         .string()
         .min(1)
         .max(500)
-        .refine((v) => v.trim().length > 0, { message: 'source_dir cannot be empty or whitespace.' }),
+        .refine((v) => v.trim().length > 0, { error: 'source_dir cannot be empty or whitespace.' }),
     source_format: z.enum(SOURCE_FORMATS),
     dry_run: z.boolean().optional().default(false),
     limit: z.preprocess(coerceIntString, z.number().int().min(1).max(500)).optional().default(100),

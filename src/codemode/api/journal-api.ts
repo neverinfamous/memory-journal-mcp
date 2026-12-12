@@ -166,7 +166,9 @@ export class JournalApi {
             team: this.team,
             git: this.git,
             ...(this.registryProvider !== undefined ? { registryProvider: this.registryProvider } : {}),
-            copyFnSchema: (source, wrapper) => this.copyFnSchema(source, wrapper),
+            copyFnSchema: (source, wrapper) => {
+                this.copyFnSchema(source, wrapper)
+            },
         })
     }
 
@@ -180,7 +182,9 @@ export class JournalApi {
             hasDispatcher: this.hasDispatcher,
             registryProvider: this.registryProvider,
             ...(this.registryOpsConfig !== undefined ? { registryOpsConfig: this.registryOpsConfig } : {}),
-            copyFnSchema: (source, wrapper) => this.copyFnSchema(source, wrapper),
+            copyFnSchema: (source, wrapper) => {
+                this.copyFnSchema(source, wrapper)
+            },
         })
     }
 

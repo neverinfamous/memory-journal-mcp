@@ -146,7 +146,7 @@ export const MigrationManager = {
                 }
 
                 if (!applied.has(migration.version)) {
-                    logger.info(`Applying migration ${migration.version}: ${migration.name}...`, {
+                    logger.info(`Applying migration ${String(migration.version)}: ${migration.name}...`, {
                         module: 'MigrationManager',
                     })
 
@@ -157,7 +157,7 @@ export const MigrationManager = {
                         migration.name
                     )
 
-                    logger.info(`Migration ${migration.version} applied successfully.`, {
+                    logger.info(`Migration ${String(migration.version)} applied successfully.`, {
                         module: 'MigrationManager',
                     })
                 }

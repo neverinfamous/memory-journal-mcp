@@ -176,7 +176,7 @@ async function executeTeamImportMarkdown(
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
-        const message = `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`
+        const message = `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`
         throw new AggregateMcpError(
             message,
             result.errors.map((e) => ({ message: e.error, file: e.file })),
@@ -252,7 +252,7 @@ async function executeTeamImportExternal(
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
-        const message = `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`
+        const message = `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`
         throw new AggregateMcpError(
             message,
             result.errors.map((e) => ({ message: e.error, file: e.file })),

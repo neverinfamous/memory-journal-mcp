@@ -403,7 +403,7 @@ export function resolveToolFilterConfig(options: ServerOptions): ToolFilterConfi
     if (!filterConfig) {
         const totalTools = getAllToolNames().length
         if (totalTools > 50) {
-            logger.warning(`CONTEXT BLOAT WARNING: ${totalTools} tools are being registered without a tool filter.`)
+            logger.warning(`CONTEXT BLOAT WARNING: ${String(totalTools)} tools are being registered without a tool filter.`)
             logger.warning(`  This may consume excessive context window in the LLM. Consider using '--tool-filter codemode' or '--tool-filter starter' to save tokens.`)
         }
     }

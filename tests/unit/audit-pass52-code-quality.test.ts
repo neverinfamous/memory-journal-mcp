@@ -206,7 +206,7 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
     })
 
     it('M9: memory://agent-context/default?session_id=<id> appends session link targets', () => {
-        const res = getAgentContextResource().handler('memory://agent-context/default?session_id=sess-123', {
+        getAgentContextResource().handler('memory://agent-context/default?session_id=sess-123', {
             db: {
                 getEntriesBySession: vi.fn().mockReturnValue([
                     { id: 42, entryType: 'technical_note', content: 'Default session entry' },
@@ -214,7 +214,6 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
             } as unknown as IDatabaseAdapter,
             briefingConfig: { projectRegistry: {} },
         })
-        const text = typeof res.data === 'string' ? res.data : ''
     })
 
     it('L1: attachStdioCloseCleanup unregisters server on transport-initiated server.server.onclose', () => {

@@ -39,7 +39,6 @@ afterAll(() => {
 import { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 import { clearSharedEmbeddingCache } from '../../src/vector/vector-search-manager/embedding-cache.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
-import type { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 
 /**
  * Creates a mock IDatabaseAdapter whose getRawDb() returns a mock better-sqlite3 Database.

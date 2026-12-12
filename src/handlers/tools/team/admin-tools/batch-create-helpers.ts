@@ -115,7 +115,7 @@ function resolveTeamBatchItemScope(
         input.project_number
     )
     const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
-    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject ?? ''}`
+    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject !== undefined ? String(effectiveProject) : ''}`
     const cachedScope = scopeCache.get(scopeKey)
     if (cachedScope !== undefined) return cachedScope
 
@@ -409,13 +409,13 @@ export async function executeTeamBatchCreate(
     })
 
     const allErrors = [
-        ...errors.map((e) => new Error(`Item at index ${e.index} failed: ${e.error.message}`)),
+        ...errors.map((e) => new Error(`Item at index ${String(e.index)} failed: ${e.error.message}`)),
         ...indexErrors,
     ]
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
-            `Team batch create partially failed: ${allErrors.length} operations failed`
+            `Team batch create partially failed: ${String(allErrors.length)} operations failed`
         )
     }
 

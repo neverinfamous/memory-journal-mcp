@@ -43,7 +43,7 @@ export async function backupAction(options: z.infer<typeof backupSchema>, comman
         if (options.json === true) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
-            process.stderr.write(`Backup successful: ${result.path} (${result.sizeBytes} bytes)\n`)
+            process.stderr.write(`Backup successful: ${result.path} (${String(result.sizeBytes)} bytes)\n`)
         }
     } catch (e) {
         process.stderr.write(`Backup failed: ${formatCliError(e)}\n`)
@@ -64,7 +64,7 @@ export async function restoreAction(file: string, options: z.infer<typeof restor
         if (options.json === true) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
-            process.stderr.write(`Restore successful from ${result.restoredFrom}. Previous entries: ${result.previousEntryCount}, New entries: ${result.newEntryCount}\n`)
+            process.stderr.write(`Restore successful from ${result.restoredFrom}. Previous entries: ${String(result.previousEntryCount)}, New entries: ${String(result.newEntryCount)}\n`)
         }
     } catch (e) {
         process.stderr.write(`Restore failed: ${formatCliError(e)}\n`)
@@ -181,9 +181,9 @@ function printCliPruneResult(
         return
     }
     process.stderr.write(`Prune result:\n`)
-    process.stderr.write(`  Archived:     ${result.archivedCount}\n`)
-    process.stderr.write(`  Soft Deleted: ${result.prunedCount}\n`)
-    process.stderr.write(`  Hard Deleted: ${result.hardDeletedCount}\n`)
+    process.stderr.write(`  Archived:     ${String(result.archivedCount)}\n`)
+    process.stderr.write(`  Soft Deleted: ${String(result.prunedCount)}\n`)
+    process.stderr.write(`  Hard Deleted: ${String(result.hardDeletedCount)}\n`)
     if (result.backupFile) {
         process.stderr.write(`  Safety backup created: ${result.backupFile}\n`)
     }

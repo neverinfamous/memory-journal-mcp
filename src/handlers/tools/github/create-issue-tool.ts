@@ -136,7 +136,7 @@ async function executeCreateIssueOutbox(
     const entryContent =
         input.entry_content ??
         `[PENDING] Creating GitHub issue: ${input.title}\n` +
-            (projectNumber !== undefined ? `Project: #${projectNumber}\n` : '') +
+            (projectNumber !== undefined ? `Project: #${String(projectNumber)}\n` : '') +
             (input.body
                 ? `\nDescription: ${input.body.slice(0, 200)}${input.body.length > 200 ? '...' : ''}`
                 : '')
@@ -211,7 +211,7 @@ async function finalizeIssueJournalEntry(
         input.entry_content ??
         `Created GitHub issue #${String(issue.number)}: ${issue.title}\n\n` +
             `URL: ${issue.url}\n` +
-            (projectNumber !== undefined ? `Project: #${projectNumber}\n` : '') +
+            (projectNumber !== undefined ? `Project: #${String(projectNumber)}\n` : '') +
             (input.body
                 ? `\nDescription: ${input.body.slice(0, 200)}${input.body.length > 200 ? '...' : ''}`
                 : '')
@@ -263,7 +263,7 @@ async function finalizeIssueJournalEntry(
         journalEntry: { id: entryId, linkedToIssue: issue.number },
         message:
             `Created issue #${String(issue.number)}` +
-            (projectResult?.added ? ` (added to Project #${projectNumber})` : '') +
+            (projectResult?.added ? ` (added to Project #${String(projectNumber)})` : '') +
             ` and journal entry #${String(entryId)}`,
     }
 }

@@ -297,7 +297,7 @@ export function validateAdversarialPromptScope(
     if (effectiveWs === undefined || numericWs !== undefined) {
         if (numericWs !== undefined && numericWs !== projectNumber) {
             throw new ValidationError(
-                `Conflicting numeric workspace_id '${effectiveWs}' and project_number ${String(projectNumber)}.`
+                `Conflicting numeric workspace_id '${effectiveWs ?? ''}' and project_number ${String(projectNumber)}.`
             )
         }
         return {

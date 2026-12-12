@@ -28,7 +28,6 @@ import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { redactConfig } from '../../src/cli/dump-config.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
-import { ValidationError } from '../../src/types/errors.js'
 import type { ToolContext } from '../../src/types/index.js'
 
 const TEST_REGISTRY = {

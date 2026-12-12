@@ -118,7 +118,7 @@ function attachValidatedClaims(authReq: AuthRequest, token: string, claims: Toke
     // [INVARIANT] AuthInfo.expiresAt uses Unix epoch seconds matching JWT `exp`.
     const authInfo: AuthInfo = {
         token,
-        clientId: claims.client_id || claims.sub,
+        clientId: claims.client_id ?? claims.sub,
         scopes: claims.scopes,
         expiresAt: claims.exp,
     }

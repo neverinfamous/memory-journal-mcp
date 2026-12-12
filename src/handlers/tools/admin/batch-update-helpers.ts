@@ -251,14 +251,14 @@ export async function executeBatchUpdateEntries(
     })
 
     const allErrors = [
-        ...notFound.map((id) => new Error(`Entry ${id} not found`)),
-        ...errors.map((e) => new Error(`Entry ${e.id} failed to update: ${e.error.message}`)),
+        ...notFound.map((id) => new Error(`Entry ${String(id)} not found`)),
+        ...errors.map((e) => new Error(`Entry ${String(e.id)} failed to update: ${e.error.message}`)),
         ...indexErrors,
     ]
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
-            `Batch update partially failed: ${allErrors.length} operations failed`
+            `Batch update partially failed: ${String(allErrors.length)} operations failed`
         )
     }
 

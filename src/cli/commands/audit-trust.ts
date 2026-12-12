@@ -238,7 +238,9 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     const rawReg =
         (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    let workspaceId = request.workspaceId?.trim() || null
+    const trimmedWorkspaceId = request.workspaceId?.trim()
+    let workspaceId =
+        trimmedWorkspaceId !== undefined && trimmedWorkspaceId !== '' ? trimmedWorkspaceId : null
     let auditProfile: string[] | undefined
     if (rawReg !== undefined) {
         const cleanReg = createNullProtoRecord<{

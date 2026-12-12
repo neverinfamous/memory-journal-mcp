@@ -1,7 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
 import { getCodeModeTools } from '../../src/handlers/tools/codemode/index.js'
-import * as api from '../../src/codemode/api/index.js'
-import * as sandboxFactory from '../../src/codemode/sandbox-factory.js'
 import * as singleton from '../../src/handlers/tools/codemode/singleton-state.js'
 
 describe('Code Mode Tools Coverage', () => {
