@@ -70,7 +70,7 @@ export default defineConfig({
         globalSetup: ['./tests/global-teardown.ts'],
         coverage: {
             provider: 'v8',
-            reporter: ['text', 'text-summary', 'html', 'json-summary', 'lcov'],
+            reporter: ['json-summary'],
             reportsDirectory: '.test-output/coverage',
             include: ['src/**/*.ts'],
             exclude: [
