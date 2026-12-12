@@ -186,8 +186,8 @@ memory-journal-mcp/
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
 │   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
 │   ├── scripts/ (22 files)                  # Prompt standardization generator and tool-map.json
-│   ├── standard/ (68 files)                 # Direct MCP tool manual test prompts and coordinator workflow
-│   ├── usability/ (69 files)                # Hallucination/fuzzing prompts and coordinator workflow
+│   ├── standard/ (69 files)                 # Direct MCP tool manual test prompts and coordinator workflow
+│   ├── usability/ (70 files)                # Hallucination/fuzzing prompts and coordinator workflow
 │   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map
 │   ├── prompts-reference.md                 # Complete reference of built-in MCP prompts
 │   ├── README.md                            # Manual QA suite overview
