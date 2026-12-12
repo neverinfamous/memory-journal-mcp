@@ -48,13 +48,16 @@ function readIntrinsicBufferBytes(val: object): number | null {
         }
         return null
     }
+    if (ArrayBuffer.isView(val)) {
+        if (utilTypes.isTypedArray(val) && typedArrayBufferDesc?.get !== undefined) {
+            return readBufSize(typedArrayBufferDesc.get.call(val))
+        }
+        if (utilTypes.isDataView(val) && dataViewBufferDesc?.get !== undefined) {
+            return readBufSize(dataViewBufferDesc.get.call(val))
+        }
+        return null
+    }
     if (utilTypes.isAnyArrayBuffer(val)) return readBufSize(val)
-    if (utilTypes.isTypedArray(val) && typedArrayBufferDesc?.get !== undefined) {
-        return readBufSize(typedArrayBufferDesc.get.call(val))
-    }
-    if (utilTypes.isDataView(val) && dataViewBufferDesc?.get !== undefined) {
-        return readBufSize(dataViewBufferDesc.get.call(val))
-    }
     return null
 }
 
@@ -340,6 +343,10 @@ export function estimateSerializedByteBounds(
     if ('toJSON' in val && typeof Reflect.get(val, 'toJSON') === 'function') {
         seen.delete(val)
         return { lowerBytes: 0, exactBytes: null }
+    }
+
+    if (Array.isArray(val)) {
+        return estimateArrayOrObjectByteBounds(val, limitBytes, seen, depth, elementBudget)
     }
 
     const bufferBytes = readIntrinsicBufferBytes(val)

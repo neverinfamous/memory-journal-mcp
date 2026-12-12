@@ -333,7 +333,7 @@ function executeMaterializedBaseFacetQuery(
             SELECT 'type' AS kind, b.entry_type AS name, COUNT(*) AS cnt
             FROM ${baseCteName} b
             ${typeFilterSql}
-            GROUP BY b.entry_type ORDER BY cnt DESC, b.entry_type ASC
+            GROUP BY b.entry_type
         )
         SELECT kind, name, cnt FROM tag_facets
         UNION ALL

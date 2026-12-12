@@ -22,6 +22,10 @@ import { isMissingTableError } from './schema-errors.js'
 const AUDIT_RUN_COLUMNS =
     'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, audited_at'
 
+const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ')
+    .map((c) => `a.${c}`)
+    .join(', ')
+
 function parseOptionalPositiveInt(value: number | null | undefined, fieldName: string): number | null {
     if (value === undefined || value === null) return null
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
@@ -244,18 +248,23 @@ export class AuditRunsManager {
         try {
             const rows = nativeDb
                 .prepare<[string, number], Record<string, unknown>>(
-                    `SELECT ${AUDIT_RUN_COLUMNS}
-                     FROM (
-                         SELECT ${AUDIT_RUN_COLUMNS},
-                                ROW_NUMBER() OVER (
-                                    PARTITION BY audit_kind
-                                    ORDER BY audited_at DESC, id DESC
-                                ) AS rn
-                         FROM audit_runs
-                         WHERE workspace_id = ?
+                    `WITH top_ids AS MATERIALIZED (
+                         SELECT id, audit_kind, audited_at
+                         FROM (
+                             SELECT id, audit_kind, audited_at,
+                                    ROW_NUMBER() OVER (
+                                        PARTITION BY audit_kind
+                                        ORDER BY audited_at DESC, id DESC
+                                    ) AS rn
+                             FROM audit_runs
+                             WHERE workspace_id = ?
+                         )
+                         WHERE rn <= ?
                      )
-                     WHERE rn <= ?
-                     ORDER BY audit_kind ASC, audited_at DESC, id DESC`
+                     SELECT ${AUDIT_RUN_COLUMNS_A}
+                     FROM top_ids t
+                     CROSS JOIN audit_runs a ON a.id = t.id
+                     ORDER BY a.audit_kind ASC, a.audited_at DESC, a.id DESC`
                 )
                 .all(trimmed, safeLimit)
             return rows.map(mapRowToAuditRun)
@@ -322,8 +331,8 @@ export class AuditRunsManager {
                 )
                 .get(...params)
             const total = typeof countRow?.cnt === 'number' ? countRow.cnt : 0
-            if (total === 0) {
-                return { runs: [], total: 0 }
+            if (total === 0 || offset >= total) {
+                return { runs: [], total }
             }
             const rows = nativeDb
                 .prepare<unknown[], Record<string, unknown>>(

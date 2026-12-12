@@ -82,18 +82,21 @@ function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {
         consumeUnwrapBudget(budget, 1)
         return true
     }
-    if (utilTypes.isTypedArray(val)) {
-        const len = readIntrinsicSlotNumber(val, typedArrayLengthDesc)
-        const byteLen = readIntrinsicSlotNumber(val, typedArrayByteLengthDesc)
-        const backingLen = readIntrinsicBackingByteLength(val, typedArrayBufferDesc)
-        consumeUnwrapBudget(budget, Math.max(len, byteLen, backingLen))
-        return true
-    }
-    if (utilTypes.isDataView(val)) {
-        const byteLen = readIntrinsicSlotNumber(val, dataViewByteLengthDesc)
-        const backingLen = readIntrinsicBackingByteLength(val, dataViewBufferDesc)
-        consumeUnwrapBudget(budget, Math.max(byteLen, backingLen))
-        return true
+    if (ArrayBuffer.isView(val)) {
+        if (utilTypes.isTypedArray(val)) {
+            const len = readIntrinsicSlotNumber(val, typedArrayLengthDesc)
+            const byteLen = readIntrinsicSlotNumber(val, typedArrayByteLengthDesc)
+            const backingLen = readIntrinsicBackingByteLength(val, typedArrayBufferDesc)
+            consumeUnwrapBudget(budget, Math.max(len, byteLen, backingLen))
+            return true
+        }
+        if (utilTypes.isDataView(val)) {
+            const byteLen = readIntrinsicSlotNumber(val, dataViewByteLengthDesc)
+            const backingLen = readIntrinsicBackingByteLength(val, dataViewBufferDesc)
+            consumeUnwrapBudget(budget, Math.max(byteLen, backingLen))
+            return true
+        }
+        return false
     }
     if (utilTypes.isAnyArrayBuffer(val)) {
         const byteLen = readIntrinsicSlotNumber(
@@ -154,6 +157,7 @@ function tryUnboxBoxedPrimitive(
     val: object,
     budget: UnwrapBudget
 ): { unboxed: string | number | boolean | bigint } | null {
+    if (!utilTypes.isBoxedPrimitive(val)) return null
     if (utilTypes.isStringObject(val)) {
         const prim = String.prototype.valueOf.call(val)
         consumeStringBudget(budget, prim.length)

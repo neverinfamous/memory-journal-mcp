@@ -1,7 +1,78 @@
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
-import type { GitAncestrySnapshot } from './audit-trust-git.js'
+import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-git.js'
 import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
+
+export interface AncestryIndex {
+    readonly commitIdxBySha: Map<string, number>
+    readonly shortShaIdxCache: Map<string, number>
+    readonly touchedFiles: Set<string>
+    readonly commitFileMaps: Map<string, string | undefined>[]
+    readonly earliestTruncatedIdx: number
+}
+
+export interface CoreKindStatsAccumulator {
+    sumFreshness: number
+    sumEarned: number
+    maxCommits: number
+    crit: boolean
+}
+
+export function buildAncestryIndex(
+    commits: readonly AncestryCommitRecord[],
+    runs: readonly AuditRunRecord[]
+): AncestryIndex {
+    const commitIdxBySha = new Map<string, number>()
+    for (let i = 0; i < commits.length; i++) {
+        const c = commits[i]
+        if (c !== undefined && !commitIdxBySha.has(c.sha)) {
+            commitIdxBySha.set(c.sha, i)
+        }
+    }
+    const shortShaIdxCache = new Map<string, number>()
+    let maxRunIdx = -1
+    for (const r of runs) {
+        const idx = resolveCommitIndex(commitIdxBySha, shortShaIdxCache, commits, r.headSha)
+        if (idx > maxRunIdx) maxRunIdx = idx
+    }
+    const touchedFiles = new Set<string>()
+    const commitFileMaps: Map<string, string | undefined>[] = []
+    let earliestTruncatedIdx = Number.POSITIVE_INFINITY
+    for (let i = 0; i < maxRunIdx; i++) {
+        const commit = commits[i]
+        const fileMap = new Map<string, string | undefined>()
+        if (commit !== undefined) {
+            if (commit.isFilesTruncated && earliestTruncatedIdx === Number.POSITIVE_INFINITY) {
+                earliestTruncatedIdx = i
+            }
+            for (const f of commit.files) {
+                if (!fileMap.has(f.file)) {
+                    fileMap.set(f.file, f.oldFile)
+                }
+                touchedFiles.add(f.file)
+            }
+        }
+        commitFileMaps.push(fileMap)
+    }
+    return { commitIdxBySha, shortShaIdxCache, touchedFiles, commitFileMaps, earliestTruncatedIdx }
+}
+
+export function resolveCommitIndex(
+    commitIdxBySha: ReadonlyMap<string, number>,
+    shortShaIdxCache: Map<string, number>,
+    commits: readonly AncestryCommitRecord[],
+    runSha: string
+): number {
+    const lower = runSha.toLowerCase()
+    if (lower.length === 40) {
+        return commitIdxBySha.get(lower) ?? -1
+    }
+    const cached = shortShaIdxCache.get(lower)
+    if (cached !== undefined) return cached
+    const idx = commits.findIndex((c) => c.sha.startsWith(lower))
+    shortShaIdxCache.set(lower, idx)
+    return idx
+}
 
 export interface AuditKindEvaluation {
     audit_kind: string
@@ -206,19 +277,53 @@ export function buildByAuditKindSummary(params: {
     coreEachWeight: number
     evaluateCoreFn: CoreRunEvalFn
     computeOutcomeWeightFn: OutcomeWeightFn
+    precomputedCoreStats?: ReadonlyMap<string, CoreKindStatsAccumulator>
 }): Record<string, AuditKindEvaluation> {
     const out = createNullProtoRecord<AuditKindEvaluation>()
     for (const kind of BIG_FOUR_CORE_AUDITS) {
-        out[kind] = summarizeCoreAuditKind({
-            kind,
-            candidates: params.byKind.get(kind) ?? [],
-            targetFiles: params.targetFiles,
-            snapshot: params.snapshot,
-            pendingSet: params.pendingSet,
-            coreEachWeight: params.coreEachWeight,
-            evaluateCoreFn: params.evaluateCoreFn,
-            computeOutcomeWeightFn: params.computeOutcomeWeightFn,
-        })
+        const pre = params.precomputedCoreStats?.get(kind)
+        if (pre !== undefined) {
+            const candidates = params.byKind.get(kind) ?? []
+            const latest = candidates[0]
+            const denom = params.targetFiles.length
+            out[kind] =
+                latest === undefined || denom === 0
+                    ? summarizeCoreAuditKind({
+                          kind,
+                          candidates,
+                          targetFiles: params.targetFiles,
+                          snapshot: params.snapshot,
+                          pendingSet: params.pendingSet,
+                          coreEachWeight: params.coreEachWeight,
+                          evaluateCoreFn: params.evaluateCoreFn,
+                          computeOutcomeWeightFn: params.computeOutcomeWeightFn,
+                      })
+                    : {
+                          audit_kind: kind,
+                          tier: 'core',
+                          weight: round4(params.coreEachWeight),
+                          matched_run_id: latest.id,
+                          head_sha: latest.headSha,
+                          outcome: latest.outcome,
+                          pass_count: latest.passCount,
+                          outcome_weight: round4(params.computeOutcomeWeightFn(latest).outcomeWeight),
+                          commits_since: pre.maxCommits,
+                          freshness: round4(pre.sumFreshness / denom),
+                          earned_score: round4(pre.crit ? 0 : pre.sumEarned / denom),
+                          critical_blocker: pre.crit,
+                      }
+        } else {
+            out[kind] = summarizeCoreAuditKind({
+                kind,
+                candidates: params.byKind.get(kind) ?? [],
+                targetFiles: params.targetFiles,
+                snapshot: params.snapshot,
+                pendingSet: params.pendingSet,
+                coreEachWeight: params.coreEachWeight,
+                evaluateCoreFn: params.evaluateCoreFn,
+                computeOutcomeWeightFn: params.computeOutcomeWeightFn,
+            })
+        }
     }
     for (const s of params.suppScores) {
         out[s.slug] = {

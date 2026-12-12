@@ -88,6 +88,17 @@ function seedBenchDb(db: DatabaseAdapter): void {
         }
     ).connection.getNativeDb()
     nativeDb.exec('ANALYZE')
+    nativeDb.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    nativeDb.exec('PRAGMA wal_autocheckpoint = 0')
+}
+
+function checkpointWal(db: DatabaseAdapter): void {
+    const nativeDb = (
+        db as unknown as {
+            connection: { getNativeDb: () => { exec: (sql: string) => void } }
+        }
+    ).connection.getNativeDb()
+    nativeDb.exec('PRAGMA wal_checkpoint(TRUNCATE)')
 }
 
 async function runServerBenchPreflight(): Promise<void> {
@@ -299,14 +310,21 @@ test('callTool concurrent burst (10x read)', async ({ bench }) => {
     }).run()
 })
 
+const CREATE_ENTRY_CONTENTS = Array.from(
+    { length: 128 },
+    (_, i) => `## Summary\nBench creation entry ${String(i)} token ${((i * 2654435761) >>> 0).toString(36)}`
+)
+let createEntryCursor = 0
+
 test('callTool create_entry', async ({ bench }) => {
+    checkpointWal(writeDb)
     await bench('callTool create_entry', async () => {
         const res: unknown = await callTool(
             'create_entry',
             {
                 workspace_id: 'bench-ws',
                 project_number: 1,
-                content: '## Summary\nBench creation entry text over a tool call',
+                content: CREATE_ENTRY_CONTENTS[createEntryCursor++ & 127] ?? '## Summary\nBench entry',
                 entry_type: 'technical_note',
                 impact_score: 0.5,
                 trust_score: 0.9,
@@ -324,6 +342,7 @@ test('callTool create_entry', async ({ bench }) => {
 })
 
 test('callTool batch_create_entries (5 entries)', async ({ bench }) => {
+    checkpointWal(writeDb)
     const batchItems = Array.from({ length: 5 }, (_, idx) => ({
         content: `Batch bench entry ${String(idx)} with tags`,
         entry_type: 'technical_note',

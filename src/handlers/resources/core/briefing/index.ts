@@ -322,6 +322,51 @@ function buildBriefingSyncSections(
     return { journal, team, insights }
 }
 
+async function buildSystemAndAuditAsync(
+    context: ResourceContext,
+    config: BriefingConfig,
+    systemRepoPath: string | null | undefined,
+    journalWorkspaceId: string,
+    onFanOutStarted: () => void
+): Promise<{
+    system: ReturnType<typeof settleBriefingSystemSection>
+    auditAssurance: Awaited<ReturnType<typeof loadBriefingAuditAssuranceAsync>>
+}> {
+    let system: ReturnType<typeof settleBriefingSystemSection>
+    try {
+        const rawSystem = await buildBriefingSystemSummary(
+            config,
+            context.filterConfig,
+            systemRepoPath,
+            context.resourceCount,
+            journalWorkspaceId,
+            { lite: true, onFanOutStarted }
+        )
+        system = settleBriefingSystemSection(
+            { status: 'fulfilled', value: rawSystem },
+            config,
+            journalWorkspaceId,
+            context.filterConfig
+        )
+    } catch (reason: unknown) {
+        system = settleBriefingSystemSection(
+            { status: 'rejected', reason },
+            config,
+            journalWorkspaceId,
+            context.filterConfig
+        )
+    }
+    const auditAssurance = await loadBriefingAuditAssuranceAsync({
+        db: context.db,
+        workspaceId: journalWorkspaceId,
+        config,
+        repoRoot: systemRepoPath,
+        headHashHint: system.gitHistory?.commits[0]?.hash,
+        networkTransport: context.runtime?.networkTransport,
+    })
+    return { system, auditAssurance }
+}
+
 async function buildBriefingData(
     context: ResourceContext,
     targetRepo?: string,
@@ -347,26 +392,24 @@ async function buildBriefingData(
         targetRepo
     )
 
-    // [INTENT] Start network/git work first so the synchronous SQLite journal queries overlap it;
+    // [INTENT] Start network/git + audit-assurance work first so synchronous SQLite queries overlap it;
     // the bounded gate lets cold-cache repo resolution spawn its subprocesses before SQLite blocks.
     const gate = createFanOutGate()
-    const settledPromise = Promise.allSettled([
-        buildGitHubSection(
-            activeGithub,
-            config,
-            activeRepoPath !== undefined ? activeWorkspaceId : undefined,
-            activeGithub !== undefined ? context.runtime : undefined,
-            gate.githubStarted
-        ),
-        buildBriefingSystemSummary(
-            config,
-            context.filterConfig,
-            systemRepoPath,
-            context.resourceCount,
-            journalWorkspaceId,
-            { lite: true, onFanOutStarted: gate.systemStarted }
-        ),
-    ])
+    const githubPromise = buildGitHubSection(
+        activeGithub,
+        config,
+        activeRepoPath !== undefined ? activeWorkspaceId : undefined,
+        activeGithub !== undefined ? context.runtime : undefined,
+        gate.githubStarted
+    )
+    const systemAndAuditPromise = buildSystemAndAuditAsync(
+        context,
+        config,
+        systemRepoPath,
+        journalWorkspaceId,
+        gate.systemStarted
+    )
+    const settledPromise = Promise.allSettled([githubPromise, systemAndAuditPromise])
     await gate.wait()
     const { journal, team, insights } = buildBriefingSyncSections(
         context,
@@ -374,22 +417,24 @@ async function buildBriefingData(
         activeProjectNumber,
         activeWorkspaceId
     )
-    const [githubSettled, systemSettled] = await settledPromise
+    const [githubSettled, sysAuditSettled] = await settledPromise
     const github = settleBriefingGitHubSection(githubSettled)
-    const system = settleBriefingSystemSection(
-        systemSettled,
-        config,
-        journalWorkspaceId,
-        context.filterConfig
-    )
-    const auditAssurance = await loadBriefingAuditAssuranceAsync({
-        db: context.db,
-        workspaceId: journal.workspaceId ?? journalWorkspaceId,
-        config,
-        repoRoot: systemRepoPath,
-        headHashHint: system.gitHistory?.commits[0]?.hash,
-        networkTransport: context.runtime?.networkTransport,
-    })
+    const system =
+        sysAuditSettled.status === 'fulfilled'
+            ? sysAuditSettled.value.system
+            : settleBriefingSystemSection(sysAuditSettled, config, journalWorkspaceId, context.filterConfig)
+    const resolvedWs = journal.workspaceId ?? journalWorkspaceId
+    const auditAssurance =
+        sysAuditSettled.status === 'fulfilled' && resolvedWs === journalWorkspaceId
+            ? sysAuditSettled.value.auditAssurance
+            : await loadBriefingAuditAssuranceAsync({
+                  db: context.db,
+                  workspaceId: resolvedWs,
+                  config,
+                  repoRoot: systemRepoPath,
+                  headHashHint: system.gitHistory?.commits[0]?.hash,
+                  networkTransport: context.runtime?.networkTransport,
+              })
     const userMessage = renderBriefingUserMessage({
         context,
         config,

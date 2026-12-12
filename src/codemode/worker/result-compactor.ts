@@ -117,6 +117,7 @@ function compactOversizedObject(
 function unboxPrimitiveSafely(
     val: object
 ): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
+    if (!utilTypes.isBoxedPrimitive(val)) return undefined
     if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
     if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
     if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
@@ -155,6 +156,9 @@ export function compactOversizedResult(
             if (converted !== val) {
                 return compactOversizedResult(converted, limitBytes, depth + 1, seen, budget)
             }
+        }
+        if (Array.isArray(val)) {
+            return compactOversizedArray(val, limitBytes, depth, seen, budget)
         }
         if (isCrossRealmError(val)) {
             const errObj: Record<string, unknown> = {
@@ -279,7 +283,8 @@ function createEgressReplacer(
                 if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                 return '[Circular]'
             }
-            const boxed = unboxPrimitiveSafely(value)
+            const isArr = Array.isArray(value)
+            const boxed = isArr ? undefined : unboxPrimitiveSafely(value)
             if (boxed !== undefined) {
                 if (boxed.isSymbol) return undefined
                 const prim = boxed.prim
@@ -298,7 +303,7 @@ function createEgressReplacer(
                 if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                 return prim
             }
-            if (isCrossRealmError(value)) {
+            if (!isArr && isCrossRealmError(value)) {
                 const plainErr = buildReplacerErrorClone(value, state, egressLimit)
                 ancestors.push(value, plainErr)
                 ancestorSet.add(value)

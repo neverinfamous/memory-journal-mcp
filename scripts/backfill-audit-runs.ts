@@ -195,6 +195,26 @@ function createExistingWorkspaceLookup(
     }
 }
 
+async function resolveUniqueCommitShasAsync(
+    pairs: readonly { key: string; repoRoot: string; rawSha: string }[]
+): Promise<Map<string, string | null>> {
+    const resolved = new Map<string, string | null>()
+    const chunkSize = 8
+    for (let i = 0; i < pairs.length; i += chunkSize) {
+        const chunk = pairs.slice(i, i + chunkSize)
+        const settled = await Promise.allSettled(
+            chunk.map((item) => verifyGitCommitShaAsync(item.repoRoot, item.rawSha))
+        )
+        for (let j = 0; j < chunk.length; j++) {
+            const item = chunk[j]
+            const outcome = settled[j]
+            if (item === undefined) continue
+            resolved.set(item.key, outcome?.status === 'fulfilled' ? outcome.value : null)
+        }
+    }
+    return resolved
+}
+
 async function collectCandidates(
     adapter: DatabaseAdapter,
     repoPaths: ReadonlyMap<string, string>,
@@ -207,9 +227,22 @@ async function collectCandidates(
         ...(options.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
     })
     const getExisting = createExistingWorkspaceLookup(adapter)
+    const validRepoRoots = new Map<string, string>()
+    for (const [ws, repoRoot] of repoPaths.entries()) {
+        if (fs.existsSync(repoRoot)) validRepoRoots.set(ws, repoRoot)
+    }
 
     const candidates: CandidateBackfillRun[] = []
     const skipped: Array<{ entryId: number; reason: string }> = []
+    const pending: {
+        entry: (typeof entries)[number]
+        ws: string
+        mappedKinds: string[]
+        rawSha: string
+        key: string
+    }[] = []
+    const uniqueShaPairs = new Map<string, { key: string; repoRoot: string; rawSha: string }>()
+
     for (const entry of entries) {
         const mappedKinds: string[] = []
         for (const t of entry.tags) {
@@ -224,8 +257,8 @@ async function collectCandidates(
             skipped.push({ entryId: entry.id, reason: `Non-concrete workspace '${ws || 'default'}'` })
             continue
         }
-        const repoRoot = repoPaths.get(ws)
-        if (repoRoot === undefined || !fs.existsSync(repoRoot)) {
+        const repoRoot = validRepoRoots.get(ws)
+        if (repoRoot === undefined) {
             skipped.push({ entryId: entry.id, reason: `No local repo path registered for '${ws}'` })
             continue
         }
@@ -234,33 +267,42 @@ async function collectCandidates(
             skipped.push({ entryId: entry.id, reason: 'No commit SHA found in auto_context or content' })
             continue
         }
-        let verifiedSha: string
-        try {
-            verifiedSha = await verifyGitCommitShaAsync(repoRoot, rawSha)
-        } catch {
-            skipped.push({ entryId: entry.id, reason: `Unresolvable commit SHA '${rawSha}'` })
+        const key = `${repoRoot}\0${rawSha.toLowerCase()}`
+        if (!uniqueShaPairs.has(key)) {
+            uniqueShaPairs.set(key, { key, repoRoot, rawSha })
+        }
+        pending.push({ entry, ws, mappedKinds, rawSha, key })
+    }
+
+    const verifiedMap = await resolveUniqueCommitShasAsync(Array.from(uniqueShaPairs.values()))
+    for (const item of pending) {
+        const verifiedSha = verifiedMap.get(item.key) ?? null
+        if (verifiedSha === null) {
+            skipped.push({ entryId: item.entry.id, reason: `Unresolvable commit SHA '${item.rawSha}'` })
             continue
         }
-        const existing = getExisting(ws)
-        for (const auditKind of mappedKinds) {
-            if (existing.entryIds.has(entry.id) || existing.keys.has(`${auditKind}\0${verifiedSha}`)) {
+        const existing = getExisting(item.ws)
+        for (const auditKind of item.mappedKinds) {
+            if (existing.entryIds.has(item.entry.id) || existing.keys.has(`${auditKind}\0${verifiedSha}`)) {
                 skipped.push({
-                    entryId: entry.id,
+                    entryId: item.entry.id,
                     reason: `Already recorded (${auditKind} @ ${verifiedSha.slice(0, 8)})`,
                 })
                 continue
             }
             candidates.push({
-                entryId: entry.id,
-                workspaceId: ws,
-                ...(typeof entry.projectNumber === 'number' ? { projectNumber: entry.projectNumber } : {}),
+                entryId: item.entry.id,
+                workspaceId: item.ws,
+                ...(typeof item.entry.projectNumber === 'number'
+                    ? { projectNumber: item.entry.projectNumber }
+                    : {}),
                 auditKind,
                 tier: inferAndValidateTier(auditKind, undefined),
                 scopePaths: ['*'],
                 headSha: verifiedSha,
                 passCount: 2,
                 outcome: 'converged',
-                auditedAt: entry.timestamp,
+                auditedAt: item.entry.timestamp,
             })
         }
     }
@@ -287,21 +329,23 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
         const { candidates, skipped } = await collectCandidates(adapter, repoPaths, options)
         const insertedIds: number[] = []
         if (options.apply) {
-            for (const c of candidates) {
-                const rec = adapter.recordAuditRun({
-                    workspaceId: c.workspaceId,
-                    ...(c.projectNumber !== undefined ? { projectNumber: c.projectNumber } : {}),
-                    auditKind: c.auditKind,
-                    tier: c.tier,
-                    scopePaths: c.scopePaths,
-                    headSha: c.headSha,
-                    passCount: c.passCount,
-                    outcome: c.outcome,
-                    entryId: c.entryId,
-                    auditedAt: c.auditedAt,
-                })
-                insertedIds.push(rec.id)
-            }
+            adapter.executeInTransaction(() => {
+                for (const c of candidates) {
+                    const rec = adapter.recordAuditRun({
+                        workspaceId: c.workspaceId,
+                        ...(c.projectNumber !== undefined ? { projectNumber: c.projectNumber } : {}),
+                        auditKind: c.auditKind,
+                        tier: c.tier,
+                        scopePaths: c.scopePaths,
+                        headSha: c.headSha,
+                        passCount: c.passCount,
+                        outcome: c.outcome,
+                        entryId: c.entryId,
+                        auditedAt: c.auditedAt,
+                    })
+                    insertedIds.push(rec.id)
+                }
+            })
         }
         const summary = {
             mode: options.apply ? 'applied' : 'dry-run',

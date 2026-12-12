@@ -34,6 +34,7 @@ import { Migration033AddUnscopedWorkflowAndSignificantIndexes } from './033-add-
 import { Migration034AddAnchorReviewedAt } from './034-add-anchor-reviewed-at.js'
 import { Migration035CanonicalizeRelationshipsAndCoveringIndexes } from './035-canonicalize-relationships-and-covering-indexes.js'
 import { Migration036AddAuditRuns } from './036-add-audit-runs.js'
+import { Migration037AddAuditRunsEntryIdIndex } from './037-add-audit-runs-entry-id-index.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -73,4 +74,5 @@ export const MIGRATIONS: Migration[] = [
     Migration034AddAnchorReviewedAt,
     Migration035CanonicalizeRelationshipsAndCoveringIndexes,
     Migration036AddAuditRuns,
+    Migration037AddAuditRunsEntryIdIndex,
 ]

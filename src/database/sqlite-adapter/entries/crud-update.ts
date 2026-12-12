@@ -313,7 +313,9 @@ export function performUpdateEntry(
             throw new NoRowsUpdatedError()
         }
 
-        snapshotAndEvictRevisions(db, id, existing.content)
+        if (input.content !== undefined && input.content !== existing.content) {
+            snapshotAndEvictRevisions(db, id, existing.content)
+        }
 
         if (input.tags !== undefined) {
             db.prepare(

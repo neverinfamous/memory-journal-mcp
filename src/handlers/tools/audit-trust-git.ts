@@ -36,7 +36,8 @@ export interface GitAncestrySnapshot {
     treeBySha: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-const IMMUTABLE_TREE_CACHE = new Map<string, ReadonlySet<string>>()
+const IMMUTABLE_TREE_CACHE = new Map<string, ReadonlySet<string> | null>()
+const INFLIGHT_TREE_READS = new Map<string, Promise<ReadonlySet<string> | null>>()
 
 function parseNameStatusTokens(filesBlock: string): {
     files: { file: string; oldFile?: string | undefined }[]
@@ -104,6 +105,14 @@ export async function verifyGitCommitShaAsync(cwd: string, rawSha: string): Prom
     }
 }
 
+function setImmutableTreeCache(cacheKey: string, value: ReadonlySet<string> | null): void {
+    if (IMMUTABLE_TREE_CACHE.size >= MAX_TREE_CACHE_ENTRIES) {
+        const oldest = IMMUTABLE_TREE_CACHE.keys().next().value
+        if (oldest !== undefined) IMMUTABLE_TREE_CACHE.delete(oldest)
+    }
+    IMMUTABLE_TREE_CACHE.set(cacheKey, value)
+}
+
 async function readGitTreeFilesAtShaAsync(
     cwd: string,
     sha: string
@@ -111,39 +120,40 @@ async function readGitTreeFilesAtShaAsync(
     const normalizedRoot = path.resolve(cwd)
     const isFullSha = HEX_SHA_40_RE.test(sha)
     const cacheKey = `${normalizedRoot}\0${sha}`
-    if (isFullSha) {
-        const hit = IMMUTABLE_TREE_CACHE.get(cacheKey)
-        if (hit !== undefined) {
-            IMMUTABLE_TREE_CACHE.delete(cacheKey)
-            IMMUTABLE_TREE_CACHE.set(cacheKey, hit)
-            return hit
-        }
+    if (isFullSha && IMMUTABLE_TREE_CACHE.has(cacheKey)) {
+        const hit = IMMUTABLE_TREE_CACHE.get(cacheKey) ?? null
+        IMMUTABLE_TREE_CACHE.delete(cacheKey)
+        IMMUTABLE_TREE_CACHE.set(cacheKey, hit)
+        return hit
     }
-    try {
-        const { stdout } = await execFileAsync(
-            'git',
-            ['--no-optional-locks', 'ls-tree', '-r', '--name-only', '-z', sha],
-            {
-                cwd,
-                encoding: 'utf-8',
-                windowsHide: true,
-                timeout: 8000,
-                maxBuffer: 16 * 1024 * 1024,
-                env: getSanitizedGitEnv(),
-            }
-        )
-        const files = new Set<string>(stdout.split('\0').filter((s) => s !== ''))
-        if (isFullSha) {
-            if (IMMUTABLE_TREE_CACHE.size >= MAX_TREE_CACHE_ENTRIES) {
-                const oldest = IMMUTABLE_TREE_CACHE.keys().next().value
-                if (oldest !== undefined) IMMUTABLE_TREE_CACHE.delete(oldest)
-            }
-            IMMUTABLE_TREE_CACHE.set(cacheKey, files)
+    const inflight = INFLIGHT_TREE_READS.get(cacheKey)
+    if (inflight !== undefined) return inflight
+    const promise = (async (): Promise<ReadonlySet<string> | null> => {
+        try {
+            const { stdout } = await execFileAsync(
+                'git',
+                ['--no-optional-locks', 'ls-tree', '-r', '--name-only', '-z', sha],
+                {
+                    cwd,
+                    encoding: 'utf-8',
+                    windowsHide: true,
+                    timeout: 8000,
+                    maxBuffer: 16 * 1024 * 1024,
+                    env: getSanitizedGitEnv(),
+                }
+            )
+            const files = new Set<string>(stdout.split('\0').filter((s) => s !== ''))
+            if (isFullSha) setImmutableTreeCache(cacheKey, files)
+            return files
+        } catch {
+            if (isFullSha) setImmutableTreeCache(cacheKey, null)
+            return null
+        } finally {
+            INFLIGHT_TREE_READS.delete(cacheKey)
         }
-        return files
-    } catch {
-        return null
-    }
+    })()
+    INFLIGHT_TREE_READS.set(cacheKey, promise)
+    return promise
 }
 
 async function populateTreeBatchesAsync(
@@ -205,9 +215,17 @@ export async function buildGitAncestrySnapshotAsync(
     }
 
     const headSha = commits[0]?.sha ?? null
+    const commitShas = new Set<string>(commits.map((c) => c.sha))
     const distinctShas = new Set<string>()
     if (headSha !== null) distinctShas.add(headSha)
-    for (const r of runs) distinctShas.add(r.headSha.toLowerCase())
+    for (const r of runs) {
+        const lower = r.headSha.toLowerCase()
+        if (lower.length === 40) {
+            if (commitShas.has(lower)) distinctShas.add(lower)
+        } else if (commits.some((c) => c.sha.startsWith(lower))) {
+            distinctShas.add(lower)
+        }
+    }
 
     const shaList = Array.from(distinctShas)
     const treeBySha = new Map<string, ReadonlySet<string>>()

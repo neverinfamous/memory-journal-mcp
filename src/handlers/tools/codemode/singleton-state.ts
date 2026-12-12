@@ -149,9 +149,9 @@ function toProjectRegistryMap(raw: Record<string, unknown>): Record<string, Proj
                 ? { project_number: val['project_number'] }
                 : {}),
         }
-        out[key] = entry
+        out[key] = Object.freeze(entry)
     }
-    return out
+    return Object.freeze(out)
 }
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
