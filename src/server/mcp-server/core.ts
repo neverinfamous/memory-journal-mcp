@@ -39,6 +39,7 @@ export function startConfiguredMetricsServer(
         return undefined
     }
     const rawAuthToken = options.authToken ?? process.env['MCP_AUTH_TOKEN']
+    // [INVARIANT] Leave whitespace-only tokens untrimmed so startMetricsServer fails closed instead of starting unauthenticated.
     const effectiveAuthToken =
         rawAuthToken !== undefined && rawAuthToken !== '' ? rawAuthToken : undefined
     if (options.oauthEnabled === true && effectiveAuthToken === undefined) {

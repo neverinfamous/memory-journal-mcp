@@ -1,8 +1,5 @@
 /**
  * Briefing — System Section Helpers
- *
- * Extracted from `system-section.ts` to keep that module under 450 lines and every
- * function under 80 lines.
  */
 
 import * as fs from 'node:fs'

@@ -122,6 +122,7 @@ interface TtlCacheEntry<T> {
 const CACHE_TTL_MS = 60_000
 /** [INVARIANT] Bound per-repo TTL caches; least-recently-used entry is evicted first. */
 const CACHE_MAX_ENTRIES = 32
+// [INVARIANT] Cached summaries stay unfenced so fenceGitHistorySummary() applies per-request 128-bit fence nonces after lookup.
 const cachedGitHistory = new Map<string, TtlCacheEntry<GitHistorySummary | null>>()
 const cachedTestHealth = new Map<string, TtlCacheEntry<TestHealth | null>>()
 const cachedCodeMapPath = new Map<string, TtlCacheEntry<string | null>>()

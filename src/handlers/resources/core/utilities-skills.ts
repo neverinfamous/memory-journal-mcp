@@ -47,6 +47,7 @@ interface CachedSkillEntry {
     skills: { name: string; path: string; excerpt: string; source: string }[]
     timestamp: number
 }
+// [INVARIANT] Cached entries stay unfenced so buildSkillsPayloadResult() applies per-request 128-bit fence nonces on read.
 const cachedSkillsMap = new Map<string, CachedSkillEntry>()
 const SKILLS_CACHE_TTL_MS = 5 * 60 * 1000
 const SKILLS_CACHE_MAX = 100

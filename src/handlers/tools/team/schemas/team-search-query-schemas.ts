@@ -1,7 +1,5 @@
 /**
  * Team Search & Date-Range Query Schemas (`team_search`, `team_search_by_date_range`)
- *
- * Extracted from `core-search-schemas.ts` to keep team schema modules well below the 470-line split cap.
  */
 
 import { z } from 'zod'

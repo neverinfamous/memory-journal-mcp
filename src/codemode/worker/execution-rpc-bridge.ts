@@ -280,6 +280,8 @@ function unwrapPlainObject(
     return out
 }
 
+// [BOUNDARY] Deep-unwraps wrapResult proxies before MessagePort.postMessage (which rejects Proxies with DataCloneError).
+// [INVARIANT] Shares UnwrapBudget across variadic RPC args and defines __proto__ via Object.defineProperty.
 function deepUnwrapResultProxies(
     val: unknown,
     seen: WeakMap<object, unknown>,

@@ -10,8 +10,9 @@ export type ProjectArrayItem = ProjectInfo & { name: string; projectNumber?: num
 
 /**
  * Dispatcher function signature for Code Mode dispatch gate.
- * When provided, sandbox tool calls are routed through callTool() instead
- * of calling raw tool handlers, ensuring scope/maintenance/audit apply.
+ * When provided, sandbox tool calls are routed through the injected secure
+ * dispatcher gate (`createContextualSecureDispatcher` / `executeDispatcherCall`
+ * in `secure-dispatcher.ts`), ensuring scope/maintenance/audit apply.
  */
 export type ToolDispatcher = (name: string, args: unknown) => Promise<unknown>
 

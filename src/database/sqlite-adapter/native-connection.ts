@@ -21,10 +21,7 @@ import {
 } from './connection-pragmas.js'
 import { runImmediateWriteTx } from './row-helpers.js'
 
-/**
- * Pre-compiled regex to detect SQL mutation statements.
- * Hoisted to module scope to avoid recompilation on every exec() call.
- */
+/** Detects SQL mutation statements (and non-read-only PRAGMAs). */
 const IS_MUTATION_RE =
     /^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|PRAGMA\s+(?!\s|table_info|foreign_key_list|foreign_key_check|index_info|index_list|journal_mode|synchronous|temp_store|integrity_check|quick_check|table_list|wal_checkpoint))./i
 

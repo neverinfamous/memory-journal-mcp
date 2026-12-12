@@ -55,15 +55,11 @@ export interface AuditInterceptor {
     around<T>(toolName: string, args: unknown, fn: () => Promise<T>): Promise<T>
 }
 
-// Constants
-
 /**
  * Write/admin scopes are always audited.
  * Read scope is audited only when `auditReads` is enabled.
  */
 const ALWAYS_AUDITED_SCOPES = new Set(['write', 'admin', 'team', 'audit', 'full'])
-
-// Helpers
 
 /**
  * Map a scope string to an AuditCategory.
@@ -282,8 +278,6 @@ async function executeAuditedTool<T>(
         )
     }
 }
-
-// Factory
 
 /**
  * Create an audit interceptor bound to the given logger.

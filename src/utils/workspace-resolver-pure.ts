@@ -1,3 +1,9 @@
+/**
+ * [BOUNDARY] Pure in-memory `resolveProjectContextWithRegistry` implementation.
+ * Must remain free of `fs`, `yaml`, `request-context`, and `registry-config-file` imports so
+ * Code Mode worker modules (`dist/worker-script.js`) bundle zero external packages or ALS bindings.
+ */
+
 import type { ToolHandlerConfig } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
 import {
@@ -13,12 +19,6 @@ import {
     type ResolutionInput,
     type ResolvedContext,
 } from './workspace-registry-match.js'
-
-/**
- * [BOUNDARY] Pure in-memory `resolveProjectContextWithRegistry` implementation.
- * Must remain free of `fs`, `yaml`, `request-context`, and `registry-config-file` imports so
- * Code Mode worker modules (`dist/worker-script.js`) bundle zero external packages or ALS bindings.
- */
 
 export type WorkspaceResolverPureConfig = Omit<ToolHandlerConfig, 'runtime'> & {
     runtime?: ToolHandlerConfig['runtime'] | null

@@ -65,6 +65,7 @@ async function executeGitHubContext(
     } else {
         targetGithub = resolved.github
         target = { owner: resolved.owner, repo: resolved.repo }
+        // [BOUNDARY] Suppress host-CWD git probing over HTTP when not backed by a registered repo path.
         skipLocalGit =
             context.config?.runtime?.networkTransport === true && !resolved.usedRegistryGithub
     }

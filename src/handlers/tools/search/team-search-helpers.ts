@@ -1,8 +1,7 @@
 /**
  * Team Search & Metadata Filtering Helpers
  *
- * Extracted from `src/handlers/tools/search/helpers.ts` to keep modules under 450 lines
- * without introducing circular value imports.
+ * [BOUNDARY] Avoids circular value imports with `src/handlers/tools/search/helpers.ts`.
  */
 
 import { ENTRY_TYPES, type Anchor, type EntryType, type JournalEntry, type ToolHandlerConfig } from '../../../types/index.js'

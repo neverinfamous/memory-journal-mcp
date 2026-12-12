@@ -1,11 +1,11 @@
-import type { ProjectRegistryEntry } from '../types/index.js'
-import { ValidationError } from '../types/errors.js'
-
 /**
  * [BOUNDARY] Pure in-memory project registry matching and scope pairing.
  * Must remain free of filesystem, config-loader, `yaml`, and `zod` imports so
  * Code Mode workers (`dist/worker-script.js`) bundle zero external dependencies.
  */
+
+import type { ProjectRegistryEntry } from '../types/index.js'
+import { ValidationError } from '../types/errors.js'
 
 export interface ResolutionInput {
     workspace_id?: string | undefined

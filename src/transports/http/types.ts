@@ -6,8 +6,6 @@
 
 import type { RequestContext } from '../../utils/request-context.js'
 
-// Server Timeout Constants
-
 /** HTTP request timeout (ms) — prevents slowloris-style DoS */
 export const HTTP_REQUEST_TIMEOUT_MS = 120_000
 
@@ -17,8 +15,6 @@ export const HTTP_KEEP_ALIVE_TIMEOUT_MS = 65_000
 /** Headers timeout (ms) — must be > keepAliveTimeout per Node.js docs */
 export const HTTP_HEADERS_TIMEOUT_MS = 66_000
 
-// Rate Limiting Constants
-
 export const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000
 export const DEFAULT_RATE_LIMIT_MAX_REQUESTS = 100
 export const DEFAULT_MAX_BODY_BYTES = 1_048_576 // 1 MB
@@ -27,23 +23,17 @@ export const DEFAULT_HSTS_MAX_AGE = 31_536_000 // 1 year
 /** CORS preflight cache duration (seconds) — browsers cache OPTIONS responses for 24h */
 export const CORS_PREFLIGHT_MAX_AGE_SECONDS = 86_400
 
-// Session Timing
-
 /** Session timeout for stateful HTTP mode (30 minutes) */
 export const SESSION_TIMEOUT_MS = 30 * 60 * 1000
 
 /** Session timeout sweep interval (1 minute) */
 export const SESSION_SWEEP_INTERVAL_MS = 1 * 60 * 1000
 
-// Rate Limiting
-
 export interface RateLimitEntry {
     count: number
     resetTime: number
     lastSeen: number
 }
-
-// Configuration
 
 /**
  * HTTP transport configuration
@@ -98,8 +88,6 @@ export interface HttpTransportConfig {
 
     /** Maximum request body size in bytes (default: 1MB) */
     maxBodySize?: number | undefined
-
-    // OAuth 2.1 Config
 
     /** Enable OAuth 2.1 authentication (default: false) */
     oauthEnabled?: boolean | undefined

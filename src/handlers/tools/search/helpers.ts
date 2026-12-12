@@ -1,8 +1,7 @@
 /**
  * Search Group — Shared Helpers
  *
- * Extracted from search.ts to support the search/ module split.
- * Contains merge/dedup logic and shared helpers.
+ * Contains merge/dedup logic and shared search helpers.
  */
 
 import { MAX_QUERY_LIMIT } from '../schemas.js'

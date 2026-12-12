@@ -1,8 +1,7 @@
 /**
  * Briefing — Backtick-Safe Inline Markdown & Frontmatter Stripping Helpers
  *
- * [BOUNDARY] Extracted from `preview-helpers.ts` to keep both modules well below 450 lines and
- * every scanner function linear `O(N)` under the 80-line ceiling.
+ * [BOUNDARY] Every scanner function is linear `O(N)`.
  */
 
 const PAIRED_BOLD_RE =

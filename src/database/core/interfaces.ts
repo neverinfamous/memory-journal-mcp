@@ -55,8 +55,8 @@ export interface QueryResult {
 
 /**
  * Universal SQLite database connection interface.
- * Business logic (EntriesManager, TagsManager) programs against this
- * abstraction rather than the better-sqlite3 driver directly.
+ * Abstracts connection lifecycle, PRAGMA, and backup hooks; native managers
+ * (`EntriesManager`, `TagsManager`) operate directly on `getNativeDb()`.
  */
 export interface IDatabaseConnection {
     /**

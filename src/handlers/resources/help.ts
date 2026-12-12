@@ -77,6 +77,7 @@ function filterVisibleHelpTools(
 
 const HELP_GROUP_COLLATOR = new Intl.Collator('en')
 
+// [BOUNDARY] All memory://help* handlers reject query parameters fail-closed before unconfigured/unresolved early returns.
 function assertNoHelpQueryParams(uri: string): void {
     const qIndex = uri.indexOf('?')
     if (qIndex !== -1) {

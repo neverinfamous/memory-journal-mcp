@@ -1,5 +1,5 @@
 /**
- * Team Vector Tool Helpers — decomposed execution helpers (<= 80 lines per function).
+ * Team Vector Tool Helpers — decomposed execution helpers.
  */
 
 import type { z } from 'zod'

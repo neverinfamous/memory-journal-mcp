@@ -1,8 +1,5 @@
 /**
  * Briefing — Active-Thread Deduplication & Tiered Selection
- *
- * Extracted from `graph-pivots-section.ts` to keep briefing pivot modules cohesive and well
- * below the 470-line split threshold.
  */
 
 import type { ActiveThreadRow } from '../../../../database/sqlite-adapter/graph-pivots.js'

@@ -1,6 +1,6 @@
 /**
  * Maintenance Workflow Prompts (`project-setup`).
- * Extracted from `workflow.ts` to keep prompt modules below the 450-line budget and enforce `SCOPES.ADMIN`.
+ * Enforces `SCOPES.ADMIN`.
  */
 
 import { ICON_PROMPT } from '../../constants/icons.js'

@@ -6,6 +6,7 @@ import { MIGRATIONS } from './migration-list.js'
 const TEAM_ONLY_MIGRATION_VERSIONS: ReadonlySet<number> = new Set([7, 20])
 const LATEST_MIGRATION_VERSION = MIGRATIONS.at(-1)?.version ?? 0
 
+// [INVARIANT] Bit-packs isTeam into the LSB of PRAGMA user_version so warm-open checks never skip team-only migrations (7, 20).
 export function getExpectedUserVersion(isTeam: boolean): number {
     return LATEST_MIGRATION_VERSION * 2 + (isTeam ? 1 : 0)
 }

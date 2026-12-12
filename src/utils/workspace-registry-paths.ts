@@ -1,9 +1,9 @@
-import * as path from 'node:path'
-
 /**
  * [BOUNDARY] Pure in-memory registry path matching helpers.
  * Worker-safe (`node:path` only).
  */
+
+import * as path from 'node:path'
 
 export interface RegistryPathEntry {
     path?: string | undefined

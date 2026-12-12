@@ -425,7 +425,7 @@ export class ConfigManager extends EventEmitter {
             })
 
             if (Object.keys(computed.updates).length > 0) {
-                this.updateConfig(computed.updates, false) // false = don't persist back, we just read it!
+                this.updateConfig(computed.updates, false)
                 logger.info('Hot-reloaded dynamic configuration from file', { module: 'ConfigManager' })
             }
 

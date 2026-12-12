@@ -324,6 +324,7 @@ export async function handleListDir(
         }
     }
 
+    // [BOUNDARY] Suppress process.cwd() fallback for list_dir on network transport to prevent host directory disclosure.
     if (targetDir === undefined && context?.config?.runtime?.networkTransport === true) {
         return {
             success: false,

@@ -151,6 +151,7 @@ export const CreateEntrySchema = z.preprocess(
     })
 )
 
+// [BOUNDARY] Relaxed MCP SDK boundary schema paired with strict CreateEntrySchema inside the handler.
 export const CreateEntrySchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z.object({

@@ -1,8 +1,7 @@
 /**
  * Memory Journal MCP Server - Kanban Template Resource Definitions
  *
- * Extracted from templates.ts to keep resource modules under 500 lines
- * and preserve cache immutability when stripping large item bodies.
+ * Preserves cache immutability when stripping large item bodies.
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'

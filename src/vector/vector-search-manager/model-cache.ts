@@ -172,6 +172,7 @@ export async function loadPipelineWithRetry(
     maxAttempts = 5
 ): Promise<unknown> {
     try {
+        // [INVARIANT] Transient EPERM/EBUSY/EACCES retries briefly enable allowRemoteModels to repair partial caches, then re-lock once cached.
         if (attempt > 1 && (cachedLocally || (await isModelCachedOnDiskAsync(cacheDir, modelName)))) {
             transformersModule.env['allowRemoteModels'] = false
         }

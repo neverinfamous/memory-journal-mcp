@@ -1,6 +1,6 @@
 /**
- * Worker Result Proxy Alias & Stats Resolvers — extracted from worker-result-proxy.ts
- * to keep file line counts comfortably under budget. Pure TypeScript, zero npm imports.
+ * Worker Result Proxy Alias & Stats Resolvers.
+ * [BOUNDARY] Pure TypeScript, zero npm imports.
  */
 
 import { createNullProtoRecord } from '../../utils/type-guards.js'

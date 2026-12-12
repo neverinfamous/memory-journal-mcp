@@ -1,7 +1,5 @@
 /**
  * Entry Staleness Check Schemas & Alias Conflict Guard (`check_entry_staleness`)
- *
- * Extracted from `git-schemas.ts` to keep git schema modules below the 470-line proactive split cap.
  */
 
 import { z } from 'zod'

@@ -1,3 +1,8 @@
+/**
+ * Helpers for `createServerInstance` (instruction generation, mutation
+ * notifications, error formatting, briefing config resolution).
+ */
+
 import { readResource } from '../../../handlers/resources/index.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
@@ -27,11 +32,6 @@ export {
     relaxInputSchemaForMcp,
     relaxOutputSchemaForMcp,
 } from './schema-relaxation.js'
-
-/**
- * Helpers extracted from `createServerInstance` (instruction generation, mutation
- * notifications, error formatting, briefing config resolution).
- */
 
 export const MUTATING_TOOLS = new Set([
     'create_entry',

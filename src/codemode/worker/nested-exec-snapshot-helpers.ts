@@ -1,6 +1,5 @@
 /**
  * Untrusted argument snapshot helpers for nested Code Mode `executeCode` invocations.
- * Extracted from `nested-exec-scope.ts` to keep both worker modules cleanly under 500 lines.
  * Worker-thread safe (no host DB, config-file, or external npm imports).
  */
 

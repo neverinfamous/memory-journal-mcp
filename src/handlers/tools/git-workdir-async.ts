@@ -295,6 +295,7 @@ async function resolveFallbackGitCwdAsync(
             `Configured workspace '${defaultWs}' did not resolve to an existing git repository path. ${formatRegisteredReposHint(registry)}`
         )
     }
+    // [BOUNDARY] Suppress process.cwd() fallback on network transport to prevent host-CWD repo leakage.
     if (config?.runtime?.networkTransport === true) {
         throw new ValidationError(
             `No git repository target was resolved on network transport. ${formatRegisteredReposHint(registry)} Pass repo, workspace_id, project_number, or an allowed cwd.`

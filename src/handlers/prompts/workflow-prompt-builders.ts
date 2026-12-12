@@ -1,8 +1,5 @@
 /**
  * Memory Journal MCP Server - Workflow Prompt Text & Context Builders
- *
- * Extracted from `workflow-helpers.ts` to keep that module under the 500-line ceiling
- * and keep every generator function <= 80 lines.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'

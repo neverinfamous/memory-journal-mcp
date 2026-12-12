@@ -1,6 +1,5 @@
 /**
- * Live-entry SQLite existence checks, tombstone removal flushes, and embedding validation
- * helpers extracted from `lifecycle-helpers.ts`.
+ * Live-entry SQLite existence checks, tombstone removal flushes, and embedding validation helpers.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'

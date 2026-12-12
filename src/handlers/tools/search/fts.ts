@@ -1,7 +1,6 @@
 /**
  * Search Group — FTS5 Full-Text Search
  *
- * Extracted from the monolithic search.ts.
  * Contains the FTS5-based search_entries handler logic.
  */
 

@@ -130,8 +130,6 @@ const TeamImportExternalOutputSchema = TeamImportMarkdownOutputSchema
 
 // Tool Definitions
 
-/* resolveTeamImportContextAuthor and executeTeamExportMarkdown live in ./io-scope-helpers.ts */
-
 async function executeTeamImportMarkdown(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,

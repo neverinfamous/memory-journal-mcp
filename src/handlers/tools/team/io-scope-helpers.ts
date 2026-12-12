@@ -1,6 +1,5 @@
 /**
  * Scope and external-file helpers for Team IO Tools (`team_import_markdown`, `team_import_external`).
- * Extracted from `io-tools.ts` to keep the main tool definition module well under the 500-line ceiling.
  */
 
 import * as fs from 'node:fs/promises'

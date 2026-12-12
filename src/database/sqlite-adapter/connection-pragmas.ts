@@ -70,6 +70,7 @@ export function applyNativePragmas(db: Database): void {
 /** Populate SQLite planner statistics after schema migrations on connection open. */
 export function runOptimizeAfterMigrations(db: Database): void {
     try {
+        // [INTENT] 0x10002 (check-all-tables + analyze) forces immediate ANALYZE on unanalyzed tables where bare optimize is a no-op.
         db.pragma('optimize = 0x10002')
     } catch (err: unknown) {
         logger.debug('Post-migration PRAGMA optimize skipped', {

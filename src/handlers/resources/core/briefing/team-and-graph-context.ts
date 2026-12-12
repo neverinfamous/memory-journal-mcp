@@ -1,8 +1,5 @@
 /**
  * Briefing — Team and Graph Context Section Builders
- *
- * Extracted from `context-section.ts` to keep file and
- * function line counts within project modularization budgets.
  */
 
 import { sliceUntrustedInline, type BriefingConfig, type ResourceContext } from '../../shared.js'

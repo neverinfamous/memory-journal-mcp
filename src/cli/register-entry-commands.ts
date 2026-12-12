@@ -1,12 +1,12 @@
+/**
+ * [BOUNDARY] Registration for the `entry` command group.
+ */
+
 import type { Command } from 'commander'
 import { addAgentInstructions, withGroup, withValidation } from './program.js'
 import { addCoreOptions, addDatabaseOptions, addOutputOptions } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 import { ENTRY_TYPES } from '../types/entities.js'
-
-/**
- * [BOUNDARY] Registration for the `entry` command group (split from `cli/index.ts`).
- */
 
 const ENTRY_AGENT_INSTRUCTIONS = `
 🤖 AI AGENT INSTRUCTIONS:

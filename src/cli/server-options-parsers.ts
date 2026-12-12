@@ -1,3 +1,8 @@
+/**
+ * Pure parsers/validators for structured server options (project registry, additional team DBs,
+ * allowed IO roots). Each throws a descriptive Error on invalid input.
+ */
+
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import { z } from 'zod'
@@ -14,11 +19,6 @@ import {
     parseAuditProfileArray,
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
-
-/**
- * Pure parsers/validators for structured server options (project registry, additional team DBs,
- * allowed IO roots). Extracted from buildServerOptions; each throws a descriptive Error on invalid input.
- */
 
 function isNodeErrorCode(err: unknown, code: string): boolean {
     if (typeof err !== 'object' || err === null || !('code' in err)) return false

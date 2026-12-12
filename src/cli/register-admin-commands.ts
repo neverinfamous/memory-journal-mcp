@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] Registration for the `project` and `admin` command groups.
+ */
+
 import type { Command } from 'commander'
 import { addAgentInstructions, withGroup, withValidation } from './program.js'
 import {
@@ -9,11 +13,6 @@ import {
     addOutputOptions,
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
-
-/**
- * [BOUNDARY] Registration for the `project` and `admin` command groups (split from
- * `cli/index.ts`).
- */
 
 export function registerProjectCommands(program: Command): void {
     const projectCmd = program

@@ -1,7 +1,6 @@
 /**
  * Base delegate layer for SQLite DatabaseAdapter:
- * Houses connection lifecycle, RBAC team members, author aliases, and tags.
- * Extracted from `adapter-delegates.ts` to stay within file line budgets.
+ * Houses connection lifecycle, RBAC team members, author aliases, audit runs, and tags.
  */
 
 import type { Tag, ToolHandlerConfig } from '../../types/index.js'
