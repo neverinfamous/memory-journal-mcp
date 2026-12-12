@@ -375,6 +375,24 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
         healSortByField(result)
     }
     if (
+        (methodLower === 'getaudittrust' || methodLower === 'get_audit_trust') &&
+        result['path'] !== undefined &&
+        result['paths'] === undefined
+    ) {
+        const pVal = result['path']
+        result['paths'] = Array.isArray(pVal) ? pVal : [pVal]
+        delete result['path']
+    }
+    if (
+        (methodLower === 'recordauditrun' || methodLower === 'record_audit_run') &&
+        result['scope_path'] !== undefined &&
+        result['scope_paths'] === undefined
+    ) {
+        const spVal = result['scope_path']
+        result['scope_paths'] = Array.isArray(spVal) ? spVal : [spVal]
+        delete result['scope_path']
+    }
+    if (
         result['tag'] !== undefined &&
         result['tags'] === undefined &&
         methodLower !== 'teamvisualizerelationships' &&

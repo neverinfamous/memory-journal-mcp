@@ -225,6 +225,13 @@ class Logger {
             for (const listener of logLevelListeners) listener(normalized)
         }
     }
+
+    getLevel(): LogLevel {
+        for (const [k, v] of Object.entries(LOG_LEVELS)) {
+            if (v === this.minLevel && isLogLevel(k)) return k
+        }
+        return 'info'
+    }
 }
 
 type LogLevelListener = (level: LogLevel) => void

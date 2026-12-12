@@ -1,0 +1,352 @@
+import type { Database } from 'better-sqlite3'
+import {
+    MemoryJournalMcpError,
+    QueryError,
+    ResourceNotFoundError,
+    ValidationError,
+} from '../../types/errors.js'
+import { isRecord } from '../../utils/type-guards.js'
+import { effectiveWorkspace } from '../workspace-scope.js'
+import type {
+    AuditFindingCounts,
+    AuditRunOutcome,
+    AuditRunRecord,
+    AuditRunTier,
+    ListAuditRunsOptions,
+    RecordAuditRunInput,
+} from '../core/audit-runs-interfaces.js'
+import type { IDatabaseConnection } from '../core/interfaces.js'
+import { runImmediateWriteTx } from './row-helpers.js'
+import { isMissingTableError } from './schema-errors.js'
+
+const AUDIT_RUN_COLUMNS =
+    'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, audited_at'
+
+function normalizeFindingCount(val: unknown): number {
+    return typeof val === 'number' && Number.isSafeInteger(val) && val >= 0 ? val : 0
+}
+
+function normalizeCountsInput(raw?: Partial<AuditFindingCounts> | null): AuditFindingCounts {
+    return {
+        critical: normalizeFindingCount(raw?.critical),
+        high: normalizeFindingCount(raw?.high),
+        moderate: normalizeFindingCount(raw?.moderate),
+        low: normalizeFindingCount(raw?.low),
+    }
+}
+
+function parseScopePathsJson(raw: unknown): string[] {
+    if (typeof raw !== 'string' || raw === '') return []
+    try {
+        const parsed: unknown = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return []
+        return parsed.filter((item): item is string => typeof item === 'string' && item !== '')
+    } catch {
+        return []
+    }
+}
+
+function parseFixedCountsJson(raw: unknown): AuditFindingCounts | null {
+    if (typeof raw !== 'string' || raw === '') return null
+    try {
+        const parsed: unknown = JSON.parse(raw)
+        if (!isRecord(parsed)) return null
+        return {
+            critical: normalizeFindingCount(parsed['critical']),
+            high: normalizeFindingCount(parsed['high']),
+            moderate: normalizeFindingCount(parsed['moderate']),
+            low: normalizeFindingCount(parsed['low']),
+        }
+    } catch {
+        return null
+    }
+}
+
+function mapRowToAuditRun(row: Record<string, unknown>): AuditRunRecord {
+    const tierRaw = row['tier']
+    const tier: AuditRunTier =
+        tierRaw === 'core' || tierRaw === 'supplementary' || tierRaw === 'domain'
+            ? tierRaw
+            : 'supplementary'
+    const outcomeRaw = row['outcome']
+    const outcome: AuditRunOutcome =
+        outcomeRaw === 'converged' || outcomeRaw === 'passed' || outcomeRaw === 'findings_open'
+            ? outcomeRaw
+            : 'passed'
+    return {
+        id: Number(row['id']),
+        workspaceId: String(row['workspace_id']),
+        projectNumber:
+            typeof row['project_number'] === 'number' && Number.isSafeInteger(row['project_number'])
+                ? row['project_number']
+                : null,
+        auditKind: String(row['audit_kind']),
+        tier,
+        scopePaths: parseScopePathsJson(row['scope_paths_json']),
+        headSha: String(row['head_sha']),
+        passCount: Number(row['pass_count']),
+        outcome,
+        openCounts: {
+            critical: normalizeFindingCount(row['open_critical']),
+            high: normalizeFindingCount(row['open_high']),
+            moderate: normalizeFindingCount(row['open_moderate']),
+            low: normalizeFindingCount(row['open_low']),
+        },
+        fixedCounts: parseFixedCountsJson(row['fixed_counts_json']),
+        entryId:
+            typeof row['entry_id'] === 'number' && Number.isSafeInteger(row['entry_id'])
+                ? row['entry_id']
+                : null,
+        auditedAt: String(row['audited_at']),
+    }
+}
+
+export class AuditRunsManager {
+    private readonly db: IDatabaseConnection
+
+    constructor(db: IDatabaseConnection) {
+        this.db = db
+    }
+
+    private requireNativeDb(): Database {
+        const nativeDb = this.db.getNativeDb?.()
+        if (nativeDb === undefined) {
+            throw new QueryError('Native SQLite connection is required for audit_runs operations')
+        }
+        return nativeDb
+    }
+
+    private assertActiveSameWorkspaceEntry(
+        nativeDb: Database,
+        entryId: number,
+        workspaceId: string
+    ): void {
+        const owned = nativeDb
+            .prepare<[number, string], { ok: number }>(
+                `SELECT 1 AS ok
+                 FROM memory_journal
+                 WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL
+                 LIMIT 1`
+            )
+            .get(entryId, workspaceId)
+        if (owned === undefined) {
+            throw new ResourceNotFoundError('JournalEntry', String(entryId))
+        }
+    }
+
+    recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
+        const workspaceId = input.workspaceId.trim()
+        if (workspaceId === '' || workspaceId === '*') {
+            throw new ValidationError(
+                'record_audit_run requires a concrete non-wildcard workspace_id.'
+            )
+        }
+        const nativeDb = this.requireNativeDb()
+        const openCounts = normalizeCountsInput(input.openCounts)
+        const fixedJson =
+            input.fixedCounts !== undefined && input.fixedCounts !== null
+                ? JSON.stringify(normalizeCountsInput(input.fixedCounts))
+                : null
+        const scopePathsJson = JSON.stringify([...input.scopePaths])
+        const auditedAt =
+            typeof input.auditedAt === 'string' && input.auditedAt.trim() !== ''
+                ? input.auditedAt.trim()
+                : new Date().toISOString()
+        const projectNumber =
+            typeof input.projectNumber === 'number' &&
+            Number.isSafeInteger(input.projectNumber) &&
+            input.projectNumber > 0
+                ? input.projectNumber
+                : null
+        const entryId =
+            typeof input.entryId === 'number' &&
+            Number.isSafeInteger(input.entryId) &&
+            input.entryId > 0
+                ? input.entryId
+                : null
+
+        try {
+            const row = runImmediateWriteTx(nativeDb, () => {
+                if (entryId !== null) {
+                    this.assertActiveSameWorkspaceEntry(nativeDb, entryId, workspaceId)
+                }
+                return nativeDb
+                    .prepare<unknown[], Record<string, unknown>>(
+                        `INSERT INTO audit_runs (
+                            workspace_id, project_number, audit_kind, tier, scope_paths_json,
+                            head_sha, pass_count, outcome,
+                            open_critical, open_high, open_moderate, open_low,
+                            fixed_counts_json, entry_id, audited_at
+                         )
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         RETURNING ${AUDIT_RUN_COLUMNS}`
+                    )
+                    .get(
+                        workspaceId,
+                        projectNumber,
+                        input.auditKind,
+                        input.tier,
+                        scopePathsJson,
+                        input.headSha,
+                        input.passCount,
+                        input.outcome,
+                        openCounts.critical,
+                        openCounts.high,
+                        openCounts.moderate,
+                        openCounts.low,
+                        fixedJson,
+                        entryId,
+                        auditedAt
+                    )
+            })
+            if (row === undefined) throw new QueryError('Failed to insert audit_runs record')
+            this.db.scheduleSave()
+            return mapRowToAuditRun(row)
+        } catch (error) {
+            if (error instanceof MemoryJournalMcpError) throw error
+            if (error instanceof Error) {
+                throw new QueryError(`Failed to record audit run: ${error.message}`)
+            }
+            throw error
+        }
+    }
+
+    getLatestAuditRunId(workspaceId: string): number | null {
+        const trimmed = workspaceId.trim()
+        if (trimmed === '' || trimmed === '*') return null
+        const nativeDb = this.db.getNativeDb?.()
+        if (nativeDb === undefined) return null
+        try {
+            const row = nativeDb
+                .prepare<[string], { id: number }>(
+                    `SELECT id
+                     FROM audit_runs
+                     WHERE workspace_id = ?
+                     ORDER BY audited_at DESC, id DESC
+                     LIMIT 1`
+                )
+                .get(trimmed)
+            return typeof row?.id === 'number' && Number.isSafeInteger(row.id) ? row.id : null
+        } catch (error) {
+            if (isMissingTableError(error)) return null
+            if (error instanceof Error) {
+                throw new QueryError(`Failed to query latest audit run ID: ${error.message}`)
+            }
+            throw error
+        }
+    }
+
+    getRecentAuditRunsByKind(workspaceId: string, perKindLimit = 16): AuditRunRecord[] {
+        const trimmed = workspaceId.trim()
+        if (trimmed === '' || trimmed === '*') return []
+        const safeLimit =
+            Number.isSafeInteger(perKindLimit) && perKindLimit > 0
+                ? Math.min(perKindLimit, 100)
+                : 16
+        const nativeDb = this.db.getNativeDb?.()
+        if (nativeDb === undefined) return []
+        try {
+            const rows = nativeDb
+                .prepare<[string, number], Record<string, unknown>>(
+                    `SELECT ${AUDIT_RUN_COLUMNS}
+                     FROM (
+                         SELECT ${AUDIT_RUN_COLUMNS},
+                                ROW_NUMBER() OVER (
+                                    PARTITION BY audit_kind
+                                    ORDER BY audited_at DESC, id DESC
+                                ) AS rn
+                         FROM audit_runs
+                         WHERE workspace_id = ?
+                     )
+                     WHERE rn <= ?
+                     ORDER BY audit_kind ASC, audited_at DESC, id DESC`
+                )
+                .all(trimmed, safeLimit)
+            return rows.map(mapRowToAuditRun)
+        } catch (error) {
+            if (isMissingTableError(error)) return []
+            if (error instanceof Error) {
+                throw new QueryError(`Failed to query recent audit runs by kind: ${error.message}`)
+            }
+            throw error
+        }
+    }
+
+    listAuditRuns(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number } {
+        const nativeDb = this.db.getNativeDb?.()
+        if (nativeDb === undefined) return { runs: [], total: 0 }
+
+        const scopeId = effectiveWorkspace(options?.workspaceId)
+        const limit =
+            options?.limit !== undefined &&
+            Number.isSafeInteger(options.limit) &&
+            options.limit > 0
+                ? Math.min(options.limit, 500)
+                : 50
+        const offset =
+            options?.offset !== undefined &&
+            Number.isSafeInteger(options.offset) &&
+            options.offset >= 0
+                ? options.offset
+                : 0
+
+        const conds: string[] = []
+        const params: unknown[] = []
+        if (scopeId !== '*') {
+            conds.push('workspace_id = ?')
+            params.push(scopeId)
+        }
+        if (
+            options?.projectNumber !== undefined &&
+            Number.isSafeInteger(options.projectNumber) &&
+            options.projectNumber > 0
+        ) {
+            conds.push('project_number = ?')
+            params.push(options.projectNumber)
+        }
+        if (options?.auditKind !== undefined && options.auditKind.trim() !== '') {
+            conds.push('audit_kind = ?')
+            params.push(options.auditKind.trim())
+        }
+        if (options?.tier !== undefined) {
+            conds.push('tier = ?')
+            params.push(options.tier)
+        }
+        if (options?.outcome !== undefined) {
+            conds.push('outcome = ?')
+            params.push(options.outcome)
+        }
+        const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
+
+        try {
+            const countRow = nativeDb
+                .prepare<unknown[], { cnt: number }>(
+                    `SELECT COUNT(*) AS cnt FROM audit_runs ${whereSql}`
+                )
+                .get(...params)
+            const total = typeof countRow?.cnt === 'number' ? countRow.cnt : 0
+            if (total === 0) {
+                return { runs: [], total: 0 }
+            }
+            const rows = nativeDb
+                .prepare<unknown[], Record<string, unknown>>(
+                    `SELECT ${AUDIT_RUN_COLUMNS}
+                     FROM audit_runs
+                     ${whereSql}
+                     ORDER BY audited_at DESC, id DESC
+                     LIMIT ? OFFSET ?`
+                )
+                .all(...params, limit, offset)
+            return {
+                runs: rows.map(mapRowToAuditRun),
+                total,
+            }
+        } catch (error) {
+            if (isMissingTableError(error)) return { runs: [], total: 0 }
+            if (error instanceof Error) {
+                throw new QueryError(`Failed to list audit runs: ${error.message}`)
+            }
+            throw error
+        }
+    }
+}

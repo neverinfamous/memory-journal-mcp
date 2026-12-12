@@ -5,10 +5,13 @@ import type { ProjectRegistryEntry } from '../types/index.js'
 import type { ConfigResolver } from '../utils/config-resolver.js'
 import type { CatchConfig } from './server-options-groups.js'
 import {
+    AUDIT_PROFILE_SLUG_RE,
+    MAX_AUDIT_PROFILE_ITEMS,
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
+    parseAuditProfileArray,
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 
@@ -44,7 +47,17 @@ export function assertAdditionalTeamDbIsNotSymlink(
 
 const PROJECT_REGISTRY_SCHEMA = z.record(
     z.string(),
-    z.object({ path: z.string().min(1), project_number: z.number().optional() }).strict()
+    z
+        .object({
+            path: z.string().min(1),
+            project_number: z.number().optional(),
+            audit_profile: z
+                .array(z.string().regex(AUDIT_PROFILE_SLUG_RE))
+                .min(1)
+                .max(MAX_AUDIT_PROFILE_ITEMS)
+                .optional(),
+        })
+        .strict()
 )
 const ADDITIONAL_TEAM_DBS_SCHEMA = z.record(z.string().min(1), z.string().min(1))
 
@@ -68,6 +81,15 @@ export function validateProjectRegistryObject(
             }
             const entry = validated[key]
             if (entry === undefined) continue
+            if (entry.audit_profile !== undefined) {
+                const normalizedProfile = parseAuditProfileArray(entry.audit_profile)
+                if (normalizedProfile === undefined) {
+                    throw new Error(
+                        `Invalid audit_profile for project '${key}': expected 1..${String(MAX_AUDIT_PROFILE_ITEMS)} lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/`
+                    )
+                }
+                entry.audit_profile = normalizedProfile
+            }
             if (entry.project_number !== undefined) {
                 if (parsePositiveProjectNumber(entry.project_number) === undefined) {
                     throw new Error(`Invalid project_number for project '${key}': expected a positive safe integer`)

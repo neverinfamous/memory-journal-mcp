@@ -3,7 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { logger } from './logger.js'
 import { readCachedConfigObject } from './registry-config-file.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
+import { isForbiddenProjectKey, parseAuditProfileArray } from './project-registry-guards.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 import {
     PROJECT_KEYWORD_ALIASES,
@@ -57,6 +57,12 @@ function isValidLoadedRegistryEntry(
     ) {
         return false
     }
+    if (
+        val['audit_profile'] !== undefined &&
+        parseAuditProfileArray(val['audit_profile']) === undefined
+    ) {
+        return false
+    }
     return true
 }
 
@@ -73,7 +79,12 @@ function sanitizeLoadedProjectRegistry(
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
     for (const [k, v] of Object.entries(raw)) {
         if (isValidLoadedRegistryEntry(k, v)) {
-            clean[k] = v
+            const normalizedProfile =
+                v.audit_profile !== undefined ? parseAuditProfileArray(v.audit_profile) : undefined
+            clean[k] =
+                normalizedProfile !== undefined
+                    ? { ...v, audit_profile: normalizedProfile }
+                    : v
         }
     }
     Object.freeze(clean)

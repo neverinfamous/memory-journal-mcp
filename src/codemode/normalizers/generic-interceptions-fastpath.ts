@@ -30,7 +30,7 @@ const NON_CANONICAL_GENERIC_KEYS: ReadonlySet<string> = new Set([
 const NUMERIC_COERCE_KEYS: ReadonlySet<string> = new Set([
     'entry_id', 'from_entry_id', 'to_entry_id', 'project_number', 'issue_number', 'issue_id',
     'pr_number', 'pr_id', 'pull_number', 'pull_request_id', 'milestone_number', 'milestone_id',
-    'offset', 'limit',
+    'offset', 'limit', 'pass_count',
 ])
 
 function isUpperAsciiKey(key: string): boolean {

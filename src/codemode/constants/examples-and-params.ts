@@ -88,6 +88,9 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.git.getUnreleasedCommits()',
         'mj.git.analyzeCommitPatterns({ maxCount: 20 })',
         'mj.git.checkEntryStaleness({ entry_id: 1 })',
+        'mj.git.recordAuditRun({ workspace_id: "my-repo", project_number: 1, audit_kind: "security", head_sha: "abc1234", pass_count: 2, outcome: "converged" })',
+        'mj.git.getAuditTrust({ workspace_id: "my-repo" })',
+        'mj.git.listAuditRuns({ workspace_id: "my-repo" })',
     ],
 }
 
@@ -217,6 +220,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     getReleaseInfo: 'ref',
     analyzeCommitPatterns: 'maxCount',
     checkEntryStaleness: 'entry_id',
+    getAuditTrust: 'workspace_id',
+    listAuditRuns: 'workspace_id',
 }
 
 // Tool Name -> Method Name Conversion

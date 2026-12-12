@@ -235,6 +235,7 @@ const EXPORT_MARKDOWN_METHODS = ['export_markdown', 'exportmarkdown', 'team_expo
 const IMPORT_EXTERNAL_METHODS = ['import_external', 'importexternal', 'team_import_external', 'teamimportexternal']
 const IMPORT_MARKDOWN_METHODS = ['import_markdown', 'importmarkdown', 'team_import_markdown', 'teamimportmarkdown']
 const MERGE_TAG_METHODS_LOWER = ['merge_tags', 'mergetags', 'team_merge_tags', 'teammergetags']
+const AUDIT_RUN_KIND_METHODS_LOWER = ['record_audit_run', 'recordauditrun', 'list_audit_runs', 'listauditruns']
 
 /** camelCase → snake_case plus context-aware renames (id, link params, type, filename, target_user). */
 function resolveBaseSnakeKey(key: string, ctx: KeyContext): string {
@@ -319,6 +320,12 @@ function resolveAliasedKey(startKey: string, value: unknown, ctx: KeyContext): s
         return entryAliasReplacement(value, methodName) ?? alias
     }
     if (startKey === 'user' && (methodLower === 'search_audit_log' || methodLower === 'searchauditlog')) {
+        return startKey
+    }
+    if (startKey === 'kind' && isExactMethod(methodLower, AUDIT_RUN_KIND_METHODS_LOWER)) {
+        if (!hasDefinedKey(obj, 'audit_kind') && !hasDefinedKey(obj, 'auditKind') && !hasDefinedKey(result, 'audit_kind')) {
+            return 'audit_kind'
+        }
         return startKey
     }
     if ((startKey === 'title' || startKey === 'body' || startKey === 'comment') && isGithubTool) {

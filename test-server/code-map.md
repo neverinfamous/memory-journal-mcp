@@ -586,7 +586,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | **Analytics** | `get_statistics`, `get_cross_project_insights` |
 | **Backup** | `backup_journal`, `list_backups`, `restore_backup`, `cleanup_backups` |
 | **Code Mode** | `mj_execute_code` |
-| **Git History** | `get_commit_history`, `search_commits`, `get_release_info`, `get_unreleased_commits`, `analyze_commit_patterns`, `check_entry_staleness` |
+| **Git History** | `get_commit_history`, `search_commits`, `get_release_info`, `get_unreleased_commits`, `analyze_commit_patterns`, `check_entry_staleness`, `record_audit_run`, `get_audit_trust`, `list_audit_runs` |
 | **GitHub** | `get_github_issues`, `get_github_prs`, `get_github_issue`, `get_github_pr`, `get_github_context`, `get_kanban_board`, `move_kanban_item`, `add_kanban_item`, `delete_kanban_item`, `create_github_project`, `create_github_issue_with_entry`, `close_github_issue_with_entry`, `get_github_milestones`, `get_github_milestone`, `create_github_milestone`, `update_github_milestone`, `delete_github_milestone`, `get_repo_insights`, `get_copilot_reviews` |
 | **IO** | `export_entries`, `export_markdown`, `import_markdown`, `import_external` |
 | **Journal Core** | `create_entry`, `get_entry_by_id`, `get_recent_entries`, `get_entry_history`, `list_tags`, `test_simple`, `trigger_progress`, `test_error_handling`, `mark_anchors_stale` |

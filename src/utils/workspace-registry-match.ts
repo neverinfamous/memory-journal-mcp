@@ -23,6 +23,7 @@ export interface ResolvedContext {
 export interface RegistryEntry {
     path?: string | undefined
     project_number?: number | undefined
+    audit_profile?: readonly string[] | undefined
 }
 
 export type ProjectRegistry = Record<string, Pick<ProjectRegistryEntry, 'project_number'>>

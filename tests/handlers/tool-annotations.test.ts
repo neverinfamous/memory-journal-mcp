@@ -66,6 +66,7 @@ const READ_ONLY_ALLOWLIST = [
     'analyze_commit_patterns',
     'cross_team_search',
     'export_entries',
+    'get_audit_trust',
     'get_commit_history',
     'get_copilot_reviews',
     'get_cross_project_insights',
@@ -86,6 +87,7 @@ const READ_ONLY_ALLOWLIST = [
     'get_statistics',
     'get_unreleased_commits',
     'get_vector_index_stats',
+    'list_audit_runs',
     'list_backups',
     'list_deleted_entries',
     'list_projects',
@@ -147,8 +149,8 @@ describe('Tool Annotations Invariant', () => {
         else delete process.env['MJ_DB_ENCRYPTION_KEY']
     })
 
-    it('canonical tool inventory contains 112 tools', () => {
-        expect(canonicalTools).toHaveLength(112)
+    it('canonical tool inventory contains 115 tools', () => {
+        expect(canonicalTools).toHaveLength(115)
     })
 
     it('every registered tool has annotations, readOnlyHint, openWorldHint, unique name, and title', () => {

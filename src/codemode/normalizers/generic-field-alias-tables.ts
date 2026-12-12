@@ -7,7 +7,7 @@ export const NUMERIC_ID_KEY_SET: ReadonlySet<string> = new Set([
     'project_number', 'projectNumber', 'project_id', 'projectId',
     'issue_number', 'issueNumber', 'issue_id', 'issueId',
     'pr_number', 'prNumber', 'pr_id', 'prId', 'pull_number', 'pullNumber', 'pull_request_id', 'pullRequestId',
-    'milestone_number', 'milestoneNumber', 'milestone_id', 'milestoneId', 'offset', 'limit',
+    'milestone_number', 'milestoneNumber', 'milestone_id', 'milestoneId', 'offset', 'limit', 'pass_count', 'passCount',
 ])
 
 export const SIMPLE_FIELD_ALIASES: readonly (readonly [string, string])[] = [

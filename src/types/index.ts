@@ -171,6 +171,7 @@ export interface ToolRegistration {
 export interface ProjectRegistryEntry {
     path: string
     project_number?: number | undefined
+    audit_profile?: readonly string[] | undefined
 }
 
 import type { ServerRuntime } from '../utils/maintenance-lock.js'

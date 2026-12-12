@@ -237,7 +237,7 @@ test.describe('Zod Sweep: Team', () => {
 // =============================================================================
 
 test.describe('Zod Sweep: Git', () => {
-    const tools = ['search_commits']
+    const tools = ['search_commits', 'record_audit_run']
 
     for (const tool of tools) {
         test(`${tool}({}) → handler error`, async () => {

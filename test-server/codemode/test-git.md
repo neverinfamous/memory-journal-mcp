@@ -1,6 +1,6 @@
 # Code Mode Re-Test — Git History Mining
 
-**Scope:** 6 git history mining tools executed exclusively through `mj_execute_code`.
+**Scope:** 9 git history, staleness, and audit-trust tools executed exclusively through `mj_execute_code`.
 
 **Prerequisites:**
 
@@ -24,8 +24,8 @@
 ## Phase 14: Git Integration Code Mode
 
 > **Scope & Payload Notes:**
-> - **Repository Scope:** The 5 git history tools and `checkEntryStaleness` require a registered repository workspace (e.g., `workspace_id: "memory-journal-mcp", project_number: 5`, or `repo: "memory-journal-mcp"`). By contrast, `test-seed.md` seed entries reside in unregistered `workspace_id: "test-ws"` (`project_number: 999`), which has no registered repository path.
-> - **Mutating Check:** `mj.git.checkEntryStaleness` mutates `entry_anchors.status` in SQLite (`readOnlyHint: false`), so it is omitted when `mj_execute_code` runs with `readonly: true`.
+> - **Repository Scope:** The 5 git history tools, `checkEntryStaleness`, and the 3 audit-trust tools (`recordAuditRun`, `getAuditTrust`, `listAuditRuns`) require a registered repository workspace (e.g., `workspace_id: "memory-journal-mcp", project_number: 5`, or `repo: "memory-journal-mcp"`). By contrast, `test-seed.md` seed entries reside in unregistered `workspace_id: "test-ws"` (`project_number: 999`), which has no registered repository path.
+> - **Mutating Check:** `mj.git.checkEntryStaleness` and `mj.git.recordAuditRun` mutate SQLite state (`readOnlyHint: false`), so both are omitted when `mj_execute_code` runs with `readonly: true` (while `mj.git.getAuditTrust` and `mj.git.listAuditRuns` remain available).
 > - **100KB Output Limit:** On `memory-journal-mcp`, `searchCommits({ query: "initial" })` (~112KB), `getUnreleasedCommits({ summary: true })` (~215KB at 100 commits), and `getUnreleasedCommits({})` (~301KB) exceed the default 100KB serialization cap if returned unaggregated. Pass `summary: true` (sufficient for `searchCommits`), a smaller `maxCount` (e.g. `maxCount: 20` on `getUnreleasedCommits`), `max_result_size: 524288`, or summarize inside Code Mode.
 
 | Test                  | Code Execution snippet                                                                 | Expected Result                                                                                                                                      |
@@ -36,16 +36,19 @@
 | Get unreleased commits| `mj.git.getUnreleasedCommits({ summary: true, maxCount: 20 })`                         | Returns `changelog.latestTag` and unreleased commits since the latest SemVer tag (omitting `maxCount` hits ~215KB/100 commits on `memory-journal-mcp`; pass `max_result_size: 524288` for full list) |
 | Analyze commit pattern| `mj.git.analyzeCommitPatterns({ maxCount: 30 })`                                       | Returns commit analytics (`totalCommits: 30`, `byType`, `byAuthor`, `byCategory`, `totalInsertions`, `totalDeletions`, `totalImpact`)                |
 | Check entry staleness | Create throwaway anchored entry in `memory-journal-mcp`, run `mj.git.checkEntryStaleness({ entry_id, include_downstream_impact: true })`, then `mj.memory.deleteEntry({ entry_id, permanent: true })` (plus `{ entry_id: 1, workspace_id: "*" }`) | Evaluates anchor statuses (`valid` / `stale` / `invalidated`, surfacing 1-hop `impacted_entries` when `include_downstream_impact: true`); `{ entry_id: 1 }` fails in `test-ws` (no repo path) and skips cleanly under `workspace_id: "*"` (`skippedWorkspaces: ["test-ws"]`) |
+| Record audit run      | Fetch `headSha = (await mj.git.getCommitHistory({ maxCount: 1 })).commits[0].commit`, then `mj.git.recordAuditRun({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: headSha, pass_count: 2, outcome: "converged" })` | Persists verified `audit_runs` row (`id`, canonical 40-char `head_sha`, `tier: "core"`, `scope_paths: ["*"]`) in isolated `use_test_db: true` SQLite DB |
+| Get audit trust       | `mj.git.getAuditTrust({ workspace_id: "memory-journal-mcp", project_number: 5, paths: ["package.json"] })` | Computes deterministic SHA-ancestry trust score (`trust_score`, `baseline_score: 0.25`, `by_audit_kind`, `file_scores`) |
+| List audit runs       | `mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", limit: 5 })` | Lists recorded audit runs sorted `audited_at DESC, id DESC` (`runs`, `total`) |
 
 ### Schema Strictness & Boundary Validation
 
-Verify via `mj_execute_code` (remembering that accessing collection properties such as `.commits` or `.results` on a failed proxy throws in the sandbox):
-- **Strict mode:** Extra unknown keys (e.g. `{ maxCount: 2, bogusKey: 123 }`) reject with `Unrecognized key` across all 6 tools.
-- **Numeric bounds:** `maxCount` rejects `0`, `-1`, `'abc'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `limit <= 0`, and `limit > 50`.
-- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.
+Verify via `mj_execute_code` (remembering that accessing collection properties such as `.commits`, `.results`, or `.runs` on a failed proxy throws in the sandbox):
+- **Strict mode:** Extra unknown keys (e.g. `{ maxCount: 2, bogusKey: 123 }`) reject with `Unrecognized key` across all 9 tools.
+- **Numeric & monotonic bounds:** `maxCount` rejects `0`, `-1`, `'abc'`, and `> 10000` (`> 5000` for `getUnreleasedCommits`); `checkEntryStaleness` rejects `entry_id <= 0`, non-integer `entry_id`, `limit <= 0`, and `limit > 50`; `recordAuditRun` rejects `outcome: "converged"` with `pass_count: 1` or non-zero `open_counts`, `outcome: "findings_open"` with zero `open_counts`, and foreign/missing `entry_id` (`RESOURCE_NOT_FOUND`); `listAuditRuns` rejects `limit: 0` / `201`.
+- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); `recordAuditRun` / `getAuditTrust` reject unresolvable `head_sha` and unsafe `scope_paths`/`paths` (`../etc`, `//server/share`, `file:ads`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.
 
 ---
 
 ## Success Criteria
 
-- All 6 git tools function correctly via `mj.git.*` inside `mj_execute_code`.
+- All 9 git tools function correctly via `mj.git.*` inside `mj_execute_code`.

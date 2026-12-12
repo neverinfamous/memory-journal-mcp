@@ -353,6 +353,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'update_github_milestone',
     'delete_github_milestone',
     'check_entry_staleness',
+    'record_audit_run',
     'team_create_entry',
     'team_update_entry',
     'team_delete_entry',

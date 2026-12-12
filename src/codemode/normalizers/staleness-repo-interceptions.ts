@@ -13,6 +13,12 @@ const STALENESS_REPO_METHODS = new Set([
     'checkEntryStaleness',
     'mark_anchors_stale',
     'markAnchorsStale',
+    'record_audit_run',
+    'recordAuditRun',
+    'get_audit_trust',
+    'getAuditTrust',
+    'list_audit_runs',
+    'listAuditRuns',
 ])
 
 function stalenessRepoErr(error: string, suggestion: string): { error: Record<string, unknown> } {

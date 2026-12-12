@@ -44,6 +44,7 @@ import {
     resolveSystemRepoPath,
 } from './scope-resolver.js'
 import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
+import { loadBriefingAuditAssuranceAsync, type BriefingAuditAssurance } from './audit-section.js'
 import { resolveHintCodemodeAccess } from '../instructions.js'
 import {
     createFanOutGate,
@@ -229,20 +230,12 @@ function renderBriefingUserMessage(params: {
     system: SystemContext
     team: ReturnType<typeof buildTeamContext>
     insights: ReturnType<typeof buildInsightsSection>
+    auditAssurance?: BriefingAuditAssurance | undefined
 }): string {
-    const { context, config, activeGithub, journal, github, system, team, insights } = params
-    const { graphPivots, graphStats } = buildBriefingGraphSection(
-        context,
-        config,
-        journal,
-        github,
-        system
-    )
+    const { context, config, activeGithub, journal, github, system, team, insights, auditAssurance } = params
+    const { graphPivots, graphStats } = buildBriefingGraphSection(context, config, journal, github, system)
     const toolNaming = resolveBriefingToolNaming(context.filterConfig)
-    const toolHints = buildBriefingToolHints(
-        context.filterConfig,
-        resolveHintCodemodeAccess(context)
-    )
+    const toolHints = buildBriefingToolHints(context.filterConfig, resolveHintCodemodeAccess(context))
     const latestPreviews = journal.latestEntries.map(
         (e) => `#${e.id} (${e.type})${degreeSuffix(graphPivots, e.id)}: ${e.preview}`
     )
@@ -298,6 +291,7 @@ function renderBriefingUserMessage(params: {
         workspaceId: journal.workspaceId ?? system.workspaceId,
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
         ...(vectorUpgradeNotice !== undefined ? { vectorUpgradeNotice } : {}),
+        ...(auditAssurance !== undefined ? { auditAssurance } : {}),
     })
 }
 
@@ -386,6 +380,14 @@ async function buildBriefingData(
         journalWorkspaceId,
         context.filterConfig
     )
+    const auditAssurance = await loadBriefingAuditAssuranceAsync({
+        db: context.db,
+        workspaceId: journal.workspaceId ?? journalWorkspaceId,
+        config,
+        repoRoot: systemRepoPath,
+        headHashHint: system.gitHistory?.commits[0]?.hash,
+        networkTransport: context.runtime?.networkTransport,
+    })
     const userMessage = renderBriefingUserMessage({
         context,
         config,
@@ -395,6 +397,7 @@ async function buildBriefingData(
         system,
         team,
         insights,
+        auditAssurance,
     })
 
     return {

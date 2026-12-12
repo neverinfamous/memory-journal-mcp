@@ -325,6 +325,13 @@ export const RegisterProjectSchemaMcp = z
         project_number: relaxedNumber()
             .optional()
             .describe('The GitHub Project number, if applicable.'),
+        audit_profile: z
+            .array(z.string().max(64))
+            .max(32)
+            .optional()
+            .describe(
+                'Optional supplementary/domain audit slugs (1..32 lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/, e.g. ["doc-audit", "briefing-audit"]).'
+            ),
     })
     .strict()
 
@@ -338,6 +345,13 @@ export const UpdateProjectSchemaMcp = z
             .optional()
             .describe('The new absolute path to the local repository.'),
         project_number: relaxedNumber().optional().describe('The new GitHub Project number.'),
+        audit_profile: z
+            .array(z.string().max(64))
+            .max(32)
+            .optional()
+            .describe(
+                'Optional supplementary/domain audit slugs (1..32 lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/). When omitted, existing audit_profile is preserved.'
+            ),
     })
     .strict()
 
@@ -418,6 +432,7 @@ export const ProjectOutputSchema = z
                 name: z.string(),
                 path: z.string(),
                 project_number: z.number().optional(),
+                audit_profile: z.array(z.string()).optional(),
             })
             .optional(),
         projects: z
@@ -426,6 +441,7 @@ export const ProjectOutputSchema = z
                 z.object({
                     path: z.string(),
                     project_number: z.number().optional(),
+                    audit_profile: z.array(z.string()).optional(),
                 })
             )
             .optional(),

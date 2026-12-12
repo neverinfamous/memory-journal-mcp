@@ -228,10 +228,10 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
   }
   if (file === 'test-git.md') {
-    fixedContent = fixedContent.replace(
-      /\| Check entry staleness \| [^\n]+\|/,
-      '| Check entry staleness | Create throwaway anchored entry in `memory-journal-mcp`, run `mj.git.checkEntryStaleness({ entry_id, include_downstream_impact: true })`, then `mj.memory.deleteEntry({ entry_id, permanent: true })` (plus `{ entry_id: 1, workspace_id: "*" }`) | Evaluates anchor statuses (`valid` / `stale` / `invalidated`, surfacing 1-hop `impacted_entries` when `include_downstream_impact: true`); `{ entry_id: 1 }` fails in `test-ws` (no repo path) and skips cleanly under `workspace_id: "*"` (`skippedWorkspaces: ["test-ws"]`) |'
-    );
+    fixedContent = fixedContent
+      .replace(/\*\*Scope:\*\* (?:6|9) git [^\n]+/, '**Scope:** 9 git history, staleness, and audit-trust tools executed exclusively through `mj_execute_code`.')
+      .replace(/All 6 git tools function correctly/g, 'All 9 git tools function correctly')
+      .replace(/across all 6 tools\./g, 'across all 9 tools.');
   }
   if (file === 'test-cm-team-vector-errors-part-2.md') {
     fixedContent = fixedContent.replace(

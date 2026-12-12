@@ -161,7 +161,7 @@ GitHub integration — Issues, PRs, context, Kanban boards, Milestones, Insights
 
 ## git
 
-Commit history mining, release tracking, and commit analytics using vendored `lib-git-history`.
+Commit history mining, release tracking, commit analytics, anchor staleness, and audit-driven trust scoring using vendored `lib-git-history`.
 
 | Tool                      | Description                                                                                                                               |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -171,6 +171,9 @@ Commit history mining, release tracking, and commit analytics using vendored `li
 | `get_unreleased_commits`  | Track commits since the latest reachable SemVer tag (default 100, max 5000; falls back to recent commits when untagged).                  |
 | `analyze_commit_patterns` | Analyze commit history for type, author, breaking-change, line-delta, impact, and category breakdowns (default `maxCount`: 50, max 10000). |
 | `check_entry_staleness`   | Evaluate journal entry anchor staleness against git history since `max(entry timestamp, reviewed_at)` (`500`-commit fail-closed scan, ignoring `docs`/`style`/`chore(docs\|badges)` commits, reverting `stale` → `valid` when 0 semantic commits remain, and optionally surfacing 1-hop `impacted_entries` via `include_downstream_impact: true`). |
+| `record_audit_run`        | Record a verified audit execution (`audit_runs`) for a registered `(workspace_id, project_number)` pair with SHA verification, monotonic outcome/finding rules, and optional same-workspace `entry_id` linkage. |
+| `get_audit_trust`         | Compute workspace or file-scoped audit-driven trust score (`0.25` baseline, `0.00` Critical cap, Big Four + supplementary profile + `501`-commit SHA-ancestry decay and new-file `ls-tree` guard). |
+| `list_audit_runs`         | List recorded audit runs for a workspace (or `workspace_id: '*'` across all workspaces) with optional `audit_kind`, `tier`, `outcome`, `limit` (`1..500`, default `50`), and `offset` filtering. |
 
 ---
 

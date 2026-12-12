@@ -7,6 +7,7 @@ import type { BriefingGitHub } from './github-section.js'
 import type { GraphSummary } from './context-section.js'
 import type { BriefingInsights } from './insights-section.js'
 import type { GitHistorySummary } from './system-section.js'
+import type { BriefingAuditAssurance } from './audit-section.js'
 import {
     isRecentUnlinkedAlert,
     type BriefingGraphPivots,
@@ -65,6 +66,7 @@ export interface BriefingUserMessageOptions {
           }
         | undefined
     workspaceId?: string | undefined
+    auditAssurance?: BriefingAuditAssurance | undefined
 }
 
 /** [BOUNDARY] Only render workflow links that point at github.com without markdown/control chars. */
@@ -391,6 +393,7 @@ export function assembleBriefingTable(rows: {
     githubParts: string[]
     trackingParts: string[]
     journalParts: string[]
+    assuranceLine?: string | undefined
     configLines: string[]
     insightsLines: string[]
     graphLines: string[]
@@ -405,6 +408,9 @@ export function assembleBriefingTable(rows: {
         tableRows.push(`| **Tracking** | ${rows.trackingParts.join('<br>')} |`)
     }
     tableRows.push(`| **Journal** | ${rows.journalParts.join('<br>')} |`)
+    if (rows.assuranceLine !== undefined && rows.assuranceLine !== '') {
+        tableRows.push(`| **Assurance** | ${rows.assuranceLine} |`)
+    }
     if (rows.configLines.length > 0) {
         tableRows.push(`| **Config** | ${rows.configLines.join('<br>')} |`)
     }

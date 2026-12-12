@@ -312,8 +312,8 @@ For production deployments, enable OAuth 2.1 authentication on the HTTP transpor
 
 | Scope   | Tool Groups                                                                                                                                                    |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness), admin (get_project, list_projects)` |
-| `write` | `github (+ all read groups and create_entry / link_entries / unlink_entries / mark_anchors_stale / check_entry_staleness / import_external / import_markdown / export_markdown)` |
+| `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness, record_audit_run), admin (get_project, list_projects)` |
+| `write` | `github (+ all read groups and create_entry / link_entries / unlink_entries / mark_anchors_stale / check_entry_staleness / record_audit_run / import_external / import_markdown / export_markdown)` |
 | `team`  | `team (non-admin), cross_team_search (dedicated team collaboration scope; combine with read/write for personal journal access)`                                |
 | `audit` | `memory://audit`, `search_audit_log`, `memory://metrics/users`, OAuth `GET /metrics`, and Prometheus per-user metrics (included in admin/full) |
 | `admin` | `admin (except get_project / list_projects / search_audit_log), backup, codemode, team admin tools (+ all read/write/team/audit groups)`                     |
@@ -409,10 +409,10 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 | **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually using Mermaid diagrams.                                |
 | **Hybrid Search**             | Find entries instantly via a 4-stage FTS5/trigram cascade, structural filters, and anchor-enriched v2 chunk-pooled semantic embeddings. |
 | **Code Mode**                 | Execute multi-step operations efficiently in a sandboxed environment to reduce token usage.                          |
-| **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, live `memory://repo-map/{+repo}` & `code-map.md` pointers, actionable config alerts, conditional blockers/decision conflicts/stale anchors, and `History-Impact` commit velocity. |
+| **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, live `memory://repo-map/{+repo}` & `code-map.md` pointers, `Assurance` audit-coverage rollup (`0`-run fast-path + 60s LRU), actionable config alerts, conditional blockers/decision conflicts/stale anchors, and `History-Impact` commit velocity. |
 | **Live Repo Maps**            | Serve read-only, token-budgeted file trees (`memory://repo-map/{+repo}` & CLI `admin repo-map`) with live file counts, cached single-pass git recency, SQLite `entry_anchors`, automatic header/label extraction, and `code-map.md` section discovery for any repository with zero external scripts. |
 | **Reports & Analytics**       | Generate standups, retrospectives, PR summaries, digests, and period analyses.                                       |
-| **Heuristic Scoring**         | Optimize context delivery by scoring entries based on veracity and impact.                                           |
+| **Audit-Driven Trust Scoring**| Compute deterministic `0.00–1.00` trust from Git-anchored `audit_runs` (`0.25` baseline + Big Four + `audit_profile` SHA-ancestry decay), feeding dynamic `commit` confidence and calibrated importance multipliers. |
 | **Team Collaboration**        | Share databases across teams with cross-project insights, author attribution, and role-based access control.         |
 | **Data Interoperability**     | Export schemas safely, sync Markdown directories, and maintain a unified IO namespace.                               |
 | **Backup & Restore**          | Secure data with CLI/CMS maintenance automation, retention policies, and one-command restores.                       |
@@ -557,7 +557,7 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 | `io`            | JSON/Markdown export, Markdown directory import/export, and external knowledge base import (Notion, Obsidian, Logseq)                                                                               |
 | `admin`         | Update configuration, project registry management, entry update/delete/restore, rebuild/add to vector index, merge tags, search audit log, auto-prune, database optimization (`optimize_database`), bulk operations (batch create/update/delete) |
 | `github`        | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews**                                                                                                |
-| `git`           | Commit history, search, release info, patterns, staleness checks                                                                                                                                    |
+| `git`           | Commit history, search, release info, patterns, staleness checks, audit-driven trust (`record_audit_run`, `get_audit_trust`, `list_audit_runs`)                                                       |
 | `backup`        | Backup, list, restore, cleanup                                                                                                                                                                      |
 | `team`          | CRUD, search, stats, relationships, IO (Markdown & external import/export), backup, vector search, cross-project insights, matrix, RBAC member management, author aliases (requires `TEAM_DB_PATH`) |
 

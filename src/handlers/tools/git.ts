@@ -24,6 +24,7 @@ import {
     normalizeGitReleaseInfoInput,
     normalizeGitSearchInput,
 } from './git-schemas.js'
+import { getAuditTrustTools } from './audit-trust.js'
 import {
     fetchCommits,
     fenceCommitEntries,
@@ -33,6 +34,18 @@ import {
     prefetchCommitFilesSince,
 } from './git-commit-helpers.js'
 
+export {
+    AuditRunOutputRecordSchema,
+    BIG_FOUR_CORE_AUDITS,
+    GetAuditTrustOutputSchema,
+    GetAuditTrustSchemaMcp,
+    GetAuditTrustStrictSchema,
+    ListAuditRunsOutputSchema,
+    ListAuditRunsSchemaMcp,
+    ListAuditRunsStrictSchema,
+    RecordAuditRunOutputSchema,
+    RecordAuditRunSchemaMcp,
+} from './audit-trust-schemas.js'
 export {
     CheckEntryStalenessInputSchemaMcp,
     CheckEntryStalenessParseSchema,
@@ -371,5 +384,6 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
         },
         createAnalyzeCommitPatternsTool(context),
         createCheckEntryStalenessTool(context),
+        ...getAuditTrustTools(context),
     ]
 }

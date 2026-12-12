@@ -132,6 +132,9 @@ const SKIP_AUTO_SESSION_ID_TOOLS = new Set<string>([
     'team_search',
     'cross_team_search',
     'check_entry_staleness',
+    'record_audit_run',
+    'get_audit_trust',
+    'list_audit_runs',
     'update_entry',
     'team_update_entry',
 ])

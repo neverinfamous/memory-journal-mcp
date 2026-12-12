@@ -3,7 +3,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
 import { ConfigurationError } from '../../types/errors.js'
-import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { isForbiddenProjectKey, parseAuditProfileArray } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { formatCliError } from './cli-output.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
@@ -12,6 +12,7 @@ import { validateProjectRegistryObject } from '../server-options-parsers.js'
 export interface StoredProjectEntry {
     path: string
     project_number?: number
+    audit_profile?: string[]
 }
 
 /** Parse a strictly positive integer CLI `--number` flag or exit with status 1. */
@@ -33,6 +34,11 @@ export function extractStoredProjectRegistry(raw: unknown): Record<string, Store
         const entry: StoredProjectEntry = { path: v['path'] }
         if (typeof v['project_number'] === 'number') {
             entry.project_number = v['project_number']
+        }
+        if (v['audit_profile'] !== undefined) {
+            const profile = parseAuditProfileArray(v['audit_profile'])
+            if (profile === undefined) continue
+            entry.audit_profile = profile
         }
         out[k] = entry
     }

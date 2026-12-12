@@ -12,6 +12,32 @@ import {
 } from './workspace-registry-match.js'
 export { PROJECT_KEY_CONTROL_CHAR_RE, isForbiddenProjectKey }
 
+/** Canonical audit slug format (`1..32` items per project `audit_profile`). */
+export const AUDIT_PROFILE_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/
+export const MAX_AUDIT_PROFILE_ITEMS = 32
+
+/**
+ * Validate and deduplicate a candidate `audit_profile` array (`1..32` lowercase slugs).
+ * Returns the deduplicated array on valid input, or `undefined` when invalid.
+ */
+export function parseAuditProfileArray(raw: unknown): string[] | undefined {
+    if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_AUDIT_PROFILE_ITEMS) {
+        return undefined
+    }
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const item of raw) {
+        if (typeof item !== 'string' || !AUDIT_PROFILE_SLUG_RE.test(item)) {
+            return undefined
+        }
+        if (!seen.has(item)) {
+            seen.add(item)
+            deduped.push(item)
+        }
+    }
+    return deduped.length > 0 ? deduped : undefined
+}
+
 const WIN_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/
 const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
 

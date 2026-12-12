@@ -275,4 +275,31 @@ test.describe('Numeric Coercion: Git', () => {
             project_number: 'abc',
         })
     })
+
+    test('record_audit_run, get_audit_trust, and list_audit_runs with string numeric params → handler error', async () => {
+        await assertNumericCoercion('record_audit_run', {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 5,
+            audit_kind: 'code-quality',
+            head_sha: 'abcdef1',
+            pass_count: 'abc',
+            outcome: 'converged',
+        })
+        await assertNumericCoercion('record_audit_run', {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 'abc',
+            audit_kind: 'code-quality',
+            head_sha: 'abcdef1',
+            pass_count: 2,
+            outcome: 'converged',
+        })
+        await assertNumericCoercion('get_audit_trust', {
+            workspace_id: 'memory-journal-mcp',
+            project_number: 'abc',
+        })
+        await assertNumericCoercion('list_audit_runs', {
+            workspace_id: 'memory-journal-mcp',
+            limit: 'abc',
+        })
+    })
 })

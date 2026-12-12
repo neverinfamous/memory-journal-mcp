@@ -18,6 +18,7 @@ import {
     readLiveProjectRegistry,
     readRegistryObject,
     syncManagerRegistry,
+    validateOptionalAuditProfile,
     type RegistryKeyChange,
     type RegistryMap,
 } from './project-read-tools.js'
@@ -135,6 +136,8 @@ function handleRegisterProject(
     if (cleanName === '' || isForbiddenProjectKey(cleanName)) {
         return projectInvalidNameError(parsed.name)
     }
+    const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
+    if (profileCheck.error !== undefined) return profileCheck.error
     if (!isValidProjectPath(parsed.absolute_path, allowedRoots)) {
         return projectInvalidPathError(
             parsed.absolute_path,
@@ -186,6 +189,7 @@ function handleRegisterProject(
         ...(existing ?? { path: parsed.absolute_path }),
         path: parsed.absolute_path,
         ...(coercedNum !== undefined ? { project_number: coercedNum } : {}),
+        ...(profileCheck.profile !== undefined ? { audit_profile: profileCheck.profile } : {}),
     }
     diskRegistry[cleanName] = projectRef
     saveConfig(diskConfig, context, keyChange, { ...liveRegistry, ...diskRegistry })
@@ -304,6 +308,8 @@ function handleUpdateProject(
     const liveRegistry = readLiveProjectRegistry(context)
     const mergedRegistry: RegistryMap = { ...liveRegistry, ...diskRegistry }
 
+    const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
+    if (profileCheck.error !== undefined) return profileCheck.error
     const validation = validateUpdateProjectInputs(parsed, mergedRegistry, allowedRoots)
     if (
         validation.error !== undefined ||
@@ -319,6 +325,7 @@ function handleUpdateProject(
         ...(mergedRegistry[resolvedName] ?? { path: '' }),
         ...(parsed.absolute_path !== undefined ? { path: parsed.absolute_path } : {}),
         ...(coercedUpdateNum !== undefined ? { project_number: coercedUpdateNum } : {}),
+        ...(profileCheck.profile !== undefined ? { audit_profile: profileCheck.profile } : {}),
     }
 
     const nextDiskRegistry =

@@ -1,0 +1,332 @@
+/**
+ * Dry-run-by-default backfill utility for `audit_runs` (`scripts/backfill-audit-runs.ts`).
+ *
+ * [INTENT] Scans historical `project_decision` entries tagged with `*-audit` and `convergence`
+ * that carry commit SHAs, verifies each SHA against the registered local git repository, and
+ * prints reviewable `record_audit_run` payloads (persisting idempotently only when `--apply` is set).
+ */
+
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { defaultDbPath } from '../src/cli/default-paths.js'
+import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
+import {
+    BIG_FOUR_CORE_AUDIT_SET,
+    KNOWN_DOMAIN_AUDIT_SET,
+    inferAndValidateTier,
+} from '../src/handlers/tools/audit-trust-paths.js'
+import { verifyGitCommitShaAsync } from '../src/handlers/tools/audit-trust-git.js'
+import { readCachedConfigObject, resolveRegistryConfigPath } from '../src/utils/registry-config-file.js'
+import { parseCanonicalPositiveInt } from '../src/utils/safe-positive-int.js'
+import { isRecord } from '../src/utils/type-guards.js'
+
+interface CliOptions {
+    apply: boolean
+    json: boolean
+    help: boolean
+    configPath?: string | undefined
+    dbPath?: string | undefined
+    workspaceId?: string | undefined
+    limit: number
+}
+
+interface CandidateBackfillRun {
+    entryId: number
+    workspaceId: string
+    projectNumber?: number | undefined
+    auditKind: string
+    tier: 'core' | 'supplementary' | 'domain'
+    scopePaths: string[]
+    headSha: string
+    passCount: number
+    outcome: 'converged'
+    auditedAt: string
+}
+
+const COMMIT_SHA_TOKEN_RE = /\b([0-9a-f]{7,40})\b/i
+
+function parseCliArgs(rawArgv: readonly string[]): CliOptions {
+    const parsed = parseArgs({
+        args: [...rawArgv],
+        options: {
+            apply: { type: 'boolean', default: false },
+            json: { type: 'boolean', default: false },
+            help: { type: 'boolean', short: 'h', default: false },
+            config: { type: 'string' },
+            db: { type: 'string' },
+            workspace: { type: 'string' },
+            limit: { type: 'string' },
+        },
+        strict: true,
+        allowPositionals: false,
+    })
+    const v = parsed.values
+    if (v.config !== undefined && v.config.trim() === '') {
+        throw new Error('Flag --config cannot be empty.')
+    }
+    if (v.db !== undefined && v.db.trim() === '') {
+        throw new Error('Flag --db cannot be empty.')
+    }
+    if (v.workspace !== undefined && v.workspace.trim() === '') {
+        throw new Error('Flag --workspace cannot be empty.')
+    }
+    let limit = 500
+    if (v.limit !== undefined) {
+        const parsedLimit = parseCanonicalPositiveInt(v.limit)
+        if (parsedLimit === undefined || parsedLimit > 5000) {
+            throw new Error('Flag --limit must be a positive integer between 1 and 5000.')
+        }
+        limit = parsedLimit
+    }
+    return {
+        apply: v.apply,
+        json: v.json,
+        help: v.help,
+        ...(v.config !== undefined ? { configPath: path.resolve(v.config.trim()) } : {}),
+        ...(v.db !== undefined ? { dbPath: path.resolve(v.db.trim()) } : {}),
+        ...(v.workspace !== undefined ? { workspaceId: v.workspace.trim() } : {}),
+        limit,
+    }
+}
+
+function mapTagToAuditKind(tag: string): string | null {
+    const lower = tag.trim().toLowerCase()
+    if (!lower.endsWith('-audit')) return null
+    const stripped = lower.slice(0, -'-audit'.length)
+    if (BIG_FOUR_CORE_AUDIT_SET.has(stripped)) {
+        return stripped
+    }
+    if (KNOWN_DOMAIN_AUDIT_SET.has(lower) || lower === 'doc-audit') {
+        return lower
+    }
+    return /^[a-z][a-z0-9-]{1,63}$/.test(lower) ? lower : null
+}
+
+function extractCandidateSha(autoContextRaw: unknown, content: string): string | null {
+    const parsedObj: unknown =
+        typeof autoContextRaw === 'string' && autoContextRaw.trim() !== ''
+            ? (() => {
+                  try {
+                      return JSON.parse(autoContextRaw)
+                  } catch {
+                      return null
+                  }
+              })()
+            : autoContextRaw
+    if (isRecord(parsedObj) && Array.isArray(parsedObj['commits'])) {
+        for (const item of parsedObj['commits']) {
+            if (typeof item === 'string' && /^[0-9a-f]{7,40}$/i.test(item.trim())) {
+                return item.trim()
+            }
+        }
+    }
+    const commitMatch = /(?:commit|head|sha)[:\s]+`?([0-9a-f]{7,40})`?/i.exec(content)
+    if (commitMatch?.[1] !== undefined) return commitMatch[1]
+    const fallback = COMMIT_SHA_TOKEN_RE.exec(content)
+    return fallback?.[1] ?? null
+}
+
+function loadConfigAndRegistry(explicitConfig?: string): {
+    dbPath: string
+    repoPaths: Map<string, string>
+} {
+    const cfgFile = explicitConfig ?? resolveRegistryConfigPath()
+    let cfgObj: Record<string, unknown> | undefined
+    try {
+        cfgObj = readCachedConfigObject(cfgFile)
+    } catch {
+        cfgObj = undefined
+    }
+    const rawCfgDb =
+        (typeof cfgObj?.['db'] === 'string' && cfgObj['db'].trim() !== '' ? cfgObj['db'].trim() : undefined) ??
+        (typeof cfgObj?.['database'] === 'string' && cfgObj['database'].trim() !== ''
+            ? cfgObj['database'].trim()
+            : undefined) ??
+        (typeof cfgObj?.['dbPath'] === 'string' && cfgObj['dbPath'].trim() !== ''
+            ? cfgObj['dbPath'].trim()
+            : undefined)
+    const envDb = process.env['DB_PATH']?.trim()
+    const resolvedDb =
+        explicitConfig !== undefined && rawCfgDb !== undefined
+            ? path.resolve(path.dirname(cfgFile), rawCfgDb)
+            : envDb !== undefined && envDb !== ''
+              ? path.resolve(envDb)
+              : rawCfgDb !== undefined
+                ? path.resolve(path.dirname(cfgFile), rawCfgDb)
+                : path.resolve(defaultDbPath)
+    const repoPaths = new Map<string, string>()
+    const rawReg = isRecord(cfgObj?.['projectRegistry']) ? cfgObj['projectRegistry'] : undefined
+    if (rawReg !== undefined) {
+        for (const [ws, val] of Object.entries(rawReg)) {
+            if (isRecord(val) && typeof val['path'] === 'string' && val['path'].trim() !== '') {
+                repoPaths.set(ws, path.resolve(path.dirname(cfgFile), val['path'].trim()))
+            }
+        }
+    }
+    return { dbPath: resolvedDb, repoPaths }
+}
+
+function createExistingWorkspaceLookup(
+    adapter: DatabaseAdapter
+): (ws: string) => { keys: Set<string>; entryIds: Set<number> } {
+    const existingByWorkspace = new Map<string, { keys: Set<string>; entryIds: Set<number> }>()
+    return (ws: string) => {
+        const cached = existingByWorkspace.get(ws)
+        if (cached !== undefined) return cached
+        const { runs } = adapter.listAuditRuns({ workspaceId: ws, limit: 500 })
+        const keys = new Set<string>()
+        const entryIds = new Set<number>()
+        for (const r of runs) {
+            keys.add(`${r.auditKind}\0${r.headSha}`)
+            if (r.entryId !== null) entryIds.add(r.entryId)
+        }
+        const built = { keys, entryIds }
+        existingByWorkspace.set(ws, built)
+        return built
+    }
+}
+
+async function collectCandidates(
+    adapter: DatabaseAdapter,
+    repoPaths: ReadonlyMap<string, string>,
+    options: CliOptions
+): Promise<{ candidates: CandidateBackfillRun[]; skipped: Array<{ entryId: number; reason: string }> }> {
+    const { entries } = adapter.searchByDateRange('1970-01-01', '2999-12-31', {
+        entryType: 'project_decision',
+        tags: ['convergence'],
+        limit: options.limit,
+        ...(options.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
+    })
+    const getExisting = createExistingWorkspaceLookup(adapter)
+
+    const candidates: CandidateBackfillRun[] = []
+    const skipped: Array<{ entryId: number; reason: string }> = []
+    for (const entry of entries) {
+        const mappedKinds: string[] = []
+        for (const t of entry.tags) {
+            const mapped = mapTagToAuditKind(t)
+            if (mapped !== null && !mappedKinds.includes(mapped)) {
+                mappedKinds.push(mapped)
+            }
+        }
+        if (mappedKinds.length === 0) continue
+        const ws = (entry.workspaceId ?? '').trim()
+        if (ws === '' || ws === '*' || ws.toLowerCase() === 'default') {
+            skipped.push({ entryId: entry.id, reason: `Non-concrete workspace '${ws || 'default'}'` })
+            continue
+        }
+        const repoRoot = repoPaths.get(ws)
+        if (repoRoot === undefined || !fs.existsSync(repoRoot)) {
+            skipped.push({ entryId: entry.id, reason: `No local repo path registered for '${ws}'` })
+            continue
+        }
+        const rawSha = extractCandidateSha(entry.autoContext ?? null, entry.content)
+        if (rawSha === null) {
+            skipped.push({ entryId: entry.id, reason: 'No commit SHA found in auto_context or content' })
+            continue
+        }
+        let verifiedSha: string
+        try {
+            verifiedSha = await verifyGitCommitShaAsync(repoRoot, rawSha)
+        } catch {
+            skipped.push({ entryId: entry.id, reason: `Unresolvable commit SHA '${rawSha}'` })
+            continue
+        }
+        const existing = getExisting(ws)
+        for (const auditKind of mappedKinds) {
+            if (existing.entryIds.has(entry.id) || existing.keys.has(`${auditKind}\0${verifiedSha}`)) {
+                skipped.push({
+                    entryId: entry.id,
+                    reason: `Already recorded (${auditKind} @ ${verifiedSha.slice(0, 8)})`,
+                })
+                continue
+            }
+            candidates.push({
+                entryId: entry.id,
+                workspaceId: ws,
+                ...(typeof entry.projectNumber === 'number' ? { projectNumber: entry.projectNumber } : {}),
+                auditKind,
+                tier: inferAndValidateTier(auditKind, undefined),
+                scopePaths: ['*'],
+                headSha: verifiedSha,
+                passCount: 2,
+                outcome: 'converged',
+                auditedAt: entry.timestamp,
+            })
+        }
+    }
+    return { candidates, skipped }
+}
+
+export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<void> {
+    const options = parseCliArgs(rawArgv)
+    if (options.help) {
+        process.stdout.write(
+            'Usage: tsx scripts/backfill-audit-runs.ts [--apply] [--json] [--workspace <id>] [--config <path>] [--db <path>] [--limit <1..5000>]\n'
+        )
+        return
+    }
+    const { dbPath: cfgDbPath, repoPaths } = loadConfigAndRegistry(options.configPath)
+    const dbPath = options.dbPath ?? cfgDbPath
+    if (!fs.existsSync(dbPath)) {
+        throw new Error(`Database file does not exist: ${dbPath}`)
+    }
+    const adapter = new DatabaseAdapter(dbPath)
+    try {
+        await adapter.initialize()
+        const { candidates, skipped } = await collectCandidates(adapter, repoPaths, options)
+        const insertedIds: number[] = []
+        if (options.apply) {
+            for (const c of candidates) {
+                const rec = adapter.recordAuditRun({
+                    workspaceId: c.workspaceId,
+                    ...(c.projectNumber !== undefined ? { projectNumber: c.projectNumber } : {}),
+                    auditKind: c.auditKind,
+                    tier: c.tier,
+                    scopePaths: c.scopePaths,
+                    headSha: c.headSha,
+                    passCount: c.passCount,
+                    outcome: c.outcome,
+                    entryId: c.entryId,
+                    auditedAt: c.auditedAt,
+                })
+                insertedIds.push(rec.id)
+            }
+        }
+        const summary = {
+            mode: options.apply ? 'applied' : 'dry-run',
+            candidateCount: candidates.length,
+            insertedCount: insertedIds.length,
+            skippedCount: skipped.length,
+            candidates,
+            skipped,
+        }
+        if (options.json) {
+            process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
+        } else {
+            process.stdout.write(
+                `[${summary.mode}] candidates=${String(candidates.length)} inserted=${String(insertedIds.length)} skipped=${String(skipped.length)}\n`
+            )
+            for (const c of candidates) {
+                process.stdout.write(
+                    `  - entry=#${String(c.entryId)} ws=${c.workspaceId} kind=${c.auditKind} (${c.tier}) sha=${c.headSha.slice(0, 8)} at=${c.auditedAt}\n`
+                )
+            }
+        }
+    } finally {
+        adapter.close()
+    }
+}
+
+const isMain =
+    process.argv[1] !== undefined &&
+    path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase()
+
+if (isMain) {
+    runBackfillCli().catch((err: unknown) => {
+        process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
+        process.exitCode = 1
+    })
+}

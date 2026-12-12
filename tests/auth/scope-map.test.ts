@@ -76,6 +76,7 @@ describe('scope-map', () => {
                             'import_external',
                             'mark_anchors_stale',
                             'check_entry_staleness',
+                            'record_audit_run',
                         ].includes(tool)
                     ) {
                         expected = 'write'

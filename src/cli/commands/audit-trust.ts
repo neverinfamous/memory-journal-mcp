@@ -1,0 +1,287 @@
+/**
+ * Lightweight standalone Audit Trust Probe (`dist/cli/commands/audit-trust.js`).
+ *
+ * [BOUNDARY] Loaded in-process via `import()` on Node.js (`commit.ts`) and via a bounded `5s`
+ * `node .../dist/cli/commands/audit-trust.js --stdin-json` subprocess under Bun (since Bun cannot
+ * load Node's native SQLCipher addon in-process). Zero ONNX, Commander, or MCP SDK imports.
+ */
+
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
+import { normalizeAuditRepoPath } from '../../handlers/tools/audit-trust-paths.js'
+import {
+    BASELINE_TRUST_SCORE,
+    buildGitAncestrySnapshotAsync,
+    evaluateGitAuditTrust,
+} from '../../handlers/tools/audit-trust-scoring.js'
+import { logger } from '../../utils/logger.js'
+import { parseAuditProfileArray } from '../../utils/project-registry-guards.js'
+import { readCachedConfigObject, resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
+import { defaultDbPath } from '../default-paths.js'
+
+export interface StagedAuditTrustRequest {
+    cwd: string
+    workspaceId?: string | undefined
+    projectNumber?: number | undefined
+    configPath?: string | undefined
+    stagedPaths?: readonly string[] | undefined
+    modifiedPaths?: readonly string[] | undefined
+}
+
+export interface StagedAuditTrustResult {
+    trustScore: number
+    baselineScore: number
+    criticalBlocker: boolean
+    mode: 'git' | 'fast_baseline' | 'fallback'
+}
+
+const MAX_STDIN_JSON_BYTES = 262_144
+
+function fallbackResult(): StagedAuditTrustResult {
+    return {
+        trustScore: BASELINE_TRUST_SCORE,
+        baselineScore: BASELINE_TRUST_SCORE,
+        criticalBlocker: false,
+        mode: 'fallback',
+    }
+}
+
+function safeNormalizeRelPaths(paths: readonly string[] | undefined): string[] {
+    if (paths === undefined || paths.length === 0) return []
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const raw of paths) {
+        try {
+            const norm = normalizeAuditRepoPath(raw.replace(/\\/g, '/'), false)
+            if (!seen.has(norm)) {
+                seen.add(norm)
+                out.push(norm)
+            }
+        } catch {
+            // Skip non-repo-relative paths cleanly
+        }
+    }
+    return out
+}
+
+function discoverDefaultConfigPath(cwd: string): string {
+    const envCfg = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
+    if (envCfg !== undefined && envCfg !== '') return path.resolve(envCfg)
+    const home = os.homedir()
+    const candidates = [
+        path.join(cwd, 'memory-journal.config.yaml'),
+        path.join(cwd, 'memory-journal.config.yml'),
+        path.join(cwd, 'memory-journal.config.json'),
+        path.join(home, '.gemini', 'config', 'memory-journal.config.json'),
+        path.join(home, '.gemini', 'config', 'memory-journal.config.yaml'),
+        path.join(home, '.memory-journal', 'config.json'),
+    ]
+    for (const cand of candidates) {
+        if (fs.lstatSync(cand, { throwIfNoEntry: false }) !== undefined) return cand
+    }
+    return resolveRegistryConfigPath()
+}
+
+function parseEnvProjectRegistry(): Record<string, unknown> | undefined {
+    const raw = process.env['PROJECT_REGISTRY']?.trim()
+    if (raw === undefined || raw === '' || raw.length > 5 * 1024 * 1024) return undefined
+    try {
+        const parsed: unknown = JSON.parse(raw)
+        return isRecord(parsed) ? parsed : undefined
+    } catch {
+        return undefined
+    }
+}
+
+function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
+    dbPath: string | null
+    workspaceId: string | null
+    auditProfile: string[] | undefined
+} {
+    const hasExplicitConfig =
+        request.configPath !== undefined && request.configPath.trim() !== ''
+    const resolvedConfigFile = hasExplicitConfig
+        ? path.resolve(request.configPath?.trim() ?? '')
+        : discoverDefaultConfigPath(request.cwd)
+    let configObj: Record<string, unknown> | undefined
+    try {
+        configObj = readCachedConfigObject(resolvedConfigFile)
+    } catch {
+        configObj = undefined
+    }
+    const envDb = process.env['DB_PATH']?.trim()
+    const rawCfgDb =
+        (typeof configObj?.['db'] === 'string' && configObj['db'].trim() !== ''
+            ? configObj['db'].trim()
+            : undefined) ??
+        (typeof configObj?.['database'] === 'string' && configObj['database'].trim() !== ''
+            ? configObj['database'].trim()
+            : undefined) ??
+        (typeof configObj?.['dbPath'] === 'string' && configObj['dbPath'].trim() !== ''
+            ? configObj['dbPath'].trim()
+            : undefined)
+    const resolveCfgDb = (p: string): string =>
+        path.isAbsolute(p) ? p : path.resolve(path.dirname(resolvedConfigFile), p)
+    const candidateDb = hasExplicitConfig
+        ? rawCfgDb !== undefined
+            ? resolveCfgDb(rawCfgDb)
+            : envDb !== undefined && envDb !== ''
+              ? path.resolve(request.cwd, envDb)
+              : path.resolve(request.cwd, defaultDbPath)
+        : envDb !== undefined && envDb !== ''
+          ? path.resolve(request.cwd, envDb)
+          : rawCfgDb !== undefined
+            ? resolveCfgDb(rawCfgDb)
+            : path.resolve(request.cwd, defaultDbPath)
+    const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
+    const dbPath = dbStat !== undefined && !dbStat.isSymbolicLink() && dbStat.isFile() ? candidateDb : null
+
+    const rawReg =
+        (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
+        (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
+    let workspaceId = request.workspaceId?.trim() || null
+    let auditProfile: string[] | undefined
+    if (rawReg !== undefined) {
+        const cleanReg = createNullProtoRecord<{
+            path?: string
+            project_number?: number
+            audit_profile?: string[]
+        }>()
+        for (const [k, v] of Object.entries(rawReg)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
+            const prof = parseAuditProfileArray(v['audit_profile'])
+            cleanReg[k] = {
+                ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
+                ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
+                ...(prof !== undefined ? { audit_profile: prof } : {}),
+            }
+        }
+        if (workspaceId !== null) {
+            const canon = findCanonicalRegistryKey(workspaceId, cleanReg)
+            if (canon !== undefined) {
+                workspaceId = canon
+                auditProfile = cleanReg[canon]?.audit_profile
+            }
+        } else {
+            const matched = findBestMatchingPathEntry(request.cwd, cleanReg)
+            if (matched !== undefined) {
+                workspaceId = matched.workspaceId
+                auditProfile = cleanReg[matched.workspaceId]?.audit_profile
+            }
+        }
+    }
+    return { dbPath, workspaceId, auditProfile }
+}
+
+export async function resolveStagedAuditTrustInProcess(
+    request: StagedAuditTrustRequest
+): Promise<StagedAuditTrustResult> {
+    const prevLevel = logger.getLevel()
+    logger.setLevel('error')
+    try {
+        const cwd = path.resolve(request.cwd)
+        const { dbPath, workspaceId, auditProfile } = resolveProbeDbAndWorkspace({ ...request, cwd })
+        if (dbPath === null || workspaceId === null || workspaceId === '' || workspaceId === '*') {
+            return fallbackResult()
+        }
+        const db = new DatabaseAdapter(dbPath)
+        try {
+            await db.initialize()
+            const latestId = db.getLatestAuditRunId(workspaceId)
+            if (latestId === null) {
+                return {
+                    trustScore: BASELINE_TRUST_SCORE,
+                    baselineScore: BASELINE_TRUST_SCORE,
+                    criticalBlocker: false,
+                    mode: 'fast_baseline',
+                }
+            }
+            const runs = db.getRecentAuditRunsByKind(workspaceId, 16)
+            const snapshot = await buildGitAncestrySnapshotAsync(cwd, runs)
+            const stagedPaths = safeNormalizeRelPaths(request.stagedPaths)
+            const modifiedPaths = safeNormalizeRelPaths(request.modifiedPaths)
+            const evalRes = evaluateGitAuditTrust({
+                runs,
+                snapshot,
+                ...(auditProfile !== undefined ? { configuredProfile: auditProfile } : {}),
+                ...(stagedPaths.length > 0 ? { queryPaths: stagedPaths } : {}),
+                ...(modifiedPaths.length > 0 ? { pendingModifiedPaths: modifiedPaths } : {}),
+            })
+            return {
+                trustScore: evalRes.trustScore,
+                baselineScore: evalRes.baselineScore,
+                criticalBlocker: evalRes.criticalBlocker,
+                mode: 'git',
+            }
+        } finally {
+            db.close()
+        }
+    } catch {
+        return fallbackResult()
+    } finally {
+        logger.setLevel(prevLevel)
+    }
+}
+
+async function readBoundedStdin(): Promise<string> {
+    const chunks: Buffer[] = []
+    let total = 0
+    for await (const chunk of process.stdin) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf-8')
+        total += buf.length
+        if (total > MAX_STDIN_JSON_BYTES) {
+            throw new Error('stdin JSON payload exceeds 256KB cap')
+        }
+        chunks.push(buf)
+    }
+    return Buffer.concat(chunks).toString('utf-8')
+}
+
+async function runStdinJsonCli(): Promise<void> {
+    try {
+        const raw = await readBoundedStdin()
+        const parsed: unknown = JSON.parse(raw)
+        if (!isRecord(parsed) || typeof parsed['cwd'] !== 'string' || parsed['cwd'].trim() === '') {
+            process.stdout.write(`${JSON.stringify(fallbackResult())}\n`)
+            return
+        }
+        const res = await resolveStagedAuditTrustInProcess({
+            cwd: parsed['cwd'],
+            ...(typeof parsed['workspaceId'] === 'string' ? { workspaceId: parsed['workspaceId'] } : {}),
+            ...(typeof parsed['projectNumber'] === 'number' ? { projectNumber: parsed['projectNumber'] } : {}),
+            ...(typeof parsed['configPath'] === 'string' ? { configPath: parsed['configPath'] } : {}),
+            ...(Array.isArray(parsed['stagedPaths'])
+                ? { stagedPaths: parsed['stagedPaths'].filter((x): x is string => typeof x === 'string') }
+                : {}),
+            ...(Array.isArray(parsed['modifiedPaths'])
+                ? { modifiedPaths: parsed['modifiedPaths'].filter((x): x is string => typeof x === 'string') }
+                : {}),
+        })
+        process.stdout.write(`${JSON.stringify(res)}\n`)
+    } catch {
+        process.stdout.write(`${JSON.stringify(fallbackResult())}\n`)
+    }
+}
+
+function isDirectCliEntrypoint(): boolean {
+    const argv1 = process.argv[1]
+    if (argv1 === undefined || !process.argv.includes('--stdin-json')) return false
+    try {
+        const selfPath = path.resolve(fileURLToPath(import.meta.url))
+        const targetPath = path.resolve(argv1)
+        return process.platform === 'win32'
+            ? selfPath.toLowerCase() === targetPath.toLowerCase()
+            : selfPath === targetPath
+    } catch {
+        return false
+    }
+}
+
+if (isDirectCliEntrypoint()) {
+    void runStdinJsonCli()
+}

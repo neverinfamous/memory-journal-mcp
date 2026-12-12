@@ -2,8 +2,10 @@ import type { ToolDefinition, ToolContext, ProjectRegistryEntry } from '../../..
 import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import {
+    MAX_AUDIT_PROFILE_ITEMS,
     PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
+    parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
@@ -114,6 +116,22 @@ export function applyDefaultsChange(
     }
 }
 
+export function validateOptionalAuditProfile(
+    raw: readonly string[] | undefined
+): { profile?: string[]; error?: Record<string, unknown> } {
+    if (raw === undefined) return {}
+    const parsed = parseAuditProfileArray(raw)
+    if (parsed === undefined) {
+        return {
+            error: projectValidationError(
+                `Invalid audit_profile: expected 1..${String(MAX_AUDIT_PROFILE_ITEMS)} lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/.`,
+                'Pass 1..32 lowercase hyphenated audit slugs (e.g. ["doc-audit", "briefing-audit"]).'
+            ),
+        }
+    }
+    return { profile: parsed }
+}
+
 function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     if (!isRecord(val)) return undefined
     const entry: RawRegistryEntry = {
@@ -122,7 +140,15 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
-        if (k === 'path' || k === 'project_number' || k === 'id' || k === 'description') continue
+        if (
+            k === 'path' ||
+            k === 'project_number' ||
+            k === 'id' ||
+            k === 'description' ||
+            k === 'audit_profile'
+        ) {
+            continue
+        }
         Object.defineProperty(entry, k, {
             value: val[k],
             enumerable: true,
@@ -133,6 +159,8 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     if (typeof val['project_number'] === 'number') entry.project_number = val['project_number']
     if (typeof val['id'] === 'number') entry.id = val['id']
     if (typeof val['description'] === 'string') entry.description = val['description']
+    const profile = parseAuditProfileArray(val['audit_profile'])
+    if (profile !== undefined) entry.audit_profile = profile
     return entry
 }
 

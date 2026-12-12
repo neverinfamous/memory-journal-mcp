@@ -7,6 +7,7 @@
 import type { InternalPromptDef } from './index.js'
 import {
     AUDIT_PROMPT_REVISION,
+    buildAuditCommitAndRunStep,
     buildAuditPromptDefinition,
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
@@ -41,8 +42,7 @@ ${languageSection}
 3. Present findings table alongside ${buildClosedLoopProposalGuidance('adversarial-audit-security')}
 4. Await approval before applying fixes. Diagnostic scans are part of the audit; do not edit project files until the user approves the plan.
 5. After approval, apply fixes (replacing brittle multi-token regex guards with single-pass lexers/IRs, declarative \`argv[]\` scanners, or AST/standard parsers), update or prune adjacent comments/JSDoc/docstrings (adding concise \`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\` AOC notes where needed, keeping public/vendored files path-neutral and files \`<= 500\` lines), run the target language's sequential linter, type/compiler check, and targeted security regression tests (deferring full suites until final convergence), and update \`SECURITY.md\` if controls changed. ${buildClosedLoopApplySentence()}
-6. Commit with the target repository's own commit helper when one exists. Do not add an audit plan file to the repository.
-**Rule**: If you don't make changes, do not commit.
+${buildAuditCommitAndRunStep(6, 'security')}
 
 If the Prior security audits section below resolved to \`default\` or a fallback workspace not matching the target repo, query once by tag \`security-audit\` in \`readonly: true\` mode for the target repo's registered \`workspace_id\` and \`project_number\`.
 

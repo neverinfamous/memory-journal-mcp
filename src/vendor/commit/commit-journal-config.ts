@@ -13,6 +13,8 @@ const FORBIDDEN_REGISTRY_KEYS: ReadonlySet<string> = new Set([
   '*',
 ]);
 
+const AUDIT_PROFILE_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/;
+
 const projectRegistryEntrySchema = z.object({
   path: z.string().trim().min(1),
   project_number: z
@@ -20,6 +22,12 @@ const projectRegistryEntrySchema = z.object({
     .int()
     .positive()
     .refine((n) => Number.isSafeInteger(n))
+    .optional(),
+  audit_profile: z
+    .array(z.string().trim().toLowerCase().regex(AUDIT_PROFILE_SLUG_RE))
+    .min(1)
+    .max(32)
+    .transform((arr) => Array.from(new Set(arr)))
     .optional(),
 });
 
@@ -31,6 +39,7 @@ export interface NormalizedRegistryEntry {
   normalizedPath: string;
   canonicalNormalizedPath?: string;
   projectNumber?: number;
+  auditProfile?: readonly string[];
 }
 
 interface CachedConfigEntry {
@@ -166,6 +175,7 @@ function buildNormalizedEntries(
         ? { canonicalNormalizedPath: paths.canonicalNormalizedPath }
         : {}),
       ...(entry.project_number !== undefined ? { projectNumber: entry.project_number } : {}),
+      ...(entry.audit_profile !== undefined ? { auditProfile: entry.audit_profile } : {}),
     };
   });
 }

@@ -134,10 +134,51 @@ export function applyStandardFixes6(file, fixedContent) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## 1\. Zod Boundary & Type Mismatch Matrix[\s\S]*$/, githubPart1Body);
   }
+  if (file === 'test-tool-group-git-part3.md') {
+    fixedContent = fixedContent.replace(
+      /\*\*Scope:\*\* [^\n]+/,
+      '**Scope:** Deterministic verification of Git Audit-Driven Trust (`get_audit_trust`, `list_audit_runs`, `record_audit_run`) against strict error handling constraints.'
+    );
+    const gitPart3Body = [
+      '## 1. Zod Boundary & Type Mismatch Matrix',
+      '',
+      '> [!NOTE]',
+      '> - **Test DB & Registered Scope**: Pass `use_test_db: true` on EVERY live Direct MCP call (`record_audit_run`, `get_audit_trust`, `list_audit_runs`). `record_audit_run` requires an explicit registered `(workspace_id, project_number)` pair (e.g., `workspace_id: "memory-journal-mcp", project_number: 5`, verifying `head_sha` against the local git repository and checking same-workspace active `entry_id` ownership inside an `.immediate()` transaction).',
+      '> - **Client / `PreToolUse` Pre-Validation**: Verify raw `{}` (`record_audit_run`) and non-string type mismatches via `tests/e2e/zod-sweep.spec.ts`, `tests/e2e/numeric-coercion.spec.ts`, `tests/e2e/stdio-transport.spec.ts`, and `tests/handlers/audit-trust.test.ts`.',
+      '',
+      '| Tool               | Happy Path                                                                                                                                                              | Domain Error Test                                                                                                                                                                                                                            | Zod Empty Param (`{}`)                                                                                          | Zod Type Mismatch                                                                                                           |',
+      '| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |',
+      '| `get_audit_trust`  | Evaluate workspace/path trust (`workspace_id: "memory-journal-mcp", project_number: 5`, `paths: ["src/index.ts"]`) -> `{ success: true, trust_score, by_audit_kind }`   | Blank `workspace_id: "   "` / `repo: ""`, `workspace_id: "*"`, mismatched `project_number: 999`, `paths: ["../secret"]` / `["//server/share"]` / `["a:ads"]`, conflicting `workspace_id`/`workspaceId` (`VALIDATION_ERROR`)                  | Succeeds in registered repo CWD (`mode: "git"` or `"db_only"`); rejects with `VALIDATION_ERROR` when unresolved | `project_number: "abc"`, `unknown_key: "abc"` (`VALIDATION_ERROR`); `paths: 123`, `workspace_id: 123` (`stdio-transport`)    |',
+      '| `list_audit_runs`  | List recorded runs (`workspace_id: "memory-journal-mcp", project_number: 5, limit: 10`, optional `audit_kind: "code-quality"`, `tier: "core"`, `outcome: "converged"`)   | `limit: 0` / `201`, invalid `audit_kind: "BAD SLUG"`, `tier: "invalid"`, `outcome: "invalid"`, blank `workspace_id: "   "`, `workspace_id: "*"`, conflicting `audit_kind`/`kind` (`VALIDATION_ERROR`)                                         | Succeeds when default workspace resolves (`limit: 25`); rejects with `VALIDATION_ERROR` when unresolved         | `limit: "abc"`, `project_number: "abc"`, `unknown_key: "abc"` (`VALIDATION_ERROR`); `audit_kind: 123` (`stdio-transport`)    |',
+      '| `record_audit_run` | Record verified run (`workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: "HEAD~0"<40-hex>, pass_count: 2, outcome: "converged"`) | `converged` with `pass_count: 1` or non-zero `open_counts`, `findings_open` with all-zero `open_counts`, unresolvable `head_sha`, `scope_paths: ["../etc"]` / `["C:/x"]` / `["a:ads"]`, foreign/missing `entry_id` (`RESOURCE_NOT_FOUND`), `workspace_id: "*"` / `"test-ws"` (`VALIDATION_ERROR`) | `VALIDATION_ERROR` (`workspace_id`, `project_number`, `audit_kind`, `head_sha`, `pass_count`, `outcome` required; `zod-sweep`) | `pass_count: "abc"`, `project_number: "abc"`, `entry_id: "abc"`, `unknown_key: "abc"` (`VALIDATION_ERROR`) |',
+      '',
+      '### Specific Domain Checks',
+      '',
+      '- **Monotonic Outcome & Tier Rules**: `outcome: "converged"` requires `pass_count >= 2` and `0` open findings; `outcome: "passed"` requires `0` open findings; `outcome: "findings_open"` requires `>= 1` open finding; Big Four (`code-quality`, `comments`, `performance`, `security`) enforce `tier: "core"` while `*-audit` domain slugs enforce `tier: "domain"` or `"supplementary"`.',
+      '- **Same-Workspace `entry_id` Ownership & Path Safety**: Passing a nonexistent, soft-deleted, or cross-workspace `entry_id` fails closed with `RESOURCE_NOT_FOUND` inside the `.immediate()` transaction; `scope_paths` and `paths` reject `..`, leading `/`, backslashes, drive letters, UNC prefixes, ADS colons, and control characters with `VALIDATION_ERROR`.',
+      '',
+      '## 2. Integrity & Boundary Testing',
+      '',
+      '| Test                                 | Action                                                                                                                                                                                             | Verification                                                                                                                                      |',
+      '| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |',
+      '| Audit Run Lifecycle & Trust Rollup   | Resolve current `HEAD` SHA via `get_commit_history({ repo: "memory-journal-mcp", maxCount: 1, use_test_db: true })`, call `record_audit_run` (`use_test_db: true`), `list_audit_runs`, and `get_audit_trust` (`paths: ["package.json"]`) | Run persists in isolated test DB (`id`, canonical 40-char `head_sha`), `list_audit_runs` filters by `audit_kind`/`tier`/`outcome`, and `get_audit_trust` reflects increased `trust_score`. |',
+      '| Monotonic Outcomes & Scope Isolation | Test `record_audit_run` with `outcome: "converged", pass_count: 1`, `outcome: "passed", open_counts: { low: 1 }`, `outcome: "findings_open", open_counts: {}`, `workspace_id: "*"` / `"test-ws"`, and foreign/nonexistent `entry_id: 999999` | Foreign/missing `entry_id` returns `RESOURCE_NOT_FOUND`; monotonic, wildcard, and unregistered-scope violations return `VALIDATION_ERROR` without raw `-32602` leakage. |',
+      '| Path Traversal & Wire Parity         | Call `record_audit_run` / `get_audit_trust` / `list_audit_runs` with `scope_paths: ["../etc/passwd"]`, `paths: ["//host/share", "file:ads"]`, conflicting aliases (`audit_kind`+`kind`, `head_sha`+`headSha`), numeric strings (`"abc"`), and `unknown_key: 1` | Every unsafe path, conflicting alias, numeric mismatch, and unknown `.strict()` key fails closed with `VALIDATION_ERROR` and zero raw `-32602` frames. |',
+      '',
+      '## Success Criteria',
+      '',
+      '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+      '',
+      '- All 3 git-part3 tools (`get_audit_trust`, `list_audit_runs`, `record_audit_run`) function correctly via direct MCP (`use_test_db: true`) and return structured `{ success: false }` handler errors without raw `-32602` leakage.',
+      '- Monotonic outcome rules, registered `(workspace_id, project_number)` pairing, same-workspace active `entry_id` ownership (`RESOURCE_NOT_FOUND`), and `head_sha` verification hold fail-closed.',
+      '- Repo-relative POSIX path validation blocks `..`, absolute/drive paths, backslashes, UNC prefixes, ADS colons, and control characters across `scope_paths` and `paths`.',
+    ].join('\n');
+    fixedContent = fixedContent.replace(/## 1\. Zod Boundary & Type Mismatch Matrix[\s\S]*$/, gitPart3Body);
+  }
   if (file === 'test-schemas.md') {
     fixedContent = fixedContent.replace(
-      /\*\*Scope:\*\* Verify all (?:108|109) outputSchema tools return `structuredContent` \(not raw text\)\. `mj_execute_code` is intentionally excluded \((?:109|110) total tools\)/,
-      '**Scope:** Verify all 111 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (112 total tools)'
+      /\*\*Scope:\*\* Verify all (?:108|109|111|114) outputSchema tools return `structuredContent` \(not raw text\)\. `mj_execute_code` is intentionally excluded \((?:109|110|112|115) total tools\)/,
+      '**Scope:** Verify all 114 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (115 total tools)'
     );
   }
   if (file === 'test-tool-group-github-part2.md') {

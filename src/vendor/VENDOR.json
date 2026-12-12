@@ -189,6 +189,7 @@
     "commit": {
       "source": ".agents/scripts",
       "files": [
+        "commit-audit-trust.ts",
         "commit-cli-help.ts",
         "commit-cli-normalize.ts",
         "commit-cli-schema.ts",
@@ -197,11 +198,12 @@
         "commit-journal-config.ts",
         "commit-journal.ts",
         "commit-security.ts",
+        "commit-stage.ts",
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-08T10:21:41.662Z",
-      "syncedFromCommit": "4186a6f046a87058b0e2b776a4565aa9616cf90b"
+      "syncedAt": "2026-12-12T13:35:08.340Z",
+      "syncedFromCommit": "deb0b8a4d155054aff953954a67548d477f19311"
     }
   }
 }

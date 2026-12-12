@@ -16,8 +16,10 @@ import type {
     CreateTeamEntryInput as BaseCreateTeamEntryInput,
 } from '../../types/index.js'
 import type { IDatabaseVectorAndAdminAdapter } from './vector-and-admin-interfaces.js'
+import type { IDatabaseAuditRunsAdapter } from './audit-runs-interfaces.js'
 
 export type * from './vector-and-admin-interfaces.js'
+export type * from './audit-runs-interfaces.js'
 
 export type CreateEntryInput = Omit<BaseCreateEntryInput, 'anchors'> & {
     anchors?: { anchorPath: string; anchorType: string; status?: string | undefined }[] | undefined
@@ -114,7 +116,9 @@ export interface IDatabaseConnection {
 /**
  * The public facade representing the capabilities of any memory-journal DB adapter
  */
-export interface IDatabaseAdapter extends IDatabaseVectorAndAdminAdapter {
+export interface IDatabaseAdapter
+    extends IDatabaseVectorAndAdminAdapter,
+        IDatabaseAuditRunsAdapter {
     initialize(): Promise<void>
     applyTeamSchema(): void
     flushSave(): void

@@ -94,7 +94,11 @@ export function assertConsistentGitScope(
     const owners = Object.entries(registry)
         .filter(([, entry]) => entry.project_number === pNum)
         .map(([key]) => key)
-    if (trimmedRawTarget.toLowerCase() === 'default' && owners.length > 0) {
+    if (
+        trimmedRawTarget.toLowerCase() === 'default' &&
+        owners.length > 0 &&
+        !owners.some((o) => o.toLowerCase() === 'default')
+    ) {
         throw new ValidationError(
             `project_number ${String(pNum)} belongs to workspace '${owners[0] ?? ''}', not 'default'.`
         )

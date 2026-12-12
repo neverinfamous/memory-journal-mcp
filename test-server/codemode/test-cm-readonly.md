@@ -35,6 +35,8 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 | Get recent entries | `return await mj.core.getRecentEntries({workspace_id: "test-ws", limit: 2});`               | `{ count, entries }` returned |
 | Search entries     | `return await mj.search.searchEntries({workspace_id: "test-ws", query: "test", limit: 2});` | `{ count, entries }` returned |
 | Get statistics     | `return await mj.analytics.getStatistics({});`                                        | data returned                 |
+| Get audit trust    | `return await mj.git.getAuditTrust({ workspace_id: "memory-journal-mcp", project_number: 5 });` | `{ success: true, trust_score }` returned |
+| List audit runs    | `return await mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, limit: 5 });` | `{ success: true, runs }` returned |
 | Help still works   | `return await mj.help();`                                                             | Groups and methods listed     |
 
 ### 18.2 Write Operations Blocked
@@ -45,6 +47,7 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 | Update entry blocked | `return await mj.admin.updateEntry({entry_id: 1, content: "fail"});`       | ⚠️ Verify: blocked or error                                         |
 | Delete entry blocked | `return await mj.admin.deleteEntry({entry_id: 999999, expected_version: 1});` | ⚠️ Verify: blocked or error                                       |
 | Unlink entry blocked | `return await mj.relationships.unlinkEntries({workspace_id: "test-ws", from_entry_id: 1, to_entry_id: 2});` | ⚠️ Verify: blocked or error (`readOnlyHint: false`)               |
+| Record audit blocked | `return await mj.git.recordAuditRun({workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: "abcdef1", pass_count: 2, outcome: "converged"});` | ⚠️ Verify: blocked in `readonly: true` (and simulated without persisting under `dry_run: true`) |
 
 ### 18.3 Default Mode Allows Writes
 
@@ -64,8 +67,8 @@ Test the readonly mode enforcement: read operations succeed, write operations ar
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- `readonly: true` allows read operations (getRecentEntries, searchEntries, getStatistics)
-- `readonly: true` blocks or errors on write operations (createEntry, updateEntry, deleteEntry, unlinkEntries)
+- `readonly: true` allows read operations (getRecentEntries, searchEntries, getStatistics, getAuditTrust, listAuditRuns)
+- `readonly: true` blocks or errors on write operations (createEntry, updateEntry, deleteEntry, unlinkEntries, recordAuditRun), and `dry_run: true` simulates `recordAuditRun` without persisting
 - `readonly: false` (default) allows both read and write operations
 - `mj.help()` still works in readonly mode
 - Test artifact created in 18.3 is successfully deleted in 18.4

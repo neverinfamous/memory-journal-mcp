@@ -29,6 +29,7 @@ const GIT_METHODS = new Set([
     'get_commit_history', 'getCommitHistory', 'search_commits', 'searchCommits',
     'get_release_info', 'getReleaseInfo', 'get_unreleased_commits', 'getUnreleasedCommits',
     'analyze_commit_patterns', 'analyzeCommitPatterns', 'check_entry_staleness', 'checkEntryStaleness',
+    'record_audit_run', 'recordAuditRun', 'get_audit_trust', 'getAuditTrust', 'list_audit_runs', 'listAuditRuns',
 ])
 
 const WORKSPACE_POSITIONAL_KEYS = new Set(['workspace_id', 'workspaceId'])

@@ -12,6 +12,7 @@
 | Script | Purpose | Execution Pattern |
 |--------|---------|-------------------|
 | `commit.ts` | Vendored conventional commit wrapper and Memory Journal linker CLI (delegates to `src/vendor/commit/commit.js`). | `pnpm run commit` / `pnpm exec tsx scripts/commit.ts` |
+| `backfill-audit-runs.ts` | Idempotent historical `audit_runs` backfill from SHA-anchored audit journal entries (dry-run by default; pass `--apply`, `--workspace <id>`, `--config <path>`, `--db <path>`, `--limit <n>`, `--json`). | `pnpm exec tsx scripts/backfill-audit-runs.ts [--apply] [--json]` |
 | `update-badges.ts` | Scans test outputs to generate coverage and E2E badges, updates `README.md` and `DOCKER_README.md`, and locally auto-commits modified badge files when run outside `GITHUB_ACTIONS`. | `pnpm exec tsx scripts/update-badges.ts` |
 | `run-checks.ts` | Core diagnostic runner. Executes 4 checks when run without a target: ESLint + file-length ceiling check (`<= 500` lines), TypeScript `tsgo --noEmit` typecheck (default, `tsconfig.scripts.json`, and `tsconfig.bench.json`), `update-code-map.ts` code-map generation, and `check-unassigned-entries.ts` workspace isolation validation. | `pnpm exec tsx scripts/run-checks.ts [lint\|typecheck] [--no-cache]` |
 | `update-code-map.ts` | Analyzes source code to regenerate `test-server/code-map.md` with accurate prompt, tool, and resource tables. | `pnpm run generate:code-map` |
