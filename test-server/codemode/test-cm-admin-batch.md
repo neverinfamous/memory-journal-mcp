@@ -74,6 +74,7 @@ return {
   bCreateSuccess: bCreated.success,
   bCreateCount: bCreated.entryIds?.length === 2,
   bUpdateSuccess: bUpdated.success,
+  badAutoIndexRejected: bBadAutoIndex.code === 'VALIDATION_ERROR',
   bDeleteSuccess: bDeleted.success,
   bDeleteCount: bDeleted.deletedCount === 2,
   aliasSuccess: bAliasCreated.success
@@ -85,6 +86,7 @@ return {
 | `bCreateSuccess`   | `true`   |
 | `bCreateCount`     | `true`   |
 | `bUpdateSuccess`   | `true`   |
+| `badAutoIndexRejected` | `true` |
 | `bDeleteSuccess`   | `true`   |
 | `bDeleteCount`     | `true`   |
 | `aliasSuccess`     | `true`   |

@@ -143,6 +143,7 @@ const hasCursor = typeof pag1.next_cursor === 'string'
 
 return {
   updateSuccess: updated.success,
+  badAutoIndexRejected: badAutoIndex.code === 'VALIDATION_ERROR',
   contentUpdated: verify.entry?.content === 'CM4 updated team content',
   typeUpdated: verify.entry?.entryType === 'technical_note',
   mergeSuccess: merged.success,
@@ -161,6 +162,7 @@ return {
 | Check               | Expected |
 | ------------------- | -------- |
 | `updateSuccess`     | `true`   |
+| `badAutoIndexRejected` | `true` |
 | `contentUpdated`    | `true`   |
 | `typeUpdated`       | `true`   |
 | `mergeSuccess`      | `true`   |

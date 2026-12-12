@@ -129,8 +129,8 @@ return {
 | `forcedFtsCount`         | ≥ 1                               |
 | `crossTeamCount`         | ≥ 1                               |
 | `crossTeamSpecificCount` | ≥ 1                               |
-
 | `detailHasEntry`         | `true`                            |
+| `detailWithSessionOk`    | `true`                            |
 | `tagCount`               | ≥ 1                               |
 
 ## Success Criteria
