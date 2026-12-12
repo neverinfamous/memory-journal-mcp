@@ -93,13 +93,22 @@ describe('TokenValidator', () => {
             ).toThrow(/JWKS URI origin.*does not match Issuer origin/)
         })
 
-        it('should allow loopback for issuer and jwksUri', () => {
+        it('should allow loopback for issuer and jwksUri only when opted in', () => {
             expect(
                 () =>
                     new TokenValidator({
                         jwksUri: 'http://localhost:8080/.well-known/jwks.json',
                         issuer: 'http://localhost:8080',
                         audience: 'memory-journal-mcp',
+                    })
+            ).toThrow(/HTTPS/)
+            expect(
+                () =>
+                    new TokenValidator({
+                        jwksUri: 'http://localhost:8080/.well-known/jwks.json',
+                        issuer: 'http://localhost:8080',
+                        audience: 'memory-journal-mcp',
+                        allowPlaintextLoopback: true,
                     })
             ).not.toThrow()
             expect(
@@ -108,6 +117,7 @@ describe('TokenValidator', () => {
                         jwksUri: 'http://127.0.0.1:8080/.well-known/jwks.json',
                         issuer: 'http://127.0.0.1:8080',
                         audience: 'memory-journal-mcp',
+                        allowPlaintextLoopback: true,
                     })
             ).not.toThrow()
         })

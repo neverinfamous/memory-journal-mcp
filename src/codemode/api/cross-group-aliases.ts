@@ -28,6 +28,8 @@ export interface CrossGroupAliasesContext {
     team: GroupApiRecord
     git: GroupApiRecord
     registryProvider?: ProjectRegistryProvider
+    /** Skip pre-dispatch enrichment when caller authorizes/RBAC-checks in secure-dispatcher first. */
+    deferEntryEnrichment?: boolean
     copyFnSchema(source: (...args: unknown[]) => Promise<unknown>, wrapper: (...args: unknown[]) => Promise<unknown>): void
     getToolDefinition?(methodName: string): ToolDefinition | undefined
 }
@@ -163,7 +165,7 @@ export function enrichEntryRecord(
     }
 }
 
-function enrichEntryParamsAndBatch(
+export function enrichEntryParamsAndBatch(
     params: Record<string, unknown>,
     registryProvider: ProjectRegistryProvider | undefined
 ): void {
@@ -211,6 +213,10 @@ function replaceGroupFn(
 ): void {
     const origFn = group[methodName]
     if (!origFn) return
+    if (ctx.deferEntryEnrichment === true) {
+        if (extraAlias !== undefined) group[extraAlias] = origFn
+        return
+    }
     const wrappedFn = wrapEntryCreatorFn(origFn, ctx)
     for (const key of Object.keys(group)) {
         if (group[key] === origFn) group[key] = wrappedFn

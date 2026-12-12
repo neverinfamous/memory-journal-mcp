@@ -166,6 +166,7 @@ export class JournalApi {
             team: this.team,
             git: this.git,
             ...(this.registryProvider !== undefined ? { registryProvider: this.registryProvider } : {}),
+            ...(this.hasDispatcher ? { deferEntryEnrichment: true } : {}),
             copyFnSchema: (source, wrapper) => {
                 this.copyFnSchema(source, wrapper)
             },

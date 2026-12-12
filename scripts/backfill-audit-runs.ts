@@ -11,6 +11,7 @@ import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { withScopedSqlCipherEnv } from '../src/cli/commands/audit-trust.js'
+import { formatCliError } from '../src/cli/commands/cli-output.js'
 import { defaultDbPath } from '../src/cli/default-paths.js'
 import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
 import {
@@ -382,7 +383,7 @@ const isMain =
 
 if (isMain) {
     runBackfillCli().catch((err: unknown) => {
-        process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
+        process.stderr.write(`${formatCliError(err)}\n`)
         process.exitCode = 1
     })
 }

@@ -185,17 +185,21 @@ interface InputBoundsTraversalState {
     active: WeakSet<object> | undefined
 }
 
+const MAX_TOOL_INPUT_DEPTH = 64
+
 function pushObjectChildren(
     cur: object,
     stack: unknown[],
     state: InputBoundsTraversalState
-): void {
-    if (cur === state.root) return
+): boolean {
+    if (cur === state.root) return false
     state.active ??= new WeakSet([state.root])
     state.ancestors ??= []
+    if (state.ancestors.length >= MAX_TOOL_INPUT_DEPTH) return true
     state.active.add(cur)
     state.ancestors.push(cur)
     stack.push(POP_ANCESTOR)
+    return false
 }
 
 function visitNativeErrorNode(
@@ -210,7 +214,7 @@ function visitNativeErrorNode(
     const stkCost = typeof stk === 'string' && stk.length > 65_536 ? maxElements + 1 : 0
     state.count += 1 + msgCost + stkCost
     if (state.count > maxElements) return true
-    pushObjectChildren(cur, stack, state)
+    if (pushObjectChildren(cur, stack, state)) return true
     const cause: unknown = Reflect.get(cur, 'cause')
     if (cause !== null && typeof cause === 'object') stack.push(cause)
     const aggErrors: unknown = Reflect.get(cur, 'errors')
@@ -229,7 +233,7 @@ function visitInputContainerNode(
         const arrLen = safeNonNegativeInt(cur.length)
         state.count += 1 + arrLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, state)
+        if (pushObjectChildren(cur, stack, state)) return true
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, arrLen)
         if (state.count > maxElements) return true
         const arr = cur as readonly unknown[]
@@ -244,7 +248,7 @@ function visitInputContainerNode(
     if (boxedStrLen !== null) {
         state.count += 1 + boxedStrLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, state)
+        if (pushObjectChildren(cur, stack, state)) return true
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, boxedStrLen)
         return state.count > maxElements
     }
@@ -252,7 +256,7 @@ function visitInputContainerNode(
     if (typedLen !== null) {
         state.count += 1 + typedLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, state)
+        if (pushObjectChildren(cur, stack, state)) return true
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count, typedLen)
         return state.count > maxElements
     }
@@ -260,7 +264,7 @@ function visitInputContainerNode(
     if (byteLen !== null) {
         state.count += 1 + byteLen
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, state)
+        if (pushObjectChildren(cur, stack, state)) return true
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         return state.count > maxElements
     }
@@ -268,7 +272,7 @@ function visitInputContainerNode(
     if (mapData !== null) {
         state.count += 1 + mapData.size * 2
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, state)
+        if (pushObjectChildren(cur, stack, state)) return true
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         if (state.count > maxElements) return true
         for (const [k, v] of mapData.entries) {
@@ -281,7 +285,7 @@ function visitInputContainerNode(
     if (setData !== null) {
         state.count += 1 + setData.size
         if (state.count > maxElements) return true
-        pushObjectChildren(cur, stack, state)
+        if (pushObjectChildren(cur, stack, state)) return true
         state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)
         if (state.count > maxElements) return true
         for (const item of setData.values) {
@@ -290,7 +294,7 @@ function visitInputContainerNode(
         return false
     }
     if (Error.isError(cur)) return visitNativeErrorNode(cur, maxElements, state, stack)
-    pushObjectChildren(cur, stack, state)
+    if (pushObjectChildren(cur, stack, state)) return true
     state.count += 1
     if (state.count > maxElements) return true
     state.count += pushOwnObjectKeys(cur, stack, maxElements - state.count)

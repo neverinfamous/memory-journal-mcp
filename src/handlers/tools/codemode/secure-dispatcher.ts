@@ -6,6 +6,7 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { classifyUseTestDbKey, isUseTestDbKey } from '../../../utils/use-test-db-key.js'
 import { markFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
+import { enrichEntryParamsAndBatch } from '../../../codemode/api/cross-group-aliases.js'
 import { injectProjectNames } from '../index.js'
 import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
 import { wrapWithMetrics } from '../../../observability/index.js'
@@ -35,6 +36,9 @@ const MUTATING_TOOL_NAMES = new Set([
     'create_entry', 'update_entry', 'delete_entry', 'restore_entry',
     'batch_create_entries', 'batch_update_entries', 'batch_delete_entries',
     'team_add_member', 'team_update_member_role', 'team_remove_member',
+])
+const ENTRY_CREATOR_TOOLS = new Set([
+    'create_entry', 'team_create_entry', 'batch_create_entries', 'team_batch_create_entries',
 ])
 
 function notifySubscriptionsIfMutated(
@@ -325,6 +329,14 @@ async function executeDispatcherCall(
         assertToolAccessAndMaintenance(tool, sessionContext)
         const modeBlockErr = checkDispatcherModeBlock(tool, sessionContext, rpcOverrides?.readonly)
         if (modeBlockErr !== undefined) return modeBlockErr
+        if (ENTRY_CREATOR_TOOLS.has(tool.name) && isRecord(cleanToolParams)) {
+            try {
+                if (tool.group === 'team') enforceTeamToolRbac(sessionContext, tool, cleanToolParams)
+                enrichEntryParamsAndBatch(cleanToolParams, () => reg)
+            } catch (err: unknown) {
+                return formatHandlerError(err)
+            }
+        }
 
         const normalized = await normalizeDispatchParams(tool, cleanToolParams, {
             sessionContext,

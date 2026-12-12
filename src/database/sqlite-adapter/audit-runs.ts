@@ -5,6 +5,7 @@ import {
     ResourceNotFoundError,
     ValidationError,
 } from '../../types/errors.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import type {
@@ -148,7 +149,7 @@ export class AuditRunsManager {
 
     recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
         const workspaceId = input.workspaceId.trim()
-        if (workspaceId === '' || workspaceId === '*') {
+        if (workspaceId === '' || workspaceId === '*' || isForbiddenProjectKey(workspaceId)) {
             throw new ValidationError(
                 'record_audit_run requires a concrete non-wildcard workspace_id.'
             )

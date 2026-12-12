@@ -128,7 +128,7 @@ export function promoteAliasField(
     sameFn?: (a: unknown, b: unknown) => boolean,
     omittedKeys?: Set<string>
 ): void {
-    const a = raw[snake]
+    const a = out[snake] !== undefined ? out[snake] : raw[snake]
     const b = raw[camel]
     if (a !== undefined && b !== undefined) {
         const equal = sameFn !== undefined ? sameFn(a, b) : JSON.stringify(a) === JSON.stringify(b)

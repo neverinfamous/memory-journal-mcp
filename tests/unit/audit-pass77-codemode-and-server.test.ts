@@ -404,8 +404,8 @@ describe('Pass 77 Audit — Code Mode, Server Config, Proxies & Prompts', () => 
         expect(execErr).toBeInstanceOf(Error)
         expect(splitSqlValueList('`col,1`, 2, "a,b"')).toEqual(['`col,1`', '2', '"a,b"'])
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass174')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-12-audit-pass174')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass175')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-12-audit-pass175')
         const def = getCodeQualityAuditPromptDefinition()
         await def.handler(
             { target: 'memory-journal-mcp' },

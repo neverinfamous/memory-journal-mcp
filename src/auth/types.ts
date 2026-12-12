@@ -260,6 +260,9 @@ export interface TokenValidatorConfig {
 
     /** Supported algorithms (default: ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'EdDSA']) */
     algorithms?: string[] | undefined
+
+    /** Explicitly allow plaintext HTTP for loopback issuer/JWKS hosts (default: false) */
+    allowPlaintextLoopback?: boolean | undefined
 }
 
 /**

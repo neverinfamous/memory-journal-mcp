@@ -87,13 +87,13 @@ function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {
             const len = readIntrinsicSlotNumber(val, typedArrayLengthDesc)
             const byteLen = readIntrinsicSlotNumber(val, typedArrayByteLengthDesc)
             const backingLen = readIntrinsicBackingByteLength(val, typedArrayBufferDesc)
-            consumeUnwrapBudget(budget, Math.max(len, byteLen, backingLen))
+            consumeUnwrapBudget(budget, Math.max(1, len, byteLen, backingLen))
             return true
         }
         if (utilTypes.isDataView(val)) {
             const byteLen = readIntrinsicSlotNumber(val, dataViewByteLengthDesc)
             const backingLen = readIntrinsicBackingByteLength(val, dataViewBufferDesc)
-            consumeUnwrapBudget(budget, Math.max(byteLen, backingLen))
+            consumeUnwrapBudget(budget, Math.max(1, byteLen, backingLen))
             return true
         }
         return false
@@ -104,7 +104,7 @@ function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {
             arrayBufferByteLengthDesc,
             sharedArrayBufferByteLengthDesc
         )
-        consumeUnwrapBudget(budget, byteLen)
+        consumeUnwrapBudget(budget, Math.max(1, byteLen))
         return true
     }
     return false
@@ -346,6 +346,7 @@ export interface ExecutionRpcBridge {
 function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest, 'id'> {
     if (payload.args.length === 0) return payload
     const unwrapBudget: UnwrapBudget = { count: 0, stringChars: 0 }
+    consumeUnwrapBudget(unwrapBudget, payload.args.length)
     let seen: WeakMap<object, unknown> | undefined
     return {
         ...payload,

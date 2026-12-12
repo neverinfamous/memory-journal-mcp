@@ -41,6 +41,7 @@ export class TokenValidator {
     private readonly clockTolerance: number
     private readonly jwksCacheTtl: number
     private readonly algorithms: string[]
+    private readonly allowPlaintextLoopback: boolean
 
     private jwks: JoseModule.JWTVerifyGetKey | null = null
     private joseModule: JoseNamespace | null = null
@@ -58,6 +59,7 @@ export class TokenValidator {
             config.algorithms !== undefined && config.algorithms.length > 0
                 ? config.algorithms
                 : ['RS256', 'RS384', 'RS512', 'ES256', 'ES384', 'ES512', 'EdDSA']
+        this.allowPlaintextLoopback = config.allowPlaintextLoopback === true
 
         const issuerUrl = new URL(this.issuer)
         this.jwksUrl = new URL(this.jwksUri)
@@ -70,7 +72,8 @@ export class TokenValidator {
             host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
 
         const isAllowedProtocol = (url: URL): boolean =>
-            url.protocol === 'https:' || (isLoopback(url.hostname) && url.protocol === 'http:')
+            url.protocol === 'https:' ||
+            (this.allowPlaintextLoopback && isLoopback(url.hostname) && url.protocol === 'http:')
 
         if (!isAllowedProtocol(issuerUrl)) {
             throw new Error(
@@ -184,7 +187,9 @@ export class TokenValidator {
         })
 
         try {
-            const pinnedFetch = createPinnedJwksFetch()
+            const pinnedFetch = createPinnedJwksFetch({
+                allowPlaintextLoopback: this.allowPlaintextLoopback,
+            })
             const jwksFetch: typeof fetch = async (input, init) => {
                 const cached = this.preloadedJwksResponse
                 if (cached !== null) {
@@ -419,7 +424,9 @@ export class TokenValidator {
         })
 
         try {
-            const jwksFetch = createPinnedJwksFetch()
+            const jwksFetch = createPinnedJwksFetch({
+                allowPlaintextLoopback: this.allowPlaintextLoopback,
+            })
             this.preloadedJwksResponse = await jwksFetch(this.jwksUri, {
                 method: 'GET',
                 signal: AbortSignal.timeout(10000),

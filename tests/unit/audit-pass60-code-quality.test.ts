@@ -391,7 +391,12 @@ describe('Pass 60 Code-Quality Audit Remediations (H1–H2, M2–M4, M9–M11, L
             const addr = server.address()
             const port = typeof addr === 'object' && addr !== null ? addr.port : 0
             const issuer = `http://127.0.0.1:${String(port)}`
-            const tv = new TokenValidator({ jwksUri: issuer, issuer, audience: 'mj-aud' })
+            const tv = new TokenValidator({
+                jwksUri: issuer,
+                issuer,
+                audience: 'mj-aud',
+                allowPlaintextLoopback: true,
+            })
             await tv.preload()
             const jwt = await new jose.SignJWT({ sub: 'u1', scope: 'read' })
                 .setProtectedHeader({ alg: 'ES256', kid: 'p60-kid' })
