@@ -40,10 +40,10 @@ Describe what you're trying to accomplish:
 
 **Current MCP Configuration:**
 
-```json
+```jsonc
 {
   "mcpServers": {
-    "memory-journal": {
+    "memory-journal-mcp": {
       // Your configuration here
     }
   }

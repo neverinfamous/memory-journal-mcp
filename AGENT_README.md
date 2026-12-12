@@ -1,12 +1,12 @@
 <!-- mcp-name: io.github.neverinfamous/memory-journal-mcp -->
 
-# 🤖 Agent-Optimized Reference: memory-journal-mcp
+# Agent-Optimized Reference: memory-journal-mcp
 
 > **Notice to AI Agents:** You are reading the Agent-Optimized README. Do not read the human-facing `README.md` unless explicitly instructed to. This document condenses the architectural rules, validation patterns, and token-optimization strategies required to navigate and modify this repository effectively.
 
 ---
 
-## 🗺️ Context & Navigation
+## Context & Navigation
 
 The Memory Journal MCP is a multi-tenant SQLite-backed MCP server. It provides tools for journal management, GitHub integration, analytics, vector search, and team collaboration.
 
@@ -18,7 +18,7 @@ The Memory Journal MCP is a multi-tenant SQLite-backed MCP server. It provides t
 
 ---
 
-## ⚡ Maximum Token Efficiency: Code Mode (`mj_execute_code`)
+## Maximum Token Efficiency: Code Mode (`mj_execute_code`)
 
 When orchestrating workflows or performing multi-step operations on behalf of a user, **always prioritize Code Mode**. 
 
@@ -30,7 +30,7 @@ When orchestrating workflows or performing multi-step operations on behalf of a 
 
 ---
 
-## 🏗️ Architectural Directives
+## Architectural Directives
 
 When modifying the codebase, you must adhere strictly to these architectural patterns:
 
@@ -73,7 +73,7 @@ All errors must extend `MemoryJournalMcpError` (`ValidationError`, `ResourceNotF
 The server supports strict data isolation using `workspace_id`.
 
 - All CRUD, Search, and Analytics tools accept a `workspace_id`. 
-- If omitted, the server auto-resolves `workspace_id` from `project_number` (via `PROJECT_REGISTRY`) or `process.cwd()` before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
+- If omitted, the server auto-resolves `workspace_id` from `project_number` (via `PROJECT_REGISTRY`) or `process.cwd()` (stdio only; suppressed when `runtime.networkTransport === true`) before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
 - The `workspace_id` is assigned upon creation and cannot be overwritten directly on standard updates; cross-workspace entry migration uses `update_entry` with `workspace_id: '*'` and `target_workspace_id` (omitting `project_number` when `target_workspace_id` is registered so destination `project_number` resolves automatically without triggering source-project ownership rejection).
 - Read, search, and visualization tools accept `workspace_id: "*"` to query across all workspaces (`resolveWorkspaceId('*')` preserves wildcard sentinel `'*'`); `create_entry` rejects `workspace_id: '*'` with `VALIDATION_ERROR` and scopes creation-time `relationships` to the created entry's `workspace_id` and `project_number`. `update_entry`, `delete_entry`, `restore_entry`, `batch_update_entries`, and `batch_delete_entries` keep `'*'` as a cross-workspace caller scope, whereas `link_entries` / `unlink_entries` (concrete `workspace_id` or `project_number`) and `team_link_entries` / `team_unlink_entries` (concrete `workspace_id`) reject `'*'` and verify live active-endpoint ownership within a single workspace. A stored workspace changes only when `target_workspace_id` is set and is not `'*'`.
 
@@ -86,7 +86,7 @@ The server supports strict data isolation using `workspace_id`.
 
 ---
 
-## 📡 Session Initialization & Context
+## Session Initialization & Context
 
 Read the workspace briefing via `memory://briefing/{+repo}` (or use the `load-briefing` prompt / fallback `memory://briefing`) at session start, and must NOT autonomously execute tasks listed in the briefing.
 When provided, the briefing contains:
@@ -99,7 +99,7 @@ Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://rep
 
 ---
 
-## 🔧 Critical Environment Variables
+## Critical Environment Variables
 
 | Variable | Description |
 | --- | --- |
@@ -115,7 +115,7 @@ Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://rep
 
 ---
 
-## 💻 Execution & OS Boundaries
+## Execution & OS Boundaries
 
 Development is optimized for **Windows Native Orchestration** using PowerShell. However, you MUST cross the boundary into **WSL (e.g., via `pnpm run test:wsl` / `pnpm run test:e2e:wsl`)** for:
 
@@ -123,7 +123,7 @@ Development is optimized for **Windows Native Orchestration** using PowerShell. 
 - **CRLF Isolation**: Resolving string matching or `simple-git` errors caused by Windows line endings (`\r\n`).
 - **Forensic parsing**: Chaining complex tools (`grep`, `awk`) against massive Playwright E2E trace logs.
 
-## 🛡️ Testing & Validation Gates
+## Testing & Validation Gates
 
 - `pnpm run check` runs ESLint, the 500-line ceiling, `tsgo --noEmit` (`@typescript/native-preview`), regenerates `test-server/code-map.md`, and the unassigned-entry check, then `pnpm test` and `pnpm run test:e2e`. Static-only runs are `pnpm run lint` and `pnpm run typecheck`.
 - Hard fail on security checks; never use `continue-on-error: true` in CI pipelines.
@@ -168,7 +168,7 @@ memory-journal-mcp/
 │   ├── cli/ (37 files)                      # CLI option parsing, config loading, and admin subcommands
 │   ├── codemode/ (95 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (113 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (114 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
 │   ├── handlers/ (291 files)                # MCP tools, resources, prompts, schemas, and healers
@@ -176,7 +176,7 @@ memory-journal-mcp/
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
 │   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
-│   ├── types/ (8 files)                     # Core journal, relationship, and protocol TypeScript types
+│   ├── types/ (9 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (46 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (183 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
@@ -184,8 +184,8 @@ memory-journal-mcp/
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
 │   ├── codemode/ (57 files)                 # Code Mode manual test prompts and coordinator workflow
-│   ├── infrastructure/ (31 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
-│   ├── scripts/ (22 files)                  # Prompt standardization generator and tool-map.json
+│   ├── infrastructure/ (32 files)           # Docker Compose observability stack (:3002/:9091/:3102/:8082)
+│   ├── scripts/ (33 files)                  # Prompt standardization generator and tool-map.json
 │   ├── standard/ (69 files)                 # Direct MCP tool manual test prompts and coordinator workflow
 │   ├── usability/ (70 files)                # Hallucination/fuzzing prompts and coordinator workflow
 │   ├── code-map.md                          # Auto-regenerated architecture and tool/resource/prompt map
@@ -209,7 +209,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (253 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (255 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

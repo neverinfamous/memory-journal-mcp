@@ -105,7 +105,7 @@ push to main / tag v*
           publish-npm (npm publish with provenance)
 ```
 
-A release is a `v*` tag push (for example `v10.0.0`). `gatekeeper.yml` runs the five gates on every push to `main` and on every `v*` tag. It calls `docker-publish.yml` only when `github.ref` starts with `refs/tags/v` and all five gates succeed. Pushes to `main` do not publish.
+A release is a `v*` tag push (for example `v10.3.0`). `gatekeeper.yml` runs the five gates on every push to `main` and on every `v*` tag. It calls `docker-publish.yml` only when `github.ref` starts with `refs/tags/v` and all five gates succeed. Pushes to `main` do not publish.
 
 ---
 

@@ -226,6 +226,7 @@ src/
 │   └── sqlite-adapter/         # Native SQLite operations (better-sqlite3)
 ├── filtering/                  # Tool group & shortcut meta-group filtering
 ├── github/
+│   ├── commit-references/      # Commit reference parsing and correlation helpers
 │   └── github-integration/     # GitHub API integration
 ├── handlers/
 │   ├── tools/                  # Modular tool group handlers (core, search, analytics, etc.)
@@ -268,7 +269,7 @@ skills/                         # Bundled agent skills (MCP & CLI, shipped with 
 Contributors are recognized in:
 
 - **Release notes** — Major contributions highlighted
-- **README** — Contributor acknowledgments
+- **GitHub Contributors** — Contributor acknowledgments via the repository Contributors graph
 - **Git history** — Your commits are permanent record
 
 Thank you for helping make Memory Journal MCP Server better for the developer community! 🚀
