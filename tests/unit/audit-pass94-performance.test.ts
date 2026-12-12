@@ -105,8 +105,9 @@ describe('Pass 94 Adversarial Performance Regressions', () => {
         const calls: string[] = []
         const mockDb = { pragma: (cmd: string) => { calls.push(cmd); return 0 } }
         applyNativePragmas(mockDb as unknown as DatabaseAdapter.Database)
-        expect(calls[0]).toBe('busy_timeout = 5000')
-        expect(calls[1]).toBe('journal_mode = WAL')
+        expect(calls[0]).toBe('trusted_schema = OFF')
+        expect(calls[1]).toBe('busy_timeout = 5000')
+        expect(calls[2]).toBe('journal_mode = WAL')
 
         const db = new DatabaseAdapter(':memory:')
         MigrationManager.runMigrations(db, false)
