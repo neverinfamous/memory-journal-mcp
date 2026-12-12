@@ -28,7 +28,7 @@ export function buildBaseToolConfig(
 
         allowedIoRoots,
         filterConfig,
-        authEnabled: Boolean(options.authToken ?? process.env['MCP_AUTH_TOKEN']),
+        authEnabled: Boolean((options.authToken ?? process.env['MCP_AUTH_TOKEN'])?.trim()),
         oauthEnabled: options.oauthEnabled,
         codemodeEnabled: true,
         codemodeInternalFullAccess: options.codemodeInternalFullAccess,

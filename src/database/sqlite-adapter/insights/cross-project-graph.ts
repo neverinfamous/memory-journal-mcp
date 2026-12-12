@@ -196,6 +196,18 @@ export function visualizeRelationships(
     if (!Number.isSafeInteger(options.limit) || options.limit <= 0) {
         return { nodes: [], edges: [] }
     }
+    if (
+        options.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        return { nodes: [], edges: [] }
+    }
+    if (
+        options.entryId !== undefined &&
+        (!Number.isSafeInteger(options.entryId) || options.entryId <= 0)
+    ) {
+        return { nodes: [], edges: [] }
+    }
     const scopeId = effectiveWorkspace(options.workspaceId)
     const entryRows = queryGraphEntries(connection, options, scopeId)
 

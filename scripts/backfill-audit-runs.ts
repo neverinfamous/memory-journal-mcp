@@ -177,12 +177,17 @@ function createExistingWorkspaceLookup(
     return (ws: string) => {
         const cached = existingByWorkspace.get(ws)
         if (cached !== undefined) return cached
-        const { runs } = adapter.listAuditRuns({ workspaceId: ws, limit: 500 })
         const keys = new Set<string>()
         const entryIds = new Set<number>()
-        for (const r of runs) {
-            keys.add(`${r.auditKind}\0${r.headSha}`)
-            if (r.entryId !== null) entryIds.add(r.entryId)
+        let offset = 0
+        for (;;) {
+            const { runs, total } = adapter.listAuditRuns({ workspaceId: ws, limit: 500, offset })
+            for (const r of runs) {
+                keys.add(`${r.auditKind}\0${r.headSha}`)
+                if (r.entryId !== null) entryIds.add(r.entryId)
+            }
+            offset += runs.length
+            if (runs.length === 0 || offset >= total) break
         }
         const built = { keys, entryIds }
         existingByWorkspace.set(ws, built)
@@ -326,7 +331,10 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
 
 const isMain =
     process.argv[1] !== undefined &&
-    path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase()
+    (process.platform === 'win32'
+        ? path.resolve(process.argv[1]).toLowerCase() ===
+          path.resolve(fileURLToPath(import.meta.url)).toLowerCase()
+        : path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)))
 
 if (isMain) {
     runBackfillCli().catch((err: unknown) => {

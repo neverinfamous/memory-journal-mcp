@@ -94,6 +94,12 @@ export function getSearchFacets(
     if (queryStr.length > 500) {
         throw new ValidationError('Search query exceeds maximum length of 500 characters. Please refine your search.')
     }
+    if (
+        options?.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        return { tags: [], entryTypes: [] }
+    }
     const { db } = context
     const { conditions: scopeConds, params: scopeParams } = buildBaseScopeConditions(options)
     const expandedFilterTags =
