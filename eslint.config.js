@@ -153,7 +153,7 @@ export default tseslint.config(
         },
         rules: {
             // Base rules for tests without projectService type information
-            '@typescript-eslint/no-unused-vars': 'off',
+            '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
             // Tests can use any and non-null assertions safely
             '@typescript-eslint/no-explicit-any': 'off',
             '@typescript-eslint/no-non-null-assertion': 'off',
