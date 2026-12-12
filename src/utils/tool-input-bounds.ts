@@ -67,7 +67,7 @@ function readBufferByteLengthFromDescriptors(buf: unknown): number {
 }
 
 function tryReadTypedArrayLength(cur: object): number | null {
-    if (!utilTypes.isTypedArray(cur) || typedArrayLengthDesc === undefined) return null
+    if (!ArrayBuffer.isView(cur) || !utilTypes.isTypedArray(cur) || typedArrayLengthDesc === undefined) return null
     try {
         const len: unknown = typedArrayLengthDesc.get?.call(cur)
         const byteLen: unknown = typedArrayByteLengthDesc?.get?.call(cur)
@@ -101,9 +101,10 @@ function tryReadBoxedStringLength(cur: object): number | null {
 }
 
 function tryReadByteBufferLength(cur: object): number | null {
-    if (!utilTypes.isDataView(cur) && !utilTypes.isAnyArrayBuffer(cur)) return null
+    const isDv = ArrayBuffer.isView(cur) && utilTypes.isDataView(cur)
+    if (!isDv && !utilTypes.isAnyArrayBuffer(cur)) return null
     let backingByteLen = 0
-    if (utilTypes.isDataView(cur) && dataViewBufferDesc?.get !== undefined) {
+    if (isDv && dataViewBufferDesc?.get !== undefined) {
         try {
             backingByteLen = readBufferByteLengthFromDescriptors(dataViewBufferDesc.get.call(cur))
         } catch {
