@@ -227,5 +227,58 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
         }
         expect(parsedOut.trustScore).toBe(0.86)
         expect(parsedOut.mode).toBe('git')
+
+        // Encrypted SQLCipher DB opened cleanly via co-located secrets.env when process.env lacks MJ_DB_ENCRYPTION_KEY
+        const encDir = path.join(tempDir, 'encrypted-probe')
+        fs.mkdirSync(encDir, { recursive: true })
+        const encDbPath = path.join(encDir, 'enc.db')
+        const testCipherKey = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        const savedMj = process.env['MJ_DB_ENCRYPTION_KEY']
+        const savedDb = process.env['DB_ENCRYPTION_KEY']
+        try {
+            process.env['MJ_DB_ENCRYPTION_KEY'] = testCipherKey
+            Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
+            const encAdapter = new DatabaseAdapter(encDbPath)
+            await encAdapter.initialize()
+            for (const kind of ['code-quality', 'comments', 'performance', 'security', 'doc-audit']) {
+                encAdapter.recordAuditRun({
+                    workspaceId: 'sample-repo',
+                    projectNumber: 5,
+                    auditKind: kind,
+                    tier: kind === 'doc-audit' ? 'supplementary' : 'core',
+                    scopePaths: ['*'],
+                    headSha,
+                    passCount: 2,
+                    outcome: 'converged',
+                })
+            }
+            encAdapter.close()
+
+            Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+            fs.writeFileSync(path.join(encDir, 'secrets.env'), `MJ_DB_ENCRYPTION_KEY=${testCipherKey}\n`)
+            const encCfgPath = path.join(encDir, 'enc-config.json')
+            fs.writeFileSync(
+                encCfgPath,
+                JSON.stringify({
+                    dbPath: encDbPath,
+                    projectRegistry: { 'sample-repo': { path: repoDir, project_number: 5 } },
+                })
+            )
+
+            const encProbeRes = await resolveStagedAuditTrustInProcess({
+                cwd: repoDir,
+                configPath: encCfgPath,
+                stagedPaths: ['src/core.ts'],
+                modifiedPaths: ['src/core.ts'],
+            })
+            expect(encProbeRes.trustScore).toBe(0.86)
+            expect(encProbeRes.mode).toBe('git')
+            expect(process.env['MJ_DB_ENCRYPTION_KEY']).toBeUndefined()
+        } finally {
+            if (savedMj !== undefined) process.env['MJ_DB_ENCRYPTION_KEY'] = savedMj
+            else Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+            if (savedDb !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDb
+            else Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
+        }
     })
 })

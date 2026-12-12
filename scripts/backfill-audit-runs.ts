@@ -10,6 +10,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { withScopedSqlCipherEnv } from '../src/cli/commands/audit-trust.js'
 import { defaultDbPath } from '../src/cli/default-paths.js'
 import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
 import {
@@ -273,6 +274,7 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
     if (!fs.existsSync(dbPath)) {
         throw new Error(`Database file does not exist: ${dbPath}`)
     }
+    const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, process.cwd())
     const adapter = new DatabaseAdapter(dbPath)
     try {
         await adapter.initialize()
@@ -317,6 +319,7 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
         }
     } finally {
         adapter.close()
+        restoreCipherEnv()
     }
 }
 

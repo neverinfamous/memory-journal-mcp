@@ -17,6 +17,7 @@ import {
     buildGitAncestrySnapshotAsync,
     evaluateGitAuditTrust,
 } from '../../handlers/tools/audit-trust-scoring.js'
+import { readSafeRegularConfigTextSync } from '../../utils/config-file-safety.js'
 import { logger } from '../../utils/logger.js'
 import { parseAuditProfileArray } from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject, resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
@@ -41,6 +42,99 @@ export interface StagedAuditTrustResult {
 }
 
 const MAX_STDIN_JSON_BYTES = 262_144
+const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
+
+function isEncryptedSqliteFile(dbPath: string): boolean {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+    let fd: number
+    try {
+        fd = fs.openSync(dbPath, flags)
+    } catch {
+        return false
+    }
+    try {
+        const header = Buffer.alloc(16)
+        const bytesRead = fs.readSync(fd, header, 0, 16, 0)
+        return bytesRead === 16 && !header.equals(SQLITE_PLAIN_HEADER)
+    } catch {
+        return false
+    } finally {
+        try {
+            fs.closeSync(fd)
+        } catch {
+            // Best-effort descriptor cleanup
+        }
+    }
+}
+
+function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | undefined {
+    for (const filePath of candidates) {
+        let loaded: ReturnType<typeof readSafeRegularConfigTextSync>
+        try {
+            loaded = readSafeRegularConfigTextSync(filePath)
+        } catch {
+            continue
+        }
+        if (loaded === undefined) continue
+        const content = loaded.content.replace(/^\uFEFF/, '')
+        for (const line of content.split('\n')) {
+            const trimmed = line.trim()
+            if (trimmed === '' || trimmed.startsWith('#')) continue
+            const eqIdx = trimmed.indexOf('=')
+            if (eqIdx <= 0) continue
+            const key = trimmed.slice(0, eqIdx).trim()
+            if (key !== 'MJ_DB_ENCRYPTION_KEY' && key !== 'DB_ENCRYPTION_KEY') {
+                continue
+            }
+            const rawVal = trimmed.slice(eqIdx + 1).trim().replace(/^(["'])(.*)\1$/, '$2')
+            if (rawVal !== '') return rawVal
+        }
+    }
+    return undefined
+}
+
+/**
+ * [BOUNDARY] When `dbPath` has an encrypted SQLCipher header and neither `MJ_DB_ENCRYPTION_KEY`
+ * nor `DB_ENCRYPTION_KEY` is present in `process.env`, temporarily loads the cipher key from
+ * `cwd`, `dirname(dbPath)/..`, or `~/.gemini/config` `.env`/`secrets.env` and restores `process.env`
+ * on `finally`. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
+ */
+export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void {
+    const existingMj = process.env['MJ_DB_ENCRYPTION_KEY']?.trim()
+    const existingDb = process.env['DB_ENCRYPTION_KEY']?.trim()
+    if ((existingMj !== undefined && existingMj !== '') || (existingDb !== undefined && existingDb !== '')) {
+        return () => undefined
+    }
+    if (!isEncryptedSqliteFile(dbPath)) {
+        return () => undefined
+    }
+    const dbDir = path.dirname(path.resolve(dbPath))
+    const dbParentDir = path.dirname(dbDir)
+    const home = os.homedir()
+    const found = readCipherKeyFromEnvFiles([
+        path.resolve(cwd, '.env'),
+        path.resolve(cwd, 'secrets.env'),
+        path.resolve(dbDir, 'secrets.env'),
+        path.resolve(dbDir, '.env'),
+        path.resolve(dbParentDir, 'secrets.env'),
+        path.resolve(dbParentDir, '.env'),
+        path.resolve(home, '.gemini', 'config', 'secrets.env'),
+        path.resolve(home, '.gemini', 'config', '.env'),
+    ])
+    if (found === undefined) {
+        return () => undefined
+    }
+    const hadMjKey = Object.hasOwn(process.env, 'MJ_DB_ENCRYPTION_KEY')
+    const prevMjVal = process.env['MJ_DB_ENCRYPTION_KEY']
+    process.env['MJ_DB_ENCRYPTION_KEY'] = found
+    return () => {
+        if (hadMjKey) {
+            process.env['MJ_DB_ENCRYPTION_KEY'] = prevMjVal
+        } else {
+            Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
+        }
+    }
+}
 
 function fallbackResult(): StagedAuditTrustResult {
     return {
@@ -189,37 +283,42 @@ export async function resolveStagedAuditTrustInProcess(
         if (dbPath === null || workspaceId === null || workspaceId === '' || workspaceId === '*') {
             return fallbackResult()
         }
-        const db = new DatabaseAdapter(dbPath)
+        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd)
         try {
-            await db.initialize()
-            const latestId = db.getLatestAuditRunId(workspaceId)
-            if (latestId === null) {
-                return {
-                    trustScore: BASELINE_TRUST_SCORE,
-                    baselineScore: BASELINE_TRUST_SCORE,
-                    criticalBlocker: false,
-                    mode: 'fast_baseline',
+            const db = new DatabaseAdapter(dbPath)
+            try {
+                await db.initialize()
+                const latestId = db.getLatestAuditRunId(workspaceId)
+                if (latestId === null) {
+                    return {
+                        trustScore: BASELINE_TRUST_SCORE,
+                        baselineScore: BASELINE_TRUST_SCORE,
+                        criticalBlocker: false,
+                        mode: 'fast_baseline',
+                    }
                 }
-            }
-            const runs = db.getRecentAuditRunsByKind(workspaceId, 16)
-            const snapshot = await buildGitAncestrySnapshotAsync(cwd, runs)
-            const stagedPaths = safeNormalizeRelPaths(request.stagedPaths)
-            const modifiedPaths = safeNormalizeRelPaths(request.modifiedPaths)
-            const evalRes = evaluateGitAuditTrust({
-                runs,
-                snapshot,
-                ...(auditProfile !== undefined ? { configuredProfile: auditProfile } : {}),
-                ...(stagedPaths.length > 0 ? { queryPaths: stagedPaths } : {}),
-                ...(modifiedPaths.length > 0 ? { pendingModifiedPaths: modifiedPaths } : {}),
-            })
-            return {
-                trustScore: evalRes.trustScore,
-                baselineScore: evalRes.baselineScore,
-                criticalBlocker: evalRes.criticalBlocker,
-                mode: 'git',
+                const runs = db.getRecentAuditRunsByKind(workspaceId, 16)
+                const snapshot = await buildGitAncestrySnapshotAsync(cwd, runs)
+                const stagedPaths = safeNormalizeRelPaths(request.stagedPaths)
+                const modifiedPaths = safeNormalizeRelPaths(request.modifiedPaths)
+                const evalRes = evaluateGitAuditTrust({
+                    runs,
+                    snapshot,
+                    ...(auditProfile !== undefined ? { configuredProfile: auditProfile } : {}),
+                    ...(stagedPaths.length > 0 ? { queryPaths: stagedPaths } : {}),
+                    ...(modifiedPaths.length > 0 ? { pendingModifiedPaths: modifiedPaths } : {}),
+                })
+                return {
+                    trustScore: evalRes.trustScore,
+                    baselineScore: evalRes.baselineScore,
+                    criticalBlocker: evalRes.criticalBlocker,
+                    mode: 'git',
+                }
+            } finally {
+                db.close()
             }
         } finally {
-            db.close()
+            restoreCipherEnv()
         }
     } catch {
         return fallbackResult()
