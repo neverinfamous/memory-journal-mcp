@@ -226,6 +226,9 @@ function evaluateSupplementaryRun(
     if (run.openCounts.critical > 0) return { commitsSince: 0, freshness: 0, criticalBlocker: true }
     const runIdx = lookupRunIdx(snapshot, run.headSha, index)
     if (runIdx < 0) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+    if (index !== undefined && index.earliestTruncatedIdx < runIdx) {
+        return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+    }
     let domainTouches = pendingModifiedPaths.some((p) =>
         isDomainRelevantTouch(run.auditKind, run.scopePaths, p, false)
     )
@@ -362,14 +365,16 @@ function fileExistedInAnyRun(
 function scoreSingleFile(
     filePath: string,
     byKind: ReadonlyMap<string, AuditRunRecord[]>,
-    suppScores: readonly PrecomputedSuppScore[],
+    suppCritical: boolean,
+    suppTotalEarned: number,
+    outcomeWeightByRun: ReadonlyMap<AuditRunRecord, { outcomeWeight: number; criticalBlocker: boolean }>,
     allRuns: readonly AuditRunRecord[],
     snapshot: GitAncestrySnapshot,
     pendingSet: ReadonlySet<string>,
     index: AncestryIndex,
     coreStats: ReadonlyMap<string, CoreKindStatsAccumulator>
 ): { coreEarned: number; suppEarned: number; total: number; critical: boolean; drifted: boolean } {
-    let critical = suppScores.some((s) => s.criticalBlocker)
+    let critical = suppCritical
     let coreEarned = 0
     let drifted = false
     for (const kind of BIG_FOUR_CORE_AUDITS) {
@@ -377,7 +382,7 @@ function scoreSingleFile(
         for (const run of byKind.get(kind) ?? []) {
             const ev = evaluateCoreRunForFile(run, filePath, snapshot, pendingSet, index)
             if (!ev.matched) continue
-            const { outcomeWeight, criticalBlocker } = computeOutcomeWeight(run)
+            const { outcomeWeight, criticalBlocker } = outcomeWeightByRun.get(run) ?? computeOutcomeWeight(run)
             const earned = CORE_AUDIT_EACH_WEIGHT * outcomeWeight * ev.freshness
             if (ev.criticalBlocker || criticalBlocker) {
                 critical = true
@@ -394,7 +399,7 @@ function scoreSingleFile(
         }
     }
     const existed = fileExistedInAnyRun(filePath, allRuns, snapshot, index)
-    const suppEarned = existed ? suppScores.reduce((acc, s) => acc + s.earned, 0) : 0
+    const suppEarned = existed ? suppTotalEarned : 0
     if (!existed && allRuns.length > 0 && !filePath.endsWith('.md')) drifted = true
     const total = critical ? 0 : Math.min(1, BASELINE_TRUST_SCORE + coreEarned + suppEarned)
     return { coreEarned, suppEarned, total, critical, drifted }
@@ -423,13 +428,17 @@ export function evaluateGitAuditTrust(options: {
     let coreSum = 0
     let suppSum = 0
     let totalSum = 0
-    let anyCritical = suppScores.some((s) => s.criticalBlocker)
+    const suppCritical = suppScores.some((s) => s.criticalBlocker)
+    const suppTotalEarned = suppScores.reduce((acc, s) => acc + s.earned, 0)
+    const outcomeWeightByRun = new Map<AuditRunRecord, { outcomeWeight: number; criticalBlocker: boolean }>()
+    for (const r of options.runs) outcomeWeightByRun.set(r, computeOutcomeWeight(r))
+    let anyCritical = suppCritical
     const driftedFiles: string[] = []
     const fileScores: { path: string; trust_score: number; critical_blocker: boolean }[] = []
 
     if (options.runs.length > 0 && targetFiles.length > 0) {
         for (const fp of targetFiles) {
-            const res = scoreSingleFile(fp, byKind, suppScores, options.runs, options.snapshot, pendingSet, index, coreStats)
+            const res = scoreSingleFile(fp, byKind, suppCritical, suppTotalEarned, outcomeWeightByRun, options.runs, options.snapshot, pendingSet, index, coreStats)
             if (res.critical) anyCritical = true
             if (res.drifted) driftedFiles.push(fp)
             coreSum += res.coreEarned
