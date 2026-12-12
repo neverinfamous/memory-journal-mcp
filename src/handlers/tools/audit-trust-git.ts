@@ -100,7 +100,7 @@ export async function verifyGitCommitShaAsync(cwd: string, rawSha: string): Prom
     } catch (err) {
         if (err instanceof ValidationError) throw err
         throw new ValidationError(
-            `Commit head_sha '${trimmed}' was not found in git repository '${cwd}'.`
+            `Commit head_sha '${trimmed}' was not found in the registered git repository.`
         )
     }
 }
