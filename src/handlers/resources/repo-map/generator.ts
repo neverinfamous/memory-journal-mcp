@@ -152,7 +152,7 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
             skipCache
         )
     } else {
-        const [{ tree, staticRoot, headerLabelsUsed }, resolvedGit] = await Promise.all([
+        const [scanSettled, gitSettled] = await Promise.allSettled([
             (async () => {
                 const [treeRes, staticRes] = await Promise.all([
                     scanRepositoryTreeAsync(sub.targetDir, sub.relPosix, params.options.depth, canonicalRoot),
@@ -167,7 +167,10 @@ export async function generateRepoMapMarkdown(params: GenerateRepoMapParams): Pr
             })(),
             resolveGitRecencyCached(rootKey, canonicalRoot, params.options.includeGit, skipCache),
         ])
-        gitRecency = resolvedGit
+        if (scanSettled.status === 'rejected') throw scanSettled.reason
+        if (gitSettled.status === 'rejected') throw gitSettled.reason
+        const { tree, staticRoot, headerLabelsUsed } = scanSettled.value
+        gitRecency = gitSettled.value
         scan = {
             canonicalRoot,
             relSubpath: sub.relPosix,

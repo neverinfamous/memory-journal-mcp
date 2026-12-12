@@ -406,4 +406,58 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
         expect(subjects[0]).toContain('failed check')
         expect(subjects[1]).toContain('unaudited baseline')
     })
+
+    it('fails closed on invalid projectNumber, entryId, and limit arguments in audit_runs storage', () => {
+        for (const badProject of [0, -1, 1.5, Number.NaN]) {
+            expect(() =>
+                db.recordAuditRun({
+                    workspaceId: 'memory-journal-mcp',
+                    projectNumber: badProject,
+                    auditKind: 'security',
+                    tier: 'core',
+                    scopePaths: ['*'],
+                    headSha: 'd'.repeat(40),
+                    passCount: 1,
+                    outcome: 'passed',
+                })
+            ).toThrow(ValidationError)
+        }
+        for (const badEntryId of [0, -5, 2.2, Number.NaN]) {
+            expect(() =>
+                db.recordAuditRun({
+                    workspaceId: 'memory-journal-mcp',
+                    auditKind: 'security',
+                    tier: 'core',
+                    scopePaths: ['*'],
+                    headSha: 'd'.repeat(40),
+                    passCount: 1,
+                    outcome: 'passed',
+                    entryId: badEntryId,
+                })
+            ).toThrow(ValidationError)
+        }
+
+        db.recordAuditRun({
+            workspaceId: 'memory-journal-mcp',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: 'e'.repeat(40),
+            passCount: 1,
+            outcome: 'passed',
+        })
+
+        for (const bad of [0, -1, 1.5, Number.NaN]) {
+            expect(db.listAuditRuns({ workspaceId: 'memory-journal-mcp', projectNumber: bad })).toEqual({
+                runs: [],
+                total: 0,
+            })
+            expect(db.listAuditRuns({ workspaceId: 'memory-journal-mcp', limit: bad })).toEqual({
+                runs: [],
+                total: 0,
+            })
+            expect(db.getRecentAuditRunsByKind('memory-journal-mcp', bad)).toEqual([])
+        }
+    })
 })

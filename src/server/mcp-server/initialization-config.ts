@@ -125,10 +125,11 @@ export async function initConfigAndStartupJobs(params: {
         ...(loadedBriefing.projectRegistry !== undefined
             ? { projectRegistry: loadedBriefing.projectRegistry }
             : {}),
+        runtime,
     })
 
     const effectiveOptions = resolveEffectiveServerOptions(options, loadedBriefing)
-    seedInitialDigest(db, effectiveOptions)
+    seedInitialDigest(db, effectiveOptions, runtime)
 
     return { configManager, effectiveOptions }
 }

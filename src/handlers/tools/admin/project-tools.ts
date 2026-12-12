@@ -35,6 +35,7 @@ import {
     resolveRegistryConfigPath,
     writeProjectRegistryFile,
 } from '../../../utils/registry-config-file.js'
+import { createNullProtoRecord } from '../../../utils/type-guards.js'
 import {
     clearActiveSessionProject,
     getActiveSessionProject,
@@ -53,7 +54,7 @@ function loadConfig(context?: ToolContext): Record<string, unknown> {
 }
 
 function omitRegistryKey(registry: RegistryMap, keyToRemove: string): RegistryMap {
-    const next: RegistryMap = {}
+    const next: RegistryMap = createNullProtoRecord<ProjectRegistryEntry>()
     for (const key in registry) {
         if (!Object.hasOwn(registry, key) || key === keyToRemove) continue
         const val = registry[key]

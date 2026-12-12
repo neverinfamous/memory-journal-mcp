@@ -305,6 +305,28 @@ export function getStatistics(
     workspaceId = 'default',
     projectNumber?: number
 ): Record<string, unknown> {
+    if (
+        projectNumber !== undefined &&
+        (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
+    ) {
+        const empty: Record<string, unknown> = {
+            totalEntries: 0,
+            entriesByType: createNullProtoRecord<number>(),
+            entriesByPeriod: [],
+            decisionDensity: [],
+            relationshipComplexity: { totalRelationships: 0, avgPerEntry: 0, density: 0 },
+            activityTrend: { currentPeriod: '', previousPeriod: '', growthPercent: null },
+            causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
+            relationshipBreakdown: createNullProtoRecord<number>(),
+        }
+        if (startDate || endDate) {
+            empty['dateRange'] = { startDate: startDate ?? '', endDate: endDate ?? '' }
+        }
+        if (projectBreakdown) {
+            empty['projectBreakdown'] = []
+        }
+        return empty
+    }
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
 

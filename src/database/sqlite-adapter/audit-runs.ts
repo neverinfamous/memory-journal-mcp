@@ -22,6 +22,14 @@ import { isMissingTableError } from './schema-errors.js'
 const AUDIT_RUN_COLUMNS =
     'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, audited_at'
 
+function parseOptionalPositiveInt(value: number | null | undefined, fieldName: string): number | null {
+    if (value === undefined || value === null) return null
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+        throw new ValidationError(`${fieldName} must be a positive safe integer`)
+    }
+    return value
+}
+
 function normalizeFindingCount(val: unknown): number {
     return typeof val === 'number' && Number.isSafeInteger(val) && val >= 0 ? val : 0
 }
@@ -152,18 +160,8 @@ export class AuditRunsManager {
             typeof input.auditedAt === 'string' && input.auditedAt.trim() !== ''
                 ? input.auditedAt.trim()
                 : new Date().toISOString()
-        const projectNumber =
-            typeof input.projectNumber === 'number' &&
-            Number.isSafeInteger(input.projectNumber) &&
-            input.projectNumber > 0
-                ? input.projectNumber
-                : null
-        const entryId =
-            typeof input.entryId === 'number' &&
-            Number.isSafeInteger(input.entryId) &&
-            input.entryId > 0
-                ? input.entryId
-                : null
+        const projectNumber = parseOptionalPositiveInt(input.projectNumber, 'project_number')
+        const entryId = parseOptionalPositiveInt(input.entryId, 'entry_id')
 
         try {
             const row = runImmediateWriteTx(nativeDb, () => {
@@ -239,10 +237,8 @@ export class AuditRunsManager {
     getRecentAuditRunsByKind(workspaceId: string, perKindLimit = 16): AuditRunRecord[] {
         const trimmed = workspaceId.trim()
         if (trimmed === '' || trimmed === '*') return []
-        const safeLimit =
-            Number.isSafeInteger(perKindLimit) && perKindLimit > 0
-                ? Math.min(perKindLimit, 100)
-                : 16
+        if (!Number.isSafeInteger(perKindLimit) || perKindLimit <= 0) return []
+        const safeLimit = Math.min(perKindLimit, 100)
         const nativeDb = this.db.getNativeDb?.()
         if (nativeDb === undefined) return []
         try {
@@ -277,12 +273,13 @@ export class AuditRunsManager {
         if (nativeDb === undefined) return { runs: [], total: 0 }
 
         const scopeId = effectiveWorkspace(options?.workspaceId)
-        const limit =
+        if (
             options?.limit !== undefined &&
-            Number.isSafeInteger(options.limit) &&
-            options.limit > 0
-                ? Math.min(options.limit, 500)
-                : 50
+            (!Number.isSafeInteger(options.limit) || options.limit <= 0)
+        ) {
+            return { runs: [], total: 0 }
+        }
+        const limit = options?.limit !== undefined ? Math.min(options.limit, 500) : 50
         const offset =
             options?.offset !== undefined &&
             Number.isSafeInteger(options.offset) &&
@@ -296,11 +293,10 @@ export class AuditRunsManager {
             conds.push('workspace_id = ?')
             params.push(scopeId)
         }
-        if (
-            options?.projectNumber !== undefined &&
-            Number.isSafeInteger(options.projectNumber) &&
-            options.projectNumber > 0
-        ) {
+        if (options?.projectNumber !== undefined) {
+            if (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0) {
+                return { runs: [], total: 0 }
+            }
             conds.push('project_number = ?')
             params.push(options.projectNumber)
         }

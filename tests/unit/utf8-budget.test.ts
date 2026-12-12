@@ -42,6 +42,9 @@ describe('UTF-8 byte budget helpers and search max_content_bytes truncation', ()
         expect(utf8ByteLength(unpairedHigh)).toBe(Buffer.byteLength(unpairedHigh, 'utf8'))
         expect(utf8ByteLength(unpairedTrailing)).toBe(Buffer.byteLength(unpairedTrailing, 'utf8'))
 
+        // NaN maxBytes must clamp fail-closed to empty string instead of returning untruncated value
+        expect(truncateUtf8BytesSafe('abc', Number.NaN)).toBe('')
+
         const multiByte = '🚀'.repeat(25) // 25 * 4 = 100 UTF-8 bytes (50 UTF-16 code units)
         for (const budget of [0, 1, 3, 4, 7, 8, 50, 51, 99, 100, 120]) {
             const out = truncateUtf8BytesSafe(multiByte, budget)

@@ -53,12 +53,12 @@ export function detectFtsRebuildReason(db: Database): FtsRebuildPlan | null {
 
 /** Apply standard SQLite safety and performance PRAGMAs to a native connection. */
 export function applyNativePragmas(db: Database): void {
-    // [INVARIANT]: busy_timeout must precede journal_mode = WAL so WAL lock acquisition honors timeout; keep trusted_schema = OFF.
+    // [INVARIANT]: trusted_schema = OFF runs first; busy_timeout must precede journal_mode = WAL so WAL lock acquisition honors timeout.
+    db.pragma('trusted_schema = OFF')
     db.pragma('busy_timeout = 5000')
     db.pragma('journal_mode = WAL')
     db.pragma('synchronous = NORMAL')
     db.pragma('foreign_keys = ON')
-    db.pragma('trusted_schema = OFF')
     db.pragma('temp_store = MEMORY')
     db.pragma('cache_size = -64000')
     // [INVARIANT] Skip mmap_size when SQLCipher is active: SQLite mmap bypasses page-level cipher hooks.

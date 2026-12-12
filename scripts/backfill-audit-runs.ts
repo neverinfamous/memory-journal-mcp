@@ -137,7 +137,8 @@ function loadConfigAndRegistry(explicitConfig?: string): {
     let cfgObj: Record<string, unknown> | undefined
     try {
         cfgObj = readCachedConfigObject(cfgFile)
-    } catch {
+    } catch (err: unknown) {
+        if (explicitConfig !== undefined) throw err
         cfgObj = undefined
     }
     const rawCfgDb =

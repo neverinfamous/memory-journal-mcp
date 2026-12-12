@@ -192,6 +192,69 @@ function parseEnvProjectRegistry(): Record<string, unknown> | undefined {
     }
 }
 
+interface NormalizedAuditRegistryEntry {
+    path?: string
+    project_number?: number
+    audit_profile?: string[]
+}
+
+function resolveProbeWorkspaceFromRegistry(
+    request: StagedAuditTrustRequest,
+    rawReg: Record<string, unknown> | undefined
+): { workspaceId: string | null; auditProfile: string[] | undefined } {
+    const trimmedWorkspaceId = request.workspaceId?.trim()
+    let workspaceId =
+        trimmedWorkspaceId !== undefined && trimmedWorkspaceId !== '' ? trimmedWorkspaceId : null
+    if (
+        request.projectNumber !== undefined &&
+        (!Number.isSafeInteger(request.projectNumber) || request.projectNumber <= 0)
+    ) {
+        return { workspaceId: null, auditProfile: undefined }
+    }
+    if (rawReg === undefined) return { workspaceId, auditProfile: undefined }
+
+    const cleanReg = createNullProtoRecord<NormalizedAuditRegistryEntry>()
+    for (const [k, v] of Object.entries(rawReg)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
+        const prof = parseAuditProfileArray(v['audit_profile'])
+        cleanReg[k] = {
+            ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
+            ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
+            ...(prof !== undefined ? { audit_profile: prof } : {}),
+        }
+    }
+    if (workspaceId !== null) {
+        const canon = findCanonicalRegistryKey(workspaceId, cleanReg)
+        if (canon !== undefined) {
+            if (
+                request.projectNumber !== undefined &&
+                cleanReg[canon]?.project_number !== undefined &&
+                cleanReg[canon].project_number !== request.projectNumber
+            ) {
+                return { workspaceId: null, auditProfile: undefined }
+            }
+            return { workspaceId: canon, auditProfile: cleanReg[canon]?.audit_profile }
+        }
+        return { workspaceId, auditProfile: undefined }
+    }
+    if (request.projectNumber !== undefined) {
+        const matches: string[] = []
+        for (const [k, entry] of Object.entries(cleanReg)) {
+            if (entry.project_number === request.projectNumber) matches.push(k)
+        }
+        if (matches.length !== 1) return { workspaceId: null, auditProfile: undefined }
+        const matchedId = matches[0]
+        if (matchedId === undefined) return { workspaceId: null, auditProfile: undefined }
+        return { workspaceId: matchedId, auditProfile: cleanReg[matchedId]?.audit_profile }
+    }
+    const matched = findBestMatchingPathEntry(request.cwd, cleanReg)
+    if (matched !== undefined) {
+        workspaceId = matched.workspaceId
+        return { workspaceId, auditProfile: cleanReg[matched.workspaceId]?.audit_profile }
+    }
+    return { workspaceId: null, auditProfile: undefined }
+}
+
 function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     dbPath: string | null
     workspaceId: string | null
@@ -206,6 +269,9 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     try {
         configObj = readCachedConfigObject(resolvedConfigFile)
     } catch {
+        if (hasExplicitConfig) {
+            return { dbPath: null, workspaceId: null, auditProfile: undefined }
+        }
         configObj = undefined
     }
     const envDb = process.env['DB_PATH']?.trim()
@@ -238,39 +304,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     const rawReg =
         (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    const trimmedWorkspaceId = request.workspaceId?.trim()
-    let workspaceId =
-        trimmedWorkspaceId !== undefined && trimmedWorkspaceId !== '' ? trimmedWorkspaceId : null
-    let auditProfile: string[] | undefined
-    if (rawReg !== undefined) {
-        const cleanReg = createNullProtoRecord<{
-            path?: string
-            project_number?: number
-            audit_profile?: string[]
-        }>()
-        for (const [k, v] of Object.entries(rawReg)) {
-            if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
-            const prof = parseAuditProfileArray(v['audit_profile'])
-            cleanReg[k] = {
-                ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
-                ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
-                ...(prof !== undefined ? { audit_profile: prof } : {}),
-            }
-        }
-        if (workspaceId !== null) {
-            const canon = findCanonicalRegistryKey(workspaceId, cleanReg)
-            if (canon !== undefined) {
-                workspaceId = canon
-                auditProfile = cleanReg[canon]?.audit_profile
-            }
-        } else {
-            const matched = findBestMatchingPathEntry(request.cwd, cleanReg)
-            if (matched !== undefined) {
-                workspaceId = matched.workspaceId
-                auditProfile = cleanReg[matched.workspaceId]?.audit_profile
-            }
-        }
-    }
+    const { workspaceId, auditProfile } = resolveProbeWorkspaceFromRegistry(request, rawReg)
     return { dbPath, workspaceId, auditProfile }
 }
 

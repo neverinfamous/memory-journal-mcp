@@ -29,7 +29,7 @@ const CANONICAL_MUTATING_METHODS: ReadonlySet<string> = new Set([
     'teamimportexternal', 'teambackup', 'teamrebuildvectorindex', 'teamaddtovectorindex',
     'teamaddmember', 'teamremovemember', 'teamupdatememberrole', 'teamconsolidateauthors',
     'teamaddauthoralias', 'teamremoveauthoralias', 'executecode', 'mjexecutecode',
-    'savememory', 'upsert', 'append',
+    'recordauditrun', 'savememory', 'upsert', 'append',
 ])
 
 const MUTATING_GROUP_METHODS: ReadonlyMap<string, ReadonlySet<string>> = (() => {
