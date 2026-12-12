@@ -254,7 +254,7 @@ export const workflowsResource: InternalResourceDef = {
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
     handler: (_uri: string, context: ResourceContext): ResourceResult => {
         // Prefer briefingConfig.workflowSummary (set via CLI --workflow-summary or
-        // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in src/cli/server-options-groups.ts). Fall back to env var
+        // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in src/cli/server-options-builder.ts). Fall back to env var
         // for callers that don't pass a briefingConfig (e.g., tests, direct readResource).
         const rawWorkflowSummary: string | undefined =
             context.briefingConfig?.workflowSummary ??
