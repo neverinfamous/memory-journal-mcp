@@ -38,14 +38,9 @@ export function startConfiguredMetricsServer(
     if (options.metricsExport !== 'prometheus') {
         return undefined
     }
-    const rawEnvToken = process.env['MCP_AUTH_TOKEN']
-    const envToken = rawEnvToken !== undefined && rawEnvToken !== '' ? rawEnvToken : undefined
+    const rawAuthToken = options.authToken ?? process.env['MCP_AUTH_TOKEN']
     const effectiveAuthToken =
-        options.authToken !== undefined && options.authToken !== ''
-            ? options.authToken
-            : envToken !== undefined && envToken !== ''
-              ? envToken
-              : undefined
+        rawAuthToken !== undefined && rawAuthToken.trim() !== '' ? rawAuthToken : undefined
     if (options.oauthEnabled === true && effectiveAuthToken === undefined) {
         logger.warning(
             'Standalone metrics server (:9465) skipped because OAuth 2.1 is enabled without a static --auth-token / MCP_AUTH_TOKEN; scrape OAuth-protected /metrics on the HTTP transport instead.',

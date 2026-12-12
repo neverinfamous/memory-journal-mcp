@@ -14,6 +14,7 @@ import {
 } from '../../src/server/mcp-server/initialization-helpers.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { resolveEmbeddingCacheDir } from '../../src/vector/vector-search-manager/model-cache.js'
+import { evaluateGitAuditTrust } from '../../src/handlers/tools/audit-trust-scoring.js'
 
 describe('Code-quality audit pass regression tests', () => {
     it('flags record_audit_run as mutating during read-only synthesis checks', () => {
@@ -232,5 +233,55 @@ describe('Code-quality audit pass regression tests', () => {
         } finally {
             if (prev !== undefined) process.env['EMBEDDING_CACHE_DIR'] = prev
         }
+    })
+
+    it('counts edits under src/handlers/resources/repo-map/ as domain touches for repo-map-audit freshness', () => {
+        const oldSha = '1'.repeat(40)
+        const headSha = '2'.repeat(40)
+        const evalRes = evaluateGitAuditTrust({
+            runs: [
+                {
+                    id: 1,
+                    workspaceId: 'memory-journal-mcp',
+                    projectNumber: 5,
+                    auditKind: 'repo-map-audit',
+                    tier: 'supplementary',
+                    scopePaths: ['*'],
+                    headSha: oldSha,
+                    passCount: 2,
+                    outcome: 'converged',
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                    fixedCounts: null,
+                    entryId: null,
+                    auditedAt: '2026-12-01T00:00:00.000Z',
+                },
+            ],
+            configuredProfile: ['repo-map-audit'],
+            snapshot: {
+                headSha,
+                commits: [
+                    {
+                        sha: headSha,
+                        subject: 'feat(repo-map): update index',
+                        nonSemantic: false,
+                        files: [{ file: 'src/handlers/resources/repo-map/index.ts' }],
+                        isFilesTruncated: false,
+                    },
+                    {
+                        sha: oldSha,
+                        subject: 'chore: baseline',
+                        nonSemantic: false,
+                        files: [],
+                        isFilesTruncated: false,
+                    },
+                ],
+                headTreeFiles: new Set(['src/handlers/resources/repo-map/index.ts']),
+                treeBySha: new Map([
+                    [oldSha, new Set(['src/handlers/resources/repo-map/index.ts'])],
+                    [headSha, new Set(['src/handlers/resources/repo-map/index.ts'])],
+                ]),
+            },
+        })
+        expect(evalRes.byAuditKind['repo-map-audit']?.commits_since).toBe(1)
     })
 })
