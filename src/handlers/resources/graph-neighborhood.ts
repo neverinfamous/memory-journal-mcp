@@ -111,7 +111,7 @@ function renderNeighborhood(
         `${String(hood.nodes.length)} nodes · ${String(hood.edges.length)} edges (prioritized, newest first) · unlinked ${String(hood.unlinkedIds.length)}/${String(hood.recentEntries)} recent entries`,
     ]
     if (hood.edges.length > 0) {
-        // [INTENT] One block fence around all node labels instead of ~53 chars of wrapper per node.
+        // [INTENT] One block fence around all node labels instead of ~121 chars nonce-fenced (~55 chars static fallback) per node.
         const nodeLines = hood.nodes.map((n) => {
             const degree = degrees.get(n.id)
             const degreeText = degree !== undefined ? ` ↔${String(degree)}` : ''

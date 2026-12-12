@@ -101,9 +101,9 @@ export const UNTRUSTED_LIST_SEPARATOR = ' ¦ '
 
 /**
  * Join list items (which may already carry their own inline fences) under ONE inline fence.
- * [INVARIANT] Each item is independently sanitized via `markUntrustedContentInline` and
- * unwrapped before joining, preventing custom separators (such as `' · '`) from allowing
- * cross-item nested-tag stripping or URL grafting while saving ~53 chars per extra item.
+ * [INVARIANT] Each item is independently sanitized via `sanitizeUntrustedInlineInner` before
+ * joining, preventing custom separators (such as `' · '`) from allowing cross-item nested-tag
+ * stripping or URL grafting while saving ~119 chars nonce-fenced (~53 chars static fallback) per extra item.
  */
 export function fenceUntrustedList(items: readonly string[], separator = UNTRUSTED_LIST_SEPARATOR): string {
     const sanitized: string[] = []

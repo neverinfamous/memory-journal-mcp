@@ -180,7 +180,7 @@ export function renderRepoMapMarkdown(input: RepoMapRenderInput): string {
                 `... (+${String(state.omittedRows)} omitted at max_entries=${String(input.options.maxEntries)})`
             )
         }
-        // [INTENT] Single block fence around the entire filesystem/label/git tree saves ~53 chars/row.
+        // [INTENT] Single block fence around the entire filesystem/label/git tree saves ~121 chars/row nonce-fenced (~55 chars static fallback).
         out.push('', markUntrustedContent(state.lines.join('\n')))
     }
 
