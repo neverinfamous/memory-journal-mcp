@@ -33,7 +33,7 @@ const serveCmd = program
 addServerOptions(serveCmd)
 serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.serverOptionsSchema), async (argsArray: string[], options: ReturnType<typeof cliSchemas.serverOptionsSchema.parse>, cmd: Command) => {
     if (Array.isArray(argsArray) && argsArray.length > 0 && typeof argsArray[0] === 'string') {
-        process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'serve' command does not take arguments. You passed: ${argsArray.join(' ')}. If you are trying to search or run prompts, use the MCP client or the 'search' CLI command.\n`);
+        process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'serve' command does not take arguments. You passed: ${formatCliError(argsArray.join(' '))}. If you are trying to search or run prompts, use the MCP client or the 'search' CLI command.\n`);
         process.exit(1);
     }
     if (program.opts<{ json?: unknown }>().json === true) {
