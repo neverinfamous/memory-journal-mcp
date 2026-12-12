@@ -24,7 +24,7 @@ const NON_CANONICAL_GENERIC_KEYS: ReadonlySet<string> = new Set([
     'search', 'term', 'keyword', 'type', 'item_type', 'category', 'body', 'text', 'id', 'ids',
     'repo', 'repo_name', 'repoName', 'repository', 'filename', 'sort', 'order', 'order_by',
     'archived', 'is_archived', 'tag', 'cursor', 'confidence', 'trust', 'impact', 'validation',
-    'severity', 'msg', 'user',
+    'severity', 'msg', 'user', 'include_relations',
 ])
 
 const NUMERIC_COERCE_KEYS: ReadonlySet<string> = new Set([

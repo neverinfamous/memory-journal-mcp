@@ -3,6 +3,8 @@
  */
 
 import { isUseTestDbKey } from '../../utils/use-test-db-key.js'
+import { getRequestContext } from '../../utils/request-context.js'
+import { healIncludeRelationshipsField } from '../../handlers/tools/schemas/hallucination-healer-fields.js'
 import { isRecord } from '../normalizers/shared-utils.js'
 
 function firstNonBlankValue(...values: unknown[]): unknown {
@@ -29,17 +31,17 @@ export function normalizeAutoRouteArg(
         )
         const projectExtra = firstNonBlankValue(extra?.['project_number'], extra?.['projectNumber'])
         const sessionExtra = firstNonBlankValue(extra?.['session_id'], extra?.['sessionId'])
-        return {
+        const normalized: Record<string, unknown> = {
             ...(extra ?? {}),
             entry_id: entryId,
             ...(workspaceExtra !== undefined ? { workspace_id: workspaceExtra } : {}),
             ...(projectExtra !== undefined ? { project_number: projectExtra } : {}),
-            ...(extra?.['includeRelationships'] !== undefined &&
-            extra['include_relationships'] === undefined
-                ? { include_relationships: extra['includeRelationships'] }
-                : {}),
             ...(sessionExtra !== undefined ? { session_id: sessionExtra } : {}),
         }
+        if (getRequestContext()?.agentHealing !== false) {
+            healIncludeRelationshipsField(normalized)
+        }
+        return normalized
     }
     if (!isRecord(firstArg)) return null
     const extra = isRecord(args[1]) ? args[1] : undefined
@@ -51,19 +53,18 @@ export function normalizeAutoRouteArg(
         sourceRec['workspace']
     )
     const projectNumber = firstNonBlankValue(sourceRec['project_number'], sourceRec['projectNumber'])
-    const includeRelationships =
-        sourceRec['include_relationships'] ?? sourceRec['includeRelationships']
     const sessionId = firstNonBlankValue(sourceRec['session_id'], sourceRec['sessionId'])
-    return {
+    const normalized: Record<string, unknown> = {
         ...sourceRec,
         ...(entryId !== undefined ? { entry_id: entryId } : {}),
         ...(workspaceId !== undefined ? { workspace_id: workspaceId } : {}),
         ...(projectNumber !== undefined ? { project_number: projectNumber } : {}),
-        ...(includeRelationships !== undefined
-            ? { include_relationships: includeRelationships }
-            : {}),
         ...(sessionId !== undefined ? { session_id: sessionId } : {}),
     }
+    if (getRequestContext()?.agentHealing !== false) {
+        healIncludeRelationshipsField(normalized)
+    }
+    return normalized
 }
 
 export function extractAutoRouteUseTestDb(normalized: Record<string, unknown>): boolean | undefined {

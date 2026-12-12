@@ -282,9 +282,9 @@ function executeListTags(
             input.project_number,
             activeProjectRegistry(context.config?.projectRegistry)
         )
-        const tags = context.db
-            .listTags(wsId, effectiveProjectFilter)
-            .map((t) => ({ name: t.name, count: t.usageCount ?? 0 }))
+        const rawTags = context.db.listTags(wsId, effectiveProjectFilter)
+        const limited = input.limit !== undefined ? rawTags.slice(0, input.limit) : rawTags
+        const tags = limited.map((t) => ({ name: t.name, count: t.usageCount ?? 0 }))
         return { success: true, tags, count: tags.length }
     } catch (err) {
         return formatHandlerError(err)

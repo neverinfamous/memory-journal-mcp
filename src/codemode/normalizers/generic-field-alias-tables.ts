@@ -20,6 +20,9 @@ export const SIMPLE_FIELD_ALIASES: readonly (readonly [string, string])[] = [
     ['order_by', 'sort_by'],
     ['validation', 'validation_status'],
     ['validationStatus', 'validation_status'],
+    ['include_relations', 'include_relationships'],
+    ['includeRelations', 'include_relationships'],
+    ['includeRelationships', 'include_relationships'],
 ]
 
 export const SCORE_ALIASES: readonly (readonly [string, string])[] = [

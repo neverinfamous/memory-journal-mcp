@@ -36,7 +36,7 @@ import {
     TeamEntryDetailOutputSchema,
     TeamTagsListOutputSchema,
 } from './schemas.js'
-import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
+import { coerceIntString, relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
 import { applyAutoLinksForEntry } from '../core/create-entry-helpers.js'
 
@@ -48,12 +48,16 @@ const TeamListTagsSchemaMcp = z.object({
         .string()
         .optional()
         .describe('Optional workspace isolation identifier (e.g. "alpha").'),
+    limit: relaxedNumber()
+        .optional()
+        .describe('Optional maximum number of tags to return (1-5000, ordered by usage count descending).'),
 })
 
 const TeamListTagsSchema = z
     .object({
-        project_number: StrictProjectNumberSchema.optional(),
+        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
+        limit: z.preprocess(coerceIntString, z.number().int().min(1).max(5000)).optional(),
     })
     .strict()
 
@@ -300,7 +304,8 @@ function executeTeamListTags(
         )
     }
     const rawTags = teamDb.listTags(wsId, resolvedProject)
-    const tags = rawTags.map((t) => ({ name: t.name, count: t.usageCount }))
+    const limited = input.limit !== undefined ? rawTags.slice(0, input.limit) : rawTags
+    const tags = limited.map((t) => ({ name: t.name, count: t.usageCount }))
     return { success: true, tags, count: tags.length }
 }
 
