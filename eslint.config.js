@@ -36,8 +36,6 @@ export default tseslint.config(
                     allowExpressions: true,
                     allowTypedFunctionExpressions: true,
                     allowHigherOrderFunctions: true,
-                    allowDirectConstAssertionInArrowFunctions: true,
-                    allowConciseArrowFunctionExpressionsStartingWithVoid: true,
                 },
             ],
             '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
@@ -52,28 +50,9 @@ export default tseslint.config(
                 },
             ],
             '@typescript-eslint/no-floating-promises': 'error',
-            '@typescript-eslint/no-misused-promises': [
-                'error',
-                {
-                    checksVoidReturn: {
-                        attributes: false,
-                        properties: false,
-                    },
-                },
-            ],
             '@typescript-eslint/await-thenable': 'error',
             '@typescript-eslint/require-await': 'error',
             '@typescript-eslint/no-unnecessary-condition': 'off',
-            // Repo bans TypeScript enums; disable costly enum checks across the type graph.
-            '@typescript-eslint/no-unsafe-enum-assignment': 'off',
-            '@typescript-eslint/no-unsafe-enum-comparison': 'off',
-            '@typescript-eslint/no-deprecated': 'off',
-            '@typescript-eslint/prefer-nullish-coalescing': [
-                'error',
-                {
-                    ignorePrimitives: { string: true, number: true },
-                },
-            ],
             '@typescript-eslint/prefer-optional-chain': 'error',
             // Unsafe any rules
             '@typescript-eslint/no-unsafe-assignment': 'error',
@@ -81,27 +60,6 @@ export default tseslint.config(
             '@typescript-eslint/no-unsafe-call': 'error',
             '@typescript-eslint/no-unsafe-return': 'error',
             '@typescript-eslint/no-unsafe-argument': 'error',
-            '@typescript-eslint/restrict-template-expressions': [
-                'error',
-                {
-                    allowNumber: true,
-                    allowBoolean: true,
-                },
-            ],
-            '@typescript-eslint/restrict-plus-operands': [
-                'error',
-                {
-                    allowNumberAndString: true,
-                    allowAny: true,
-                },
-            ],
-            '@typescript-eslint/no-confusing-void-expression': [
-                'error',
-                {
-                    ignoreArrowShorthand: true,
-                    ignoreVoidOperator: true,
-                },
-            ],
             '@typescript-eslint/consistent-type-imports': [
                 'error',
                 {
@@ -178,7 +136,6 @@ export default tseslint.config(
             'max-lines-per-function': ['error', { max: 80, skipBlankLines: true, skipComments: true }],
             'no-await-in-loop': 'error',
             '@typescript-eslint/no-unsafe-type-assertion': 'error',
-            '@typescript-eslint/no-misused-spread': 'off',
             // Prevent console.log() which writes to stdout and corrupts MCP stdio transport
             // Only stderr output (error, warn) is safe for MCP servers
             'no-console': ['error', { allow: ['error', 'warn'] }],
