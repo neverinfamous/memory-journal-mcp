@@ -227,7 +227,9 @@ export function processHistoryArgs(
   let sawPatchFlag = false;
   let sawStatFlag = false;
   let sawDiffContextFlag = false;
+  let sawFixedStrings = false;
   const forwardedFlags: string[] = [];
+  let grepFlagIndices: number[] | null = null;
   let rangeArg: string | undefined;
   let pathArg: string | undefined;
   for (let i = startIdx; i < args.length; i++) {
@@ -246,10 +248,20 @@ export function processHistoryArgs(
         continue;
       }
       if (arg === '-p' || arg === '--patch' || arg === '-u') { sawPatchFlag = true; continue; }
+      if (arg === '-F' || arg === '--fixed-strings') { sawFixedStrings = true; continue; }
+      if (arg === '-E' || arg === '--extended-regexp' || arg === '--basic-regexp' || arg === '-P' || arg === '--perl-regexp') {
+        sawFixedStrings = false;
+        continue;
+      }
       if (isGitStatFlag(arg)) { sawStatFlag = true; continue; }
+      const beforeLen = forwardedFlags.length;
       const consumed = consumePairedFlag(args, i, forwardedFlags);
       if (consumed !== undefined) {
         if (consumed.dest === '--diff-context') sawDiffContextFlag = true;
+        if (consumed.dest === '--grep' && forwardedFlags.length > beforeLen) {
+          grepFlagIndices ??= [];
+          grepFlagIndices.push(beforeLen);
+        }
         i = consumed.nextIdx;
         continue;
       }
@@ -264,6 +276,15 @@ export function processHistoryArgs(
       if (rangeArg === undefined) rangeArg = arg;
       else if (cmd === 'diff' && !rangeArg.includes('..') && !arg.includes('..')) rangeArg = `${rangeArg}..${arg}`;
     } else if (kind === 'path') pathArg = arg;
+  }
+  if (sawFixedStrings && grepFlagIndices !== null) {
+    for (const idx of grepFlagIndices) {
+      const entry = forwardedFlags[idx];
+      if (entry === '--grep') forwardedFlags[idx] = '--search';
+      else if (entry !== undefined && entry.startsWith('--grep=')) {
+        forwardedFlags[idx] = `--search=${entry.slice('--grep='.length)}`;
+      }
+    }
   }
   const wantPatch = sawPatchFlag || sawDiffContextFlag || (cmd === 'diff' && !sawStatFlag);
   const wantStats = !wantPatch && (sawStatFlag || cmd === 'show');
