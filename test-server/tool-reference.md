@@ -48,7 +48,7 @@ Entry lifecycle — create, retrieve, tags, and test.
 | `test_simple`          | Simple test tool that just returns a message.                                      |
 | `test_error_handling`  | Test tool for validating error handler responses.                                  |
 | `trigger_progress`     | Test tool to trigger an MCP progress notification sequence.                        |
-| `list_tags`            | List all available tags.                                                           |
+| `list_tags`            | List all available tags (optional `limit` 1–5000, `workspace_id`, `project_number`). |
 | `mark_anchors_stale`   | Update anchor staleness status on entry file/symbol anchors (setting status to `valid` stamps `reviewed_at` as the baseline for future staleness checks; setting `invalidated` returns 1-hop `impacted_entries`). |
 
 ---
@@ -198,7 +198,7 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 | `team_create_entry`    | Create an entry in the team database for sharing with collaborators.                            |
 | `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships, importance score, and persisted `anchors`. |
 | `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (`timestamp`, `importance`, or `blended`) and cursor pagination.        |
-| `team_list_tags`       | List all tags used in the team database with usage counts.                                      |
+| `team_list_tags`       | List all tags used in the team database with usage counts (optional `limit` 1–5000, `workspace_id`, `project_number`). |
 
 ### Search
 

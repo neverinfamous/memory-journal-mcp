@@ -228,7 +228,7 @@ These prompts focus on maintaining system health, consolidating memory (`CMS-02`
   - `targetDimension` (optional): `'unassigned'` | `'relationships'` | `'scores'` | `'tags'` | `'legacy-commits'` | `'all'` (default: `'all'`)
 
 ### `cms-rem-supervisor`
-**Description**: REM Meta-Cognitive Supervisor & Self-Adaptation workflow (`CMS-04`). Audits recent NREM consolidation (`CMS-02`) mutations and soft-deletions, mines cross-run telemetry and unresolved blockers, and enforces the Dirty-Tree Conditional Single-Pass Validation Gate.
+**Description**: REM Meta-Cognitive Supervisor & Self-Adaptation workflow (`CMS-04`). Audits recent NREM consolidation (`CMS-02`) mutations and soft-deletions, mines cross-run telemetry and unresolved blockers, and enforces the Targeted Code-vs-Docs Single-Pass Validation Gate.
 - **Arguments**:
   - `lookbackHours` (optional): Hours to look back for `CMS-02` maintenance entries and soft-deleted entries (default: `24`)
   - `autoRestore` (optional): Boolean (`true` | `false`), automatically restores any high-significance entry erroneously soft-deleted (default: `true`)
