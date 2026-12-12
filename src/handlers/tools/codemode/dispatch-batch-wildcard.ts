@@ -1,5 +1,5 @@
 /**
- * Wildcard source-project verification and post-RBAC helpers extracted from `dispatch-batch-scope.ts`.
+ * Wildcard source-project verification and post-RBAC helpers for batch dispatch.
  */
 
 import type { ToolContext, ToolDefinition } from '../../../types/index.js'

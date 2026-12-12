@@ -1,6 +1,5 @@
 /**
- * [INTENT] Extracted from `config-manager-reload.ts` (file-size headroom): provenance-aware
- * hot-reload resolution for `codemodeInternalFullAccess` and `toolFilter`.
+ * [INTENT] Provenance-aware hot-reload resolution for `codemodeInternalFullAccess` and `toolFilter`.
  */
 
 import { logger } from './logger.js'

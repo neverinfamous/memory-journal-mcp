@@ -1,6 +1,6 @@
 /**
- * [INTENT] Extracted from `config-manager.ts` (file-size headroom): pure snapshot/restore
- * and mutation-provenance helpers for `ConfigManager` transactional file persistence.
+ * [INTENT] Pure snapshot/restore and mutation-provenance helpers for `ConfigManager`
+ * transactional file persistence.
  */
 
 import {

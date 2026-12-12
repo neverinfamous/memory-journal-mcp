@@ -1,6 +1,5 @@
 /**
  * Section builders for the briefing user message.
- * Kept separate so each formatter stays under the 80-line review limit.
  */
 
 import type { BriefingGitHub } from './github-section.js'

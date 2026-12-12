@@ -1,6 +1,5 @@
 /**
- * Target repository and fallback project resolution for GitHub resources,
- * extracted from `resources/shared.ts`.
+ * Target repository and fallback project resolution for GitHub resources.
  */
 
 import type { GitHubIntegration } from '../../github/github-integration/index.js'

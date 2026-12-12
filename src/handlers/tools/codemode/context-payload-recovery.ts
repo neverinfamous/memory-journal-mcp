@@ -1,5 +1,5 @@
 /**
- * Context-field payload recovery and entry telemetry helpers extracted from `payload-synthesizer.ts`.
+ * Context-field payload recovery and entry telemetry helpers.
  */
 
 import { safeJsonForJs } from './safe-json-js.js'

@@ -137,7 +137,7 @@ async function executeRestoreEntry(
     }
 }
 
-/** Build the `restore_entry` admin tool (extracted from `admin/core-tools.ts`). */
+/** Build the `restore_entry` admin tool. */
 export function createRestoreEntryTool(context: ToolContext): ToolDefinition {
     return {
         name: 'restore_entry',

@@ -108,7 +108,7 @@ async function handleGitHubMilestoneDetailResource(
     }
 }
 
-/** Build milestone resource definitions (extracted from `resources/github.ts`). */
+/** Build milestone resource definitions. */
 export function createGitHubMilestoneResources(resourceMilestoneLimit: number): InternalResourceDef[] {
     return [
         {

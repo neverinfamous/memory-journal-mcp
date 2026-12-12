@@ -1,6 +1,5 @@
 /**
- * Worker-safe project registry state, alias resolution, and create-entry scope pairing helpers
- * extracted from `generic-field-aliases.ts`.
+ * Worker-safe project registry state, alias resolution, and create-entry scope pairing helpers.
  */
 
 import type { ProjectRegistryEntry } from '../../types/index.js'

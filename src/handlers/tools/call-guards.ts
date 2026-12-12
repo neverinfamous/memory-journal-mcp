@@ -1,8 +1,5 @@
 /**
  * Tool Dispatch Pre/Post Guard Helpers
- *
- * Extracted from `handlers/tools/index.ts` so module size remains well under the
- * repository line ceiling while keeping `callTool()` easy to audit.
  */
 
 import type { ToolDefinition, ToolHandlerConfig } from '../../types/index.js'

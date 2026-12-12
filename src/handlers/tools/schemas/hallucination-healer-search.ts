@@ -1,5 +1,5 @@
 /**
- * Search-payload healing helpers extracted from hallucination-healer.ts.
+ * Search-payload healing helpers.
  */
 
 import { healSortByField, healIncludeArchivedField } from './hallucination-healer-fields.js'

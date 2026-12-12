@@ -1,7 +1,5 @@
 /**
  * Search Group — Semantic Search Helpers
- *
- * Extracted from semantic-search.ts.
  */
 
 import type { z } from 'zod'

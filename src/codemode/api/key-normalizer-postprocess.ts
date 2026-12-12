@@ -1,5 +1,5 @@
 /**
- * Post-processing helpers extracted from `key-normalizer.ts`.
+ * Post-processing helpers for key normalization.
  * Worker-thread safe (no host DB, config-file, or external npm imports).
  */
 

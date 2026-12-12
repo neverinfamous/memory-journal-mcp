@@ -1,6 +1,5 @@
 /**
- * Scope resolution helpers for `update_entry` and cross-workspace moves,
- * extracted from `admin/core-tools.ts`.
+ * Scope resolution helpers for `update_entry` and cross-workspace moves.
  */
 
 import type { z } from 'zod'

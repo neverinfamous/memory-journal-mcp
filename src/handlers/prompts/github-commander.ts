@@ -299,7 +299,7 @@ ${JSON.stringify(formatPromptEntries(entries), null, 2)}`,
     }
 }
 
-/** Build commander and CI failure digest prompts (extracted from `prompts/github.ts`). */
+/** Build commander and CI failure digest prompts. */
 export function getGitHubCommanderPromptDefinitions(): InternalPromptDef[] {
     return [
         buildIssueCommanderPrompt(),

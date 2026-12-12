@@ -1,5 +1,5 @@
 /**
- * Team Vector Index Management Helpers (extracted from `vector-helpers.ts`).
+ * Team Vector Index Management Helpers.
  */
 
 import { z } from 'zod'

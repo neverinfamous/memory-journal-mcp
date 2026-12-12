@@ -108,7 +108,7 @@ function executeTestErrorHandling(params: unknown): Record<string, unknown> | Er
 
 /**
  * [BOUNDARY] Diagnostic and transport-verification tools (`test_simple`, `trigger_progress`,
- * `test_error_handling`) split from `core/tools.ts` to keep modules well below 500 lines.
+ * `test_error_handling`).
  */
 export function getDiagnosticTools(context: ToolContext): ToolDefinition[] {
     return [

@@ -1,7 +1,6 @@
 /**
  * Memory Journal MCP Server - `adversarial-plan-review` prompt definition.
- * [INTENT] Extracted from `adversarial.ts` so portable shift-left design gates distilled
- * from the code-quality, performance, and security audits stay modular under 500 lines.
+ * [INTENT] Portable shift-left design gates distilled from code-quality, performance, and security audits.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'

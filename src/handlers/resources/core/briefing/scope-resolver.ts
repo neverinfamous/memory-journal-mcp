@@ -1,8 +1,5 @@
 /**
  * Briefing — Workspace & Repository Scope Resolution
- *
- * Extracted from `briefing/index.ts` so the barrel stays well within the 500-line
- * file budget and every helper stays within the 80-line function budget.
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'

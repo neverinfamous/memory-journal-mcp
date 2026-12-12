@@ -377,7 +377,7 @@ async function exportVerifiedChunk(
  * - Creates output directory if it doesn't exist
  * - Writes one `.md` file per entry
  * - Deterministic filenames allow re-export without duplication
- * - Fetches relationships per entry for frontmatter inclusion
+ * - Batches per-workspace relationship and anchor lookups for frontmatter inclusion
  *
  * @param entries - Entries to export
  * @param outputDir - Target directory for `.md` files

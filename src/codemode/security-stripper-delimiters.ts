@@ -1,6 +1,5 @@
 /**
- * Delimiter-balance validation helper extracted from `security-stripper-state.ts`
- * to keep both worker-thread-safe lexer modules cleanly under the 500-line ceiling.
+ * Delimiter-balance validation helper (worker-thread-safe lexer module).
  */
 
 /**

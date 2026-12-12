@@ -1,6 +1,5 @@
 /**
  * Builds the frozen sandbox `context` object (session scope, registry payload, result-size limits).
- * Split out of `payload-synthesizer.ts`.
  */
 
 import { getRequestContext } from '../../../utils/request-context.js'

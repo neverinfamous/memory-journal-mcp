@@ -1,6 +1,6 @@
 /**
- * Helpers extracted from `initializeDependencies` (startup auto-prune, vector managers,
- * tool filter resolution, digest seeding).
+ * Startup auto-prune, vector managers, tool filter resolution, and digest seeding
+ * helpers for `initializeDependencies`.
  */
 
 import { VectorSearchManager } from '../../vector/vector-search-manager/index.js'

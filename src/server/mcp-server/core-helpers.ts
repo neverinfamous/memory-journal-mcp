@@ -1,6 +1,5 @@
 /**
- * Helpers extracted from `createServer`: tool handler config, HTTP transport config,
- * and shutdown utilities.
+ * Tool handler config, HTTP transport config, and shutdown utilities for `createServer`.
  */
 
 import { logger } from '../../utils/logger.js'

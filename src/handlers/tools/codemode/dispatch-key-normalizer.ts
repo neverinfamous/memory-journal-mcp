@@ -1,6 +1,5 @@
 /**
- * Recursive camelCase -> snake_case parameter normalization for Code Mode dispatch,
- * extracted from `dispatch-scope.ts`.
+ * Recursive camelCase -> snake_case parameter normalization for Code Mode dispatch.
  */
 
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'

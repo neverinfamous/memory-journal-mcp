@@ -3,7 +3,6 @@
  *
  * Authentication utilities that work across any transport layer
  * (Express, Streamable HTTP, or future transports).
- * Split from middleware.ts to keep files under ~500 lines.
  */
 
 import type { TokenClaims } from './types.js'

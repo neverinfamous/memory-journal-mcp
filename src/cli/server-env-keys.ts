@@ -1,8 +1,7 @@
 /**
  * Canonical server environment keys
  *
- * [INTENT] Extracted from `server-options-groups.ts` (size headroom); re-exported there so existing
- * imports keep working.
+ * [INTENT] Re-exported from `server-options-groups.ts` so existing imports keep working.
  */
 
 /** Canonical environment variable keys read across CLI server/admin option builders. */

@@ -1,8 +1,7 @@
 /**
  * Pure Git Commit Anchor Extraction Helpers
  *
- * Extracted from `staleness-tools.ts` so `cli/commands/entry.ts` and
- * `cli/commands/entry-update-helpers.ts` can resolve commit file anchors
+ * [BOUNDARY] Shared by `cli/commands/entry.ts` and `cli/commands/entry-update-helpers.ts`
  * without pulling MCP tool schemas, hallucination healers, or filter caches.
  */
 

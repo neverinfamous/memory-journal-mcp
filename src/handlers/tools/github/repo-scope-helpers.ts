@@ -1,8 +1,7 @@
 /**
  * GitHub Tool Scope & Slug Helpers
  *
- * Extracted from `helpers.ts` to enforce strict URL/filesystem path parsing,
- * project-registry scope pairing, and keep both modules under the 500-line ceiling.
+ * Strict URL/filesystem path parsing and project-registry scope pairing for GitHub tools.
  */
 
 import * as path from 'node:path'
