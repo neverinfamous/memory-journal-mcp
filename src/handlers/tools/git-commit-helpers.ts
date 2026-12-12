@@ -12,6 +12,7 @@ import {
     buildGitBaseArgs,
     streamGitRecords,
 } from '../../vendor/lib-git-history/git-runner.js'
+import { isValidExtendedRegex } from '../../vendor/lib-git-history/security-regex.js'
 import {
     parseGitRecord,
     processBatch,
@@ -175,6 +176,9 @@ export async function fetchCommits(
     const refName = input.ref || 'HEAD'
     if (refName.trim().startsWith('-')) {
         throw new ValidationError('Invalid git ref: leading hyphen options are not allowed')
+    }
+    if (input.query !== undefined && input.query !== '' && !isValidExtendedRegex(input.query)) {
+        throw new ValidationError('Invalid regular expression in query parameter')
     }
     const gitArgs = [
         'log',
