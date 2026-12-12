@@ -225,17 +225,32 @@ export class HttpTransport {
     private installBodyParsing(): void {
         const maxBody = this.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES
         this.app.use((req: Request, res: Response, next: NextFunction) => {
-            const contentLength = parseInt(req.headers['content-length'] ?? '0', 10)
-            if (contentLength > maxBody) {
-                res.status(413).json({
-                    jsonrpc: '2.0',
-                    error: {
-                        code: -32000,
-                        message: 'Payload Too Large: Maximum request body size exceeded',
-                    },
-                    id: null,
-                })
-                return
+            const rawContentLength = req.headers['content-length']
+            if (rawContentLength !== undefined) {
+                const trimmed = rawContentLength.trim()
+                const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN
+                if (!Number.isSafeInteger(parsed) || parsed < 0) {
+                    res.status(400).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32700,
+                            message: 'Invalid Content-Length header',
+                        },
+                        id: null,
+                    })
+                    return
+                }
+                if (parsed > maxBody) {
+                    res.status(413).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32000,
+                            message: 'Payload Too Large: Maximum request body size exceeded',
+                        },
+                        id: null,
+                    })
+                    return
+                }
             }
             next()
         })

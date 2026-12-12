@@ -13,6 +13,7 @@ import {
     seedInitialDigest,
 } from '../../src/server/mcp-server/initialization-helpers.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { resolveEmbeddingCacheDir } from '../../src/vector/vector-search-manager/model-cache.js'
 
 describe('Code-quality audit pass regression tests', () => {
     it('flags record_audit_run as mutating during read-only synthesis checks', () => {
@@ -217,6 +218,19 @@ describe('Code-quality audit pass regression tests', () => {
         } finally {
             db.close()
             fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('returns absolute homedir fallback for resolveEmbeddingCacheDir when dbPath is unset or :memory:', () => {
+        const prev = process.env['EMBEDDING_CACHE_DIR']
+        delete process.env['EMBEDDING_CACHE_DIR']
+        try {
+            const expected = path.join(os.homedir(), '.cache', 'huggingface')
+            expect(resolveEmbeddingCacheDir(undefined)).toBe(expected)
+            expect(resolveEmbeddingCacheDir(':memory:')).toBe(expected)
+            expect(resolveEmbeddingCacheDir('file::memory:?cache=shared')).toBe(expected)
+        } finally {
+            if (prev !== undefined) process.env['EMBEDDING_CACHE_DIR'] = prev
         }
     })
 })

@@ -457,6 +457,10 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
                 runs: [],
                 total: 0,
             })
+            expect(db.listAuditRuns({ workspaceId: 'memory-journal-mcp', offset: bad === 0 ? -1 : bad })).toEqual({
+                runs: [],
+                total: 0,
+            })
             expect(db.getRecentAuditRunsByKind('memory-journal-mcp', bad)).toEqual([])
         }
     })

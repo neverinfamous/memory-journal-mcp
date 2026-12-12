@@ -280,12 +280,13 @@ export class AuditRunsManager {
             return { runs: [], total: 0 }
         }
         const limit = options?.limit !== undefined ? Math.min(options.limit, 500) : 50
-        const offset =
+        if (
             options?.offset !== undefined &&
-            Number.isSafeInteger(options.offset) &&
-            options.offset >= 0
-                ? options.offset
-                : 0
+            (!Number.isSafeInteger(options.offset) || options.offset < 0)
+        ) {
+            return { runs: [], total: 0 }
+        }
+        const offset = options?.offset ?? 0
 
         const conds: string[] = []
         const params: unknown[] = []

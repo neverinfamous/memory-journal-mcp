@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
@@ -107,10 +108,15 @@ export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
     if (override !== undefined && override !== '') {
         return override
     }
-    if (dbPath !== undefined && dbPath !== '') {
+    if (
+        dbPath !== undefined &&
+        dbPath !== '' &&
+        dbPath !== ':memory:' &&
+        !dbPath.startsWith('file::memory:')
+    ) {
         return path.join(path.dirname(dbPath), '.cache', 'huggingface')
     }
-    return path.join('.cache', 'huggingface')
+    return path.join(os.homedir(), '.cache', 'huggingface')
 }
 
 export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolean {

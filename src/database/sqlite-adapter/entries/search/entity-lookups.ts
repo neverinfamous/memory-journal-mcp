@@ -132,6 +132,12 @@ function getEntriesByCompositeEntityColumn(
 ): JournalEntry[] {
     const { db, tagsMgr } = context
     if (!Number.isSafeInteger(limit) || limit <= 0) return []
+    if (
+        column !== 'session_id' &&
+        (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)
+    ) {
+        return []
+    }
     const params: unknown[] = [value]
     const scopeId = effectiveWorkspace(workspaceId)
     const wsFilter = scopeId !== '*' ? ' AND workspace_id = ?' : ''

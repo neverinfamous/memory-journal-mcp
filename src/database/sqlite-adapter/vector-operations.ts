@@ -121,6 +121,12 @@ export class VectorOperations {
         if (!Number.isSafeInteger(limit) || limit <= 0) {
             return []
         }
+        if (
+            projectNumber !== undefined &&
+            (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
+        ) {
+            return []
+        }
         const db = this.connection.getNativeDb()
         const scopeId = effectiveWorkspace(workspaceId)
         const wsScoped = scopeId !== '*'
