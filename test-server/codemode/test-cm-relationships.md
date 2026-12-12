@@ -192,13 +192,10 @@ After testing, remove all entries created during Phases 22-24:
 
 ```javascript
 // Cleanup code:
-const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, query: 'Code Mode', limit: 50 })
+const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, tags: ['codemode-test', 'codemode-pipeline-test'], limit: 50 })
 const results = []
 for (const e of cmEntries.entries) {
-  if (
-    e.content?.includes('Code Mode') &&
-    (e.tags?.includes('codemode-test') || e.tags?.includes('codemode-pipeline-test'))
-  ) {
+  if (e.tags?.includes('codemode-test') || e.tags?.includes('codemode-pipeline-test')) {
     const del = await mj.admin.deleteEntry({ entry_id: e.id, workspace_id: "test-ws", project_number: 999, permanent: true })
     results.push({ id: e.id, deleted: del.success })
   }

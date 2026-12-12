@@ -99,8 +99,12 @@ export function applyCodemodeFixes2(file, fixedContent) {
       '- `visualize_relationships` returns Mermaid with `nodes`/`edges`, supports tags/depth/limit filters'
     );
     fixedContent = fixedContent.replace(
-      /const cmEntries = await mj\.search\.searchEntries\(\{\s*workspace_id:\s*"test-ws",\s*query:\s*'CodeMode',\s*limit:\s*50\s*\}\)/,
-      'const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, query: \'Code Mode\', limit: 50 })'
+      /const cmEntries = await mj\.search\.searchEntries\(\{\s*workspace_id:\s*"test-ws",\s*(?:project_number:\s*999,\s*)?query:\s*'Code\s*Mode',\s*limit:\s*50\s*\}\)/,
+      'const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, tags: [\'codemode-test\', \'codemode-pipeline-test\'], limit: 50 })'
+    );
+    fixedContent = fixedContent.replace(
+      /if \(\r?\n\s*e\.content\?\.includes\('Code Mode'\) &&\r?\n\s*\(e\.tags\?\.includes\('codemode-test'\) \|\| e\.tags\?\.includes\('codemode-pipeline-test'\)\)\r?\n\s*\)/,
+      'if (e.tags?.includes(\'codemode-test\') || e.tags?.includes(\'codemode-pipeline-test\'))'
     );
     fixedContent = fixedContent.replace(
       /const del = await mj\.admin\.deleteEntry\(\{\s*entry_id:\s*e\.id,\s*permanent:\s*true\s*\}\)/,
