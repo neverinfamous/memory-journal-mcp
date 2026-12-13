@@ -1,12 +1,27 @@
+import { ValidationError } from '../../../types/errors.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
 import {
     resolveProjectContext,
     resolveWorkspaceFromFilePath,
 } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
+import { isCrossPlatformAbsolutePath } from '../git-workdir.js'
 
 /** Maximum size of a single markdown file accepted by the import tools. */
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
+
+/** Reject non-platform-absolute IO directory paths when `runtime.networkTransport === true`. */
+export function assertAbsoluteIoPathOnNetworkTransport(
+    dirPath: string,
+    fieldName: 'output_dir' | 'source_dir',
+    config: ToolHandlerConfig | undefined
+): void {
+    if (config?.runtime?.networkTransport === true && !isCrossPlatformAbsolutePath(dirPath.trim())) {
+        throw new ValidationError(
+            `Relative ${fieldName} '${dirPath}' is not allowed on network transport; pass an absolute directory path inside ALLOWED_IO_ROOTS.`
+        )
+    }
+}
 
 export function wildcardWriteRejection(workspaceId: string | undefined): Record<string, unknown> | undefined {
     if (workspaceId?.trim() !== '*') return undefined

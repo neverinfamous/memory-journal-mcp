@@ -10,7 +10,12 @@ import type {
     ResourceContext,
     ResourceResult,
 } from './shared.js'
-import { resourceProjectNumber, resourceWorkspace, withResourceTokenMeta } from './shared.js'
+import {
+    parseAllowedResourceQuery,
+    resourceProjectNumber,
+    resourceWorkspace,
+    withResourceTokenMeta,
+} from './shared.js'
 import { logger } from '../../utils/logger.js'
 import { markUntrustedContent, sanitizeAuthor } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
@@ -66,7 +71,10 @@ export function enforceTeamResourceRbac(context: ResourceContext, wsId: string):
     )
 }
 
-function handleTeamRecentResource(_uri: string, context: ResourceContext): ResourceResult {
+const EMPTY_TEAM_RESOURCE_QUERY_KEYS = new Set<string>()
+
+function handleTeamRecentResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/recent')
     if (!context.teamDb) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,
@@ -129,7 +137,8 @@ function handleTeamRecentResource(_uri: string, context: ResourceContext): Resou
     }
 }
 
-function handleTeamStatisticsResource(_uri: string, context: ResourceContext): ResourceResult {
+function handleTeamStatisticsResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/statistics')
     if (!context.teamDb) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,

@@ -32,6 +32,7 @@ import {
     evaluateGitAuditTrust,
     verifyGitCommitShaAsync,
 } from './audit-trust-scoring.js'
+import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
 import { formatRegisteredReposHint } from './git-workdir.js'
 import { resolveGitWorkingDirAsync } from './git-workdir-async.js'
 
@@ -119,6 +120,7 @@ async function executeRecordAuditRun(
             ...(validated.entryId !== undefined ? { entryId: validated.entryId } : {}),
             ...(validated.auditedAt !== undefined ? { auditedAt: validated.auditedAt } : {}),
         })
+        clearBriefingAssuranceCache()
         return {
             success: true,
             run: serializeAuditRunRecord(created),

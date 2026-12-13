@@ -1,9 +1,10 @@
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
-import type { GitAncestrySnapshot } from './audit-trust-git.js'
+import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-git.js'
 import {
     BIG_FOUR_CORE_AUDIT_SET,
     DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
 } from './audit-trust-schemas.js'
+import { resolveCommitIndex, type AncestryIndex } from './audit-trust-summary.js'
 
 /**
  * [INTENT] File/directory prefix coverage, domain-specific touch matchers, and weight helpers
@@ -98,10 +99,15 @@ const DOMAIN_PATH_MATCHERS: Record<string, (p: string) => boolean> = {
     'briefing-audit': (p) =>
         p.startsWith('src/handlers/resources/core/briefing/') ||
         p === 'src/handlers/resources/briefing-config.ts' ||
+        p === 'src/handlers/resources/fencing-helpers.ts' ||
+        p === 'src/handlers/resources/shared.ts' ||
+        p === 'src/handlers/resources/uri-and-fencing.ts' ||
         p === 'src/handlers/resources/core/agent-context.ts' ||
         p === 'src/handlers/resources/graph.ts' ||
         p === 'src/handlers/resources/graph-neighborhood.ts' ||
         p.startsWith('src/database/sqlite-adapter/graph-pivots') ||
+        p === 'src/database/sqlite-adapter/audit-runs.ts' ||
+        p === 'src/cli/commands/audit-trust.ts' ||
         p === 'src/handlers/prompts/load-briefing.ts' ||
         p.startsWith('src/utils/config-manager') ||
         p.startsWith('src/handlers/tools/admin/update_configuration') ||
@@ -142,4 +148,69 @@ export function isDomainRelevantTouch(
         : undefined
     if (matcher !== undefined) return matcher(filePath)
     return scopePaths.some((sp) => scopePathCoversFile(sp, filePath))
+}
+
+export function lookupRunIdx(
+    snapshot: GitAncestrySnapshot,
+    runSha: string,
+    index?: AncestryIndex
+): number {
+    if (index !== undefined) {
+        return resolveCommitIndex(index.commitIdxBySha, index.shortShaIdxCache, snapshot.commits, runSha)
+    }
+    const lower = runSha.toLowerCase()
+    return snapshot.commits.findIndex((c) =>
+        lower.length === 40 ? c.sha === lower : c.sha.startsWith(lower)
+    )
+}
+
+function traceCommitTouchForFile(
+    commit: AncestryCommitRecord,
+    trackedPath: string,
+    fileMap: ReadonlyMap<string, string | undefined> | undefined
+): { touched: boolean; oldFile: string | undefined } {
+    if (fileMap !== undefined) {
+        return fileMap.has(trackedPath)
+            ? { touched: true, oldFile: fileMap.get(trackedPath) }
+            : { touched: false, oldFile: undefined }
+    }
+    const hit = commit.files.find((f) => f.file === trackedPath)
+    return hit !== undefined ? { touched: true, oldFile: hit.oldFile } : { touched: false, oldFile: undefined }
+}
+
+export function getRunTree(
+    snapshot: GitAncestrySnapshot,
+    run: AuditRunRecord,
+    runIdx: number
+): ReadonlySet<string> | undefined {
+    return (
+        snapshot.treeBySha.get(snapshot.commits[runIdx]?.sha ?? run.headSha.toLowerCase()) ??
+        snapshot.treeBySha.get(run.headSha.toLowerCase())
+    )
+}
+
+export function walkTrackedPathAndTouches(
+    filePath: string,
+    runIdx: number,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedSet: ReadonlySet<string>,
+    index?: AncestryIndex
+): { trackedPath: string; semanticTouches: number; truncated: boolean } {
+    let trackedPath = filePath
+    let semanticTouches = pendingModifiedSet.has(filePath) && !filePath.endsWith('.md') ? 1 : 0
+    if (index !== undefined && !index.touchedFiles.has(filePath)) {
+        return { trackedPath, semanticTouches, truncated: false }
+    }
+    for (let i = 0; i < runIdx; i++) {
+        const commit = snapshot.commits[i]
+        if (commit === undefined) continue
+        if (commit.isFilesTruncated) {
+            return { trackedPath, semanticTouches, truncated: true }
+        }
+        const touch = traceCommitTouchForFile(commit, trackedPath, index?.commitFileMaps[i])
+        if (!touch.touched) continue
+        if (!commit.nonSemantic && !trackedPath.endsWith('.md')) semanticTouches++
+        if (touch.oldFile !== undefined && touch.oldFile !== '') trackedPath = touch.oldFile
+    }
+    return { trackedPath, semanticTouches, truncated: false }
 }

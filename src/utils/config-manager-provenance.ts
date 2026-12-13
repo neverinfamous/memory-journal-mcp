@@ -3,6 +3,7 @@
  * transactional file persistence.
  */
 
+import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import {
     applyReloadedBriefingScope,
     reloadBriefingConfigKeys,
@@ -77,6 +78,24 @@ export function syncPersistedLastFileValues(
     }
     if (provenance.defaultProjectNumberFromFile) {
         lastFileNonBriefing.defaultProjectNumber = nextConfig.briefingConfig.defaultProjectNumber
+    }
+}
+
+/** Sync `lastFileNonBriefing` disk registry snapshot after an external `project-tools` file write. */
+export function syncExternalDiskRegistrySnapshot(
+    syncedDiskProjectRegistry: unknown,
+    lastFileNonBriefing: LastFileScopeAndFilterValues
+): void {
+    try {
+        const validated =
+            syncedDiskProjectRegistry !== undefined && syncedDiskProjectRegistry !== null
+                ? validateProjectRegistryObject(syncedDiskProjectRegistry)
+                : undefined
+        const nextJson = validated !== undefined ? JSON.stringify(validated) : undefined
+        lastFileNonBriefing.projectRegistryJson = nextJson
+        lastFileNonBriefing.projectRegistryFromFile = nextJson !== undefined
+    } catch {
+        // Keep previous lastFileNonBriefing snapshot if disk registry payload was invalid
     }
 }
 

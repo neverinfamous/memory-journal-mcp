@@ -27,21 +27,21 @@ const MAX_DIRTY_PATH_LOOKUP = 20
 export const STALE_ANCHOR_WINDOW_DAYS = 14
 
 export const CN_TAG_CTE_SQL = `cn_tag AS MATERIALIZED (
-    SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+    SELECT id AS tag_id FROM tags WHERE LOWER(name) = 'commit-narrative'
 )`
 
 export const SS_TAG_CTE_SQL = `ss_tag AS MATERIALIZED (
-    SELECT id FROM tags WHERE LOWER(name) = 'session-summary'
+    SELECT id AS tag_id FROM tags WHERE LOWER(name) = 'session-summary'
 )`
 
-const BRIEFING_NOISE_TAGS_CTE_SQL = `noise_tags AS MATERIALIZED (
-    SELECT id FROM tags WHERE LOWER(name) IN ('commit-narrative', 'session-summary')
+export const BRIEFING_NOISE_TAGS_CTE_SQL = `noise_tags AS MATERIALIZED (
+    SELECT id AS tag_id FROM tags WHERE LOWER(name) IN ('commit-narrative', 'session-summary')
 )`
 
 export function notInTagCteSql(alias: string, cteName: string): string {
     return `NOT EXISTS (
                     SELECT 1 FROM ${cteName} ct
-                    CROSS JOIN entry_tags et ON et.entry_id = ${alias}.id AND et.tag_id = ct.id
+                    CROSS JOIN entry_tags et ON et.entry_id = ${alias}.id AND et.tag_id = ct.tag_id
                 )`
 }
 
@@ -136,10 +136,13 @@ const NOT_SUPERSEDED_BY_LIVE_PEER_SQL = `NOT EXISTS (
     SELECT 1 FROM relationships rs
     CROSS JOIN memory_journal ms ON ms.id = rs.from_entry_id
       AND ms.deleted_at IS NULL
+      AND ms.is_archived = 0
       AND ms.workspace_id = m.workspace_id
+      AND (ms.entry_type != 'maintenance' OR m.entry_type = 'maintenance')
     WHERE rs.to_entry_id = m.id
       AND rs.relationship_type IN ('evolves_from', 'resolved')
       AND rs.from_entry_id != rs.to_entry_id
+      AND ${notInTagCteSql('ms', 'noise_tags')}
 )`
 
 /**
@@ -204,17 +207,17 @@ export function buildAnchoredEntriesForPathsSql(scoped: boolean): string {
     const wsClause = scoped ? ' AND m.workspace_id = ?' : ''
     return `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL},
              paths(p) AS MATERIALIZED (SELECT CAST(value AS TEXT) FROM json_each(?)),
-             matched_entries(entry_id) AS (
-                 SELECT ea.entry_id
+             matched_entries(entry_id, anchor_path) AS (
+                 SELECT ea.entry_id, ea.anchor_path
                  FROM paths
                  CROSS JOIN entry_anchors ea ON ea.anchor_path = paths.p
-                 UNION ALL
-                 SELECT ea.entry_id
+                 UNION
+                 SELECT ea.entry_id, ea.anchor_path
                  FROM paths
                  CROSS JOIN entry_anchors ea
                    ON ea.anchor_path >= paths.p || '#' AND ea.anchor_path < paths.p || '$'
-                 UNION ALL
-                 SELECT ea.entry_id
+                 UNION
+                 SELECT ea.entry_id, ea.anchor_path
                  FROM paths
                  CROSS JOIN entry_anchors ea
                    ON ea.anchor_path >= paths.p || ':' AND ea.anchor_path < paths.p || ';'
@@ -224,6 +227,12 @@ export function buildAnchoredEntriesForPathsSql(scoped: boolean): string {
              FROM matched_entries me
              CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
              WHERE ${HIGH_SIGNAL_BRIEFING_ENTRY_SQL}
+               AND EXISTS (
+                   SELECT 1 FROM entry_anchors eas
+                   WHERE eas.entry_id = m.id
+                     AND eas.anchor_path = me.anchor_path
+                     AND COALESCE(eas.status, 'pending') NOT IN ('invalidated', 'unresolvable')
+               )
                AND ${NOT_SUPERSEDED_BY_LIVE_PEER_SQL}
              ORDER BY prio ASC, m.id DESC
              LIMIT ?`

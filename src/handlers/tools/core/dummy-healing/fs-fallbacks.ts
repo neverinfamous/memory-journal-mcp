@@ -186,8 +186,14 @@ function validateGrepRegexQuery(query: string): Record<string, unknown> | undefi
     }
 }
 
+const WIN32_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
+const WIN32_UNC_ABS_RE = /^[\\/]{2}[^.\\/?]+[\\/][^\\/]+/
+
 function isAbsoluteFallbackPath(candidate: string): boolean {
-    return path.posix.isAbsolute(candidate) || path.win32.isAbsolute(candidate)
+    if (process.platform === 'win32') {
+        return WIN32_DRIVE_ABS_RE.test(candidate) || WIN32_UNC_ABS_RE.test(candidate)
+    }
+    return path.posix.isAbsolute(candidate)
 }
 
 function relativeNetworkPathError(toolName: string, fieldName: string): Record<string, unknown> {
@@ -324,15 +330,12 @@ export async function handleViewFile(
     return await readSafeViewFile(resolved, targetPath, toolName, rawArgs)
 }
 
-export async function handleListDir(
-    params: unknown,
+function validateListDirTarget(
+    rawArgs: Record<string, unknown>,
+    targetDir: string | undefined,
     toolName: string,
     context?: ToolContext
-): Promise<unknown> {
-    const rawArgs = normalizeStrippedArgs(params)
-    const targetDir = pickFirstString(rawArgs, [
-        'dir_path', 'dirPath', 'path', 'Path', 'directory', 'Directory', 'target', 'Target',
-    ])
+): Record<string, unknown> | undefined {
     if (targetDir === undefined && Object.keys(rawArgs).length > 0) {
         return {
             success: false,
@@ -351,7 +354,6 @@ export async function handleListDir(
             recoverable: false,
         }
     }
-
     // [BOUNDARY] Suppress process.cwd() fallback for list_dir on network transport to prevent host directory disclosure.
     if (targetDir === undefined && context?.config?.runtime?.networkTransport === true) {
         return {
@@ -362,7 +364,6 @@ export async function handleListDir(
             recoverable: true,
         }
     }
-
     if (
         targetDir !== undefined &&
         context?.config?.runtime?.networkTransport === true &&
@@ -370,6 +371,20 @@ export async function handleListDir(
     ) {
         return relativeNetworkPathError(toolName, 'dir_path')
     }
+    return undefined
+}
+
+export async function handleListDir(
+    params: unknown,
+    toolName: string,
+    context?: ToolContext
+): Promise<unknown> {
+    const rawArgs = normalizeStrippedArgs(params)
+    const targetDir = pickFirstString(rawArgs, [
+        'dir_path', 'dirPath', 'path', 'Path', 'directory', 'Directory', 'target', 'Target',
+    ])
+    const validationErr = validateListDirTarget(rawArgs, targetDir, toolName, context)
+    if (validationErr !== undefined) return validationErr
 
     const dirToRead = targetDir !== undefined ? path.resolve(targetDir.trim()) : process.cwd()
     const allowedRoots = context?.config?.allowedIoRoots ?? []

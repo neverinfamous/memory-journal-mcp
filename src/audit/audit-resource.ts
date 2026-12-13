@@ -15,6 +15,11 @@
  * avoiding loading entire telemetry logs into memory.
  */
 
+import * as path from 'node:path'
+import { getAuthContext } from '../auth/auth-context.js'
+import { hasScope, SCOPES } from '../auth/scopes.js'
+import { getGrantedAuthScopes } from '../auth/validation.js'
+import { redactHomePaths } from '../handlers/resources/core/briefing/preview-helpers.js'
 import {
     parseAllowedResourceQuery,
     type InternalResourceDef,
@@ -354,6 +359,22 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     return parts.join('\n')
 }
 
+function sanitizeAuditLogPath(rawPath: string, runtime?: object | null): string {
+    if (rawPath === '' || rawPath === 'stderr') return rawPath
+    const isNetwork =
+        isRecord(runtime) && runtime['networkTransport'] === true
+    const auth = getAuthContext()
+    const granted = getGrantedAuthScopes(auth)
+    const isAdmin =
+        auth?.authenticated === true &&
+        (hasScope(granted, SCOPES.ADMIN) || hasScope(granted, SCOPES.FULL))
+    if (isNetwork && !isAdmin) {
+        const base = path.win32.basename(rawPath.replace(/\\/g, '/'))
+        return base !== '' ? base : '<redacted>'
+    }
+    return redactHomePaths(rawPath)
+}
+
 async function handleAuditResourceRead(
     uri: string,
     getLogger: () => AuditLogger | null,
@@ -372,6 +393,7 @@ async function handleAuditResourceRead(
         }
     }
 
+    const displayLogPath = sanitizeAuditLogPath(auditLogger.config.logPath, runtime)
     const entries = await fetchAuditEntries(auditLogger, scopeFilter)
     if (entries.length === 0) {
         const note =
@@ -379,7 +401,7 @@ async function handleAuditResourceRead(
                 ? 'note: AUDIT_LOG_PATH=stderr is write-only; historical telemetry events are emitted to stderr rather than buffered on disk.'
                 : 'note: No write/admin operations have been audited yet.'
         return {
-            data: `audit_log: ${auditLogger.config.logPath}\nentries: 0\n${note}`,
+            data: `audit_log: ${displayLogPath}\nentries: 0\n${note}`,
             annotations: { lastModified },
         }
     }
@@ -396,7 +418,7 @@ async function handleAuditResourceRead(
         formattedEntries.push(formatAuditEntryYaml(safe, true))
     }
     const text =
-        `audit_log: ${auditLogger.config.logPath}\n` +
+        `audit_log: ${displayLogPath}\n` +
         `entries_shown: ${String(entries.length)}\n` +
         `as_of: ${lastModified}\n` +
         `session_summary:\n` +

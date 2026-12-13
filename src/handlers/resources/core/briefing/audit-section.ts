@@ -32,8 +32,26 @@ interface TtlEntry {
 
 const ASSURANCE_CACHE_TTL_MS = 60_000
 const ASSURANCE_CACHE_MAX = 32
-const assuranceCache = new Map<string, TtlEntry>()
-const assuranceInflight = new Map<string, Promise<BriefingAuditAssurance>>()
+let assuranceCacheByDb = new WeakMap<object, Map<string, TtlEntry>>()
+let assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
+
+function getDbCacheMap(db: object): Map<string, TtlEntry> {
+    let map = assuranceCacheByDb.get(db)
+    if (map === undefined) {
+        map = new Map<string, TtlEntry>()
+        assuranceCacheByDb.set(db, map)
+    }
+    return map
+}
+
+function getDbInflightMap(db: object): Map<string, Promise<BriefingAuditAssurance>> {
+    let map = assuranceInflightByDb.get(db)
+    if (map === undefined) {
+        map = new Map<string, Promise<BriefingAuditAssurance>>()
+        assuranceInflightByDb.set(db, map)
+    }
+    return map
+}
 
 function normalizeRootKey(root: string | null | undefined): string {
     if (root === null || root === undefined || root === '') return 'no-root'
@@ -49,38 +67,44 @@ async function hasGitDirAsync(root: string | null | undefined): Promise<boolean>
     )
 }
 
-function getCachedAssurance(key: string): BriefingAuditAssurance | undefined {
-    const entry = assuranceCache.get(key)
+function getCachedAssurance(db: object, key: string): BriefingAuditAssurance | undefined {
+    const map = getDbCacheMap(db)
+    const entry = map.get(key)
     if (entry === undefined) return undefined
     if (Date.now() > entry.expiresAt) {
-        assuranceCache.delete(key)
+        map.delete(key)
         return undefined
     }
-    assuranceCache.delete(key)
-    assuranceCache.set(key, entry)
+    map.delete(key)
+    map.set(key, entry)
     return entry.value
 }
 
-function setCachedAssurance(key: string, value: BriefingAuditAssurance): BriefingAuditAssurance {
+function setCachedAssurance(
+    db: object,
+    key: string,
+    value: BriefingAuditAssurance
+): BriefingAuditAssurance {
+    const map = getDbCacheMap(db)
     const now = Date.now()
-    assuranceCache.delete(key)
-    if (assuranceCache.size >= ASSURANCE_CACHE_MAX) {
-        for (const [k, v] of assuranceCache) {
-            if (now > v.expiresAt) assuranceCache.delete(k)
+    map.delete(key)
+    if (map.size >= ASSURANCE_CACHE_MAX) {
+        for (const [k, v] of map) {
+            if (now > v.expiresAt) map.delete(k)
         }
-        while (assuranceCache.size >= ASSURANCE_CACHE_MAX) {
-            const oldest = assuranceCache.keys().next()
+        while (map.size >= ASSURANCE_CACHE_MAX) {
+            const oldest = map.keys().next()
             if (oldest.done === true) break
-            assuranceCache.delete(oldest.value)
+            map.delete(oldest.value)
         }
     }
-    assuranceCache.set(key, { value, expiresAt: now + ASSURANCE_CACHE_TTL_MS })
+    map.set(key, { value, expiresAt: now + ASSURANCE_CACHE_TTL_MS })
     return value
 }
 
 export function clearBriefingAssuranceCache(): void {
-    assuranceCache.clear()
-    assuranceInflight.clear()
+    assuranceCacheByDb = new WeakMap<object, Map<string, TtlEntry>>()
+    assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
 }
 
 function resolveConfiguredAuditProfile(
@@ -157,6 +181,53 @@ async function resolveEffectiveAssuranceRootAsync(
     return resolveProjectRootAsync().catch(() => null)
 }
 
+async function resolveCachedOrComputeAssuranceAsync(params: {
+    db: IDatabaseAdapter
+    ws: string
+    latestRunId: number
+    configuredProfile: readonly string[] | undefined
+    effectiveProfile: readonly string[]
+    repoRoot: string | null | undefined
+    headHashHint: string | undefined
+    networkTransport: boolean | undefined
+    signalStarted: () => void
+}): Promise<BriefingAuditAssurance> {
+    const effectiveRoot = await resolveEffectiveAssuranceRootAsync(
+        params.repoRoot,
+        params.networkTransport
+    )
+    const headToken =
+        effectiveRoot !== null
+            ? (await readFastGitHeadTokenAsync(effectiveRoot)) || (params.headHashHint ?? '')
+            : (params.headHashHint ?? '')
+    const cacheKey = `${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${headToken}`
+    const cached = getCachedAssurance(params.db, cacheKey)
+    if (cached !== undefined) {
+        params.signalStarted()
+        return cached
+    }
+    const inflightMap = getDbInflightMap(params.db)
+    const inflight = inflightMap.get(cacheKey)
+    if (inflight !== undefined) {
+        params.signalStarted()
+        return inflight
+    }
+    params.signalStarted()
+    const loader = computeBriefingAuditAssuranceAsync(
+        params.db,
+        params.ws,
+        effectiveRoot,
+        params.configuredProfile,
+        params.effectiveProfile
+    )
+        .then((res) => setCachedAssurance(params.db, cacheKey, res))
+        .finally(() => {
+            inflightMap.delete(cacheKey)
+        })
+    inflightMap.set(cacheKey, loader)
+    return loader
+}
+
 export async function loadBriefingAuditAssuranceAsync(params: {
     db: IDatabaseAdapter | undefined
     workspaceId: string
@@ -194,43 +265,17 @@ export async function loadBriefingAuditAssuranceAsync(params: {
                 mode: 'baseline',
             }
         }
-
-        const effectiveRoot = await resolveEffectiveAssuranceRootAsync(
-            params.repoRoot,
-            params.networkTransport
-        )
-        const headToken =
-            effectiveRoot !== null
-                ? (await readFastGitHeadTokenAsync(effectiveRoot)) || (params.headHashHint ?? '')
-                : (params.headHashHint ?? '')
-        const cacheKey = `${normalizeRootKey(effectiveRoot)}\0${ws}\0${String(latestRunId)}\0${effectiveProfile.join(',')}\0${headToken}`
-        const cached = getCachedAssurance(cacheKey)
-        if (cached !== undefined) {
-            signalStarted()
-            return cached
-        }
-
-        const inflight = assuranceInflight.get(cacheKey)
-        if (inflight !== undefined) {
-            signalStarted()
-            return await inflight
-        }
-
-        signalStarted()
-        const loader = computeBriefingAuditAssuranceAsync(
+        return await resolveCachedOrComputeAssuranceAsync({
             db,
             ws,
-            effectiveRoot,
+            latestRunId,
             configuredProfile,
-            effectiveProfile
-        )
-            .then((res) => setCachedAssurance(cacheKey, res))
-            .finally(() => {
-                assuranceInflight.delete(cacheKey)
-            })
-
-        assuranceInflight.set(cacheKey, loader)
-        return await loader
+            effectiveProfile,
+            repoRoot: params.repoRoot,
+            headHashHint: params.headHashHint,
+            networkTransport: params.networkTransport,
+            signalStarted,
+        })
     } catch (err: unknown) {
         signalStarted()
         logger.warning('Briefing Assurance section failed (degraded)', {

@@ -245,7 +245,7 @@ export class RelationshipsManager {
                      ) counts
                      WHERE NOT EXISTS (
                          SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = counts.entry_id AND et.tag_id = ct.id
+                         CROSS JOIN entry_tags et ON et.entry_id = counts.entry_id AND et.tag_id = ct.tag_id
                      )
                      GROUP BY counts.entry_id
                      ORDER BY total_links DESC, counts.entry_id DESC

@@ -6,7 +6,12 @@ import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { importMarkdownEntries, processImportBatch, convertFile } from '../../../markdown/index.js'
 import type { ParsedFile } from '../../../markdown/index.js'
-import { wildcardWriteRejection, MAX_IMPORT_FILE_BYTES, resolveImportScope } from './io-shared.js'
+import {
+    assertAbsoluteIoPathOnNetworkTransport,
+    wildcardWriteRejection,
+    MAX_IMPORT_FILE_BYTES,
+    resolveImportScope,
+} from './io-shared.js'
 import {
     ImportMarkdownSchema,
     ImportMarkdownSchemaMcp,
@@ -162,6 +167,7 @@ async function executeImportExternal(
     const input = ImportExternalSchema.parse(params ?? {})
     const rejectedExternal = wildcardWriteRejection(input.workspace_id)
     if (rejectedExternal !== undefined) return rejectedExternal
+    assertAbsoluteIoPathOnNetworkTransport(input.source_dir, 'source_dir', context.config)
     const { wsId, effectiveProjectNum } = resolveImportScope(input, context.config)
     if (effectiveProjectNum !== undefined && effectiveProjectNum <= 0) {
         throw new ValidationError('project_number must be a positive integer')
@@ -212,6 +218,7 @@ async function executeImportMarkdown(
     const input = ImportMarkdownSchema.parse(params ?? {})
     const rejectedImport = wildcardWriteRejection(input.workspace_id)
     if (rejectedImport !== undefined) return rejectedImport
+    assertAbsoluteIoPathOnNetworkTransport(input.source_dir, 'source_dir', context.config)
     const { wsId, effectiveProjectNum } = resolveImportScope(input, context.config)
     if (effectiveProjectNum !== undefined && effectiveProjectNum <= 0) {
         throw new ValidationError('project_number must be a positive integer')

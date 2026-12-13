@@ -1,7 +1,6 @@
 import * as fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { logger } from './logger.js'
-import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import { parseToolFilter } from '../filtering/tool-filter.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import { isForbiddenProjectKey } from './project-registry-guards.js'
@@ -27,6 +26,7 @@ import {
     computeReloadUpdates,
     restoreProvenance,
     snapshotProvenance,
+    syncExternalDiskRegistrySnapshot,
     syncPersistedLastFileValues,
     type ProvenanceSnapshot,
 } from './config-manager-provenance.js'
@@ -232,21 +232,10 @@ export class ConfigManager extends EventEmitter {
                 this.lastFileNonBriefing
             )
         } else if (!persist && options !== undefined && 'syncedDiskProjectRegistry' in options) {
-            try {
-                const validated =
-                    options.syncedDiskProjectRegistry !== undefined &&
-                    options.syncedDiskProjectRegistry !== null
-                        ? validateProjectRegistryObject(options.syncedDiskProjectRegistry)
-                        : undefined
-                const nextJson = validated !== undefined ? JSON.stringify(validated) : undefined
-                this.lastFileNonBriefing.projectRegistryJson = nextJson
-                this.lastFileNonBriefing.projectRegistryFromFile =
-                    nextJson !== undefined &&
-                    this.cliEnvBaseline.projectRegistry === undefined &&
-                    JSON.stringify(nextConfig.briefingConfig.projectRegistry) === nextJson
-            } catch {
-                // Keep previous lastFileNonBriefing snapshot if disk registry payload was invalid
-            }
+            syncExternalDiskRegistrySnapshot(
+                options.syncedDiskProjectRegistry,
+                this.lastFileNonBriefing
+            )
         }
 
         this.emit('changed', this.config)

@@ -12,6 +12,7 @@ import {
     loadProjectRegistryFromConfig,
     resolveWorkspaceFromFilePath,
 } from '../../../utils/workspace-resolver.js'
+import { isCrossPlatformAbsolutePath } from '../git-workdir.js'
 
 export interface ParsedRepoSlug {
     owner?: string
@@ -208,6 +209,12 @@ function resolveFilesystemRegistryKey(
     const rawPath = slug.rawInput
     if (rawPath === undefined) return { key: undefined }
 
+    if (networkTransport && !isCrossPlatformAbsolutePath(rawPath.trim())) {
+        return githubScopeValidationError(
+            `Relative repository path '${rawPath}' is not allowed on network transport; pass a registered workspace name, 'owner/repo', or an absolute registered directory path.`
+        )
+    }
+
     const resolvedAbs = path.resolve(rawPath)
     if (registry !== undefined && Object.keys(registry).length > 0) {
         const pathMatch = resolveWorkspaceFromFilePath(resolvedAbs, { projectRegistry: registry })
@@ -220,8 +227,9 @@ function resolveFilesystemRegistryKey(
             // [INVARIANT] Registered entries with a non-empty path reject foreign clones of the same folder name;
             // path-less registry entries (`path: ""`) only bind when explicit workspace_id confirms intent.
             if (leafEntry.path !== undefined && leafEntry.path.trim() !== '') {
+                const displayLeafPath = networkTransport ? '<registered>' : leafEntry.path
                 return githubScopeValidationError(
-                    `Repository path '${rawPath}' does not match registered path '${leafEntry.path}' for workspace '${leafKey ?? ''}'.`
+                    `Repository path '${rawPath}' does not match registered path '${displayLeafPath}' for workspace '${leafKey ?? ''}'.`
                 )
             }
             if (

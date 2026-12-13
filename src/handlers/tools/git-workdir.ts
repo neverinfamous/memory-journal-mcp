@@ -166,8 +166,15 @@ export function findRegistryRootForPath(
     return undefined
 }
 
+const WIN32_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
+const WIN32_UNC_ABS_RE = /^[\\/]{2}[^.\\/?]+[\\/][^\\/]+/
+
+/** Reject drive-root-relative (`\foo`, `/foo`), drive-relative (`C:foo`), and cross-OS prefixes on `networkTransport`. */
 export function isCrossPlatformAbsolutePath(candidate: string): boolean {
-    return path.posix.isAbsolute(candidate) || path.win32.isAbsolute(candidate)
+    if (process.platform === 'win32') {
+        return WIN32_DRIVE_ABS_RE.test(candidate) || WIN32_UNC_ABS_RE.test(candidate)
+    }
+    return path.posix.isAbsolute(candidate)
 }
 
 export function assertAbsoluteGitPathOnNetworkTransport(

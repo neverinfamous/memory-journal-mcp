@@ -9,7 +9,7 @@ import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/writ
 import { exportEntriesToMarkdown } from '../../../markdown/index.js'
 import type { ExportableEntry } from '../../../markdown/index.js'
 import { DATE_MIN_SENTINEL, DATE_MAX_SENTINEL } from '../schemas.js'
-import { wildcardWriteRejection } from './io-shared.js'
+import { assertAbsoluteIoPathOnNetworkTransport, wildcardWriteRejection } from './io-shared.js'
 import { getIoImportTools } from './import-tools.js'
 import {
     ExportEntriesSchema,
@@ -145,6 +145,7 @@ async function executeExportMarkdown(
     const input = ExportMarkdownSchema.parse(params ?? {})
     const rejectedExport = wildcardWriteRejection(input.workspace_id)
     if (rejectedExport !== undefined) return rejectedExport
+    assertAbsoluteIoPathOnNetworkTransport(input.output_dir, 'output_dir', context.config)
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
     const projectNumber = alignedProjectFilter(
         wsId,

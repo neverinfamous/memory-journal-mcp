@@ -8,6 +8,7 @@ import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/
 import { isRecord } from '../../../utils/type-guards.js'
 import type { VectorRebuildProgress } from '../../../vector/vector-search-manager/types.js'
 import { isTeamFilterAllowed } from '../../tools/search/team-search-helpers.js'
+import { canReadTeamEntriesRbac } from '../../tools/team/rbac.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import { parseAllowedResourceQuery, withResourceTokenMeta } from '../shared.js'
 import { redactHomePaths } from './briefing/preview-helpers.js'
@@ -115,10 +116,21 @@ function canExposeTeamHealthDetails(context: ResourceContext, isAdmin: boolean):
         if (auth?.authenticated !== true) return false
         const granted = getGrantedAuthScopes(auth)
         if (!hasScope(granted, SCOPES.TEAM)) return false
-        return isTeamFilterAllowed('team_get_vector_index_stats', {
+    }
+    if (
+        !isTeamFilterAllowed('team_get_vector_index_stats', {
             filterConfig: context.filterConfig,
             codemodeInternalFullAccess: hasCodemodeFullAccess(context),
         })
+    ) {
+        return false
+    }
+    if (context.teamDb?.isTeamRbacActive?.() === true) {
+        return canReadTeamEntriesRbac(
+            context.teamDb,
+            { teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied' },
+            '*'
+        )
     }
     return true
 }

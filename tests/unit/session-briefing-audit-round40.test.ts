@@ -34,6 +34,10 @@ import { resolveGitWorkingDir } from '../../src/handlers/tools/git-workdir.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { getAuthResourceDefinition } from '../../src/audit/audit-resource.js'
+import { AuditLogger } from '../../src/audit/audit-logger.js'
+import { GitHubIntegration } from '../../src/github/github-integration/index.js'
+import { getIoTools } from '../../src/handlers/tools/io/tools.js'
 import { resolveDefaultProjectNumberOption } from '../../src/cli/server-options-scope.js'
 
 function gitExec(cwd: string, args: string[]): string {
@@ -522,5 +526,228 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         expect(
             isDomainRelevantTouch('briefing-audit', ['*'], 'src/utils/config-manager-reload.ts', false)
         ).toBe(true)
+        expect(
+            isDomainRelevantTouch('briefing-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+        ).toBe(true)
+    })
+
+    it('Pass 2 A/B/C/D: preserves simple-git allowEnvironment, live>disk projectRegistry precedence, scoped audit-trust rename/new-file math, noise-proof supersession, and networkTransport IO/audit/resource guards', async () => {
+        // 1. simple-git v4.3+ allowEnvironment: ['GIT_OPTIONAL_LOCKS'] works even with ambient GIT_DIR
+        const repoDir = path.join(tmpDir, 'repo-p2')
+        fs.mkdirSync(repoDir, { recursive: true })
+        gitExec(repoDir, ['init', '-b', 'main'])
+        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
+        gitExec(repoDir, ['config', 'user.name', 'Test'])
+        gitExec(repoDir, ['remote', 'add', 'origin', 'https://github.com/octocat/hello-world.git'])
+        fs.writeFileSync(path.join(repoDir, 'a.ts'), 'export const a = 1\n')
+        gitExec(repoDir, ['add', '.'])
+        gitExec(repoDir, ['commit', '-m', 'feat: init'])
+        const sha0 = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+        const prevGitDir = process.env['GIT_DIR']
+        process.env['GIT_DIR'] = path.join(repoDir, 'nonexistent-git-dir')
+        try {
+            const gh = new GitHubIntegration(repoDir)
+            const info = await gh.getRepoInfo()
+            expect(info.owner).toBe('octocat')
+            expect(info.repo).toBe('hello-world')
+            expect(info.branch).toBe('main')
+            const localStatus = await gh.getLocalGitStatus({ includeResolvedIssues: false })
+            expect(localStatus.error).toBeUndefined()
+            expect(localStatus.isClean).toBe(true)
+        } finally {
+            if (prevGitDir === undefined) delete process.env['GIT_DIR']
+            else process.env['GIT_DIR'] = prevGitDir
+        }
+
+        // 2. Scoped audit run does NOT grant supplementary credit or hide drift on unaudited new files, and rename walkback blocks moved critical files
+        const fullSec = db.recordAuditRun({
+            workspaceId: 'p2-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/auth'],
+            headSha: sha0,
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const fullDoc = db.recordAuditRun({
+            workspaceId: 'p2-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'domain',
+            scopePaths: ['*'],
+            headSha: sha0,
+            passCount: 2,
+            outcome: 'converged',
+        })
+        const snapRename = {
+            headSha: 'b'.repeat(40),
+            commits: [
+                {
+                    sha: 'b'.repeat(40),
+                    subject: 'refactor: move auth and add unreviewed',
+                    nonSemantic: false,
+                    files: [
+                        { file: 'src/legacy/vuln.ts', oldFile: 'src/auth/vuln.ts' },
+                        { file: 'src/payments/unreviewed.ts' },
+                    ],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: sha0,
+                    subject: 'feat: init',
+                    nonSemantic: false,
+                    files: [],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['src/legacy/vuln.ts', 'src/payments/unreviewed.ts']),
+            treeBySha: new Map([
+                ['b'.repeat(40), new Set(['src/legacy/vuln.ts', 'src/payments/unreviewed.ts'])],
+                [sha0, new Set(['src/auth/vuln.ts'])],
+            ]),
+        }
+        const scopedAtHead = db.recordAuditRun({
+            workspaceId: 'p2-repo',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['src/legacy'],
+            headSha: 'b'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+        })
+        const unreviewedTrust = evaluateGitAuditTrust({
+            runs: [scopedAtHead, fullDoc, fullSec],
+            snapshot: snapRename,
+            queryPaths: ['src/payments/unreviewed.ts'],
+            includeFileScores: true,
+        })
+        expect(unreviewedTrust.criticalBlocker).toBe(false)
+        expect(unreviewedTrust.supplementaryScore).toBe(0)
+        expect(unreviewedTrust.trustScore).toBe(0.25)
+        expect(unreviewedTrust.driftedFiles).toContain('src/payments/unreviewed.ts')
+        expect(unreviewedTrust.byAuditKind['code-quality']?.matched_run_id).toBeNull()
+
+        const movedVulnTrust = evaluateGitAuditTrust({
+            runs: [scopedAtHead, fullDoc, fullSec],
+            snapshot: snapRename,
+            queryPaths: ['src/legacy/vuln.ts'],
+        })
+        expect(movedVulnTrust.criticalBlocker).toBe(true)
+        expect(movedVulnTrust.trustScore).toBe(0.0)
+
+        // 3. commit-narrative & session-summary evolves_from links do NOT suppress stale/dirty/conflict decisions, and invalidated anchors hide from Dirty · touches
+        const dec1 = db.createEntry({
+            content: 'Active decision 1',
+            entryType: 'project_decision',
+            workspaceId: 'ws-noise',
+            projectNumber: 5,
+            anchors: [
+                { anchorPath: 'src/x.ts', anchorType: 'file', status: 'stale' },
+                { anchorPath: 'src/dead.ts#old', anchorType: 'symbol', status: 'invalidated' },
+                { anchorPath: 'src/conflict.ts', anchorType: 'file', status: 'valid' },
+            ],
+        })
+        const dec2 = db.createEntry({
+            content: 'Conflicting decision 2',
+            entryType: 'project_decision',
+            workspaceId: 'ws-noise',
+            projectNumber: 5,
+            anchors: [{ anchorPath: 'src/conflict.ts', anchorType: 'file', status: 'valid' }],
+        })
+        const cn = db.createEntry({
+            content: 'Commit narrative auto-link',
+            tags: ['commit-narrative'],
+            workspaceId: 'ws-noise',
+            projectNumber: 5,
+        })
+        const ss = db.createEntry({
+            content: '## Accomplished\nx\n## Unfinished / Blocked\nx\n## Context for Next Session\nx\n## Commits\nx',
+            entryType: 'retrospective',
+            tags: ['session-summary'],
+            workspaceId: 'ws-noise',
+            projectNumber: 5,
+        })
+        db.linkEntries(cn.id, dec1.id, 'evolves_from', undefined, 'ws-noise')
+        db.linkEntries(ss.id, dec1.id, 'evolves_from', undefined, 'ws-noise')
+
+        expect(db.getStaleAnchorSummary(5, 'ws-noise').entryIds).toContain(dec1.id)
+        expect(db.getAnchoredEntriesForPaths(['src/x.ts'], 5, 'ws-noise')).toContain(dec1.id)
+        expect(db.getAnchoredEntriesForPaths(['src/dead.ts'], 5, 'ws-noise')).toEqual([])
+        expect(db.getDecisionConflicts(5, 'ws-noise')).toEqual([
+            expect.objectContaining({ newerEntryId: dec2.id, olderEntryId: dec1.id }),
+        ])
+
+        // 4. list_projects redacts paths on networkTransport, export_markdown rejects relative output_dir, and resources reject %20 / unknown query params
+        const netRuntime = new ServerRuntime()
+        netRuntime.networkTransport = true
+        const projCtx = {
+            db,
+            config: {
+                allowedIoRoots: [repoDir],
+                projectRegistry: {
+                    'demo-repo': { path: repoDir, project_number: 5 },
+                },
+                runtime: netRuntime,
+            },
+        }
+        const listProjectsTool = getProjectTools(projCtx).find((t) => t.name === 'list_projects')!
+        const listedRes = (await listProjectsTool.handler({})) as {
+            projects: Record<string, { path: string }>
+        }
+        expect(listedRes.projects['demo-repo']?.path).toBe('<registered>')
+
+        const exportMdTool = getIoTools(projCtx).find((t) => t.name === 'export_markdown')!
+        const relExport = (await exportMdTool.handler({
+            output_dir: './exports',
+            workspace_id: 'demo-repo',
+            project_number: 5,
+        })) as { success: boolean; code: string }
+        expect(relExport.success).toBe(false)
+        expect(relExport.code).toBe('VALIDATION_ERROR')
+
+        if (process.platform === 'win32') {
+            expect(() => resolveGitWorkingDir({ cwd: '/root-relative' }, projCtx.config)).toThrow(
+                /Relative cwd/
+            )
+        }
+
+        for (const badUri of [
+            'memory://github/status/%20',
+            'memory://github/milestones/%20',
+            'memory://milestones/%20/1',
+            'memory://kanban/%20/5',
+            'memory://recent?foo=1',
+            'memory://significant?foo=1',
+            'memory://team/recent?foo=1',
+            'memory://insights/digest?foo=1',
+            'memory://metrics/summary?foo=1',
+            'memory://tools/available?foo=1',
+            'memory://projects/5/timeline?foo=1',
+        ]) {
+            await expect(readResource(badUri, db)).rejects.toThrow()
+        }
+
+        // memory://audit collapses logPath to basename on non-admin networkTransport
+        const auditDir = path.join(tmpDir, 'audit-p2')
+        fs.mkdirSync(auditDir, { recursive: true })
+        const auditLogFile = path.join(auditDir, 'secret-audit.jsonl')
+        const loggerInst = new AuditLogger({
+            logPath: auditLogFile,
+            redact: false,
+            auditReads: false,
+            maxSizeBytes: 1024 * 1024,
+        })
+        const auditDef = getAuthResourceDefinition(() => loggerInst, netRuntime)
+        const auditRes = await runWithAuthContext(
+            { authenticated: true, scopes: ['audit'], claims: { sub: 'auditor', scopes: ['audit'] } },
+            () => Promise.resolve(auditDef.handler('memory://audit', { db, runtime: netRuntime }))
+        )
+        expect(String(auditRes.data)).toContain('audit_log: secret-audit.jsonl')
+        expect(String(auditRes.data)).not.toContain(path.dirname(auditLogFile))
+        await loggerInst.close()
     })
 })

@@ -33,6 +33,8 @@ import {
 
 export { skillsResource }
 
+const EMPTY_UTILITY_QUERY_KEYS = new Set<string>()
+
 export const recentResource: InternalResourceDef = {
     uri: 'memory://recent',
     name: 'Recent Entries',
@@ -41,7 +43,8 @@ export const recentResource: InternalResourceDef = {
     mimeType: 'application/json',
     icons: [ICON_CLOCK],
     annotations: withCacheHints(0, 'none', withPriority(0.8, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext): ResourceResult => {
+    handler: (uri: string, context: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://recent')
         const wsId = resourceWorkspace(context)
         const projNum = resourceProjectNumber(context, wsId)
         const { entries } = context.db.getRecentEntries(
@@ -72,7 +75,8 @@ export const significantResource: InternalResourceDef = {
     mimeType: 'application/json',
     icons: [ICON_STAR],
     annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext) => {
+    handler: (uri: string, context: ResourceContext) => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://significant')
         // Importance weights mirror importance.ts constants (significance 0.3, relationships 0.35, causal 0.2, recency 0.15)
         const wsId = resourceWorkspace(context)
         const projNum = resourceProjectNumber(context, wsId)
@@ -193,8 +197,6 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
         },
     }
 }
-
-const EMPTY_UTILITY_QUERY_KEYS = new Set<string>()
 
 export const rulesResource: InternalResourceDef = {
     uri: 'memory://rules',

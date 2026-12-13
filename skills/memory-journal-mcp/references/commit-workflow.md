@@ -49,10 +49,10 @@ Omit `--confidence` on standard commits so audit-driven dynamic trust (`0.25` ba
 
 - **`--impact`**: `0.1–0.2` trivial docs/chores | `0.3–0.5` standard fixes/features | `0.6–0.8` cross-module features | `0.9–1.0` core architecture, breaking changes, or security fixes.
 - **`--confidence` (when overriding manually)**:
-  - `0.25`: Unaudited baseline or brand-new files without covering `audit_runs` (`0.00` when `--validation failed` or open Critical findings exist).
-  - `0.3–0.5`: Unverified, experimental, or complex changes without tests (`--validation none`).
-  - `0.6–0.8`: Standard changes verified with lint/typecheck/targeted tests (`--validation passed`) or partial audit coverage.
-  - `0.9–1.0`: Converged multi-pass Big Four + supplementary audits with full tests/checks (`--validation passed`).
+  - `0.00`: Failed validation (`--validation failed`) or open Critical audit findings.
+  - `0.25`: Unaudited baseline, brand-new files without covering `audit_runs`, or unverified changes (`--validation none`).
+  - `0.6–0.8`: Partial or decayed audit coverage verified with lint/typecheck/targeted tests (`--validation passed`).
+  - `0.85–1.0`: Converged multi-pass Big Four + `audit_profile` runs with passing tests/checks (`--validation passed`).
 
 ## 4. Built-In Safety Guards
 

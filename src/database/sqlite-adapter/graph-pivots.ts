@@ -13,6 +13,7 @@ import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 import {
+    BRIEFING_NOISE_TAGS_CTE_SQL,
     CN_TAG_CTE_SQL,
     notInTagCteSql,
     SS_TAG_CTE_SQL,
@@ -150,10 +151,12 @@ const ACTIVE_THREAD_SUPERSEDED_SQL = `EXISTS (
     CROSS JOIN memory_journal ms ON ms.id = rs.from_entry_id
       AND ms.deleted_at IS NULL AND ms.is_archived = 0
       AND ms.workspace_id = m.workspace_id
+      AND (ms.entry_type != 'maintenance' OR m.entry_type = 'maintenance')
     WHERE rs.to_entry_id = top.entry_id
-      AND rs.relationship_type = 'evolves_from'
+      AND rs.relationship_type IN ('evolves_from', 'resolved')
       AND rs.from_entry_id != rs.to_entry_id
       AND ${notInTagCteSql('ms', 'cn_tag')}
+      AND ${notInTagCteSql('ms', 'ss_tag')}
 )`
 
 function buildActiveThreadsSql(fromWs: string, toWs: string): string {
@@ -251,18 +254,23 @@ export function querySupersededTargets(
     const cleanIds = [...new Set(sourceIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (cleanIds.length === 0) return out
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const wsClause = scoped ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
+    const wsClause = scoped
+        ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?'
+        : ' AND mt.workspace_id = mf.workspace_id'
     const wsParams = scoped ? [ws, ws] : []
     for (const { placeholders, params } of bucketInParams(cleanIds, SCOPED_IN_PARAM_BUCKETS)) {
         const rows = db
             .prepare<unknown[], { target_id: number }>(
-                `SELECT DISTINCT r.to_entry_id AS target_id
+                `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL}
+                 SELECT DISTINCT r.to_entry_id AS target_id
                  FROM relationships r
-                 CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
-                 CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL
+                 CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL AND mf.is_archived = 0
+                 CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL AND mt.is_archived = 0
                  WHERE r.from_entry_id IN (${placeholders})
                    AND r.relationship_type IN ('evolves_from', 'resolved')
-                   AND r.from_entry_id != r.to_entry_id${wsClause}`
+                   AND r.from_entry_id != r.to_entry_id
+                   AND (mf.entry_type != 'maintenance' OR mt.entry_type = 'maintenance')
+                   AND ${notInTagCteSql('mf', 'noise_tags')}${wsClause}`
             )
             .all(...params, ...wsParams)
         for (const row of rows) out.add(row.target_id)
@@ -362,9 +370,7 @@ function fetchEdgeEndpointNodes(
 }
 
 function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
-    return `WITH cn_tag AS MATERIALIZED (
-                 SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
-             ),
+    return `WITH ${CN_TAG_CTE_SQL},
              recent AS MATERIALIZED (
                  SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
              ),
@@ -387,10 +393,10 @@ function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
                  CASE
                      WHEN EXISTS (
                          SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.id
+                         CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.tag_id
                      ) AND EXISTS (
                          SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.id
+                         CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.tag_id
                      ) THEN 2
                      WHEN r.relationship_type IN ('blocked_by', 'caused') THEN 0
                      ELSE 1

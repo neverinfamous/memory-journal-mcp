@@ -9,6 +9,7 @@ import {
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import { sanitizeRegistryPathsForEgress } from './project-registry-merge.js'
 import { GetProjectSchemaMcp, ListProjectsSchemaMcp, ProjectOutputSchema } from './schemas.js'
 
 type RawRegistryEntry = ProjectRegistryEntry & { id?: number; description?: string }
@@ -369,7 +370,10 @@ function executeGetProject(
     if (isForbiddenProjectKey(parsed.name)) {
         return projectInvalidNameError(parsed.name)
     }
-    const registry = resolveLiveRegistry(context, deps.loadConfig)
+    const registry = sanitizeRegistryPathsForEgress(
+        resolveLiveRegistry(context, deps.loadConfig),
+        context.config?.runtime
+    )
     const match = resolveProjectMatch(parsed, registry, deps.coerceRegistryProjectNumber)
     if (match.error !== undefined || match.projectInfo === undefined || match.foundName === undefined) {
         return match.error ?? projectNotFoundError(parsed.name)
@@ -407,7 +411,10 @@ export function getProjectReadTools(
             handler: (params: unknown): Promise<Record<string, unknown>> => {
                 try {
                     ListProjectsSchemaMcp.parse(params ?? {})
-                    const registry = resolveLiveRegistry(context, deps.loadConfig)
+                    const registry = sanitizeRegistryPathsForEgress(
+                        resolveLiveRegistry(context, deps.loadConfig),
+                        context.config?.runtime
+                    )
                     const items = formatListItems(registry)
                     return Promise.resolve({ success: true, projects: registry, items, data: items })
                 } catch (err) {

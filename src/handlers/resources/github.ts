@@ -4,6 +4,7 @@
  * Resources: github/status, github/milestones, milestones/{number}
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_GITHUB } from '../../constants/icons.js'
 import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
@@ -11,6 +12,7 @@ import type { GitHubIssue, GitHubPullRequest, GitHubWorkflowRun, GitHubMilestone
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveOwnedDefaultProjectNumber,
     resolveScopedGitHubRepo,
     isResourceError,
@@ -261,13 +263,26 @@ function buildMilestoneSummary(
     }
 }
 
+const EMPTY_GITHUB_QUERY_KEYS = new Set<string>()
+
+function parseGitHubStatusTargetRepo(uri: string): string | undefined {
+    parseAllowedResourceQuery(uri, EMPTY_GITHUB_QUERY_KEYS, 'memory://github/status')
+    const match = /^memory:\/\/github\/status(?:\/(.*))?$/.exec(getBaseUri(uri))
+    const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg?.trim() === '') {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository segment cannot be empty or whitespace in memory://github/status/{+repo}'
+        )
+    }
+    return decodedSeg?.trim()
+}
+
 async function handleGitHubStatusResource(
     uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
-    const match = /^memory:\/\/github\/status(?:\/(.*))?$/.exec(getBaseUri(uri))
-    const rawTarget = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : ''
-    const targetRepo = rawTarget !== '' ? rawTarget : undefined
+    const targetRepo = parseGitHubStatusTargetRepo(uri)
     const resolved = await resolveScopedGitHubRepo(context, targetRepo)
     if (isResourceError(resolved)) return resolved
     const { owner, repo, branch, lastModified, github } = resolved

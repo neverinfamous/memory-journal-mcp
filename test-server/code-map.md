@@ -396,6 +396,7 @@ src/
     │   ├── write-workspace.ts            # Canonical write workspace/project resolver
     │   ├── git.ts                        # Git History tool group (commit history, release info, changelog, staleness, audit-driven trust)
     │   ├── audit-trust.ts                # record_audit_run, get_audit_trust & list_audit_runs MCP tool handlers
+    │   ├── audit-trust-domain-matchers.ts # Domain touch matchers, rename walkback, prefix coverage & weight helpers
     │   ├── audit-trust-git.ts            # Single-pass 501-commit SHA-ancestry scanner, rename tracker & git ls-tree new-file guard
     │   ├── audit-trust-paths.ts          # Big Four / domain audit constants, monotonic outcome guards & POSIX path validators
     │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input/output schemas & alias normalizers
@@ -448,6 +449,7 @@ src/
     │   │   ├── batch-vector-helpers.ts   # Workspace-scoped batch delete & vector cleanup helpers
     │   │   ├── lifecycle-tools.ts        # run_auto_prune and optimize_database handlers
     │   │   ├── project-tools.ts          # Project registry CRUD handlers
+    │   │   ├── project-registry-merge.ts # Precedence-preserving registry merge, validation & path redaction helpers
     │   │   ├── project-read-tools.ts     # list_projects, get_project & registry defaults helpers
     │   │   ├── misc-tools.ts             # Misc admin tools (merge_tags, search_audit_log)
     │   │   ├── vector-tools.ts           # Vector admin tools (rebuild_vector_index, add_to_vector_index)

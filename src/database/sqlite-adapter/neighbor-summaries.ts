@@ -79,13 +79,13 @@ function buildNeighborSummarySql(
     const inArch = flags.excludeArchived ? ' AND mf.is_archived = 0' : ''
     const cnCte = includeTagCte
         ? `cn_tag AS MATERIALIZED (
-            SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+            SELECT id AS tag_id FROM tags WHERE LOWER(name) = 'commit-narrative'
         ),`
         : ''
     const narrativeOrder = includeTagCte
         ? `EXISTS (
                         SELECT 1 FROM cn_tag ct
-                        CROSS JOIN entry_tags et ON et.entry_id = peer_id AND et.tag_id = ct.id
+                        CROSS JOIN entry_tags et ON et.entry_id = peer_id AND et.tag_id = ct.tag_id
                     ) ASC,`
         : ''
 

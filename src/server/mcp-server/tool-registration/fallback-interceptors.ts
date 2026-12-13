@@ -27,6 +27,7 @@ import type { ToolFilterConfig, ToolRegistration, ToolHandlerConfig, ToolContext
 import type { PromptDefinition } from '../../registration.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { formatToolFailure } from './register-tools-helpers.js'
+import { sanitizeRegistryPathsForEgress } from '../../../handlers/tools/admin/project-registry-merge.js'
 import {
     formatSuccessPayload,
     formatTokenEstimatedError,
@@ -227,8 +228,9 @@ export async function dispatchKnownGroupFallbackTools(
     ) {
         const target = requestedTool === 'projects' ? 'list_projects' : projectAliasTarget(requestedTool)
         if (target !== undefined) {
-            const registry =
+            const rawRegistry =
                 fallbackConfig.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+            const registry = sanitizeRegistryPathsForEgress(rawRegistry, fallbackConfig.runtime)
             if (target === 'get_project') {
                 return formatSuccessPayload(
                     resolveSingleProjectFromRegistry(registry, toolArgs, requestedTool)

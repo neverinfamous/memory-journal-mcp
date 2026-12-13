@@ -221,12 +221,10 @@ export class AuditRunsManager {
         if (nativeDb === undefined) return null
         try {
             const row = nativeDb
-                .prepare<[string], { id: number }>(
-                    `SELECT id
+                .prepare<[string], { id: number | null }>(
+                    `SELECT MAX(id) AS id
                      FROM audit_runs
-                     WHERE workspace_id = ?
-                     ORDER BY audited_at DESC, id DESC
-                     LIMIT 1`
+                     WHERE workspace_id = ?`
                 )
                 .get(trimmed)
             return typeof row?.id === 'number' && Number.isSafeInteger(row.id) ? row.id : null

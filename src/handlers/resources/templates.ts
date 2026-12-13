@@ -13,6 +13,7 @@ import type { InternalResourceDef, ResourceContext } from './shared.js'
 import {
     fenceUntrustedInline,
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveScopedGitHubRepo,
     isResourceError,
     resourceWorkspace,
@@ -32,8 +33,12 @@ import {
     groupCommitsByPr,
 } from './template-helpers.js'
 
+const EMPTY_TEMPLATE_QUERY_KEYS = new Set<string>()
+
 function parsePositiveParam(uri: string, pattern: RegExp, errorMessage: string): number {
-    const match = pattern.exec(getBaseUri(uri))
+    const baseUri = getBaseUri(uri)
+    parseAllowedResourceQuery(uri, EMPTY_TEMPLATE_QUERY_KEYS, baseUri)
+    const match = pattern.exec(baseUri)
     const raw = match?.[1]
     if (raw === undefined || !/^[1-9]\d*$/.test(raw)) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, errorMessage)

@@ -23,6 +23,7 @@ import {
 } from '../../../utils/security-utils.js'
 import { convertFile, exportEntriesToMarkdown } from '../../../markdown/index.js'
 import type { ExportableEntry, ParsedFile, SourceFormat } from '../../../markdown/index.js'
+import { assertAbsoluteIoPathOnNetworkTransport } from '../io/io-shared.js'
 import { MAX_IMPORT_FILE_BYTES } from '../io/tools.js'
 
 const FILENAME_COLLATOR = new Intl.Collator()
@@ -115,6 +116,7 @@ export async function executeTeamExportMarkdown(
         }
     }
     const hasExplicitWs = input.workspace_id !== undefined && input.workspace_id.trim() !== ''
+    assertAbsoluteIoPathOnNetworkTransport(input.output_dir, 'output_dir', context.config)
     const dirMatch =
         !hasExplicitWs && input.project_number === undefined
             ? resolveWorkspaceFromFilePath(input.output_dir, context.config)
@@ -215,6 +217,7 @@ export function resolveTeamImportScope(
     projectNumber: number | undefined
     lockedWsId: string | undefined
 } {
+    assertAbsoluteIoPathOnNetworkTransport(sourceDir, 'source_dir', context.config)
     const trimmedWs = explicitWs?.trim()
     const hasExplicitWs = trimmedWs !== undefined && trimmedWs !== '' && trimmedWs !== '*'
     const dirMatch =

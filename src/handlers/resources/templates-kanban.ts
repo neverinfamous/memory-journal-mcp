@@ -20,6 +20,7 @@ import {
     fenceUntrustedInline,
     getBaseUri,
     isResourceError,
+    parseAllowedResourceQuery,
     resolveScopedGitHubRepo,
     safeDecodeUriSegment,
     withResourceTokenMeta,
@@ -96,10 +97,19 @@ export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
     }
 }
 
+const EMPTY_KANBAN_QUERY_KEYS = new Set<string>()
+
 async function handleKanbanResource(uri: string, context: ResourceContext): Promise<unknown> {
+    parseAllowedResourceQuery(uri, EMPTY_KANBAN_QUERY_KEYS, 'memory://kanban')
     const match = /^memory:\/\/kanban\/(?:(.+)\/)?([1-9]\d*)$/.exec(getBaseUri(uri))
-    const rawTarget = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : ''
-    const targetRepo = rawTarget !== '' ? rawTarget : undefined
+    const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg?.trim() === '') {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository segment cannot be empty or whitespace in memory://kanban/{+repo}/{project_number}'
+        )
+    }
+    const targetRepo = decodedSeg?.trim()
     const projectNumber = match?.[2] ? Number.parseInt(match[2], 10) : null
 
     if (projectNumber === null || !Number.isSafeInteger(projectNumber) || projectNumber <= 0) {
