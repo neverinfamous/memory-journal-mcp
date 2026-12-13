@@ -101,4 +101,34 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
             fs.rmSync(fenceRoot, { recursive: true, force: true })
         }
     })
+
+    it('preserves subtree labels on #NoSpace comments and parses space-padded tree lines in linear time', async () => {
+        const parityRoot = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-parity-${crypto.randomUUID()}-`))
+        )
+        try {
+            const paddedUnlabeled = `├── padded.ts${' '.repeat(40_000)}(1 fileX)`
+            fs.writeFileSync(
+                path.join(parityRoot, 'AGENT_README.md'),
+                [
+                    '<!-- BEGIN: REPO_TREE -->',
+                    '```text',
+                    'demo/',
+                    '├── src/  #Source modules without space after hash',
+                    '│   ├── c#-notes.md  #C# language notes',
+                    '│   └── scripts/ (12 files)  #Collapsed scripts dir',
+                    paddedUnlabeled,
+                    '```',
+                    '<!-- END: REPO_TREE -->',
+                ].join('\n'),
+                'utf8'
+            )
+            const parsed = await parseStaticTreeLabelsAsync(parityRoot)
+            expect(parsed.labels.get('src')).toBe('Source modules without space after hash')
+            expect(parsed.labels.get('src/c#-notes.md')).toBe('C# language notes')
+            expect(parsed.labels.get('src/scripts')).toBe('Collapsed scripts dir')
+        } finally {
+            fs.rmSync(parityRoot, { recursive: true, force: true })
+        }
+    })
 })

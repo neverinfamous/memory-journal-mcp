@@ -55,6 +55,7 @@ export const IGNORED_DIR_NAMES = new Set([
     '.terraform',
 ])
 
+const OS_JUNK_FILE_NAMES = new Set(['.ds_store', 'thumbs.db'])
 const SECRET_EXACT_NAMES = new Set([
     '.env',
     'secrets.env',
@@ -137,6 +138,10 @@ function normalizeSecretCandidateName(fileName: string): string {
     const strippedStem = stripTrailingBackupTokens(stem)
     if (strippedStem.length === 0 || strippedStem === stem) return stripped
     return `${strippedStem}${stripped.slice(extDot)}`
+}
+
+export function isOsJunkFileName(fileName: string): boolean {
+    return OS_JUNK_FILE_NAMES.has(trimTrailingDotsAndSpaces(fileName.toLowerCase()))
 }
 
 export function isSecretFileName(fileName: string): boolean {

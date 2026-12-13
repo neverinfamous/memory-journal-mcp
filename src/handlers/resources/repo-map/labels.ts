@@ -18,11 +18,10 @@ import {
 
 const STATIC_LABEL_FILES = ['AGENT_README.md', 'REPO_MAP.md'] as const
 const MAX_STATIC_DOC_BYTES = 65_536
-const REPO_TREE_BLOCK_RE =
-    /<!--\s*(?:BEGIN:\s*REPO_TREE|REPO_TREE:START)\s*-->([\s\S]*?)<!--\s*(?:END:\s*REPO_TREE|REPO_TREE:END)\s*-->/i
+const REPO_TREE_OPEN_RE = /<!--\s*(?:BEGIN:\s*REPO_TREE|REPO_TREE:START)\s*-->/i
+const REPO_TREE_CLOSE_RE = /<!--\s*(?:END:\s*REPO_TREE|REPO_TREE:END)\s*-->/i
 const TREE_LINE_RE = /^([│\s]*)(?:├──|└──)\s+(.+)$/
-const COMMENT_SPLIT_RE = /\s+#\s+(.+)$/
-const COUNT_SUFFIX_RE = /\s+\(\d+\s+files?\)$/i
+const COUNT_INNER_RE = /^\d+\s+files?$/i
 const TODO_LABEL_RE = /^TODO(?:\s*:|\b)/i
 const MD_H1_RE = /^#\s+(.+)$/m
 const INTENT_TAG_RE = /\[INTENT\]:?[ \t]*([^\r\n]+)/i
@@ -76,9 +75,16 @@ function isFenceClose(line: string, char: '`' | '~', minLen: number): boolean {
     return /^[ \t]*$/.test(trimmedStart.slice(len))
 }
 
+function extractMarkedRepoTreeSection(markdown: string): string {
+    const openMatch = REPO_TREE_OPEN_RE.exec(markdown)
+    if (openMatch === null) return markdown
+    const afterOpen = markdown.slice(openMatch.index + openMatch[0].length)
+    const closeMatch = REPO_TREE_CLOSE_RE.exec(afterOpen)
+    return closeMatch !== null ? afterOpen.slice(0, closeMatch.index) : markdown
+}
+
 function extractTreeBlockText(markdown: string): string | null {
-    const markerMatch = REPO_TREE_BLOCK_RE.exec(markdown)
-    const searchTarget = markerMatch?.[1] ?? markdown
+    const searchTarget = extractMarkedRepoTreeSection(markdown)
     let activeFence: { char: '`' | '~'; len: number; lines: string[] } | null = null
     for (const line of searchTarget.split(/\r?\n/)) {
         if (activeFence === null) {
@@ -95,6 +101,33 @@ function extractTreeBlockText(markdown: string): string | null {
         activeFence.lines.push(line)
     }
     return null
+}
+
+function splitTreeBodyComment(body: string): { leftPart: string; label: string | null } {
+    let idx = body.indexOf('#')
+    while (idx !== -1) {
+        const prev = idx > 0 ? body[idx - 1] : ''
+        if (prev === ' ' || prev === '\t') {
+            const trimmedLabel = body.slice(idx + 1).trim()
+            return {
+                leftPart: body.slice(0, idx).trim(),
+                label: trimmedLabel === '' ? null : trimmedLabel,
+            }
+        }
+        idx = body.indexOf('#', idx + 1)
+    }
+    return { leftPart: body.trim(), label: null }
+}
+
+function stripTrailingFileCountSuffix(rawEntry: string): string {
+    if (!rawEntry.endsWith(')')) return rawEntry
+    const openIdx = rawEntry.lastIndexOf('(')
+    if (openIdx <= 0) return rawEntry
+    const prev = rawEntry[openIdx - 1]
+    if (prev !== ' ' && prev !== '\t') return rawEntry
+    const inner = rawEntry.slice(openIdx + 1, -1).trim()
+    if (!COUNT_INNER_RE.test(inner)) return rawEntry
+    return rawEntry.slice(0, openIdx).trimEnd()
 }
 
 function parseTreeCommentLabels(treeText: string): Map<string, string> {
@@ -117,11 +150,8 @@ function parseTreeCommentLabels(treeText: string): Map<string, string> {
         }
         if (depth > stack.length) continue
         const rest = (match[2] ?? '').trim()
-        const commentMatch = COMMENT_SPLIT_RE.exec(rest)
-        const rawEntry = (
-            commentMatch !== null ? rest.slice(0, commentMatch.index) : rest
-        ).trim()
-        const cleanEntry = rawEntry.replace(COUNT_SUFFIX_RE, '').trim()
+        const { leftPart, label: rawComment } = splitTreeBodyComment(rest)
+        const cleanEntry = stripTrailingFileCountSuffix(leftPart)
         const entryName = cleanEntry.replace(/\/+$/, '').trim()
         if (entryName === '' || entryName.includes(' ')) {
             stack.length = depth
@@ -131,8 +161,8 @@ function parseTreeCommentLabels(treeText: string): Map<string, string> {
         stack.length = depth
         stack[depth] = entryName
         const relPosix = stack.join('/')
-        if (commentMatch?.[1] !== undefined) {
-            const label = sanitizeLabel(commentMatch[1])
+        if (rawComment !== null) {
+            const label = sanitizeLabel(rawComment)
             if (label !== null && !TODO_LABEL_RE.test(label)) {
                 labels.set(relPosix, label)
             }

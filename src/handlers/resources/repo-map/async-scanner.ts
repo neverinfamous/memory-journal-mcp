@@ -14,6 +14,7 @@ import {
     hasRestrictedSegments,
     IGNORED_DIR_NAMES,
     isIgnoredRelPath,
+    isOsJunkFileName,
     isPathContained,
     isSecretFileName,
     isVerifiedDirContainedAsync,
@@ -177,7 +178,11 @@ function tallyScannedDirEntries(
             if (!IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) && !isIgnoredRelPath(relPath)) {
                 queue.push({ dirPath: path.join(dirPath, entry.name), relPrefix: relPath })
             }
-        } else if (entry.isFile() && !isSecretFileName(entry.name)) {
+        } else if (
+            entry.isFile() &&
+            !isOsJunkFileName(entry.name) &&
+            !isSecretFileName(entry.name)
+        ) {
             delta += 1
         }
     }
@@ -332,7 +337,11 @@ async function walkDirectoryLevelAsync(
                 relPath,
                 recurse: currentDepth < maxDepth,
             })
-        } else if (entry.isFile() && !isSecretFileName(entry.name)) {
+        } else if (
+            entry.isFile() &&
+            !isOsJunkFileName(entry.name) &&
+            !isSecretFileName(entry.name)
+        ) {
             nodes.push({
                 name: entry.name,
                 relPath,

@@ -34,6 +34,7 @@ import {
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
 import {
+    isOsJunkFileName,
     isSecretFileName,
     parseCodeMapSummaryContent,
     validateRelativeSegments,
@@ -1626,6 +1627,27 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(isSecretFileName('memory-journal.config.yaml')).toBe(false)
         expect(isSecretFileName('config.bak.json')).toBe(false)
         expect(isSecretFileName('AGENTS.bak.md')).toBe(false)
+        expect(isOsJunkFileName('.DS_Store')).toBe(true)
+        expect(isOsJunkFileName('Thumbs.db')).toBe(true)
+        expect(isOsJunkFileName('Thumbs.DB.')).toBe(true)
+        expect(isOsJunkFileName('README.md')).toBe(false)
+
+        const junkDir = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-junk-${crypto.randomUUID()}-`))
+        )
+        try {
+            fs.mkdirSync(path.join(junkDir, 'sub'), { recursive: true })
+            fs.writeFileSync(path.join(junkDir, '.DS_Store'), 'junk', 'utf8')
+            fs.writeFileSync(path.join(junkDir, 'Thumbs.db'), 'junk', 'utf8')
+            fs.writeFileSync(path.join(junkDir, 'sub', '.DS_Store'), 'junk', 'utf8')
+            fs.writeFileSync(path.join(junkDir, 'sub', 'keep.ts'), 'export {}\n', 'utf8')
+            const junkScan = await scanRepositoryTreeAsync(junkDir, '', 1, junkDir)
+            expect(junkScan.nodes.map((n) => n.name)).toEqual(['sub'])
+            expect(junkScan.nodes[0]?.fileCount).toBe(1)
+            expect(junkScan.totalFiles).toBe(1)
+        } finally {
+            fs.rmSync(junkDir, { recursive: true, force: true })
+        }
 
         const verifiedDirs = new Map<string, Promise<boolean>>()
         await expect(
