@@ -336,10 +336,12 @@ src/
 │   ├── audit-logger.ts             # AuditLogger: async-buffered JSONL writes (50-entry HWM, 100ms flush), 10 MB rotation (5 archives), recent() tail-read, stderr mode, configurable arg redaction
 │   ├── audit-arg-scrubber.ts       # Bounded recursive secret & size scrubbing for audit entries
 │   ├── audit-batch-scope.ts        # Batch & Code Mode effective workspace/project scope attribution
+│   ├── audit-codemode-scope.ts     # Outer mj_execute_code repo/project alias & container audit scope extraction
 │   ├── audit-entry-serializer.ts   # JSONL audit record serialization helpers
 │   ├── audit-file-helpers.ts       # Symlink-safe file ops, backward-seek search & rotation helpers
 │   ├── audit-filter-helpers.ts     # Pre-compiled JSONL audit search filter matching
 │   ├── audit-line-parser.ts        # Safe JSONL audit line parsing helpers
+│   ├── audit-prompt-codemode-scope.ts # MCP prompt dispatch & target/topic audit scope attribution
 │   ├── audit-query-helpers.ts      # JSONL audit parsing & workspace/project scope extraction
 │   ├── interceptor.ts              # createAuditInterceptor() — scope-based filtering, token estimation, duration timing, error capture
 │   └── audit-resource.ts           # memory://audit resource handler (last 50 entries via recent(), session summary)

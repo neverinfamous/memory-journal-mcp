@@ -2,7 +2,7 @@
  * Prompt audit scope attribution helpers (with re-exports for Code Mode scope extraction).
  */
 
-import { normalizePromptAliasForScope } from '../auth/scope-map.js'
+import { ALL_KNOWN_PROMPT_NAMES, normalizePromptAliasForScope } from '../auth/scope-map.js'
 import { resolveRegistryMatchForTarget } from '../handlers/prompts/adversarial-args.js'
 import {
     DUMMY_GET_PROMPT_TOOL_NAMES,
@@ -34,12 +34,21 @@ export {
 const GET_PROMPT_TOOL_SET = new Set<string>(DUMMY_GET_PROMPT_TOOL_NAMES)
 const DIRECT_PROMPT_TOOL_SET = new Set<string>([
     ...DUMMY_PROMPT_TOOL_NAMES,
-    'optimize-journal',
-    'optimize_journal',
-    'optimizeJournal',
+    ...ALL_KNOWN_PROMPT_NAMES,
+])
+const COLLIDING_CRUD_TOOL_NAMES = new Set<string>([
+    'create_entry',
+    'createEntry',
+    'mj_create_entry',
+    'mjCreateEntry',
+    'update_entry',
+    'updateEntry',
+    'mj_update_entry',
+    'mjUpdateEntry',
 ])
 const PROMPT_NAME_ARG_KEYS = ['name', 'prompt', 'prompt_name', 'Name', 'promptName'] as const
 const WORKFLOW_PROMPT_NAMES = new Set([
+    'load-briefing',
     'create-entry',
     'update-entry',
     'session-summary',
@@ -49,7 +58,9 @@ const WORKFLOW_PROMPT_NAMES = new Set([
 ])
 
 export function isPromptDispatchToolName(toolName: string): boolean {
-    return GET_PROMPT_TOOL_SET.has(toolName) || DIRECT_PROMPT_TOOL_SET.has(toolName)
+    if (GET_PROMPT_TOOL_SET.has(toolName) || DIRECT_PROMPT_TOOL_SET.has(toolName)) return true
+    if (COLLIDING_CRUD_TOOL_NAMES.has(toolName)) return false
+    return ALL_KNOWN_PROMPT_NAMES.has(normalizePromptAliasForScope(toolName))
 }
 
 export function resolvePromptDispatchTargetName(toolName: string, args: unknown): string {
@@ -92,6 +103,25 @@ function mergeOuterAndNestedPromptArgs(rawArgs: unknown): Record<string, unknown
     return { ...rawArgs, ...nested }
 }
 
+function resolveLoadBriefingProjectsCandidate(
+    rawArgs: unknown,
+    merged: Record<string, unknown>
+): string | undefined {
+    if (typeof merged['projects'] === 'string' && merged['projects'].trim() !== '') {
+        return merged['projects']
+    }
+    if (typeof merged['target'] === 'string' && merged['target'].trim() !== '') {
+        return merged['target']
+    }
+    const hasNestedArgs = isRecord(rawArgs) && isRecord(rawArgs['arguments'])
+    if (!hasNestedArgs && typeof merged['name'] === 'string' && merged['name'].trim() !== '') {
+        const normName = normalizePromptAliasForScope(merged['name'])
+        if (normName !== 'load-briefing' && normName !== 'briefing') {
+            return merged['name']
+        }
+    }
+    return undefined
+}
 function extractLoadBriefingProjectsScope(
     projectsRaw: string,
     existingProjectNumber: number | undefined,
@@ -269,9 +299,12 @@ export function extractRawPromptAuditScope(
             projClass.kind === 'invalid' ||
             (wsClass.kind === 'valid' && wsClass.overlong === true),
     }
-    if (effectiveName === 'load-briefing' && wsClass.kind === 'absent' && typeof merged['projects'] === 'string') {
-        const projectsScope = extractLoadBriefingProjectsScope(merged['projects'], state.projectNumber, reg)
-        if (projectsScope !== undefined) return projectsScope
+    if (effectiveName === 'load-briefing' && wsClass.kind === 'absent') {
+        const projectsRaw = resolveLoadBriefingProjectsCandidate(rawArgs, merged)
+        if (projectsRaw !== undefined) {
+            const projectsScope = extractLoadBriefingProjectsScope(projectsRaw, state.projectNumber, reg)
+            if (projectsScope !== undefined) return projectsScope
+        }
     }
     const pairOut = applyPromptRegistryPairing(
         effectiveName,

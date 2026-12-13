@@ -92,7 +92,8 @@ import {
 import { wrapToolHandlerWithInterceptors } from '../../src/handlers/tools/arg-interceptions.js'
 import { createAuditInterceptor } from '../../src/audit/interceptor.js'
 import { activeProjectRegistry as activeWriteRegistry } from '../../src/utils/write-scope.js'
-import { canonicalizeMemoryResourceUri } from '../../src/auth/scope-map.js'
+import { canonicalizeMemoryResourceUri, getRequiredScope } from '../../src/auth/scope-map.js'
+import { resolveKnownFallbackAuditName } from '../../src/server/mcp-server/tool-registration/fallback-interceptors.js'
 import { getBaseUri } from '../../src/handlers/resources/fencing-helpers.js'
 import { enrichEntryParamsAndBatch } from '../../src/codemode/api/cross-group-aliases.js'
 import { stripRemovedNetworkDefaultScope } from '../../src/utils/project-registry-guards.js'
@@ -3773,5 +3774,207 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 'mj_execute_code'
             )
         ).toEqual({})
+    })
+
+    it('Pass 20: suppresses ambient ConfigResolver auto-discovery on HTTP/stateless, protects hidden disk scope in update_configuration, clears paired unnumbered defaultProjectNumber, and attributes direct prompt-as-tool fallbacks', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p20-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'tenant-b')
+        const hostSecretDir = path.join(tmpDir, 'p20-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(hostSecretDir, { recursive: true })
+
+        // 1. A-1: Ambient CWD/homedir config auto-discovery is suppressed on --transport http / --stateless without explicit --config / MEMORY_JOURNAL_CONFIG
+        const prevCwd = process.cwd()
+        const prevEnvCfg = process.env['MEMORY_JOURNAL_CONFIG']
+        const ambientDir = path.join(tmpDir, 'p20-ambient-cwd')
+        fs.mkdirSync(ambientDir, { recursive: true })
+        fs.writeFileSync(
+            path.join(ambientDir, 'memory-journal.config.json'),
+            JSON.stringify({
+                defaultWorkspaceId: 'ambient-leak',
+                defaultProjectNumber: 88,
+                projectRegistry: {
+                    'ambient-pathless': { path: '', project_number: 77 },
+                    'tenant-b': { path: sandboxRepo, project_number: 19 },
+                },
+            }),
+            'utf-8'
+        )
+        Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+        try {
+            process.chdir(ambientDir)
+            const httpOpts = { transport: 'http', allowedIoRoots: sandboxRoot, dumpConfig: true }
+            const httpCmd = {
+                name: () => 'serve',
+                getOptionValueSource: (k: string) =>
+                    k === 'transport' || k === 'allowedIoRoots' || k === 'dumpConfig' ? 'cli' : undefined,
+            }
+            const ambientResolver = new ConfigResolver(httpCmd, httpOpts)
+            expect(ambientResolver.isExplicitConfig).toBe(false)
+            expect(ambientResolver.loadedConfigPath).toBeDefined()
+            const errs: string[] = []
+            const built = buildServerOptions(ambientResolver, httpOpts, httpCmd, errs)
+            expect(errs).toEqual([])
+            expect(built.serverOptions.configFilePath).toBeUndefined()
+            expect(built.serverOptions.projectRegistry).toBeUndefined()
+            expect(built.serverOptions.defaultWorkspaceId).toBeUndefined()
+            expect(built.serverOptions.defaultProjectNumber).toBeUndefined()
+        } finally {
+            process.chdir(prevCwd)
+            if (prevEnvCfg !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = prevEnvCfg
+        }
+
+        // 2. A-2: handleUpdateConfiguration on networkTransport protects hidden disk projectRegistry & out-of-sandbox disk default scope
+        const sharedCfgPath = path.join(tmpDir, 'p20-shared-cfg.json')
+        fs.writeFileSync(
+            sharedCfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'host-secret',
+                defaultProjectNumber: 99,
+                projectRegistry: {
+                    'host-secret': { path: hostSecretDir, project_number: 99 },
+                    'tenant-b': { path: sandboxRepo, project_number: 19 },
+                },
+            }),
+            'utf-8'
+        )
+        const netRt = new ServerRuntime()
+        netRt.networkTransport = true
+        const sharedCm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+                },
+            },
+            sharedCfgPath,
+            undefined,
+            { registryAllowedRoots: [sandboxRoot], networkTransport: true }
+        )
+        netRt.configManager = sharedCm
+        const netToolCfg = {
+            runtime: netRt,
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: {
+                'host-secret': { path: hostSecretDir, project_number: 99 },
+                'tenant-b': { path: sandboxRepo, project_number: 19 },
+            },
+        }
+        expect(() =>
+            handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ workspace_id: 'custom-ws', project_number: 99 }),
+                netToolCfg
+            )
+        ).toThrow(/restricted host project/)
+        expect(() =>
+            handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ workspace_id: 'host-secret' }),
+                netToolCfg
+            )
+        ).toThrow(/restricted host project/)
+        await handleUpdateConfiguration(
+            updateConfigurationSchema.parse({ workspace_id: 'tenant-b' }),
+            netToolCfg
+        )
+        expect(sharedCm.getConfig().briefingConfig.defaultWorkspaceId).toBe('tenant-b')
+        expect(sharedCm.getConfig().briefingConfig.defaultProjectNumber).toBe(19)
+        const diskAfter = JSON.parse(fs.readFileSync(sharedCfgPath, 'utf-8')) as Record<string, unknown>
+        expect(diskAfter['defaultWorkspaceId']).toBe('host-secret')
+        expect(diskAfter['defaultProjectNumber']).toBe(99)
+
+        // 3. A-3: stripRemovedNetworkDefaultScope clears paired defaultProjectNumber when stripped registry entry had no inline project_number
+        expect(
+            stripRemovedNetworkDefaultScope(
+                {
+                    'host-secret': { path: hostSecretDir },
+                    'tenant-b': { path: sandboxRepo, project_number: 19 },
+                },
+                { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+                'host-secret',
+                99
+            )
+        ).toEqual({ defaultWorkspaceId: undefined, defaultProjectNumber: undefined })
+        expect(
+            stripRemovedNetworkDefaultScope(
+                {
+                    'host-secret': { path: hostSecretDir, project_number: 99 },
+                    'tenant-b': { path: sandboxRepo, project_number: 19 },
+                },
+                { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+                'custom-alias',
+                99
+            )
+        ).toEqual({ defaultWorkspaceId: undefined, defaultProjectNumber: undefined })
+
+        // 4. D-1: Direct prompt-as-tool fallback audit scope attribution & scope-map parity
+        expect(getRequiredScope('create_entry')).toBe('write')
+        expect(getRequiredScope('update_entry')).toBe('admin')
+        expect(getRequiredScope('create-entry')).toBe('read')
+        expect(getRequiredScope('adversarial-audit-security')).toBe('read')
+        expect(getRequiredScope('create-team-entry')).toBe('team')
+        expect(
+            resolveKnownFallbackAuditName('adversarial_audit_security', {
+                name: 'adversarial-audit-security',
+                description: 'sec',
+                handler: vi.fn(),
+            } as never)
+        ).toBe('adversarial-audit-security')
+
+        netRt.dbScopeConfig = netToolCfg
+        const pinnedReqCtx = {
+            ephemeralSessionProject: { workspaceId: 'tenant-a', projectNumber: 5 },
+        } as never
+        expect(
+            resolveToolCallAuditScope(
+                'create-team-entry',
+                { workspace_id: '#19' },
+                false,
+                'create-team-entry',
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            resolveToolCallAuditScope(
+                'create-team-entry',
+                { project_number: '999' },
+                false,
+                'create-team-entry',
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({ projectNumber: 999 })
+        expect(
+            resolveToolCallAuditScope(
+                'adversarial-audit-security',
+                { target: 'tenant-b/src/auth.ts' },
+                false,
+                undefined,
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            resolveToolCallAuditScope(
+                'load-briefing',
+                { target: 'tenant-b' },
+                false,
+                undefined,
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            resolveToolCallAuditScope(
+                'load-briefing',
+                { name: 'tenant-b' },
+                false,
+                undefined,
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
     })
 })

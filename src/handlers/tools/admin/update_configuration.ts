@@ -8,13 +8,22 @@ import {
 import { isRecord } from '../../../utils/type-guards.js'
 import {
     findCanonicalRegistryKey,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     setActiveSessionProject,
 } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../../utils/write-scope.js'
 import { ValidationError } from '../../../types/errors.js'
-import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
+import {
+    findCaseInsensitiveKeyConflict,
+    findProjectNumberConflict,
+    isForbiddenProjectKey,
+    stripRemovedNetworkDefaultScope,
+} from '../../../utils/project-registry-guards.js'
+import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
+import { readProjectRegistryFile } from '../../../utils/registry-config-file.js'
+import { readRegistryObject } from './project-read-tools.js'
+import { filterValidDiskRegistry, omitRegistryEntries } from './project-registry-merge.js'
 import {
     coerceBoolString,
     coerceFiniteNumberString,
@@ -213,21 +222,89 @@ function resolveScopeWorkspaceAndProject(
     return { nextWorkspaceId, nextProjectNumber }
 }
 
+function assertNoHiddenScopeCollision(
+    hiddenRegistry: ToolHandlerConfig['projectRegistry'],
+    workspaceId: string | undefined,
+    projectNumber: number | null | undefined
+): void {
+    if (hiddenRegistry === undefined) return
+    if (
+        workspaceId !== undefined &&
+        (Object.hasOwn(hiddenRegistry, workspaceId) ||
+            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
+    ) {
+        throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
+    }
+    if (
+        typeof projectNumber === 'number' &&
+        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+    ) {
+        throw new ValidationError(
+            `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
+        )
+    }
+}
+
+function validateNetworkDiskScopePersistence(
+    configManager: unknown,
+    config: ToolHandlerConfig,
+    paired: { workspaceId?: string | undefined; projectNumber?: number | null | undefined }
+): boolean {
+    const cfgPath =
+        configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
+    if (cfgPath === undefined || cfgPath.trim() === '') return false
+    const diskConfig = readProjectRegistryFile(cfgPath).config
+    const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
+    const fullDiskReg = filterValidDiskRegistry(rawDiskReg) ?? {}
+    const visibleDiskReg = filterValidDiskRegistry(rawDiskReg, config.allowedIoRoots ?? []) ?? {}
+    const hiddenDiskReg = omitRegistryEntries(fullDiskReg, Object.keys(visibleDiskReg))
+    assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
+    const diskDefaultWs =
+        typeof diskConfig['defaultWorkspaceId'] === 'string'
+            ? diskConfig['defaultWorkspaceId']
+            : typeof diskConfig['workspace'] === 'string'
+              ? diskConfig['workspace']
+              : undefined
+    const diskDefaultProj = parsePositiveProjectNumber(
+        diskConfig['defaultProjectNumber'] ?? diskConfig['defaultProject']
+    )
+    const strippedDisk = stripRemovedNetworkDefaultScope(
+        fullDiskReg,
+        visibleDiskReg,
+        diskDefaultWs,
+        diskDefaultProj
+    )
+    if (
+        strippedDisk.defaultWorkspaceId !== diskDefaultWs ||
+        strippedDisk.defaultProjectNumber !== diskDefaultProj
+    ) {
+        return false
+    }
+    pairStoredScope(
+        paired.workspaceId,
+        typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
+        activeProjectRegistry(fullDiskReg, false)
+    )
+    return true
+}
+
 /** Validate and apply workspace_id / project_number scope updates without deep nesting. */
 function applyScopeConfigurationUpdate(
     args: UpdateConfigurationArgs,
     newBc: StoredBriefingConfig,
     config: ToolHandlerConfig,
-    updatedKeys: string[]
-): boolean {
+    updatedKeys: string[],
+    configManager: unknown
+): { changed: boolean; persistScopeToDisk: boolean } {
     const normalizedInputWs = validateScopeConfigurationInputs(args)
     if (args.workspace_id === undefined && args.project_number === undefined) {
-        return false
+        return { changed: false, persistScopeToDisk: false }
     }
 
-    const isNetwork = isNetworkTransportRuntime(config.runtime)
+    const isNetwork = isEffectiveNetworkTransport(config.runtime)
+    const rawRegistry = newBc.projectRegistry ?? config.projectRegistry
     const registry = resolveEffectiveProjectRegistry(
-        newBc.projectRegistry ?? config.projectRegistry,
+        rawRegistry,
         config.runtime,
         config.allowedIoRoots
     )
@@ -245,6 +322,14 @@ function applyScopeConfigurationUpdate(
         nextProjectNumber,
         activeProjectRegistry(registry, isNetwork)
     )
+    let persistScopeToDisk = true
+    if (isNetwork) {
+        if (rawRegistry !== undefined) {
+            const hiddenInMem = omitRegistryEntries(rawRegistry, Object.keys(registry ?? {}))
+            assertNoHiddenScopeCollision(hiddenInMem, paired.workspaceId, paired.projectNumber)
+        }
+        persistScopeToDisk = validateNetworkDiskScopePersistence(configManager, config, paired)
+    }
     if (paired.workspaceId !== undefined) {
         newBc.defaultWorkspaceId = paired.workspaceId
     } else {
@@ -255,7 +340,7 @@ function applyScopeConfigurationUpdate(
     } else {
         delete newBc.defaultProjectNumber
     }
-    return true
+    return { changed: true, persistScopeToDisk }
 }
 
 function commitScopeConfigurationToRuntime(
@@ -325,10 +410,20 @@ export function handleUpdateConfiguration(
     if (mutatedBriefingKeys.length > 0) {
         mutatedFields.briefingKeys = mutatedBriefingKeys
     }
-    const scopeChanged = applyScopeConfigurationUpdate(args, newBc, config, updatedKeys)
+    const { changed: scopeChanged, persistScopeToDisk } = applyScopeConfigurationUpdate(
+        args,
+        newBc,
+        config,
+        updatedKeys,
+        configManager
+    )
+    const nonScopeChanged = args.tool_filter !== undefined || mutatedBriefingKeys.length > 0
     if (scopeChanged) {
         bcChanged = true
-        if (args.workspace_id !== undefined || args.project_number !== undefined) {
+        if (
+            persistScopeToDisk &&
+            (args.workspace_id !== undefined || args.project_number !== undefined)
+        ) {
             mutatedFields.defaultWorkspaceId = true
             mutatedFields.defaultProjectNumber = true
         }
@@ -338,9 +433,10 @@ export function handleUpdateConfiguration(
         updates.briefingConfig = newBc
     }
 
+    const shouldPersist = nonScopeChanged || (scopeChanged && persistScopeToDisk)
     const persistError =
         Object.keys(updates).length > 0
-            ? configManager.updateConfig(updates, true, { mutatedFields })
+            ? configManager.updateConfig(updates, shouldPersist, { mutatedFields })
             : undefined
     if (scopeChanged) {
         commitScopeConfigurationToRuntime(newBc, config)

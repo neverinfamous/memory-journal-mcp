@@ -16,18 +16,32 @@ export interface CliCommandLike {
 export class ConfigResolver {
     private configFileOptions: Record<string, unknown> = {}
     public loadedConfigPath?: string
-
+    public readonly isExplicitConfig: boolean
 
     constructor(
         private command: CliCommandLike,
         private cliOptions: Record<string, unknown>,
         configPathOverride?: string,
-        options?: { skipConfigFile?: boolean }
+        options?: { skipConfigFile?: boolean; skipEnvFiles?: boolean }
     ) {
-        this.loadEnvFiles()
+        if (options?.skipEnvFiles !== true) {
+            this.loadEnvFiles()
+        }
+        const envOverride = process.env['MEMORY_JOURNAL_CONFIG']
+        this.isExplicitConfig =
+            options?.skipConfigFile !== true &&
+            ((configPathOverride !== undefined && configPathOverride.trim() !== '') ||
+                (envOverride !== undefined && envOverride.trim() !== ''))
         if (options?.skipConfigFile !== true) {
             this.loadConfigFile(configPathOverride)
         }
+    }
+
+    public cloneWithoutConfigFile(): ConfigResolver {
+        return new ConfigResolver(this.command, this.cliOptions, undefined, {
+            skipConfigFile: true,
+            skipEnvFiles: true,
+        })
     }
 
     private loadEnvFiles(): void {

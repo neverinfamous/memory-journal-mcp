@@ -1,7 +1,7 @@
 import { wrapWithMetrics } from '../../../observability/index.js'
 import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
 import type { ServerRuntime } from '../../../utils/maintenance-lock.js'
-import { ADMIN_PROMPT_NAMES, TEAM_PROMPT_NAMES } from '../../../auth/scope-map.js'
+import { ALL_KNOWN_PROMPT_NAMES } from '../../../auth/scope-map.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import {
     DUMMY_HEALING_TOOL_NAMES,
@@ -54,8 +54,7 @@ export function resolveKnownFallbackAuditName(
     if (matchingPrompt !== undefined) {
         return matchingPrompt.capabilities?.requiresAdminScope === true ||
             matchingPrompt.capabilities?.requiresTeamScope === true ||
-            TEAM_PROMPT_NAMES.has(matchingPrompt.name) ||
-            ADMIN_PROMPT_NAMES.has(matchingPrompt.name)
+            ALL_KNOWN_PROMPT_NAMES.has(matchingPrompt.name)
             ? matchingPrompt.name
             : 'get_prompt'
     }

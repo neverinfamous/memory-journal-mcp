@@ -348,8 +348,18 @@ export function stripRemovedNetworkDefaultScope(
         removedLowerKeys.has(defaultWorkspaceId.trim().toLowerCase())
     const projRemoved =
         defaultProjectNumber !== undefined && removedProjectNumbers.has(defaultProjectNumber)
+    const clearWs =
+        wsRemoved ||
+        (projRemoved &&
+            defaultWorkspaceId !== undefined &&
+            !survivingLowerKeys.has(defaultWorkspaceId.trim().toLowerCase()))
+    const clearProj =
+        projRemoved ||
+        (wsRemoved &&
+            defaultProjectNumber !== undefined &&
+            !survivingProjectNumbers.has(defaultProjectNumber))
     return {
-        defaultWorkspaceId: wsRemoved ? undefined : defaultWorkspaceId,
-        defaultProjectNumber: projRemoved ? undefined : defaultProjectNumber,
+        defaultWorkspaceId: clearWs ? undefined : defaultWorkspaceId,
+        defaultProjectNumber: clearProj ? undefined : defaultProjectNumber,
     }
 }

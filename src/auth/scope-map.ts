@@ -180,6 +180,35 @@ function scopeForResourceUri(uri: string): StandardScope {
     return SCOPES.READ
 }
 
+export const READ_PROMPT_NAMES = new Set([
+    'load-briefing',
+    'briefing',
+    'session-summary',
+    'create-entry',
+    'update-entry',
+    'prepare-standup',
+    'prepare-retro',
+    'weekly-digest',
+    'goal-tracker',
+    'commit',
+    'quickcommit',
+    'issue-commander',
+    'pr-commander',
+    'actions-failure-digest',
+    'project-status-summary',
+    'project-milestone-tracker',
+    'pr-summary',
+    'code-review-prep',
+    'pr-retrospective',
+    'adversarial-plan-review',
+    'adversarial-audit-code-quality',
+    'adversarial-audit-security',
+    'adversarial-audit-performance',
+    'adversarial-audit-seo',
+    'adversarial-audit-skill',
+    'adversarial-build-skill',
+])
+
 export const TEAM_PROMPT_NAMES = new Set([
     'team-session-summary',
     'create-team-entry',
@@ -197,6 +226,12 @@ export const ADMIN_PROMPT_NAMES = new Set([
     'project_setup',
     'optimize_journal',
     'cms_rem_supervisor',
+])
+
+export const ALL_KNOWN_PROMPT_NAMES = new Set([
+    ...READ_PROMPT_NAMES,
+    ...TEAM_PROMPT_NAMES,
+    ...ADMIN_PROMPT_NAMES,
 ])
 
 export function getRequiredScope(toolName: string): StandardScope {
@@ -228,6 +263,9 @@ export function getRequiredScope(toolName: string): StandardScope {
     }
     if (ADMIN_PROMPT_NAMES.has(trimmedName) || ADMIN_PROMPT_NAMES.has(normalizedPrompt)) {
         return SCOPES.ADMIN
+    }
+    if (READ_PROMPT_NAMES.has(trimmedName) || READ_PROMPT_NAMES.has(normalizedPrompt)) {
+        return SCOPES.READ
     }
     if (DUMMY_HEALING_TOOL_NAMES.has(trimmedName)) {
         return SCOPES.READ
