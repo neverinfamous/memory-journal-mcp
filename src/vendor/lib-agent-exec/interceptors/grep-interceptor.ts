@@ -5,7 +5,9 @@ import { emitInterceptBanner } from '../utils.js';
 import { injectRecursiveGrepExclusions } from './grep-exclusions.js';
 import { unbundleSearchCommandArgs } from './search-flag-unpack.js';
 import {
+  formatFragmentedSearchPatternError,
   hasBackslashRegexEscape,
+  hasFragmentedBackslashPatternParts,
   hasUnambiguousRegexMeta,
   hasUnmistakableStructuredPathPrefix,
   hasUriOrNonDriveColon,
@@ -139,6 +141,10 @@ function recombineGrepStdinPattern(
   positionalArgs: string[],
 ): string[] {
   if (!hasStdin || hasPatternFlag || positionalArgs.length <= 1) return positionalArgs;
+  if (hasFragmentedBackslashPatternParts(positionalArgs)) {
+    console.error(formatFragmentedSearchPatternError(grepCommandName(ctx)));
+    process.exit(1);
+  }
   const combinedPattern = positionalArgs.join(' ');
   replacePositionalSlice(ctx, positionalArgs.length, combinedPattern);
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
@@ -180,6 +186,10 @@ function recombineGrepMultiwordPattern(
   if (lastArg === undefined || !isGrepPathLike(lastArg, cwd, kindCache)) return positionalArgs;
   if (intermediateArgs.some((arg) => isGrepPathLike(arg, cwd, kindCache))) return positionalArgs;
   const patternParts = positionalArgs.slice(0, -1);
+  if (hasFragmentedBackslashPatternParts(patternParts)) {
+    console.error(formatFragmentedSearchPatternError(grepCommandName(ctx)));
+    process.exit(1);
+  }
   const combinedPattern = patternParts.join(' ');
   replacePositionalSlice(ctx, patternParts.length, combinedPattern);
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;

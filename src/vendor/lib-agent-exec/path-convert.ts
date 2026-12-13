@@ -87,6 +87,10 @@ const KV_PREFIX_RE = /^([a-zA-Z0-9_-]+[=:])(.+)$/;
 const SPECIAL_SHELL_META_RE = /[{}`;|"'<>:$()*?&!`]/;
 const ESCAPED_SHELL_META_RE = /\\[$()*?&!`]/;
 const WIN_DRIVE_PREFIX_RE = /^[a-zA-Z]:[/\\]/;
+// [INTENT]: Single-leading-backslash tokens without any subsequent path separator
+// (e.g. psql meta-commands `\dx`, `\dt+`, `\l`, mysql `\s`, `\G`, or backslash escapes `\n`, `\t`)
+// are never WSL root paths (`/dx`); converting them corrupts `docker exec ... psql -c \dx`.
+const SINGLE_LEADING_BACKSLASH_TOKEN_RE = /^\\[^\\/]+$/;
 
 function tryTransformWinDriveToWsl(p: string): string | null {
   const m = WIN_DRIVE_PATH_RE.exec(p);
@@ -132,6 +136,7 @@ export function convertToWslPath(winPath: string): string {
     if (value.includes('\\')) {
       if (SPECIAL_SHELL_META_RE.test(value) || ESCAPED_SHELL_META_RE.test(value)) return winPath;
       const trimmedVal = value.trim();
+      if (SINGLE_LEADING_BACKSLASH_TOKEN_RE.test(trimmedVal)) return winPath;
       if (prefix.endsWith(':') && !WIN_DRIVE_PREFIX_RE.test(trimmedVal)) return winPath;
       if (hasUnsafeWin32PathSyntax(trimmedVal)) return winPath;
       if ((value.includes(' ') || trimmedVal.endsWith('\\')) && !fs.existsSync(trimmedVal)) return winPath;
@@ -141,6 +146,7 @@ export function convertToWslPath(winPath: string): string {
 
   if (!winPath.startsWith('-') && winPath.includes('\\')) {
     if (SPECIAL_SHELL_META_RE.test(winPath) || ESCAPED_SHELL_META_RE.test(winPath)) return winPath;
+    if (SINGLE_LEADING_BACKSLASH_TOKEN_RE.test(winPath)) return winPath;
     if (hasUnsafeWin32PathSyntax(winPath)) return winPath;
     if ((winPath.includes(' ') || winPath.endsWith('\\')) && !fs.existsSync(winPath)) return winPath;
     return winPath.replace(/\\/g, '/');
