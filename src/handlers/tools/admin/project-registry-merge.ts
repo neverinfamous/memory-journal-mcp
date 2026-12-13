@@ -41,20 +41,35 @@ function resolveEntryNumber(entry: ProjectRegistryEntry & { id?: number }): numb
     return typeof entry.id === 'number' ? entry.id : undefined
 }
 
+/** Omit entries matching any key in `keysToRemove` (case-insensitively) or any defined `project_number` in `numbersToRemove`. */
+export function omitRegistryEntries<T extends ProjectRegistryEntry>(
+    registry: Record<string, T>,
+    keysToRemove: readonly string[],
+    numbersToRemove: readonly (number | undefined)[] = []
+): Record<string, T> {
+    const lowerKeys = new Set(keysToRemove.map((k) => k.trim().toLowerCase()))
+    const numberSet = new Set(
+        numbersToRemove.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n))
+    )
+    const next = createNullProtoRecord<T>()
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key) || PROTO_KEYS.has(key)) continue
+        if (lowerKeys.has(key.trim().toLowerCase())) continue
+        const val = registry[key]
+        if (val === undefined) continue
+        const entryNum = resolveEntryNumber(val)
+        if (entryNum !== undefined && numberSet.has(entryNum)) continue
+        next[key] = val
+    }
+    return next
+}
+
 /** Case-insensitively omit `keyToRemove` from a `projectRegistry` map. */
 export function omitRegistryKey<T extends ProjectRegistryEntry>(
     registry: Record<string, T>,
     keyToRemove: string
 ): Record<string, T> {
-    const lowerTarget = keyToRemove.toLowerCase()
-    const next = createNullProtoRecord<T>()
-    for (const key in registry) {
-        if (!Object.hasOwn(registry, key) || PROTO_KEYS.has(key)) continue
-        if (key.toLowerCase() === lowerTarget) continue
-        const val = registry[key]
-        if (val !== undefined) next[key] = val
-    }
-    return next
+    return omitRegistryEntries(registry, [keyToRemove])
 }
 
 /**
@@ -245,9 +260,12 @@ export function validateUpdateProjectInputs(
             ),
         }
     }
+    const cleanName = parsed.name.trim()
+    const cleanNewName = parsed.new_name?.trim()
     if (
-        isForbiddenProjectKey(parsed.name) ||
-        (parsed.new_name !== undefined && isForbiddenProjectKey(parsed.new_name))
+        cleanName === '' ||
+        isForbiddenProjectKey(cleanName) ||
+        (cleanNewName !== undefined && (cleanNewName === '' || isForbiddenProjectKey(cleanNewName)))
     ) {
         return {
             error: projectValidationError(
@@ -264,9 +282,9 @@ export function validateUpdateProjectInputs(
             ),
         }
     }
-    const resolvedName = Object.hasOwn(mergedRegistry, parsed.name)
-        ? parsed.name
-        : findCanonicalRegistryKey(parsed.name, mergedRegistry)
+    const resolvedName = Object.hasOwn(mergedRegistry, cleanName)
+        ? cleanName
+        : findCanonicalRegistryKey(cleanName, mergedRegistry)
     if (resolvedName === undefined || !mergedRegistry[resolvedName]) {
         return { error: projectNotFoundError(parsed.name) }
     }

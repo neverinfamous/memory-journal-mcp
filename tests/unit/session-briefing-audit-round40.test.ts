@@ -749,5 +749,72 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         expect(String(auditRes.data)).toContain('audit_log: secret-audit.jsonl')
         expect(String(auditRes.data)).not.toContain(path.dirname(auditLogFile))
         await loggerInst.close()
+
+        // 5. Idempotent register_project & delete_project honor liveRegistry precedence over stale shadowed diskRegistry entries
+        const shadowCfgPath = path.join(tmpDir, 'shadow-mj.json')
+        const liveDirA = path.join(tmpDir, 'live-a')
+        const liveDirB = path.join(tmpDir, 'live-b')
+        const staleDir = path.join(tmpDir, 'stale-disk')
+        for (const d of [liveDirA, liveDirB, staleDir]) fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(
+            shadowCfgPath,
+            JSON.stringify({
+                projectRegistry: {
+                    alpha: { path: staleDir, project_number: 77 },
+                    'zombie-disk': { path: staleDir, project_number: 10 },
+                },
+            }),
+            'utf-8'
+        )
+        const liveShadowReg = {
+            alpha: {
+                path: liveDirA,
+                project_number: 10,
+                audit_profile: ['briefing-audit'],
+            },
+        }
+        const shadowRuntime = new ServerRuntime()
+        const shadowMgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: liveShadowReg,
+                },
+            },
+            shadowCfgPath,
+            { projectRegistry: liveShadowReg }
+        )
+        try {
+            shadowRuntime.configManager = shadowMgr
+            const shadowCtx = {
+                db,
+                config: {
+                    allowedIoRoots: [tmpDir],
+                    projectRegistry: { ...liveShadowReg },
+                    runtime: shadowRuntime,
+                },
+            }
+            const shadowTools = getProjectTools(shadowCtx)
+            const regTool = shadowTools.find((t) => t.name === 'register_project')!
+            const delTool = shadowTools.find((t) => t.name === 'delete_project')!
+            const regIdemp = (await regTool.handler({
+                name: 'alpha',
+                absolute_path: liveDirB,
+            })) as {
+                success: boolean
+                project: { project_number?: number; audit_profile?: string[]; path: string }
+            }
+            expect(regIdemp.success).toBe(true)
+            expect(regIdemp.project.project_number).toBe(10)
+            expect(regIdemp.project.audit_profile).toEqual(['briefing-audit'])
+
+            const delRes = (await delTool.handler({ name: ' alpha ' })) as { success: boolean }
+            expect(delRes.success).toBe(true)
+            expect(shadowCtx.config.projectRegistry['zombie-disk']).toBeUndefined()
+        } finally {
+            shadowMgr.close()
+        }
     })
 })

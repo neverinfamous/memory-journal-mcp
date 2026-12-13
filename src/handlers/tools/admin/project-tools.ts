@@ -41,7 +41,7 @@ import {
     invalidProjectNumber,
     invalidProjectPathSuggestion,
     mergeLiveAndDiskRegistry,
-    omitRegistryKey,
+    omitRegistryEntries,
     syncActiveSessionAfterRegistryChange,
     validateUpdateProjectInputs,
 } from './project-registry-merge.js'
@@ -97,10 +97,10 @@ function buildRegisteredProjectMutation(params: {
     mergedRegistry: RegistryMap
 }): { projectRef: ProjectRegistryEntry; keyChange: RegistryKeyChange | undefined } {
     const { cleanName, absolutePath, coercedNum, auditProfile, diskRegistry, mergedRegistry } = params
-    const existing = Object.hasOwn(diskRegistry, cleanName)
-        ? diskRegistry[cleanName]
-        : Object.hasOwn(mergedRegistry, cleanName)
-          ? mergedRegistry[cleanName]
+    const existing = Object.hasOwn(mergedRegistry, cleanName)
+        ? mergedRegistry[cleanName]
+        : Object.hasOwn(diskRegistry, cleanName)
+          ? diskRegistry[cleanName]
           : undefined
     const previousProjNum = existing?.project_number
     const keyChange: RegistryKeyChange | undefined =
@@ -178,10 +178,11 @@ function handleRegisterProject(
         diskRegistry,
         mergedRegistry,
     })
-    const nextDiskRegistry = omitRegistryKey(diskRegistry, cleanName)
+    const removedNums = [mergedRegistry[cleanName]?.project_number, projectRef.project_number]
+    const nextDiskRegistry = omitRegistryEntries(diskRegistry, [cleanName], removedNums)
     nextDiskRegistry[cleanName] = projectRef
     diskConfig['projectRegistry'] = nextDiskRegistry
-    const nextLiveRegistry = omitRegistryKey(liveRegistry, cleanName)
+    const nextLiveRegistry = omitRegistryEntries(liveRegistry, [cleanName], removedNums)
     nextLiveRegistry[cleanName] = projectRef
     saveConfig(
         diskConfig,
@@ -228,11 +229,21 @@ function handleUpdateProject(
         ...(profileCheck.profile !== undefined ? { audit_profile: profileCheck.profile } : {}),
     }
 
-    const nextDiskRegistry = omitRegistryKey(omitRegistryKey(diskRegistry, resolvedName), targetName)
+    const removedUpdateKeys = [resolvedName, targetName]
+    const removedUpdateNums = [previousProjNum, coercedUpdateNum]
+    const nextDiskRegistry = omitRegistryEntries(
+        diskRegistry,
+        removedUpdateKeys,
+        removedUpdateNums
+    )
     nextDiskRegistry[targetName] = project
     diskConfig['projectRegistry'] = nextDiskRegistry
 
-    const nextLiveRegistry = omitRegistryKey(omitRegistryKey(liveRegistry, resolvedName), targetName)
+    const nextLiveRegistry = omitRegistryEntries(
+        liveRegistry,
+        removedUpdateKeys,
+        removedUpdateNums
+    )
     nextLiveRegistry[targetName] = project
     const keyChange: RegistryKeyChange | undefined =
         targetName !== resolvedName || coercedUpdateNum !== undefined
@@ -261,7 +272,8 @@ function handleUpdateProject(
 
 function handleDeleteProject(params: unknown, context: ToolContext): Record<string, unknown> {
     const parsed = DeleteProjectSchemaMcp.parse(params)
-    if (isForbiddenProjectKey(parsed.name)) {
+    const cleanName = parsed.name.trim()
+    if (cleanName === '' || isForbiddenProjectKey(cleanName)) {
         return projectInvalidNameError(parsed.name)
     }
     const diskConfig = loadConfig(context)
@@ -269,17 +281,17 @@ function handleDeleteProject(params: unknown, context: ToolContext): Record<stri
     const liveRegistry = readLiveProjectRegistry(context)
     const mergedRegistry = mergeLiveAndDiskRegistry(liveRegistry, diskRegistry)
 
-    const resolvedName = Object.hasOwn(mergedRegistry, parsed.name)
-        ? parsed.name
-        : findCanonicalRegistryKey(parsed.name, mergedRegistry)
+    const resolvedName = Object.hasOwn(mergedRegistry, cleanName)
+        ? cleanName
+        : findCanonicalRegistryKey(cleanName, mergedRegistry)
     if (resolvedName === undefined || !mergedRegistry[resolvedName]) {
         return projectNotFoundError(parsed.name)
     }
 
     const previousProjNum = mergedRegistry[resolvedName]?.project_number
-    const nextDiskRegistry = omitRegistryKey(diskRegistry, resolvedName)
+    const nextDiskRegistry = omitRegistryEntries(diskRegistry, [resolvedName], [previousProjNum])
     diskConfig['projectRegistry'] = nextDiskRegistry
-    const nextLiveRegistry = omitRegistryKey(liveRegistry, resolvedName)
+    const nextLiveRegistry = omitRegistryEntries(liveRegistry, [resolvedName], [previousProjNum])
     saveConfig(
         diskConfig,
         context,
