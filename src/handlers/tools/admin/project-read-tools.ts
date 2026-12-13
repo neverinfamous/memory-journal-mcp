@@ -227,14 +227,17 @@ function resolveLiveRegistry(
     context: ToolContext,
     loadDiskConfig: () => Record<string, unknown>
 ): RawRegistry {
-    const allowedRoots = context.config?.allowedIoRoots
+    const inMemoryRoots =
+        context.config?.runtime?.networkTransport === true
+            ? (context.config.allowedIoRoots ?? [])
+            : undefined
     const mgr = context.config?.runtime?.configManager
     const live =
         readManagerRegistry(mgr) ??
         readRegistryObject(context.config?.briefingConfig?.projectRegistry) ??
         readRegistryObject(context.config?.projectRegistry)
     if (live === undefined) {
-        return filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), allowedRoots) ?? {}
+        return filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), inMemoryRoots) ?? {}
     }
     const isTestEnv = process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
     const hasExplicitConfigFile =
@@ -244,7 +247,7 @@ function resolveLiveRegistry(
     if (!hasExplicitConfigFile) return live
     const disk = filterValidDiskRegistry(
         readRegistryObject(loadDiskConfig()['projectRegistry']),
-        allowedRoots
+        inMemoryRoots
     )
     return disk !== undefined ? mergeLiveAndDiskRegistry(live, disk) : live
 }

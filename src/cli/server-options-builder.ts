@@ -26,6 +26,7 @@ import {
     resolveTeamDefaultRoleOption,
     type CatchConfig,
 } from './server-options-groups.js'
+import { mergeLiveAndDiskRegistry } from '../utils/project-registry-guards.js'
 import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
 import { resolveConfiguredDefaultScope, resolveServerHostOption, resolveToolFilterOption } from './server-options-scope.js'
 
@@ -355,6 +356,61 @@ function assembleServerOptions(params: {
     }
 }
 
+function resolveStartupProjectRegistry(
+    resolver: ConfigResolver,
+    catchConfig: CatchConfig,
+    buildOptions: { preValidatedProjectRegistry?: ServerOptions['projectRegistry'] } | undefined,
+    envUpdates: Record<string, string>
+): {
+    projectRegistry: ServerOptions['projectRegistry']
+    cliEnvProjectRegistry: ServerOptions['projectRegistry']
+} {
+    const hasCliOrEnvReg =
+        resolver.isCliProvided('projectRegistry') ||
+        (process.env['PROJECT_REGISTRY']?.trim() ?? '') !== ''
+    if (buildOptions?.preValidatedProjectRegistry !== undefined) {
+        envUpdates['PROJECT_REGISTRY'] = JSON.stringify(buildOptions.preValidatedProjectRegistry)
+        return {
+            projectRegistry: buildOptions.preValidatedProjectRegistry,
+            cliEnvProjectRegistry: buildOptions.preValidatedProjectRegistry,
+        }
+    }
+    let cliEnvRegistry: ServerOptions['projectRegistry']
+    const projectRegistry = catchConfig(() => {
+        if (hasCliOrEnvReg) {
+            cliEnvRegistry = validateProjectRegistryObject(
+                resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+            )
+            let fileReg: ServerOptions['projectRegistry']
+            if (resolver.hasConfigFileKey('projectRegistry')) {
+                try {
+                    fileReg = validateProjectRegistryObject(resolver.resolve('projectRegistry'))
+                } catch (err) {
+                    logger.warning('Ignoring invalid projectRegistry in startup config file', {
+                        module: 'ServerOptions',
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                }
+            }
+            const merged =
+                cliEnvRegistry !== undefined && fileReg !== undefined
+                    ? mergeLiveAndDiskRegistry(cliEnvRegistry, fileReg)
+                    : (cliEnvRegistry ?? fileReg)
+            if (merged !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(merged)
+            return merged
+        }
+        const reg = validateProjectRegistryObject(
+            resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+        )
+        if (reg !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(reg)
+        return reg
+    }, undefined)
+    return {
+        projectRegistry,
+        cliEnvProjectRegistry: hasCliOrEnvReg ? cliEnvRegistry : projectRegistry,
+    }
+}
+
 export function buildServerOptions(
     resolver: ConfigResolver,
     options: Record<string, unknown> & { team?: boolean | undefined },
@@ -382,27 +438,22 @@ export function buildServerOptions(
     const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(resolver, catchConfig)
     const { envUpdates, logLevel } = resolveEnvironmentOverrides(resolver, catchConfig)
     const instructionLevel = resolveInstructionLevelOption(resolver, catchConfig)
-    const projectRegistry =
-        buildOptions?.preValidatedProjectRegistry !== undefined
-            ? (() => {
-                  envUpdates['PROJECT_REGISTRY'] = JSON.stringify(
-                      buildOptions.preValidatedProjectRegistry
-                  )
-                  return buildOptions.preValidatedProjectRegistry
-              })()
-            : catchConfig(() => {
-                  const reg = validateProjectRegistryObject(
-                      resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
-                  )
-                  if (reg !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(reg)
-                  return reg
-              }, undefined)
+    const { projectRegistry, cliEnvProjectRegistry } = resolveStartupProjectRegistry(
+        resolver,
+        catchConfig,
+        buildOptions,
+        envUpdates
+    )
     const { defaultWorkspaceId, defaultProjectNumber } = resolveConfiguredDefaultScope(resolver, command, catchConfig, projectRegistry)
     const toolFilter = resolveToolFilterOption(resolver, catchConfig)
     const briefingConfig = buildBriefingConfigOptions(resolver, catchConfig, defaultProjectNumber, defaultWorkspaceId, projectRegistry)
     const briefingOverrides = collectCliEnvBriefingOverrides(resolver, briefingConfig)
     const cliEnvBaseline = collectCliEnvServerBaseline(resolver, command, {
-        toolFilter, defaultWorkspaceId, defaultProjectNumber, projectRegistry, briefingOverrides,
+        toolFilter,
+        defaultWorkspaceId,
+        defaultProjectNumber,
+        projectRegistry: cliEnvProjectRegistry,
+        briefingOverrides,
     })
     const serverOptions = assembleServerOptions({
         resolver, catchConfig, transport, host, db, testDb, teamDb, testTeamDb,

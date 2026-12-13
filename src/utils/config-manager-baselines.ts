@@ -52,8 +52,8 @@ export function readFileDefaultProjectEntry(
 
 export function extractInitialFileNonBriefingValues(
     initialFile: Record<string, unknown> | null,
-    initialConfig: DynamicConfig,
-    cliEnvBaseline: ConfigCliEnvBaseline
+    _initialConfig: DynamicConfig,
+    _cliEnvBaseline: ConfigCliEnvBaseline
 ): LastFileScopeAndFilterValues {
     if (initialFile === null) {
         return {
@@ -98,10 +98,7 @@ export function extractInitialFileNonBriefingValues(
             // Invalid startup file registry is already logged during seedInitialBriefingScopeFromFile
         }
     }
-    const projectRegistryFromFile =
-        projectRegistryJson !== undefined &&
-        cliEnvBaseline.projectRegistry === undefined &&
-        JSON.stringify(initialConfig.briefingConfig.projectRegistry) === projectRegistryJson
+    const projectRegistryFromFile = projectRegistryJson !== undefined
     return {
         toolFilter,
         codemodeInternalFullAccess,

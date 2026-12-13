@@ -1220,4 +1220,169 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             syncMgr.close()
         }
     })
+
+    it('Pass 6 A/B/D: layers supplementary candidates across renames/narrow scopes, preserves stdio sibling projects under allowedIoRoots=[], and preserves CLI scope baselines on complementary file key deletion', async () => {
+        // 1. B-1: Renamed file clears scoped supplementary critical blocker, and narrow clean supplementary run falls through to older [*] run for other files
+        const suppOldCrit = db.recordAuditRun({
+            workspaceId: 'p6-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'domain',
+            scopePaths: ['docs/old.md'],
+            headSha: '1'.repeat(40),
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const suppFullClean = db.recordAuditRun({
+            workspaceId: 'p6-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'domain',
+            scopePaths: ['*'],
+            headSha: '2'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const suppNarrowNew = db.recordAuditRun({
+            workspaceId: 'p6-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'domain',
+            scopePaths: ['docs/new.md'],
+            headSha: '3'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const p6Snap = {
+            headSha: '3'.repeat(40),
+            commits: [
+                {
+                    sha: '3'.repeat(40),
+                    subject: 'docs: polish new.md',
+                    nonSemantic: true,
+                    files: [{ file: 'docs/new.md' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '2'.repeat(40),
+                    subject: 'docs: rename old to new',
+                    nonSemantic: true,
+                    files: [{ file: 'docs/new.md', oldFile: 'docs/old.md' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '1'.repeat(40),
+                    subject: 'docs: init',
+                    nonSemantic: true,
+                    files: [{ file: 'docs/old.md' }, { file: 'docs/keep.md' }],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['docs/new.md', 'docs/keep.md']),
+            treeBySha: new Map([
+                ['3'.repeat(40), new Set(['docs/new.md', 'docs/keep.md'])],
+                ['2'.repeat(40), new Set(['docs/new.md', 'docs/keep.md'])],
+                ['1'.repeat(40), new Set(['docs/old.md', 'docs/keep.md'])],
+            ]),
+        }
+        const layeredSupp = evaluateGitAuditTrust({
+            runs: [suppNarrowNew, suppFullClean, suppOldCrit],
+            snapshot: p6Snap,
+            configuredProfile: ['doc-audit'],
+        })
+        expect(layeredSupp.criticalBlocker).toBe(false)
+        // docs/new.md earns 0.20 (0 commits since sha3) and docs/keep.md falls through to suppFullClean earning 0.15 (1 doc commit since sha2): (0.20 + 0.15) / 2 = 0.175
+        expect(layeredSupp.supplementaryScore).toBe(0.175)
+        expect(layeredSupp.byAuditKind['doc-audit']?.earned_score).toBe(0.175)
+
+        // 2. A-1: stdio delete_project with allowedIoRoots: [] preserves sibling projects on config.json
+        const stdioCfg = path.join(tmpDir, 'stdio-empty-roots.json')
+        const sibA = path.join(tmpDir, 'sib-a')
+        const sibB = path.join(tmpDir, 'sib-b')
+        for (const d of [sibA, sibB]) fs.mkdirSync(d, { recursive: true })
+        const initialSibReg = {
+            'proj-a': { path: sibA, project_number: 1 },
+            'proj-b': { path: sibB, project_number: 2 },
+        }
+        fs.writeFileSync(stdioCfg, JSON.stringify({ projectRegistry: initialSibReg }), 'utf-8')
+        const stdioRuntime = new ServerRuntime()
+        stdioRuntime.networkTransport = false
+        const stdioMgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: { ...initialSibReg } },
+            },
+            stdioCfg
+        )
+        try {
+            stdioRuntime.configManager = stdioMgr
+            const stdioCtx = {
+                db,
+                config: {
+                    allowedIoRoots: [] as string[],
+                    projectRegistry: { ...initialSibReg },
+                    runtime: stdioRuntime,
+                },
+            }
+            const delProjTool = getProjectTools(stdioCtx).find((t) => t.name === 'delete_project')!
+            const delA = await delProjTool.handler({ name: 'proj-a' })
+            expect((delA as { success: boolean }).success).toBe(true)
+            const persistedAfterDel = JSON.parse(fs.readFileSync(stdioCfg, 'utf-8')) as {
+                projectRegistry: Record<string, { path: string }>
+            }
+            expect(persistedAfterDel.projectRegistry['proj-b']?.path).toBe(sibB)
+            expect(stdioCtx.config.projectRegistry['proj-b']?.path).toBe(sibB)
+        } finally {
+            stdioMgr.close()
+        }
+
+        // 3. A-3 & A-4: Deleting complementary file workspace override preserves CLI/Env defaultProjectNumber baseline, and CLI workspace='default' does not resurrect file defaultProjectNumber
+        const bleedCfg = path.join(tmpDir, 'bleed-p6.json')
+        fs.writeFileSync(
+            bleedCfg,
+            JSON.stringify({ defaultWorkspaceId: 'file-ws', defaultProjectNumber: 42 }),
+            'utf-8'
+        )
+        const sentinelMgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, defaultWorkspaceId: 'default' },
+            },
+            bleedCfg,
+            { defaultWorkspaceId: 'default' }
+        )
+        try {
+            expect(sentinelMgr.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+        } finally {
+            sentinelMgr.close()
+        }
+
+        fs.writeFileSync(bleedCfg, JSON.stringify({ defaultWorkspaceId: 'file-ws' }), 'utf-8')
+        const bleedMgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'file-ws',
+                    defaultProjectNumber: 5,
+                },
+            },
+            bleedCfg,
+            { defaultProjectNumber: 5 }
+        )
+        try {
+            fs.writeFileSync(bleedCfg, JSON.stringify({}), 'utf-8')
+            ;(bleedMgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
+            expect(bleedMgr.getConfig().briefingConfig.defaultWorkspaceId).toBeUndefined()
+            expect(bleedMgr.getConfig().briefingConfig.defaultProjectNumber).toBe(5)
+        } finally {
+            bleedMgr.close()
+        }
+    })
 })

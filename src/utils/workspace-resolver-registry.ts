@@ -65,6 +65,12 @@ function isValidLoadedRegistryEntry(
         return false
     }
     if (
+        val['id'] !== undefined &&
+        (typeof val['id'] !== 'number' || !Number.isSafeInteger(val['id']) || val['id'] <= 0)
+    ) {
+        return false
+    }
+    if (
         val['audit_profile'] !== undefined &&
         parseAuditProfileArray(val['audit_profile']) === undefined
     ) {
@@ -84,14 +90,24 @@ function sanitizeLoadedProjectRegistry(
     const cached = SANITIZED_REGISTRY_CACHE.get(raw)
     if (cached !== undefined) return cached
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
+    const seenLowerKeys = new Set<string>()
+    const seenProjectNumbers = new Set<number>()
     for (const [k, v] of Object.entries(raw)) {
+        const lowerKey = k.trim().toLowerCase()
+        if (lowerKey === '' || seenLowerKeys.has(lowerKey)) continue
         if (isValidLoadedRegistryEntry(k, v)) {
+            const rawRec = isRecord(v) ? v : undefined
+            const legacyId = rawRec !== undefined && typeof rawRec['id'] === 'number' ? rawRec['id'] : undefined
+            const entryNum = typeof v.project_number === 'number' ? v.project_number : legacyId
+            if (entryNum !== undefined && seenProjectNumbers.has(entryNum)) continue
             const normalizedProfile =
                 v.audit_profile !== undefined ? parseAuditProfileArray(v.audit_profile) : undefined
             clean[k] =
                 normalizedProfile !== undefined
                     ? { ...v, audit_profile: normalizedProfile }
                     : v
+            seenLowerKeys.add(lowerKey)
+            if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
         }
     }
     Object.freeze(clean)

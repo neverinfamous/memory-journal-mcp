@@ -226,17 +226,22 @@ function reconcileCrossScopeBleed(params: {
     if (wsActivelyChanged && !projActivelyChanged && projState === 'absent') {
         if (candidateWs === undefined || bc.defaultWorkspaceId?.trim().toLowerCase() !== candidateWs.toLowerCase()) {
             candidateProj =
-                candidateWs !== undefined && cliEnvBaseline.defaultWorkspaceId?.trim().toLowerCase() === candidateWs.toLowerCase()
+                candidateWs === undefined && wsState === 'absent'
                     ? cliEnvBaseline.defaultProjectNumber
-                    : undefined
+                    : candidateWs !== undefined &&
+                        cliEnvBaseline.defaultWorkspaceId?.trim().toLowerCase() === candidateWs.toLowerCase()
+                      ? cliEnvBaseline.defaultProjectNumber
+                      : undefined
         }
     }
     if (projActivelyChanged && !wsActivelyChanged && wsState === 'absent') {
         if (candidateProj === undefined || bc.defaultProjectNumber !== candidateProj) {
             candidateWs =
-                candidateProj !== undefined && cliEnvBaseline.defaultProjectNumber === candidateProj
+                candidateProj === undefined && projState === 'absent'
                     ? cliEnvBaseline.defaultWorkspaceId
-                    : undefined
+                    : candidateProj !== undefined && cliEnvBaseline.defaultProjectNumber === candidateProj
+                      ? cliEnvBaseline.defaultWorkspaceId
+                      : undefined
         }
     }
     if (regChanged && !projActivelyChanged && projState === 'absent' && !projFromFile && cliEnvBaseline.defaultProjectNumber === undefined) {

@@ -102,7 +102,8 @@ export function syncExternalDiskRegistrySnapshot(
     syncedDiskProjectRegistry: unknown,
     lastFileNonBriefing: LastFileScopeAndFilterValues,
     syncedDiskConfig?: Record<string, unknown>,
-    provenance?: ConfigProvenanceState
+    provenance?: ConfigProvenanceState,
+    cliEnvBaseline?: ConfigCliEnvBaseline
 ): void {
     try {
         const validated =
@@ -116,6 +117,8 @@ export function syncExternalDiskRegistrySnapshot(
         // Keep previous lastFileNonBriefing snapshot if disk registry payload was invalid
     }
     if (syncedDiskConfig !== undefined) {
+        const prevWs = lastFileNonBriefing.defaultWorkspaceId
+        const prevProj = lastFileNonBriefing.defaultProjectNumber
         const wsEntry = readFileDefaultWorkspaceEntry(syncedDiskConfig)
         const diskWs =
             typeof wsEntry.value === 'string' &&
@@ -130,7 +133,13 @@ export function syncExternalDiskRegistrySnapshot(
         lastFileNonBriefing.defaultProjectNumber = diskProj
         if (provenance !== undefined) {
             if (diskWs === undefined) provenance.defaultWorkspaceIdFromFile = false
+            else if (diskWs !== prevWs && cliEnvBaseline?.defaultWorkspaceId === undefined) {
+                provenance.defaultWorkspaceIdFromFile = true
+            }
             if (diskProj === undefined) provenance.defaultProjectNumberFromFile = false
+            else if (diskProj !== prevProj && cliEnvBaseline?.defaultProjectNumber === undefined) {
+                provenance.defaultProjectNumberFromFile = true
+            }
         }
     }
 }

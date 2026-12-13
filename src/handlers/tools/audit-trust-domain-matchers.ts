@@ -4,7 +4,12 @@ import {
     BIG_FOUR_CORE_AUDIT_SET,
     DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
 } from './audit-trust-schemas.js'
-import { resolveCommitIndex, type AncestryIndex } from './audit-trust-summary.js'
+import {
+    resolveCommitIndex,
+    type AncestryIndex,
+    type CoreKindStatsAccumulator,
+    type PrecomputedSuppScore,
+} from './audit-trust-summary.js'
 
 /**
  * [INTENT] File/directory prefix coverage, domain-specific touch matchers, and weight helpers
@@ -302,18 +307,80 @@ export function selectDbOnlyDisplayRun(candidates: readonly AuditRunRecord[]): {
     return { run: candidates[0], activeCrit: false }
 }
 
-/** True when a supplementary `criticalBlocker` run has NOT been cleared on `filePath` by a newer clean run. */
-export function isSuppCriticalActiveForFile(
-    critRun: AuditRunRecord,
-    slugCandidates: readonly AuditRunRecord[],
+export function fileExistedAtCoveringRun(
     filePath: string,
+    run: AuditRunRecord,
     snapshot: GitAncestrySnapshot,
-    pendingSet: ReadonlySet<string>,
     index: AncestryIndex
 ): boolean {
-    for (const cand of slugCandidates) {
-        if (cand === critRun) break
-        if (runClearsCriticalForFile(cand, filePath, snapshot, pendingSet, index)) return false
+    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
+    if (runIdx < 0 || index.earliestTruncatedIdx < runIdx) return false
+    let tracked = filePath
+    if (index.touchedFiles.has(filePath)) {
+        for (let i = 0; i < runIdx; i++) {
+            const oldFile = index.commitFileMaps[i]?.get(tracked)
+            if (oldFile !== undefined && oldFile !== '') tracked = oldFile
+        }
     }
-    return true
+    if (!runCoversFilePath(run, tracked)) return false
+    return getRunTree(snapshot, run, runIdx)?.has(tracked) === true
+}
+
+function recordSuppSlotMatch(
+    stats: CoreKindStatsAccumulator | undefined,
+    ci: number,
+    run: AuditRunRecord,
+    freshness: number,
+    earned: number,
+    commitsSince: number,
+    isCrit: boolean
+): void {
+    if (stats === undefined) return
+    if (isCrit) stats.crit = true
+    stats.matchedFiles++
+    if (ci < stats.primaryCandIdx) {
+        stats.primaryCandIdx = ci
+        stats.primaryRun = run
+    }
+    stats.sumFreshness += freshness
+    stats.sumEarned += earned
+    if (commitsSince > stats.maxCommits) stats.maxCommits = commitsSince
+}
+
+export function scoreSuppSlotsForFile(
+    filePath: string,
+    suppScores: readonly PrecomputedSuppScore[],
+    snapshot: GitAncestrySnapshot,
+    pendingSet: ReadonlySet<string>,
+    index: AncestryIndex,
+    suppStats: ReadonlyMap<string, CoreKindStatsAccumulator>
+): { suppEarned: number; critical: boolean } {
+    let suppEarned = 0
+    let critical = false
+    for (const s of suppScores) {
+        const stats = suppStats.get(s.slug)
+        let criticalCleared = false
+        for (let ci = 0; ci < s.candidates.length; ci++) {
+            const cand = s.candidates[ci]
+            if (cand === undefined) continue
+            if (cand.run.openCounts.critical > 0) {
+                if (criticalCleared) continue
+                const covered =
+                    runCoversFilePath(cand.run, filePath) ||
+                    fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)
+                if (!covered) continue
+                critical = true
+                recordSuppSlotMatch(stats, ci, cand.run, 0, 0, 0, true)
+                break
+            }
+            if (!criticalCleared && runClearsCriticalForFile(cand.run, filePath, snapshot, pendingSet, index)) {
+                criticalCleared = true
+            }
+            if (!fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)) continue
+            suppEarned += cand.earned
+            recordSuppSlotMatch(stats, ci, cand.run, cand.freshness, cand.earned, cand.commitsSince, false)
+            break
+        }
+    }
+    return { suppEarned, critical }
 }

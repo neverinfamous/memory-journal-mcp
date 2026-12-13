@@ -114,15 +114,19 @@ export interface AuditTrustEvaluation {
     fileScores?: { path: string; trust_score: number; critical_blocker: boolean }[]
 }
 
-export interface PrecomputedSuppScore {
-    slug: string
-    run: AuditRunRecord | undefined
-    weight: number
+export interface PrecomputedSuppCandidate {
+    run: AuditRunRecord
     outcomeWeight: number
-    commitsSince: number | null
+    commitsSince: number
     freshness: number
     earned: number
     criticalBlocker: boolean
+}
+
+export interface PrecomputedSuppScore {
+    slug: string
+    weight: number
+    candidates: readonly PrecomputedSuppCandidate[]
 }
 
 export type CoreRunEvalFn = (
@@ -322,6 +326,66 @@ function summarizeCoreAuditKind(params: {
     }
 }
 
+function summarizeSupplementarySlot(
+    s: PrecomputedSuppScore,
+    pre: CoreKindStatsAccumulator | undefined,
+    denom: number,
+    computeOutcomeWeightFn: OutcomeWeightFn
+): AuditKindEvaluation {
+    if (s.candidates.length === 0 || denom === 0) {
+        const rawCands = s.candidates.map((c) => c.run)
+        const { run: latest, activeCrit } = selectDbOnlyDisplayRun(rawCands)
+        return {
+            audit_kind: s.slug,
+            tier: latest?.tier ?? 'supplementary',
+            weight: round4(s.weight),
+            matched_run_id: latest?.id ?? null,
+            head_sha: latest?.headSha ?? null,
+            outcome: latest?.outcome ?? null,
+            pass_count: latest?.passCount ?? null,
+            outcome_weight:
+                latest !== undefined && !activeCrit
+                    ? round4(computeOutcomeWeightFn(latest).outcomeWeight)
+                    : 0,
+            commits_since: latest !== undefined ? 0 : null,
+            freshness: 0,
+            earned_score: 0,
+            critical_blocker: activeCrit,
+        }
+    }
+    if (pre === undefined || pre.matchedFiles === 0 || pre.primaryRun === undefined) {
+        return {
+            audit_kind: s.slug,
+            tier: s.candidates[0]?.run.tier ?? 'supplementary',
+            weight: round4(s.weight),
+            matched_run_id: null,
+            head_sha: null,
+            outcome: null,
+            pass_count: null,
+            outcome_weight: 0,
+            commits_since: null,
+            freshness: 0,
+            earned_score: 0,
+            critical_blocker: false,
+        }
+    }
+    const chosen = pre.primaryRun
+    return {
+        audit_kind: s.slug,
+        tier: chosen.tier,
+        weight: round4(s.weight),
+        matched_run_id: chosen.id,
+        head_sha: chosen.headSha,
+        outcome: chosen.outcome,
+        pass_count: chosen.passCount,
+        outcome_weight: round4(computeOutcomeWeightFn(chosen).outcomeWeight),
+        commits_since: pre.maxCommits,
+        freshness: round4(pre.sumFreshness / denom),
+        earned_score: round4(pre.crit ? 0 : pre.sumEarned / denom),
+        critical_blocker: pre.crit,
+    }
+}
+
 export function buildByAuditKindSummary(params: {
     targetFiles: readonly string[]
     byKind: ReadonlyMap<string, AuditRunRecord[]>
@@ -332,6 +396,7 @@ export function buildByAuditKindSummary(params: {
     evaluateCoreFn: CoreRunEvalFn
     computeOutcomeWeightFn: OutcomeWeightFn
     precomputedCoreStats?: ReadonlyMap<string, CoreKindStatsAccumulator>
+    precomputedSuppStats?: ReadonlyMap<string, CoreKindStatsAccumulator>
 }): Record<string, AuditKindEvaluation> {
     const out = createNullProtoRecord<AuditKindEvaluation>()
     for (const kind of BIG_FOUR_CORE_AUDITS) {
@@ -382,21 +447,14 @@ export function buildByAuditKindSummary(params: {
             })
         }
     }
+    const denom = params.targetFiles.length
     for (const s of params.suppScores) {
-        out[s.slug] = {
-            audit_kind: s.slug,
-            tier: s.run?.tier ?? 'supplementary',
-            weight: round4(s.weight),
-            matched_run_id: s.run?.id ?? null,
-            head_sha: s.run?.headSha ?? null,
-            outcome: s.run?.outcome ?? null,
-            pass_count: s.run?.passCount ?? null,
-            outcome_weight: round4(s.outcomeWeight),
-            commits_since: s.commitsSince,
-            freshness: round4(s.freshness),
-            earned_score: round4(s.earned),
-            critical_blocker: s.criticalBlocker,
-        }
+        out[s.slug] = summarizeSupplementarySlot(
+            s,
+            params.precomputedSuppStats?.get(s.slug),
+            denom,
+            params.computeOutcomeWeightFn
+        )
     }
     return out
 }

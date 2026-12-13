@@ -222,10 +222,10 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
 /** Maximum session entries listed by `?session_id=`. */
 const SESSION_ENTRY_LIMIT = 10
-/** Maximum byte/character length accepted for `?session_id=` before querying SQLite. */
-const MAX_SESSION_ID_LENGTH = 128
-// eslint-disable-next-line no-control-regex -- explicit C0/C1 control-character validation on untrusted query param
-const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/
+/** Maximum byte/character length accepted for `?session_id=` before querying SQLite (matches 255-char schema contract). */
+const MAX_SESSION_ID_LENGTH = 255
+// eslint-disable-next-line no-control-regex -- explicit C0/C1 + line/paragraph separator validation on untrusted query param
+const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 
 function validateInvalidSessionIdLine(uri: string): string[] {
     const rawQuery = extractQueryString(uri)

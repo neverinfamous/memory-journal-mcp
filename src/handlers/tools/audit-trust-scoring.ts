@@ -8,19 +8,19 @@ import {
 } from './audit-trust-git.js'
 import {
     computeOutcomeWeight,
+    fileExistedAtCoveringRun,
     freshnessFromSemanticCommits,
     getRunTree,
     groupRunsByKind,
     hasActiveCriticalInCandidates,
     isDomainRelevantTouch,
-    isSuppCriticalActiveForFile,
     lookupRunIdx,
     resolveEffectiveAuditProfile,
     resolveTargetFiles,
     runClearsCriticalForFile,
     runCoversFilePath,
     scopePathCoversFile,
-    selectActiveSupplementaryRun,
+    scoreSuppSlotsForFile,
     walkTrackedPathAndTouches,
 } from './audit-trust-domain-matchers.js'
 import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
@@ -177,53 +177,22 @@ function precomputeSupplementaryScores(
 ): PrecomputedSuppScore[] {
     const suppWeight = SUPPLEMENTARY_TOTAL_WEIGHT / profile.length
     return profile.map((slug) => {
-        const candidates = byKind.get(slug) ?? []
-        const latest = selectActiveSupplementaryRun(candidates, snapshot, index)
-        if (latest === undefined) {
+        const rawCandidates = byKind.get(slug) ?? []
+        const candidates = rawCandidates.map((run) => {
+            const { outcomeWeight, criticalBlocker: outCrit } = computeOutcomeWeight(run)
+            const evalRes = evaluateSupplementaryRun(run, snapshot, pendingModifiedPaths, index)
+            const crit = outCrit || evalRes.criticalBlocker
             return {
-                slug,
-                run: undefined,
-                weight: suppWeight,
-                outcomeWeight: 0,
-                commitsSince: null,
-                freshness: 0,
-                earned: 0,
-                criticalBlocker: false,
+                run,
+                outcomeWeight,
+                commitsSince: evalRes.commitsSince,
+                freshness: evalRes.freshness,
+                earned: crit ? 0 : suppWeight * outcomeWeight * evalRes.freshness,
+                criticalBlocker: crit,
             }
-        }
-        const { outcomeWeight, criticalBlocker: outCrit } = computeOutcomeWeight(latest)
-        const evalRes = evaluateSupplementaryRun(latest, snapshot, pendingModifiedPaths, index)
-        const crit = outCrit || evalRes.criticalBlocker
-        return {
-            slug,
-            run: latest,
-            weight: suppWeight,
-            outcomeWeight,
-            commitsSince: evalRes.commitsSince,
-            freshness: evalRes.freshness,
-            earned: crit ? 0 : suppWeight * outcomeWeight * evalRes.freshness,
-            criticalBlocker: crit,
-        }
+        })
+        return { slug, weight: suppWeight, candidates }
     })
-}
-
-function fileExistedAtCoveringRun(
-    filePath: string,
-    run: AuditRunRecord,
-    snapshot: GitAncestrySnapshot,
-    index: AncestryIndex
-): boolean {
-    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
-    if (runIdx < 0 || index.earliestTruncatedIdx < runIdx) return false
-    let tracked = filePath
-    if (index.touchedFiles.has(filePath)) {
-        for (let i = 0; i < runIdx; i++) {
-            const oldFile = index.commitFileMaps[i]?.get(tracked)
-            if (oldFile !== undefined && oldFile !== '') tracked = oldFile
-        }
-    }
-    if (!runCoversFilePath(run, tracked)) return false
-    return getRunTree(snapshot, run, runIdx)?.has(tracked) === true
 }
 
 function scoreSingleFile(
@@ -235,23 +204,11 @@ function scoreSingleFile(
     snapshot: GitAncestrySnapshot,
     pendingSet: ReadonlySet<string>,
     index: AncestryIndex,
-    coreStats: ReadonlyMap<string, CoreKindStatsAccumulator>
+    coreStats: ReadonlyMap<string, CoreKindStatsAccumulator>,
+    suppStats: ReadonlyMap<string, CoreKindStatsAccumulator>
 ): { coreEarned: number; suppEarned: number; total: number; critical: boolean; drifted: boolean } {
-    let critical = suppScores.some(
-        (s) =>
-            s.criticalBlocker &&
-            (s.run === undefined ||
-                (isSuppCriticalActiveForFile(
-                    s.run,
-                    byKind.get(s.slug) ?? [],
-                    filePath,
-                    snapshot,
-                    pendingSet,
-                    index
-                ) &&
-                    (runCoversFilePath(s.run, filePath) ||
-                        fileExistedAtCoveringRun(filePath, s.run, snapshot, index))))
-    )
+    const suppRes = scoreSuppSlotsForFile(filePath, suppScores, snapshot, pendingSet, index, suppStats)
+    let critical = suppRes.critical
     let coreEarned = 0
     let drifted = false
     for (const kind of BIG_FOUR_CORE_AUDITS) {
@@ -288,12 +245,7 @@ function scoreSingleFile(
             break
         }
     }
-    let suppEarned = 0
-    for (const s of suppScores) {
-        if (s.run !== undefined && s.earned > 0 && fileExistedAtCoveringRun(filePath, s.run, snapshot, index)) {
-            suppEarned += s.earned
-        }
-    }
+    const suppEarned = suppRes.suppEarned
     const existed = allRuns.some((r) => fileExistedAtCoveringRun(filePath, r, snapshot, index))
     if (!existed && allRuns.length > 0 && !filePath.endsWith('.md')) drifted = true
     const total = critical ? 0 : Math.min(1, BASELINE_TRUST_SCORE + coreEarned + suppEarned)
@@ -309,6 +261,7 @@ function accumulateFileAuditScores(params: {
     pendingSet: ReadonlySet<string>
     index: AncestryIndex
     coreStats: ReadonlyMap<string, CoreKindStatsAccumulator>
+    suppStats: ReadonlyMap<string, CoreKindStatsAccumulator>
     includeFileScores: boolean
     hasQueryFilter: boolean
 }): {
@@ -328,6 +281,7 @@ function accumulateFileAuditScores(params: {
         pendingSet,
         index,
         coreStats,
+        suppStats,
         includeFileScores,
         hasQueryFilter,
     } = params
@@ -338,9 +292,9 @@ function accumulateFileAuditScores(params: {
     for (const r of runs) outcomeWeightByRun.set(r, computeOutcomeWeight(r))
     let anyCritical =
         !hasQueryFilter &&
-        (suppScores.some((s) => s.criticalBlocker) ||
-            (targetFiles.length === 0 &&
-                BIG_FOUR_CORE_AUDITS.some((kind) => hasActiveCriticalInCandidates(byKind.get(kind) ?? []))))
+        targetFiles.length === 0 &&
+        (BIG_FOUR_CORE_AUDITS.some((kind) => hasActiveCriticalInCandidates(byKind.get(kind) ?? [])) ||
+            suppScores.some((s) => hasActiveCriticalInCandidates(s.candidates.map((c) => c.run))))
     const driftedFiles: string[] = []
     const fileScores: { path: string; trust_score: number; critical_blocker: boolean }[] = []
 
@@ -355,7 +309,8 @@ function accumulateFileAuditScores(params: {
                 snapshot,
                 pendingSet,
                 index,
-                coreStats
+                coreStats,
+                suppStats
             )
             if (res.critical) anyCritical = true
             if (res.drifted) driftedFiles.push(fp)
@@ -379,6 +334,22 @@ function accumulateFileAuditScores(params: {
     return { coreSum, suppSum, totalSum, anyCritical, driftedFiles, fileScores }
 }
 
+function createKindStatsMap(kinds: readonly string[]): Map<string, CoreKindStatsAccumulator> {
+    const map = new Map<string, CoreKindStatsAccumulator>()
+    for (const k of kinds) {
+        map.set(k, {
+            sumFreshness: 0,
+            sumEarned: 0,
+            maxCommits: 0,
+            crit: false,
+            matchedFiles: 0,
+            primaryCandIdx: Number.POSITIVE_INFINITY,
+            primaryRun: undefined,
+        })
+    }
+    return map
+}
+
 export function evaluateGitAuditTrust(options: {
     runs: readonly AuditRunRecord[]
     snapshot: GitAncestrySnapshot
@@ -394,18 +365,8 @@ export function evaluateGitAuditTrust(options: {
     const index = buildAncestryIndex(options.snapshot.commits, options.runs)
     const suppScores = precomputeSupplementaryScores(profile, byKind, options.snapshot, pendingList, index)
     const targetFiles = resolveTargetFiles(options.snapshot, options.queryPaths)
-    const coreStats = new Map<string, CoreKindStatsAccumulator>()
-    for (const kind of BIG_FOUR_CORE_AUDITS) {
-        coreStats.set(kind, {
-            sumFreshness: 0,
-            sumEarned: 0,
-            maxCommits: 0,
-            crit: false,
-            matchedFiles: 0,
-            primaryCandIdx: Number.POSITIVE_INFINITY,
-            primaryRun: undefined,
-        })
-    }
+    const coreStats = createKindStatsMap(BIG_FOUR_CORE_AUDITS)
+    const suppStats = createKindStatsMap(profile)
 
     const { coreSum, suppSum, totalSum, anyCritical, driftedFiles, fileScores } =
         accumulateFileAuditScores({
@@ -417,6 +378,7 @@ export function evaluateGitAuditTrust(options: {
             pendingSet,
             index,
             coreStats,
+            suppStats,
             includeFileScores: options.includeFileScores === true,
             hasQueryFilter: options.queryPaths !== undefined && options.queryPaths.length > 0,
         })
@@ -447,6 +409,7 @@ export function evaluateGitAuditTrust(options: {
             evaluateCoreFn: evaluateCoreRunForFile,
             computeOutcomeWeightFn: computeOutcomeWeight,
             precomputedCoreStats: coreStats,
+            precomputedSuppStats: suppStats,
         }),
         ...(options.includeFileScores === true ? { fileScores } : {}),
     }

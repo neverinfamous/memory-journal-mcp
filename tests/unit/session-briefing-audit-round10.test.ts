@@ -312,7 +312,16 @@ describe('Session Briefing Audit — Round 10', () => {
         try {
             const getBySessionSpy = vi.spyOn(db, 'getEntriesBySession')
 
-            const tooLong = 'a'.repeat(129)
+            const valid255 = 'a'.repeat(255)
+            const resValid = await readResource(
+                `memory://agent-context/default?session_id=${valid255}`,
+                db
+            )
+            expect(String(resValid.data)).not.toContain('Session Entries: invalid session_id')
+            expect(getBySessionSpy).toHaveBeenCalledTimes(1)
+            getBySessionSpy.mockClear()
+
+            const tooLong = 'a'.repeat(256)
             const resLong = await readResource(
                 `memory://agent-context/default?session_id=${tooLong}`,
                 db

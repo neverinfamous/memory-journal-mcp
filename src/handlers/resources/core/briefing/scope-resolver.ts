@@ -50,7 +50,7 @@ function isUsableBriefingRepoPath(
 ): repoPath is string {
     if (repoPath === undefined || repoPath.trim() === '') return false
     if (isNetworkTransport && !isNativeNetworkAbsolutePath(repoPath)) return false
-    return isValidProjectPath(repoPath, isNetworkTransport ? allowedIoRoots : undefined)
+    return isValidProjectPath(repoPath, isNetworkTransport ? (allowedIoRoots ?? []) : undefined)
 }
 
 function resolveDefaultBriefingScope(

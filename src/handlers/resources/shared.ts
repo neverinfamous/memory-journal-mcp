@@ -321,9 +321,13 @@ export function parseAllowedResourceQuery(
     for (const key of params.keys()) {
         if (!allowedKeys.has(key)) {
             const hint = unknownKeyHint !== undefined ? unknownKeyHint(key) : ''
+            const supportedSuffix =
+                allowedKeys.size > 0
+                    ? ` Supported parameters: ${Array.from(allowedKeys).join(', ')}.`
+                    : ' Query parameters are not supported.'
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
-                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for ${resourceLabel}.${hint} Supported parameters: ${Array.from(allowedKeys).join(', ')}.`
+                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for ${resourceLabel}.${hint}${supportedSuffix}`
             )
         }
         if (seenKeys.has(key)) {

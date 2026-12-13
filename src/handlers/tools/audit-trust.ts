@@ -5,7 +5,7 @@ import type { ErrorResponse } from '../../types/error-types.js'
 import { QueryError, ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry, ToolContext, ToolDefinition } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
-import { findProjectNumberConflict } from '../../utils/project-registry-guards.js'
+import { findProjectNumberConflict, isValidProjectPath } from '../../utils/project-registry-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
@@ -35,6 +35,23 @@ import {
 import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
 import { formatRegisteredReposHint } from './git-workdir.js'
 import { resolveGitWorkingDirAsync } from './git-workdir-async.js'
+
+function isUsableAuditRepoPath(
+    repoPath: string | undefined,
+    context: ToolContext
+): repoPath is string {
+    if (repoPath === undefined || repoPath.trim() === '') return false
+    const isNetwork = context.config?.runtime?.networkTransport === true
+    if (isNetwork) {
+        const isNativeAbs =
+            process.platform === 'win32'
+                ? /^[A-Za-z]:[\\/]/.test(repoPath)
+                : repoPath.startsWith('/')
+        if (!isNativeAbs) return false
+        return isValidProjectPath(repoPath, context.config?.allowedIoRoots ?? [])
+    }
+    return isValidProjectPath(repoPath)
+}
 
 function serializeAuditRunRecord(run: AuditRunRecord): Record<string, unknown> {
     return {
@@ -100,7 +117,7 @@ async function executeRecordAuditRun(
         }
 
         let headSha = validated.headSha
-        if (await hasLocalGitDirAsync(regEntry.path)) {
+        if (isUsableAuditRepoPath(regEntry.path, context) && (await hasLocalGitDirAsync(regEntry.path))) {
             headSha = await verifyGitCommitShaAsync(regEntry.path, validated.headSha)
         }
         if (typeof context.db.recordAuditRun !== 'function') {
@@ -181,7 +198,10 @@ async function resolveOptionalLocalGitRepoAsync(
     regEntry: ProjectRegistryEntry | undefined,
     context: ToolContext
 ): Promise<string | null> {
-    if (regEntry?.path !== undefined && (await hasLocalGitDirAsync(regEntry.path))) {
+    if (
+        isUsableAuditRepoPath(regEntry?.path, context) &&
+        (await hasLocalGitDirAsync(regEntry.path))
+    ) {
         return regEntry.path
     }
     if (context.config?.runtime?.networkTransport === true) {

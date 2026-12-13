@@ -19,7 +19,6 @@ import {
 import {
     applyMutatedProvenance,
     type ConfigProvenanceState,
-    type ReloadedBriefingScopeResult,
 } from './config-manager-reload.js'
 import {
     commitReloadNonBriefingValues,
@@ -28,6 +27,7 @@ import {
     snapshotProvenance,
     syncExternalDiskRegistrySnapshot,
     syncPersistedLastFileValues,
+    type ComputedReloadResult,
     type ProvenanceSnapshot,
 } from './config-manager-provenance.js'
 import {
@@ -80,7 +80,11 @@ export class ConfigManager extends EventEmitter {
 
         const initialFile =
             configFilePath !== undefined ? this.readRawConfigObject() : null
-        const effectiveInitial = seedInitialBriefingScopeFromFile(initialConfig, initialFile)
+        const effectiveInitial = seedInitialBriefingScopeFromFile(
+            initialConfig,
+            initialFile,
+            cliEnvBaseline
+        )
         this.config = { ...effectiveInitial }
         const baselines = buildInitialBaselines(
             effectiveInitial,
@@ -243,7 +247,8 @@ export class ConfigManager extends EventEmitter {
                 options.syncedDiskProjectRegistry,
                 this.lastFileNonBriefing,
                 options.syncedDiskConfig,
-                provenance
+                provenance,
+                this.cliEnvBaseline
             )
             this.applyProvenanceFlags(provenance)
         }
@@ -322,10 +327,9 @@ export class ConfigManager extends EventEmitter {
         const shouldRewatch = state.pendingRename
         state.pendingRename = false
         try {
-            const status = this.reloadFromFile()
+            this.reloadFromFile()
             if (
                 shouldRewatch &&
-                status === 'processed' &&
                 this.watcher !== undefined &&
                 this.configFilePath !== undefined &&
                 fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined
@@ -376,30 +380,22 @@ export class ConfigManager extends EventEmitter {
         }
     }
 
-    private commitReloadProvenance(
-        toolFilterFromFile: boolean,
-        nextLastFileToolFilter: string | undefined,
-        codemodeFromFile: boolean,
-        nextLastFileCodemode: boolean | undefined,
-        nextBriefingKeysFromFile: ReadonlySet<BriefingConfigurableKey>,
-        nextLastFileBriefingValues: ReadonlyMap<BriefingConfigurableKey, number | boolean>,
-        scopeOutcome: ReloadedBriefingScopeResult
-    ): void {
-        this.toolFilterFromFile = toolFilterFromFile
-        this.codemodeFromFile = codemodeFromFile
+    private commitReloadProvenance(computed: ComputedReloadResult): void {
+        this.toolFilterFromFile = computed.nextToolFilterFromFile
+        this.codemodeFromFile = computed.nextCodemodeFromFile
         this.briefingKeysFromFile.clear()
-        for (const key of nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
+        for (const key of computed.nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
         this.lastFileBriefingValues.clear()
-        for (const [k, v] of nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
+        for (const [k, v] of computed.nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
         commitReloadNonBriefingValues(
             this.lastFileNonBriefing,
-            nextLastFileToolFilter,
-            nextLastFileCodemode,
-            scopeOutcome
+            computed.nextLastFileToolFilter,
+            computed.nextLastFileCodemode,
+            computed.scopeOutcome
         )
-        if (scopeOutcome.scopeAccepted) {
-            this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
-            this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
+        if (computed.scopeOutcome.scopeAccepted) {
+            this.defaultWorkspaceIdFromFile = computed.scopeOutcome.defaultWorkspaceIdFromFile
+            this.defaultProjectNumberFromFile = computed.scopeOutcome.defaultProjectNumberFromFile
         }
     }
 
@@ -415,6 +411,7 @@ export class ConfigManager extends EventEmitter {
                 this.lastPersistedContent !== undefined &&
                 readResult.rawContent === this.lastPersistedContent
             ) {
+                this.lastPersistedContent = undefined
                 return 'skipped'
             }
             this.lastPersistedContent = undefined
@@ -447,15 +444,7 @@ export class ConfigManager extends EventEmitter {
 
             // [INVARIANT] Commit reload provenance only after updateConfig succeeds so
             // rejected reloads never wedge briefing keys or filter provenance.
-            this.commitReloadProvenance(
-                computed.nextToolFilterFromFile,
-                computed.nextLastFileToolFilter,
-                computed.nextCodemodeFromFile,
-                computed.nextLastFileCodemode,
-                computed.nextBriefingKeysFromFile,
-                computed.nextLastFileBriefingValues,
-                computed.scopeOutcome
-            )
+            this.commitReloadProvenance(computed)
             return 'processed'
         } catch (e: unknown) {
             this.lastPersistedContent = undefined

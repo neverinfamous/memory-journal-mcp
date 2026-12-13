@@ -189,7 +189,8 @@ export function parseBriefingConfigValue(
  */
 export function seedInitialBriefingScopeFromFile(
     initialConfig: DynamicConfig,
-    initialFile: Record<string, unknown> | null
+    initialFile: Record<string, unknown> | null,
+    cliEnvBaseline?: ConfigCliEnvBaseline
 ): DynamicConfig {
     if (initialFile === null) return initialConfig
     const bc = { ...initialConfig.briefingConfig }
@@ -244,7 +245,10 @@ export function seedInitialBriefingScopeFromFile(
         }
     }
 
-    if (bc.defaultProjectNumber === undefined && fileProj !== undefined) {
+    const cliForcedDefaultSentinel =
+        cliEnvBaseline?.defaultWorkspaceId?.trim().toLowerCase() === 'default' &&
+        cliEnvBaseline.defaultProjectNumber === undefined
+    if (bc.defaultProjectNumber === undefined && fileProj !== undefined && !cliForcedDefaultSentinel) {
         try {
             const paired = pairStoredScope(bc.defaultWorkspaceId, fileProj, registry)
             if (typeof paired.projectNumber === 'number') {
