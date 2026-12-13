@@ -241,7 +241,7 @@ The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) wi
 
 Set `RULES_FILE_PATH` and `SKILLS_DIR_PATH` to surface agent rules and skills as companion resources. In multi-repo setups, agents read `memory://briefing/{+repo}` for repo-scoped context.
 
-**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
+**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** • **[Audit-Driven Trust guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Audit-Driven-Trust)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config array above):
 
@@ -264,7 +264,7 @@ Restart Cursor or your MCP client and start journaling!
 - **`MJ_DB_ENCRYPTION_KEY` / `DB_ENCRYPTION_KEY`**: Enables SQLCipher at-rest encryption.
 - **`CODEMODE_INTERNAL_FULL_ACCESS`**: Allow Code Mode to bypass tool filters internally (`false`).
 - **`DEFAULT_WORKSPACE_ID` / `--default-workspace-id`**: Default workspace for multi-tenant isolation (`default`).
-- **`PROJECT_REGISTRY`**: Maps repo names to paths and project numbers for `workspace_id` resolution and multi-project routing.
+- **`PROJECT_REGISTRY`**: Maps repo names to paths, optional project numbers, and optional `audit_profile` slugs for `workspace_id` resolution and multi-project routing.
 - **`MCP_AGENT_HEALING` / `--no-agent-healing`**: Set `MCP_AGENT_HEALING=false` (or `--no-agent-healing`) to disable autonomous tool/parameter healing.
 - **`MAX_TOOL_INPUT_ELEMENTS` / `--max-tool-input-elements`**: Max array/object elements in tool inputs (default: `25000`, `0` or `Infinity` = disabled).
 - **`AUDIT_LOG_PATH` / `AUDIT_REDACT` / `AUDIT_READS` / `AUDIT_LOG_MAX_SIZE`** (`--audit-log`, `--no-audit-redact`, `--audit-reads`, `--audit-log-max-size`): JSONL audit log path (or `stderr`), redaction, read logging, and rotation size.
