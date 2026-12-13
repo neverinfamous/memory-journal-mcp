@@ -27,7 +27,7 @@ import { readResource } from '../../src/handlers/resources/index.js'
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
 import * as auditGitMod from '../../src/handlers/tools/audit-trust-git.js'
 import { isDomainRelevantTouch } from '../../src/handlers/tools/audit-trust-domain-matchers.js'
-import { evaluateGitAuditTrust } from '../../src/handlers/tools/audit-trust-scoring.js'
+import { evaluateDbOnlyAuditTrust, evaluateGitAuditTrust } from '../../src/handlers/tools/audit-trust-scoring.js'
 import { getFsFallbackToolDefinitions } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
 import { resolveGitWorkingDirAsync } from '../../src/handlers/tools/git-workdir-async.js'
 import { resolveGitWorkingDir } from '../../src/handlers/tools/git-workdir.js'
@@ -1063,6 +1063,161 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             expect(badCtx.config.projectRegistry['outside-escape']).toBeUndefined()
         } finally {
             badMgr.close()
+        }
+    })
+
+    it('Pass 5 A/B: preserves supplementary/db_only critical blockers past narrow clean runs, preserves wildcard unlinkedIds across cross-workspace links, and syncs disk scope defaults on update_project', async () => {
+        // 1. Narrow in-ancestry supplementary clean run (docs/a.md) must NOT mask un-superseded critical blocker (*) on docs/b.md or db_only
+        const suppCrit = db.recordAuditRun({
+            workspaceId: 'p5-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'domain',
+            scopePaths: ['*'],
+            headSha: '1'.repeat(40),
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const suppNarrowClean = db.recordAuditRun({
+            workspaceId: 'p5-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'domain',
+            scopePaths: ['docs/a.md'],
+            headSha: '2'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const p5Snap = {
+            headSha: '2'.repeat(40),
+            commits: [
+                {
+                    sha: '2'.repeat(40),
+                    subject: 'docs: fix a.md',
+                    nonSemantic: true,
+                    files: [{ file: 'docs/a.md' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '1'.repeat(40),
+                    subject: 'docs: init',
+                    nonSemantic: true,
+                    files: [{ file: 'docs/a.md' }, { file: 'docs/b.md' }],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['docs/a.md', 'docs/b.md']),
+            treeBySha: new Map([
+                ['2'.repeat(40), new Set(['docs/a.md', 'docs/b.md'])],
+                ['1'.repeat(40), new Set(['docs/a.md', 'docs/b.md'])],
+            ]),
+        }
+        const gitSuppEval = evaluateGitAuditTrust({
+            runs: [suppNarrowClean, suppCrit],
+            snapshot: p5Snap,
+            configuredProfile: ['doc-audit'],
+        })
+        expect(gitSuppEval.criticalBlocker).toBe(true)
+        expect(gitSuppEval.trustScore).toBe(0)
+
+        const dbOnlyEval = evaluateDbOnlyAuditTrust([suppNarrowClean, suppCrit], ['doc-audit'])
+        expect(dbOnlyEval.criticalBlocker).toBe(true)
+        expect(dbOnlyEval.trustScore).toBe(0)
+
+        // 2. Wildcard '*' queryRecentNeighborhood keeps an entry with only a cross-workspace link in unlinkedIds
+        const nativeDb = (
+            db as unknown as {
+                connection: { getNativeDb: () => Parameters<typeof queryRecentNeighborhood>[0] }
+            }
+        ).connection.getNativeDb()
+        const ws1Entry = db.createEntry({ content: 'ws1 iso', workspaceId: 'ws-iso-1', projectNumber: 5 })
+        const ws2Entry = db.createEntry({ content: 'ws2 iso', workspaceId: 'ws-iso-2', projectNumber: 6 })
+        nativeDb
+            .prepare('INSERT INTO relationships (from_entry_id, to_entry_id, relationship_type) VALUES (?, ?, ?)')
+            .run(ws1Entry.id, ws2Entry.id, 'references')
+        const wildHood = queryRecentNeighborhood(
+            nativeDb,
+            new Date(Date.now() - 86_400_000).toISOString(),
+            10,
+            '*'
+        )
+        expect(wildHood.unlinkedIds).toContain(ws1Entry.id)
+
+        // 3. Whitespace DEFAULT_PROJECT_NUMBER='   ' does not mask config.json defaultProjectNumber
+        const wsEnvCfg = path.join(tmpDir, 'ws-env.json')
+        fs.writeFileSync(wsEnvCfg, JSON.stringify({ defaultProjectNumber: 5, defaultProject: 9 }), 'utf-8')
+        const prevProjEnv = process.env['DEFAULT_PROJECT_NUMBER']
+        process.env['DEFAULT_PROJECT_NUMBER'] = '   '
+        try {
+            const r = new ConfigResolver(
+                { name: () => 'serve', getOptionValueSource: () => undefined },
+                {},
+                wsEnvCfg
+            )
+            expect(resolveDefaultProjectNumberOption(r, (fn) => fn())).toBe(5)
+        } finally {
+            if (prevProjEnv === undefined) delete process.env['DEFAULT_PROJECT_NUMBER']
+            else process.env['DEFAULT_PROJECT_NUMBER'] = prevProjEnv
+        }
+
+        // 4. update_project renaming a disk-default workspace does not clobber CLI defaultWorkspaceId on self-reload
+        const syncCfg = path.join(tmpDir, 'sync-scope.json')
+        const alphaDir = path.join(tmpDir, 'alpha-p5')
+        const cliWsDir = path.join(tmpDir, 'cli-ws-p5')
+        for (const d of [alphaDir, cliWsDir]) fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(
+            syncCfg,
+            JSON.stringify({
+                defaultWorkspaceId: 'alpha',
+                defaultProjectNumber: '7',
+                projectRegistry: {
+                    alpha: { path: alphaDir, project_number: 7 },
+                    'cli-ws': { path: cliWsDir, project_number: 10 },
+                },
+            }),
+            'utf-8'
+        )
+        const syncReg = {
+            alpha: { path: alphaDir, project_number: 7 },
+            'cli-ws': { path: cliWsDir, project_number: 10 },
+        }
+        const syncRuntime = new ServerRuntime()
+        const syncMgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'cli-ws',
+                    defaultProjectNumber: 10,
+                    projectRegistry: syncReg,
+                },
+            },
+            syncCfg,
+            { defaultWorkspaceId: 'cli-ws', defaultProjectNumber: 10 }
+        )
+        try {
+            syncRuntime.configManager = syncMgr
+            const syncCtx = {
+                db,
+                config: {
+                    allowedIoRoots: [tmpDir],
+                    defaultWorkspaceId: 'cli-ws',
+                    defaultProjectNumber: 10,
+                    projectRegistry: { ...syncReg },
+                    runtime: syncRuntime,
+                },
+            }
+            const updTool = getProjectTools(syncCtx).find((t) => t.name === 'update_project')!
+            const updRes = await updTool.handler({ name: 'alpha', new_name: 'alpha-v2' })
+            expect((updRes as { success: boolean }).success).toBe(true)
+            ;(syncMgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
+            expect(syncMgr.getConfig().briefingConfig.defaultWorkspaceId).toBe('cli-ws')
+            expect(syncMgr.getConfig().briefingConfig.defaultProjectNumber).toBe(10)
+        } finally {
+            syncMgr.close()
         }
     })
 })

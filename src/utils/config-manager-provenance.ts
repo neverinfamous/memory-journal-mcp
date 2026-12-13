@@ -4,8 +4,12 @@
  */
 
 import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
+import { isForbiddenProjectKey } from './project-registry-guards.js'
 import {
     applyReloadedBriefingScope,
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
     reloadBriefingConfigKeys,
     type BriefingBaselineMap,
     type BriefingConfigurableKey,
@@ -93,10 +97,12 @@ export function syncPersistedLastFileValues(
     }
 }
 
-/** Sync `lastFileNonBriefing` disk registry snapshot after an external `project-tools` file write. */
+/** Sync `lastFileNonBriefing` disk registry and scope snapshots after an external `project-tools` file write. */
 export function syncExternalDiskRegistrySnapshot(
     syncedDiskProjectRegistry: unknown,
-    lastFileNonBriefing: LastFileScopeAndFilterValues
+    lastFileNonBriefing: LastFileScopeAndFilterValues,
+    syncedDiskConfig?: Record<string, unknown>,
+    provenance?: ConfigProvenanceState
 ): void {
     try {
         const validated =
@@ -108,6 +114,24 @@ export function syncExternalDiskRegistrySnapshot(
         lastFileNonBriefing.projectRegistryFromFile = nextJson !== undefined
     } catch {
         // Keep previous lastFileNonBriefing snapshot if disk registry payload was invalid
+    }
+    if (syncedDiskConfig !== undefined) {
+        const wsEntry = readFileDefaultWorkspaceEntry(syncedDiskConfig)
+        const diskWs =
+            typeof wsEntry.value === 'string' &&
+            !isForbiddenProjectKey(wsEntry.value) &&
+            wsEntry.value.trim() !== ''
+                ? wsEntry.value.trim()
+                : undefined
+        const diskProj = parseFileDefaultProjectNumber(
+            readFileDefaultProjectEntry(syncedDiskConfig).value
+        )
+        lastFileNonBriefing.defaultWorkspaceId = diskWs
+        lastFileNonBriefing.defaultProjectNumber = diskProj
+        if (provenance !== undefined) {
+            if (diskWs === undefined) provenance.defaultWorkspaceIdFromFile = false
+            if (diskProj === undefined) provenance.defaultProjectNumberFromFile = false
+        }
     }
 }
 

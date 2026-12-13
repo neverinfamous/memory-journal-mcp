@@ -90,7 +90,7 @@ function scopeOf(workspaceId: string | undefined): ScopeInfo {
 
 /** SQL predicate: entry alias `alias` has at least one live (in-scope) peer. */
 function linkedPredicate(alias: string, scoped: boolean): string {
-    const peerWs = scoped ? ' AND p.workspace_id = ?' : ''
+    const peerWs = scoped ? ' AND p.workspace_id = ?' : ` AND p.workspace_id = ${alias}.workspace_id`
     return `(EXISTS (SELECT 1 FROM relationships r CROSS JOIN memory_journal p ON p.id = r.to_entry_id
                      WHERE r.from_entry_id = ${alias}.id AND r.to_entry_id != r.from_entry_id
                        AND p.deleted_at IS NULL${peerWs})
@@ -112,7 +112,7 @@ export function queryRelationshipDegrees(
     const ids = [...new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (ids.length === 0) return result
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const peerWs = scoped ? ' AND p.workspace_id = ?' : ''
+    const peerWs = scoped ? ' AND p.workspace_id = ?' : ' AND p.workspace_id = m.workspace_id'
     const srcWs = scoped ? ' AND m.workspace_id = ?' : ''
     const rows = db
         .prepare<unknown[], { entry_id: number; degree: number }>(
@@ -297,7 +297,7 @@ export function queryActiveThreads(
     if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const fromWs = scoped ? ' AND mf.workspace_id = ?' : ''
-    const toWs = scoped ? ' AND mt.workspace_id = ?' : ''
+    const toWs = scoped ? ' AND mt.workspace_id = ?' : ' AND mt.workspace_id = mf.workspace_id'
     const sinceFloor = utcDateFloor(sinceIso)
     const params: unknown[] = scoped
         ? [sinceFloor, sinceIso, nowIso, ws, ws, sinceFloor, sinceIso, limit]

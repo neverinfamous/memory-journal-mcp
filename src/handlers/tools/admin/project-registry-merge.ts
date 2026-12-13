@@ -9,6 +9,11 @@ import { getGrantedAuthScopes } from '../../../auth/validation.js'
 import type { ProjectRegistryEntry, ToolContext } from '../../../types/index.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
 import {
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+} from '../../../utils/config-manager-helpers.js'
+import {
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
     isForbiddenProjectKey,
@@ -42,20 +47,9 @@ export function applyDefaultsChange(
 ): void {
     if (change === undefined) return
     const rec = target as Record<string, unknown>
-    const effectiveWs =
-        typeof target.defaultWorkspaceId === 'string'
-            ? target.defaultWorkspaceId
-            : typeof rec['workspace'] === 'string'
-              ? rec['workspace']
-              : undefined
-    const effectiveProj =
-        typeof target.defaultProjectNumber === 'number'
-            ? target.defaultProjectNumber
-            : parsePositiveProjectNumber(
-                  typeof rec['defaultProject'] === 'number' || typeof rec['defaultProject'] === 'string'
-                      ? rec['defaultProject']
-                      : undefined
-              )
+    const rawWs = readFileDefaultWorkspaceEntry(rec).value
+    const effectiveWs = typeof rawWs === 'string' ? rawWs : undefined
+    const effectiveProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(rec).value)
     const matchesWs = effectiveWs?.trim().toLowerCase() === change.from.toLowerCase()
     const matchesProj =
         change.previousProjectNumber !== undefined && effectiveProj === change.previousProjectNumber
@@ -120,16 +114,21 @@ export function omitRegistryKey<T extends ProjectRegistryEntry>(
     return omitRegistryEntries(registry, [keyToRemove])
 }
 
-/** Validate untrusted disk `projectRegistry` entries against key/number invariants and `allowedRoots`. */
+/** Validate untrusted disk `projectRegistry` entries against key/number/uniqueness invariants and `allowedRoots`. */
 export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: number }>(
     rawRegistry: Record<string, T> | undefined,
     allowedRoots?: string[]
 ): Record<string, T> | undefined {
     if (rawRegistry === undefined) return undefined
     const out = createNullProtoRecord<T>()
+    const seenLowerKeys = new Set<string>()
+    const seenProjectNumbers = new Set<number>()
     for (const key in rawRegistry) {
         if (!Object.hasOwn(rawRegistry, key) || PROTO_KEYS.has(key)) continue
-        if (key.trim() === '' || isForbiddenProjectKey(key)) continue
+        const trimmedKey = key.trim()
+        if (trimmedKey === '' || isForbiddenProjectKey(key)) continue
+        const lowerKey = trimmedKey.toLowerCase()
+        if (seenLowerKeys.has(lowerKey)) continue
         const val = rawRegistry[key]
         if (val === undefined) continue
         if (
@@ -138,8 +137,15 @@ export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: 
         ) {
             continue
         }
+        if (val.id !== undefined && (!Number.isSafeInteger(val.id) || val.id <= 0)) {
+            continue
+        }
+        const entryNum = resolveEntryNumber(val)
+        if (entryNum !== undefined && seenProjectNumbers.has(entryNum)) continue
         if (val.path !== '' && !isValidProjectPath(val.path, allowedRoots)) continue
         out[key] = val
+        seenLowerKeys.add(lowerKey)
+        if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
     }
     return out
 }

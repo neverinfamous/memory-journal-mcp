@@ -263,22 +263,43 @@ export function hasActiveCriticalInCandidates(candidates: readonly AuditRunRecor
     return false
 }
 
-/** Pick the active supplementary run for `slug` without resurrecting superseded historical `critical > 0` runs. */
+/** Pick the active supplementary run for `slug` without resurrecting superseded historical `critical > 0` runs or masking un-superseded critical runs behind narrow in-ancestry clean runs. */
 export function selectActiveSupplementaryRun(
     candidates: readonly AuditRunRecord[],
     snapshot: GitAncestrySnapshot,
     index: AncestryIndex
 ): AuditRunRecord | undefined {
     const newerClearRuns: AuditRunRecord[] = []
+    let firstAncestorClean: AuditRunRecord | undefined
     for (const run of candidates) {
         if (run.openCounts.critical > 0) {
             if (!isCriticalRunSuperseded(run, newerClearRuns)) return run
             continue
         }
-        if (lookupRunIdx(snapshot, run.headSha, index) >= 0) return run
+        if (firstAncestorClean === undefined && lookupRunIdx(snapshot, run.headSha, index) >= 0) {
+            firstAncestorClean = run
+        }
         newerClearRuns.push(run)
     }
-    return candidates[0]
+    return firstAncestorClean ?? candidates[0]
+}
+
+/** Pick the display run and active critical-blocker flag for `db_only` mode without masking un-superseded critical runs behind narrow clean runs. */
+export function selectDbOnlyDisplayRun(candidates: readonly AuditRunRecord[]): {
+    run: AuditRunRecord | undefined
+    activeCrit: boolean
+} {
+    const newerClearRuns: AuditRunRecord[] = []
+    for (const run of candidates) {
+        if (run.openCounts.critical > 0) {
+            if (!isCriticalRunSuperseded(run, newerClearRuns)) {
+                return { run, activeCrit: true }
+            }
+            continue
+        }
+        newerClearRuns.push(run)
+    }
+    return { run: candidates[0], activeCrit: false }
 }
 
 /** True when a supplementary `criticalBlocker` run has NOT been cleared on `filePath` by a newer clean run. */

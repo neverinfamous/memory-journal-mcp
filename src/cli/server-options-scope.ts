@@ -17,7 +17,7 @@ function resolveRawDefaultProjectCandidate(resolver: ConfigResolver): {
         return { raw: resolver.resolveStringOrNumber('defaultProject'), rejectBlank: true }
     }
     const rawEnv = process.env['DEFAULT_PROJECT_NUMBER']
-    if (rawEnv !== undefined && rawEnv !== '') {
+    if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return {
             raw: resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER'),
             rejectBlank: false,

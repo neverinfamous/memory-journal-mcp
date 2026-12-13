@@ -91,7 +91,13 @@ function saveConfig(
     }
     const runtime = context.config.runtime
     syncActiveSessionAfterRegistryChange(runtime, change)
-    syncManagerRegistry(runtime?.configManager, effectiveRegistry, change, diskConfig['projectRegistry'])
+    syncManagerRegistry(
+        runtime?.configManager,
+        effectiveRegistry,
+        change,
+        diskConfig['projectRegistry'],
+        diskConfig
+    )
 }
 
 function buildRegisteredProjectMutation(params: {

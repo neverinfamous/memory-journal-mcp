@@ -200,7 +200,8 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         effectiveRoot !== null
             ? (await readFastGitHeadTokenAsync(effectiveRoot)) || (params.headHashHint ?? '')
             : (params.headHashHint ?? '')
-    const cacheKey = `${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${headToken}`
+    const dbPathKey = params.db.getDbPath?.() ?? ''
+    const cacheKey = `${dbPathKey}\0${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${headToken}`
     const cached = getCachedAssurance(params.db, cacheKey)
     if (cached !== undefined) {
         params.signalStarted()

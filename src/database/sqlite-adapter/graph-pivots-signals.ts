@@ -113,10 +113,10 @@ export function queryOpenBlockers(
     if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const fromWs = scoped ? ' AND f.workspace_id = ?' : ''
-    const toWs = scoped ? ' AND t.workspace_id = ?' : ''
-    const resWs = scoped ? ' AND rm.workspace_id = ?' : ''
+    const toWs = scoped ? ' AND t.workspace_id = ?' : ' AND t.workspace_id = f.workspace_id'
+    const resWs = scoped ? ' AND rm.workspace_id = ?' : ' AND rm.workspace_id = f.workspace_id'
     const fetchCap = Math.min(limit * 4, 50)
-    const params: unknown[] = [...(scoped ? [ws, ws, ws] : []), fetchCap]
+    const params: unknown[] = [...(scoped ? [ws, ws, ws, ws] : []), fetchCap]
     const rows = db
         .prepare<unknown[], { blocked_id: number; blocker_id: number }>(
             `SELECT r.from_entry_id AS blocked_id, r.to_entry_id AS blocker_id
@@ -128,9 +128,16 @@ export function queryOpenBlockers(
                AND NOT EXISTS (
                    SELECT 1 FROM relationships res
                    CROSS JOIN memory_journal rm ON rm.id = res.from_entry_id AND rm.deleted_at IS NULL${resWs}
-                   WHERE res.relationship_type = 'resolved'
+                   WHERE res.to_entry_id = r.from_entry_id
+                     AND res.relationship_type = 'resolved'
                      AND res.from_entry_id != res.to_entry_id
-                     AND (res.to_entry_id = r.from_entry_id OR res.to_entry_id = r.to_entry_id)
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM relationships res
+                   CROSS JOIN memory_journal rm ON rm.id = res.from_entry_id AND rm.deleted_at IS NULL${resWs}
+                   WHERE res.to_entry_id = r.to_entry_id
+                     AND res.relationship_type = 'resolved'
+                     AND res.from_entry_id != res.to_entry_id
                )
              ORDER BY r.created_at DESC, r.id DESC
              LIMIT ?`

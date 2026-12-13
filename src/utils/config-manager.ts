@@ -233,11 +233,19 @@ export class ConfigManager extends EventEmitter {
                 this.lastFileNonBriefing
             )
             this.applyProvenanceFlags(provenance)
-        } else if (!persist && options !== undefined && 'syncedDiskProjectRegistry' in options) {
+        } else if (
+            !persist &&
+            options !== undefined &&
+            ('syncedDiskProjectRegistry' in options || 'syncedDiskConfig' in options)
+        ) {
+            const provenance = this.provenanceView()
             syncExternalDiskRegistrySnapshot(
                 options.syncedDiskProjectRegistry,
-                this.lastFileNonBriefing
+                this.lastFileNonBriefing,
+                options.syncedDiskConfig,
+                provenance
             )
+            this.applyProvenanceFlags(provenance)
         }
 
         this.emit('changed', this.config)

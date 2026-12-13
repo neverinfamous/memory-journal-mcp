@@ -2,7 +2,11 @@ import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.j
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-git.js'
 import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
-import { hasActiveCriticalInCandidates, runClearsCriticalForFile } from './audit-trust-domain-matchers.js'
+import {
+    hasActiveCriticalInCandidates,
+    runClearsCriticalForFile,
+    selectDbOnlyDisplayRun,
+} from './audit-trust-domain-matchers.js'
 
 export interface AncestryIndex {
     readonly commitIdxBySha: Map<string, number>
@@ -158,9 +162,9 @@ export function buildDbOnlyAuditTrustSummary(params: {
         kind: string,
         tier: 'core' | 'supplementary' | 'domain',
         weight: number,
-        latest: AuditRunRecord | undefined
+        candidates: readonly AuditRunRecord[]
     ): void => {
-        const crit = latest !== undefined && latest.openCounts.critical > 0
+        const { run: latest, activeCrit: crit } = selectDbOnlyDisplayRun(candidates)
         if (crit) criticalBlocker = true
         byAuditKind[kind] = {
             audit_kind: kind,
@@ -170,7 +174,7 @@ export function buildDbOnlyAuditTrustSummary(params: {
             head_sha: latest?.headSha ?? null,
             outcome: latest?.outcome ?? null,
             pass_count: latest?.passCount ?? null,
-            outcome_weight: latest !== undefined ? computeOutcomeWeightFn(latest).outcomeWeight : 0,
+            outcome_weight: latest !== undefined && !crit ? computeOutcomeWeightFn(latest).outcomeWeight : 0,
             commits_since: null,
             freshness: 0,
             earned_score: 0,
@@ -179,11 +183,11 @@ export function buildDbOnlyAuditTrustSummary(params: {
     }
 
     for (const kind of BIG_FOUR_CORE_AUDITS) {
-        populateRow(kind, 'core', coreEachWeight, byKind.get(kind)?.[0])
+        populateRow(kind, 'core', coreEachWeight, byKind.get(kind) ?? [])
     }
     for (const slug of profile) {
-        const latest = byKind.get(slug)?.[0]
-        populateRow(slug, latest?.tier ?? 'supplementary', suppWeight, latest)
+        const cands = byKind.get(slug) ?? []
+        populateRow(slug, cands[0]?.tier ?? 'supplementary', suppWeight, cands)
     }
     return {
         mode: 'db_only',

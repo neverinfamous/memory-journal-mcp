@@ -193,10 +193,16 @@ export function syncManagerRegistry(
     manager: unknown,
     reg: RegistryMap,
     change: RegistryKeyChange | undefined,
-    diskRegistry?: unknown
+    diskRegistry?: unknown,
+    diskConfig?: Record<string, unknown>
 ): void {
     const syncOptions =
-        diskRegistry !== undefined ? { syncedDiskProjectRegistry: diskRegistry } : undefined
+        diskRegistry !== undefined || diskConfig !== undefined
+            ? {
+                  ...(diskRegistry !== undefined ? { syncedDiskProjectRegistry: diskRegistry } : {}),
+                  ...(diskConfig !== undefined ? { syncedDiskConfig: diskConfig } : {}),
+              }
+            : undefined
     if (manager instanceof ConfigManager) {
         const briefingConfig = { ...manager.getConfig().briefingConfig, projectRegistry: reg }
         applyDefaultsChange(briefingConfig, change)

@@ -126,6 +126,11 @@ export interface UpdateConfigOptions {
      * so `lastFileNonBriefing.projectRegistryJson` tracks the new on-disk state without clobbering CLI/env baselines on self-reload.
      */
     syncedDiskProjectRegistry?: unknown
+    /**
+     * Full `diskConfig` written directly via `writeProjectRegistryFile` so `lastFileNonBriefing`
+     * scope defaults stay aligned with `applyDefaultsChange(diskConfig, change)` on `fs.watch` self-reload.
+     */
+    syncedDiskConfig?: Record<string, unknown>
 }
 
 const INT_STR_RE = /^(?:0|[1-9]\d*)$/

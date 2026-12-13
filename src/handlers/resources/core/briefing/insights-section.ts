@@ -23,11 +23,19 @@ export interface BriefingInsights {
     relationshipDensity?: number
 }
 
-/** Cached live digest by DB instance and workspace ID, with bounded expiry */
-const liveDigestCache = new WeakMap<
+/** Cached live digest by DB instance and `(dbPath, workspaceId)`, with bounded expiry */
+let liveDigestCache = new WeakMap<
     object,
     Map<string, { snapshot: DigestSnapshot; expiresAt: number }>
 >()
+
+/** Reset cached briefing live digest snapshots (e.g. after `restore_backup`). */
+export function clearBriefingInsightsCache(): void {
+    liveDigestCache = new WeakMap<
+        object,
+        Map<string, { snapshot: DigestSnapshot; expiresAt: number }>
+    >()
+}
 
 /** Cache TTL in milliseconds (60 seconds) */
 const LIVE_DIGEST_TTL_MS = 60_000
@@ -116,17 +124,18 @@ export function resolveCachedOrLiveDigest(
             : resourceWorkspace(context)
     const dbObj: unknown = context.db
     const dbCacheKey = typeof dbObj === 'object' && dbObj !== null ? dbObj : undefined
+    const wsCacheKey = `${context.db?.getDbPath?.() ?? ''}\0${effectiveWorkspace}`
     const byWs = dbCacheKey !== undefined ? liveDigestCache.get(dbCacheKey) : undefined
-    const cachedDigest = byWs?.get(effectiveWorkspace)
+    const cachedDigest = byWs?.get(wsCacheKey)
     const now = Date.now()
     if (cachedDigest !== undefined) {
         if (now < cachedDigest.expiresAt) {
             // [INTENT] Refresh insertion order for true LRU eviction.
-            byWs?.delete(effectiveWorkspace)
-            byWs?.set(effectiveWorkspace, cachedDigest)
+            byWs?.delete(wsCacheKey)
+            byWs?.set(wsCacheKey, cachedDigest)
             return { snapshot: cachedDigest.snapshot, source: 'computed' }
         }
-        byWs?.delete(effectiveWorkspace)
+        byWs?.delete(wsCacheKey)
     }
 
     try {
@@ -135,7 +144,7 @@ export function resolveCachedOrLiveDigest(
             writeLiveDigestCache(
                 dbCacheKey,
                 byWs,
-                effectiveWorkspace,
+                wsCacheKey,
                 liveDigest,
                 now + LIVE_DIGEST_TTL_MS,
                 now
