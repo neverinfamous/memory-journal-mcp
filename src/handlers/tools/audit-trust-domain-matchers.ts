@@ -233,11 +233,11 @@ export function runClearsCriticalForFile(
     index?: AncestryIndex
 ): boolean {
     if (run.openCounts.critical > 0) return false
-    if (runCoversFilePath(run, filePath)) return true
     if (run.scopePaths.includes('*')) return true
     const runIdx = lookupRunIdx(snapshot, run.headSha, index)
-    const preTruncated = index !== undefined && runIdx >= 0 && index.earliestTruncatedIdx < runIdx
-    if (runIdx < 0 || preTruncated) return false
+    if (runIdx < 0) return runCoversFilePath(run, filePath)
+    const preTruncated = index !== undefined && index.earliestTruncatedIdx < runIdx
+    if (preTruncated) return false
     const walked = walkTrackedPathAndTouches(filePath, runIdx, snapshot, pendingModifiedSet, index)
     return !walked.truncated && runCoversFilePath(run, walked.trackedPath)
 }

@@ -77,12 +77,14 @@ function resolveExplicitTarget(
     registry: ReturnType<typeof loadProjectRegistryFromConfig>
 ): { workspaceId?: string | undefined; projectNumber?: number | undefined; unresolvedRepo?: string | undefined } {
     const trimmed = rawRepo.trim()
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (rawRepo.length > 255 || trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://agent-context/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://agent-context/{+repo}.`
+                : rawRepo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://agent-context/{+repo}.`
         )
     }
     const numericMatch = /^#?(\d+)$/.exec(trimmed)
@@ -123,7 +125,7 @@ function formatUnresolvedAgentContext(
     context: ResourceContext,
     uri?: string
 ): ResourceResult {
-    const safeRepo = sanitizeDisplayIdentifier(trimmedRepo)
+    const safeRepo = sanitizeDisplayIdentifier(trimmedRepo, 255)
     const listHint = resolveToolHintName(
         context?.filterConfig,
         'list_projects',
@@ -179,7 +181,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
     let workspaceId: string
     let projectNumber: number | undefined
     if (rawRepo !== undefined) {
-        const target = resolveExplicitTarget(trimmedRepo ?? '', config, fallbackRegistry)
+        const target = resolveExplicitTarget(rawRepo, config, fallbackRegistry)
         if (target.unresolvedRepo !== undefined) {
             return formatUnresolvedAgentContext(target.unresolvedRepo, context, uri)
         }
@@ -207,7 +209,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
         )
     }
 
-    const safeWorkspace = sanitizeDisplayIdentifier(workspaceId)
+    const safeWorkspace = sanitizeDisplayIdentifier(workspaceId, 255)
     const yamlWorkspace = formatYamlIdentifier(safeWorkspace)
     return {
         data: [

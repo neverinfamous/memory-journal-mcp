@@ -285,15 +285,15 @@ describe('Pass 170 Code-Quality Audit Regressions', () => {
         }
     })
 
-    it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-12-12-audit-pass176 and adds correlated subquery rule', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass176')
+    it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-12-13-audit-pass177 and adds correlated subquery rule', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
         const def = getCodeQualityAuditPromptDefinition()
         const res = await def.handler(
             { target: 'my-repo' },
             { getEntries: () => [], searchByDateRange: () => [] } as never
         )
         const text = (res.messages[0]?.content as { text: string }).text
-        expect(text).toContain('Prompt revision: 2026-12-12-audit-pass176')
+        expect(text).toContain('Prompt revision: 2026-12-13-audit-pass177')
         expect(text).toContain('qualified subquery outer cols')
     })
 })

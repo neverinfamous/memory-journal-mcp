@@ -302,6 +302,66 @@ function classifyUriWorkspaceQueryParam(
     return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
 }
 
+function classifyUriPathRepoSegment(
+    decodedRepo: string | undefined
+): 'none' | 'invalid' | 'wildcard' | 'default' | { workspaceId: string } {
+    if (decodedRepo === undefined) return 'none'
+    if (decodedRepo.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(decodedRepo)) return 'invalid'
+    const trimmed = decodedRepo.trim()
+    if (trimmed.length === 0) return 'none'
+    if (trimmed === '*') return 'wildcard'
+    if (isForbiddenProjectKey(trimmed)) return 'invalid'
+    if (trimmed.toLowerCase() === 'default') return 'default'
+    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255) }
+}
+
+/** True when an explicit URI query/path scope was invalid or blank and must suppress active-session fallback. */
+export function hasUriScopeFallbackSuppression(details: UriAuditScopeDetails): boolean {
+    return (
+        details.explicitInvalidProject ||
+        details.explicitInvalidWorkspace === true ||
+        details.explicitBlankWorkspace === true
+    )
+}
+
+function resolveUriProjectParamScope(
+    parsed: URL,
+    resourceHost: string,
+    hasConflictingWsParam: boolean
+): {
+    projectNumber: number | undefined
+    explicitInvalidProject: boolean
+    explicitBlankProject: boolean
+    explicitZeroProject: boolean
+    rawProjectParam: string | undefined
+} {
+    const pathProject = extractProjectNumberFromResourceUrl(parsed)
+    const allowQueryProject = resourceHost !== 'repo-map' && !hasConflictingWsParam
+    const projParam = resourceHost !== 'repo-map' ? parsed.searchParams.get('project_number') : null
+    const trimmedProj = projParam?.trim()
+    let projectNumber: number | undefined
+    let explicitInvalidProject = false
+    let explicitBlankProject = false
+    let explicitZeroProject = false
+    let rawProjectParam: string | undefined
+    if (trimmedProj === '0') {
+        explicitZeroProject = true
+        explicitInvalidProject = true
+    } else if (projParam !== null && trimmedProj !== '') {
+        const n = parseCanonicalPositiveInt(projParam)
+        if (n !== undefined) projectNumber = pathProject ?? (allowQueryProject ? n : undefined)
+        else {
+            explicitInvalidProject = true
+            rawProjectParam = projParam
+        }
+    } else if (projParam !== null) {
+        explicitBlankProject = true
+        rawProjectParam = projParam
+    }
+    if (projectNumber === undefined && !explicitInvalidProject) projectNumber = pathProject
+    return { projectNumber, explicitInvalidProject, explicitBlankProject, explicitZeroProject, rawProjectParam }
+}
+
 /** Extract optional workspace_id / project_number query params or URI path scope from a memory:// URI. */
 export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetails {
     let workspaceId: string | undefined
@@ -319,51 +379,44 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         const { host: resourceHost } = normalizeJournalResourceTarget(parsed)
         const decodedRepo = decodeResourceRepoSegment(extractRepoPathFromResourceUrl(parsed))
         const trimmedRepo = decodedRepo?.trim()
-        const hasConcretePathRepo =
-            trimmedRepo !== undefined &&
-            trimmedRepo.length > 0 &&
-            trimmedRepo !== '*' &&
-            trimmedRepo.toLowerCase() !== 'default'
-        if (trimmedRepo === '*') explicitWildcardWorkspace = true
-        else if (hasConcretePathRepo && decodedRepo !== undefined) {
-            workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
-        }
+        const repoClass = classifyUriPathRepoSegment(decodedRepo)
+        const hasConcretePathRepo = typeof repoClass === 'object'
+        if (repoClass === 'wildcard') explicitWildcardWorkspace = true
+        else if (repoClass === 'invalid') explicitInvalidWorkspace = true
+        else if (hasConcretePathRepo) workspaceId = repoClass.workspaceId
         const wsParam = parsed.searchParams.get('workspace_id')
         const hasConflictingWsParam =
             hasConcretePathRepo &&
+            trimmedRepo !== undefined &&
             wsParam !== null &&
             wsParam.trim().toLowerCase() !== trimmedRepo.toLowerCase()
-        if (resourceHost !== 'repo-map' && !hasConcretePathRepo && !explicitWildcardWorkspace && wsParam !== null) {
+        if (
+            resourceHost !== 'repo-map' &&
+            !hasConcretePathRepo &&
+            !explicitWildcardWorkspace &&
+            !explicitInvalidWorkspace &&
+            wsParam !== null
+        ) {
             const wsClass = classifyUriWorkspaceQueryParam(wsParam)
             if (wsClass === 'invalid') explicitInvalidWorkspace = true
             else if (wsClass === 'blank') explicitBlankWorkspace = true
             else if (wsClass === 'wildcard') explicitWildcardWorkspace = true
             else workspaceId = wsClass.workspaceId
         }
-        const canUseFallbackPathRepo =
-            workspaceId === undefined && !explicitWildcardWorkspace && !explicitInvalidWorkspace && !explicitBlankWorkspace
-        if (canUseFallbackPathRepo && decodedRepo !== undefined && trimmedRepo) {
-            workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
+        const canUseDefaultPathRepo =
+            workspaceId === undefined &&
+            !explicitWildcardWorkspace &&
+            !explicitInvalidWorkspace &&
+            !explicitBlankWorkspace
+        if (canUseDefaultPathRepo && repoClass === 'default' && trimmedRepo !== undefined) {
+            workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedRepo)).slice(0, 255)
         }
-        const pathProject = extractProjectNumberFromResourceUrl(parsed)
-        const allowQueryProject = resourceHost !== 'repo-map' && !hasConflictingWsParam
-        const projParam = resourceHost !== 'repo-map' ? parsed.searchParams.get('project_number') : null
-        const trimmedProj = projParam?.trim()
-        if (trimmedProj === '0') {
-            explicitZeroProject = true
-            explicitInvalidProject = true
-        } else if (projParam !== null && trimmedProj !== '') {
-            const n = parseCanonicalPositiveInt(projParam)
-            if (n !== undefined) projectNumber = pathProject ?? (allowQueryProject ? n : undefined)
-            else {
-                explicitInvalidProject = true
-                rawProjectParam = projParam
-            }
-        } else if (projParam !== null) {
-            explicitBlankProject = true
-            rawProjectParam = projParam
-        }
-        if (projectNumber === undefined && !explicitInvalidProject) projectNumber = pathProject
+        const proj = resolveUriProjectParamScope(parsed, resourceHost, hasConflictingWsParam)
+        projectNumber = proj.projectNumber
+        explicitInvalidProject = proj.explicitInvalidProject
+        explicitBlankProject = proj.explicitBlankProject
+        explicitZeroProject = proj.explicitZeroProject
+        rawProjectParam = proj.rawProjectParam
     } catch {
         // Ignore malformed URI strings during audit extraction
     }
@@ -391,17 +444,12 @@ export function extractAuditScopeFromUri(
 ): AuditScopeMetadata {
     const details = extractAuditScopeFromUriDetails(uri)
     if (skipSessionFallback) return details.scope
-    const suppressFallback =
-        details.explicitInvalidProject ||
-        details.explicitInvalidWorkspace === true ||
-        details.explicitBlankWorkspace === true ||
-        details.explicitBlankProject === true
     return applyActiveSessionScopeFallback(
         details.scope,
         reqCtx,
         details.explicitWildcardWorkspace,
         runtime,
-        suppressFallback
+        hasUriScopeFallbackSuppression(details)
     )
 }
 

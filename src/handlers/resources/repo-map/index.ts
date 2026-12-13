@@ -227,16 +227,19 @@ function resolveFallbackRepoMapTarget(
 
 function resolveExplicitRepoMapTarget(
     context: ResourceContext,
-    trimmed: string,
+    rawRepo: string,
     registry: ReturnType<typeof loadProjectRegistryFromConfig>,
     hasRegistry: boolean
 ): ResolvedRepoTarget {
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    const trimmed = rawRepo.trim()
+    if (rawRepo.length > 255 || trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://repo-map/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://repo-map/{+repo}.`
+                : rawRepo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://repo-map/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://repo-map/{+repo}.`
         )
     }
 
@@ -296,7 +299,7 @@ function resolveRepoMapTarget(
         }
     }
 
-    return resolveExplicitRepoMapTarget(context, repo.trim(), registry, hasRegistry)
+    return resolveExplicitRepoMapTarget(context, repo, registry, hasRegistry)
 }
 
 function queryLiveAnchors(
@@ -327,7 +330,7 @@ export async function buildRepoMapResourceMarkdown(
     const target = resolveRepoMapTarget(context, repo)
 
     if (target.unresolvedRepo !== undefined) {
-        const safeRepo = sanitizeDisplayIdentifier(target.unresolvedRepo)
+        const safeRepo = sanitizeDisplayIdentifier(target.unresolvedRepo, 255)
         const listHint = resolveToolHintName(
             context.filterConfig,
             'list_projects',
@@ -343,7 +346,7 @@ export async function buildRepoMapResourceMarkdown(
     }
 
     if (target.repoPath === undefined || target.repoPath.trim() === '') {
-        const safeWs = sanitizeDisplayIdentifier(target.workspaceId)
+        const safeWs = sanitizeDisplayIdentifier(target.workspaceId, 255)
         return `# Repo Map · ${safeWs} · no local path\nRegistered project '${safeWs}' has no local filesystem \`path\` configured in \`PROJECT_REGISTRY\`. Add a \`path\` entry to enable live repo maps.`
     }
 

@@ -64,12 +64,14 @@ function resolveGraphWorkspace(
 ): { ws: string; unresolvedRepo?: string } {
     if (repo === undefined) return { ws: resourceWorkspace(context) }
     const trimmed = repo.trim()
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (repo.length > 255 || trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://graph/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://graph/{+repo}.`
+                : repo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://graph/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://graph/{+repo}.`
         )
     }
     const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
@@ -164,7 +166,7 @@ export function buildGraphNeighborhoodMarkdown(
     const codemodeFullAccess = resolveHintCodemodeAccess(context)
     const { ws, unresolvedRepo } = resolveGraphWorkspace(context, repo)
     if (unresolvedRepo !== undefined) {
-        const safeRepo = sanitizeDisplayIdentifier(unresolvedRepo)
+        const safeRepo = sanitizeDisplayIdentifier(unresolvedRepo, 255)
         const listHint = resolveToolHintName(
             context.filterConfig,
             'list_projects',

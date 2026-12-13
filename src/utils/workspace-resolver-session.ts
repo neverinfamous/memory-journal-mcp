@@ -62,6 +62,8 @@ function computeNextSessionEntry(
  * or agent context resource is read). Pass `null` as `projectNumber` to clear a stale number.
  * Pass `null` as `runtime` in background jobs to explicitly suppress session state mutation.
  */
+export const MAX_WORKSPACE_ID_LENGTH = 255
+
 export function setActiveSessionProject(
     workspaceId: string | undefined,
     projectNumber?: number | null,
@@ -70,7 +72,11 @@ export function setActiveSessionProject(
     if (runtime === null) return
 
     const trimmedWs = typeof workspaceId === 'string' ? workspaceId.trim() : undefined
-    if (trimmedWs !== undefined && trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
+    if (
+        trimmedWs !== undefined &&
+        trimmedWs !== '' &&
+        (trimmedWs.length > MAX_WORKSPACE_ID_LENGTH || isForbiddenProjectKey(trimmedWs))
+    ) {
         return
     }
     const validWs = trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined

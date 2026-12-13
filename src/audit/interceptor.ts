@@ -30,6 +30,7 @@ import { estimateTokens, estimatePayloadTokens } from '../observability/token-es
 import {
     applyActiveSessionScopeFallback, estimateOperationResultTokens,
     extractAuditScopeFromUriDetails, extractSensitiveTargetFromArgs,
+    hasUriScopeFallbackSuppression,
     isSensitiveAuditTarget, resolveResourceAuditCategory, type AuditScopeMetadata,
 } from './audit-query-helpers.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
@@ -337,7 +338,7 @@ function resolveAuditOperationScope(
     const uriDetails = extractAuditScopeFromUriDetails(target)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
-    const uriInvalidProj = uriDetails.explicitInvalidProject
+    const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const merged: AuditScopeMetadata = {
         ...(options?.workspaceId !== undefined || uriScope.workspaceId !== undefined
             ? { workspaceId: options?.workspaceId ?? uriScope.workspaceId }
@@ -351,7 +352,7 @@ function resolveAuditOperationScope(
     const suppressFallback =
         options?.projectNumber === undefined &&
         options?.workspaceId?.trim() !== '*' &&
-        uriInvalidProj
+        (options?.workspaceId === undefined ? uriSuppress : uriDetails.explicitInvalidProject)
     return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, options?.runtime, suppressFallback)
 }
 

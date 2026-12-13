@@ -19,6 +19,7 @@ import {
     extractAuditScopeFromUriDetails,
     firstDefinedNonBlank,
     firstNonEmptyString,
+    hasUriScopeFallbackSuppression,
     iterAuditUriEntries,
     parseAuditLine,
     type AuditScopeMetadata,
@@ -378,10 +379,10 @@ export function resolveToolCallAuditScope(
     const uriDetails = extractAuditScopeFromUriDetails(uriTarget)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
-    const uriInvalidProj = uriDetails.explicitInvalidProject
+    const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const rec = isRecord(args) ? args : undefined
     if (rec === undefined) {
-        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriInvalidProj)
+        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
     const rawWsArg = firstNonEmptyString(rec['workspace_id'], rec['workspaceId'], rec['workspace'])
     const hasExplicitWs = rawWsArg !== undefined
@@ -389,7 +390,7 @@ export function resolveToolCallAuditScope(
     const rawProjArg = firstDefinedNonBlank(rec['project_number'], rec['projectNumber'])
     const hasExplicitProj = rawProjArg !== undefined
     if (!hasExplicitWs && !hasExplicitProj) {
-        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriInvalidProj)
+        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
     const argScope = extractAuditScopeFromArgs(args, reqCtx, runtime, true)
     const mergedScope: AuditScopeMetadata = {
@@ -408,7 +409,10 @@ export function resolveToolCallAuditScope(
               ? { projectNumber: uriScope.projectNumber }
               : {}),
     }
-    const suppressProj = hasExplicitProj ? argScope.projectNumber === undefined : uriInvalidProj
+    const suppressFallback =
+        (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
+        (!hasExplicitWs &&
+            (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))
     const wildcardWs = hasExplicitWs ? hasExplicitWildcard : uriWildcard
-    return applyActiveSessionScopeFallback(mergedScope, reqCtx, wildcardWs, runtime, suppressProj)
+    return applyActiveSessionScopeFallback(mergedScope, reqCtx, wildcardWs, runtime, suppressFallback)
 }

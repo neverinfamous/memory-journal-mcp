@@ -140,13 +140,13 @@ describe('Security Audit Pass 172 — Byte Bounds, Scope Control Chars & CLI Err
     })
 
     describe('AP1: AUDIT_PROMPT_REVISION & skip-cache traversal parity gate', () => {
-        it('bumps AUDIT_PROMPT_REVISION to 2026-12-12-audit-pass176 and embeds skip-cache parity gate', async () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass176')
+        it('bumps AUDIT_PROMPT_REVISION to 2026-12-13-audit-pass177 and embeds skip-cache parity gate', async () => {
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
             const def = getSecurityAuditPromptDefinition()
             const mockDb = { searchByDateRange: () => [] } as unknown as Parameters<typeof def.handler>[1]
             const res = await def.handler({}, mockDb)
             const text = res.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-12-audit-pass176')
+            expect(text).toContain('Prompt revision: 2026-12-13-audit-pass177')
             expect(text).toContain('skip-cache')
             expect(text).toContain('1:1 traversal parity')
         })

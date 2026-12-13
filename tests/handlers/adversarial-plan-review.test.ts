@@ -41,6 +41,8 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).toContain('**Depth**: light')
         expect(text).toContain('Structural parsing over fragile regexes')
         expect(text).toContain('Ingress defense ordering')
+        expect(text).toContain('outer XML/nonce security fences applied *after* generic tag/HTML sanitizers')
+        expect(text).toContain('tenant-filtered (or disabled) resource-update subscription broadcasts')
         expect(text).toContain('Max weighted score: 30 (6 total weight × 5 max)')
         expect(text).not.toContain('Query plans & indexes')
         expect(text).not.toContain('File-size & complexity budget')

@@ -55,6 +55,14 @@ import { deepCamelToSnake as deepDispatchCamelToSnake } from '../../src/handlers
 import { updateConfigurationSchema } from '../../src/handlers/tools/admin/update_configuration.js'
 import { mapResourceReadError } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { extractAuditScopeFromUri } from '../../src/audit/audit-query-helpers.js'
+import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
+import { auditOperation } from '../../src/audit/interceptor.js'
+import {
+    clearActiveSessionProject,
+    getActiveSessionProject,
+    setActiveSessionProject,
+} from '../../src/utils/workspace-resolver-session.js'
 
 function gitExec(cwd: string, args: string[]): string {
     return execFileSync('git', args, {
@@ -1735,5 +1743,132 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         expect(() =>
             mapResourceReadError(new ProtocolError(ProtocolErrorCode.InvalidParams, `bad ${fakeToken}`))
         ).toThrow('[REDACTED]')
+    })
+
+    it('Pass 10 B/D: keeps criticalBlocker when unaudited file moves into clean scope, trims/suppresses invalid URI audit scope, and caps {+repo} at 255 chars', async () => {
+        // 1. B-1: moving a critical-flagged file into a directory covered by an older scoped clean run must NOT clear criticalBlocker
+        const rCrit = db.recordAuditRun({
+            workspaceId: 'p10-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/legacy/vuln.ts'],
+            headSha: '1'.repeat(40),
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const rCleanScoped = db.recordAuditRun({
+            workspaceId: 'p10-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/auth'],
+            headSha: '2'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const moveIntoCleanSnap = {
+            headSha: '3'.repeat(40),
+            commits: [
+                {
+                    sha: '3'.repeat(40),
+                    subject: 'refactor: move vuln into auth dir without re-auditing',
+                    nonSemantic: false,
+                    files: [{ file: 'src/auth/vuln.ts', oldFile: 'src/legacy/vuln.ts' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '2'.repeat(40),
+                    subject: 'chore: audit auth',
+                    nonSemantic: true,
+                    files: [{ file: 'src/auth/login.ts' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '1'.repeat(40),
+                    subject: 'feat: base',
+                    nonSemantic: false,
+                    files: [{ file: 'src/auth/login.ts' }, { file: 'src/legacy/vuln.ts' }],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['src/auth/login.ts', 'src/auth/vuln.ts']),
+            treeBySha: new Map([
+                ['3'.repeat(40), new Set(['src/auth/login.ts', 'src/auth/vuln.ts'])],
+                ['2'.repeat(40), new Set(['src/auth/login.ts', 'src/legacy/vuln.ts'])],
+                ['1'.repeat(40), new Set(['src/auth/login.ts', 'src/legacy/vuln.ts'])],
+            ]),
+        }
+        const p10Eval = evaluateGitAuditTrust({
+            runs: [rCleanScoped, rCrit],
+            snapshot: moveIntoCleanSnap,
+        })
+        expect(p10Eval.criticalBlocker).toBe(true)
+        expect(p10Eval.trustScore).toBe(0)
+        expect(p10Eval.byAuditKind['security']).toMatchObject({
+            matched_run_id: rCrit.id,
+            critical_blocker: true,
+            outcome_weight: 0,
+        })
+
+        // 2. D-1: preserves blank ?project_number= path session fallback, trims path repo, and suppresses session fallback on invalid/blank workspace_id across auditOperation & resolveToolCallAuditScope
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'Repo-A', projectNumber: 5 } } as never
+        expect(extractAuditScopeFromUri('memory://briefing/repo-a?project_number=', reqCtx)).toEqual({
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+        })
+        expect(extractAuditScopeFromUri('memory://briefing/%20repo-a%20', reqCtx)).toEqual({
+            workspaceId: 'repo-a',
+            projectNumber: 5,
+        })
+        expect(extractAuditScopeFromUri('memory://briefing/__proto__', reqCtx)).toEqual({})
+        expect(
+            resolveToolCallAuditScope(
+                'read_resource',
+                { uri: 'memory://audit?workspace_id=__proto__' },
+                true,
+                undefined,
+                reqCtx
+            )
+        ).toEqual({})
+        const auditEntries: Record<string, unknown>[] = []
+        await requestContextStorage.run(
+            { ephemeralSessionProject: { workspaceId: 'Repo-A', projectNumber: 5 } },
+            () =>
+                auditOperation(
+                    {
+                        config: { enabled: true, auditReads: true },
+                        log: (e: Record<string, unknown>) => auditEntries.push(e),
+                    } as never,
+                    'resource',
+                    'memory://audit?workspace_id=%00',
+                    () => Promise.resolve('ok')
+                )
+        )
+        expect(auditEntries[0]?.['workspaceId']).toBeUndefined()
+        expect(auditEntries[0]?.['projectNumber']).toBeUndefined()
+
+        // 3. D-2: >255-char {+repo} rejected across briefing/agent-context/graph/repo-map and never pinned; 200-char workspace renders untruncated in agent-context
+        clearActiveSessionProject()
+        const overlong = 'w'.repeat(256)
+        for (const prefix of ['briefing', 'agent-context', 'graph', 'repo-map']) {
+            await expect(readResource(`memory://${prefix}/${overlong}`, { db } as never)).rejects.toThrow(
+                /255 characters/
+            )
+        }
+        setActiveSessionProject(overlong, 5)
+        expect(getActiveSessionProject().workspaceId).toBeUndefined()
+
+        const valid200 = 'v'.repeat(200)
+        const ac200 = await readResource(
+            `memory://agent-context/${valid200}?pin_session=false`,
+            {
+                db,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: {} },
+            } as never
+        )
+        expect(String((ac200 as { data: unknown }).data)).toContain(`Workspace ID: ${valid200}`)
     })
 })

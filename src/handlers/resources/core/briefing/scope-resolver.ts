@@ -245,12 +245,14 @@ function resolveExplicitBriefingTarget(
     options?: { pinSession?: boolean }
 ): BriefingScopeResolution {
     const trimmed = targetRepo.trim()
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (targetRepo.length > 255 || trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://briefing/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://briefing/{+repo}.`
+                : targetRepo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://briefing/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://briefing/{+repo}.`
         )
     }
     const pinSession = options?.pinSession !== false

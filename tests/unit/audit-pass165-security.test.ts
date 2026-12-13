@@ -156,8 +156,8 @@ describe('Pass 165 security audit regressions', () => {
         expect(mockGetRepoInfo).not.toHaveBeenCalled()
     })
 
-    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-12-audit-pass176 and embeds Pass 165-167 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-12-audit-pass176')
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-13-audit-pass177 and embeds Pass 165-167 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
         const def = getSecurityAuditPromptDefinition()
         const res = await def.handler(
             {},
@@ -172,7 +172,7 @@ describe('Pass 165 security audit regressions', () => {
             undefined
         )
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-12-audit-pass176')
+        expect(text).toContain('Prompt revision: 2026-12-13-audit-pass177')
         expect(text).toContain('buffer.byteLength')
         expect(text).toContain('getter TOCTOU')
         expect(text).toContain('RegExp.source')
