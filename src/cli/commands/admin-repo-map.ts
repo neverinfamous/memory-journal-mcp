@@ -9,6 +9,7 @@ import type { z } from 'zod'
 import {
     generateRepoMapMarkdown,
 } from '../../handlers/resources/repo-map/generator.js'
+import { validateRelativeSegments } from '../../handlers/resources/repo-map/scanner.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -192,10 +193,17 @@ export function resolveCliRepoTarget(
     return resolveDefaultCliRepoTarget(serverOptions, options.defaultProject)
 }
 
-export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
-    if (options.path?.trim() === '') {
-        process.stderr.write("Repo map failed: Invalid --path '': expected a non-empty relative subpath.\n")
-        process.exit(1)
+function validateCliRepoMapBounds(options: RepoMapCliOptions): { depth: number; maxEntries: number } {
+    if (options.path !== undefined) {
+        if (options.path.trim() === '') {
+            process.stderr.write("Repo map failed: Invalid --path '': expected a non-empty relative subpath.\n")
+            process.exit(1)
+        }
+        const pathCheck = validateRelativeSegments(options.path)
+        if (pathCheck.kind === 'error') {
+            process.stderr.write(`Repo map failed: ${pathCheck.error}\n`)
+            process.exit(1)
+        }
     }
     const depth = options.depth ?? DEFAULT_REPO_MAP_DEPTH
     if (depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
@@ -211,6 +219,11 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
         )
         process.exit(1)
     }
+    return { depth, maxEntries }
+}
+
+export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
+    const { depth, maxEntries } = validateCliRepoMapBounds(options)
 
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false

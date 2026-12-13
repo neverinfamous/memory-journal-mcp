@@ -40,6 +40,7 @@ import {
     type GenerateRepoMapParams,
 } from './generator.js'
 import { clearRepoMapCache } from './cache.js'
+import { validateRelativeSegments } from './scanner.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -116,11 +117,17 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
         }
     }
     const rawPath = params.get('path')
-    if (rawPath !== null && rawPath.trim() === '') {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            "Invalid 'path' query parameter: expected a non-empty relative repository subpath."
-        )
+    if (rawPath !== null) {
+        if (rawPath.trim() === '') {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                "Invalid 'path' query parameter: expected a non-empty relative repository subpath."
+            )
+        }
+        const pathCheck = validateRelativeSegments(rawPath)
+        if (pathCheck.kind === 'error') {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, pathCheck.error)
+        }
     }
     return {
         subpath: rawPath !== null ? rawPath.trim() : undefined,

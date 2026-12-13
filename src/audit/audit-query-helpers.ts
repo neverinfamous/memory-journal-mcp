@@ -319,7 +319,12 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             hasConcretePathRepo &&
             wsParam !== null &&
             wsParam.trim().toLowerCase() !== trimmedRepo.toLowerCase()
-        if (!hasConcretePathRepo && !explicitWildcardWorkspace && wsParam !== null) {
+        if (
+            resourceHost !== 'repo-map' &&
+            !hasConcretePathRepo &&
+            !explicitWildcardWorkspace &&
+            wsParam !== null
+        ) {
             const trimmedWs = wsParam.trim()
             if (trimmedWs.length === 0) explicitBlankWorkspace = true
             else if (trimmedWs === '*') explicitWildcardWorkspace = true
@@ -330,7 +335,8 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         }
         const pathProject = extractProjectNumberFromResourceUrl(parsed)
         const allowQueryProject = resourceHost !== 'repo-map' && !hasConflictingWsParam
-        const projParam = parsed.searchParams.get('project_number')
+        const projParam =
+            resourceHost !== 'repo-map' ? parsed.searchParams.get('project_number') : null
         const trimmedProj = projParam?.trim()
         if (trimmedProj === '0') {
             explicitZeroProject = true

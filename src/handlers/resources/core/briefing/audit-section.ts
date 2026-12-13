@@ -91,6 +91,43 @@ function resolveConfiguredAuditProfile(
     return canonical !== undefined ? reg[canonical]?.audit_profile : undefined
 }
 
+async function computeBriefingAuditAssuranceAsync(
+    db: IDatabaseAdapter,
+    ws: string,
+    effectiveRoot: string | null,
+    configuredProfile: readonly string[] | undefined,
+    effectiveProfile: readonly string[]
+): Promise<BriefingAuditAssurance> {
+    const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
+    const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
+    const evalRes = canUseGit
+        ? evaluateGitAuditTrust({
+              runs,
+              snapshot: await buildGitAncestrySnapshotAsync(effectiveRoot, runs),
+              ...(configuredProfile !== undefined ? { configuredProfile } : {}),
+          })
+        : evaluateDbOnlyAuditTrust(runs, configuredProfile)
+
+    const coreActive = BIG_FOUR_CORE_AUDITS.filter((k) => {
+        const row = evalRes.byAuditKind[k]
+        return row !== undefined && row.matched_run_id !== null && (evalRes.mode === 'db_only' || row.earned_score > 0)
+    }).length
+    const suppActive = effectiveProfile.filter((k) => {
+        const row = evalRes.byAuditKind[k]
+        return row !== undefined && row.matched_run_id !== null && (evalRes.mode === 'db_only' || row.earned_score > 0)
+    }).length
+
+    return {
+        trustScore: evalRes.trustScore,
+        coreActive,
+        suppActive,
+        suppTotal: effectiveProfile.length,
+        driftedFilesCount: evalRes.driftedFilesCount,
+        criticalBlocker: evalRes.criticalBlocker,
+        mode: evalRes.mode,
+    }
+}
+
 export async function loadBriefingAuditAssuranceAsync(params: {
     db: IDatabaseAdapter | undefined
     workspaceId: string
@@ -135,36 +172,13 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     const inflight = assuranceInflight.get(cacheKey)
     if (inflight !== undefined) return inflight
 
-    const loader = (async (): Promise<BriefingAuditAssurance> => {
-        const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
-        const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
-        const evalRes = canUseGit
-            ? evaluateGitAuditTrust({
-                  runs,
-                  snapshot: await buildGitAncestrySnapshotAsync(effectiveRoot, runs),
-                  ...(configuredProfile !== undefined ? { configuredProfile } : {}),
-              })
-            : evaluateDbOnlyAuditTrust(runs, configuredProfile)
-
-        const coreActive = BIG_FOUR_CORE_AUDITS.filter((k) => {
-            const row = evalRes.byAuditKind[k]
-            return row !== undefined && row.matched_run_id !== null && (evalRes.mode === 'db_only' || row.earned_score > 0)
-        }).length
-        const suppActive = effectiveProfile.filter((k) => {
-            const row = evalRes.byAuditKind[k]
-            return row !== undefined && row.matched_run_id !== null && (evalRes.mode === 'db_only' || row.earned_score > 0)
-        }).length
-
-        return {
-            trustScore: evalRes.trustScore,
-            coreActive,
-            suppActive,
-            suppTotal: effectiveProfile.length,
-            driftedFilesCount: evalRes.driftedFilesCount,
-            criticalBlocker: evalRes.criticalBlocker,
-            mode: evalRes.mode,
-        }
-    })()
+    const loader = computeBriefingAuditAssuranceAsync(
+        db,
+        ws,
+        effectiveRoot,
+        configuredProfile,
+        effectiveProfile
+    )
         .then((res) => setCachedAssurance(cacheKey, res))
         .finally(() => {
             assuranceInflight.delete(cacheKey)

@@ -157,10 +157,24 @@ export async function parseStaticTreeLabelsAsync(canonicalRoot: string): Promise
     return { labels: new Map<string, string>(), source: null }
 }
 
+function findHtmlCommentEnd(
+    text: string,
+    fromIndex: number
+): { index: number; length: number } | null {
+    const stdClose = text.indexOf('-->', fromIndex)
+    const bangClose = text.indexOf('--!>', fromIndex)
+    if (stdClose === -1 && bangClose === -1) return null
+    if (stdClose !== -1 && (bangClose === -1 || stdClose < bangClose)) {
+        return { index: stdClose, length: 3 }
+    }
+    return { index: bangClose, length: 4 }
+}
+
 /**
  * [INVARIANT] The result never contains `<!--`. A single pass can reassemble an opener from
  * the text around a removed comment (`<!<!---->-->` -> `<!-->`), so passes repeat until none
- * remain; each pass strictly shrinks the input, which bounds the loop.
+ * remain; each pass strictly shrinks the input, which bounds the loop. Recognizes both standard
+ * `-->` and HTML5 `--!>` comment closers (matching `FENCE_OR_COMMENT_RE`).
  * [BOUNDARY] An unterminated `<!--` drops everything after it, matching Markdown renderers.
  */
 function stripHtmlComments(text: string): string {
@@ -175,9 +189,9 @@ function stripHtmlComments(text: string): string {
                 break
             }
             result += current.slice(cursor, open)
-            const close = current.indexOf('-->', open + 4)
-            if (close === -1) break
-            cursor = close + 3
+            const close = findHtmlCommentEnd(current, open + 4)
+            if (close === null) break
+            cursor = close.index + close.length
         }
         current = result
     }

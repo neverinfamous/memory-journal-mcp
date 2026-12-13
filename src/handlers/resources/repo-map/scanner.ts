@@ -12,6 +12,8 @@ import type { CodeMapSummary } from './types.js'
 
 const CONTROL_CHAR_RE = /\p{Cc}/u
 const WIN_DRIVE_RE = /^[A-Za-z]:/
+const WIN_RESERVED_DEVICE_RE =
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
 
 export const NAME_COLLATOR = new Intl.Collator('en')
 
@@ -82,7 +84,11 @@ const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^\r\n]*)/i
 const CODE_MAP_H2_RE = /^##\s+(.+)$/gm
 
 export function isSecretFileName(fileName: string): boolean {
-    const lower = fileName.toLowerCase()
+    const trimmed = fileName.replace(/[. ]+$/g, '').toLowerCase()
+    const lower =
+        trimmed.endsWith('.bak') && trimmed.length > 4
+            ? trimmed.slice(0, -4).replace(/[. ]+$/g, '')
+            : trimmed
     if (SAFE_ENV_TEMPLATE_RE.test(lower)) return false
     if (SAFE_MCP_CONFIG_TEMPLATE_RE.test(lower)) return false
     if (SECRET_EXACT_NAMES.has(lower)) return true
@@ -144,6 +150,12 @@ export function validateRelativeSegments(
             return {
                 kind: 'error',
                 error: 'Invalid path parameter: traversal or empty path segment rejected.',
+            }
+        }
+        if (/[. ]$/.test(seg) || WIN_RESERVED_DEVICE_RE.test(seg)) {
+            return {
+                kind: 'error',
+                error: 'Invalid path parameter: reserved device name or trailing dot/space segment rejected.',
             }
         }
     }

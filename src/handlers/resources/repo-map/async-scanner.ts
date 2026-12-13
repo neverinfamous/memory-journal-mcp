@@ -97,25 +97,20 @@ export async function readSmallRegularFileAsync(
                 ? await isVerifiedDirContainedAsync(canonicalRoot, parentDir, verifiedDirs)
                 : await verifyContainedUnrestrictedDirAsync(canonicalRoot, parentDir)
         if (!dirOk) return null
-        const openTarget =
-            verifiedDirs !== undefined
-                ? filePath
-                : await (async () => {
-                      const realFile = await fs.promises.realpath(filePath)
-                      if (
-                          !isPathContained(canonicalRoot, realFile) ||
-                          isSecretFileName(path.basename(realFile))
-                      ) {
-                          return null
-                      }
-                      const relReal = path.relative(canonicalRoot, realFile).replace(/\\/g, '/')
-                      if (relReal === '') return null
-                      const dirSegments = relReal.split('/').slice(0, -1)
-                      return dirSegments.length > 0 && hasRestrictedSegments(dirSegments)
-                          ? null
-                          : realFile
-                  })()
-        if (openTarget === null) return null
+        const realFile = await fs.promises.realpath(filePath)
+        if (
+            !isPathContained(canonicalRoot, realFile) ||
+            isSecretFileName(path.basename(realFile))
+        ) {
+            return null
+        }
+        const relReal = path.relative(canonicalRoot, realFile).replace(/\\/g, '/')
+        if (relReal === '') return null
+        const dirSegments = relReal.split('/').slice(0, -1)
+        if (dirSegments.length > 0 && hasRestrictedSegments(dirSegments)) {
+            return null
+        }
+        const openTarget = realFile
         const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0
         const handle = await fs.promises.open(openTarget, fs.constants.O_RDONLY | noFollow)
         try {

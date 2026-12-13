@@ -252,20 +252,19 @@ export function resolveFallbackGitCwd(
     )
 }
 
-const GIT_OVERRIDE_ENV_KEYS = [
-    'GIT_DIR',
-    'GIT_WORK_TREE',
-    'GIT_COMMON_DIR',
-    'GIT_INDEX_FILE',
-    'GIT_OBJECT_DIRECTORY',
-    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-] as const
+const STRIPPED_GIT_ENV_RE =
+    /^GIT_(?:CONFIG(?:_|$)|DIR$|WORK_TREE$|COMMON_DIR$|INDEX_FILE$|OBJECT_DIRECTORY$|ALTERNATE_OBJECT_DIRECTORIES$|CEILING_DIRECTORIES$|DISCOVERY_ACROSS_FILESYSTEM$|NAMESPACE$|SUPER_PREFIX$|PREFIX$|EXEC_PATH$|EXTERNAL_DIFF$|SSH(?:_COMMAND)?$|ASKPASS$|PROXY_COMMAND$|TEMPLATE_DIR$|ATTR_SOURCE$|PAGER$)/i
 
-/** Clone `process.env` with git repo-override variables stripped so `{ cwd }` controls repo discovery. */
+/**
+ * Clone `process.env` with git repo, config, and helper override variables stripped
+ * case-insensitively (covering Windows case-insensitive env blocks without `Reflect.deleteProperty`)
+ * so `{ cwd }` and explicit `-c` flags control repo discovery deterministically.
+ */
 export function getSanitizedGitEnv(): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    for (const key of GIT_OVERRIDE_ENV_KEYS) {
-        Reflect.deleteProperty(env, key)
+    const env: NodeJS.ProcessEnv = {}
+    for (const [key, value] of Object.entries(process.env)) {
+        if (value === undefined || STRIPPED_GIT_ENV_RE.test(key)) continue
+        env[key] = value
     }
     return env
 }

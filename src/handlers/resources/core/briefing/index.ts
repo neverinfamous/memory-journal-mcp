@@ -21,7 +21,7 @@ import {
 } from '../../shared.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
 import type { BriefingConfig, InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
-import { buildGitHubSection } from './github-section.js'
+import type { buildGitHubSection } from './github-section.js'
 import {
     safeBuildJournalContext,
     buildTeamContext,
@@ -31,7 +31,7 @@ import {
 import { formatUserMessage } from './user-message.js'
 import { relativeAge } from './user-message-sections.js'
 import { buildInsightsSection } from './insights-section.js'
-import { buildBriefingSystemSummary, type SystemContext } from './system-section.js'
+import type { SystemContext } from './system-section.js'
 import {
     buildGraphPivots,
     degreeSuffix,
@@ -44,13 +44,9 @@ import {
     resolveSystemRepoPath,
 } from './scope-resolver.js'
 import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
-import { loadBriefingAuditAssuranceAsync, type BriefingAuditAssurance } from './audit-section.js'
+import type { BriefingAuditAssurance } from './audit-section.js'
 import { resolveHintCodemodeAccess } from '../instructions.js'
-import {
-    createFanOutGate,
-    settleBriefingGitHubSection,
-    settleBriefingSystemSection,
-} from './fan-out.js'
+import { runBriefingFanOutAsync } from './fan-out.js'
 
 export { yieldForAsyncFanOut } from './fan-out.js'
 
@@ -322,51 +318,6 @@ function buildBriefingSyncSections(
     return { journal, team, insights }
 }
 
-async function buildSystemAndAuditAsync(
-    context: ResourceContext,
-    config: BriefingConfig,
-    systemRepoPath: string | null | undefined,
-    journalWorkspaceId: string,
-    onFanOutStarted: () => void
-): Promise<{
-    system: ReturnType<typeof settleBriefingSystemSection>
-    auditAssurance: Awaited<ReturnType<typeof loadBriefingAuditAssuranceAsync>>
-}> {
-    let system: ReturnType<typeof settleBriefingSystemSection>
-    try {
-        const rawSystem = await buildBriefingSystemSummary(
-            config,
-            context.filterConfig,
-            systemRepoPath,
-            context.resourceCount,
-            journalWorkspaceId,
-            { lite: true, onFanOutStarted }
-        )
-        system = settleBriefingSystemSection(
-            { status: 'fulfilled', value: rawSystem },
-            config,
-            journalWorkspaceId,
-            context.filterConfig
-        )
-    } catch (reason: unknown) {
-        system = settleBriefingSystemSection(
-            { status: 'rejected', reason },
-            config,
-            journalWorkspaceId,
-            context.filterConfig
-        )
-    }
-    const auditAssurance = await loadBriefingAuditAssuranceAsync({
-        db: context.db,
-        workspaceId: journalWorkspaceId,
-        config,
-        repoRoot: systemRepoPath,
-        headHashHint: system.gitHistory?.commits[0]?.hash,
-        networkTransport: context.runtime?.networkTransport,
-    })
-    return { system, auditAssurance }
-}
-
 async function buildBriefingData(
     context: ResourceContext,
     targetRepo?: string,
@@ -392,63 +343,42 @@ async function buildBriefingData(
         targetRepo
     )
 
-    // [INTENT] Start network/git + audit-assurance work first so synchronous SQLite queries overlap it;
-    // the bounded gate lets cold-cache repo resolution spawn its subprocesses before SQLite blocks.
-    const gate = createFanOutGate()
-    const githubPromise = buildGitHubSection(
-        activeGithub,
-        config,
-        activeRepoPath !== undefined ? activeWorkspaceId : undefined,
-        activeGithub !== undefined ? context.runtime : undefined,
-        gate.githubStarted
-    )
-    const systemAndAuditPromise = buildSystemAndAuditAsync(
+    const { sync, github, system, auditAssurance } = await runBriefingFanOutAsync({
         context,
         config,
+        activeGithub,
+        activeRepoPath,
+        activeWorkspaceId,
         systemRepoPath,
         journalWorkspaceId,
-        gate.systemStarted
-    )
-    const settledPromise = Promise.allSettled([githubPromise, systemAndAuditPromise])
-    await gate.wait()
-    const { journal, team, insights } = buildBriefingSyncSections(
-        context,
-        config,
-        activeProjectNumber,
-        activeWorkspaceId
-    )
-    const [githubSettled, sysAuditSettled] = await settledPromise
-    const github = settleBriefingGitHubSection(githubSettled)
-    const system =
-        sysAuditSettled.status === 'fulfilled'
-            ? sysAuditSettled.value.system
-            : settleBriefingSystemSection(sysAuditSettled, config, journalWorkspaceId, context.filterConfig)
-    const resolvedWs = journal.workspaceId ?? journalWorkspaceId
-    const auditAssurance =
-        sysAuditSettled.status === 'fulfilled' && resolvedWs === journalWorkspaceId
-            ? sysAuditSettled.value.auditAssurance
-            : await loadBriefingAuditAssuranceAsync({
-                  db: context.db,
-                  workspaceId: resolvedWs,
-                  config,
-                  repoRoot: systemRepoPath,
-                  headHashHint: system.gitHistory?.commits[0]?.hash,
-                  networkTransport: context.runtime?.networkTransport,
-              })
+        runSyncWork: () => {
+            const sections = buildBriefingSyncSections(
+                context,
+                config,
+                activeProjectNumber,
+                activeWorkspaceId
+            )
+            return {
+                ...sections,
+                resolvedWorkspaceId: sections.journal.workspaceId ?? journalWorkspaceId,
+            }
+        },
+    })
+
     const userMessage = renderBriefingUserMessage({
         context,
         config,
         activeGithub,
-        journal,
+        journal: sync.journal,
         github,
         system,
-        team,
-        insights,
+        team: sync.team,
+        insights: sync.insights,
         auditAssurance,
     })
 
     return {
         data: userMessage,
-        annotations: { lastModified: journal.lastModified },
+        annotations: { lastModified: sync.journal.lastModified },
     }
 }

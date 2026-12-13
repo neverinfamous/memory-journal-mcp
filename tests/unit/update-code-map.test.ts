@@ -6,6 +6,8 @@ import * as crypto from 'node:crypto'
 import {
     parseCliArgs,
     applyCodeMapSections,
+    escapeTableCell,
+    truncatePromptDescription,
     updateCodeMap,
 } from '../../scripts/update-code-map.js'
 
@@ -78,5 +80,14 @@ describe('scripts/update-code-map.ts', () => {
             errSpy.mockRestore()
             fs.rmSync(tmpRoot, { recursive: true, force: true })
         }
+    })
+
+    it('escapes backslashes before pipes and balances inline backticks on truncated prompt descriptions (L2/L4)', () => {
+        expect(escapeTableCell('foo\\|bar\rbaz\u2028qux')).toBe('foo\\\\\\|bar baz qux')
+        const unclosedCodeDesc = `${'x'.repeat(70)} \`unclosed_code_span_beyond_80`
+        const truncated = truncatePromptDescription(unclosedCodeDesc, 80)
+        expect(truncated.endsWith('`...')).toBe(true)
+        const backticks = Array.from(truncated).filter((c) => c === '`').length
+        expect(backticks % 2).toBe(0)
     })
 })

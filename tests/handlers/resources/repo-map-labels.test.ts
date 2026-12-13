@@ -4,7 +4,10 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { extractDeterministicFileLabelAsync } from '../../../src/handlers/resources/repo-map/labels.js'
+import {
+    extractDeterministicFileLabelAsync,
+    parseStaticTreeLabelsAsync,
+} from '../../../src/handlers/resources/repo-map/labels.js'
 
 describe('repo-map labels: Markdown title extraction strips HTML comments completely', () => {
     let root: string
@@ -47,5 +50,51 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
         expect(
             await labelFor('fm.md', '\uFEFF---\ntitle: x\n---\n<!-- c -->\n# Front Title\n')
         ).toBe('Front Title')
+    })
+
+    it('handles HTML5 --!> comment closers, CommonMark tilde/4-backtick fences, and 72-char ellipsis truncation (M4/L4)', async () => {
+        expect(await labelFor('bang.md', '<!-- banner --!>\n# HTML5 Closer Title\n')).toBe(
+            'HTML5 Closer Title'
+        )
+        expect(
+            await labelFor(
+                'bang-pair.md',
+                '<!-- first --!>\n# First Visible\n<!-- second -->\n# Second Fallback\n'
+            )
+        ).toBe('First Visible')
+        expect(await labelFor('bang-nested.md', '<!<!----!>-->\n# Hidden Nested\n')).toBeNull()
+
+        const longTitle = `# ${'A'.repeat(90)}`
+        const truncated = await labelFor('long.md', `${longTitle}\n`)
+        expect(truncated).toBe(`${'A'.repeat(71)}…`)
+        expect(truncated?.length).toBe(72)
+
+        const fenceRoot = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-fences-${crypto.randomUUID()}-`))
+        )
+        try {
+            fs.writeFileSync(
+                path.join(fenceRoot, 'AGENT_README.md'),
+                [
+                    '<!-- BEGIN: REPO_TREE -->',
+                    '```not`a`fence',
+                    'ignored',
+                    '~~~~text',
+                    'demo/',
+                    '├── a.ts  # Label with ``` inline backticks preserved via tilde fence',
+                    '└── b.ts  # Normal label',
+                    '~~~~',
+                    '<!-- END: REPO_TREE -->',
+                ].join('\n'),
+                'utf8'
+            )
+            const parsed = await parseStaticTreeLabelsAsync(fenceRoot)
+            expect(parsed.labels.get('a.ts')).toBe(
+                'Label with inline backticks preserved via tilde fence'
+            )
+            expect(parsed.labels.get('b.ts')).toBe('Normal label')
+        } finally {
+            fs.rmSync(fenceRoot, { recursive: true, force: true })
+        }
     })
 })

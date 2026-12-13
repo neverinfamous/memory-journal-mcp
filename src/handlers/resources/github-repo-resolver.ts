@@ -11,7 +11,28 @@ import {
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
-import type { BriefingConfig, GitHubRepoResolved, ResourceResult } from './shared.js'
+import type { BriefingConfig, ResourceResult } from './shared.js'
+
+/** Successful result from resolveGitHubRepo */
+export interface GitHubRepoResolved {
+    owner: string
+    repo: string
+    branch: string | null
+    lastModified: string
+    /** Narrowed non-null reference — safe to use without `!` after guard */
+    github: GitHubIntegration
+    /** Canonical project registry key when resolved through PROJECT_REGISTRY */
+    registryKey?: string
+}
+
+/**
+ * Type guard: returns true if the result is a ResourceResult error.
+ */
+export function isResourceError(
+    result: GitHubRepoResolved | ResourceResult
+): result is ResourceResult {
+    return 'data' in result
+}
 
 export interface ResolvedTargetGithub {
     github: GitHubIntegration
@@ -172,5 +193,87 @@ export async function resolveMissingRepoFallback(
             ...(branch ? { branch: fenceNonCanonicalRefOrKey(branch) } : {}),
         }),
         annotations: { lastModified },
+    }
+}
+
+/**
+ * Resolve GitHub owner/repo or return a ResourceResult error.
+ *
+ * Encapsulates the three-step guard pattern used by all GitHub resource
+ * handlers: check github integration → getRepoInfo → validate owner/repo.
+ */
+export async function resolveGitHubRepo(
+    github: GitHubIntegration | null | undefined,
+    config?: BriefingConfig,
+    targetRepo?: string,
+    runtime?: ServerRuntime
+): Promise<GitHubRepoResolved | ResourceResult> {
+    const lastModified = new Date().toISOString()
+
+    const trimmedTarget = targetRepo?.trim()
+    const normalizedTarget =
+        trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    // [BOUNDARY]: Suppress default github when networkTransport === true and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
+    let activeGithub =
+        normalizedTarget === undefined && runtime?.networkTransport === true ? undefined : github
+    let expectedOwner: string | undefined
+    let registryKey: string | undefined
+    if (normalizedTarget !== undefined) {
+        const target = resolveTargetRepoGithub(config, normalizedTarget, runtime, lastModified)
+        if ('data' in target) return target
+        activeGithub = target.github
+        expectedOwner = target.expectedOwner
+        registryKey = target.registryKey
+    }
+
+    if (!activeGithub) {
+        const hasRegistry =
+            config?.projectRegistry && Object.keys(config.projectRegistry).length > 0
+        return {
+            data: injectTokenEstimate({
+                error: 'GitHub integration not available',
+                hint: hasRegistry
+                    ? 'Set GITHUB_TOKEN, or assure the dynamic repo URI correctly matches a registered project.'
+                    : 'Set GITHUB_TOKEN securely.',
+            }),
+            annotations: { lastModified },
+        }
+    }
+
+    const repoInfo = await activeGithub.getRepoInfo()
+    const owner = repoInfo.owner
+    const repo = repoInfo.repo
+
+    if (
+        expectedOwner !== undefined &&
+        owner !== null &&
+        owner !== '' &&
+        owner.toLowerCase() !== expectedOwner.toLowerCase()
+    ) {
+        return {
+            data: injectTokenEstimate({
+                error: `Repository owner mismatch: expected '${expectedOwner}', got '${owner}'`,
+            }),
+            annotations: { lastModified },
+        }
+    }
+
+    if (!owner || !repo) {
+        return resolveMissingRepoFallback(
+            config,
+            normalizedTarget,
+            runtime,
+            lastModified,
+            repoInfo.branch
+        )
+    }
+
+    return {
+        owner,
+        repo,
+        branch: repoInfo.branch ?? null,
+        lastModified,
+        github: activeGithub,
+        ...(registryKey !== undefined ? { registryKey } : {}),
     }
 }
