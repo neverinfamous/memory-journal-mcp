@@ -38,6 +38,26 @@ export const BRIEFING_NOISE_TAGS_CTE_SQL = `noise_tags AS MATERIALIZED (
     SELECT id AS tag_id FROM tags WHERE LOWER(name) IN ('commit-narrative', 'session-summary')
 )`
 
+/**
+ * [INVARIANT] Two covering `idx_relationships_to_from_type` `NOT EXISTS` probes (no `OR`) so closed
+ * `blocked_by`/`caused` edges demote from Tier 0 to Tier 1 without scanning `relationships`.
+ */
+export const OPEN_CAUSAL_NEIGHBORHOOD_EDGE_SQL = `r.relationship_type IN ('blocked_by', 'caused')
+    AND NOT EXISTS (
+        SELECT 1 FROM relationships res
+        CROSS JOIN memory_journal rm ON rm.id = res.from_entry_id AND rm.deleted_at IS NULL AND rm.workspace_id = mf.workspace_id
+        WHERE res.to_entry_id = r.from_entry_id
+          AND res.relationship_type = 'resolved'
+          AND res.from_entry_id != res.to_entry_id
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM relationships res
+        CROSS JOIN memory_journal rm ON rm.id = res.from_entry_id AND rm.deleted_at IS NULL AND rm.workspace_id = mf.workspace_id
+        WHERE res.to_entry_id = r.to_entry_id
+          AND res.relationship_type = 'resolved'
+          AND res.from_entry_id != res.to_entry_id
+    )`
+
 export function notInTagCteSql(alias: string, cteName: string): string {
     return `NOT EXISTS (
                     SELECT 1 FROM ${cteName} ct

@@ -54,7 +54,12 @@ export function restoreProvenance(
     }
 }
 
-/** Sync `lastFile*` tracking snapshots after a successful `persistToFile()` write. */
+/**
+ * Sync `lastFile*` tracking snapshots and `*FromFile` provenance after a successful `persistToFile()` write.
+ * [INVARIANT] Keys deleted from `config.json` during a persisted clear (e.g. `tool_filter: ""` or switching
+ * to an unnumbered `workspace_id`) reset `*FromFile = false` so subsequent unrelated file reloads do not
+ * revert runtime state back to `cliEnvBaseline`.
+ */
 export function syncPersistedLastFileValues(
     nextConfig: DynamicConfig,
     provenance: ConfigProvenanceState,
@@ -68,16 +73,23 @@ export function syncPersistedLastFileValues(
         }
     }
     if (provenance.toolFilterFromFile) {
-        lastFileNonBriefing.toolFilter = nextConfig.rawToolFilter
+        const hasPersistedFilter =
+            nextConfig.rawToolFilter !== undefined && nextConfig.rawToolFilter.trim() !== ''
+        lastFileNonBriefing.toolFilter = hasPersistedFilter ? nextConfig.rawToolFilter : undefined
+        provenance.toolFilterFromFile = hasPersistedFilter
     }
     if (provenance.codemodeFromFile) {
         lastFileNonBriefing.codemodeInternalFullAccess = nextConfig.codemodeInternalFullAccess
     }
     if (provenance.defaultWorkspaceIdFromFile) {
-        lastFileNonBriefing.defaultWorkspaceId = nextConfig.briefingConfig.defaultWorkspaceId
+        const ws = nextConfig.briefingConfig.defaultWorkspaceId
+        lastFileNonBriefing.defaultWorkspaceId = ws
+        provenance.defaultWorkspaceIdFromFile = ws !== undefined
     }
     if (provenance.defaultProjectNumberFromFile) {
-        lastFileNonBriefing.defaultProjectNumber = nextConfig.briefingConfig.defaultProjectNumber
+        const proj = nextConfig.briefingConfig.defaultProjectNumber
+        lastFileNonBriefing.defaultProjectNumber = proj
+        provenance.defaultProjectNumberFromFile = proj !== undefined
     }
 }
 

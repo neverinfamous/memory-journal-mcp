@@ -9,6 +9,7 @@ import {
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
 } from '../../../../utils/workspace-resolver.js'
+import { isValidProjectPath } from '../../../../utils/project-registry-guards.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
@@ -38,6 +39,20 @@ export interface BriefingScopeResolution {
     unresolvedRepo?: string
 }
 
+function isNativeNetworkAbsolutePath(p: string): boolean {
+    return process.platform === 'win32' ? /^[A-Za-z]:[\\/]/.test(p) : p.startsWith('/')
+}
+
+function isUsableBriefingRepoPath(
+    repoPath: string | undefined,
+    isNetworkTransport: boolean,
+    allowedIoRoots?: string[]
+): repoPath is string {
+    if (repoPath === undefined || repoPath.trim() === '') return false
+    if (isNetworkTransport && !isNativeNetworkAbsolutePath(repoPath)) return false
+    return isValidProjectPath(repoPath, isNetworkTransport ? allowedIoRoots : undefined)
+}
+
 function resolveDefaultBriefingScope(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,
@@ -58,7 +73,11 @@ function resolveDefaultBriefingScope(
                 ? registry[canonicalKey]
                 : undefined
         const repoPath = registryEntry?.path
-        const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
+        const hasRepoPath = isUsableBriefingRepoPath(
+            repoPath,
+            isNetworkTransport,
+            config.allowedIoRoots
+        )
         return {
             activeWorkspaceId: canonicalKey,
             activeRepoPath: hasRepoPath ? repoPath : undefined,
@@ -78,7 +97,11 @@ function resolveDefaultBriefingScope(
                 ? registry[defaultKey]
                 : undefined
         const defaultPath = defaultEntry?.path
-        const hasDefaultPath = defaultPath !== undefined && defaultPath.trim() !== ''
+        const hasDefaultPath = isUsableBriefingRepoPath(
+            defaultPath,
+            isNetworkTransport,
+            config.allowedIoRoots
+        )
         const defaultWsIsDefault = trimmedDefaultWs?.toLowerCase() === 'default'
         return {
             activeWorkspaceId: resolvedDefaultWs,
@@ -116,7 +139,11 @@ function resolveRegisteredBriefingScope(
             ? registry[resolvedRepo]
             : undefined
     const repoPath = registryEntry?.path
-    const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
+    const hasRepoPath = isUsableBriefingRepoPath(
+        repoPath,
+        context.runtime?.networkTransport === true,
+        config.allowedIoRoots
+    )
     const activeProjectNumber =
         registryEntry?.project_number ??
         resolveOwnedDefaultProjectNumber(config, resolvedRepo, registry)

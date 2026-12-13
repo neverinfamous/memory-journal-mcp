@@ -9,19 +9,38 @@ import {
     resolveUnconflictedDefaultWorkspace,
 } from './server-options-parsers.js'
 
+function resolveRawDefaultProjectCandidate(resolver: ConfigResolver): {
+    raw: string | number | undefined
+    rejectBlank: boolean
+} {
+    if (resolver.isCliProvided('defaultProject')) {
+        return { raw: resolver.resolveStringOrNumber('defaultProject'), rejectBlank: true }
+    }
+    const rawEnv = process.env['DEFAULT_PROJECT_NUMBER']
+    if (rawEnv !== undefined && rawEnv !== '') {
+        return {
+            raw: resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER'),
+            rejectBlank: false,
+        }
+    }
+    if (resolver.hasConfigFileKey('defaultProjectNumber')) {
+        const cfgPrimary = resolver.resolveStringOrNumber('defaultProjectNumber')
+        if (cfgPrimary !== undefined && cfgPrimary !== null) {
+            return { raw: cfgPrimary, rejectBlank: true }
+        }
+    }
+    if (resolver.hasConfigFileKey('defaultProject')) {
+        return { raw: resolver.resolveStringOrNumber('defaultProject'), rejectBlank: true }
+    }
+    return { raw: undefined, rejectBlank: false }
+}
+
 export function resolveDefaultProjectNumberOption(
     resolver: ConfigResolver,
     catchConfig: CatchConfig
 ): number | undefined {
-    const rejectBlank =
-        resolver.isCliProvided('defaultProject') ||
-        ((resolver.hasConfigFileKey('defaultProject') ||
-            resolver.hasConfigFileKey('defaultProjectNumber')) &&
-            (process.env['DEFAULT_PROJECT_NUMBER']?.trim() ?? '') === '')
     return catchConfig(() => {
-        const raw =
-            resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER') ??
-            resolver.resolveStringOrNumber('defaultProjectNumber')
+        const { raw, rejectBlank } = resolveRawDefaultProjectCandidate(resolver)
         if (raw === undefined || raw === null) return undefined
         const str = String(raw).trim()
         if (str === '') {

@@ -2,6 +2,7 @@ import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.j
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-git.js'
 import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
+import { hasActiveCriticalInCandidates, runClearsCriticalForFile } from './audit-trust-domain-matchers.js'
 
 export interface AncestryIndex {
     readonly commitIdxBySha: Map<string, number>
@@ -220,10 +221,12 @@ function buildUnmatchedCoreKindSummary(kind: string, coreEachWeight: number): Au
 
 function buildEmptyTargetCoreKindSummary(
     kind: string,
-    latest: AuditRunRecord | undefined,
+    candidates: readonly AuditRunRecord[],
     coreEachWeight: number,
     computeOutcomeWeightFn: OutcomeWeightFn
 ): AuditKindEvaluation {
+    const latest = candidates[0]
+    const activeCrit = hasActiveCriticalInCandidates(candidates)
     return {
         audit_kind: kind,
         tier: 'core',
@@ -236,7 +239,7 @@ function buildEmptyTargetCoreKindSummary(
         commits_since: latest !== undefined ? 0 : null,
         freshness: 0,
         earned_score: 0,
-        critical_blocker: latest !== undefined && latest.openCounts.critical > 0,
+        critical_blocker: activeCrit,
     }
 }
 
@@ -262,7 +265,7 @@ function summarizeCoreAuditKind(params: {
     } = params
     const latest = candidates[0]
     if (latest === undefined || targetFiles.length === 0) {
-        return buildEmptyTargetCoreKindSummary(kind, latest, coreEachWeight, computeOutcomeWeightFn)
+        return buildEmptyTargetCoreKindSummary(kind, candidates, coreEachWeight, computeOutcomeWeightFn)
     }
     let sumFreshness = 0
     let sumEarned = 0
@@ -272,9 +275,14 @@ function summarizeCoreAuditKind(params: {
     let primaryCandIdx = Number.POSITIVE_INFINITY
     let primaryRun: AuditRunRecord | undefined
     for (const fp of targetFiles) {
+        let criticalCleared = false
         for (let ci = 0; ci < candidates.length; ci++) {
             const run = candidates[ci]
             if (run === undefined) continue
+            if (run.openCounts.critical > 0 && criticalCleared) continue
+            if (!criticalCleared && runClearsCriticalForFile(run, fp, snapshot, pendingSet)) {
+                criticalCleared = true
+            }
             const ev = evaluateCoreFn(run, fp, snapshot, pendingSet)
             if (!ev.matched) continue
             matchedFiles++

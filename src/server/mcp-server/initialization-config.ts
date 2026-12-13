@@ -87,7 +87,7 @@ function resolveEffectiveServerOptions(
         sanitizeDefaultWorkspaceId(loadedBriefing.defaultWorkspaceId)
     const effectiveDefaultProjectNumber =
         options.defaultProjectNumber ?? loadedBriefing.defaultProjectNumber
-    const effectiveProjectRegistry = options.projectRegistry ?? loadedBriefing.projectRegistry
+    const effectiveProjectRegistry = loadedBriefing.projectRegistry ?? options.projectRegistry
     return {
         ...options,
         ...(effectiveDefaultWorkspaceId !== undefined

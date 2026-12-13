@@ -21,10 +21,13 @@ export class ConfigResolver {
     constructor(
         private command: CliCommandLike,
         private cliOptions: Record<string, unknown>,
-        configPathOverride?: string
+        configPathOverride?: string,
+        options?: { skipConfigFile?: boolean }
     ) {
         this.loadEnvFiles()
-        this.loadConfigFile(configPathOverride)
+        if (options?.skipConfigFile !== true) {
+            this.loadConfigFile(configPathOverride)
+        }
     }
 
     private loadEnvFiles(): void {
@@ -77,9 +80,17 @@ export class ConfigResolver {
         if (configPathOverride?.trim() === '') {
             throw new ConfigurationError('Invalid blank configuration file path.')
         }
+        const envOverride =
+            configPathOverride === undefined ? process.env['MEMORY_JOURNAL_CONFIG'] : undefined
+        if (envOverride !== undefined && envOverride !== '' && envOverride.trim() === '') {
+            throw new ConfigurationError('Invalid blank configuration file path.')
+        }
+        const effectiveOverride =
+            configPathOverride ??
+            (envOverride !== undefined && envOverride.trim() !== '' ? envOverride : undefined)
         const pathsToTry =
-            configPathOverride !== undefined
-                ? [path.resolve(configPathOverride.trim())]
+            effectiveOverride !== undefined
+                ? [path.resolve(effectiveOverride.trim())]
                 : [
                   path.resolve(process.cwd(), 'memory-journal.config.yaml'),
                   path.resolve(process.cwd(), 'memory-journal.config.yml'),
@@ -95,7 +106,7 @@ export class ConfigResolver {
                 loaded = readSafeRegularConfigTextSync(filePath)
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err)
-                if (configPathOverride) {
+                if (effectiveOverride) {
                     throw new ConfigurationError(`Failed to load config file ${filePath}: ${msg}`, {
                         cause: err instanceof Error ? err : undefined,
                     })
@@ -108,7 +119,7 @@ export class ConfigResolver {
                 continue
             }
             if (loaded === undefined) {
-                if (configPathOverride) {
+                if (effectiveOverride) {
                     throw new ConfigurationError(`Failed to load config file ${filePath}: File does not exist`)
                 }
                 continue
@@ -135,7 +146,7 @@ export class ConfigResolver {
                 return
             } catch (error) {
                 // If override was provided and fails, throw
-                if (configPathOverride) {
+                if (effectiveOverride) {
                     throw new ConfigurationError(`Failed to load config file ${filePath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error instanceof Error ? error : undefined })
                 }
                 logger.warning('Failed to parse default configuration file; continuing to next candidate', {

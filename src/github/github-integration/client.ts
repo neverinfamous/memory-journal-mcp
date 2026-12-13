@@ -106,13 +106,14 @@ export class GitHubClient {
             cwd: process.cwd(),
         })
 
-        // [INVARIANT] simple-git v4.3+ automatically strips guarded ambient GIT_*, EDITOR, and PAGER env vars;
-        // explicitly allowlist GIT_OPTIONAL_LOCKS so read-only briefing status checks never acquire .git/index.lock.
+        // [INVARIANT] Pass '--no-optional-locks' via simple-git's binary tuple so read-only briefing
+        // git probes never acquire .git/index.lock while inheriting process.env (PATH, SystemRoot, HOME)
+        // and letting simple-git v4.3+ automatically strip ambient guarded GIT_*, EDITOR, and PAGER vars.
         const gitOptions: Partial<simpleGitImport.SimpleGitOptions> = {
             baseDir: effectiveDir,
-            allowEnvironment: ['GIT_OPTIONAL_LOCKS'],
+            binary: ['git', '--no-optional-locks'],
         }
-        this.git = simpleGit(gitOptions).env('GIT_OPTIONAL_LOCKS', '0')
+        this.git = simpleGit(gitOptions)
 
         if (resolvedToken) {
             this.octokit = new Octokit({

@@ -817,4 +817,252 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             shadowMgr.close()
         }
     })
+
+    it('Pass 4 A/B/D: clears superseded critical blockers on new files, demotes resolved causal edges in memory://graph, enforces defaultProjectNumber>defaultProject & cleared-key provenance, and filters invalid disk registry paths', async () => {
+        // 1. B-2 & B-3: Newer critical=0 run clears older critical=1 run on brand-new files & empty-target summaries, while scoped clean run leaves outside paths blocked
+        const oldCrit = db.recordAuditRun({
+            workspaceId: 'p4-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: '1'.repeat(40),
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const fullClean = db.recordAuditRun({
+            workspaceId: 'p4-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: '2'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const snapNewFile = {
+            headSha: '3'.repeat(40),
+            commits: [
+                {
+                    sha: '3'.repeat(40),
+                    subject: 'feat: add brand new file',
+                    nonSemantic: false,
+                    files: [{ file: 'src/brand-new.ts' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '2'.repeat(40),
+                    subject: 'fix: resolve security findings',
+                    nonSemantic: false,
+                    files: [{ file: 'src/core.ts' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '1'.repeat(40),
+                    subject: 'feat: initial',
+                    nonSemantic: false,
+                    files: [{ file: 'src/core.ts' }],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['src/core.ts', 'src/brand-new.ts']),
+            treeBySha: new Map([
+                ['3'.repeat(40), new Set(['src/core.ts', 'src/brand-new.ts'])],
+                ['2'.repeat(40), new Set(['src/core.ts'])],
+                ['1'.repeat(40), new Set(['src/core.ts'])],
+            ]),
+        }
+        const clearedEval = evaluateGitAuditTrust({
+            runs: [fullClean, oldCrit],
+            snapshot: snapNewFile,
+        })
+        expect(clearedEval.criticalBlocker).toBe(false)
+        expect(clearedEval.byAuditKind['security']?.critical_blocker).toBe(false)
+        expect(clearedEval.trustScore).toBeGreaterThan(0.25)
+
+        // Empty-tree commit with un-superseded critical run sets top-level criticalBlocker = true
+        const emptySnap = {
+            headSha: '4'.repeat(40),
+            commits: [
+                {
+                    sha: '4'.repeat(40),
+                    subject: 'chore: empty tree',
+                    nonSemantic: true,
+                    files: [],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set<string>(),
+            treeBySha: new Map([['4'.repeat(40), new Set<string>()]]),
+        }
+        const emptyCritEval = evaluateGitAuditTrust({ runs: [oldCrit], snapshot: emptySnap })
+        expect(emptyCritEval.criticalBlocker).toBe(true)
+        expect(emptyCritEval.trustScore).toBe(0)
+
+        // 2. D-1: Closed blocked_by/caused edges demote from Tier 0 to Tier 1 behind open causal edges in queryRecentNeighborhood
+        const nativeDb = (
+            db as unknown as {
+                connection: { getNativeDb: () => Parameters<typeof queryRecentNeighborhood>[0] }
+            }
+        ).connection.getNativeDb()
+        const closedA = db.createEntry({ content: 'closed blocked', workspaceId: 'ws-d1', projectNumber: 5 })
+        const closedB = db.createEntry({ content: 'closed blocker', workspaceId: 'ws-d1', projectNumber: 5 })
+        const resolverEntry = db.createEntry({ content: 'fix blocker', workspaceId: 'ws-d1', projectNumber: 5 })
+        const openA = db.createEntry({ content: 'open blocked', workspaceId: 'ws-d1', projectNumber: 5 })
+        const openB = db.createEntry({ content: 'open blocker', workspaceId: 'ws-d1', projectNumber: 5 })
+        // Create open edge FIRST (lower relationship id), then closed edge + resolution (higher relationship ids)
+        db.linkEntries(openA.id, openB.id, 'blocked_by', undefined, 'ws-d1')
+        db.linkEntries(closedA.id, closedB.id, 'blocked_by', undefined, 'ws-d1')
+        db.linkEntries(resolverEntry.id, closedB.id, 'resolved', undefined, 'ws-d1')
+        const d1Hood = queryRecentNeighborhood(
+            nativeDb,
+            new Date(Date.now() - 86_400_000).toISOString(),
+            10,
+            'ws-d1'
+        )
+        expect(d1Hood.edges[0]).toMatchObject({ from: openA.id, to: openB.id, type: 'blocked_by' })
+
+        // 3. A-1 & A-2 & A-4: defaultProjectNumber beats defaultProject in config file, persisted clears reset *FromFile provenance, and external reload preserves cliEnvBaseline.projectRegistry
+        const p4CfgPath = path.join(tmpDir, 'p4-config.json')
+        const dirA = path.join(tmpDir, 'repo-a')
+        const dirB = path.join(tmpDir, 'repo-b')
+        const dirCli = path.join(tmpDir, 'repo-cli')
+        for (const d of [dirA, dirB, dirCli]) fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(
+            p4CfgPath,
+            JSON.stringify({
+                defaultProject: 7,
+                defaultProjectNumber: 8,
+                briefingEntries: 3,
+                projectRegistry: {
+                    'repo-a': { path: dirA, project_number: 7 },
+                    'repo-b': { path: dirB },
+                },
+            }),
+            'utf-8'
+        )
+        const savedDefProjEnv = process.env['DEFAULT_PROJECT_NUMBER']
+        delete process.env['DEFAULT_PROJECT_NUMBER']
+        try {
+            const p4Resolver = new ConfigResolver(
+                { name: () => 'serve', getOptionValueSource: () => undefined },
+                {},
+                p4CfgPath
+            )
+            const resolvedProj = resolveDefaultProjectNumberOption(p4Resolver, (fn) => fn())
+            expect(resolvedProj).toBe(8)
+        } finally {
+            if (savedDefProjEnv !== undefined) process.env['DEFAULT_PROJECT_NUMBER'] = savedDefProjEnv
+        }
+
+        const cliOnlyReg = { 'repo-cli': { path: dirCli, project_number: 50 } }
+        const p4Mgr = new ConfigManager(
+            {
+                rawToolFilter: 'codemode',
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'repo-a',
+                    defaultProjectNumber: 7,
+                    projectRegistry: cliOnlyReg,
+                },
+            },
+            p4CfgPath,
+            {
+                rawToolFilter: 'codemode',
+                defaultWorkspaceId: 'repo-a',
+                defaultProjectNumber: 7,
+                projectRegistry: cliOnlyReg,
+            }
+        )
+        try {
+            // Seeded registry merges cliOnlyReg + file registry
+            expect(Object.keys(p4Mgr.getConfig().briefingConfig.projectRegistry ?? {}).sort()).toEqual([
+                'repo-a',
+                'repo-b',
+                'repo-cli',
+            ])
+            // Clear toolFilter & switch to unnumbered repo-b with persist=true
+            p4Mgr.updateConfig(
+                {
+                    rawToolFilter: '',
+                    briefingConfig: {
+                        ...p4Mgr.getConfig().briefingConfig,
+                        defaultWorkspaceId: 'repo-b',
+                        defaultProjectNumber: undefined,
+                    },
+                },
+                true,
+                {
+                    mutatedFields: {
+                        rawToolFilter: true,
+                        defaultWorkspaceId: true,
+                        defaultProjectNumber: true,
+                    },
+                }
+            )
+            const writtenRaw = JSON.parse(fs.readFileSync(p4CfgPath, 'utf-8')) as Record<string, unknown>
+            expect(writtenRaw['defaultProject']).toBeUndefined()
+            expect(writtenRaw['toolFilter']).toBeUndefined()
+
+            // Unrelated external config.json edit must NOT revert rawToolFilter to 'codemode', re-attach project #7, or drop repo-cli
+            writtenRaw['briefingEntries'] = 6
+            fs.writeFileSync(p4CfgPath, JSON.stringify(writtenRaw), 'utf-8')
+            ;(p4Mgr as unknown as { reloadFromFile: () => void }).reloadFromFile()
+            expect(p4Mgr.getConfig().rawToolFilter ?? '').toBe('')
+            expect(p4Mgr.getConfig().briefingConfig.defaultWorkspaceId).toBe('repo-b')
+            expect(p4Mgr.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+            expect(p4Mgr.getConfig().briefingConfig.projectRegistry?.['repo-cli']).toBeDefined()
+        } finally {
+            p4Mgr.close()
+        }
+
+        // 4. A-3: Invalid relative/outside-root disk registry entries are filtered out and rejected by scope-resolver
+        const badDiskCfg = path.join(tmpDir, 'bad-disk.json')
+        const allowedSub = path.join(tmpDir, 'allowed-sub')
+        const validSub = path.join(allowedSub, 'valid-proj')
+        const outsideSub = path.join(tmpDir, 'outside-proj')
+        for (const d of [validSub, outsideSub]) fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(
+            badDiskCfg,
+            JSON.stringify({
+                projectRegistry: {
+                    'cwd-escape': { path: '.', project_number: 91 },
+                    'outside-escape': { path: outsideSub, project_number: 92 },
+                },
+            }),
+            'utf-8'
+        )
+        const badRuntime = new ServerRuntime()
+        badRuntime.networkTransport = true
+        const badMgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            },
+            badDiskCfg
+        )
+        try {
+            badRuntime.configManager = badMgr
+            const badCtx = {
+                db,
+                config: {
+                    allowedIoRoots: [allowedSub],
+                    projectRegistry: {},
+                    runtime: badRuntime,
+                },
+            }
+            const regValid = await getProjectTools(badCtx)
+                .find((t) => t.name === 'register_project')!
+                .handler({ name: 'valid-proj', absolute_path: validSub, project_number: 93 })
+            expect((regValid as { success: boolean }).success).toBe(true)
+            expect(badCtx.config.projectRegistry['cwd-escape']).toBeUndefined()
+            expect(badCtx.config.projectRegistry['outside-escape']).toBeUndefined()
+        } finally {
+            badMgr.close()
+        }
+    })
 })

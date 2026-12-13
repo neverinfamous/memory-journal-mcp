@@ -16,6 +16,7 @@ import {
     BRIEFING_NOISE_TAGS_CTE_SQL,
     CN_TAG_CTE_SQL,
     notInTagCteSql,
+    OPEN_CAUSAL_NEIGHBORHOOD_EDGE_SQL,
     SS_TAG_CTE_SQL,
 } from './graph-pivots-signals.js'
 export {
@@ -398,7 +399,7 @@ function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
                          SELECT 1 FROM cn_tag ct
                          CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.tag_id
                      ) THEN 2
-                     WHEN r.relationship_type IN ('blocked_by', 'caused') THEN 0
+                     WHEN ${OPEN_CAUSAL_NEIGHBORHOOD_EDGE_SQL} THEN 0
                      ELSE 1
                  END ASC,
                  r.id DESC
@@ -420,7 +421,9 @@ export function queryRecentNeighborhood(
         return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
     }
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const endpointWs = scoped ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?' : ''
+    const endpointWs = scoped
+        ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?'
+        : ' WHERE mt.workspace_id = mf.workspace_id'
     const sinceFloor = utcDateFloor(sinceIso)
     const entryWs = scoped ? ' AND e.workspace_id = ?' : ''
     const windowRows = db

@@ -9,7 +9,13 @@ import {
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
-import { sanitizeRegistryPathsForEgress } from './project-registry-merge.js'
+import {
+    applyDefaultsChange,
+    filterValidDiskRegistry,
+    mergeLiveAndDiskRegistry,
+    sanitizeRegistryPathsForEgress,
+} from './project-registry-merge.js'
+export { applyDefaultsChange }
 import { GetProjectSchemaMcp, ListProjectsSchemaMcp, ProjectOutputSchema } from './schemas.js'
 
 type RawRegistryEntry = ProjectRegistryEntry & { id?: number; description?: string }
@@ -84,36 +90,6 @@ export function projectConflictError(error: string): Record<string, unknown> {
         suggestion:
             'Use update_project to modify the existing project or choose a unique project name and project_number.',
         recoverable: true,
-    }
-}
-
-/** Rewrites/clears session defaults that pointed at a renamed/deleted project. */
-export function applyDefaultsChange(
-    target: { defaultWorkspaceId?: string | undefined; defaultProjectNumber?: number | undefined },
-    change: RegistryKeyChange | undefined
-): void {
-    if (change === undefined) return
-    const matchesWs =
-        typeof target.defaultWorkspaceId === 'string' &&
-        target.defaultWorkspaceId.toLowerCase() === change.from.toLowerCase()
-    const matchesProj =
-        change.previousProjectNumber !== undefined &&
-        target.defaultProjectNumber === change.previousProjectNumber
-    if (!matchesWs && !matchesProj) return
-    if (change.to !== undefined) {
-        if (matchesWs) {
-            target.defaultWorkspaceId = change.to
-        }
-        if (typeof change.projectNumber === 'number') {
-            target.defaultProjectNumber = change.projectNumber
-        } else if (change.projectNumber === null) {
-            delete target.defaultProjectNumber
-        }
-    } else {
-        if (matchesWs) {
-            delete target.defaultWorkspaceId
-        }
-        delete target.defaultProjectNumber
     }
 }
 
@@ -245,17 +221,26 @@ function resolveLiveRegistry(
     context: ToolContext,
     loadDiskConfig: () => Record<string, unknown>
 ): RawRegistry {
-    const fromManager = readManagerRegistry(context.config?.runtime?.configManager)
-    if (fromManager !== undefined) return fromManager
-
-    const fromBriefing = readRegistryObject(context.config?.briefingConfig?.projectRegistry)
-    if (fromBriefing !== undefined) return fromBriefing
-
-    const fromConfig = readRegistryObject(context.config?.projectRegistry)
-    if (fromConfig !== undefined) return fromConfig
-
-    const disk = readRegistryObject(loadDiskConfig()['projectRegistry'])
-    return disk ?? {}
+    const allowedRoots = context.config?.allowedIoRoots
+    const mgr = context.config?.runtime?.configManager
+    const live =
+        readManagerRegistry(mgr) ??
+        readRegistryObject(context.config?.briefingConfig?.projectRegistry) ??
+        readRegistryObject(context.config?.projectRegistry)
+    if (live === undefined) {
+        return filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), allowedRoots) ?? {}
+    }
+    const isTestEnv = process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
+    const hasExplicitConfigFile =
+        (mgr instanceof ConfigManager && mgr.getConfigFilePath() !== undefined) ||
+        (process.env['MEMORY_JOURNAL_CONFIG']?.trim() ?? '') !== '' ||
+        !isTestEnv
+    if (!hasExplicitConfigFile) return live
+    const disk = filterValidDiskRegistry(
+        readRegistryObject(loadDiskConfig()['projectRegistry']),
+        allowedRoots
+    )
+    return disk !== undefined ? mergeLiveAndDiskRegistry(live, disk) : live
 }
 
 function formatListItems(registry: RawRegistry): Record<string, unknown>[] {

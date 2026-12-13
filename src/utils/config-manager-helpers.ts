@@ -3,7 +3,7 @@ import type { ToolFilterConfig } from '../filtering/tool-filter.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
 import { logger } from './logger.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
+import { isForbiddenProjectKey, mergeLiveAndDiskRegistry } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     buildFallbackCliEnvBaseline,
@@ -12,13 +12,20 @@ import {
     extractInitialFileNonBriefingValues,
     parseFileDefaultProjectNumber,
     readBriefingConfigEntry,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
 } from './config-manager-baselines.js'
 export {
     applyReloadedBriefingScope,
     type ReloadedBriefingScopeResult,
 } from './config-manager-reload.js'
 
-export { parseFileDefaultProjectNumber, readBriefingConfigEntry }
+export {
+    parseFileDefaultProjectNumber,
+    readBriefingConfigEntry,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+}
 
 export interface DynamicConfig {
     rawToolFilter: string | undefined
@@ -184,7 +191,6 @@ export function seedInitialBriefingScopeFromFile(
     let changed = false
 
     if (
-        bc.projectRegistry === undefined &&
         'projectRegistry' in initialFile &&
         initialFile['projectRegistry'] !== undefined &&
         initialFile['projectRegistry'] !== null
@@ -192,8 +198,14 @@ export function seedInitialBriefingScopeFromFile(
         try {
             const validated = validateProjectRegistryObject(initialFile['projectRegistry'])
             if (validated !== undefined) {
-                bc.projectRegistry = validated
-                changed = true
+                const nextReg =
+                    bc.projectRegistry !== undefined
+                        ? mergeLiveAndDiskRegistry(bc.projectRegistry, validated)
+                        : validated
+                if (JSON.stringify(bc.projectRegistry) !== JSON.stringify(nextReg)) {
+                    bc.projectRegistry = nextReg
+                    changed = true
+                }
             }
         } catch (err: unknown) {
             logger.warning('Ignoring invalid projectRegistry in startup config file', {
@@ -204,12 +216,12 @@ export function seedInitialBriefingScopeFromFile(
     }
 
     const registry = activeProjectRegistry(bc.projectRegistry)
-    const rawFileWs = initialFile['defaultWorkspaceId']
+    const rawFileWs = readFileDefaultWorkspaceEntry(initialFile).value
     const fileWs =
         typeof rawFileWs === 'string' && !isForbiddenProjectKey(rawFileWs)
             ? rawFileWs.trim()
             : undefined
-    const rawFileProj = initialFile['defaultProjectNumber']
+    const rawFileProj = readFileDefaultProjectEntry(initialFile).value
     const fileProj = parseFileDefaultProjectNumber(rawFileProj)
 
     if (bc.defaultWorkspaceId === undefined && fileWs !== undefined) {
@@ -285,11 +297,10 @@ export function buildInitialBaselines(
         toolFilterFromFile = false
     }
 
+    const rawInitWs = initialFile !== null ? readFileDefaultWorkspaceEntry(initialFile).value : undefined
     const fileWsId =
-        initialFile !== null &&
-        typeof initialFile['defaultWorkspaceId'] === 'string' &&
-        !isForbiddenProjectKey(initialFile['defaultWorkspaceId'])
-            ? initialFile['defaultWorkspaceId'].trim()
+        typeof rawInitWs === 'string' && !isForbiddenProjectKey(rawInitWs)
+            ? rawInitWs.trim()
             : undefined
     const defaultWorkspaceIdFromFile =
         fileWsId !== undefined &&
@@ -299,7 +310,7 @@ export function buildInitialBaselines(
 
     const fileProjNum =
         initialFile !== null
-            ? parseFileDefaultProjectNumber(initialFile['defaultProjectNumber'])
+            ? parseFileDefaultProjectNumber(readFileDefaultProjectEntry(initialFile).value)
             : undefined
     const defaultProjectNumberFromFile =
         fileProjNum !== undefined &&

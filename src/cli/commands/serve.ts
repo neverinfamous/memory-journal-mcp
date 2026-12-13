@@ -23,7 +23,7 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
         // We cannot continue without a resolver, so create a dummy one that just returns defaults
-        resolver = new ConfigResolver(command, {}, undefined)
+        resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
     }
 
     // Set log level early using the same parser as buildServerOptions so whitespace/blank

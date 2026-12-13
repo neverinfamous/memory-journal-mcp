@@ -3,7 +3,11 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { logger } from './logger.js'
 import { readCachedConfigObject } from './registry-config-file.js'
-import { isForbiddenProjectKey, parseAuditProfileArray } from './project-registry-guards.js'
+import {
+    isForbiddenProjectKey,
+    isValidProjectPath,
+    parseAuditProfileArray,
+} from './project-registry-guards.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 import {
     PROJECT_KEYWORD_ALIASES,
@@ -48,7 +52,10 @@ function isValidLoadedRegistryEntry(
         return false
     }
     if (!isRecord(val)) return false
-    if (val['path'] !== undefined && typeof val['path'] !== 'string') return false
+    if (val['path'] !== undefined) {
+        if (typeof val['path'] !== 'string') return false
+        if (val['path'] !== '' && !isValidProjectPath(val['path'])) return false
+    }
     if (
         val['project_number'] !== undefined &&
         (typeof val['project_number'] !== 'number' ||

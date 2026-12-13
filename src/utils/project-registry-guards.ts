@@ -1,11 +1,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     hasTrailingDotOrSpaceSegment,
     hasUnsafeAdsColon,
     hasWinReservedDeviceSegment,
 } from './path-safety.js'
 import { assertSafeDirectoryPath } from './security-utils.js'
+import { createNullProtoRecord } from './type-guards.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
@@ -237,4 +239,50 @@ export function findProjectNumberConflict(
         }
     }
     return undefined
+}
+
+const REGISTRY_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function resolveMergedEntryNumber(entry: ProjectRegistryEntry & { id?: number }): number | undefined {
+    if (typeof entry.project_number === 'number') return entry.project_number
+    return typeof entry.id === 'number' ? entry.id : undefined
+}
+
+/**
+ * [INVARIANT] Merge `liveRegistry` (Layer 1/2 CLI/env + live mutations) with `diskRegistry`
+ * (Layer 3 `config.json`) so higher-precedence `liveRegistry` entries win on case-folded key
+ * or `project_number` collisions instead of letting stale disk entries overwrite live paths or
+ * create duplicate `project_number` invariants.
+ */
+export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
+    liveRegistry: Record<string, T>,
+    diskRegistry: Record<string, T>
+): Record<string, T> {
+    const merged = createNullProtoRecord<T>()
+    const seenLowerKeys = new Set<string>()
+    const seenProjectNumbers = new Set<number>()
+
+    for (const key in liveRegistry) {
+        if (!Object.hasOwn(liveRegistry, key) || REGISTRY_PROTO_KEYS.has(key)) continue
+        const val = liveRegistry[key]
+        if (val === undefined) continue
+        merged[key] = val
+        seenLowerKeys.add(key.toLowerCase())
+        const num = resolveMergedEntryNumber(val)
+        if (num !== undefined) seenProjectNumbers.add(num)
+    }
+
+    for (const key in diskRegistry) {
+        if (!Object.hasOwn(diskRegistry, key) || REGISTRY_PROTO_KEYS.has(key)) continue
+        const val = diskRegistry[key]
+        if (val === undefined) continue
+        if (seenLowerKeys.has(key.toLowerCase())) continue
+        const num = resolveMergedEntryNumber(val)
+        if (num !== undefined && seenProjectNumbers.has(num)) continue
+        merged[key] = val
+        seenLowerKeys.add(key.toLowerCase())
+        if (num !== undefined) seenProjectNumbers.add(num)
+    }
+
+    return merged
 }

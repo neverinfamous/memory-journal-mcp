@@ -24,6 +24,32 @@ export function parseFileDefaultProjectNumber(raw: unknown): number | undefined 
     return undefined
 }
 
+/** Read raw default workspace entry from a config file (`defaultWorkspaceId` beats legacy `workspace`). */
+export function readFileDefaultWorkspaceEntry(
+    file: Record<string, unknown>
+): { present: boolean; value: unknown } {
+    if ('defaultWorkspaceId' in file && file['defaultWorkspaceId'] !== undefined && file['defaultWorkspaceId'] !== null) {
+        return { present: true, value: file['defaultWorkspaceId'] }
+    }
+    if ('workspace' in file && file['workspace'] !== undefined && file['workspace'] !== null) {
+        return { present: true, value: file['workspace'] }
+    }
+    return { present: false, value: undefined }
+}
+
+/** Read raw default project entry from a config file (`defaultProjectNumber` beats alias `defaultProject`). */
+export function readFileDefaultProjectEntry(
+    file: Record<string, unknown>
+): { present: boolean; value: unknown } {
+    if ('defaultProjectNumber' in file && file['defaultProjectNumber'] !== undefined && file['defaultProjectNumber'] !== null) {
+        return { present: true, value: file['defaultProjectNumber'] }
+    }
+    if ('defaultProject' in file && file['defaultProject'] !== undefined && file['defaultProject'] !== null) {
+        return { present: true, value: file['defaultProject'] }
+    }
+    return { present: false, value: undefined }
+}
+
 export function extractInitialFileNonBriefingValues(
     initialFile: Record<string, unknown> | null,
     initialConfig: DynamicConfig,
@@ -47,13 +73,16 @@ export function extractInitialFileNonBriefingValues(
         typeof initialFile['codemodeInternalFullAccess'] === 'boolean'
             ? initialFile['codemodeInternalFullAccess']
             : undefined
+    const wsEntry = readFileDefaultWorkspaceEntry(initialFile)
     const defaultWorkspaceId =
-        typeof initialFile['defaultWorkspaceId'] === 'string' &&
-        !isForbiddenProjectKey(initialFile['defaultWorkspaceId']) &&
-        initialFile['defaultWorkspaceId'].trim() !== ''
-            ? initialFile['defaultWorkspaceId'].trim()
+        typeof wsEntry.value === 'string' &&
+        !isForbiddenProjectKey(wsEntry.value) &&
+        wsEntry.value.trim() !== ''
+            ? wsEntry.value.trim()
             : undefined
-    const defaultProjectNumber = parseFileDefaultProjectNumber(initialFile['defaultProjectNumber'])
+    const defaultProjectNumber = parseFileDefaultProjectNumber(
+        readFileDefaultProjectEntry(initialFile).value
+    )
     let projectRegistryJson: string | undefined
     if (
         'projectRegistry' in initialFile &&
@@ -191,11 +220,11 @@ export function buildFileCliEnvBaseline(
             : undefined
     const toolFilterFromFile =
         fileToolFilter !== undefined && initialConfig.rawToolFilter === fileToolFilter
-    const fileProjNum = parseFileDefaultProjectNumber(initialFile['defaultProjectNumber'])
+    const fileProjNum = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(initialFile).value)
+    const rawFileWs = readFileDefaultWorkspaceEntry(initialFile).value
     const fileWsId =
-        typeof initialFile['defaultWorkspaceId'] === 'string' &&
-        !isForbiddenProjectKey(initialFile['defaultWorkspaceId'])
-            ? initialFile['defaultWorkspaceId'].trim()
+        typeof rawFileWs === 'string' && !isForbiddenProjectKey(rawFileWs)
+            ? rawFileWs.trim()
             : undefined
     const wsCameFromFile =
         fileWsId !== undefined &&

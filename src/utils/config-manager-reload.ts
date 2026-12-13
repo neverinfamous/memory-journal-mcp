@@ -1,11 +1,13 @@
 import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import { logger } from './logger.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
+import { isForbiddenProjectKey, mergeLiveAndDiskRegistry } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     BRIEFING_CONFIG_KEY_MAP,
     parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
     type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
     type DynamicConfig,
@@ -106,8 +108,12 @@ function parseReloadedProjectRegistry(
                     nextRegistryFromFile: prevRegFromFile,
                 }
             }
-            const changed = JSON.stringify(bc.projectRegistry) !== validatedJson
-            if (changed) bc.projectRegistry = validated
+            const effectiveValidated =
+                cliEnvBaseline.projectRegistry !== undefined
+                    ? mergeLiveAndDiskRegistry(cliEnvBaseline.projectRegistry, validated)
+                    : validated
+            const changed = JSON.stringify(bc.projectRegistry) !== JSON.stringify(effectiveValidated)
+            if (changed) bc.projectRegistry = effectiveValidated
             return {
                 nextRegistry: bc.projectRegistry,
                 changed,
@@ -161,10 +167,11 @@ function extractFileScopeInputs(parsed: Record<string, unknown>): {
     trimmedWs: string
     wsState: 'valid' | 'absent' | 'invalid'
 } {
-    const rawProjNum = parsed['defaultProjectNumber']
+    const projEntry = readFileDefaultProjectEntry(parsed)
+    const rawProjNum = projEntry.value
     const parsedProjNum = parseFileDefaultProjectNumber(rawProjNum)
     let projState: 'valid' | 'absent' | 'invalid' = 'absent'
-    if ('defaultProjectNumber' in parsed && rawProjNum !== undefined && rawProjNum !== null) {
+    if (projEntry.present) {
         if (parsedProjNum !== undefined) {
             projState = 'valid'
         } else {
@@ -175,10 +182,11 @@ function extractFileScopeInputs(parsed: Record<string, unknown>): {
         }
     }
 
-    const rawWsId = parsed['defaultWorkspaceId']
+    const wsEntry = readFileDefaultWorkspaceEntry(parsed)
+    const rawWsId = wsEntry.value
     const trimmedWs = typeof rawWsId === 'string' ? rawWsId.trim() : ''
     let wsState: 'valid' | 'absent' | 'invalid' = 'absent'
-    if ('defaultWorkspaceId' in parsed && rawWsId !== undefined && rawWsId !== null) {
+    if (wsEntry.present) {
         if (typeof rawWsId !== 'string') {
             wsState = 'invalid'
             logger.warning('Ignoring non-string defaultWorkspaceId in reloaded config file', {

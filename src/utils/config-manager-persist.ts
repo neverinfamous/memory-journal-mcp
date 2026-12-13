@@ -53,6 +53,7 @@ export function applyPersistableConfigKeys(
         } else {
             delete parsed['defaultWorkspaceId']
         }
+        delete parsed['workspace']
     }
     if (provenance.defaultProjectNumber) {
         if (config.briefingConfig.defaultProjectNumber !== undefined) {
@@ -60,6 +61,7 @@ export function applyPersistableConfigKeys(
         } else {
             delete parsed['defaultProjectNumber']
         }
+        delete parsed['defaultProject']
     }
 }
 

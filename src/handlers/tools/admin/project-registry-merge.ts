@@ -13,7 +13,9 @@ import {
     findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
+    mergeLiveAndDiskRegistry,
 } from '../../../utils/project-registry-guards.js'
+export { mergeLiveAndDiskRegistry }
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { createNullProtoRecord } from '../../../utils/type-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
@@ -24,7 +26,6 @@ import {
 } from '../../../utils/workspace-resolver-session.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import {
-    applyDefaultsChange,
     projectConflictError,
     projectInvalidPathError,
     projectNotFoundError,
@@ -33,6 +34,53 @@ import {
     type RegistryMap,
 } from './project-read-tools.js'
 import type { UpdateProjectSchemaMcp } from './schemas.js'
+
+/** Rewrites/clears session defaults (including `workspace` / `defaultProject` aliases) that pointed at a renamed/deleted project. */
+export function applyDefaultsChange(
+    target: { defaultWorkspaceId?: string | undefined; defaultProjectNumber?: number | undefined },
+    change: RegistryKeyChange | undefined
+): void {
+    if (change === undefined) return
+    const rec = target as Record<string, unknown>
+    const effectiveWs =
+        typeof target.defaultWorkspaceId === 'string'
+            ? target.defaultWorkspaceId
+            : typeof rec['workspace'] === 'string'
+              ? rec['workspace']
+              : undefined
+    const effectiveProj =
+        typeof target.defaultProjectNumber === 'number'
+            ? target.defaultProjectNumber
+            : parsePositiveProjectNumber(
+                  typeof rec['defaultProject'] === 'number' || typeof rec['defaultProject'] === 'string'
+                      ? rec['defaultProject']
+                      : undefined
+              )
+    const matchesWs = effectiveWs?.trim().toLowerCase() === change.from.toLowerCase()
+    const matchesProj =
+        change.previousProjectNumber !== undefined && effectiveProj === change.previousProjectNumber
+    if (!matchesWs && !matchesProj) return
+    if (change.to !== undefined) {
+        if (matchesWs) {
+            target.defaultWorkspaceId = change.to
+            Reflect.deleteProperty(rec, 'workspace')
+        }
+        if (typeof change.projectNumber === 'number') {
+            target.defaultProjectNumber = change.projectNumber
+            Reflect.deleteProperty(rec, 'defaultProject')
+        } else if (change.projectNumber === null) {
+            delete target.defaultProjectNumber
+            Reflect.deleteProperty(rec, 'defaultProject')
+        }
+    } else {
+        if (matchesWs) {
+            delete target.defaultWorkspaceId
+            Reflect.deleteProperty(rec, 'workspace')
+        }
+        delete target.defaultProjectNumber
+        Reflect.deleteProperty(rec, 'defaultProject')
+    }
+}
 
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -72,43 +120,28 @@ export function omitRegistryKey<T extends ProjectRegistryEntry>(
     return omitRegistryEntries(registry, [keyToRemove])
 }
 
-/**
- * [INVARIANT] Merge `liveRegistry` (Layer 1/2 CLI/env + live mutations) with `diskRegistry`
- * (Layer 3 `config.json`) so higher-precedence `liveRegistry` entries win on case-folded key
- * or `project_number` collisions instead of letting stale disk entries overwrite live paths or
- * create duplicate `project_number` invariants.
- */
-export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
-    liveRegistry: Record<string, T>,
-    diskRegistry: Record<string, T>
-): Record<string, T> {
-    const merged = createNullProtoRecord<T>()
-    const seenLowerKeys = new Set<string>()
-    const seenProjectNumbers = new Set<number>()
-
-    for (const key in liveRegistry) {
-        if (!Object.hasOwn(liveRegistry, key) || PROTO_KEYS.has(key)) continue
-        const val = liveRegistry[key]
+/** Validate untrusted disk `projectRegistry` entries against key/number invariants and `allowedRoots`. */
+export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: number }>(
+    rawRegistry: Record<string, T> | undefined,
+    allowedRoots?: string[]
+): Record<string, T> | undefined {
+    if (rawRegistry === undefined) return undefined
+    const out = createNullProtoRecord<T>()
+    for (const key in rawRegistry) {
+        if (!Object.hasOwn(rawRegistry, key) || PROTO_KEYS.has(key)) continue
+        if (key.trim() === '' || isForbiddenProjectKey(key)) continue
+        const val = rawRegistry[key]
         if (val === undefined) continue
-        merged[key] = val
-        seenLowerKeys.add(key.toLowerCase())
-        const num = resolveEntryNumber(val)
-        if (num !== undefined) seenProjectNumbers.add(num)
+        if (
+            val.project_number !== undefined &&
+            (!Number.isSafeInteger(val.project_number) || val.project_number <= 0)
+        ) {
+            continue
+        }
+        if (val.path !== '' && !isValidProjectPath(val.path, allowedRoots)) continue
+        out[key] = val
     }
-
-    for (const key in diskRegistry) {
-        if (!Object.hasOwn(diskRegistry, key) || PROTO_KEYS.has(key)) continue
-        const val = diskRegistry[key]
-        if (val === undefined) continue
-        if (seenLowerKeys.has(key.toLowerCase())) continue
-        const num = resolveEntryNumber(val)
-        if (num !== undefined && seenProjectNumbers.has(num)) continue
-        merged[key] = val
-        seenLowerKeys.add(key.toLowerCase())
-        if (num !== undefined) seenProjectNumbers.add(num)
-    }
-
-    return merged
+    return out
 }
 
 /** Validate `pairStoredScope` before writing `config.json` so invalid pairings never desync disk vs memory. */

@@ -37,7 +37,7 @@ export interface GitAncestrySnapshot {
     treeBySha: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-const IMMUTABLE_TREE_CACHE = new Map<string, ReadonlySet<string> | null>()
+const IMMUTABLE_TREE_CACHE = new Map<string, ReadonlySet<string>>()
 const INFLIGHT_TREE_READS = new Map<string, Promise<ReadonlySet<string> | null>>()
 
 function parseNameStatusTokens(filesBlock: string): {
@@ -106,7 +106,7 @@ export async function verifyGitCommitShaAsync(cwd: string, rawSha: string): Prom
     }
 }
 
-function setImmutableTreeCache(cacheKey: string, value: ReadonlySet<string> | null): void {
+function setImmutableTreeCache(cacheKey: string, value: ReadonlySet<string>): void {
     if (IMMUTABLE_TREE_CACHE.size >= MAX_TREE_CACHE_ENTRIES) {
         const oldest = IMMUTABLE_TREE_CACHE.keys().next().value
         if (oldest !== undefined) IMMUTABLE_TREE_CACHE.delete(oldest)
@@ -121,11 +121,13 @@ async function readGitTreeFilesAtShaAsync(
     const normalizedRoot = path.resolve(cwd)
     const isFullSha = HEX_SHA_40_RE.test(sha)
     const cacheKey = `${normalizedRoot}\0${sha}`
-    if (isFullSha && IMMUTABLE_TREE_CACHE.has(cacheKey)) {
-        const hit = IMMUTABLE_TREE_CACHE.get(cacheKey) ?? null
-        IMMUTABLE_TREE_CACHE.delete(cacheKey)
-        IMMUTABLE_TREE_CACHE.set(cacheKey, hit)
-        return hit
+    if (isFullSha) {
+        const hit = IMMUTABLE_TREE_CACHE.get(cacheKey)
+        if (hit !== undefined) {
+            IMMUTABLE_TREE_CACHE.delete(cacheKey)
+            IMMUTABLE_TREE_CACHE.set(cacheKey, hit)
+            return hit
+        }
     }
     const inflight = INFLIGHT_TREE_READS.get(cacheKey)
     if (inflight !== undefined) return inflight
@@ -147,7 +149,7 @@ async function readGitTreeFilesAtShaAsync(
             if (isFullSha) setImmutableTreeCache(cacheKey, files)
             return files
         } catch {
-            if (isFullSha) setImmutableTreeCache(cacheKey, null)
+            // [INVARIANT] Never negative-cache transient ls-tree timeouts/EAGAIN errors permanently.
             return null
         } finally {
             INFLIGHT_TREE_READS.delete(cacheKey)
@@ -305,6 +307,9 @@ export async function buildGitAncestrySnapshotAsync(
     const shaList = Array.from(distinctShas)
     const treeBySha = new Map<string, ReadonlySet<string>>()
     await populateTreeBatchesAsync(cwd, shaList, 0, treeBySha)
+    if (headSha !== null && !treeBySha.has(headSha)) {
+        throw new Error(`Failed to read Git tree at HEAD ${headSha}`)
+    }
     return {
         headSha,
         commits,

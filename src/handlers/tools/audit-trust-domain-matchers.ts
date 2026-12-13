@@ -214,3 +214,85 @@ export function walkTrackedPathAndTouches(
     }
     return { trackedPath, semanticTouches, truncated: false }
 }
+
+/**
+ * True when a `critical === 0` run covers `filePath` (directly or via rename walkback),
+ * superseding older `openCounts.critical > 0` runs on that path even if `filePath` was added later
+ * or the newer run's SHA left `--first-parent` ancestry.
+ */
+export function runClearsCriticalForFile(
+    run: AuditRunRecord,
+    filePath: string,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedSet: ReadonlySet<string>,
+    index?: AncestryIndex
+): boolean {
+    if (run.openCounts.critical > 0) return false
+    if (runCoversFilePath(run, filePath)) return true
+    if (run.scopePaths.includes('*')) return true
+    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
+    const preTruncated = index !== undefined && runIdx >= 0 && index.earliestTruncatedIdx < runIdx
+    if (runIdx < 0 || preTruncated) return false
+    const walked = walkTrackedPathAndTouches(filePath, runIdx, snapshot, pendingModifiedSet, index)
+    return !walked.truncated && runCoversFilePath(run, walked.trackedPath)
+}
+
+/** True when every scope prefix of `critRun` is covered by at least one newer `critical === 0` run. */
+export function isCriticalRunSuperseded(
+    critRun: Pick<AuditRunRecord, 'scopePaths'>,
+    newerClearRuns: readonly Pick<AuditRunRecord, 'scopePaths'>[]
+): boolean {
+    if (newerClearRuns.length === 0) return false
+    if (newerClearRuns.some((nr) => nr.scopePaths.includes('*'))) return true
+    if (critRun.scopePaths.includes('*')) return false
+    return critRun.scopePaths.every((sp) =>
+        newerClearRuns.some((nr) => nr.scopePaths.some((nsp) => scopePathCoversFile(nsp, sp)))
+    )
+}
+
+/** True when `candidates` (ordered newest-first) contains an un-superseded `openCounts.critical > 0` run. */
+export function hasActiveCriticalInCandidates(candidates: readonly AuditRunRecord[]): boolean {
+    const newerClearRuns: AuditRunRecord[] = []
+    for (const run of candidates) {
+        if (run.openCounts.critical === 0) {
+            newerClearRuns.push(run)
+        } else if (!isCriticalRunSuperseded(run, newerClearRuns)) {
+            return true
+        }
+    }
+    return false
+}
+
+/** Pick the active supplementary run for `slug` without resurrecting superseded historical `critical > 0` runs. */
+export function selectActiveSupplementaryRun(
+    candidates: readonly AuditRunRecord[],
+    snapshot: GitAncestrySnapshot,
+    index: AncestryIndex
+): AuditRunRecord | undefined {
+    const newerClearRuns: AuditRunRecord[] = []
+    for (const run of candidates) {
+        if (run.openCounts.critical > 0) {
+            if (!isCriticalRunSuperseded(run, newerClearRuns)) return run
+            continue
+        }
+        if (lookupRunIdx(snapshot, run.headSha, index) >= 0) return run
+        newerClearRuns.push(run)
+    }
+    return candidates[0]
+}
+
+/** True when a supplementary `criticalBlocker` run has NOT been cleared on `filePath` by a newer clean run. */
+export function isSuppCriticalActiveForFile(
+    critRun: AuditRunRecord,
+    slugCandidates: readonly AuditRunRecord[],
+    filePath: string,
+    snapshot: GitAncestrySnapshot,
+    pendingSet: ReadonlySet<string>,
+    index: AncestryIndex
+): boolean {
+    for (const cand of slugCandidates) {
+        if (cand === critRun) break
+        if (runClearsCriticalForFile(cand, filePath, snapshot, pendingSet, index)) return false
+    }
+    return true
+}

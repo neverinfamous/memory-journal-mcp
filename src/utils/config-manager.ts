@@ -225,12 +225,14 @@ export class ConfigManager extends EventEmitter {
             restoreProvenance(provenance, prevProvenance)
             this.applyProvenanceFlags(provenance)
         } else if (persist && this.configFilePath && persistError === undefined) {
+            const provenance = this.provenanceView()
             syncPersistedLastFileValues(
                 nextConfig,
-                this.provenanceView(),
+                provenance,
                 this.lastFileBriefingValues,
                 this.lastFileNonBriefing
             )
+            this.applyProvenanceFlags(provenance)
         } else if (!persist && options !== undefined && 'syncedDiskProjectRegistry' in options) {
             syncExternalDiskRegistrySnapshot(
                 options.syncedDiskProjectRegistry,

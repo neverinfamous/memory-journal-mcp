@@ -38,6 +38,7 @@ import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit
 import {
     assertValidProjectedScope,
     coerceRegistryProjectNumber,
+    filterValidDiskRegistry,
     invalidProjectNumber,
     invalidProjectPathSuggestion,
     mergeLiveAndDiskRegistry,
@@ -70,7 +71,12 @@ function saveConfig(
     if (change !== undefined) {
         applyDefaultsChange(diskConfig, change)
     }
-    const effectiveRegistry = inMemoryRegistry ?? readRegistryObject(diskConfig['projectRegistry'])
+    const effectiveRegistry =
+        inMemoryRegistry ??
+        filterValidDiskRegistry(
+            readRegistryObject(diskConfig['projectRegistry']),
+            context?.config?.allowedIoRoots
+        )
     if (effectiveRegistry !== undefined) {
         assertValidProjectedScope(context, effectiveRegistry, change)
     }
@@ -149,7 +155,8 @@ function handleRegisterProject(
     }
 
     const diskConfig = loadConfig(context)
-    const diskRegistry: RegistryMap = readRegistryObject(diskConfig['projectRegistry']) ?? {}
+    const diskRegistry: RegistryMap =
+        filterValidDiskRegistry(readRegistryObject(diskConfig['projectRegistry']), allowedRoots) ?? {}
     const liveRegistry = readLiveProjectRegistry(context)
     const mergedRegistry = mergeLiveAndDiskRegistry(liveRegistry, diskRegistry)
 
@@ -205,7 +212,8 @@ function handleUpdateProject(
 ): Record<string, unknown> {
     const parsed = UpdateProjectSchemaMcp.parse(params)
     const diskConfig = loadConfig(context)
-    const diskRegistry: RegistryMap = readRegistryObject(diskConfig['projectRegistry']) ?? {}
+    const diskRegistry: RegistryMap =
+        filterValidDiskRegistry(readRegistryObject(diskConfig['projectRegistry']), allowedRoots) ?? {}
     const liveRegistry = readLiveProjectRegistry(context)
     const mergedRegistry = mergeLiveAndDiskRegistry(liveRegistry, diskRegistry)
 
@@ -270,14 +278,19 @@ function handleUpdateProject(
     }
 }
 
-function handleDeleteProject(params: unknown, context: ToolContext): Record<string, unknown> {
+function handleDeleteProject(
+    params: unknown,
+    context: ToolContext,
+    allowedRoots?: string[]
+): Record<string, unknown> {
     const parsed = DeleteProjectSchemaMcp.parse(params)
     const cleanName = parsed.name.trim()
     if (cleanName === '' || isForbiddenProjectKey(cleanName)) {
         return projectInvalidNameError(parsed.name)
     }
     const diskConfig = loadConfig(context)
-    const diskRegistry: RegistryMap = readRegistryObject(diskConfig['projectRegistry']) ?? {}
+    const diskRegistry: RegistryMap =
+        filterValidDiskRegistry(readRegistryObject(diskConfig['projectRegistry']), allowedRoots) ?? {}
     const liveRegistry = readLiveProjectRegistry(context)
     const mergedRegistry = mergeLiveAndDiskRegistry(liveRegistry, diskRegistry)
 
@@ -367,7 +380,7 @@ export function getProjectTools(context: ToolContext): ToolDefinition[] {
             },
             handler: (params: unknown) => {
                 try {
-                    return Promise.resolve(handleDeleteProject(params, context))
+                    return Promise.resolve(handleDeleteProject(params, context, allowedRoots))
                 } catch (err) {
                     return Promise.resolve(formatHandlerError(err))
                 }
