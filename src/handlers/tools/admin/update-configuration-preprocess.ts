@@ -1,3 +1,4 @@
+import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
@@ -118,71 +119,72 @@ function sameConfigScopeValue(
     return leftNum !== undefined && leftNum === rightNum
 }
 
+const UPDATE_CONFIG_SNAKE_TARGETS = new Set(UPDATE_CONFIG_CAMEL_KEY_MAP.map(([, snakeKey]) => snakeKey))
+
+function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
+    const legacyPrKeys: string[] = []
+    for (const k of Object.keys(obj)) {
+        const snakeKey = toSnakeCaseKey(k)
+        if (snakeKey === 'briefing_pr_count') {
+            legacyPrKeys.push(k)
+            continue
+        }
+        if (k !== snakeKey && UPDATE_CONFIG_SNAKE_TARGETS.has(snakeKey)) {
+            const aliasVal = obj[k]
+            const snakeVal = obj[snakeKey]
+            if (snakeVal === undefined) {
+                if (aliasVal !== undefined) obj[snakeKey] = aliasVal
+                Reflect.deleteProperty(obj, k)
+            } else if (aliasVal === undefined || sameNormalizedConfigAliasValue(snakeKey, snakeVal, aliasVal)) {
+                Reflect.deleteProperty(obj, k)
+            }
+            continue
+        }
+        const snakeScope =
+            snakeKey === 'workspace_id' || k === 'workspace'
+                ? 'workspace_id'
+                : snakeKey === 'project_number' || snakeKey === 'project_id'
+                  ? 'project_number'
+                  : undefined
+        if (snakeScope !== undefined && k !== snakeScope) {
+            const aliasVal = obj[k]
+            const snakeVal = obj[snakeScope]
+            const snakeBlank = typeof snakeVal === 'string' && snakeVal.trim() === ''
+            const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
+            if (snakeVal === undefined || (snakeBlank && aliasVal !== undefined && !aliasBlank)) {
+                if (aliasVal !== undefined) obj[snakeScope] = aliasVal
+                Reflect.deleteProperty(obj, k)
+            } else if (aliasVal === undefined || sameConfigScopeValue(snakeScope, snakeVal, aliasVal)) {
+                Reflect.deleteProperty(obj, k)
+            }
+        }
+    }
+    if (legacyPrKeys.length === 0) return
+    const definedLegacyVals = legacyPrKeys.map((k) => obj[k]).filter((v) => v !== undefined)
+    const firstLegacy = definedLegacyVals[0]
+    const legacyConflict =
+        firstLegacy !== undefined &&
+        definedLegacyVals.some((v) => !sameNormalizedConfigAliasValue('briefing_prs', firstLegacy, v))
+    if (!legacyConflict) {
+        if (obj['briefing_prs'] === undefined && firstLegacy !== undefined) {
+            obj['briefing_prs'] = firstLegacy
+        }
+        for (const k of legacyPrKeys) Reflect.deleteProperty(obj, k)
+    }
+}
+
 export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Record<string, unknown> {
     const obj: Record<string, unknown> = { ...layer }
-    for (const [camelKey, snakeKey] of UPDATE_CONFIG_CAMEL_KEY_MAP) {
-        if (!Object.hasOwn(obj, camelKey)) continue
-        const camelVal = obj[camelKey]
-        const snakeVal = obj[snakeKey]
-        if (snakeVal === undefined) {
-            if (camelVal !== undefined) obj[snakeKey] = camelVal
-            Reflect.deleteProperty(obj, camelKey)
-        } else if (
-            camelVal === undefined ||
-            sameNormalizedConfigAliasValue(snakeKey, snakeVal, camelVal)
-        ) {
-            Reflect.deleteProperty(obj, camelKey)
-        }
-    }
-
-    for (const [aliasScope, snakeScope] of [
-        ['workspaceId', 'workspace_id'],
-        ['workspace', 'workspace_id'],
-        ['projectNumber', 'project_number'],
-        ['project_id', 'project_number'],
-        ['projectId', 'project_number'],
-    ] as const) {
-        if (!Object.hasOwn(obj, aliasScope)) continue
-        const aliasVal = obj[aliasScope]
-        const snakeVal = obj[snakeScope]
-        const snakeBlank = typeof snakeVal === 'string' && snakeVal.trim() === ''
-        const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
-        if (snakeVal === undefined || (snakeBlank && aliasVal !== undefined && !aliasBlank)) {
-            if (aliasVal !== undefined) obj[snakeScope] = aliasVal
-            Reflect.deleteProperty(obj, aliasScope)
-        } else if (aliasVal === undefined || sameConfigScopeValue(snakeScope, snakeVal, aliasVal)) {
-            Reflect.deleteProperty(obj, aliasScope)
-        }
-    }
-
-    const hasLegacySnake = Object.hasOwn(obj, 'briefing_pr_count')
-    const hasLegacyCamel = Object.hasOwn(obj, 'briefingPrCount')
-    // [INVARIANT] Conflicting legacy spellings in one layer fail closed (both keys stay so `.strict()`
-    // rejects); a legacy value alongside explicit `briefing_prs` still yields to `briefing_prs`,
-    // matching CLI/startup precedence.
-    const legacyConflict =
-        hasLegacySnake &&
-        hasLegacyCamel &&
-        obj['briefing_pr_count'] !== undefined &&
-        obj['briefingPrCount'] !== undefined &&
-        !sameNormalizedConfigAliasValue('briefing_prs', obj['briefing_pr_count'], obj['briefingPrCount'])
-    if ((hasLegacySnake || hasLegacyCamel) && !legacyConflict) {
-        const legacyVal =
-            obj['briefing_pr_count'] !== undefined
-                ? obj['briefing_pr_count']
-                : obj['briefingPrCount']
-        if (obj['briefing_prs'] === undefined && legacyVal !== undefined) {
-            obj['briefing_prs'] = legacyVal
-        }
-        if (hasLegacySnake) Reflect.deleteProperty(obj, 'briefing_pr_count')
-        if (hasLegacyCamel) Reflect.deleteProperty(obj, 'briefingPrCount')
-    }
+    reconcileDynamicConfigKeyAliases(obj)
 
     if (Object.hasOwn(obj, 'filter')) {
         if (obj['tool_filter'] === undefined) {
             obj['tool_filter'] = obj['filter']
             Reflect.deleteProperty(obj, 'filter')
-        } else if (obj['filter'] === undefined || obj['tool_filter'] === obj['filter']) {
+        } else if (
+            obj['filter'] === undefined ||
+            sameNormalizedConfigAliasValue('tool_filter', obj['tool_filter'], obj['filter'])
+        ) {
             Reflect.deleteProperty(obj, 'filter')
         }
     }

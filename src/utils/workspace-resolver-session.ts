@@ -6,7 +6,12 @@
  */
 
 import { getRequestContext, type RequestContext } from './request-context.js'
-import { isForbiddenProjectKey, sameWorkspaceScope } from './workspace-registry-match.js'
+import {
+    isForbiddenProjectKey,
+    MAX_WORKSPACE_ID_LENGTH,
+    sameWorkspaceScope,
+} from './workspace-registry-match.js'
+export { MAX_WORKSPACE_ID_LENGTH }
 
 interface SessionProjectEntry {
     workspaceId?: string
@@ -62,8 +67,6 @@ function computeNextSessionEntry(
  * or agent context resource is read). Pass `null` as `projectNumber` to clear a stale number.
  * Pass `null` as `runtime` in background jobs to explicitly suppress session state mutation.
  */
-export const MAX_WORKSPACE_ID_LENGTH = 255
-
 export function setActiveSessionProject(
     workspaceId: string | undefined,
     projectNumber?: number | null,
@@ -71,14 +74,10 @@ export function setActiveSessionProject(
 ): void {
     if (runtime === null) return
 
-    const trimmedWs = typeof workspaceId === 'string' ? workspaceId.trim() : undefined
-    if (
-        trimmedWs !== undefined &&
-        trimmedWs !== '' &&
-        (trimmedWs.length > MAX_WORKSPACE_ID_LENGTH || isForbiddenProjectKey(trimmedWs))
-    ) {
+    if (typeof workspaceId === 'string' && isForbiddenProjectKey(workspaceId)) {
         return
     }
+    const trimmedWs = typeof workspaceId === 'string' ? workspaceId.trim() : undefined
     const validWs = trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined
     const clearProject = projectNumber === null
     const validProj =

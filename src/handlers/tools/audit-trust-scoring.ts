@@ -20,6 +20,7 @@ import {
     resolveEffectiveAuditProfile,
     resolveTargetFiles,
     runClearsCriticalForFile,
+    runCoversCriticalTargetForFile,
     runCoversFilePath,
     scopePathCoversFile,
     scoreSuppSlotsForFile,
@@ -76,20 +77,9 @@ function evaluateCoreRunForFile(
     const runIdx = lookupRunIdx(snapshot, run.headSha, index)
     const preTruncated = index !== undefined && runIdx >= 0 && index.earliestTruncatedIdx < runIdx
     if (run.openCounts.critical > 0) {
-        if (runCoversFilePath(run, filePath)) {
-            return { matched: true, commitsSince: 0, freshness: 0, criticalBlocker: true }
-        }
-        if (!run.scopePaths.includes('*') && runIdx >= 0 && !preTruncated) {
-            const walked = walkTrackedPathAndTouches(filePath, runIdx, snapshot, pendingModifiedSet, index)
-            if (
-                !walked.truncated &&
-                runCoversFilePath(run, walked.trackedPath) &&
-                getRunTree(snapshot, run, runIdx)?.has(walked.trackedPath) === true
-            ) {
-                return { matched: true, commitsSince: 0, freshness: 0, criticalBlocker: true }
-            }
-        }
-        return { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
+        return runCoversCriticalTargetForFile(run, filePath, snapshot, pendingModifiedSet, index)
+            ? { matched: true, commitsSince: 0, freshness: 0, criticalBlocker: true }
+            : { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
     }
     // [INVARIANT] Non-ancestor or >501-commit runs without open Critical findings must return matched: false
     // so valid older ancestor runs of the same audit_kind are not shadowed by amended/off-branch SHAs.

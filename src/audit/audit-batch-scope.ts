@@ -152,13 +152,13 @@ export function* iterAuditUriEntries(
 
 export function normalizeJournalResourceTarget(parsed: URL): { host: string; stripped: string } {
     const rawHost = parsed.hostname.toLowerCase()
-    const rawStripped = parsed.pathname.replace(/^\/+/, '').trim()
+    const rawStripped = parsed.pathname.replace(/^\/+/, '')
     if (rawHost !== 'journal') return { host: rawHost, stripped: rawStripped }
     const slashIdx = rawStripped.indexOf('/')
-    if (slashIdx <= 0) return { host: rawStripped.toLowerCase(), stripped: '' }
+    if (slashIdx <= 0) return { host: rawStripped.trim().toLowerCase(), stripped: '' }
     return {
-        host: rawStripped.slice(0, slashIdx).toLowerCase(),
-        stripped: rawStripped.slice(slashIdx + 1).trim(),
+        host: rawStripped.slice(0, slashIdx).trim().toLowerCase(),
+        stripped: rawStripped.slice(slashIdx + 1),
     }
 }
 
@@ -176,57 +176,72 @@ export function extractRepoPathFromResourceUrl(parsed: URL): string | undefined 
         return stripped
     }
     if (host === 'actions' && stripped.startsWith('recent/')) {
-        const repo = stripped.slice('recent/'.length).trim()
+        const repo = stripped.slice('recent/'.length)
         return repo.length > 0 ? repo : undefined
     }
     if (host === 'github') {
         for (const prefix of ['status/', 'milestones/']) {
             if (stripped.startsWith(prefix)) {
-                const repo = stripped.slice(prefix.length).trim()
+                const repo = stripped.slice(prefix.length)
                 return repo.length > 0 ? repo : undefined
             }
         }
     }
     if (host === 'milestones' || host === 'kanban') {
         const lastSlash = stripped.lastIndexOf('/')
-        if (lastSlash > 0 && /^\d+$/.test(stripped.slice(lastSlash + 1))) {
-            const repo = stripped.slice(0, lastSlash).trim()
+        if (lastSlash > 0) {
+            const repo = stripped.slice(0, lastSlash)
             return repo.length > 0 ? repo : undefined
         }
     }
     return undefined
 }
 
-export function extractProjectNumberFromResourceUrl(parsed: URL): number | undefined {
+export type ExtractedUriProjectSlot =
+    | { kind: 'absent' }
+    | { kind: 'invalid' }
+    | { kind: 'valid'; projectNumber: number }
+
+export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedUriProjectSlot {
     const { host, stripped } = normalizeJournalResourceTarget(parsed)
-    const segments = stripped.split('/').filter(Boolean)
+    if (stripped.length === 0) return { kind: 'absent' }
+    const segments = stripped.split('/').filter((s) => s.length > 0)
     const first = segments[0]
-    if (first === undefined) return undefined
+    if (first === undefined) return { kind: 'absent' }
+    const toSlot = (seg: string): ExtractedUriProjectSlot => {
+        const num = parseCanonicalPositiveInt(seg)
+        return num !== undefined ? { kind: 'valid', projectNumber: num } : { kind: 'invalid' }
+    }
     if (host === 'projects' && segments.length === 2 && segments[1] === 'timeline') {
-        return parseCanonicalPositiveInt(first)
+        return toSlot(first)
     }
     if (
         host === 'commits' &&
         (segments.length === 1 ||
             (segments.length === 2 && (segments[1] === 'by-issue' || segments[1] === 'by-pr')))
     ) {
-        return parseCanonicalPositiveInt(first)
+        return toSlot(first)
     }
     if (host === 'staleness' && segments.length === 1) {
-        return parseCanonicalPositiveInt(first)
+        return toSlot(first)
     }
     if (host === 'kanban') {
         const lastSegment = segments[segments.length - 1]
-        if (lastSegment !== undefined) return parseCanonicalPositiveInt(lastSegment)
+        if (lastSegment !== undefined) return toSlot(lastSegment)
     }
-    return undefined
+    return { kind: 'absent' }
 }
 
-export function decodeResourceRepoSegment(rawRepo: string | undefined): string | undefined {
+export function extractProjectNumberFromResourceUrl(parsed: URL): number | undefined {
+    const slot = extractProjectNumberSlotFromResourceUrl(parsed)
+    return slot.kind === 'valid' ? slot.projectNumber : undefined
+}
+
+export function decodeResourceRepoSegment(rawRepo: string | undefined): string | null | undefined {
     if (rawRepo === undefined) return undefined
     try {
         return decodeURIComponent(rawRepo)
     } catch {
-        return rawRepo
+        return null
     }
 }

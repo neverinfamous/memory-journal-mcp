@@ -33,13 +33,17 @@ const SENTINEL_PROJECT_KEYS: readonly string[] = ['default', 'test']
 
 const FORBIDDEN_PROJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
+/** Maximum allowed length for workspace and project registry identifiers. */
+export const MAX_WORKSPACE_ID_LENGTH = 255
+
 /** Control characters and Unicode line/paragraph separators disallowed in project names and paths. */
 export const PROJECT_KEY_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 
-/** Return true when a workspace/registry key is empty, wildcard, control-char tainted, or a prototype pollution key. */
+/** Return true when a workspace/registry key is empty, overlong (>255), wildcard, control-char tainted, or a prototype pollution key. */
 export function isForbiddenProjectKey(key: string): boolean {
     const trimmed = key.trim()
     return (
+        key.length > MAX_WORKSPACE_ID_LENGTH ||
         trimmed === '' ||
         trimmed === '*' ||
         FORBIDDEN_PROJECT_KEYS.has(trimmed) ||

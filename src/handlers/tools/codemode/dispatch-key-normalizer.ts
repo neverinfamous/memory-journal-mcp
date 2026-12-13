@@ -279,14 +279,17 @@ export function deepCamelToSnake(
             if (isConflictingRootScopeAlias(depth, snakeKey, obj[snakeKey], v)) newObj[k] = v
             continue
         }
+        const targetSlot = snakeKey === 'project_id' ? 'project_number' : snakeKey
         if (
             k !== snakeKey &&
             depth <= 1 &&
-            UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey) &&
-            Object.hasOwn(newObj, snakeKey) &&
-            newObj[snakeKey] !== undefined
+            (targetSlot === 'workspace_id' ||
+                targetSlot === 'project_number' ||
+                UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) &&
+            Object.hasOwn(newObj, targetSlot) &&
+            newObj[targetSlot] !== undefined
         ) {
-            if (v !== undefined && !Object.is(newObj[snakeKey], v)) newObj[k] = v
+            if (isConflictingRootScopeAlias(depth, snakeKey, newObj[targetSlot], v)) newObj[k] = v
             continue
         }
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {

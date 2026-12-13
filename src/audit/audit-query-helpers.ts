@@ -20,7 +20,7 @@ import {
 import {
     decodeResourceRepoSegment,
     extractBatchArgsScope,
-    extractProjectNumberFromResourceUrl,
+    extractProjectNumberSlotFromResourceUrl,
     extractRepoPathFromResourceUrl,
     firstDefinedNonBlank,
     firstNonEmptyString,
@@ -303,12 +303,13 @@ function classifyUriWorkspaceQueryParam(
 }
 
 function classifyUriPathRepoSegment(
-    decodedRepo: string | undefined
+    decodedRepo: string | null | undefined
 ): 'none' | 'invalid' | 'wildcard' | 'default' | { workspaceId: string } {
     if (decodedRepo === undefined) return 'none'
+    if (decodedRepo === null) return 'invalid'
     if (decodedRepo.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(decodedRepo)) return 'invalid'
     const trimmed = decodedRepo.trim()
-    if (trimmed.length === 0) return 'none'
+    if (trimmed.length === 0) return 'invalid'
     if (trimmed === '*') return 'wildcard'
     if (isForbiddenProjectKey(trimmed)) return 'invalid'
     if (trimmed.toLowerCase() === 'default') return 'default'
@@ -335,12 +336,14 @@ function resolveUriProjectParamScope(
     explicitZeroProject: boolean
     rawProjectParam: string | undefined
 } {
-    const pathProject = extractProjectNumberFromResourceUrl(parsed)
-    const allowQueryProject = resourceHost !== 'repo-map' && !hasConflictingWsParam
+    const pathSlot = extractProjectNumberSlotFromResourceUrl(parsed)
+    const pathProject = pathSlot.kind === 'valid' ? pathSlot.projectNumber : undefined
+    const allowQueryProject =
+        resourceHost !== 'repo-map' && !hasConflictingWsParam && pathSlot.kind !== 'invalid'
     const projParam = resourceHost !== 'repo-map' ? parsed.searchParams.get('project_number') : null
     const trimmedProj = projParam?.trim()
     let projectNumber: number | undefined
-    let explicitInvalidProject = false
+    let explicitInvalidProject = pathSlot.kind === 'invalid'
     let explicitBlankProject = false
     let explicitZeroProject = false
     let rawProjectParam: string | undefined

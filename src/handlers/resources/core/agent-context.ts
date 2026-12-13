@@ -163,6 +163,12 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
     const match = /^memory:\/\/(?:agent-context|agent-id)(?:\/(.+))?$/.exec(getBaseUri(uri))
     const rawRepo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (rawRepo !== undefined && rawRepo.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
+        )
+    }
     const trimmedRepo = rawRepo?.trim()
     if (
         trimmedRepo?.toLowerCase() === 'default' &&

@@ -15,16 +15,18 @@ const READ_ONLY_PROJECT_FILTER_METHODS_LOWER = new Set(
 )
 
 const HAS_UPPER_RE = /[A-Z]/
-const UPPER_LETTER_RE = /[A-Z]/g
 const SNAKE_KEY_CACHE = new Map<string, string>()
 const MAX_SNAKE_KEY_CACHE = 512
 
-/** Convert camelCase object keys to snake_case using a fixed-size bounded Map cache. */
+/** Convert camelCase/PascalCase/UPPER_SNAKE object keys to snake_case using a fixed-size bounded Map cache. */
 export function toSnakeCaseKey(key: string): string {
     if (!HAS_UPPER_RE.test(key)) return key
     const cached = SNAKE_KEY_CACHE.get(key)
     if (cached !== undefined) return cached
-    const converted = key.replace(UPPER_LETTER_RE, (letter) => `_${letter.toLowerCase()}`)
+    const converted = key
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        .toLowerCase()
     if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
         SNAKE_KEY_CACHE.set(key, converted)
     }

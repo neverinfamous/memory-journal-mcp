@@ -221,9 +221,32 @@ export function walkTrackedPathAndTouches(
 }
 
 /**
- * True when a `critical === 0` run covers `filePath` (directly or via rename walkback),
- * superseding older `openCounts.critical > 0` runs on that path even if `filePath` was added later
- * or the newer run's SHA left `--first-parent` ancestry.
+ * Symmetric path-coverage predicate for both `openCounts.critical === 0` clearing runs and
+ * `openCounts.critical > 0` blocking runs: walks `filePath` back to `runIdx` when untruncated
+ * ancestry is available so renames into/out of `run.scopePaths` evaluate against the file's
+ * path at `run.headSha` (while brand-new files keep `walked.trackedPath === filePath`).
+ */
+export function runCoversCriticalTargetForFile(
+    run: AuditRunRecord,
+    filePath: string,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedSet: ReadonlySet<string>,
+    index?: AncestryIndex
+): boolean {
+    if (run.scopePaths.includes('*')) return true
+    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
+    if (runIdx < 0) return runCoversFilePath(run, filePath)
+    const preTruncated = index !== undefined && index.earliestTruncatedIdx < runIdx
+    if (preTruncated) return runCoversFilePath(run, filePath)
+    const walked = walkTrackedPathAndTouches(filePath, runIdx, snapshot, pendingModifiedSet, index)
+    return walked.truncated
+        ? runCoversFilePath(run, filePath)
+        : runCoversFilePath(run, walked.trackedPath)
+}
+
+/**
+ * True when a `critical === 0` run covers `filePath` (via historical rename walkback),
+ * superseding older `openCounts.critical > 0` runs on that path.
  */
 export function runClearsCriticalForFile(
     run: AuditRunRecord,
@@ -232,14 +255,10 @@ export function runClearsCriticalForFile(
     pendingModifiedSet: ReadonlySet<string>,
     index?: AncestryIndex
 ): boolean {
-    if (run.openCounts.critical > 0) return false
-    if (run.scopePaths.includes('*')) return true
-    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
-    if (runIdx < 0) return runCoversFilePath(run, filePath)
-    const preTruncated = index !== undefined && index.earliestTruncatedIdx < runIdx
-    if (preTruncated) return false
-    const walked = walkTrackedPathAndTouches(filePath, runIdx, snapshot, pendingModifiedSet, index)
-    return !walked.truncated && runCoversFilePath(run, walked.trackedPath)
+    return (
+        run.openCounts.critical === 0 &&
+        runCoversCriticalTargetForFile(run, filePath, snapshot, pendingModifiedSet, index)
+    )
 }
 
 /** True when every scope prefix of `critRun` is covered by at least one newer `critical === 0` run. */
@@ -364,10 +383,9 @@ export function scoreSuppSlotsForFile(
             if (cand === undefined) continue
             if (cand.run.openCounts.critical > 0) {
                 if (criticalCleared) continue
-                const covered =
-                    runCoversFilePath(cand.run, filePath) ||
-                    fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)
-                if (!covered) continue
+                if (!runCoversCriticalTargetForFile(cand.run, filePath, snapshot, pendingSet, index)) {
+                    continue
+                }
                 critical = true
                 recordKindStatMatch(stats, ci, cand.run, 0, 0, 0, true)
                 break

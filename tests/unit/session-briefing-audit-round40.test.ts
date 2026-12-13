@@ -9,6 +9,7 @@ import { buildServerOptions } from '../../src/cli/server-options-builder.js'
 import {
     resolveUnconflictedDefaultProject,
     resolveUnconflictedDefaultWorkspace,
+    validateProjectRegistryObject,
 } from '../../src/cli/server-options-parsers.js'
 import { requestContextStorage } from '../../src/utils/request-context.js'
 import { CORE_HELP } from '../../src/constants/instructions/core.js'
@@ -52,6 +53,7 @@ import {
 } from '../../src/handlers/resources/core/briefing/vector-notice.js'
 import { healIncomingToolCallParams } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
 import { deepCamelToSnake as deepDispatchCamelToSnake } from '../../src/handlers/tools/codemode/dispatch-key-normalizer.js'
+import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
 import { updateConfigurationSchema } from '../../src/handlers/tools/admin/update_configuration.js'
 import { mapResourceReadError } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -1858,8 +1860,9 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 /255 characters/
             )
         }
-        setActiveSessionProject(overlong, 5)
-        expect(getActiveSessionProject().workspaceId).toBeUndefined()
+        const p10Rt = {}
+        setActiveSessionProject(overlong, 5, p10Rt)
+        expect(getActiveSessionProject(p10Rt).workspaceId).toBeUndefined()
 
         const valid200 = 'v'.repeat(200)
         const ac200 = await readResource(
@@ -1870,5 +1873,166 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             } as never
         )
         expect(String((ac200 as { data: unknown }).data)).toContain(`Workspace ID: ${valid200}`)
+    })
+
+    it('Pass 11 A/B/D: keeps superseded scoped critical runs cleared on renamed-in files & truncated commits, preserves Code Mode scope alias conflicts, enforces <=255 registry keys, and hardens URI path audit scope', async () => {
+        // 1. B-1: moving a clean file into an already-cleared directory or committing >500 truncated files must NOT resurrect superseded scoped critical runs
+        const rCritAuth = db.recordAuditRun({
+            workspaceId: 'p11-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/auth'],
+            headSha: '1'.repeat(40),
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const rFixAuth = db.recordAuditRun({
+            workspaceId: 'p11-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/auth'],
+            headSha: '2'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const rCritDoc = db.recordAuditRun({
+            workspaceId: 'p11-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'supplementary',
+            scopePaths: ['docs'],
+            headSha: '1'.repeat(40),
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const rFixDoc = db.recordAuditRun({
+            workspaceId: 'p11-repo',
+            projectNumber: 5,
+            auditKind: 'doc-audit',
+            tier: 'supplementary',
+            scopePaths: ['docs'],
+            headSha: '2'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const moveCleanSnap = {
+            headSha: '3'.repeat(40),
+            commits: [
+                {
+                    sha: '3'.repeat(40),
+                    subject: 'refactor: move clean helper into auth',
+                    nonSemantic: false,
+                    files: [{ file: 'src/auth/helper.ts', oldFile: 'src/utils/helper.ts' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '2'.repeat(40),
+                    subject: 'fix: resolve auth & doc findings',
+                    nonSemantic: false,
+                    files: [{ file: 'src/auth/login.ts' }, { file: 'docs/guide.md' }],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '1'.repeat(40),
+                    subject: 'feat: base',
+                    nonSemantic: false,
+                    files: [
+                        { file: 'src/auth/login.ts' },
+                        { file: 'src/utils/helper.ts' },
+                        { file: 'docs/guide.md' },
+                    ],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['src/auth/login.ts', 'src/auth/helper.ts', 'docs/guide.md']),
+            treeBySha: new Map([
+                ['3'.repeat(40), new Set(['src/auth/login.ts', 'src/auth/helper.ts', 'docs/guide.md'])],
+                ['2'.repeat(40), new Set(['src/auth/login.ts', 'src/utils/helper.ts', 'docs/guide.md'])],
+                ['1'.repeat(40), new Set(['src/auth/login.ts', 'src/utils/helper.ts', 'docs/guide.md'])],
+            ]),
+        }
+        const p11RenameEval = evaluateGitAuditTrust({
+            runs: [rFixAuth, rCritAuth, rFixDoc, rCritDoc],
+            snapshot: moveCleanSnap,
+            configuredProfile: ['doc-audit'],
+        })
+        expect(p11RenameEval.criticalBlocker).toBe(false)
+        expect(p11RenameEval.trustScore).toBeGreaterThan(0.25)
+
+        const truncatedSnap = {
+            ...moveCleanSnap,
+            commits: [
+                {
+                    sha: '3'.repeat(40),
+                    subject: 'chore: bulk commit >500 files',
+                    nonSemantic: false,
+                    files: [{ file: 'src/auth/login.ts' }],
+                    isFilesTruncated: true,
+                },
+                ...moveCleanSnap.commits.slice(1),
+            ],
+            headTreeFiles: new Set(['src/auth/login.ts', 'src/utils/helper.ts', 'docs/guide.md']),
+        }
+        const p11TruncEval = evaluateGitAuditTrust({
+            runs: [rFixAuth, rCritAuth, rFixDoc, rCritDoc],
+            snapshot: truncatedSnap,
+            configuredProfile: ['doc-audit'],
+        })
+        expect(p11TruncEval.criticalBlocker).toBe(false)
+
+        // 2. A-1 & A-2: Code Mode scope alias conflicts fail closed while coerced-equal filter/BriefingPrs pairs succeed
+        const nestedScopeConflict = deepDispatchCamelToSnake({
+            config: { WorkspaceId: 'ws-a', workspaceId: 'ws-b' },
+        })
+        expect(updateConfigurationSchema.safeParse(nestedScopeConflict).success).toBe(false)
+
+        const topProjConflict = convertKeysToSnakeCase(
+            { projectId: 3, projectNumber: 5 },
+            'updateConfiguration'
+        )
+        expect(updateConfigurationSchema.safeParse(topProjConflict).success).toBe(false)
+
+        expect(
+            updateConfigurationSchema.parse({ tool_filter: 'full', filter: ' full ' }).tool_filter
+        ).toBe('full')
+        const pascalCoerced = convertKeysToSnakeCase(
+            { briefing_prs: 5, BriefingPrs: '5' },
+            'updateConfiguration'
+        )
+        expect(updateConfigurationSchema.parse(pascalCoerced).briefing_prs).toBe(5)
+
+        // 3. A-3, D-1 & D-2: >255 registry keys rejected; pre-trim agent-context/default & setActiveSessionProject guard
+        expect(() =>
+            validateProjectRegistryObject({ ['w'.repeat(256)]: { path: tmpDir, project_number: 7 } })
+        ).toThrow()
+
+        await expect(
+            readResource(`memory://agent-context/${'%20'.repeat(250)}default`, { db } as never)
+        ).rejects.toThrow(/255 characters/)
+
+        const p11Rt = {}
+        setActiveSessionProject('repo-valid', 5, p11Rt)
+        setActiveSessionProject('   ', 9, p11Rt)
+        setActiveSessionProject('\nrepo-bad', 9, p11Rt)
+        setActiveSessionProject('   ' + 'w'.repeat(254), 9, p11Rt)
+        expect(getActiveSessionProject(p11Rt)).toEqual({ workspaceId: 'repo-valid', projectNumber: 5 })
+
+        // 4. D-3 & D-4: %20, malformed %XX, and /0 URI path slots suppress active-session & query overrides in audit scope
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'Repo-A', projectNumber: 5 } } as never
+        expect(extractAuditScopeFromUri('memory://briefing/%20', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://briefing/%20?workspace_id=spoof', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://briefing/%E0%A4%A', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://projects/0/timeline', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://projects/0/timeline?project_number=9', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://staleness/0', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://kanban/repo-a/0', reqCtx)).toEqual({
+            workspaceId: 'repo-a',
+        })
     })
 })

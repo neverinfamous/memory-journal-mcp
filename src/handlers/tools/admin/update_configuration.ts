@@ -96,7 +96,7 @@ export const updateConfigurationSchemaMcp = z.preprocess(
                 .optional()
                 .describe('Show graph/git pivots (entry link degree, commit→entry refs, active threads) in the briefing'),
             project_number: relaxedNumber().optional(),
-            workspace_id: z.string().optional(),
+            workspace_id: z.string().max(255).optional(),
         })
         .strict()
         .describe(

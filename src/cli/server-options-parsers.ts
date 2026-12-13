@@ -46,7 +46,7 @@ export function assertAdditionalTeamDbIsNotSymlink(
 }
 
 const PROJECT_REGISTRY_SCHEMA = z.record(
-    z.string(),
+    z.string().max(255),
     z
         .object({
             path: z.string().min(1),
