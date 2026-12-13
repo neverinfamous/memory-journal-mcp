@@ -12,6 +12,7 @@ import {
 import { BIG_FOUR_CORE_AUDITS } from '../../../tools/audit-trust-schemas.js'
 import type { BriefingConfig } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
 import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../../../utils/workspace-resolver.js'
 import { resolveProjectRootAsync } from './system-section-helpers.js'
 
@@ -200,8 +201,9 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         effectiveRoot !== null
             ? (await readFastGitHeadTokenAsync(effectiveRoot)) || (params.headHashHint ?? '')
             : (params.headHashHint ?? '')
+    const lane = getRequestContext()?.useTestDb === true ? 'test' : 'primary'
     const dbPathKey = params.db.getDbPath?.() ?? ''
-    const cacheKey = `${dbPathKey}\0${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${headToken}`
+    const cacheKey = `${lane}\0${dbPathKey}\0${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${headToken}`
     const cached = getCachedAssurance(params.db, cacheKey)
     if (cached !== undefined) {
         params.signalStarted()

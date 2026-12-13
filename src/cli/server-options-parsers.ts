@@ -282,11 +282,13 @@ export function resolveUnconflictedDefaultProject(
     const matched = entries.find(([key]) => key.toLowerCase() === lowerWs)
     if (matched !== undefined) {
         const regNum = matched[1].project_number
-        return regNum !== undefined && regNum !== null && regNum !== defaultProjectNumber
-            ? undefined
-            : defaultProjectNumber
+        if (regNum !== undefined && regNum !== null) {
+            return regNum !== defaultProjectNumber ? undefined : defaultProjectNumber
+        }
     }
-    const collidesOther = entries.some(([, entry]) => entry.project_number === defaultProjectNumber)
+    const collidesOther = entries.some(
+        ([key, entry]) => key.toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
+    )
     return collidesOther ? undefined : defaultProjectNumber
 }
 
@@ -314,11 +316,13 @@ export function resolveUnconflictedDefaultWorkspace(
     const matched = entries.find(([key]) => key.toLowerCase() === lowerWs)
     if (matched !== undefined) {
         const regNum = matched[1].project_number
-        return regNum !== undefined && regNum !== null && regNum !== defaultProjectNumber
-            ? undefined
-            : defaultWorkspaceId
+        if (regNum !== undefined && regNum !== null) {
+            return regNum !== defaultProjectNumber ? undefined : defaultWorkspaceId
+        }
     }
-    const collidesOther = entries.some(([, entry]) => entry.project_number === defaultProjectNumber)
+    const collidesOther = entries.some(
+        ([key, entry]) => key.toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
+    )
     return collidesOther ? undefined : defaultWorkspaceId
 }
 

@@ -1,4 +1,5 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 export {
     fenceUntrustedInline,
     sliceUntrustedInline,
@@ -12,7 +13,7 @@ export function safeDecodeUriSegment(raw: string): string {
     } catch {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            `Malformed percent-encoding in resource URI segment: ${raw}`
+            `Malformed percent-encoding in resource URI segment: ${sanitizeDisplayIdentifier(raw, 64)}`
         )
     }
     if (/[\p{Cc}\u2028\u2029]/u.test(decoded)) {

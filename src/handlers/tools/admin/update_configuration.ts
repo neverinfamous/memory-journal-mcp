@@ -303,10 +303,8 @@ export function handleUpdateConfiguration(
     }
     if (applyScopeConfigurationUpdate(args, newBc, config, updatedKeys)) {
         bcChanged = true
-        if (args.workspace_id !== undefined || newBc.defaultWorkspaceId !== undefined) {
+        if (args.workspace_id !== undefined || args.project_number !== undefined) {
             mutatedFields.defaultWorkspaceId = true
-        }
-        if (args.project_number !== undefined || args.workspace_id !== undefined) {
             mutatedFields.defaultProjectNumber = true
         }
     }

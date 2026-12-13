@@ -384,7 +384,7 @@ function resolveStartupProjectRegistry(
             let fileReg: ServerOptions['projectRegistry']
             if (resolver.hasConfigFileKey('projectRegistry')) {
                 try {
-                    fileReg = validateProjectRegistryObject(resolver.resolve('projectRegistry'))
+                    fileReg = validateProjectRegistryObject(resolver.getConfigFileValue('projectRegistry'))
                 } catch (err) {
                     logger.warning('Ignoring invalid projectRegistry in startup config file', {
                         module: 'ServerOptions',

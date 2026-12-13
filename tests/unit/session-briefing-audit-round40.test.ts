@@ -5,6 +5,12 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
+import { buildServerOptions } from '../../src/cli/server-options-builder.js'
+import {
+    resolveUnconflictedDefaultProject,
+    resolveUnconflictedDefaultWorkspace,
+} from '../../src/cli/server-options-parsers.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 import { CORE_HELP } from '../../src/constants/instructions/core.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import {
@@ -1384,5 +1390,103 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         } finally {
             bleedMgr.close()
         }
+    })
+
+    it('Pass 7 A/B/D: clears unnumbered registry scope collisions, short-circuits shadowed dbPath, isolates :memory: test-db assurance lane, and rejects leading-newline session_id', async () => {
+        // 1. A-1: Unnumbered registered project clears colliding lower-precedence defaultProjectNumber / defaultWorkspaceId
+        const regUnnum = {
+            alpha: { path: path.join(tmpDir, 'alpha-u') },
+            beta: { path: path.join(tmpDir, 'beta-u'), project_number: 2 },
+        }
+        expect(resolveUnconflictedDefaultProject('alpha', 2, regUnnum, true, false)).toBeUndefined()
+        expect(resolveUnconflictedDefaultWorkspace('alpha', 2, regUnnum, false, true)).toBeUndefined()
+
+        // 2. A-2 & A-4: CLI --db short-circuits blank config.json dbPath, and CLI projectRegistry merges with config.json projectRegistry
+        const p7Cfg = path.join(tmpDir, 'p7-cli.json')
+        const p7Alpha = path.join(tmpDir, 'p7-alpha')
+        const p7Beta = path.join(tmpDir, 'p7-beta')
+        for (const d of [p7Alpha, p7Beta]) fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(
+            p7Cfg,
+            JSON.stringify({
+                dbPath: '',
+                testDbPath: '',
+                projectRegistry: { beta: { path: p7Beta, project_number: 2 } },
+            }),
+            'utf-8'
+        )
+        const p7Cmd = {
+            name: () => 'serve',
+            getOptionValueSource: (k: string) =>
+                k === 'db' || k === 'testDb' || k === 'projectRegistry' ? 'cli' : undefined,
+        }
+        const p7Opts = {
+            db: ':memory:',
+            testDb: ':memory:',
+            projectRegistry: JSON.stringify({ alpha: { path: p7Alpha, project_number: 1 } }),
+            dumpConfig: true,
+        }
+        const p7Resolver = new ConfigResolver(p7Cmd, p7Opts, p7Cfg)
+        const p7Errors: string[] = []
+        const built = buildServerOptions(p7Resolver, p7Opts, p7Cmd, p7Errors)
+        expect(p7Errors).toEqual([])
+        expect(Object.keys(built.serverOptions.projectRegistry ?? {}).sort()).toEqual(['alpha', 'beta'])
+
+        // 3. B-2: Assurance cache isolates primary vs test lane even when both adapters share proxy identity and ':memory:' getDbPath()
+        const memTestDb = new DatabaseAdapter(':memory:')
+        await memTestDb.initialize()
+        try {
+            db.recordAuditRun({
+                workspaceId: 'lane-ws',
+                projectNumber: 5,
+                auditKind: 'security',
+                tier: 'core',
+                scopePaths: ['*'],
+                headSha: 'a'.repeat(40),
+                passCount: 2,
+                outcome: 'converged',
+            })
+            memTestDb.recordAuditRun({
+                workspaceId: 'lane-ws',
+                projectNumber: 5,
+                auditKind: 'security',
+                tier: 'core',
+                scopePaths: ['*'],
+                headSha: 'a'.repeat(40),
+                passCount: 1,
+                outcome: 'findings_open',
+                openCounts: { critical: 1 },
+            })
+            const laneProxy = new Proxy(db, {
+                get(_target, prop, receiver) {
+                    const active = requestContextStorage.getStore()?.useTestDb === true ? memTestDb : db
+                    const val: unknown = Reflect.get(active, prop, receiver)
+                    return typeof val === 'function' ? val.bind(active) : val
+                },
+            })
+            const testAssurance = await requestContextStorage.run({ useTestDb: true }, () =>
+                loadBriefingAuditAssuranceAsync({
+                    db: laneProxy,
+                    workspaceId: 'lane-ws',
+                    repoRoot: null,
+                })
+            )
+            const primaryAssurance = await loadBriefingAuditAssuranceAsync({
+                db: laneProxy,
+                workspaceId: 'lane-ws',
+                repoRoot: null,
+            })
+            expect(testAssurance?.criticalBlocker).toBe(true)
+            expect(primaryAssurance?.criticalBlocker).toBe(false)
+        } finally {
+            memTestDb.close()
+        }
+
+        // 4. D-1 & D-2: Leading newline in session_id fails before .trim(), and template query error uses static template label
+        const leadNl = await readResource('memory://agent-context/default?session_id=%0Aconv-123', db)
+        expect(String(leadNl.data)).toContain('Session Entries: invalid session_id')
+        await expect(
+            readResource('memory://projects/foo%0AFAKE/timeline?bad=1', db)
+        ).rejects.toThrow('memory://projects/{number}/timeline')
     })
 })

@@ -411,6 +411,13 @@ export class ConfigResolver {
     }
 
     /**
+     * Read the raw value of `key` directly from the loaded config file (ignoring CLI/env/defaults).
+     */
+    public getConfigFileValue(key: string): unknown {
+        return Object.hasOwn(this.configFileOptions, key) ? this.configFileOptions[key] : undefined
+    }
+
+    /**
      * Checks whether the given CLI key was explicitly passed on the command line (not default/env/config).
      */
     public isCliProvided(cliKey: string): boolean {

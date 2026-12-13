@@ -52,27 +52,26 @@ function resolvePrimaryDatabasePath(
     configPathKey: string,
     defaultPath: string | undefined
 ): string | undefined {
-    const hasCliPrimary = resolver.isCliProvided(primaryKey)
-    const cliPrimary = hasCliPrimary ? resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey) : undefined
-    const hasCliAlias = resolver.isCliProvided(aliasKey)
-    const cliAlias = hasCliAlias ? resolveValidatedDatabaseKey(resolver, catchConfig, aliasKey) : undefined
-    const rawEnv = process.env[envKey]?.trim()
-    const hasExplicit = hasCliPrimary || hasCliAlias || (rawEnv !== undefined && rawEnv !== '')
-    const configPath = resolveValidatedDatabaseKey(resolver, catchConfig, configPathKey)
-    const fallbackAlias = hasCliAlias ? undefined : resolveValidatedDatabaseKey(resolver, catchConfig, aliasKey)
-    const rawPrimary = hasCliPrimary
-        ? defaultPath
-        : defaultPath !== undefined
-          ? resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, envKey, defaultPath)
-          : resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, envKey)
-    const resolved = cliPrimary ?? cliAlias ?? rawPrimary
-    if (!hasExplicit && (resolved === defaultPath || resolved === undefined) && fallbackAlias) {
-        return fallbackAlias
+    if (resolver.isCliProvided(primaryKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, undefined, defaultPath)
     }
-    if (!hasExplicit && (resolved === defaultPath || resolved === undefined) && configPath) {
-        return configPath
+    if (resolver.isCliProvided(aliasKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, aliasKey, undefined, defaultPath)
     }
-    return resolved
+    const rawEnv = process.env[envKey]
+    if (rawEnv !== undefined && rawEnv.trim() !== '') {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, envKey, defaultPath)
+    }
+    if (resolver.hasConfigFileKey(primaryKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, undefined, defaultPath)
+    }
+    if (resolver.hasConfigFileKey(aliasKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, aliasKey, undefined, defaultPath)
+    }
+    if (resolver.hasConfigFileKey(configPathKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, configPathKey, undefined, defaultPath)
+    }
+    return defaultPath
 }
 
 function resolveOptionalDatabasePath(
@@ -82,11 +81,20 @@ function resolveOptionalDatabasePath(
     envKey: string,
     configPathKey: string
 ): string | undefined {
-    const hasCli = resolver.isCliProvided(cliKey)
-    const cliVal = hasCli ? resolveValidatedDatabaseKey(resolver, catchConfig, cliKey) : undefined
-    const configPath = resolveValidatedDatabaseKey(resolver, catchConfig, configPathKey)
-    const raw = hasCli ? undefined : resolveValidatedDatabaseKey(resolver, catchConfig, cliKey, envKey)
-    return cliVal ?? raw ?? configPath
+    if (resolver.isCliProvided(cliKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey)
+    }
+    const rawEnv = process.env[envKey]
+    if (rawEnv !== undefined && rawEnv.trim() !== '') {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey, envKey)
+    }
+    if (resolver.hasConfigFileKey(cliKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey)
+    }
+    if (resolver.hasConfigFileKey(configPathKey)) {
+        return resolveValidatedDatabaseKey(resolver, catchConfig, configPathKey)
+    }
+    return undefined
 }
 
 export function resolveDatabasePaths(

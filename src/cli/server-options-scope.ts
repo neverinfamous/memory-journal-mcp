@@ -16,6 +16,9 @@ function resolveRawDefaultProjectCandidate(resolver: ConfigResolver): {
     if (resolver.isCliProvided('defaultProject')) {
         return { raw: resolver.resolveStringOrNumber('defaultProject'), rejectBlank: true }
     }
+    if (resolver.isCliProvided('defaultProjectNumber')) {
+        return { raw: resolver.resolveStringOrNumber('defaultProjectNumber'), rejectBlank: true }
+    }
     const rawEnv = process.env['DEFAULT_PROJECT_NUMBER']
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return {
@@ -153,7 +156,8 @@ export function resolveConfiguredDefaultScope(
     const wsFromCli =
         resolver.isCliProvided('defaultWorkspaceId') ||
         (allowWorkspaceAsDefault && resolver.isCliProvided('workspace'))
-    const projFromCli = resolver.isCliProvided('defaultProject')
+    const projFromCli =
+        resolver.isCliProvided('defaultProject') || resolver.isCliProvided('defaultProjectNumber')
     const wsRank =
         initialWs === undefined
             ? 0

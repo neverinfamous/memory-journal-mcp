@@ -35,9 +35,14 @@ import {
 
 const EMPTY_TEMPLATE_QUERY_KEYS = new Set<string>()
 
-function parsePositiveParam(uri: string, pattern: RegExp, errorMessage: string): number {
+function parsePositiveParam(
+    uri: string,
+    pattern: RegExp,
+    resourceLabel: string,
+    errorMessage: string
+): number {
     const baseUri = getBaseUri(uri)
-    parseAllowedResourceQuery(uri, EMPTY_TEMPLATE_QUERY_KEYS, baseUri)
+    parseAllowedResourceQuery(uri, EMPTY_TEMPLATE_QUERY_KEYS, resourceLabel)
     const match = pattern.exec(baseUri)
     const raw = match?.[1]
     if (raw === undefined || !/^[1-9]\d*$/.test(raw)) {
@@ -58,6 +63,7 @@ function handleProjectTimelineResource(uri: string, context: ResourceContext): u
     const projectNumber = parsePositiveParam(
         uri,
         /^memory:\/\/projects\/(\d+)\/timeline$/,
+        'memory://projects/{number}/timeline',
         'Invalid project number'
     )
     const scope = resolveProjectScope(context, projectNumber)
@@ -83,6 +89,7 @@ function handleIssueEntriesResource(uri: string, context: ResourceContext): unkn
     const issueNumber = parsePositiveParam(
         uri,
         /^memory:\/\/issues\/(\d+)\/entries$/,
+        'memory://issues/{issue_number}/entries',
         'Invalid issue number'
     )
     const { entries } = context.db.searchEntries('', {
@@ -106,6 +113,7 @@ function handlePrEntriesResource(uri: string, context: ResourceContext): unknown
     const prNumber = parsePositiveParam(
         uri,
         /^memory:\/\/prs\/(\d+)\/entries$/,
+        'memory://prs/{pr_number}/entries',
         'Invalid PR number'
     )
     const { entries } = context.db.searchEntries('', {
@@ -195,6 +203,7 @@ async function handlePrTimelineResource(
     const prNumber = parsePositiveParam(
         uri,
         /^memory:\/\/prs\/(\d+)\/timeline$/,
+        'memory://prs/{pr_number}/timeline',
         'Invalid PR number'
     )
     const { prMetadata, rawPrState, rawPrMergedAt, rawPrDraft } = await fetchPrMetadataForTimeline(
@@ -239,6 +248,7 @@ async function handleProjectCommitsResource(
     const projectNumber = parsePositiveParam(
         uri,
         /^memory:\/\/commits\/(\d+)$/,
+        'memory://commits/{project_number}',
         'Invalid project number'
     )
     const scope = resolveProjectScope(context, projectNumber)
@@ -290,6 +300,7 @@ async function handleCommitsByIssueResource(
     const projectNumber = parsePositiveParam(
         uri,
         /^memory:\/\/commits\/(\d+)\/by-issue$/,
+        'memory://commits/{project_number}/by-issue',
         'Invalid project number'
     )
     const scope = resolveProjectScope(context, projectNumber)
@@ -325,6 +336,7 @@ async function handleCommitsByPrResource(
     const projectNumber = parsePositiveParam(
         uri,
         /^memory:\/\/commits\/(\d+)\/by-pr$/,
+        'memory://commits/{project_number}/by-pr',
         'Invalid project number'
     )
     const scope = resolveProjectScope(context, projectNumber)

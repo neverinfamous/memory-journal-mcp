@@ -13,6 +13,7 @@ import type { ResourceContext } from '../../shared.js'
 import { resourceWorkspace, sliceUntrustedInline } from '../../shared.js'
 import { extractPreview } from './preview-helpers.js'
 import { logger } from '../../../../utils/logger.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
 
 /** Compact insights payload for the briefing JSON */
 export interface BriefingInsights {
@@ -124,7 +125,8 @@ export function resolveCachedOrLiveDigest(
             : resourceWorkspace(context)
     const dbObj: unknown = context.db
     const dbCacheKey = typeof dbObj === 'object' && dbObj !== null ? dbObj : undefined
-    const wsCacheKey = `${context.db?.getDbPath?.() ?? ''}\0${effectiveWorkspace}`
+    const lane = getRequestContext()?.useTestDb === true ? 'test' : 'primary'
+    const wsCacheKey = `${lane}\0${context.db?.getDbPath?.() ?? ''}\0${effectiveWorkspace}`
     const byWs = dbCacheKey !== undefined ? liveDigestCache.get(dbCacheKey) : undefined
     const cachedDigest = byWs?.get(wsCacheKey)
     const now = Date.now()

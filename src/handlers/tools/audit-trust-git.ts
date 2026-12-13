@@ -307,8 +307,10 @@ export async function buildGitAncestrySnapshotAsync(
     const shaList = Array.from(distinctShas)
     const treeBySha = new Map<string, ReadonlySet<string>>()
     await populateTreeBatchesAsync(cwd, shaList, 0, treeBySha)
-    if (headSha !== null && !treeBySha.has(headSha)) {
-        throw new Error(`Failed to read Git tree at HEAD ${headSha}`)
+    for (const sha of shaList) {
+        if (!treeBySha.has(sha)) {
+            throw new Error(`Failed to read Git tree at commit ${sha}`)
+        }
     }
     return {
         headSha,

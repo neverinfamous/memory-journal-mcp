@@ -227,20 +227,24 @@ const MAX_SESSION_ID_LENGTH = 255
 // eslint-disable-next-line no-control-regex -- explicit C0/C1 + line/paragraph separator validation on untrusted query param
 const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
 
-function validateInvalidSessionIdLine(uri: string): string[] {
+function parseValidatedSessionId(
+    uri: string
+): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; sessionId: string } {
     const rawQuery = extractQueryString(uri)
-    if (rawQuery === undefined) return []
+    if (rawQuery === undefined) return { kind: 'absent' }
     const rawParam = new URLSearchParams(rawQuery).get('session_id')
-    if (rawParam === null) return []
-    const sessionId = rawParam.trim()
-    if (
-        sessionId === '' ||
-        sessionId.length > MAX_SESSION_ID_LENGTH ||
-        SESSION_ID_CONTROL_CHAR_RE.test(sessionId)
-    ) {
-        return ['Session Entries: invalid session_id']
+    if (rawParam === null) return { kind: 'absent' }
+    if (rawParam.length > MAX_SESSION_ID_LENGTH || SESSION_ID_CONTROL_CHAR_RE.test(rawParam)) {
+        return { kind: 'invalid' }
     }
-    return []
+    const sessionId = rawParam.trim()
+    return sessionId === '' ? { kind: 'invalid' } : { kind: 'valid', sessionId }
+}
+
+function validateInvalidSessionIdLine(uri: string): string[] {
+    return parseValidatedSessionId(uri).kind === 'invalid'
+        ? ['Session Entries: invalid session_id']
+        : []
 }
 
 /**
@@ -248,18 +252,10 @@ function validateInvalidSessionIdLine(uri: string): string[] {
  * cannot link new entries to them. `?session_id=<id>` lists them (newest first) with link degrees.
  */
 function buildSessionEntryLines(uri: string, context: ResourceContext, workspaceId: string): string[] {
-    const rawQuery = extractQueryString(uri)
-    if (rawQuery === undefined) return []
-    const rawParam = new URLSearchParams(rawQuery).get('session_id')
-    if (rawParam === null) return []
-    const sessionId = rawParam.trim()
-    if (
-        sessionId === '' ||
-        sessionId.length > MAX_SESSION_ID_LENGTH ||
-        SESSION_ID_CONTROL_CHAR_RE.test(sessionId)
-    ) {
-        return ['Session Entries: invalid session_id']
-    }
+    const parsedSession = parseValidatedSessionId(uri)
+    if (parsedSession.kind === 'absent') return []
+    if (parsedSession.kind === 'invalid') return ['Session Entries: invalid session_id']
+    const { sessionId } = parsedSession
     const db = context?.db
     if (db === undefined || db === null || typeof db.getEntriesBySession !== 'function') {
         return []
