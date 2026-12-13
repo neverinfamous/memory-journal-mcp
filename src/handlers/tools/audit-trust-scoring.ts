@@ -8,6 +8,7 @@ import {
 } from './audit-trust-git.js'
 import {
     computeOutcomeWeight,
+    createEmptyKindStats,
     fileExistedAtCoveringRun,
     freshnessFromSemanticCommits,
     getRunTree,
@@ -15,6 +16,7 @@ import {
     hasActiveCriticalInCandidates,
     isDomainRelevantTouch,
     lookupRunIdx,
+    recordKindStatMatch,
     resolveEffectiveAuditProfile,
     resolveTargetFiles,
     runClearsCriticalForFile,
@@ -139,8 +141,11 @@ function evaluateSupplementaryRun(
         if (commit === undefined) continue
         if (commit.isFilesTruncated) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
         if (
-            commit.files.some((f) =>
-                isDomainRelevantTouch(run.auditKind, run.scopePaths, f.file, commit.nonSemantic)
+            commit.files.some(
+                (f) =>
+                    isDomainRelevantTouch(run.auditKind, run.scopePaths, f.file, commit.nonSemantic) ||
+                    (f.oldFile !== undefined &&
+                        isDomainRelevantTouch(run.auditKind, run.scopePaths, f.oldFile, commit.nonSemantic))
             )
         ) {
             domainTouches++
@@ -226,22 +231,11 @@ function scoreSingleFile(
             if (!ev.matched) continue
             const { outcomeWeight, criticalBlocker } = outcomeWeightByRun.get(run) ?? computeOutcomeWeight(run)
             const earned = CORE_AUDIT_EACH_WEIGHT * outcomeWeight * ev.freshness
-            if (ev.criticalBlocker || criticalBlocker) {
-                critical = true
-                if (stats !== undefined) stats.crit = true
-            }
+            const isCrit = ev.criticalBlocker || criticalBlocker
+            if (isCrit) critical = true
             if (ev.commitsSince > 0) drifted = true
             coreEarned += earned
-            if (stats !== undefined) {
-                stats.matchedFiles++
-                if (ci < stats.primaryCandIdx) {
-                    stats.primaryCandIdx = ci
-                    stats.primaryRun = run
-                }
-                stats.sumFreshness += ev.freshness
-                stats.sumEarned += earned
-                if (ev.commitsSince > stats.maxCommits) stats.maxCommits = ev.commitsSince
-            }
+            recordKindStatMatch(stats, ci, run, ev.freshness, earned, ev.commitsSince, isCrit)
             break
         }
     }
@@ -336,17 +330,7 @@ function accumulateFileAuditScores(params: {
 
 function createKindStatsMap(kinds: readonly string[]): Map<string, CoreKindStatsAccumulator> {
     const map = new Map<string, CoreKindStatsAccumulator>()
-    for (const k of kinds) {
-        map.set(k, {
-            sumFreshness: 0,
-            sumEarned: 0,
-            maxCommits: 0,
-            crit: false,
-            matchedFiles: 0,
-            primaryCandIdx: Number.POSITIVE_INFINITY,
-            primaryRun: undefined,
-        })
-    }
+    for (const k of kinds) map.set(k, createEmptyKindStats())
     return map
 }
 

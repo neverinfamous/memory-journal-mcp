@@ -268,27 +268,6 @@ export function hasActiveCriticalInCandidates(candidates: readonly AuditRunRecor
     return false
 }
 
-/** Pick the active supplementary run for `slug` without resurrecting superseded historical `critical > 0` runs or masking un-superseded critical runs behind narrow in-ancestry clean runs. */
-export function selectActiveSupplementaryRun(
-    candidates: readonly AuditRunRecord[],
-    snapshot: GitAncestrySnapshot,
-    index: AncestryIndex
-): AuditRunRecord | undefined {
-    const newerClearRuns: AuditRunRecord[] = []
-    let firstAncestorClean: AuditRunRecord | undefined
-    for (const run of candidates) {
-        if (run.openCounts.critical > 0) {
-            if (!isCriticalRunSuperseded(run, newerClearRuns)) return run
-            continue
-        }
-        if (firstAncestorClean === undefined && lookupRunIdx(snapshot, run.headSha, index) >= 0) {
-            firstAncestorClean = run
-        }
-        newerClearRuns.push(run)
-    }
-    return firstAncestorClean ?? candidates[0]
-}
-
 /** Pick the display run and active critical-blocker flag for `db_only` mode without masking un-superseded critical runs behind narrow clean runs. */
 export function selectDbOnlyDisplayRun(candidates: readonly AuditRunRecord[]): {
     run: AuditRunRecord | undefined
@@ -326,7 +305,21 @@ export function fileExistedAtCoveringRun(
     return getRunTree(snapshot, run, runIdx)?.has(tracked) === true
 }
 
-function recordSuppSlotMatch(
+export function createEmptyKindStats(): CoreKindStatsAccumulator {
+    return {
+        sumFreshness: 0,
+        sumEarned: 0,
+        maxCommits: 0,
+        crit: false,
+        matchedFiles: 0,
+        primaryCandIdx: Number.POSITIVE_INFINITY,
+        primaryRun: undefined,
+        primaryCritCandIdx: Number.POSITIVE_INFINITY,
+        primaryCritRun: undefined,
+    }
+}
+
+export function recordKindStatMatch(
     stats: CoreKindStatsAccumulator | undefined,
     ci: number,
     run: AuditRunRecord,
@@ -336,7 +329,13 @@ function recordSuppSlotMatch(
     isCrit: boolean
 ): void {
     if (stats === undefined) return
-    if (isCrit) stats.crit = true
+    if (isCrit) {
+        stats.crit = true
+        if (ci < stats.primaryCritCandIdx) {
+            stats.primaryCritCandIdx = ci
+            stats.primaryCritRun = run
+        }
+    }
     stats.matchedFiles++
     if (ci < stats.primaryCandIdx) {
         stats.primaryCandIdx = ci
@@ -370,7 +369,7 @@ export function scoreSuppSlotsForFile(
                     fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)
                 if (!covered) continue
                 critical = true
-                recordSuppSlotMatch(stats, ci, cand.run, 0, 0, 0, true)
+                recordKindStatMatch(stats, ci, cand.run, 0, 0, 0, true)
                 break
             }
             if (!criticalCleared && runClearsCriticalForFile(cand.run, filePath, snapshot, pendingSet, index)) {
@@ -378,7 +377,7 @@ export function scoreSuppSlotsForFile(
             }
             if (!fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)) continue
             suppEarned += cand.earned
-            recordSuppSlotMatch(stats, ci, cand.run, cand.freshness, cand.earned, cand.commitsSince, false)
+            recordKindStatMatch(stats, ci, cand.run, cand.freshness, cand.earned, cand.commitsSince, false)
             break
         }
     }

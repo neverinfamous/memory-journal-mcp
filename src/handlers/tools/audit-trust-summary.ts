@@ -3,7 +3,8 @@ import { createNullProtoRecord } from '../../utils/type-guards.js'
 import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-git.js'
 import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
 import {
-    hasActiveCriticalInCandidates,
+    createEmptyKindStats,
+    recordKindStatMatch,
     runClearsCriticalForFile,
     selectDbOnlyDisplayRun,
 } from './audit-trust-domain-matchers.js'
@@ -24,6 +25,8 @@ export interface CoreKindStatsAccumulator {
     matchedFiles: number
     primaryCandIdx: number
     primaryRun: AuditRunRecord | undefined
+    primaryCritCandIdx: number
+    primaryCritRun: AuditRunRecord | undefined
 }
 
 export function buildAncestryIndex(
@@ -210,11 +213,15 @@ export function buildDbOnlyAuditTrustSummary(params: {
     }
 }
 
-function buildUnmatchedCoreKindSummary(kind: string, coreEachWeight: number): AuditKindEvaluation {
+function buildUnmatchedKindSummary(
+    kind: string,
+    tier: 'core' | 'supplementary' | 'domain',
+    weight: number
+): AuditKindEvaluation {
     return {
         audit_kind: kind,
-        tier: 'core',
-        weight: round4(coreEachWeight),
+        tier,
+        weight: round4(weight),
         matched_run_id: null,
         head_sha: null,
         outcome: null,
@@ -233,8 +240,7 @@ function buildEmptyTargetCoreKindSummary(
     coreEachWeight: number,
     computeOutcomeWeightFn: OutcomeWeightFn
 ): AuditKindEvaluation {
-    const latest = candidates[0]
-    const activeCrit = hasActiveCriticalInCandidates(candidates)
+    const { run: latest, activeCrit } = selectDbOnlyDisplayRun(candidates)
     return {
         audit_kind: kind,
         tier: 'core',
@@ -243,12 +249,45 @@ function buildEmptyTargetCoreKindSummary(
         head_sha: latest?.headSha ?? null,
         outcome: latest?.outcome ?? null,
         pass_count: latest?.passCount ?? null,
-        outcome_weight: latest !== undefined ? computeOutcomeWeightFn(latest).outcomeWeight : 0,
+        outcome_weight:
+            latest !== undefined && !activeCrit
+                ? round4(computeOutcomeWeightFn(latest).outcomeWeight)
+                : 0,
         commits_since: latest !== undefined ? 0 : null,
         freshness: 0,
         earned_score: 0,
         critical_blocker: activeCrit,
     }
+}
+
+function accumulateFallbackCoreStats(params: {
+    candidates: readonly AuditRunRecord[]
+    targetFiles: readonly string[]
+    snapshot: GitAncestrySnapshot
+    pendingSet: ReadonlySet<string>
+    coreEachWeight: number
+    evaluateCoreFn: CoreRunEvalFn
+    computeOutcomeWeightFn: OutcomeWeightFn
+}): CoreKindStatsAccumulator {
+    const acc = createEmptyKindStats()
+    for (const fp of params.targetFiles) {
+        let criticalCleared = false
+        for (let ci = 0; ci < params.candidates.length; ci++) {
+            const run = params.candidates[ci]
+            if (run === undefined || (run.openCounts.critical > 0 && criticalCleared)) continue
+            if (!criticalCleared && runClearsCriticalForFile(run, fp, params.snapshot, params.pendingSet)) {
+                criticalCleared = true
+            }
+            const ev = params.evaluateCoreFn(run, fp, params.snapshot, params.pendingSet)
+            if (!ev.matched) continue
+            const ow = params.computeOutcomeWeightFn(run)
+            const earned = params.coreEachWeight * ow.outcomeWeight * ev.freshness
+            const isCrit = ev.criticalBlocker || ow.criticalBlocker
+            recordKindStatMatch(acc, ci, run, ev.freshness, earned, ev.commitsSince, isCrit)
+            break
+        }
+    }
+    return acc
 }
 
 function summarizeCoreAuditKind(params: {
@@ -261,68 +300,33 @@ function summarizeCoreAuditKind(params: {
     evaluateCoreFn: CoreRunEvalFn
     computeOutcomeWeightFn: OutcomeWeightFn
 }): AuditKindEvaluation {
-    const {
-        kind,
-        candidates,
-        targetFiles,
-        snapshot,
-        pendingSet,
-        coreEachWeight,
-        evaluateCoreFn,
-        computeOutcomeWeightFn,
-    } = params
-    const latest = candidates[0]
-    if (latest === undefined || targetFiles.length === 0) {
-        return buildEmptyTargetCoreKindSummary(kind, candidates, coreEachWeight, computeOutcomeWeightFn)
+    if (params.candidates[0] === undefined || params.targetFiles.length === 0) {
+        return buildEmptyTargetCoreKindSummary(
+            params.kind,
+            params.candidates,
+            params.coreEachWeight,
+            params.computeOutcomeWeightFn
+        )
     }
-    let sumFreshness = 0
-    let sumEarned = 0
-    let maxCommits = 0
-    let crit = false
-    let matchedFiles = 0
-    let primaryCandIdx = Number.POSITIVE_INFINITY
-    let primaryRun: AuditRunRecord | undefined
-    for (const fp of targetFiles) {
-        let criticalCleared = false
-        for (let ci = 0; ci < candidates.length; ci++) {
-            const run = candidates[ci]
-            if (run === undefined) continue
-            if (run.openCounts.critical > 0 && criticalCleared) continue
-            if (!criticalCleared && runClearsCriticalForFile(run, fp, snapshot, pendingSet)) {
-                criticalCleared = true
-            }
-            const ev = evaluateCoreFn(run, fp, snapshot, pendingSet)
-            if (!ev.matched) continue
-            matchedFiles++
-            if (ci < primaryCandIdx) {
-                primaryCandIdx = ci
-                primaryRun = run
-            }
-            const ow = computeOutcomeWeightFn(run)
-            if (ev.criticalBlocker || ow.criticalBlocker) crit = true
-            sumFreshness += ev.freshness
-            sumEarned += coreEachWeight * ow.outcomeWeight * ev.freshness
-            if (ev.commitsSince > maxCommits) maxCommits = ev.commitsSince
-            break
-        }
+    const acc = accumulateFallbackCoreStats(params)
+    const chosen = (acc.crit ? acc.primaryCritRun : undefined) ?? acc.primaryRun
+    if (acc.matchedFiles === 0 || chosen === undefined) {
+        return buildUnmatchedKindSummary(params.kind, 'core', params.coreEachWeight)
     }
-    if (matchedFiles === 0 || primaryRun === undefined) {
-        return buildUnmatchedCoreKindSummary(kind, coreEachWeight)
-    }
-    const denom = targetFiles.length
+    const denom = params.targetFiles.length
     return {
-        audit_kind: kind,
+        audit_kind: params.kind,
         tier: 'core',
-        weight: round4(coreEachWeight),
-        matched_run_id: primaryRun.id,
-        head_sha: primaryRun.headSha,
-        outcome: primaryRun.outcome,
-        pass_count: primaryRun.passCount,
-        outcome_weight: round4(computeOutcomeWeightFn(primaryRun).outcomeWeight),
-        commits_since: maxCommits,
-        freshness: round4(sumFreshness / denom),
-        earned_score: round4(crit ? 0 : sumEarned / denom),
-        critical_blocker: crit,
+        weight: round4(params.coreEachWeight),
+        matched_run_id: chosen.id,
+        head_sha: chosen.headSha,
+        outcome: chosen.outcome,
+        pass_count: chosen.passCount,
+        outcome_weight: acc.crit ? 0 : round4(params.computeOutcomeWeightFn(chosen).outcomeWeight),
+        commits_since: acc.maxCommits,
+        freshness: round4(acc.sumFreshness / denom),
+        earned_score: round4(acc.crit ? 0 : acc.sumEarned / denom),
+        critical_blocker: acc.crit,
     }
 }
 
@@ -354,22 +358,13 @@ function summarizeSupplementarySlot(
         }
     }
     if (pre === undefined || pre.matchedFiles === 0 || pre.primaryRun === undefined) {
-        return {
-            audit_kind: s.slug,
-            tier: s.candidates[0]?.run.tier ?? 'supplementary',
-            weight: round4(s.weight),
-            matched_run_id: null,
-            head_sha: null,
-            outcome: null,
-            pass_count: null,
-            outcome_weight: 0,
-            commits_since: null,
-            freshness: 0,
-            earned_score: 0,
-            critical_blocker: false,
-        }
+        return buildUnmatchedKindSummary(
+            s.slug,
+            s.candidates[0]?.run.tier ?? 'supplementary',
+            s.weight
+        )
     }
-    const chosen = pre.primaryRun
+    const chosen = (pre.crit ? pre.primaryCritRun : undefined) ?? pre.primaryRun
     return {
         audit_kind: s.slug,
         tier: chosen.tier,
@@ -378,7 +373,7 @@ function summarizeSupplementarySlot(
         head_sha: chosen.headSha,
         outcome: chosen.outcome,
         pass_count: chosen.passCount,
-        outcome_weight: round4(computeOutcomeWeightFn(chosen).outcomeWeight),
+        outcome_weight: pre.crit ? 0 : round4(computeOutcomeWeightFn(chosen).outcomeWeight),
         commits_since: pre.maxCommits,
         freshness: round4(pre.sumFreshness / denom),
         earned_score: round4(pre.crit ? 0 : pre.sumEarned / denom),
@@ -416,9 +411,9 @@ export function buildByAuditKindSummary(params: {
                     computeOutcomeWeightFn: params.computeOutcomeWeightFn,
                 })
             } else if (pre.matchedFiles === 0 || pre.primaryRun === undefined) {
-                out[kind] = buildUnmatchedCoreKindSummary(kind, params.coreEachWeight)
+                out[kind] = buildUnmatchedKindSummary(kind, 'core', params.coreEachWeight)
             } else {
-                const chosen = pre.primaryRun
+                const chosen = (pre.crit ? pre.primaryCritRun : undefined) ?? pre.primaryRun
                 out[kind] = {
                     audit_kind: kind,
                     tier: 'core',
@@ -427,7 +422,7 @@ export function buildByAuditKindSummary(params: {
                     head_sha: chosen.headSha,
                     outcome: chosen.outcome,
                     pass_count: chosen.passCount,
-                    outcome_weight: round4(params.computeOutcomeWeightFn(chosen).outcomeWeight),
+                    outcome_weight: pre.crit ? 0 : round4(params.computeOutcomeWeightFn(chosen).outcomeWeight),
                     commits_since: pre.maxCommits,
                     freshness: round4(pre.sumFreshness / denom),
                     earned_score: round4(pre.crit ? 0 : pre.sumEarned / denom),

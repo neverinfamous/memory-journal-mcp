@@ -1488,5 +1488,80 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         await expect(
             readResource('memory://projects/foo%0AFAKE/timeline?bad=1', db)
         ).rejects.toThrow('memory://projects/{number}/timeline')
+
+        // 5. Pass 8 B-1 & B-2: byAuditKind surfaces un-superseded critical run ID/outcome=0 past narrow clean run, and supplementary decay counts oldFile renames out of domain
+        const p8Crit = db.recordAuditRun({
+            workspaceId: 'p8-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: '2'.repeat(40),
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const p8NarrowClean = db.recordAuditRun({
+            workspaceId: 'p8-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['src/a.ts'],
+            headSha: '2'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const p8RepoMapRun = db.recordAuditRun({
+            workspaceId: 'p8-repo',
+            projectNumber: 5,
+            auditKind: 'repo-map-audit',
+            tier: 'domain',
+            scopePaths: ['*'],
+            headSha: '1'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+        })
+        const p8Snap = {
+            headSha: '2'.repeat(40),
+            commits: [
+                {
+                    sha: '2'.repeat(40),
+                    subject: 'refactor: move repo-map helper out of domain',
+                    nonSemantic: false,
+                    files: [
+                        {
+                            file: 'src/utils/moved-helper.ts',
+                            oldFile: 'src/handlers/resources/repo-map/helper.ts',
+                        },
+                    ],
+                    isFilesTruncated: false,
+                },
+                {
+                    sha: '1'.repeat(40),
+                    subject: 'feat: base',
+                    nonSemantic: false,
+                    files: [{ file: 'src/a.ts' }, { file: 'src/b.ts' }],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['src/a.ts', 'src/b.ts', 'src/utils/moved-helper.ts']),
+            treeBySha: new Map([
+                ['2'.repeat(40), new Set(['src/a.ts', 'src/b.ts', 'src/utils/moved-helper.ts'])],
+                ['1'.repeat(40), new Set(['src/a.ts', 'src/b.ts', 'src/handlers/resources/repo-map/helper.ts'])],
+            ]),
+        }
+        const p8Eval = evaluateGitAuditTrust({
+            runs: [p8NarrowClean, p8Crit, p8RepoMapRun],
+            snapshot: p8Snap,
+            configuredProfile: ['repo-map-audit'],
+        })
+        expect(p8Eval.byAuditKind['security']).toMatchObject({
+            matched_run_id: p8Crit.id,
+            outcome: 'findings_open',
+            outcome_weight: 0,
+            critical_blocker: true,
+        })
+        expect(p8Eval.byAuditKind['repo-map-audit']?.commits_since).toBe(1)
     })
 })
