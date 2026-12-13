@@ -6,7 +6,13 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
-import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
+import {
+    activeProjectRegistry,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    pairStoredScope,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { lookupRegistryEntry } from './session-context.js'
@@ -89,18 +95,28 @@ function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void
         const aliasVal = paramsObj[aliasKey]
         if (aliasVal === undefined) continue
         const curWs = paramsObj['workspace_id']
-        const curBlank = typeof curWs === 'string' && curWs.trim() === ''
-        const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
-        if (curWs === undefined || (curBlank && !aliasBlank)) {
+        const curBlank = isUntaintedBlankString(curWs)
+        const aliasBlank = isUntaintedBlankString(aliasVal)
+        const aliasTainted =
+            typeof aliasVal === 'string' &&
+            (aliasVal.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
+        if (curWs === undefined || (curBlank && !aliasBlank && !aliasTainted)) {
             paramsObj['workspace_id'] = aliasVal
             Reflect.deleteProperty(paramsObj, aliasKey)
-        } else if ((curBlank && aliasBlank) || sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
+        } else if (
+            (curBlank && aliasBlank) ||
+            (!aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
+        ) {
             Reflect.deleteProperty(paramsObj, aliasKey)
         }
     }
     if (typeof paramsObj['workspace_id'] === 'number') {
         paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
-    } else if (typeof paramsObj['workspace_id'] === 'string') {
+    } else if (
+        typeof paramsObj['workspace_id'] === 'string' &&
+        paramsObj['workspace_id'].length <= MAX_WORKSPACE_ID_LENGTH &&
+        !PROJECT_KEY_CONTROL_CHAR_RE.test(paramsObj['workspace_id'])
+    ) {
         paramsObj['workspace_id'] = paramsObj['workspace_id'].trim()
     }
 }

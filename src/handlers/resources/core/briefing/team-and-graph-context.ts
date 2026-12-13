@@ -25,11 +25,79 @@ export interface TeamContext {
     teamLatestEntries?: { id: number; timestamp: string; type: string; preview: string }[] | undefined
 }
 
-function fetchDistinctTeamBriefingEntries(
-    teamDb: NonNullable<ResourceContext['teamDb']>,
+function hydratePersonalMirrorCandidates(
+    personalDb: ResourceContext['db'] | undefined,
     teamWorkspace: string,
     fetchCap: number,
     projectNumber: number | null | undefined,
+    commitCount: number,
+    teamCandidates: readonly JournalEntry[],
+    origins: ReadonlyMap<number, number> | undefined,
+    personalCandidates: readonly MirrorCandidate[] | undefined
+): MirrorCandidate[] {
+    const combined: MirrorCandidate[] = personalCandidates ? [...personalCandidates] : []
+    if (!personalDb || teamCandidates.length === 0) return combined
+    const seenIds = new Set(combined.map((c) => c.id))
+    const missingOriginIds: number[] = []
+    let hasUnstampedTeamRow = false
+    for (const e of teamCandidates) {
+        const explicitOrigin =
+            'originPersonalId' in e && typeof e.originPersonalId === 'number'
+                ? e.originPersonalId
+                : undefined
+        const originId = origins?.get(e.id) ?? explicitOrigin
+        if (originId !== undefined) {
+            if (!seenIds.has(originId)) {
+                seenIds.add(originId)
+                missingOriginIds.push(originId)
+            }
+        } else {
+            hasUnstampedTeamRow = true
+        }
+    }
+    if (missingOriginIds.length > 0 && typeof personalDb.getEntriesByIds === 'function') {
+        const hydrated = personalDb.getEntriesByIds(missingOriginIds, teamWorkspace)
+        for (const entry of hydrated.values()) {
+            combined.push({
+                id: entry.id,
+                content: entry.content,
+                timestamp: entry.timestamp,
+                ...(entry.workspaceId !== undefined ? { workspaceId: entry.workspaceId } : {}),
+            })
+        }
+    }
+    if (hasUnstampedTeamRow && commitCount > 0 && typeof personalDb.searchEntries === 'function') {
+        const cnEntries = extractEntries(
+            personalDb.searchEntries('', {
+                limit: fetchCap,
+                workspaceId: teamWorkspace,
+                ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
+                tags: ['commit-narrative'],
+                sortBy: 'timestamp',
+                skipImportanceAttachment: true,
+            })
+        )
+        for (const entry of cnEntries) {
+            if (seenIds.has(entry.id)) continue
+            seenIds.add(entry.id)
+            combined.push({
+                id: entry.id,
+                content: entry.content,
+                timestamp: entry.timestamp,
+                ...(entry.workspaceId !== undefined ? { workspaceId: entry.workspaceId } : {}),
+            })
+        }
+    }
+    return combined
+}
+
+function fetchDistinctTeamBriefingEntries(
+    teamDb: NonNullable<ResourceContext['teamDb']>,
+    personalDb: ResourceContext['db'] | undefined,
+    teamWorkspace: string,
+    fetchCap: number,
+    projectNumber: number | null | undefined,
+    commitCount: number,
     personalCandidates: readonly MirrorCandidate[] | undefined
 ): JournalEntry[] {
     const teamCandidates =
@@ -52,16 +120,20 @@ function fetchDistinctTeamBriefingEntries(
                       teamWorkspace
                   )
               )
-    const personalIdx =
-        personalCandidates && personalCandidates.length > 0
-            ? buildPersonalMirrorIndex(personalCandidates)
-            : undefined
-    if (!personalIdx) return teamCandidates
-
-    const origins =
-        teamCandidates.length > 0
-            ? teamDb.getMirrorOrigins?.(teamCandidates.map((e) => e.id))
-            : undefined
+    if (teamCandidates.length === 0) return []
+    const origins = teamDb.getMirrorOrigins?.(teamCandidates.map((e) => e.id))
+    const combinedPersonal = hydratePersonalMirrorCandidates(
+        personalDb,
+        teamWorkspace,
+        fetchCap,
+        projectNumber,
+        commitCount,
+        teamCandidates,
+        origins,
+        personalCandidates
+    )
+    if (combinedPersonal.length === 0) return teamCandidates
+    const personalIdx = buildPersonalMirrorIndex(combinedPersonal)
 
     return teamCandidates.filter((e) => {
         const explicitOrigin =
@@ -165,9 +237,11 @@ export function buildTeamContext(
                 ? []
                 : fetchDistinctTeamBriefingEntries(
                       context.teamDb,
+                      context.db,
                       teamWorkspace,
                       fetchCap,
                       projectNumber,
+                      config.commitCount ?? 0,
                       personalCandidates
                   )
 

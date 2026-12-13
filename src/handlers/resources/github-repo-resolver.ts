@@ -10,6 +10,7 @@ import {
     findCanonicalRegistryKey,
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
+import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import type { BriefingConfig, ResourceResult } from './shared.js'
@@ -61,7 +62,12 @@ export function resolveTargetRepoGithub(
             annotations: { lastModified },
         }
     }
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = runtime?.networkTransport === true
+    const registry = filterRegistryForNetworkTransport(
+        config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        config?.allowedIoRoots
+    )
 
     let expectedOwner: string | undefined
     let registryKey: string | undefined = findCanonicalRegistryKey(targetRepo, registry)
@@ -121,7 +127,12 @@ export async function resolveFallbackRegistryRepo(
     runtime: ServerRuntime | undefined,
     lastModified: string
 ): Promise<GitHubRepoResolved | undefined> {
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = runtime?.networkTransport === true
+    const registry = filterRegistryForNetworkTransport(
+        config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        config?.allowedIoRoots
+    )
     if (!registry) return undefined
     let fallbackKeys = Object.keys(registry)
 

@@ -9,7 +9,10 @@ import {
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
 } from '../../../../utils/workspace-resolver.js'
-import { isValidProjectPath } from '../../../../utils/project-registry-guards.js'
+import {
+    filterRegistryForNetworkTransport,
+    isValidProjectPath,
+} from '../../../../utils/project-registry-guards.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
@@ -303,7 +306,12 @@ export function resolveBriefingScope(
     targetRepo: string | undefined,
     options?: { pinSession?: boolean }
 ): BriefingScopeResolution {
-    const registry = config.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = context.runtime?.networkTransport === true
+    const registry = filterRegistryForNetworkTransport(
+        config.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        config.allowedIoRoots
+    )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (targetRepo !== undefined) {
         return resolveExplicitBriefingTarget(

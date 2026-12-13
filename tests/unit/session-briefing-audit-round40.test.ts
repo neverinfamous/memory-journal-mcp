@@ -2492,4 +2492,252 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             )
         ).toEqual({})
     })
+
+    it('Pass 14 A/B/D: isolates HTTP startup/reload/git/disk-registry from out-of-sandbox paths, rejects untrimmed control-char scope aliases, tiers Latest: under commitCount=0, hydrates missing team mirror origins, and blocks batch/duplicate-URI audit scope chimeras', async () => {
+        // 1. A-1 & A-2: ConfigManager registryAllowedRoots + resolveGitWorkingDir filter out-of-sandbox entries on HTTP, and HTTP project tools preserve hidden disk entries without leaking host names
+        const allowedDir = path.join(tmpDir, 'p14-allowed')
+        const outsideDir = path.join(tmpDir, 'p14-outside')
+        for (const d of [allowedDir, outsideDir]) fs.mkdirSync(d, { recursive: true })
+        const p14CfgPath = path.join(tmpDir, 'p14-http.json')
+        fs.writeFileSync(
+            p14CfgPath,
+            JSON.stringify({
+                projectRegistry: {
+                    'sandbox-repo': { path: allowedDir, project_number: 21 },
+                    'host-private': { path: outsideDir, project_number: 22 },
+                },
+            }),
+            'utf-8'
+        )
+        const p14Rt = new ServerRuntime()
+        p14Rt.networkTransport = true
+        const p14Mgr = new ConfigManager(
+            {
+                toolFilter: 'full',
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            },
+            p14CfgPath,
+            { registryAllowedRoots: [allowedDir] }
+        )
+        try {
+            p14Rt.configManager = p14Mgr
+            expect(Object.keys(p14Mgr.getConfig().briefingConfig.projectRegistry ?? {})).toEqual([
+                'sandbox-repo',
+            ])
+            expect(() =>
+                resolveGitWorkingDir(
+                    { workspace_id: 'host-private' },
+                    {
+                        projectRegistry: {
+                            'sandbox-repo': { path: allowedDir, project_number: 21 },
+                            'host-private': { path: outsideDir, project_number: 22 },
+                        },
+                        allowedIoRoots: [allowedDir],
+                        runtime: p14Rt,
+                    }
+                )
+            ).toThrow(/sandbox-repo/)
+
+            const httpCtx = {
+                db,
+                config: {
+                    allowedIoRoots: [allowedDir],
+                    projectRegistry: p14Mgr.getConfig().briefingConfig.projectRegistry,
+                    runtime: p14Rt,
+                },
+            } as never
+            const projTools = getProjectTools(httpCtx)
+            const regTool = projTools.find((t) => t.name === 'register_project')!
+            const delTool = projTools.find((t) => t.name === 'delete_project')!
+
+            const probeNum = (await regTool.handler({
+                name: 'probe-repo',
+                absolute_path: allowedDir,
+                project_number: 22,
+            })) as { success: boolean; error?: string }
+            expect(probeNum.success).toBe(false)
+            expect(probeNum.error ?? '').not.toContain('host-private')
+
+            const delSandbox = (await delTool.handler({ name: 'sandbox-repo' })) as {
+                success: boolean
+            }
+            expect(delSandbox.success).toBe(true)
+            const onDiskAfter = JSON.parse(fs.readFileSync(p14CfgPath, 'utf-8')) as {
+                projectRegistry: Record<string, { path: string; project_number?: number }>
+            }
+            expect(onDiskAfter.projectRegistry['host-private']).toEqual({
+                path: outsideDir,
+                project_number: 22,
+            })
+        } finally {
+            p14Mgr.close()
+        }
+
+        // 2. A-3: normalizeDispatchParams & updateConfigurationSchema preserve untrimmed control-char/overlong workspace_id and reject '\n' paired with workspaceId
+        const fakeUpdateCfgTool = {
+            name: 'update_configuration',
+            inputSchema: updateConfigurationSchema,
+            annotations: { readOnlyHint: false },
+        } as never
+        const dispTainted = await normalizeDispatchParams(
+            fakeUpdateCfgTool,
+            { workspace_id: 'valid-repo\n', briefing_commits: 3 },
+            {
+                sessionContext: { db, config: {} } as never,
+                projectId: 5,
+                workspaceId: 'session-ws',
+                explicitWorkspace: true,
+            }
+        )
+        expect(
+            'params' in dispTainted &&
+                (dispTainted.params as Record<string, unknown>)['workspace_id']
+        ).toBe('valid-repo\n')
+        expect(
+            updateConfigurationSchema.safeParse({
+                workspace_id: '\n',
+                workspaceId: 'valid-ws',
+                briefing_commits: 2,
+            }).success
+        ).toBe(false)
+
+        // 3. B-1 & B-2: selectLatestBriefingEntries preserves primary tiering & dedup when preferNonCommit=false (commitCount=0), and buildTeamContext deduplicates mirrored commit-narrative rows
+        const p14Dec = db.createEntry({
+            content: 'Primary decision under commitCount=0',
+            entryType: 'project_decision',
+            workspaceId: 'p14-b1',
+        })
+        const p14Maint1 = db.createEntry({
+            content: 'Maint old',
+            entryType: 'maintenance',
+            tags: ['CMS-08', 'repo-maps'],
+            workspaceId: 'p14-b1',
+        })
+        const p14Maint2 = db.createEntry({
+            content: 'Maint new',
+            entryType: 'maintenance',
+            tags: ['repo-maps', 'cms-08'],
+            workspaceId: 'p14-b1',
+        })
+        const p14Test = db.createEntry({
+            content: 'Test entry',
+            entryType: 'test_entry',
+            workspaceId: 'p14-b1',
+        })
+        const b1Selected = selectLatestBriefingEntries(
+            [p14Test, p14Maint2, p14Maint1, p14Dec],
+            new Set(),
+            (items) => items.filter((e) => e.id === p14Maint2.id),
+            4,
+            false,
+            true
+        )
+        expect(b1Selected.map((e) => e.id)).toEqual([p14Dec.id, p14Maint2.id])
+
+        const teamPath = path.join(tmpDir, 'p14-team.db')
+        const p14TeamDb = new DatabaseAdapter(teamPath)
+        await p14TeamDb.initialize()
+        try {
+            const nowIso = new Date().toISOString()
+            const mirroredPersonal = db.createEntry({
+                content: 'Mirrored commit narrative entry',
+                entryType: 'technical_note',
+                tags: ['commit-narrative'],
+                workspaceId: 'p14-mirror',
+                projectNumber: 5,
+                timestamp: nowIso,
+            })
+            for (let i = 0; i < 4; i++) {
+                db.createEntry({
+                    content: `Newer personal decision ${String(i)}`,
+                    entryType: 'project_decision',
+                    workspaceId: 'p14-mirror',
+                    projectNumber: 5,
+                })
+            }
+            p14TeamDb.createEntry({
+                content: 'Mirrored commit narrative entry',
+                entryType: 'technical_note',
+                tags: ['commit-narrative'],
+                workspaceId: 'p14-mirror',
+                projectNumber: 5,
+                timestamp: nowIso,
+                originPersonalId: mirroredPersonal.id,
+            })
+            const p14RtTeam = new ServerRuntime()
+            p14RtTeam.teamDefaultRole = 'admin'
+            const briefingText = String(
+                (
+                    await readResource(
+                        'memory://briefing/p14-mirror?pin_session=false',
+                        db,
+                        undefined,
+                        undefined,
+                        undefined,
+                        p14TeamDb,
+                        {
+                            ...DEFAULT_BRIEFING_CONFIG,
+                            entryCount: 3,
+                            commitCount: 3,
+                            includeTeam: true,
+                            projectRegistry: {
+                                'p14-mirror': { path: tmpDir, project_number: 5 },
+                            },
+                        },
+                        p14RtTeam
+                    )
+                )
+            )
+            expect(briefingText).not.toContain('Mirrored commit narrative entry')
+        } finally {
+            p14TeamDb.close()
+        }
+
+        // 4. D-1, D-2, D-3: partial/cross-tenant batch chimeras, conflicting scope aliases, and duplicate URI query keys suppress session fallback
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'repo-a', projectNumber: 5 } } as never
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    updates: [
+                        { entry_id: 1, workspace_id: 'repo-b', project_number: 7 },
+                        { entry_id: 2, content: 'b' },
+                    ],
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: 'repo-a',
+                    entries: [{ content: 'x', workspace_id: 'repo-b', project_number: 7 }],
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                { workspace_id: 'repo-a', workspaceId: 'repo-b' },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                { project_number: 5, projectNumber: 9 },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromUri(
+                'memory://audit?workspace_id=repo-a&workspace_id=repo-b',
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromUri(
+                'memory://audit?project_number=5&project_number=abc',
+                reqCtx
+            )
+        ).toEqual({})
+    })
 })

@@ -9,7 +9,7 @@
 import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
 import type { RequestContext } from '../utils/request-context.js'
 import { getActiveSessionProject } from '../utils/workspace-resolver.js'
-import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
+import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { isRecord } from '../utils/type-guards.js'
@@ -19,13 +19,14 @@ import {
 } from '../auth/scope-map.js'
 import {
     classifyAuditWorkspaceString, decodeResourceRepoSegment, extractBatchArgsScope,
-    extractProjectNumberSlotFromResourceUrl, extractRawWorkspaceArgClass,
-    extractRepoPathFromResourceUrl, firstDefinedNonBlank,
-    iterAuditUriEntries, normalizeJournalResourceTarget,
+    extractProjectNumberSlotFromResourceUrl, extractRawProjectArgClass,
+    extractRawWorkspaceArgClass, extractRepoPathFromResourceUrl,
+    iterAuditUriEntries, normalizeJournalResourceTarget, reconcileTopAndBatchAuditScope,
 } from './audit-batch-scope.js'
 export {
     AUDIT_URI_KEYS, AUDIT_URI_KEY_PAIRS, classifyAuditWorkspaceString,
-    extractRawWorkspaceArgClass, firstDefinedNonBlank, firstNonEmptyString, iterAuditUriEntries,
+    extractRawProjectArgClass, extractRawWorkspaceArgClass,
+    firstDefinedNonBlank, firstNonEmptyString, iterAuditUriEntries,
 } from './audit-batch-scope.js'
 import type { AuditCategory } from './types.js'
 
@@ -202,17 +203,14 @@ export function applyActiveSessionScopeFallback(
         (scope.projectNumber === undefined || scope.projectNumber === sessionProj.projectNumber)
     const workspaceId =
         scope.workspaceId ??
-        (canFallbackWorkspace &&
-        sessionProj.workspaceId !== undefined &&
-        sessionProj.workspaceId.length > 0
+        (canFallbackWorkspace && (sessionProj.workspaceId?.length ?? 0) > 0
             ? sessionProj.workspaceId
             : undefined)
     const canFallbackProject =
         !suppressSessionFallback &&
         (scope.workspaceId === undefined ||
             scope.workspaceId.toLowerCase() === sessionProj.workspaceId?.toLowerCase())
-    const projectNumber =
-        scope.projectNumber ?? (canFallbackProject ? sessionProj.projectNumber : undefined)
+    const projectNumber = scope.projectNumber ?? (canFallbackProject ? sessionProj.projectNumber : undefined)
     return {
         ...(workspaceId !== undefined ? { workspaceId } : {}),
         ...(projectNumber !== undefined ? { projectNumber } : {}),
@@ -231,53 +229,38 @@ export function extractAuditScopeFromArgs(
     let explicitWildcardWorkspace = false
     let explicitZeroProject = false
     let explicitInvalidWorkspace = false
+    let overlongWorkspace = false
     let suppressBatchFallback = false
-
     if (isRecord(args)) {
         const wsClass = extractRawWorkspaceArgClass(args)
         if (wsClass.kind === 'wildcard') explicitWildcardWorkspace = true
-        else if (wsClass.kind === 'valid') workspaceId = wsClass.workspaceId
-        else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') explicitInvalidWorkspace = true
-
-        const rawProj = firstDefinedNonBlank(args['project_number'], args['projectNumber'])
-        const hasAnyProjArg =
-            args['project_number'] !== undefined || args['projectNumber'] !== undefined
-        const parsedProject = parsePositiveProjectNumber(rawProj)
-        if (parsedProject !== undefined) projectNumber = parsedProject
-        else if (rawProj !== undefined || hasAnyProjArg) explicitZeroProject = true
-
-        const needsBatchFallback =
-            (workspaceId === undefined && !explicitWildcardWorkspace && !explicitInvalidWorkspace) ||
-            (projectNumber === undefined && !explicitZeroProject)
-        const batchScope = needsBatchFallback ? extractBatchArgsScope(args) : undefined
-        if (batchScope !== undefined) {
-            if (workspaceId === undefined && !explicitWildcardWorkspace && !explicitInvalidWorkspace) {
-                explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
-                if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) {
-                    workspaceId = batchScope.workspaceId
-                }
-            }
-            if (projectNumber === undefined && !explicitZeroProject) {
-                explicitZeroProject = batchScope.explicitZeroProject
-                if (!explicitZeroProject && batchScope.projectNumber !== undefined) {
-                    projectNumber = batchScope.projectNumber
-                }
-            }
-            suppressBatchFallback = batchScope.suppressFallback
+        else if (wsClass.kind === 'valid') {
+            workspaceId = wsClass.workspaceId
+            if (wsClass.overlong === true) overlongWorkspace = true
+        } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') explicitInvalidWorkspace = true
+        const projClass = extractRawProjectArgClass(args)
+        if (projClass.kind === 'valid') projectNumber = projClass.projectNumber
+        else if (projClass.kind === 'invalid') explicitZeroProject = true
+        if ((workspaceId === undefined || projectNumber === undefined) && !explicitWildcardWorkspace) {
+            const reconciled = reconcileTopAndBatchAuditScope({
+                workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, explicitInvalidWorkspace,
+                batchScope: extractBatchArgsScope(args),
+            })
+            workspaceId = reconciled.workspaceId
+            projectNumber = reconciled.projectNumber
+            explicitWildcardWorkspace = reconciled.explicitWildcardWorkspace
+            explicitZeroProject = reconciled.explicitZeroProject
+            suppressBatchFallback = reconciled.suppressBatchFallback
         }
     }
-
     const baseScope: AuditScopeMetadata = {
         ...(workspaceId !== undefined ? { workspaceId } : {}),
         ...(projectNumber !== undefined ? { projectNumber } : {}),
     }
     if (skipSessionFallback || suppressBatchFallback) return baseScope
     return applyActiveSessionScopeFallback(
-        baseScope,
-        reqCtx,
-        explicitWildcardWorkspace,
-        runtime,
-        explicitZeroProject || explicitInvalidWorkspace
+        baseScope, reqCtx, explicitWildcardWorkspace, runtime,
+        explicitZeroProject || explicitInvalidWorkspace || overlongWorkspace
     )
 }
 
@@ -342,7 +325,17 @@ function resolveUriProjectParamScope(
     const pathProject = pathSlot.kind === 'valid' ? pathSlot.projectNumber : undefined
     const allowQueryProject =
         resourceHost !== 'repo-map' && !hasConflictingWsParam && pathSlot.kind !== 'invalid'
-    const projParam = resourceHost !== 'repo-map' ? parsed.searchParams.get('project_number') : null
+    const projParams = resourceHost !== 'repo-map' ? parsed.searchParams.getAll('project_number') : []
+    if (projParams.length > 1) {
+        return {
+            projectNumber: pathProject,
+            explicitInvalidProject: true,
+            explicitBlankProject: false,
+            explicitZeroProject: false,
+            rawProjectParam: projParams[0],
+        }
+    }
+    const projParam = projParams[0] ?? null
     const trimmedProj = projParam?.trim()
     let projectNumber: number | undefined
     let explicitInvalidProject = pathSlot.kind === 'invalid'
@@ -389,12 +382,16 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         if (repoClass === 'wildcard') explicitWildcardWorkspace = true
         else if (repoClass === 'invalid') explicitInvalidWorkspace = true
         else if (hasConcretePathRepo) workspaceId = repoClass.workspaceId
-        const wsParam = parsed.searchParams.get('workspace_id')
+        const wsParams = parsed.searchParams.getAll('workspace_id')
+        const wsParam = wsParams.length === 1 ? (wsParams[0] ?? null) : null
+        if (resourceHost !== 'repo-map' && wsParams.length > 1 && !hasConcretePathRepo) {
+            explicitInvalidWorkspace = true
+        }
         const hasConflictingWsParam =
             hasConcretePathRepo &&
             trimmedRepo !== undefined &&
-            wsParam !== null &&
-            wsParam.trim().toLowerCase() !== trimmedRepo.toLowerCase()
+            (wsParams.length > 1 ||
+                (wsParam !== null && wsParam.trim().toLowerCase() !== trimmedRepo.toLowerCase()))
         if (
             resourceHost !== 'repo-map' &&
             !hasConcretePathRepo &&

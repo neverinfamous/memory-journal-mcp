@@ -10,6 +10,7 @@ import {
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
+import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
 
 export interface GitWorkingDirInput {
     cwd?: string | undefined
@@ -435,7 +436,9 @@ export function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
 
 export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHandlerConfig): string {
     assertNonBlankGitTargetFields(input)
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = config?.runtime?.networkTransport === true
+    const rawRegistry = config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig())
+    const registry = filterRegistryForNetworkTransport(rawRegistry, isNetwork, config?.allowedIoRoots)
     assertNoConflictingGitTargets(input, registry)
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()

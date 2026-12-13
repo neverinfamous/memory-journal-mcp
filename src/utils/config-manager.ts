@@ -92,7 +92,12 @@ export class ConfigManager extends EventEmitter {
             cliEnvBaseline,
             explicitBriefingOverrides
         )
-        this.cliEnvBaseline = baselines.cliEnvBaseline
+        this.cliEnvBaseline = {
+            ...baselines.cliEnvBaseline,
+            ...(cliEnvBaseline?.registryAllowedRoots !== undefined
+                ? { registryAllowedRoots: cliEnvBaseline.registryAllowedRoots }
+                : {}),
+        }
         this.toolFilterFromFile = baselines.toolFilterFromFile
         this.codemodeBaseline = baselines.codemodeBaseline
         this.initialBriefingBaseline = baselines.initialBriefingBaseline

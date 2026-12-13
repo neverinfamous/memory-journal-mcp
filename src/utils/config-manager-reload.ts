@@ -1,7 +1,11 @@
 import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import { logger } from './logger.js'
-import { isForbiddenProjectKey, mergeLiveAndDiskRegistry } from './project-registry-guards.js'
+import {
+    filterRegistryForNetworkTransport,
+    isForbiddenProjectKey,
+    mergeLiveAndDiskRegistry,
+} from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     BRIEFING_CONFIG_KEY_MAP,
@@ -71,6 +75,48 @@ export function applyMutatedProvenance(
     }
 }
 
+function applyValidatedReloadRegistry(
+    rawValidated: NonNullable<BriefingConfig['projectRegistry']>,
+    bc: BriefingConfig,
+    cliEnvBaseline: ConfigCliEnvBaseline,
+    prevRegJson: string | undefined,
+    prevRegFromFile: boolean
+): {
+    nextRegistry: BriefingConfig['projectRegistry'] | undefined
+    changed: boolean
+    nextRegistryJson: string | undefined
+    nextRegistryFromFile: boolean
+} {
+    const validatedJson = JSON.stringify(rawValidated)
+    if (validatedJson === prevRegJson) {
+        return {
+            nextRegistry: bc.projectRegistry,
+            changed: false,
+            nextRegistryJson: validatedJson,
+            nextRegistryFromFile: prevRegFromFile,
+        }
+    }
+    const allowedRoots = cliEnvBaseline.registryAllowedRoots
+    const validated =
+        allowedRoots !== undefined
+            ? (filterRegistryForNetworkTransport(rawValidated, true, allowedRoots) ?? {})
+            : rawValidated
+    const baseReg =
+        allowedRoots !== undefined
+            ? filterRegistryForNetworkTransport(cliEnvBaseline.projectRegistry, true, allowedRoots)
+            : cliEnvBaseline.projectRegistry
+    const effectiveValidated =
+        baseReg !== undefined ? mergeLiveAndDiskRegistry(baseReg, validated) : validated
+    const changed = JSON.stringify(bc.projectRegistry) !== JSON.stringify(effectiveValidated)
+    if (changed) bc.projectRegistry = effectiveValidated
+    return {
+        nextRegistry: bc.projectRegistry,
+        changed,
+        nextRegistryJson: validatedJson,
+        nextRegistryFromFile: true,
+    }
+}
+
 function parseReloadedProjectRegistry(
     parsed: Record<string, unknown>,
     bc: BriefingConfig,
@@ -90,8 +136,8 @@ function parseReloadedProjectRegistry(
         parsed['projectRegistry'] !== null
     ) {
         try {
-            const validated = validateProjectRegistryObject(parsed['projectRegistry'])
-            if (validated === undefined) {
+            const rawValidated = validateProjectRegistryObject(parsed['projectRegistry'])
+            if (rawValidated === undefined) {
                 return {
                     nextRegistry: bc.projectRegistry,
                     changed: false,
@@ -99,27 +145,13 @@ function parseReloadedProjectRegistry(
                     nextRegistryFromFile: prevRegFromFile,
                 }
             }
-            const validatedJson = JSON.stringify(validated)
-            if (validatedJson === prevRegJson) {
-                return {
-                    nextRegistry: bc.projectRegistry,
-                    changed: false,
-                    nextRegistryJson: validatedJson,
-                    nextRegistryFromFile: prevRegFromFile,
-                }
-            }
-            const effectiveValidated =
-                cliEnvBaseline.projectRegistry !== undefined
-                    ? mergeLiveAndDiskRegistry(cliEnvBaseline.projectRegistry, validated)
-                    : validated
-            const changed = JSON.stringify(bc.projectRegistry) !== JSON.stringify(effectiveValidated)
-            if (changed) bc.projectRegistry = effectiveValidated
-            return {
-                nextRegistry: bc.projectRegistry,
-                changed,
-                nextRegistryJson: validatedJson,
-                nextRegistryFromFile: true,
-            }
+            return applyValidatedReloadRegistry(
+                rawValidated,
+                bc,
+                cliEnvBaseline,
+                prevRegJson,
+                prevRegFromFile
+            )
         } catch (err: unknown) {
             logger.warning('Ignoring invalid projectRegistry in reloaded config file', {
                 module: 'ConfigManager',
@@ -133,8 +165,16 @@ function parseReloadedProjectRegistry(
             nextRegistryFromFile: prevRegFromFile,
         }
     }
-    if (prevRegFromFile && JSON.stringify(bc.projectRegistry) !== JSON.stringify(cliEnvBaseline.projectRegistry)) {
-        bc.projectRegistry = cliEnvBaseline.projectRegistry
+    const fallbackBase =
+        cliEnvBaseline.registryAllowedRoots !== undefined
+            ? filterRegistryForNetworkTransport(
+                  cliEnvBaseline.projectRegistry,
+                  true,
+                  cliEnvBaseline.registryAllowedRoots
+              )
+            : cliEnvBaseline.projectRegistry
+    if (prevRegFromFile && JSON.stringify(bc.projectRegistry) !== JSON.stringify(fallbackBase)) {
+        bc.projectRegistry = fallbackBase
         return {
             nextRegistry: bc.projectRegistry,
             changed: true,

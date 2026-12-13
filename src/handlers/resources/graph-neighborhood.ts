@@ -16,6 +16,7 @@ import { isFilterEffectivelyReadOnly } from '../../filtering/tool-filter.js'
 import { logger } from '../../utils/logger.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
+import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
@@ -80,7 +81,13 @@ function resolveGraphWorkspace(
                   : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://graph/{+repo}.`
         )
     }
-    const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = context.runtime?.networkTransport === true
+    const registry = filterRegistryForNetworkTransport(
+        context.briefingConfig?.projectRegistry ??
+            (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const numericTarget = /^#?(\d+)$/.exec(trimmed)
     const parsedNum =

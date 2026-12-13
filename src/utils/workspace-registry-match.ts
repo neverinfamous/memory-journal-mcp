@@ -33,11 +33,22 @@ const SENTINEL_PROJECT_KEYS: readonly string[] = ['default', 'test']
 
 const FORBIDDEN_PROJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-/** Maximum allowed length for workspace and project registry identifiers. */
-export const MAX_WORKSPACE_ID_LENGTH = 255
-
-/** Control characters and Unicode line/paragraph separators disallowed in project names and paths. */
-export const PROJECT_KEY_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+import {
+    cwdMatchesRegistryPath,
+    findBestMatchingPathEntry,
+    hasInvalidRepoPathSegments,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from './workspace-registry-paths.js'
+export {
+    cwdMatchesRegistryPath,
+    findBestMatchingPathEntry,
+    hasInvalidRepoPathSegments,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+}
 
 /** Return true when a workspace/registry key is empty, overlong (>255), wildcard, control-char tainted, or a prototype pollution key. */
 export function isForbiddenProjectKey(key: string): boolean {
@@ -54,24 +65,6 @@ export function isForbiddenProjectKey(key: string): boolean {
 /** Trim and reject forbidden (`''`, `'*'`, prototype-pollution, control-char, >255) default workspace IDs. */
 export function sanitizeDefaultWorkspaceId(raw: string | undefined): string | undefined {
     return raw !== undefined && !isForbiddenProjectKey(raw) ? raw.trim() : undefined
-}
-
-/** Return true when a `{+repo}` path parameter starts/ends with `/` or contains empty, `.` or `..` segments. */
-export function hasInvalidRepoPathSegments(rawRepo: string): boolean {
-    const trimmed = rawRepo.trim()
-    if (
-        trimmed === '' ||
-        rawRepo.startsWith('/') ||
-        rawRepo.endsWith('/') ||
-        trimmed.startsWith('/') ||
-        trimmed.endsWith('/')
-    ) {
-        return true
-    }
-    return rawRepo.split('/').some((seg) => {
-        const s = seg.trim()
-        return s === '' || s === '.' || s === '..'
-    })
 }
 
 export const PROJECT_KEYWORD_ALIASES: Record<string, string[]> = {
@@ -313,8 +306,6 @@ export function findWorkspaceByProjectNumber(
     return matches?.[0]
 }
 
-export { cwdMatchesRegistryPath, findBestMatchingPathEntry } from './workspace-registry-paths.js'
-
 /** A named registry workspace. `*`, `default`, and blanks are not registry keys. */
 export function concreteWorkspace(workspaceId: string | undefined): string | undefined {
     if (workspaceId === undefined) return undefined
@@ -390,12 +381,19 @@ export function pairStoredScope(
     projectNumber: number | null | undefined,
     registry: ProjectRegistry | undefined
 ): { workspaceId: string | undefined; projectNumber: number | null | undefined } {
-    const concrete = persistedWorkspace(workspaceId)
-    if (concrete !== undefined && isForbiddenProjectKey(concrete)) {
-        throw new ValidationError(`Invalid workspace_id '${concrete}'.`, {
-            workspaceId: concrete,
-        })
+    if (workspaceId !== undefined && !isUntaintedBlankString(workspaceId)) {
+        const trimmedWs = workspaceId.trim()
+        if (
+            workspaceId.length > MAX_WORKSPACE_ID_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(workspaceId) ||
+            (trimmedWs !== '*' && isForbiddenProjectKey(workspaceId))
+        ) {
+            throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`, {
+                workspaceId,
+            })
+        }
     }
+    const concrete = persistedWorkspace(workspaceId)
     const key = concrete !== undefined ? exactRegistryKey(concrete, registry) : undefined
     const registryProject = key !== undefined ? registry?.[key]?.project_number : undefined
     const supplied = suppliedProject(projectNumber)

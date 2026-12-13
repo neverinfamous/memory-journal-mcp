@@ -3,6 +3,11 @@ import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import {
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../../utils/write-scope.js'
+import {
     coerceBoolString,
     coerceFiniteNumberString,
     coerceIntString,
@@ -97,11 +102,24 @@ function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
     }
 }
 
+function isTaintedWorkspaceString(val: unknown): boolean {
+    return (
+        typeof val === 'string' &&
+        (val.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(val))
+    )
+}
+
 function sameConfigScopeValue(
     snakeScope: 'workspace_id' | 'project_number',
     snakeVal: unknown,
     aliasVal: unknown
 ): boolean {
+    if (
+        snakeScope === 'workspace_id' &&
+        (isTaintedWorkspaceString(snakeVal) || isTaintedWorkspaceString(aliasVal))
+    ) {
+        return false
+    }
     if (sameScopeFieldValue(snakeScope, snakeVal, aliasVal)) return true
     if (snakeScope !== 'project_number') return false
     const leftNum =
@@ -157,9 +175,10 @@ function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
         if (snakeScope !== undefined && k !== snakeScope) {
             const aliasVal = obj[k]
             const snakeVal = obj[snakeScope]
-            const snakeBlank = typeof snakeVal === 'string' && snakeVal.trim() === ''
-            const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
-            if (snakeVal === undefined || (snakeBlank && aliasVal !== undefined && !aliasBlank)) {
+            const snakeBlank = isUntaintedBlankString(snakeVal)
+            const aliasBlank = isUntaintedBlankString(aliasVal)
+            const aliasTainted = snakeScope === 'workspace_id' && isTaintedWorkspaceString(aliasVal)
+            if (snakeVal === undefined || (snakeBlank && aliasVal !== undefined && !aliasBlank && !aliasTainted)) {
                 if (aliasVal !== undefined) obj[snakeScope] = aliasVal
                 Reflect.deleteProperty(obj, k)
             } else if (aliasVal === undefined || sameConfigScopeValue(snakeScope, snakeVal, aliasVal)) {

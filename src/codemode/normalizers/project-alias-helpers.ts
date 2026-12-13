@@ -155,6 +155,10 @@ function resolveNonBlankWsAlias(obj: Record<string, unknown>): string | undefine
     return undefined
 }
 
+function isTaintedWsAlias(val: unknown): boolean {
+    return typeof val === 'string' && (val.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(val))
+}
+
 function reconcileWorkspaceAliases(
     obj: Record<string, unknown>
 ): { error: Record<string, unknown> } | undefined {
@@ -162,6 +166,11 @@ function reconcileWorkspaceAliases(
     for (const wsKey of ['workspace_id', 'workspaceId', 'workspace'] as const) {
         const val = obj[wsKey]
         if (typeof val !== 'string') continue
+        if (isTaintedWsAlias(val)) {
+            return aliasValidationError(
+                `Invalid '${wsKey}': workspace identifiers must not exceed 255 characters or contain control characters.`
+            )
+        }
         const trimmedWs = val.trim()
         if (trimmedWs === '') continue
         if (firstWs === undefined) firstWs = trimmedWs
@@ -211,6 +220,7 @@ export function sameScopeFieldValue(
         return true
     }
     if (snakeKey === 'workspace_id') {
+        if (isTaintedWsAlias(canonicalVal) || isTaintedWsAlias(aliasVal)) return false
         return (
             typeof canonicalVal === 'string' &&
             typeof aliasVal === 'string' &&

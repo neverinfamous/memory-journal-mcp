@@ -286,3 +286,24 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
 
     return merged
 }
+
+/** Filter `projectRegistry` entries against `allowedIoRoots` whenever `networkTransport === true`. */
+export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry>(
+    registry: Record<string, T> | undefined,
+    networkTransport: boolean | undefined,
+    allowedIoRoots: readonly string[] | undefined
+): Record<string, T> | undefined {
+    if (registry === undefined || networkTransport !== true) return registry
+    const roots = allowedIoRoots !== undefined ? [...allowedIoRoots] : []
+    const out = createNullProtoRecord<T>()
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key) || REGISTRY_PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) {
+            continue
+        }
+        const val = registry[key]
+        if (val === undefined) continue
+        if (val.path !== '' && !isValidProjectPath(val.path, roots)) continue
+        out[key] = val
+    }
+    return out
+}

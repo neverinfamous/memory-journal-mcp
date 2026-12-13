@@ -347,10 +347,15 @@ export async function initializeDependencies(options: ServerOptions): Promise<Se
         runtime.pendingVectorInit = pendingVectorInit
         runtime.disposeVectorManagers = disposeVectorManagers
 
-        const configAndJobs = await initConfigAndStartupJobs({ options, db, runtime })
+        const allowedIoRoots = resolveFinalAllowedIoRoots(options)
+        const configAndJobs = await initConfigAndStartupJobs({
+            options,
+            db,
+            runtime,
+            allowedIoRoots,
+        })
         configManager = configAndJobs.configManager
 
-        const allowedIoRoots = resolveFinalAllowedIoRoots(options)
         const [github, skillCatalog] = await Promise.all([
             initializeGitHubIntegration(configAndJobs.effectiveOptions, runtime),
             loadBundledSkillCatalog(),

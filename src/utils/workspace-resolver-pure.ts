@@ -331,13 +331,22 @@ export function resolveProjectContextWithRegistry(
     fallbackRegistry?: Record<string, RegistryEntry>
 ): ResolvedContext {
     const registry = config?.projectRegistry ?? fallbackRegistry
+    const rawWorkspaceId = input.workspace_id
+    if (
+        typeof rawWorkspaceId === 'string' &&
+        (rawWorkspaceId.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(rawWorkspaceId))
+    ) {
+        throw new ValidationError(`Invalid workspace_id '${rawWorkspaceId.trim()}'.`, {
+            workspaceId: rawWorkspaceId,
+        })
+    }
     const trimmedWorkspaceId =
-        typeof input.workspace_id === 'string' ? input.workspace_id.trim() : undefined
+        typeof rawWorkspaceId === 'string' ? rawWorkspaceId.trim() : undefined
     if (
         trimmedWorkspaceId !== undefined &&
         trimmedWorkspaceId !== '' &&
         trimmedWorkspaceId !== '*' &&
-        isForbiddenProjectKey(trimmedWorkspaceId)
+        isForbiddenProjectKey(rawWorkspaceId ?? trimmedWorkspaceId)
     ) {
         throw new ValidationError(`Invalid workspace_id '${trimmedWorkspaceId}'.`, {
             workspaceId: trimmedWorkspaceId,

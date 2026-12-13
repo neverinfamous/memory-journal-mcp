@@ -17,8 +17,8 @@ import {
     applyActiveSessionScopeFallback,
     extractAuditScopeFromArgs,
     extractAuditScopeFromUriDetails,
+    extractRawProjectArgClass,
     extractRawWorkspaceArgClass,
-    firstDefinedNonBlank,
     hasUriScopeFallbackSuppression,
     iterAuditUriEntries,
     parseAuditLine,
@@ -388,11 +388,8 @@ export function resolveToolCallAuditScope(
     const hasExplicitWs = wsClass.kind !== 'absent'
     const hasExplicitWildcard = wsClass.kind === 'wildcard'
     const hasExplicitInvalidWs = wsClass.kind === 'blank' || wsClass.kind === 'invalid'
-    const rawProjArg = firstDefinedNonBlank(rec['project_number'], rec['projectNumber'])
-    const hasExplicitProj =
-        rawProjArg !== undefined ||
-        rec['project_number'] !== undefined ||
-        rec['projectNumber'] !== undefined
+    const projClass = extractRawProjectArgClass(rec)
+    const hasExplicitProj = projClass.kind !== 'absent'
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }

@@ -55,7 +55,12 @@ export function resolveWorkspaceId(
     content?: string,
     tags?: string[]
 ): string {
-    if (explicitWorkspaceId?.trim() === '*') {
+    if (
+        explicitWorkspaceId !== undefined &&
+        explicitWorkspaceId.length <= 255 &&
+        !/[\p{Cc}\u2028\u2029]/u.test(explicitWorkspaceId) &&
+        explicitWorkspaceId.trim() === '*'
+    ) {
         return '*'
     }
     const res = resolveProjectContext(

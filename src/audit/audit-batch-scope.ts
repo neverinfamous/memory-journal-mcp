@@ -3,13 +3,21 @@
  */
 
 import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
-import {
-    parseCanonicalPositiveInt,
-    parsePositiveProjectNumber,
-} from '../utils/safe-positive-int.js'
+import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { isRecord, isUnknownArray } from '../utils/type-guards.js'
+export {
+    AUDIT_URI_KEYS,
+    AUDIT_URI_KEY_PAIRS,
+    decodeResourceRepoSegment,
+    extractProjectNumberFromResourceUrl,
+    extractProjectNumberSlotFromResourceUrl,
+    extractRepoPathFromResourceUrl,
+    iterAuditUriEntries,
+    normalizeJournalResourceTarget,
+    type ExtractedUriProjectSlot,
+} from './audit-line-parser.js'
 
 export function firstNonEmptyString(a: unknown, b: unknown, c: unknown): string | undefined {
     if (typeof a === 'string' && a.trim() !== '') return a
@@ -22,6 +30,17 @@ export function firstDefinedNonBlank(a: unknown, b: unknown): unknown {
     return b !== undefined && !(typeof b === 'string' && b.trim() === '') ? b : undefined
 }
 
+const FORBIDDEN_WORKSPACE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
+const WORKSPACE_ARG_KEYS = ['workspace_id', 'workspaceId', 'workspace', 'Workspace', 'WorkspaceId'] as const
+const PROJECT_ARG_KEYS = [
+    'project_number',
+    'projectNumber',
+    'project_id',
+    'projectId',
+    'ProjectNumber',
+    'ProjectId',
+] as const
+
 export function classifyAuditWorkspaceString(
     wsParam: string
 ): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string } {
@@ -33,37 +52,98 @@ export function classifyAuditWorkspaceString(
     return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
 }
 
+function classifyToolArgWorkspace(
+    raw: string
+): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string; overlong: boolean } {
+    if (/[\p{Cc}\u2028\u2029]/u.test(raw)) return 'invalid'
+    const trimmed = raw.trim()
+    if (trimmed.length === 0) return 'blank'
+    if (trimmed === '*') return raw.length > 255 ? 'invalid' : 'wildcard'
+    if (FORBIDDEN_WORKSPACE_NAMES.has(trimmed)) return 'invalid'
+    return {
+        workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255),
+        overlong: raw.length > 255,
+    }
+}
+
 export type AuditWorkspaceArgClass =
     | { kind: 'absent' }
     | { kind: 'blank' }
     | { kind: 'invalid' }
     | { kind: 'wildcard' }
-    | { kind: 'valid'; workspaceId: string }
+    | { kind: 'valid'; workspaceId: string; overlong?: boolean }
 
 export function extractRawWorkspaceArgClass(rec: Record<string, unknown>): AuditWorkspaceArgClass {
-    const a = rec['workspace_id']
-    const b = rec['workspaceId']
-    const c = rec['workspace']
-    if (a === undefined && b === undefined && c === undefined) return { kind: 'absent' }
-    const nonBlank = firstNonEmptyString(a, b, c)
-    if (nonBlank !== undefined) {
-        const cls = classifyAuditWorkspaceString(nonBlank)
-        if (cls === 'wildcard') return { kind: 'wildcard' }
-        if (cls === 'invalid' || cls === 'blank') return { kind: 'invalid' }
-        return { kind: 'valid', workspaceId: cls.workspaceId }
+    const presentVals: unknown[] = []
+    for (const k of WORKSPACE_ARG_KEYS) {
+        if (Object.hasOwn(rec, k) && rec[k] !== undefined) presentVals.push(rec[k])
     }
-    for (const candidate of [a, b, c]) {
-        if (typeof candidate === 'string') {
-            const cls = classifyAuditWorkspaceString(candidate)
-            return cls === 'invalid' ? { kind: 'invalid' } : { kind: 'blank' }
+    if (presentVals.length === 0) return { kind: 'absent' }
+    let agreedWs: string | undefined
+    let overlong = false
+    let sawWildcard = false
+    let sawBlank = false
+    for (const val of presentVals) {
+        if (typeof val !== 'string') return { kind: 'invalid' }
+        const cls = classifyToolArgWorkspace(val)
+        if (cls === 'invalid') return { kind: 'invalid' }
+        if (cls === 'blank') {
+            if (presentVals.length > 1) return { kind: 'invalid' }
+            sawBlank = true
+            continue
         }
+        if (cls === 'wildcard') {
+            if (agreedWs !== undefined || sawBlank) return { kind: 'invalid' }
+            sawWildcard = true
+            continue
+        }
+        if (sawWildcard || sawBlank) return { kind: 'invalid' }
+        if (agreedWs !== undefined && agreedWs.toLowerCase() !== cls.workspaceId.toLowerCase()) {
+            return { kind: 'invalid' }
+        }
+        agreedWs = cls.workspaceId
+        if (cls.overlong) overlong = true
     }
-    return { kind: 'invalid' }
+    if (sawBlank) return { kind: 'blank' }
+    if (sawWildcard) return { kind: 'wildcard' }
+    return agreedWs !== undefined
+        ? { kind: 'valid', workspaceId: agreedWs, ...(overlong ? { overlong: true } : {}) }
+        : { kind: 'invalid' }
+}
+
+export type AuditProjectArgClass =
+    | { kind: 'absent' }
+    | { kind: 'invalid' }
+    | { kind: 'valid'; projectNumber: number }
+
+export function extractRawProjectArgClass(rec: Record<string, unknown>): AuditProjectArgClass {
+    const presentVals: unknown[] = []
+    for (const k of PROJECT_ARG_KEYS) {
+        if (Object.hasOwn(rec, k) && rec[k] !== undefined) presentVals.push(rec[k])
+    }
+    if (presentVals.length === 0) return { kind: 'absent' }
+    let agreedProj: number | undefined
+    for (const val of presentVals) {
+        const parsed = parsePositiveProjectNumber(val)
+        if (parsed === undefined) return { kind: 'invalid' }
+        if (agreedProj !== undefined && agreedProj !== parsed) return { kind: 'invalid' }
+        agreedProj = parsed
+    }
+    return agreedProj !== undefined
+        ? { kind: 'valid', projectNumber: agreedProj }
+        : { kind: 'invalid' }
 }
 
 export interface BatchArgsScopeResult {
     workspaceId?: string
     projectNumber?: number
+    firstItemWs?: string
+    firstItemProj?: number
+    hasMixedWs?: boolean
+    hasMixedProj?: boolean
+    hasPartialWs?: boolean
+    hasPartialProj?: boolean
+    anyInvalidWs?: boolean
     explicitWildcardWorkspace: boolean
     explicitZeroProject: boolean
     suppressFallback: boolean
@@ -75,7 +155,46 @@ const EMPTY_BATCH_SCOPE: BatchArgsScopeResult = {
     suppressFallback: false,
 }
 
+const SUPPRESSED_BATCH_SCOPE: BatchArgsScopeResult = {
+    explicitWildcardWorkspace: false,
+    explicitZeroProject: false,
+    suppressFallback: true,
+}
+
 const MAX_AUDIT_BATCH_SCOPE_ITEMS = 100
+
+function resolveBatchItemsCandidate(
+    args: Record<string, unknown>
+): { rawItems: unknown[]; isIdDeleteList: boolean } | 'suppressed' | 'empty' {
+    const entriesVal = args['entries']
+    const updatesVal = args['updates']
+    const itemsVal = args['items']
+    const rawItems = isUnknownArray(entriesVal)
+        ? entriesVal
+        : isUnknownArray(updatesVal)
+          ? updatesVal
+          : isUnknownArray(itemsVal)
+            ? itemsVal
+            : undefined
+    const batchKey = isUnknownArray(entriesVal)
+        ? 'entries'
+        : isUnknownArray(updatesVal)
+          ? 'updates'
+          : isUnknownArray(itemsVal)
+            ? 'items'
+            : undefined
+    if (rawItems === undefined || batchKey === undefined) {
+        return (Object.hasOwn(args, 'entries') && entriesVal !== undefined) ||
+            (Object.hasOwn(args, 'updates') && updatesVal !== undefined)
+            ? 'suppressed'
+            : 'empty'
+    }
+    if (rawItems.length === 0 || rawItems.length > MAX_AUDIT_BATCH_SCOPE_ITEMS) return 'suppressed'
+    const isIdDeleteList =
+        batchKey === 'items' &&
+        rawItems.every((x) => typeof x === 'number' || typeof x === 'string')
+    return { rawItems, isIdDeleteList }
+}
 
 /**
  * [INTENT] Batch tools (`batch_create_entries`, `batch_update_entries`, and their team mirrors)
@@ -84,232 +203,161 @@ const MAX_AUDIT_BATCH_SCOPE_ITEMS = 100
  * workspace/project instead of falling back to an unrelated active session project.
  */
 export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsScopeResult {
-    const rawItems = isUnknownArray(args['entries'])
-        ? args['entries']
-        : isUnknownArray(args['updates'])
-          ? args['updates']
-          : isUnknownArray(args['items'])
-            ? args['items']
-            : undefined
-    if (
-        rawItems === undefined ||
-        rawItems.length === 0 ||
-        rawItems.length > MAX_AUDIT_BATCH_SCOPE_ITEMS
-    ) {
-        return EMPTY_BATCH_SCOPE
-    }
+    const resolved = resolveBatchItemsCandidate(args)
+    if (resolved === 'empty') return EMPTY_BATCH_SCOPE
+    if (resolved === 'suppressed') return SUPPRESSED_BATCH_SCOPE
+    if (resolved.isIdDeleteList) return EMPTY_BATCH_SCOPE
 
     let firstWs: string | undefined
+    let anyItemHasWs = false
     let allItemsHaveWs = true
     let hasMixedWs = false
     let anyWildcardWs = false
     let anyInvalidWs = false
-
     let firstProj: number | undefined
+    let anyItemHasProj = false
     let allItemsHaveProj = true
     let hasMixedProj = false
     let anyInvalidProj = false
 
-    for (const item of rawItems) {
-        if (!isRecord(item)) return EMPTY_BATCH_SCOPE
+    for (const item of resolved.rawItems) {
+        if (!isRecord(item)) return SUPPRESSED_BATCH_SCOPE
         const wsClass = extractRawWorkspaceArgClass(item)
         if (wsClass.kind === 'absent') {
             allItemsHaveWs = false
-        } else if (wsClass.kind === 'wildcard') {
-            anyWildcardWs = true
-            allItemsHaveWs = false
-        } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') {
-            anyInvalidWs = true
-            allItemsHaveWs = false
         } else {
-            const cleanWs = wsClass.workspaceId
-            if (firstWs === undefined) firstWs = cleanWs
-            else if (firstWs.toLowerCase() !== cleanWs.toLowerCase()) hasMixedWs = true
+            anyItemHasWs = true
+            if (wsClass.kind === 'wildcard') {
+                anyWildcardWs = true
+                allItemsHaveWs = false
+            } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') {
+                anyInvalidWs = true
+                allItemsHaveWs = false
+            } else {
+                if (wsClass.overlong === true) anyInvalidWs = true
+                if (firstWs === undefined) firstWs = wsClass.workspaceId
+                else if (firstWs.toLowerCase() !== wsClass.workspaceId.toLowerCase()) hasMixedWs = true
+            }
         }
-
-        const rawProj = firstDefinedNonBlank(item['project_number'], item['projectNumber'])
-        const hasAnyProjField =
-            item['project_number'] !== undefined || item['projectNumber'] !== undefined
-        if (rawProj === undefined) {
-            if (hasAnyProjField) anyInvalidProj = true
+        const projClass = extractRawProjectArgClass(item)
+        if (projClass.kind === 'absent') {
             allItemsHaveProj = false
         } else {
-            const parsedProj = parsePositiveProjectNumber(rawProj)
-            if (parsedProj === undefined) {
+            anyItemHasProj = true
+            if (projClass.kind === 'invalid') {
                 anyInvalidProj = true
                 allItemsHaveProj = false
-            } else if (firstProj === undefined) {
-                firstProj = parsedProj
-            } else if (firstProj !== parsedProj) {
-                hasMixedProj = true
-            }
+            } else if (firstProj === undefined) firstProj = projClass.projectNumber
+            else if (firstProj !== projClass.projectNumber) hasMixedProj = true
         }
     }
 
-    const uniformWs =
-        !hasMixedWs && allItemsHaveWs && !anyWildcardWs && !anyInvalidWs ? firstWs : undefined
+    const hasPartialWs = anyItemHasWs && !allItemsHaveWs
+    const hasPartialProj = anyItemHasProj && !allItemsHaveProj
+    const uniformWs = !hasMixedWs && allItemsHaveWs && !anyWildcardWs && !anyInvalidWs ? firstWs : undefined
     const uniformProj =
-        !hasMixedProj && !hasMixedWs && allItemsHaveProj && !anyInvalidProj && !anyInvalidWs
+        !hasMixedProj && !hasMixedWs && allItemsHaveProj && !anyInvalidProj && !anyInvalidWs && !hasPartialWs
             ? firstProj
             : undefined
     return {
         ...(uniformWs !== undefined ? { workspaceId: uniformWs } : {}),
         ...(uniformProj !== undefined ? { projectNumber: uniformProj } : {}),
+        ...(firstWs !== undefined ? { firstItemWs: firstWs } : {}),
+        ...(firstProj !== undefined ? { firstItemProj: firstProj } : {}),
+        hasMixedWs,
+        hasMixedProj,
+        hasPartialWs,
+        hasPartialProj,
+        anyInvalidWs,
         explicitWildcardWorkspace: anyWildcardWs,
         explicitZeroProject: anyInvalidProj,
-        suppressFallback: hasMixedWs || hasMixedProj || anyInvalidWs,
+        suppressFallback: hasMixedWs || hasMixedProj || anyInvalidWs || hasPartialWs || hasPartialProj,
     }
 }
 
-export const AUDIT_URI_KEYS = [
-    'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'url', 'Url', 'resource',
-    'Resource', 'path', 'Path', 'target', 'Target', 'name', 'Name', 'ServerName', 'server_name',
-    'target_file', 'targetFile', 'absolute_path', 'AbsolutePath', 'file', 'File',
-    'filename', 'fileName',
-] as const
-
-export const AUDIT_URI_KEY_PAIRS: readonly { key: string; baseKey: string }[] = (() => {
-    const pairs: { key: string; baseKey: string }[] = []
-    for (const baseKey of AUDIT_URI_KEYS) {
-        pairs.push({ key: baseKey, baseKey })
-        if (!baseKey.startsWith('_')) {
-            pairs.push({ key: `_${baseKey}`, baseKey })
-        }
-    }
-    return pairs
-})()
-
-const AUDIT_URI_KEY_MAP: ReadonlyMap<string, string> = new Map(
-    AUDIT_URI_KEY_PAIRS.map(({ key, baseKey }) => [key, baseKey])
-)
-
-/** Lazily yield `(rawKey, canonicalKey, value)` entries for `AUDIT_URI_KEYS` and leading-underscore variants. */
-export function* iterAuditUriEntries(
-    rec: Record<string, unknown>
-): IterableIterator<{ key: string; baseKey: string; val: unknown }> {
-    for (const key in rec) {
-        if (!Object.hasOwn(rec, key)) continue
-        const baseKey = AUDIT_URI_KEY_MAP.get(key)
-        if (baseKey !== undefined) {
-            yield { key, baseKey, val: rec[key] }
-        }
-    }
+export interface ReconciledBatchScope {
+    workspaceId: string | undefined
+    projectNumber: number | undefined
+    explicitWildcardWorkspace: boolean
+    explicitZeroProject: boolean
+    suppressBatchFallback: boolean
 }
 
-export function normalizeJournalResourceTarget(parsed: URL): {
-    host: string
-    stripped: string
-    hasTrailingSlash: boolean
-} {
-    const rawHost = parsed.hostname.toLowerCase()
-    const hasTrailingSlash = parsed.pathname.endsWith('/')
-    const rawStripped = parsed.pathname.replace(/^\//, '')
-    if (rawHost !== 'journal') return { host: rawHost, stripped: rawStripped, hasTrailingSlash }
-    const slashIdx = rawStripped.indexOf('/')
-    if (slashIdx === -1) {
-        return { host: rawStripped.trim().toLowerCase(), stripped: '', hasTrailingSlash: false }
+function reconcileWithTopWorkspace(
+    workspaceId: string,
+    projectNumber: number | undefined,
+    explicitWildcardWorkspace: boolean,
+    explicitZeroProject: boolean,
+    batchScope: BatchArgsScopeResult
+): ReconciledBatchScope {
+    const wsConflicts =
+        batchScope.hasMixedWs === true ||
+        batchScope.explicitWildcardWorkspace ||
+        batchScope.anyInvalidWs === true ||
+        (batchScope.firstItemWs !== undefined &&
+            batchScope.firstItemWs.toLowerCase() !== workspaceId.toLowerCase())
+    if (wsConflicts) {
+        return {
+            workspaceId: undefined,
+            projectNumber: undefined,
+            explicitWildcardWorkspace,
+            explicitZeroProject,
+            suppressBatchFallback: true,
+        }
     }
-    if (slashIdx === 0) return { host: 'journal', stripped: rawStripped, hasTrailingSlash }
+    const nextProj = projectNumber ?? batchScope.projectNumber
+    const nextZero =
+        explicitZeroProject ||
+        (projectNumber === undefined &&
+            (batchScope.explicitZeroProject ||
+                batchScope.hasMixedProj === true ||
+                batchScope.hasPartialProj === true))
     return {
-        host: rawStripped.slice(0, slashIdx).trim().toLowerCase(),
-        stripped: rawStripped.slice(slashIdx + 1),
-        hasTrailingSlash,
+        workspaceId,
+        projectNumber: nextProj,
+        explicitWildcardWorkspace,
+        explicitZeroProject: nextZero,
+        suppressBatchFallback: batchScope.hasMixedProj === true || batchScope.hasPartialProj === true,
     }
 }
 
-/** Extract the repository path segment from a scoped `memory://` resource URL. */
-export function extractRepoPathFromResourceUrl(parsed: URL): string | undefined {
-    const { host, stripped, hasTrailingSlash } = normalizeJournalResourceTarget(parsed)
-    if (
-        host === 'briefing' ||
-        host === 'agent-context' ||
-        host === 'agent-id' ||
-        host === 'graph' ||
-        host === 'repo-map'
-    ) {
-        if (stripped.length === 0) return hasTrailingSlash ? '' : undefined
-        return stripped
+export function reconcileTopAndBatchAuditScope(params: {
+    workspaceId: string | undefined
+    projectNumber: number | undefined
+    explicitWildcardWorkspace: boolean
+    explicitZeroProject: boolean
+    explicitInvalidWorkspace: boolean
+    batchScope: BatchArgsScopeResult
+}): ReconciledBatchScope {
+    let { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject } = params
+    const { explicitInvalidWorkspace, batchScope } = params
+    if (explicitInvalidWorkspace || explicitZeroProject) {
+        return { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: true }
     }
-    if (host === 'actions') {
-        if (stripped.startsWith('recent/')) return stripped.slice('recent/'.length)
-        return stripped.length === 0 && hasTrailingSlash ? '' : undefined
+    if (workspaceId !== undefined) {
+        return reconcileWithTopWorkspace(workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, batchScope)
     }
-    if (host === 'github') {
-        for (const prefix of ['status/', 'milestones/']) {
-            if (stripped.startsWith(prefix)) return stripped.slice(prefix.length)
+    if (projectNumber !== undefined) {
+        const projConflicts =
+            batchScope.hasMixedProj === true ||
+            batchScope.explicitZeroProject ||
+            batchScope.hasMixedWs === true ||
+            batchScope.anyInvalidWs === true ||
+            (batchScope.firstItemProj !== undefined && batchScope.firstItemProj !== projectNumber)
+        if (projConflicts) {
+            return { workspaceId: undefined, projectNumber: undefined, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: true }
         }
-        return stripped.length === 0 && hasTrailingSlash ? '' : undefined
-    }
-    if (host === 'milestones' || host === 'kanban') {
-        if (stripped.length === 0) return hasTrailingSlash ? '' : undefined
-        if (hasTrailingSlash) return ''
-        const lastSlash = stripped.lastIndexOf('/')
-        if (lastSlash >= 0) {
-            return stripped.slice(0, lastSlash)
+        if (!explicitWildcardWorkspace) {
+            explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
+            if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
         }
+        return { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: batchScope.suppressFallback }
     }
-    return undefined
-}
-
-export type ExtractedUriProjectSlot =
-    | { kind: 'absent' }
-    | { kind: 'invalid' }
-    | { kind: 'valid'; projectNumber: number }
-
-const NUMERIC_SLOT_HOSTS = new Set(['projects', 'commits', 'staleness', 'kanban', 'milestones'])
-
-export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedUriProjectSlot {
-    const { host, stripped, hasTrailingSlash } = normalizeJournalResourceTarget(parsed)
-    if (stripped.length === 0) {
-        return hasTrailingSlash && NUMERIC_SLOT_HOSTS.has(host)
-            ? { kind: 'invalid' }
-            : { kind: 'absent' }
+    if (!explicitWildcardWorkspace) {
+        explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
+        if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
     }
-    if (hasTrailingSlash && NUMERIC_SLOT_HOSTS.has(host)) return { kind: 'invalid' }
-    const segments = stripped.split('/')
-    const first = segments[0]
-    if (first === undefined) return { kind: 'absent' }
-    const toSlot = (seg: string): ExtractedUriProjectSlot => {
-        const num = parseCanonicalPositiveInt(seg)
-        return num !== undefined ? { kind: 'valid', projectNumber: num } : { kind: 'invalid' }
-    }
-    if (host === 'projects') {
-        return segments.length === 2 && segments[1] === 'timeline' ? toSlot(first) : { kind: 'invalid' }
-    }
-    if (host === 'commits') {
-        return segments.length === 1 ||
-            (segments.length === 2 && (segments[1] === 'by-issue' || segments[1] === 'by-pr'))
-            ? toSlot(first)
-            : { kind: 'invalid' }
-    }
-    if (host === 'staleness') {
-        return segments.length === 1 ? toSlot(first) : { kind: 'invalid' }
-    }
-    if (host === 'kanban') {
-        if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
-        const lastSegment = segments[segments.length - 1]
-        return lastSegment !== undefined ? toSlot(lastSegment) : { kind: 'invalid' }
-    }
-    if (host === 'milestones') {
-        if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
-        const lastSegment = segments[segments.length - 1]
-        return lastSegment !== undefined && parseCanonicalPositiveInt(lastSegment) !== undefined
-            ? { kind: 'absent' }
-            : { kind: 'invalid' }
-    }
-    return { kind: 'absent' }
-}
-
-export function extractProjectNumberFromResourceUrl(parsed: URL): number | undefined {
-    const slot = extractProjectNumberSlotFromResourceUrl(parsed)
-    return slot.kind === 'valid' ? slot.projectNumber : undefined
-}
-
-export function decodeResourceRepoSegment(rawRepo: string | undefined): string | null | undefined {
-    if (rawRepo === undefined) return undefined
-    try {
-        return decodeURIComponent(rawRepo)
-    } catch {
-        return null
-    }
+    explicitZeroProject = batchScope.explicitZeroProject
+    if (!explicitZeroProject && batchScope.projectNumber !== undefined) projectNumber = batchScope.projectNumber
+    return { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: batchScope.suppressFallback }
 }

@@ -2,6 +2,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import { logger } from '../../../utils/logger.js'
+import { filterRegistryForNetworkTransport } from '../../../utils/project-registry-guards.js'
 import {
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
@@ -160,7 +161,12 @@ const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
 
 function handleAgentContextResource(uri: string, context: ResourceContext): ResourceResult {
     const config = context?.briefingConfig
-    const fallbackRegistry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = context?.runtime?.networkTransport === true
+    const fallbackRegistry = filterRegistryForNetworkTransport(
+        config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        config?.allowedIoRoots
+    )
     const pinSession = parsePinSessionOption(
         uri,
         ALLOWED_AGENT_CONTEXT_QUERY_KEYS,

@@ -209,7 +209,8 @@ export function createRegisterProjectFn(
     configOpts?: RegistryOpsConfig
 ): (...args: unknown[]) => Promise<RegistryOpResult> {
     return async (...args: unknown[]): Promise<RegistryOpResult> => {
-        const name = safeString(args[0] ?? '').trim()
+        const rawName = safeString(args[0] ?? '')
+        const name = rawName.trim()
         const absolutePath = safeString(args[1] ?? '').trim()
         const rawProjectNumber = args[2]
         const projectNumber =
@@ -220,8 +221,8 @@ export function createRegisterProjectFn(
         if (rawProjectNumber !== undefined && rawProjectNumber !== null && projectNumber === undefined) {
             return registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true)
         }
-        if (isForbiddenProjectKey(name)) {
-            return invalidRegistryNameError(name)
+        if (isForbiddenProjectKey(rawName)) {
+            return invalidRegistryNameError(rawName)
         }
         if (!isValidProjectPath(absolutePath, allowedIoRoots)) {
             return invalidRegistryPathError(absolutePath, ' Must be a local absolute path.')
@@ -263,8 +264,10 @@ export function createUpdateProjectFn(
     configOpts?: RegistryOpsConfig
 ): (...args: unknown[]) => Promise<RegistryOpResult> {
     return (...args: unknown[]): Promise<RegistryOpResult> => {
-        const name = safeString(args[0] ?? '').trim()
-        const newName = typeof args[1] === 'string' && args[1].trim() !== '' ? args[1].trim() : undefined
+        const rawName = safeString(args[0] ?? '')
+        const name = rawName.trim()
+        const rawNewName = typeof args[1] === 'string' ? args[1] : undefined
+        const newName = rawNewName !== undefined && rawNewName.trim() !== '' ? rawNewName.trim() : undefined
         const absolutePath =
             typeof args[2] === 'string' && args[2].trim() !== '' ? args[2].trim() : undefined
         const rawProjectNumber = args[3]
@@ -276,7 +279,10 @@ export function createUpdateProjectFn(
         if (rawProjectNumber !== undefined && rawProjectNumber !== null && projectNumber === undefined) {
             return Promise.resolve(registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true))
         }
-        if (isForbiddenProjectKey(name) || (newName !== undefined && isForbiddenProjectKey(newName))) {
+        if (
+            isForbiddenProjectKey(rawName) ||
+            (rawNewName !== undefined && rawNewName !== '' && isForbiddenProjectKey(rawNewName))
+        ) {
             return Promise.resolve(registryFail('Invalid project name.', 'VALIDATION_ERROR', 'validation', true))
         }
         if (absolutePath !== undefined && !isValidProjectPath(absolutePath, allowedIoRoots)) {
@@ -328,9 +334,10 @@ export function createUpdateProjectFn(
 
 export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args: unknown[]) => Promise<RegistryOpResult> {
     return (...args: unknown[]): Promise<RegistryOpResult> => {
-        const name = safeString(args[0] ?? '').trim()
-        if (isForbiddenProjectKey(name)) {
-            return Promise.resolve(invalidRegistryNameError(name))
+        const rawName = safeString(args[0] ?? '')
+        const name = rawName.trim()
+        if (isForbiddenProjectKey(rawName)) {
+            return Promise.resolve(invalidRegistryNameError(rawName))
         }
         let configPath: string
         let config: Record<string, unknown>

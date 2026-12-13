@@ -3,7 +3,11 @@ import type { ToolFilterConfig } from '../filtering/tool-filter.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
 import { logger } from './logger.js'
-import { isForbiddenProjectKey, mergeLiveAndDiskRegistry } from './project-registry-guards.js'
+import {
+    filterRegistryForNetworkTransport,
+    isForbiddenProjectKey,
+    mergeLiveAndDiskRegistry,
+} from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     buildFallbackCliEnvBaseline,
@@ -40,6 +44,7 @@ export interface ConfigCliEnvBaseline {
     defaultWorkspaceId?: string | undefined
     projectRegistry?: BriefingConfig['projectRegistry'] | undefined
     briefingOverrides?: Partial<Record<BriefingConfigurableKey, number | boolean>> | undefined
+    registryAllowedRoots?: readonly string[] | undefined
 }
 
 export type BriefingConfigurableKey =
@@ -183,26 +188,30 @@ export function parseBriefingConfigValue(
     return undefined
 }
 
-/**
- * Seed omitted scope fields (`defaultWorkspaceId`, `defaultProjectNumber`, `projectRegistry`)
- * on `initialConfig.briefingConfig` from the startup config file when present and compatible.
- */
-export function seedInitialBriefingScopeFromFile(
-    initialConfig: DynamicConfig,
-    initialFile: Record<string, unknown> | null,
-    cliEnvBaseline?: ConfigCliEnvBaseline
-): DynamicConfig {
-    if (initialFile === null) return initialConfig
-    const bc = { ...initialConfig.briefingConfig }
+function seedBriefingProjectRegistryFromFile(
+    bc: BriefingConfig,
+    initialFile: Record<string, unknown>,
+    registryAllowedRoots: readonly string[] | undefined
+): boolean {
     let changed = false
-
+    if (registryAllowedRoots !== undefined && bc.projectRegistry !== undefined) {
+        const filteredBc = filterRegistryForNetworkTransport(bc.projectRegistry, true, registryAllowedRoots)
+        if (JSON.stringify(bc.projectRegistry) !== JSON.stringify(filteredBc)) {
+            bc.projectRegistry = filteredBc
+            changed = true
+        }
+    }
     if (
         'projectRegistry' in initialFile &&
         initialFile['projectRegistry'] !== undefined &&
         initialFile['projectRegistry'] !== null
     ) {
         try {
-            const validated = validateProjectRegistryObject(initialFile['projectRegistry'])
+            const rawValidated = validateProjectRegistryObject(initialFile['projectRegistry'])
+            const validated =
+                registryAllowedRoots !== undefined
+                    ? filterRegistryForNetworkTransport(rawValidated, true, registryAllowedRoots)
+                    : rawValidated
             if (validated !== undefined) {
                 const nextReg =
                     bc.projectRegistry !== undefined
@@ -220,6 +229,40 @@ export function seedInitialBriefingScopeFromFile(
             })
         }
     }
+    return changed
+}
+
+/**
+ * Seed omitted scope fields (`defaultWorkspaceId`, `defaultProjectNumber`, `projectRegistry`)
+ * on `initialConfig.briefingConfig` from the startup config file when present and compatible.
+ */
+export function seedInitialBriefingScopeFromFile(
+    initialConfig: DynamicConfig,
+    initialFile: Record<string, unknown> | null,
+    cliEnvBaseline?: ConfigCliEnvBaseline
+): DynamicConfig {
+    if (initialFile === null) {
+        if (cliEnvBaseline?.registryAllowedRoots === undefined || initialConfig.briefingConfig.projectRegistry === undefined) {
+            return initialConfig
+        }
+        return {
+            ...initialConfig,
+            briefingConfig: {
+                ...initialConfig.briefingConfig,
+                projectRegistry: filterRegistryForNetworkTransport(
+                    initialConfig.briefingConfig.projectRegistry,
+                    true,
+                    cliEnvBaseline.registryAllowedRoots
+                ),
+            },
+        }
+    }
+    const bc = { ...initialConfig.briefingConfig }
+    let changed = seedBriefingProjectRegistryFromFile(
+        bc,
+        initialFile,
+        cliEnvBaseline?.registryAllowedRoots
+    )
 
     const registry = activeProjectRegistry(bc.projectRegistry)
     const rawFileWs = readFileDefaultWorkspaceEntry(initialFile).value

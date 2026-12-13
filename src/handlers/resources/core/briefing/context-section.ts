@@ -228,13 +228,6 @@ export function selectLatestBriefingEntries(
     const importantCore = filterImportant(corePool)
     const importantExtra = rawExtraSummaries.length > 0 ? filterImportant(rawExtraSummaries) : []
     const importantCommits = rawCommits.length > 0 ? filterImportant(rawCommits) : []
-    if (!preferNonCommit) {
-        const allSubThreshold =
-            importantCore.length === 0 && importantExtra.length === 0 && importantCommits.length === 0
-        const candidates = importantCore.length > 0 ? importantCore : corePool
-        const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
-        return [...candidates, ...extraSummaries].slice(0, entryCount)
-    }
     const importantCoreIds = new Set(importantCore.map((e) => e.id))
     const rawPrimary = corePool.filter(
         (e) => e.entryType !== 'maintenance' && e.entryType !== 'test_entry'
@@ -253,9 +246,8 @@ export function selectLatestBriefingEntries(
     // [INVARIANT] `primary` falls back to `rawPrimary` whenever zero `primary` candidates meet the
     // threshold so `maintenance`, `test_entry`, `extraSummaries`, or `commits` never evict decisions/fixes.
     const primary = importantPrimary.length > 0 ? importantPrimary : rawPrimary
-    const maintenance = dedupeMaintenanceEntries(
-        coreSubThreshold ? rawMaintPool : importantMaintPool
-    )
+    const selectedMaint = coreSubThreshold ? rawMaintPool : importantMaintPool
+    const maintenance = preferNonCommit ? dedupeMaintenanceEntries(selectedMaint) : selectedMaint
     const testEntries = coreSubThreshold ? rawTest : importantTest
     const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
     const commits = allSubThreshold ? rawCommits : importantCommits

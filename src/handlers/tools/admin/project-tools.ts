@@ -2,49 +2,26 @@ import type { ToolDefinition, ToolContext, ProjectRegistryEntry } from '../../..
 import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import {
-    RegisterProjectSchemaMcp,
-    UpdateProjectSchemaMcp,
-    DeleteProjectSchemaMcp,
-    ProjectOutputSchema,
+    RegisterProjectSchemaMcp, UpdateProjectSchemaMcp, DeleteProjectSchemaMcp, ProjectOutputSchema,
 } from './schemas.js'
 import {
-    applyDefaultsChange,
-    getProjectReadTools,
-    projectConflictError,
-    projectInvalidNameError,
-    projectInvalidPathError,
-    projectNotFoundError,
-    projectValidationError,
-    readLiveProjectRegistry,
-    readRegistryObject,
-    syncManagerRegistry,
-    validateOptionalAuditProfile,
-    type RegistryKeyChange,
-    type RegistryMap,
+    applyDefaultsChange, getProjectReadTools, projectConflictError, projectInvalidNameError,
+    projectInvalidPathError, projectNotFoundError, projectValidationError, readLiveProjectRegistry,
+    readRegistryObject, syncManagerRegistry, validateOptionalAuditProfile,
+    type RegistryKeyChange, type RegistryMap,
 } from './project-read-tools.js'
 import {
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
-    isForbiddenProjectKey,
-    isValidProjectPath,
+    findCaseInsensitiveKeyConflict, findProjectNumberConflict, isForbiddenProjectKey, isValidProjectPath,
 } from '../../../utils/project-registry-guards.js'
 import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
 import {
-    readProjectRegistryFile,
-    resolveRegistryConfigPath,
-    writeProjectRegistryFile,
+    readProjectRegistryFile, resolveRegistryConfigPath, writeProjectRegistryFile,
 } from '../../../utils/registry-config-file.js'
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
 import {
-    assertValidProjectedScope,
-    coerceRegistryProjectNumber,
-    filterValidDiskRegistry,
-    invalidProjectNumber,
-    invalidProjectPathSuggestion,
-    mergeLiveAndDiskRegistry,
-    omitRegistryEntries,
-    syncActiveSessionAfterRegistryChange,
-    validateUpdateProjectInputs,
+    assertValidProjectedScope, coerceRegistryProjectNumber, filterValidDiskRegistry,
+    invalidProjectNumber, invalidProjectPathSuggestion, mergeLiveAndDiskRegistry,
+    omitRegistryEntries, syncActiveSessionAfterRegistryChange, validateUpdateProjectInputs,
 } from './project-registry-merge.js'
 
 function getRegistryConfigPath(context?: ToolContext): string {
@@ -142,10 +119,12 @@ function buildRegisteredProjectMutation(params: {
 
 function resolveMutatingProjectRegistries(context: ToolContext): {
     diskConfig: Record<string, unknown>
-    diskRegistry: RegistryMap
-    liveRegistry: RegistryMap
+    visibleDiskRegistry: RegistryMap
+    hiddenDiskRegistry: RegistryMap
+    visibleLiveRegistry: RegistryMap
+    hiddenLiveRegistry: RegistryMap
     visibleMerged: RegistryMap
-    fullMerged: RegistryMap
+    hiddenMerged: RegistryMap
     isNetwork: boolean
 } {
     const diskConfig = loadConfig(context)
@@ -155,35 +134,51 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
     const visibleDiskRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawDiskReg, context.config?.allowedIoRoots ?? []) ?? {})
         : diskRegistry
+    const hiddenDiskRegistry: RegistryMap = isNetwork
+        ? omitRegistryEntries(diskRegistry, Object.keys(visibleDiskRegistry))
+        : {}
     const rawLiveRegistry = readLiveProjectRegistry(context)
     const visibleLiveRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawLiveRegistry, context.config?.allowedIoRoots ?? []) ?? {})
         : rawLiveRegistry
+    const hiddenLiveRegistry: RegistryMap = isNetwork
+        ? omitRegistryEntries(rawLiveRegistry, Object.keys(visibleLiveRegistry))
+        : {}
     return {
         diskConfig,
-        diskRegistry,
-        liveRegistry: rawLiveRegistry,
+        visibleDiskRegistry,
+        hiddenDiskRegistry,
+        visibleLiveRegistry,
+        hiddenLiveRegistry,
         visibleMerged: mergeLiveAndDiskRegistry(visibleLiveRegistry, visibleDiskRegistry),
-        fullMerged: mergeLiveAndDiskRegistry(rawLiveRegistry, diskRegistry),
+        hiddenMerged: mergeLiveAndDiskRegistry(hiddenLiveRegistry, hiddenDiskRegistry),
         isNetwork,
     }
 }
 
-function findHiddenNetworkDiskConflict(
-    cleanName: string,
-    diskRegistry: RegistryMap,
-    visibleMerged: RegistryMap,
+function checkHiddenNetworkConflict(
+    targetName: string | undefined,
+    projectNumber: number | undefined,
+    hiddenRegistry: RegistryMap,
     isNetwork: boolean
-): string | undefined {
+): Record<string, unknown> | undefined {
     if (!isNetwork) return undefined
-    const hiddenKey = Object.hasOwn(diskRegistry, cleanName)
-        ? cleanName
-        : findCanonicalRegistryKey(cleanName, diskRegistry)
-    return hiddenKey !== undefined &&
-        !Object.hasOwn(visibleMerged, hiddenKey) &&
-        findCanonicalRegistryKey(cleanName, visibleMerged) === undefined
-        ? hiddenKey
-        : undefined
+    if (
+        targetName !== undefined &&
+        (Object.hasOwn(hiddenRegistry, targetName) ||
+            findCaseInsensitiveKeyConflict(hiddenRegistry, targetName) !== undefined)
+    ) {
+        return projectConflictError('Project name conflicts with a restricted host project entry.')
+    }
+    if (
+        projectNumber !== undefined &&
+        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+    ) {
+        return projectConflictError(
+            `Project number ${String(projectNumber)} is already assigned to a restricted host project.`
+        )
+    }
+    return undefined
 }
 
 function handleRegisterProject(
@@ -206,49 +201,47 @@ function handleRegisterProject(
         return projectInvalidPathError(parsed.absolute_path, invalidProjectPathSuggestion(allowedRoots))
     }
 
-    const { diskConfig, diskRegistry, liveRegistry, visibleMerged, fullMerged, isNetwork } =
-        resolveMutatingProjectRegistries(context)
-    const hiddenKey = findHiddenNetworkDiskConflict(cleanName, fullMerged, visibleMerged, isNetwork)
-    if (hiddenKey !== undefined) {
-        return projectConflictError(`Project '${hiddenKey}' already exists (conflicts with '${cleanName}').`)
-    }
-
-    const keyConflict = findCaseInsensitiveKeyConflict(fullMerged, cleanName, cleanName)
-    if (keyConflict !== undefined) {
-        return projectConflictError(
-            `Project '${keyConflict}' already exists (conflicts with '${cleanName}').`
-        )
-    }
-
+    const regs = resolveMutatingProjectRegistries(context)
     const coercedNum = coerceRegistryProjectNumber(parsed.project_number)
+    const keyConflict = findCaseInsensitiveKeyConflict(regs.visibleMerged, cleanName, cleanName)
+    if (keyConflict !== undefined) {
+        return projectConflictError(`Project '${keyConflict}' already exists (conflicts with '${cleanName}').`)
+    }
     if (coercedNum !== undefined) {
-        const numConflict = findProjectNumberConflict(fullMerged, coercedNum, [cleanName])
+        const numConflict = findProjectNumberConflict(regs.visibleMerged, coercedNum, [cleanName])
         if (numConflict !== undefined) {
             return projectConflictError(
                 `Project number ${String(coercedNum)} is already assigned to project '${numConflict}'.`
             )
         }
     }
+    const hiddenErr =
+        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenMerged, regs.isNetwork) ??
+        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenDiskRegistry, regs.isNetwork)
+    if (hiddenErr !== undefined) return hiddenErr
 
     const { projectRef, keyChange } = buildRegisteredProjectMutation({
         cleanName,
         absolutePath: parsed.absolute_path,
         coercedNum,
         auditProfile: profileCheck.profile,
-        diskRegistry,
-        mergedRegistry: fullMerged,
+        diskRegistry: regs.visibleDiskRegistry,
+        mergedRegistry: regs.visibleMerged,
     })
-    const removedNums = [fullMerged[cleanName]?.project_number, projectRef.project_number]
-    const nextDiskRegistry = omitRegistryEntries(diskRegistry, [cleanName], removedNums)
-    nextDiskRegistry[cleanName] = projectRef
-    diskConfig['projectRegistry'] = nextDiskRegistry
-    const nextLiveRegistry = omitRegistryEntries(liveRegistry, [cleanName], removedNums)
-    nextLiveRegistry[cleanName] = projectRef
+    const removedNums = [regs.visibleMerged[cleanName]?.project_number, projectRef.project_number]
+    const nextVisibleDisk = omitRegistryEntries(regs.visibleDiskRegistry, [cleanName], removedNums)
+    nextVisibleDisk[cleanName] = projectRef
+    const nextDiskRegistry = regs.isNetwork
+        ? { ...nextVisibleDisk, ...regs.hiddenDiskRegistry }
+        : nextVisibleDisk
+    regs.diskConfig['projectRegistry'] = nextDiskRegistry
+    const nextVisibleLive = omitRegistryEntries(regs.visibleLiveRegistry, [cleanName], removedNums)
+    nextVisibleLive[cleanName] = projectRef
     saveConfig(
-        diskConfig,
+        regs.diskConfig,
         context,
         keyChange,
-        mergeLiveAndDiskRegistry(nextLiveRegistry, nextDiskRegistry)
+        mergeLiveAndDiskRegistry(nextVisibleLive, nextVisibleDisk)
     )
 
     return {
@@ -264,16 +257,15 @@ function handleUpdateProject(
     allowedRoots?: string[]
 ): Record<string, unknown> {
     const parsed = UpdateProjectSchemaMcp.parse(params)
-    const { diskConfig, diskRegistry, liveRegistry, visibleMerged, fullMerged } =
-        resolveMutatingProjectRegistries(context)
+    const regs = resolveMutatingProjectRegistries(context)
 
     const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
     if (profileCheck.error !== undefined) return profileCheck.error
     const validation = validateUpdateProjectInputs(
         parsed,
-        visibleMerged,
+        regs.visibleMerged,
         allowedRoots,
-        fullMerged
+        regs.visibleMerged
     )
     if (
         validation.error !== undefined ||
@@ -284,9 +276,14 @@ function handleUpdateProject(
     }
 
     const { targetName, resolvedName, coercedUpdateNum } = validation
-    const previousProjNum = visibleMerged[resolvedName]?.project_number
+    const hiddenErr =
+        checkHiddenNetworkConflict(targetName, coercedUpdateNum, regs.hiddenMerged, regs.isNetwork) ??
+        checkHiddenNetworkConflict(targetName, coercedUpdateNum, regs.hiddenDiskRegistry, regs.isNetwork)
+    if (hiddenErr !== undefined) return hiddenErr
+
+    const previousProjNum = regs.visibleMerged[resolvedName]?.project_number
     const project: ProjectRegistryEntry = {
-        ...(visibleMerged[resolvedName] ?? { path: '' }),
+        ...(regs.visibleMerged[resolvedName] ?? { path: '' }),
         ...(parsed.absolute_path !== undefined ? { path: parsed.absolute_path } : {}),
         ...(coercedUpdateNum !== undefined ? { project_number: coercedUpdateNum } : {}),
         ...(profileCheck.profile !== undefined ? { audit_profile: profileCheck.profile } : {}),
@@ -294,20 +291,22 @@ function handleUpdateProject(
 
     const removedUpdateKeys = [resolvedName, targetName]
     const removedUpdateNums = [previousProjNum, coercedUpdateNum]
-    const nextDiskRegistry = omitRegistryEntries(
-        diskRegistry,
+    const nextVisibleDisk = omitRegistryEntries(
+        regs.visibleDiskRegistry,
         removedUpdateKeys,
         removedUpdateNums
     )
-    nextDiskRegistry[targetName] = project
-    diskConfig['projectRegistry'] = nextDiskRegistry
+    nextVisibleDisk[targetName] = project
+    regs.diskConfig['projectRegistry'] = regs.isNetwork
+        ? { ...nextVisibleDisk, ...regs.hiddenDiskRegistry }
+        : nextVisibleDisk
 
-    const nextLiveRegistry = omitRegistryEntries(
-        liveRegistry,
+    const nextVisibleLive = omitRegistryEntries(
+        regs.visibleLiveRegistry,
         removedUpdateKeys,
         removedUpdateNums
     )
-    nextLiveRegistry[targetName] = project
+    nextVisibleLive[targetName] = project
     const keyChange: RegistryKeyChange | undefined =
         targetName !== resolvedName || coercedUpdateNum !== undefined
             ? {
@@ -321,10 +320,10 @@ function handleUpdateProject(
             : undefined
 
     saveConfig(
-        diskConfig,
+        regs.diskConfig,
         context,
         keyChange,
-        mergeLiveAndDiskRegistry(nextLiveRegistry, nextDiskRegistry)
+        mergeLiveAndDiskRegistry(nextVisibleLive, nextVisibleDisk)
     )
     return {
         success: true,
@@ -339,22 +338,31 @@ function handleDeleteProject(params: unknown, context: ToolContext): Record<stri
     if (isForbiddenProjectKey(parsed.name)) {
         return projectInvalidNameError(parsed.name)
     }
-    const { diskConfig, diskRegistry, liveRegistry, visibleMerged } =
-        resolveMutatingProjectRegistries(context)
+    const regs = resolveMutatingProjectRegistries(context)
 
-    const resolvedName = Object.hasOwn(visibleMerged, cleanName)
+    const resolvedName = Object.hasOwn(regs.visibleMerged, cleanName)
         ? cleanName
-        : findCanonicalRegistryKey(cleanName, visibleMerged)
-    if (resolvedName === undefined || !visibleMerged[resolvedName]) {
+        : findCanonicalRegistryKey(cleanName, regs.visibleMerged)
+    if (resolvedName === undefined || !regs.visibleMerged[resolvedName]) {
         return projectNotFoundError(parsed.name)
     }
 
-    const previousProjNum = visibleMerged[resolvedName]?.project_number
-    const nextDiskRegistry = omitRegistryEntries(diskRegistry, [resolvedName], [previousProjNum])
-    diskConfig['projectRegistry'] = nextDiskRegistry
-    const nextLiveRegistry = omitRegistryEntries(liveRegistry, [resolvedName], [previousProjNum])
+    const previousProjNum = regs.visibleMerged[resolvedName]?.project_number
+    const nextVisibleDisk = omitRegistryEntries(
+        regs.visibleDiskRegistry,
+        [resolvedName],
+        [previousProjNum]
+    )
+    regs.diskConfig['projectRegistry'] = regs.isNetwork
+        ? { ...nextVisibleDisk, ...regs.hiddenDiskRegistry }
+        : nextVisibleDisk
+    const nextVisibleLive = omitRegistryEntries(
+        regs.visibleLiveRegistry,
+        [resolvedName],
+        [previousProjNum]
+    )
     saveConfig(
-        diskConfig,
+        regs.diskConfig,
         context,
         {
             from: resolvedName,
@@ -362,7 +370,7 @@ function handleDeleteProject(params: unknown, context: ToolContext): Record<stri
                 ? { previousProjectNumber: previousProjNum }
                 : {}),
         },
-        mergeLiveAndDiskRegistry(nextLiveRegistry, nextDiskRegistry)
+        mergeLiveAndDiskRegistry(nextVisibleLive, nextVisibleDisk)
     )
     return { success: true, message: `Project '${resolvedName}' deleted.` }
 }
