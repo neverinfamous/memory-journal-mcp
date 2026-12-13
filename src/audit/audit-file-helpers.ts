@@ -365,56 +365,64 @@ export function resolveToolCallAuditScope(
     runtime?: object | null
 ): AuditScopeMetadata {
     const allowBareBriefing = resourceFallbackToolNames.has(toolName)
+    const rawArgUri =
+        canTargetResource || sensitiveTarget !== undefined ? findMemoryUriInArgs(args, allowBareBriefing) : undefined
     const uriTarget =
-        sensitiveTarget !== undefined && /^memory:\/\//i.test(sensitiveTarget)
+        rawArgUri ??
+        (sensitiveTarget !== undefined && /^memory:\/\//i.test(sensitiveTarget)
             ? `memory://${sensitiveTarget.slice('memory://'.length)}`
             : /^memory:\/\//i.test(toolName)
               ? `memory://${toolName.slice('memory://'.length)}`
-              : canTargetResource
-                ? findMemoryUriInArgs(args, allowBareBriefing)
-                : undefined
-    if (uriTarget === undefined) {
-        return extractAuditScopeFromArgs(args, reqCtx, runtime)
-    }
+              : undefined)
+    if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime)
     const uriDetails = extractAuditScopeFromUriDetails(uriTarget)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
     const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const rec = isRecord(args) ? args : undefined
-    if (rec === undefined) {
-        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
-    }
+    if (rec === undefined) return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     const wsClass = extractRawWorkspaceArgClass(rec)
     const hasExplicitWs = wsClass.kind !== 'absent'
     const hasExplicitWildcard = wsClass.kind === 'wildcard'
     const hasExplicitInvalidWs = wsClass.kind === 'blank' || wsClass.kind === 'invalid'
-    const projClass = extractRawProjectArgClass(rec)
-    const hasExplicitProj = projClass.kind !== 'absent'
+    const hasExplicitProj = extractRawProjectArgClass(rec).kind !== 'absent'
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
     const argScope = extractAuditScopeFromArgs(args, reqCtx, runtime, true)
+    const canInheritUriWorkspace =
+        !hasExplicitWs &&
+        uriScope.workspaceId !== undefined &&
+        (!hasExplicitProj || (argScope.projectNumber !== undefined && uriScope.projectNumber === argScope.projectNumber))
+    const canInheritUriProject =
+        !hasExplicitProj &&
+        !hasExplicitWildcard &&
+        !hasExplicitInvalidWs &&
+        uriScope.projectNumber !== undefined &&
+        (!hasExplicitWs ||
+            (argScope.workspaceId !== undefined &&
+                uriScope.workspaceId?.toLowerCase() === argScope.workspaceId.toLowerCase()))
+    const droppedUriCounterpart =
+        (!hasExplicitWs && uriScope.workspaceId !== undefined && !canInheritUriWorkspace) ||
+        (!hasExplicitProj && uriScope.projectNumber !== undefined && !canInheritUriProject)
     const mergedScope: AuditScopeMetadata = {
         ...(hasExplicitWs
-            ? argScope.workspaceId !== undefined
-                ? { workspaceId: argScope.workspaceId }
-                : {}
-            : uriScope.workspaceId !== undefined
-              ? { workspaceId: uriScope.workspaceId }
-              : {}),
+            ? argScope.workspaceId !== undefined ? { workspaceId: argScope.workspaceId } : {}
+            : canInheritUriWorkspace && uriScope.workspaceId !== undefined ? { workspaceId: uriScope.workspaceId } : {}),
         ...(hasExplicitProj
-            ? argScope.projectNumber !== undefined
-                ? { projectNumber: argScope.projectNumber }
-                : {}
-            : !hasExplicitWildcard && !hasExplicitInvalidWs && uriScope.projectNumber !== undefined
-              ? { projectNumber: uriScope.projectNumber }
-              : {}),
+            ? argScope.projectNumber !== undefined ? { projectNumber: argScope.projectNumber } : {}
+            : canInheritUriProject && uriScope.projectNumber !== undefined ? { projectNumber: uriScope.projectNumber } : {}),
     }
     const suppressFallback =
+        droppedUriCounterpart ||
         hasExplicitInvalidWs ||
         (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
-        (!hasExplicitWs &&
-            (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))
-    const wildcardWs = hasExplicitWs ? hasExplicitWildcard : uriWildcard
-    return applyActiveSessionScopeFallback(mergedScope, reqCtx, wildcardWs, runtime, suppressFallback)
+        (!hasExplicitWs && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))
+    return applyActiveSessionScopeFallback(
+        mergedScope,
+        reqCtx,
+        hasExplicitWs ? hasExplicitWildcard : uriWildcard,
+        runtime,
+        suppressFallback
+    )
 }

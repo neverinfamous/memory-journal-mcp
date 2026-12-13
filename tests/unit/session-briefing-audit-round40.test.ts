@@ -70,12 +70,21 @@ import {
     getActiveSessionProject,
     setActiveSessionProject,
 } from '../../src/utils/workspace-resolver-session.js'
+import { applyArgInterceptions } from '../../src/codemode/param-normalizer.js'
 import { applyDomainToolInterceptions } from '../../src/codemode/normalizers/domain-tool-interceptions.js'
 import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
 import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
 import { buildGraphPivots } from '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
 import { extractAuditScopeFromArgs } from '../../src/audit/audit-query-helpers.js'
 import { loadAndValidateProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
+import { resolveEffectiveProjectRegistry } from '../../src/utils/workspace-resolver.js'
+import { stripRemovedNetworkDefaultScope } from '../../src/utils/project-registry-guards.js'
+import {
+    createDeleteProjectFn,
+    createRegisterProjectFn,
+    createUpdateProjectFn,
+} from '../../src/codemode/api/project-registry-ops.js'
+import { attachResourceQueryHandler } from '../../src/server/resource-query-registration.js'
 
 function gitExec(cwd: string, args: string[]): string {
     return execFileSync('git', args, {
@@ -2739,5 +2748,195 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 reqCtx
             )
         ).toEqual({})
+    })
+
+    it('Pass 15 A-1..A-4 & D-1..D-4: enforces HTTP allowedIoRoots default-scope stripping, transactional JournalApi registry ops, untrimmed forbidden/control-char checks, numeric workspace alias conflicts, dot-segment/chimera audit guards, and SDK resource-read error scrubbing', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p15-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'app')
+        const hostSecretDir = path.join(tmpDir, 'p15-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(hostSecretDir, { recursive: true })
+
+        // 1. A-1: resolveEffectiveProjectRegistry & stripRemovedNetworkDefaultScope strip out-of-sandbox entries and their defaultWorkspaceId / defaultProjectNumber on HTTP
+        const p15NetRt = new ServerRuntime()
+        p15NetRt.networkTransport = true
+        const rawMixedReg = {
+            'host-secret': { path: hostSecretDir, project_number: 99, audit_profile: ['security'] },
+            'sandbox-app': { path: sandboxRepo, project_number: 7, audit_profile: ['sqlite'] },
+        }
+        const effReg = resolveEffectiveProjectRegistry(rawMixedReg, p15NetRt, [sandboxRoot])
+        expect(Object.keys(effReg ?? {})).toEqual(['sandbox-app'])
+        expect(resolveEffectiveProjectRegistry(undefined, p15NetRt, [sandboxRoot])).toBeUndefined()
+        expect(
+            stripRemovedNetworkDefaultScope(rawMixedReg, effReg, 'host-secret', 99)
+        ).toEqual({ defaultWorkspaceId: undefined, defaultProjectNumber: undefined })
+        expect(
+            stripRemovedNetworkDefaultScope(rawMixedReg, effReg, 'sandbox-app', 7)
+        ).toEqual({ defaultWorkspaceId: 'sandbox-app', defaultProjectNumber: 7 })
+
+        const p15HttpCfgPath = path.join(tmpDir, 'p15-http-cfg.json')
+        fs.writeFileSync(
+            p15HttpCfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'host-secret',
+                defaultProjectNumber: 99,
+                projectRegistry: rawMixedReg,
+            }),
+            'utf-8'
+        )
+        const p15HttpMgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            },
+            p15HttpCfgPath,
+            { registryAllowedRoots: [sandboxRoot] }
+        )
+        try {
+            const loadedBc = p15HttpMgr.getConfig().briefingConfig
+            expect(Object.keys(loadedBc.projectRegistry ?? {})).toEqual(['sandbox-app'])
+            expect(loadedBc.defaultWorkspaceId).toBeUndefined()
+            expect(loadedBc.defaultProjectNumber).toBeUndefined()
+        } finally {
+            p15HttpMgr.close()
+        }
+
+        // 2. A-2: JournalApi fallback registry ops preserve hidden disk entries, sync top-level defaults, and abort before disk write when pre-save scope validation fails
+        const p15OpsPath = path.join(tmpDir, 'p15-ops-cfg.json')
+        fs.writeFileSync(
+            p15OpsPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'sandbox-app',
+                defaultProjectNumber: 7,
+                projectRegistry: rawMixedReg,
+            }),
+            'utf-8'
+        )
+        let vetoSave = true
+        const opsCfg = {
+            getConfigFilePath: () => p15OpsPath,
+            allowedIoRoots: [sandboxRoot],
+            networkTransport: true,
+            validateBeforeSave: () => {
+                if (vetoSave) {
+                    throw new Error('In-memory CLI scope conflict')
+                }
+            },
+        }
+        const regFn = createRegisterProjectFn({}, [sandboxRoot], opsCfg)
+        const updFn = createUpdateProjectFn([sandboxRoot], opsCfg)
+        const delFn = createDeleteProjectFn(opsCfg)
+
+        const blockedReg = await regFn('new-sandbox', sandboxRepo, 8)
+        expect(blockedReg.success).toBe(false)
+        const diskUnchanged = JSON.parse(fs.readFileSync(p15OpsPath, 'utf-8')) as Record<string, unknown>
+        expect(
+            Object.keys((diskUnchanged['projectRegistry'] as Record<string, unknown>) ?? {}).sort()
+        ).toEqual(['host-secret', 'sandbox-app'])
+
+        vetoSave = false
+        const hiddenConflict = await regFn('probe', sandboxRepo, 99)
+        expect(hiddenConflict.success).toBe(false)
+        expect(hiddenConflict.error ?? '').not.toContain('host-secret')
+
+        const renamed = await updFn('sandbox-app', 'sandbox-renamed', undefined, 17)
+        expect(renamed.success).toBe(true)
+        const diskRenamed = JSON.parse(fs.readFileSync(p15OpsPath, 'utf-8')) as Record<string, unknown>
+        expect(diskRenamed['defaultWorkspaceId']).toBe('sandbox-renamed')
+        expect(diskRenamed['defaultProjectNumber']).toBe(17)
+        expect((diskRenamed['projectRegistry'] as Record<string, unknown>)['host-secret']).toBeDefined()
+
+        const deleted = await delFn('sandbox-renamed')
+        expect(deleted.success).toBe(true)
+        const diskDeleted = JSON.parse(fs.readFileSync(p15OpsPath, 'utf-8')) as Record<string, unknown>
+        expect(diskDeleted['defaultWorkspaceId']).toBeUndefined()
+        expect(diskDeleted['defaultProjectNumber']).toBeUndefined()
+        expect((diskDeleted['projectRegistry'] as Record<string, unknown>)['host-secret']).toBeDefined()
+
+        // 3. A-3 & A-4: untrimmed control-char git targets rejected, and numeric workspace_id conflicts with workspaceId/workspace
+        expect(() => resolveGitWorkingDir({ repo: 'valid-repo\n' })).toThrow()
+        const numConflict = applyArgInterceptions('create_entry', [
+            {
+                workspace_id: 123,
+                workspaceId: 'alpha',
+                content: 'test',
+            },
+        ])
+        expect('error' in numConflict).toBe(true)
+        const numAgree = applyArgInterceptions('create_entry', [
+            {
+                workspace_id: 123,
+                workspaceId: '123',
+                content: 'test',
+            },
+        ])
+        expect('args' in numAgree).toBe(true)
+        const agreedObj = ('args' in numAgree ? numAgree.args[0] : {}) as Record<string, unknown>
+        expect(agreedObj['workspace_id']).toBe('123')
+        expect(agreedObj['workspaceId']).toBeUndefined()
+
+        // 4. D-1, D-2, D-3, D-4: oversized/conflicting batch decoy suppression, raw URI dot-segments, duplicate project_number path suppression, cross-tenant URI+arg chimera guard, and SDK resource-read error scrubbing
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'sess-ws', projectNumber: 30 } } as never
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: 'decoy-ws',
+                    project_number: 42,
+                    entries: Array.from({ length: 101 }, (_, idx) => ({
+                        workspace_id: idx === 100 ? 'target-ws' : 'decoy-ws',
+                        content: 'x',
+                    })),
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(extractAuditScopeFromUri('memory://briefing/./victim', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://briefing/a/../victim', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://kanban/evil/../5', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://staleness/%2e/5', reqCtx)).toEqual({})
+        expect(
+            extractAuditScopeFromUri(
+                'memory://kanban/5?project_number=1&project_number=2',
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            resolveToolCallAuditScope(
+                'read_resource',
+                { uri: 'memory://kanban/99', workspace_id: 'attacker-ws' },
+                true,
+                undefined,
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'attacker-ws' })
+        expect(
+            resolveToolCallAuditScope(
+                'read_resource',
+                { uri: 'memory://briefing/victim-ws', project_number: 999 },
+                true,
+                undefined,
+                reqCtx
+            )
+        ).toEqual({ projectNumber: 999 })
+
+        const handlers = new Map<string, (req: unknown, extra: unknown) => Promise<unknown>>()
+        handlers.set('resources/read', async () => {
+            throw new ProtocolError(
+                ProtocolErrorCode.ResourceNotFound,
+                'Resource memory://briefing/Bearer secret-token-xyz123456 not found'
+            )
+        })
+        const fakeMcpServer = { server: { _requestHandlers: handlers } } as never
+        attachResourceQueryHandler(fakeMcpServer)
+        const wrappedRead = handlers.get('resources/read')!
+        await expect(
+            wrappedRead({ params: { uri: 'memory://briefing/test?pin_session=false' } }, {})
+        ).rejects.toSatisfy((err: unknown) => {
+            return (
+                err instanceof ProtocolError &&
+                !err.message.includes('secret-token-xyz123456')
+            )
+        })
     })
 })

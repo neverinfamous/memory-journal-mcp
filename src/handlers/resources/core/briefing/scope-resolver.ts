@@ -193,10 +193,13 @@ function resolveUnregisteredExplicitTarget(
     trimmed: string,
     pinSession: boolean
 ): BriefingScopeResolution {
-    const configuredDefaultWs = config.defaultWorkspaceId?.trim()
+    const rawConfiguredWs = config.defaultWorkspaceId
+    const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
+        rawConfiguredWs !== undefined &&
         configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
+        configuredDefaultWs !== '' &&
+        !isForbiddenProjectKey(rawConfiguredWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
         const ownedProj = resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry)

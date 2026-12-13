@@ -1,19 +1,18 @@
 import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
 import type { ToolFilterConfig } from '../filtering/tool-filter.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
-import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
 import { logger } from './logger.js'
 import {
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     mergeLiveAndDiskRegistry,
+    stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
-    buildFallbackCliEnvBaseline,
-    buildFileCliEnvBaseline,
-    collectBriefingBaselines,
-    extractInitialFileNonBriefingValues,
+    BRIEFING_CONFIG_KEY_MAP,
+    buildInitialBaselines,
+    parseBriefingConfigValue,
     parseFileDefaultProjectNumber,
     readBriefingConfigEntry,
     readFileDefaultProjectEntry,
@@ -25,6 +24,9 @@ export {
 } from './config-manager-reload.js'
 
 export {
+    BRIEFING_CONFIG_KEY_MAP,
+    buildInitialBaselines,
+    parseBriefingConfigValue,
     parseFileDefaultProjectNumber,
     readBriefingConfigEntry,
     readFileDefaultProjectEntry,
@@ -66,33 +68,6 @@ export type BriefingConfigurableKey =
 export type BriefingValueKind = 'number' | 'boolean' | 'unit'
 
 export type BriefingBaselineMap = Record<BriefingConfigurableKey, number | boolean>
-
-/** Config-file keys that map onto `BriefingConfig` fields, with expected value type and optional aliases. */
-export const BRIEFING_CONFIG_KEY_MAP: Readonly<
-    Record<
-        string,
-        {
-            target: BriefingConfigurableKey
-            kind: BriefingValueKind
-            aliases?: readonly string[]
-        }
-    >
-> = {
-    briefingCommits: { target: 'commitCount', kind: 'number' },
-    briefingEntries: { target: 'entryCount', kind: 'number' },
-    briefingSummaries: { target: 'summaryCount', kind: 'number' },
-    briefingIncludeTeam: { target: 'includeTeam', kind: 'boolean' },
-    briefingIssues: { target: 'issueCount', kind: 'number' },
-    briefingPrs: { target: 'prCount', kind: 'number', aliases: ['briefingPrCount'] },
-    briefingPrStatus: { target: 'prStatusBreakdown', kind: 'boolean' },
-    briefingMilestones: { target: 'milestoneCount', kind: 'number' },
-    briefingWorkflows: { target: 'workflowCount', kind: 'number' },
-    briefingWorkflowStatus: { target: 'workflowStatusBreakdown', kind: 'boolean' },
-    briefingCopilot: { target: 'copilotReviews', kind: 'boolean' },
-    briefingImportanceThreshold: { target: 'briefingImportanceThreshold', kind: 'unit' },
-    briefingGraph: { target: 'graphPivots', kind: 'boolean' },
-    briefingInsights: { target: 'insights', kind: 'boolean' },
-}
 
 export interface LastFileScopeAndFilterValues {
     toolFilter: string | undefined
@@ -138,62 +113,13 @@ export interface UpdateConfigOptions {
     syncedDiskConfig?: Record<string, unknown>
 }
 
-const INT_STR_RE = /^(?:0|[1-9]\d*)$/
-const UNIT_FLOAT_STR_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
-
-/**
- * Parse a briefing config value matching startup `ConfigResolver` / `parseImportanceThresholdOption`
- * semantics (accepting native types and canonical numeric/boolean strings while rejecting blanks/out-of-range).
- */
-export function parseBriefingConfigValue(
-    value: unknown,
-    kind: BriefingValueKind
-): number | boolean | undefined {
-    if (kind === 'boolean') {
-        if (typeof value === 'boolean') return value
-        if (typeof value === 'string') {
-            const norm = value.trim().toLowerCase()
-            if (norm === 'true' || norm === '1') return true
-            if (norm === 'false' || norm === '0') return false
-        }
-        return undefined
-    }
-    if (kind === 'unit') {
-        if (typeof value === 'number') {
-            return Number.isFinite(value) && value >= 0 && value <= 1 ? (Object.is(value, -0) ? 0 : value) : undefined
-        }
-        if (typeof value === 'string') {
-            const raw = value.trim()
-            if (raw === '' || !UNIT_FLOAT_STR_RE.test(raw)) return undefined
-            const parsed = Number(raw)
-            return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined
-        }
-        return undefined
-    }
-    if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_COUNT
-            ? Object.is(value, -0)
-                ? 0
-                : value
-            : undefined
-    }
-    if (typeof value === 'string') {
-        const raw = value.trim()
-        if (raw === '' || !INT_STR_RE.test(raw)) return undefined
-        const parsed = Number(raw)
-        return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_BRIEFING_COUNT
-            ? parsed
-            : undefined
-    }
-    return undefined
-}
-
 function seedBriefingProjectRegistryFromFile(
     bc: BriefingConfig,
     initialFile: Record<string, unknown>,
     registryAllowedRoots: readonly string[] | undefined
-): boolean {
+): { changed: boolean; rawUnfilteredRegistry: BriefingConfig['projectRegistry'] } {
     let changed = false
+    let rawUnfilteredRegistry = bc.projectRegistry
     if (registryAllowedRoots !== undefined && bc.projectRegistry !== undefined) {
         const filteredBc = filterRegistryForNetworkTransport(bc.projectRegistry, true, registryAllowedRoots)
         if (JSON.stringify(bc.projectRegistry) !== JSON.stringify(filteredBc)) {
@@ -208,6 +134,12 @@ function seedBriefingProjectRegistryFromFile(
     ) {
         try {
             const rawValidated = validateProjectRegistryObject(initialFile['projectRegistry'])
+            if (rawValidated !== undefined) {
+                rawUnfilteredRegistry =
+                    rawUnfilteredRegistry !== undefined
+                        ? mergeLiveAndDiskRegistry(rawUnfilteredRegistry, rawValidated)
+                        : rawValidated
+            }
             const validated =
                 registryAllowedRoots !== undefined
                     ? filterRegistryForNetworkTransport(rawValidated, true, registryAllowedRoots)
@@ -229,6 +161,43 @@ function seedBriefingProjectRegistryFromFile(
             })
         }
     }
+    return { changed, rawUnfilteredRegistry }
+}
+
+function applyFileScopeDefaultsToBriefing(
+    bc: BriefingConfig,
+    fileWs: string | undefined,
+    fileProj: number | undefined,
+    registry: ReturnType<typeof activeProjectRegistry>,
+    cliForcedDefaultSentinel: boolean
+): boolean {
+    let changed = false
+    if (bc.defaultWorkspaceId === undefined && fileWs !== undefined) {
+        try {
+            const paired = pairStoredScope(fileWs, bc.defaultProjectNumber, registry)
+            if (paired.workspaceId !== undefined) bc.defaultWorkspaceId = paired.workspaceId
+            if (bc.defaultProjectNumber === undefined && typeof paired.projectNumber === 'number') {
+                bc.defaultProjectNumber = paired.projectNumber
+            }
+            changed = true
+        } catch {
+            // Leave file defaultWorkspaceId unseeded when it conflicts with CLI project_number.
+        }
+    }
+    if (bc.defaultProjectNumber === undefined && fileProj !== undefined && !cliForcedDefaultSentinel) {
+        try {
+            const paired = pairStoredScope(bc.defaultWorkspaceId, fileProj, registry)
+            if (typeof paired.projectNumber === 'number') {
+                bc.defaultProjectNumber = paired.projectNumber
+                if (bc.defaultWorkspaceId === undefined && paired.workspaceId !== undefined) {
+                    bc.defaultWorkspaceId = paired.workspaceId
+                }
+                changed = true
+            }
+        } catch {
+            // Leave file defaultProjectNumber unseeded when it conflicts with CLI workspace_id.
+        }
+    }
     return changed
 }
 
@@ -245,147 +214,51 @@ export function seedInitialBriefingScopeFromFile(
         if (cliEnvBaseline?.registryAllowedRoots === undefined || initialConfig.briefingConfig.projectRegistry === undefined) {
             return initialConfig
         }
+        const initBc = initialConfig.briefingConfig
+        const filteredReg = filterRegistryForNetworkTransport(initBc.projectRegistry, true, cliEnvBaseline.registryAllowedRoots)
+        const stripped = stripRemovedNetworkDefaultScope(initBc.projectRegistry, filteredReg, initBc.defaultWorkspaceId, initBc.defaultProjectNumber)
         return {
             ...initialConfig,
             briefingConfig: {
-                ...initialConfig.briefingConfig,
-                projectRegistry: filterRegistryForNetworkTransport(
-                    initialConfig.briefingConfig.projectRegistry,
-                    true,
-                    cliEnvBaseline.registryAllowedRoots
-                ),
+                ...initBc,
+                projectRegistry: filteredReg,
+                defaultWorkspaceId: stripped.defaultWorkspaceId,
+                defaultProjectNumber: stripped.defaultProjectNumber,
             },
         }
     }
     const bc = { ...initialConfig.briefingConfig }
-    let changed = seedBriefingProjectRegistryFromFile(
-        bc,
-        initialFile,
-        cliEnvBaseline?.registryAllowedRoots
-    )
-
-    const registry = activeProjectRegistry(bc.projectRegistry)
-    const rawFileWs = readFileDefaultWorkspaceEntry(initialFile).value
-    const fileWs =
-        typeof rawFileWs === 'string' && !isForbiddenProjectKey(rawFileWs)
-            ? rawFileWs.trim()
-            : undefined
-    const rawFileProj = readFileDefaultProjectEntry(initialFile).value
-    const fileProj = parseFileDefaultProjectNumber(rawFileProj)
-
-    if (bc.defaultWorkspaceId === undefined && fileWs !== undefined) {
-        try {
-            const paired = pairStoredScope(fileWs, bc.defaultProjectNumber, registry)
-            if (paired.workspaceId !== undefined) {
-                bc.defaultWorkspaceId = paired.workspaceId
-            }
-            if (bc.defaultProjectNumber === undefined && typeof paired.projectNumber === 'number') {
-                bc.defaultProjectNumber = paired.projectNumber
-            }
+    const isNetwork = cliEnvBaseline?.registryAllowedRoots !== undefined
+    const seededReg = seedBriefingProjectRegistryFromFile(bc, initialFile, cliEnvBaseline?.registryAllowedRoots)
+    let changed = seededReg.changed
+    if (isNetwork) {
+        const strippedBc = stripRemovedNetworkDefaultScope(
+            seededReg.rawUnfilteredRegistry, bc.projectRegistry, bc.defaultWorkspaceId, bc.defaultProjectNumber
+        )
+        if (strippedBc.defaultWorkspaceId !== bc.defaultWorkspaceId || strippedBc.defaultProjectNumber !== bc.defaultProjectNumber) {
+            bc.defaultWorkspaceId = strippedBc.defaultWorkspaceId
+            bc.defaultProjectNumber = strippedBc.defaultProjectNumber
             changed = true
-        } catch {
-            // Leave file defaultWorkspaceId unseeded when it conflicts with CLI project_number.
         }
     }
-
+    const rawFileWs = readFileDefaultWorkspaceEntry(initialFile).value
+    const rawFileWsTrimmed = typeof rawFileWs === 'string' && !isForbiddenProjectKey(rawFileWs) ? rawFileWs.trim() : undefined
+    const rawFileProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(initialFile).value)
+    const strippedFile = isNetwork
+        ? stripRemovedNetworkDefaultScope(seededReg.rawUnfilteredRegistry, bc.projectRegistry, rawFileWsTrimmed, rawFileProj)
+        : { defaultWorkspaceId: rawFileWsTrimmed, defaultProjectNumber: rawFileProj }
     const cliForcedDefaultSentinel =
         cliEnvBaseline?.defaultWorkspaceId?.trim().toLowerCase() === 'default' &&
         cliEnvBaseline.defaultProjectNumber === undefined
-    if (bc.defaultProjectNumber === undefined && fileProj !== undefined && !cliForcedDefaultSentinel) {
-        try {
-            const paired = pairStoredScope(bc.defaultWorkspaceId, fileProj, registry)
-            if (typeof paired.projectNumber === 'number') {
-                bc.defaultProjectNumber = paired.projectNumber
-                if (bc.defaultWorkspaceId === undefined && paired.workspaceId !== undefined) {
-                    bc.defaultWorkspaceId = paired.workspaceId
-                }
-                changed = true
-            }
-        } catch {
-            // Leave file defaultProjectNumber unseeded when it conflicts with CLI workspace_id.
-        }
-    }
-
-    return changed ? { ...initialConfig, briefingConfig: bc } : initialConfig
-}
-
-export function buildInitialBaselines(
-    initialConfig: DynamicConfig,
-    initialFile: Record<string, unknown> | null,
-    explicitCliEnvBaseline?: ConfigCliEnvBaseline,
-    explicitBriefingOverrides?: Partial<Record<BriefingConfigurableKey, number | boolean>>
-): InitialBaselinesResult {
-    const { initialBriefingBaseline, briefingKeysFromFile, lastFileBriefingValues } =
-        collectBriefingBaselines(
-            initialConfig,
-            initialFile,
-            BRIEFING_CONFIG_KEY_MAP,
-            parseBriefingConfigValue,
-            explicitBriefingOverrides ?? explicitCliEnvBaseline?.briefingOverrides
+    if (
+        applyFileScopeDefaultsToBriefing(
+            bc, strippedFile.defaultWorkspaceId, strippedFile.defaultProjectNumber,
+            activeProjectRegistry(bc.projectRegistry, isNetwork), cliForcedDefaultSentinel
         )
-
-    const hasFileCodemode =
-        initialFile !== null &&
-        'codemodeInternalFullAccess' in initialFile &&
-        typeof initialFile['codemodeInternalFullAccess'] === 'boolean'
-    const codemodeFromFile =
-        hasFileCodemode &&
-        initialFile['codemodeInternalFullAccess'] === initialConfig.codemodeInternalFullAccess
-    const codemodeBaseline = codemodeFromFile ? false : initialConfig.codemodeInternalFullAccess
-
-    let cliEnvBaseline: ConfigCliEnvBaseline
-    let toolFilterFromFile: boolean
-    if (explicitCliEnvBaseline !== undefined) {
-        cliEnvBaseline = { ...explicitCliEnvBaseline }
-        toolFilterFromFile =
-            explicitCliEnvBaseline.rawToolFilter === undefined &&
-            initialConfig.rawToolFilter !== undefined
-    } else if (initialFile !== null) {
-        const fromFile = buildFileCliEnvBaseline(initialConfig, initialFile)
-        cliEnvBaseline = fromFile.cliEnvBaseline
-        toolFilterFromFile = fromFile.toolFilterFromFile
-    } else {
-        cliEnvBaseline = buildFallbackCliEnvBaseline(initialConfig)
-        toolFilterFromFile = false
+    ) {
+        changed = true
     }
-
-    const rawInitWs = initialFile !== null ? readFileDefaultWorkspaceEntry(initialFile).value : undefined
-    const fileWsId =
-        typeof rawInitWs === 'string' && !isForbiddenProjectKey(rawInitWs)
-            ? rawInitWs.trim()
-            : undefined
-    const defaultWorkspaceIdFromFile =
-        fileWsId !== undefined &&
-        cliEnvBaseline.defaultWorkspaceId === undefined &&
-        initialConfig.briefingConfig.defaultWorkspaceId?.trim().toLowerCase() ===
-            fileWsId.toLowerCase()
-
-    const fileProjNum =
-        initialFile !== null
-            ? parseFileDefaultProjectNumber(readFileDefaultProjectEntry(initialFile).value)
-            : undefined
-    const defaultProjectNumberFromFile =
-        fileProjNum !== undefined &&
-        cliEnvBaseline.defaultProjectNumber === undefined &&
-        initialConfig.briefingConfig.defaultProjectNumber === fileProjNum
-    const lastFileNonBriefing = extractInitialFileNonBriefingValues(
-        initialFile,
-        initialConfig,
-        cliEnvBaseline
-    )
-
-    return {
-        cliEnvBaseline,
-        toolFilterFromFile,
-        codemodeBaseline,
-        initialBriefingBaseline,
-        briefingKeysFromFile,
-        lastFileBriefingValues,
-        lastFileNonBriefing,
-        codemodeFromFile,
-        defaultWorkspaceIdFromFile,
-        defaultProjectNumberFromFile,
-    }
+    return changed ? { ...initialConfig, briefingConfig: bc } : initialConfig
 }
 
 export function reloadBriefingConfigKeys(

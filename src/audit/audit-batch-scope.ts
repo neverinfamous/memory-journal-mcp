@@ -14,6 +14,7 @@ export {
     extractProjectNumberFromResourceUrl,
     extractProjectNumberSlotFromResourceUrl,
     extractRepoPathFromResourceUrl,
+    hasRawUriTraversalSegments,
     iterAuditUriEntries,
     normalizeJournalResourceTarget,
     type ExtractedUriProjectSlot,
@@ -144,18 +145,24 @@ export interface BatchArgsScopeResult {
     hasPartialWs?: boolean
     hasPartialProj?: boolean
     anyInvalidWs?: boolean
+    hasBatchContainer?: boolean
+    suppressedMalformedOrOversized?: boolean
     explicitWildcardWorkspace: boolean
     explicitZeroProject: boolean
     suppressFallback: boolean
 }
 
 const EMPTY_BATCH_SCOPE: BatchArgsScopeResult = {
+    hasBatchContainer: false,
+    suppressedMalformedOrOversized: false,
     explicitWildcardWorkspace: false,
     explicitZeroProject: false,
     suppressFallback: false,
 }
 
 const SUPPRESSED_BATCH_SCOPE: BatchArgsScopeResult = {
+    hasBatchContainer: true,
+    suppressedMalformedOrOversized: true,
     explicitWildcardWorkspace: false,
     explicitZeroProject: false,
     suppressFallback: true,
@@ -269,6 +276,8 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
         hasPartialWs,
         hasPartialProj,
         anyInvalidWs,
+        hasBatchContainer: true,
+        suppressedMalformedOrOversized: false,
         explicitWildcardWorkspace: anyWildcardWs,
         explicitZeroProject: anyInvalidProj,
         suppressFallback: hasMixedWs || hasMixedProj || anyInvalidWs || hasPartialWs || hasPartialProj,
@@ -305,6 +314,20 @@ function reconcileWithTopWorkspace(
             suppressBatchFallback: true,
         }
     }
+    const topProjConflicts =
+        projectNumber !== undefined &&
+        (batchScope.hasMixedProj === true ||
+            batchScope.explicitZeroProject ||
+            (batchScope.firstItemProj !== undefined && batchScope.firstItemProj !== projectNumber))
+    if (topProjConflicts) {
+        return {
+            workspaceId,
+            projectNumber: undefined,
+            explicitWildcardWorkspace,
+            explicitZeroProject: true,
+            suppressBatchFallback: true,
+        }
+    }
     const nextProj = projectNumber ?? batchScope.projectNumber
     const nextZero =
         explicitZeroProject ||
@@ -331,6 +354,15 @@ export function reconcileTopAndBatchAuditScope(params: {
 }): ReconciledBatchScope {
     let { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject } = params
     const { explicitInvalidWorkspace, batchScope } = params
+    if (batchScope.suppressedMalformedOrOversized === true) {
+        return {
+            workspaceId: undefined,
+            projectNumber: undefined,
+            explicitWildcardWorkspace,
+            explicitZeroProject,
+            suppressBatchFallback: true,
+        }
+    }
     if (explicitInvalidWorkspace || explicitZeroProject) {
         return { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: true }
     }

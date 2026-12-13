@@ -4,7 +4,8 @@ import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
     getActiveSessionProject,
-    loadProjectRegistryFromConfig,
+    isNetworkTransportRuntime,
+    resolveEffectiveProjectRegistry,
     resolveProjectContext,
 } from '../../../utils/workspace-resolver.js'
 import { lookupRegistryEntry, resolveCwdRegistryProjectNumber } from './session-context-cwd.js'
@@ -386,7 +387,11 @@ function resolveSessionWorkspaceAndProjectPair(
     )
     const workspaceId = isWildcardWorkspace ? '*' : resolvedContext.workspaceId
     if (numericProjectId !== undefined && workspaceId !== '*') {
-        pairStoredScope(workspaceId, numericProjectId, activeProjectRegistry(effectiveRegistry))
+        pairStoredScope(
+            workspaceId,
+            numericProjectId,
+            activeProjectRegistry(effectiveRegistry, isNetworkTransportRuntime(context.config?.runtime))
+        )
     } else if (!isWildcardWorkspace && !explicitDefaultWithoutProject && resolvedContext.projectNumber !== undefined) {
         numericProjectId = resolvedContext.projectNumber
         projectId = resolvedContext.projectNumber
@@ -408,7 +413,11 @@ export async function resolveCodeModeSessionContext(
       }
     | { errorResponse: Record<string, unknown> }
 > {
-    const effectiveRegistry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     const aliases = resolveTopLevelScopeAliases(input, effectiveRegistry)
     if ('errorResponse' in aliases) return aliases
     const validated = validateExplicitRepoAndWorkspaceInput(aliases, effectiveRegistry)

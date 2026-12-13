@@ -7,9 +7,11 @@ import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
 import {
     cwdMatchesRegistryPath,
-    loadProjectRegistryFromConfig,
+    isNetworkTransportRuntime,
+    resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     activeProjectRegistry,
     exactRegistryKey,
     isForbiddenProjectKey,
@@ -65,6 +67,15 @@ function emptyToUndefined(val: unknown): unknown {
     return typeof val === 'string' && val.length <= 10_000 && val.trim() === '' ? undefined : val
 }
 
+function emptyWorkspaceToUndefined(val: unknown): unknown {
+    return typeof val === 'string' &&
+        val.length <= 255 &&
+        !PROJECT_KEY_CONTROL_CHAR_RE.test(val) &&
+        val.trim() === ''
+        ? undefined
+        : val
+}
+
 function preprocessDepth(val: unknown): unknown {
     if (typeof val !== 'string') return val
     const trimmed = val.trim().toLowerCase()
@@ -96,7 +107,7 @@ export const planReviewArgsSchema = z.object({
     depth: z.preprocess(preprocessDepth, z.enum(['light', 'standard', 'deep']).optional()),
     language: z.preprocess(preprocessAuditLanguage, z.enum(AUDIT_LANGUAGES).optional()),
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
-    workspace_id: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
+    workspace_id: z.preprocess(emptyWorkspaceToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
 })
 
@@ -104,7 +115,7 @@ export const auditArgsSchema = z.object({
     target: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
     language: z.preprocess(preprocessAuditLanguage, z.enum(AUDIT_LANGUAGES).optional()),
     copilot: z.preprocess(preprocessCopilot, z.enum(['true', 'false']).optional()),
-    workspace_id: z.preprocess(emptyToUndefined, z.string().max(10_000).optional()),
+    workspace_id: z.preprocess(emptyWorkspaceToUndefined, z.string().max(10_000).optional()),
     project_number: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
 })
 
@@ -232,6 +243,21 @@ function resolveUniqueProjectWorkspace(
     )
 }
 
+function assertValidAdversarialWorkspaceArg(workspaceId: string | undefined): string | undefined {
+    if (workspaceId === undefined) return undefined
+    if (workspaceId.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(workspaceId)) {
+        throw new ValidationError('Invalid workspace_id: control characters or overlong identifier.')
+    }
+    const trimmedWs = workspaceId.trim()
+    if (trimmedWs === '*') {
+        throw new ValidationError("Wildcard workspace_id '*' is not valid for a single-target prompt.")
+    }
+    if (trimmedWs !== '' && isForbiddenProjectKey(workspaceId)) {
+        throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`)
+    }
+    return trimmedWs !== '' ? trimmedWs : undefined
+}
+
 /**
  * Pair-validate `(workspace_id, project_number)` for adversarial prompts without rejecting
  * unmatched `workspace_id` values when `project_number` is omitted (preserving unmatched-workspace fallback tests).
@@ -240,38 +266,24 @@ export function validateAdversarialPromptScope(
     workspaceId?: string,
     projectNumber?: number,
     briefingConfig?: Partial<BriefingConfig>,
-    targetOrTopic?: string
+    targetOrTopic?: string,
+    runtime?: object | null
 ): { effectiveWorkspaceId?: string; projectNumber?: number } {
-    const trimmedWs = workspaceId?.trim()
-    if (trimmedWs === '*') {
-        throw new ValidationError("Wildcard workspace_id '*' is not valid for a single-target prompt.")
-    }
-    if (trimmedWs !== undefined && trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
-        throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`)
-    }
-
-    const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const effectiveWs = assertValidAdversarialWorkspaceArg(workspaceId)
+    const registry = resolveEffectiveProjectRegistry(
+        briefingConfig?.projectRegistry,
+        runtime,
+        briefingConfig?.allowedIoRoots
+    )
     const cleanTarget = targetOrTopic?.trim()
     const isPlaceholder = cleanTarget === '{target}' || cleanTarget === '{topic}'
     const targetMatch =
-        cleanTarget !== undefined &&
-        cleanTarget !== '' &&
-        !isPlaceholder &&
-        registry !== undefined
+        cleanTarget !== undefined && cleanTarget !== '' && !isPlaceholder && registry !== undefined
             ? resolveRegistryMatchForTarget(registry, cleanTarget)
             : undefined
-
-    const effectiveWs = trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined
     if (targetMatch !== undefined && registry !== undefined && cleanTarget !== undefined) {
-        assertTargetWorkspaceCompatibility(
-            targetMatch,
-            cleanTarget,
-            effectiveWs,
-            projectNumber,
-            registry
-        )
+        assertTargetWorkspaceCompatibility(targetMatch, cleanTarget, effectiveWs, projectNumber, registry)
     }
-
     if (projectNumber === undefined) {
         if (effectiveWs !== undefined && registry !== undefined && Object.keys(registry).length > 0) {
             const numericWs = parseOptionalNumericWorkspace(effectiveWs, registry)
@@ -281,16 +293,10 @@ export function validateAdversarialPromptScope(
         }
         return effectiveWs !== undefined ? { effectiveWorkspaceId: effectiveWs } : {}
     }
-
     if (registry === undefined || Object.keys(registry).length === 0) {
-        return {
-            ...(effectiveWs !== undefined ? { effectiveWorkspaceId: effectiveWs } : {}),
-            projectNumber,
-        }
+        return { ...(effectiveWs !== undefined ? { effectiveWorkspaceId: effectiveWs } : {}), projectNumber }
     }
-
-    const numericWs =
-        effectiveWs !== undefined ? parseOptionalNumericWorkspace(effectiveWs, registry) : undefined
+    const numericWs = effectiveWs !== undefined ? parseOptionalNumericWorkspace(effectiveWs, registry) : undefined
     if (effectiveWs === undefined && targetMatch !== undefined) {
         return { effectiveWorkspaceId: targetMatch, projectNumber }
     }
@@ -300,13 +306,9 @@ export function validateAdversarialPromptScope(
                 `Conflicting numeric workspace_id '${effectiveWs ?? ''}' and project_number ${String(projectNumber)}.`
             )
         }
-        return {
-            effectiveWorkspaceId: resolveUniqueProjectWorkspace(projectNumber, registry),
-            projectNumber,
-        }
+        return { effectiveWorkspaceId: resolveUniqueProjectWorkspace(projectNumber, registry), projectNumber }
     }
-
     const canonical = exactRegistryKey(effectiveWs, registry) ?? effectiveWs
-    pairStoredScope(canonical, projectNumber, activeProjectRegistry(registry))
+    pairStoredScope(canonical, projectNumber, activeProjectRegistry(registry, isNetworkTransportRuntime(runtime)))
     return { effectiveWorkspaceId: canonical, projectNumber }
 }

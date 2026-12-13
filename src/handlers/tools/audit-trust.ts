@@ -9,10 +9,10 @@ import { findProjectNumberConflict, isValidProjectPath } from '../../utils/proje
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
     resolveProjectContext,
 } from '../../utils/workspace-resolver.js'
-import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
+import { pairStoredScope } from '../../utils/write-scope.js'
 import {
     GetAuditTrustOutputSchema,
     GetAuditTrustSchemaMcp,
@@ -79,13 +79,22 @@ async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean
     )
 }
 
+function resolveAuditToolRegistry(
+    context: ToolContext
+): Record<string, ProjectRegistryEntry> | undefined {
+    return resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
+}
+
 async function executeRecordAuditRun(
     params: unknown,
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const registry =
-            activeProjectRegistry(context.config?.projectRegistry) ?? loadProjectRegistryFromConfig()
+        const registry = resolveAuditToolRegistry(context)
         const validated = parseRecordAuditRunInput(params, registry)
         const canonicalKey =
             registry !== undefined
@@ -157,8 +166,7 @@ function resolveAuditReadScope(
     projectNumber: number | undefined
     regEntry: ProjectRegistryEntry | undefined
 } {
-    const registry =
-        activeProjectRegistry(context.config?.projectRegistry) ?? loadProjectRegistryFromConfig()
+    const registry = resolveAuditToolRegistry(context)
     const trimmedWs = rawWorkspaceId?.trim()
     if (trimmedWs === '*') {
         if (!allowWildcard) {
@@ -226,8 +234,7 @@ async function executeGetAuditTrust(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const registry =
-            activeProjectRegistry(context.config?.projectRegistry) ?? loadProjectRegistryFromConfig()
+        const registry = resolveAuditToolRegistry(context)
         const normalized = normalizeAuditReadAliases(params, registry)
         const parsed = GetAuditTrustStrictSchema.parse(normalized)
         const queryPaths = normalizeQueryPathsList(parsed.paths)
@@ -301,8 +308,7 @@ function executeListAuditRuns(
     context: ToolContext
 ): Promise<Record<string, unknown> | ErrorResponse> {
     try {
-        const registry =
-            activeProjectRegistry(context.config?.projectRegistry) ?? loadProjectRegistryFromConfig()
+        const registry = resolveAuditToolRegistry(context)
         const normalized = normalizeAuditReadAliases(params, registry)
         const parsed = ListAuditRunsStrictSchema.parse(normalized)
         const { workspaceId, projectNumber } = resolveAuditReadScope(

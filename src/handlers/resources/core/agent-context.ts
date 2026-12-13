@@ -109,10 +109,13 @@ function resolveExplicitTarget(
             resolveOwnedDefaultProjectNumber(config, matched, registry)
         return { workspaceId: matched, projectNumber }
     }
-    const configuredDefaultWs = config?.defaultWorkspaceId?.trim()
+    const rawConfiguredWs = config?.defaultWorkspaceId
+    const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
+        rawConfiguredWs !== undefined &&
         configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
+        configuredDefaultWs !== '' &&
+        !isForbiddenProjectKey(rawConfiguredWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
         return {

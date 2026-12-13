@@ -1,8 +1,10 @@
 import type { ToolContext } from '../../../types/index.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    isNetworkTransportRuntime,
+    resolveEffectiveProjectRegistry,
     resolveProjectContext,
+    type loadProjectRegistryFromConfig,
 } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { resolveProjectNumber } from './helpers.js'
@@ -163,7 +165,12 @@ export function resolveIssueEntryScope(
         }
     }
 
-    const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = isNetworkTransportRuntime(context.config?.runtime)
+    const registry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     let canonicalRepo: string | undefined
     if (isForeignOwner && callerWorkspace === undefined && owner !== undefined) {
         canonicalRepo = resolvedRepo !== undefined ? `${owner}/${resolvedRepo}` : undefined
@@ -178,7 +185,7 @@ export function resolveIssueEntryScope(
     )
     if (mismatch !== undefined) return { errorResponse: scopeMismatchResponse(mismatch) }
 
-    const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry)
+    const effectiveRegistry = activeProjectRegistry(registry, isNetwork)
     const { candidateWs, candidateProj } = resolveCandidateScope(
         context,
         canonicalRepo,

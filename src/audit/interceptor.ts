@@ -1,16 +1,7 @@
 /**
  * memory-journal-mcp — Audit Interceptor
  *
- * Wraps tool execution to produce audit entries for all tool
- * invocations. Write/admin tools are always logged; read-scoped
- * tools are logged only when `--audit-reads` is enabled.
- *
- * Each entry includes a `tokenEstimate` (~2.8 bytes per token via `estimatePayloadTokens`)
- * computed from the serialized result size.
- *
- * The interceptor is injected into the tool handler cache
- * (ensureToolCache in handlers/tools/index.ts) so that all
- * tool handlers are audited without per-handler changes.
+ * Wraps tool, resource, and prompt execution to produce JSONL audit entries with token estimates.
  */
 
 import { randomBytes } from 'node:crypto'
@@ -22,6 +13,7 @@ import { getToolGroup } from '../filtering/tool-filter.js'
 import { getAuthContext } from '../auth/auth-context.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
 import { getRequestContext } from '../utils/request-context.js'
+import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
@@ -329,41 +321,66 @@ function resolveAuditOperationScope(
     reqCtx: ReturnType<typeof getRequestContext>,
     options?: AuditOperationOptions
 ): AuditScopeMetadata {
-    if (operationType === 'prompt') {
-        return {
-            ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
-            ...(options?.projectNumber !== undefined ? { projectNumber: options.projectNumber } : {}),
-        }
-    }
-    const uriDetails = extractAuditScopeFromUriDetails(target)
-    const uriScope = uriDetails.scope
-    const uriWildcard = uriDetails.explicitWildcardWorkspace
-    const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const optWsClass =
         options?.workspaceId !== undefined
             ? classifyAuditWorkspaceString(options.workspaceId)
             : undefined
     const effectiveOptWs =
         optWsClass !== undefined && typeof optWsClass === 'object' ? optWsClass.workspaceId : undefined
+    const hasOptProj = options !== undefined && Object.hasOwn(options, 'projectNumber') && options.projectNumber !== undefined
+    const effectiveOptProj = hasOptProj ? parsePositiveProjectNumber(options.projectNumber) : undefined
+    const optInvalidProj = hasOptProj && effectiveOptProj === undefined
+    if (operationType === 'prompt') {
+        return {
+            ...(effectiveOptWs !== undefined ? { workspaceId: effectiveOptWs } : {}),
+            ...(effectiveOptProj !== undefined ? { projectNumber: effectiveOptProj } : {}),
+        }
+    }
+    const uriDetails = extractAuditScopeFromUriDetails(target)
+    const uriScope = uriDetails.scope
+    const uriWildcard = uriDetails.explicitWildcardWorkspace
+    const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const optInvalidWs = optWsClass === 'invalid' || optWsClass === 'blank'
     const wildcardWs = optWsClass !== undefined ? optWsClass === 'wildcard' : uriWildcard
+    const canInheritUriWs =
+        optWsClass === undefined &&
+        uriScope.workspaceId !== undefined &&
+        (!hasOptProj ||
+            (effectiveOptProj !== undefined &&
+                uriScope.projectNumber !== undefined &&
+                uriScope.projectNumber === effectiveOptProj))
+    const canInheritUriProj =
+        !hasOptProj &&
+        !wildcardWs &&
+        !optInvalidWs &&
+        uriScope.projectNumber !== undefined &&
+        (optWsClass === undefined ||
+            (effectiveOptWs !== undefined &&
+                uriScope.workspaceId?.toLowerCase() === effectiveOptWs.toLowerCase()))
+    const droppedUriCounterpart =
+        (optWsClass === undefined && uriScope.workspaceId !== undefined && !canInheritUriWs) ||
+        (!hasOptProj && uriScope.projectNumber !== undefined && !canInheritUriProj)
     const merged: AuditScopeMetadata = {
         ...(optWsClass !== undefined
             ? effectiveOptWs !== undefined
                 ? { workspaceId: effectiveOptWs }
                 : {}
-            : uriScope.workspaceId !== undefined
+            : canInheritUriWs && uriScope.workspaceId !== undefined
               ? { workspaceId: uriScope.workspaceId }
               : {}),
-        ...(options?.projectNumber !== undefined
-            ? { projectNumber: options.projectNumber }
-            : !wildcardWs && !optInvalidWs && uriScope.projectNumber !== undefined
+        ...(hasOptProj
+            ? effectiveOptProj !== undefined
+                ? { projectNumber: effectiveOptProj }
+                : {}
+            : canInheritUriProj && uriScope.projectNumber !== undefined
               ? { projectNumber: uriScope.projectNumber }
               : {}),
     }
     const suppressFallback =
+        droppedUriCounterpart ||
         optInvalidWs ||
-        (options?.projectNumber === undefined &&
+        optInvalidProj ||
+        (!hasOptProj &&
             !wildcardWs &&
             (optWsClass === undefined ? uriSuppress : uriDetails.explicitInvalidProject))
     return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, options?.runtime, suppressFallback)

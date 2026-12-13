@@ -2,7 +2,69 @@
  * [INTENT] Provenance-aware hot-reload resolution for `codemodeInternalFullAccess` and `toolFilter`.
  */
 
+import { BRIEFING_CONFIG_KEY_MAP } from './config-manager-baselines.js'
+import type {
+    BriefingConfigurableKey,
+    DynamicConfig,
+    UpdateConfigOptions,
+} from './config-manager-helpers.js'
 import { logger } from './logger.js'
+
+export interface ConfigProvenanceState {
+    toolFilterFromFile: boolean
+    codemodeFromFile: boolean
+    defaultWorkspaceIdFromFile: boolean
+    defaultProjectNumberFromFile: boolean
+    briefingKeysFromFile: Set<BriefingConfigurableKey>
+}
+
+export function applyMutatedProvenance(
+    provenance: ConfigProvenanceState,
+    prevConfig: DynamicConfig,
+    newConfig: Partial<DynamicConfig>,
+    nextConfig: DynamicConfig,
+    options?: UpdateConfigOptions
+): void {
+    const mutated = options?.mutatedFields
+    if (mutated !== undefined) {
+        if (mutated.rawToolFilter === true) provenance.toolFilterFromFile = true
+        if (mutated.codemodeInternalFullAccess === true) provenance.codemodeFromFile = true
+        if (mutated.defaultWorkspaceId === true) provenance.defaultWorkspaceIdFromFile = true
+        if (mutated.defaultProjectNumber === true) provenance.defaultProjectNumberFromFile = true
+        for (const key of mutated.briefingKeys ?? []) {
+            provenance.briefingKeysFromFile.add(key)
+        }
+        return
+    }
+    if ('rawToolFilter' in newConfig) {
+        provenance.toolFilterFromFile = true
+    }
+    if (
+        'codemodeInternalFullAccess' in newConfig &&
+        nextConfig.codemodeInternalFullAccess !== prevConfig.codemodeInternalFullAccess
+    ) {
+        provenance.codemodeFromFile = true
+    }
+    if ('briefingConfig' in newConfig) {
+        for (const { target } of Object.values(BRIEFING_CONFIG_KEY_MAP)) {
+            if (nextConfig.briefingConfig[target] !== prevConfig.briefingConfig[target]) {
+                provenance.briefingKeysFromFile.add(target)
+            }
+        }
+        if (
+            nextConfig.briefingConfig.defaultWorkspaceId !==
+            prevConfig.briefingConfig.defaultWorkspaceId
+        ) {
+            provenance.defaultWorkspaceIdFromFile = true
+        }
+        if (
+            nextConfig.briefingConfig.defaultProjectNumber !==
+            prevConfig.briefingConfig.defaultProjectNumber
+        ) {
+            provenance.defaultProjectNumberFromFile = true
+        }
+    }
+}
 
 export interface ReloadedCodemodeResult {
     nextCodemodeFromFile: boolean

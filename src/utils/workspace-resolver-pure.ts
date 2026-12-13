@@ -73,8 +73,9 @@ export function parseConfiguredDefaultWs(
     config: WorkspaceResolverPureConfig | undefined
 ): string | undefined {
     if (typeof config?.defaultWorkspaceId !== 'string') return undefined
-    const trimmed = config.defaultWorkspaceId.trim()
-    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(trimmed)
+    const raw = config.defaultWorkspaceId
+    const trimmed = raw.trim()
+    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(raw)
         ? trimmed
         : undefined
 }

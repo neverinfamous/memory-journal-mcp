@@ -287,14 +287,16 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
     return merged
 }
 
-/** Filter `projectRegistry` entries against `allowedIoRoots` whenever `networkTransport === true`. */
+/** Filter `projectRegistry` entries against `allowedIoRoots` whenever `networkTransport === true` and `allowedIoRoots` is configured. */
 export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry>(
     registry: Record<string, T> | undefined,
     networkTransport: boolean | undefined,
     allowedIoRoots: readonly string[] | undefined
 ): Record<string, T> | undefined {
-    if (registry === undefined || networkTransport !== true) return registry
-    const roots = allowedIoRoots !== undefined ? [...allowedIoRoots] : []
+    if (registry === undefined || networkTransport !== true || allowedIoRoots === undefined) {
+        return registry
+    }
+    const roots = [...allowedIoRoots]
     const out = createNullProtoRecord<T>()
     for (const key in registry) {
         if (!Object.hasOwn(registry, key) || REGISTRY_PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) {
@@ -302,8 +304,52 @@ export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry
         }
         const val = registry[key]
         if (val === undefined) continue
-        if (val.path !== '' && !isValidProjectPath(val.path, roots)) continue
+        const entryPath = typeof val.path === 'string' ? val.path : ''
+        if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) continue
         out[key] = val
     }
     return out
+}
+
+/**
+ * Strip `defaultWorkspaceId` / `defaultProjectNumber` when they matched a `projectRegistry`
+ * entry that was removed by `filterRegistryForNetworkTransport` on HTTP/network transport.
+ */
+export function stripRemovedNetworkDefaultScope(
+    unfilteredRegistry: Record<string, ProjectRegistryEntry> | undefined,
+    filteredRegistry: Record<string, ProjectRegistryEntry> | undefined,
+    defaultWorkspaceId: string | undefined,
+    defaultProjectNumber: number | undefined
+): { defaultWorkspaceId: string | undefined; defaultProjectNumber: number | undefined } {
+    if (unfilteredRegistry === undefined) {
+        return { defaultWorkspaceId, defaultProjectNumber }
+    }
+    const survivingLowerKeys = new Set(
+        Object.keys(filteredRegistry ?? {}).map((k) => k.trim().toLowerCase())
+    )
+    const survivingProjectNumbers = new Set<number>()
+    for (const entry of Object.values(filteredRegistry ?? {})) {
+        const num = resolveMergedEntryNumber(entry)
+        if (num !== undefined) survivingProjectNumbers.add(num)
+    }
+    const removedLowerKeys = new Set<string>()
+    const removedProjectNumbers = new Set<number>()
+    for (const [key, entry] of Object.entries(unfilteredRegistry)) {
+        const lower = key.trim().toLowerCase()
+        if (survivingLowerKeys.has(lower)) continue
+        removedLowerKeys.add(lower)
+        const num = resolveMergedEntryNumber(entry)
+        if (num !== undefined && !survivingProjectNumbers.has(num)) {
+            removedProjectNumbers.add(num)
+        }
+    }
+    const wsRemoved =
+        defaultWorkspaceId !== undefined &&
+        removedLowerKeys.has(defaultWorkspaceId.trim().toLowerCase())
+    const projRemoved =
+        defaultProjectNumber !== undefined && removedProjectNumbers.has(defaultProjectNumber)
+    return {
+        defaultWorkspaceId: wsRemoved ? undefined : defaultWorkspaceId,
+        defaultProjectNumber: projRemoved ? undefined : defaultProjectNumber,
+    }
 }

@@ -18,7 +18,7 @@ import { extractPreview } from './core/briefing/preview-helpers.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { workspacesForProject } from '../../utils/write-scope.js'
 
 const positiveFiniteEnvNumber = (defaultVal: number): z.ZodType<number> =>
@@ -135,7 +135,11 @@ function handleStalenessOverviewResource(uri: string, context: ResourceContext):
     parseAllowedResourceQuery(uri, EMPTY_STALENESS_QUERY_KEYS, 'memory://staleness')
     try {
         const registry =
-            context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+            resolveEffectiveProjectRegistry(
+                context.briefingConfig?.projectRegistry,
+                context.runtime,
+                context.briefingConfig?.allowedIoRoots
+            ) ?? {}
         const result: Record<string, StalenessProject[]> = {
             active: [],
             recent: [],
@@ -263,7 +267,11 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
         const projectNumber = parseStalenessProjectNumber(uri)
 
         const registry =
-            context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+            resolveEffectiveProjectRegistry(
+                context.briefingConfig?.projectRegistry,
+                context.runtime,
+                context.briefingConfig?.allowedIoRoots
+            ) ?? {}
         const matchingWorkspaces = workspacesForProject(projectNumber, registry)
         if (matchingWorkspaces.length > 1) {
             const fencedWorkspaces = matchingWorkspaces

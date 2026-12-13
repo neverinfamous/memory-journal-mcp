@@ -38,21 +38,33 @@ export {
 }
 
 export function activeProjectRegistry(
-    registry?: Record<string, ProjectRegistryEntry>
+    registry?: Record<string, ProjectRegistryEntry>,
+    suppressConfigFallback?: boolean
 ): Record<string, ProjectRegistryEntry> | undefined
-export function activeProjectRegistry(registry?: ProjectRegistry): ProjectRegistry | undefined
-export function activeProjectRegistry(registry?: ProjectRegistry): ProjectRegistry | undefined {
-    return registry ?? loadProjectRegistryFromConfig()
+export function activeProjectRegistry(
+    registry?: ProjectRegistry,
+    suppressConfigFallback?: boolean
+): ProjectRegistry | undefined
+export function activeProjectRegistry(
+    registry?: ProjectRegistry,
+    suppressConfigFallback = false
+): ProjectRegistry | undefined {
+    if (registry !== undefined) return registry
+    return suppressConfigFallback ? undefined : loadProjectRegistryFromConfig()
 }
 
 function effectiveDefaultWorkspace(
     cfg: { defaultWorkspaceId?: string | undefined } | undefined,
     registry: Record<string, ProjectRegistryEntry> | undefined
 ): string {
-    const rawDefaultWs = cfg?.defaultWorkspaceId?.trim()
+    const rawDefaultWs = cfg?.defaultWorkspaceId
+    const trimmedWs = rawDefaultWs?.trim()
     const target =
-        rawDefaultWs !== undefined && !isForbiddenProjectKey(rawDefaultWs)
-            ? rawDefaultWs
+        rawDefaultWs !== undefined &&
+        trimmedWs !== undefined &&
+        trimmedWs !== '' &&
+        !isForbiddenProjectKey(rawDefaultWs)
+            ? trimmedWs
             : 'default'
     return registry !== undefined ? (findCanonicalRegistryKey(target, registry) ?? target) : target
 }

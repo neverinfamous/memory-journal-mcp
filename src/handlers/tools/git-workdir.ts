@@ -2,15 +2,26 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
-import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { assertSafeDirectoryPath, PathTraversalError } from '../../utils/security-utils.js'
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
-import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
+import {
+    assertNonBlankGitTargetFields,
+    isCrossPlatformAbsolutePath,
+    isPathLikeGitTarget,
+    parseGitProjectNumber,
+} from './git-schemas.js'
+
+export {
+    assertNonBlankGitTargetFields,
+    isCrossPlatformAbsolutePath,
+    isPathLikeGitTarget,
+    parseGitProjectNumber,
+}
 
 export interface GitWorkingDirInput {
     cwd?: string | undefined
@@ -50,17 +61,6 @@ export function formatRegisteredReposHint(registry: ToolHandlerConfig['projectRe
     return keys.length > 0
         ? `Registered repositories: ${keys.join(', ')}.`
         : 'No repositories are registered in projectRegistry.'
-}
-
-export function parseGitProjectNumber(raw: number | string | undefined): number | undefined {
-    if (raw === undefined) return undefined
-    const parsed = parsePositiveProjectNumber(raw)
-    if (parsed === undefined) {
-        throw new ValidationError(
-            `Invalid project_number '${String(raw)}': expected a positive integer.`
-        )
-    }
-    return parsed
 }
 
 function findMatchedRegistryKey(
@@ -125,12 +125,6 @@ export function assertConsistentGitScope(
     }
 }
 
-const PATH_LIKE_GIT_TARGET_RE = /[/\\:%~]|^\s|\s$|^\.|\.$|\.\./
-
-export function isPathLikeGitTarget(target: string): boolean {
-    return target.includes('\0') || PATH_LIKE_GIT_TARGET_RE.test(target)
-}
-
 function assertSafeGitTargetDirectory(target: string, allowedRoots: string[]): boolean {
     try {
         assertSafeDirectoryPath(target, allowedRoots)
@@ -165,17 +159,6 @@ export function findRegistryRootForPath(
         }
     }
     return undefined
-}
-
-const WIN32_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
-const WIN32_UNC_ABS_RE = /^[\\/]{2}[^.\\/?]+[\\/][^\\/]+/
-
-/** Reject drive-root-relative (`\foo`, `/foo`), drive-relative (`C:foo`), and cross-OS prefixes on `networkTransport`. */
-export function isCrossPlatformAbsolutePath(candidate: string): boolean {
-    if (process.platform === 'win32') {
-        return WIN32_DRIVE_ABS_RE.test(candidate) || WIN32_UNC_ABS_RE.test(candidate)
-    }
-    return path.posix.isAbsolute(candidate)
 }
 
 export function assertAbsoluteGitPathOnNetworkTransport(
@@ -419,26 +402,13 @@ function validateExplicitGitCwd(
     return cwdPath
 }
 
-export function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
-    for (const [key, val] of [
-        ['repo', input.repo],
-        ['repo_name', input.repo_name],
-        ['workspace_id', input.workspace_id],
-        ['workspaceId', input.workspaceId],
-    ] as const) {
-        if (val?.trim() === '') {
-            throw new ValidationError(
-                `Invalid ${key} '${val}': expected a non-empty repository or workspace identifier.`
-            )
-        }
-    }
-}
-
 export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHandlerConfig): string {
     assertNonBlankGitTargetFields(input)
-    const isNetwork = config?.runtime?.networkTransport === true
-    const rawRegistry = config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig())
-    const registry = filterRegistryForNetworkTransport(rawRegistry, isNetwork, config?.allowedIoRoots)
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
     assertNoConflictingGitTargets(input, registry)
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()

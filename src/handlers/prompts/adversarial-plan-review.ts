@@ -234,7 +234,8 @@ function handlePlanReviewPrompt(
         parsed.workspace_id,
         parsed.project_number,
         briefingConfig,
-        parsed.topic
+        parsed.topic,
+        runtime
     )
     const topic = sanitizePromptTarget(parsed.topic ?? '{topic}')
     const depth: ReviewDepth = parsed.depth ?? 'standard'

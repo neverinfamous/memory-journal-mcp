@@ -13,7 +13,10 @@ import { BIG_FOUR_CORE_AUDITS } from '../../../tools/audit-trust-schemas.js'
 import type { BriefingConfig } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
-import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    resolveEffectiveProjectRegistry,
+} from '../../../../utils/workspace-resolver.js'
 import { resolveProjectRootAsync } from './system-section-helpers.js'
 
 export interface BriefingAuditAssurance {
@@ -111,9 +114,14 @@ export function clearBriefingAssuranceCache(): void {
 function resolveConfiguredAuditProfile(
     workspaceId: string,
     config?: BriefingConfig,
-    registryOverride?: BriefingConfig['projectRegistry']
+    registryOverride?: BriefingConfig['projectRegistry'],
+    networkTransport?: boolean
 ): readonly string[] | undefined {
-    const reg = registryOverride ?? config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const reg = resolveEffectiveProjectRegistry(
+        registryOverride ?? config?.projectRegistry,
+        networkTransport === true ? { networkTransport: true } : undefined,
+        config?.allowedIoRoots
+    )
     if (reg === undefined) return undefined
     const canonical = findCanonicalRegistryKey(workspaceId, reg)
     return canonical !== undefined ? reg[canonical]?.audit_profile : undefined
@@ -254,7 +262,12 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     try {
         // [INVARIANT] O(1) synchronous SQLite fast-path BEFORE any registry/FS/git probe when 0 audit runs exist.
         const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
-        const configuredProfile = resolveConfiguredAuditProfile(ws, params.config, params.registry)
+        const configuredProfile = resolveConfiguredAuditProfile(
+            ws,
+            params.config,
+            params.registry,
+            params.networkTransport
+        )
         const effectiveProfile = resolveEffectiveAuditProfile(configuredProfile)
         if (latestRunId === null) {
             signalStarted()

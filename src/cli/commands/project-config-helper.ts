@@ -2,7 +2,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
-import { ConfigurationError } from '../../types/errors.js'
+import { ConfigurationError, ValidationError } from '../../types/errors.js'
 import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
@@ -166,9 +166,12 @@ export function assertValidCliProjectedFileScope(
     validatedRegistry: Record<string, ProjectRegistryEntry> | undefined
 ): void {
     const rawWs = readFileDefaultWorkspaceEntry(config).value
+    if (typeof rawWs === 'string' && rawWs.trim() !== '' && isForbiddenProjectKey(rawWs)) {
+        throw new ValidationError('Invalid defaultWorkspaceId in configuration file.')
+    }
     const fileWs = typeof rawWs === 'string' && rawWs.trim() !== '' ? rawWs.trim() : undefined
     const fileProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(config).value)
-    pairStoredScope(fileWs, fileProj, activeProjectRegistry(validatedRegistry))
+    pairStoredScope(fileWs, fileProj, activeProjectRegistry(validatedRegistry, true))
 }
 
 /** Validate and normalize `config['projectRegistry']`, writing errors and exiting on invalid entries. */

@@ -23,7 +23,7 @@ import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import {
     findCanonicalRegistryKey,
     getActiveSessionProject,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
 } from '../../utils/workspace-resolver.js'
 import {
@@ -54,11 +54,11 @@ export async function resolveScopedGitHubRepo(
 ): Promise<GitHubRepoResolved | ResourceResult> {
     const lastModified = new Date().toISOString()
     const trimmedTarget = targetRepo?.trim()
-    if (trimmedTarget !== undefined && trimmedTarget !== '') {
+    if (targetRepo !== undefined && trimmedTarget !== undefined && trimmedTarget !== '') {
         const resolved = await resolveGitHubRepo(
             context.github,
             context.briefingConfig,
-            trimmedTarget,
+            targetRepo,
             context.runtime
         )
         if (
@@ -73,7 +73,11 @@ export async function resolveScopedGitHubRepo(
         return resolved
     }
     const ws = resourceWorkspace(context)
-    const reg = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const reg = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasRegistry = reg !== undefined && Object.keys(reg).length > 0
     const effectiveTarget = findCanonicalRegistryKey(ws, reg)
 
@@ -128,15 +132,26 @@ export function resourceWorkspace(context: {
     runtime?: ServerRuntime | object | null | undefined
 }): string {
     const cfg = context.briefingConfig
-    const registry = cfg?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        cfg?.projectRegistry,
+        context.runtime,
+        cfg?.allowedIoRoots
+    )
     const canonicalize = (raw: string): string =>
         findCanonicalRegistryKey(raw, registry) ?? raw
-    const rawCfgId = cfg?.defaultWorkspaceId?.trim()
+    const rawDefId = cfg?.defaultWorkspaceId
+    const rawCfgId = rawDefId?.trim()
     const configuredDefault =
         rawCfgId !== undefined &&
         findCanonicalRegistryKey(rawCfgId, registry) === undefined &&
         rawCfgId.toLowerCase() === 'default'
-    if (rawCfgId !== undefined && !isForbiddenProjectKey(rawCfgId) && !configuredDefault) {
+    if (
+        rawDefId !== undefined &&
+        rawCfgId !== undefined &&
+        rawCfgId !== '' &&
+        !isForbiddenProjectKey(rawDefId) &&
+        !configuredDefault
+    ) {
         return canonicalize(rawCfgId)
     }
     // [INTENT] A configured `default` is never rewritten from the configured project or cwd,
@@ -149,8 +164,14 @@ export function resourceWorkspace(context: {
 
     const byConfiguredProject = configuredDefault ? undefined : uniqueFor(cfg?.defaultProjectNumber)
     if (byConfiguredProject !== undefined) return byConfiguredProject
-    const rawSessionWs = sessionCtx.workspaceId?.trim()
-    if (rawSessionWs !== undefined && !isForbiddenProjectKey(rawSessionWs)) {
+    const rawSessionId = sessionCtx.workspaceId
+    const rawSessionWs = rawSessionId?.trim()
+    if (
+        rawSessionId !== undefined &&
+        rawSessionWs !== undefined &&
+        rawSessionWs !== '' &&
+        !isForbiddenProjectKey(rawSessionId)
+    ) {
         const matchedSession = findCanonicalRegistryKey(rawSessionWs, registry)
         if (matchedSession !== undefined) return matchedSession
         return rawSessionWs.toLowerCase() === 'default'
@@ -190,7 +211,11 @@ export function resourceProjectNumber(
     wsId: string
 ): number | undefined {
     const cfg = context.briefingConfig
-    const registry = cfg?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        cfg?.projectRegistry,
+        context.runtime,
+        cfg?.allowedIoRoots
+    )
     const canonical =
         registry !== undefined ? (findCanonicalRegistryKey(wsId, registry) ?? wsId) : wsId
     const registryProject =
@@ -203,9 +228,13 @@ export function resourceProjectNumber(
     if (ownedDefault !== undefined) return ownedDefault
 
     const sessionCtx = getActiveSessionProject(context.runtime)
-    const sessionWs = sessionCtx.workspaceId?.trim()
+    const rawSessionId = sessionCtx.workspaceId
+    const sessionWs = rawSessionId?.trim()
     const canonicalSessionWs =
-        sessionWs !== undefined && !isForbiddenProjectKey(sessionWs)
+        rawSessionId !== undefined &&
+        sessionWs !== undefined &&
+        sessionWs !== '' &&
+        !isForbiddenProjectKey(rawSessionId)
             ? registry !== undefined
                 ? (findCanonicalRegistryKey(sessionWs, registry) ?? sessionWs)
                 : sessionWs

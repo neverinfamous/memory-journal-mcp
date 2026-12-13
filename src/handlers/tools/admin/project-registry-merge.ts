@@ -6,6 +6,7 @@
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { hasScope, SCOPES } from '../../../auth/scopes.js'
 import { getGrantedAuthScopes } from '../../../auth/validation.js'
+import { ValidationError } from '../../../types/errors.js'
 import type { ProjectRegistryEntry, ToolContext } from '../../../types/index.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
 import {
@@ -158,14 +159,27 @@ export function assertValidProjectedScope(
     change: RegistryKeyChange | undefined,
     diskConfig?: Record<string, unknown>
 ): void {
-    const activeReg = activeProjectRegistry(effectiveRegistry)
+    const isNetwork = context?.config?.runtime?.networkTransport === true
+    const activeReg = activeProjectRegistry(effectiveRegistry, isNetwork)
     if (diskConfig !== undefined) {
         const diskReg = filterValidDiskRegistry(readRegistryObject(diskConfig['projectRegistry']))
         const rawDiskWs = readFileDefaultWorkspaceEntry(diskConfig).value
+        if (typeof rawDiskWs === 'string' && rawDiskWs.trim() !== '' && isForbiddenProjectKey(rawDiskWs)) {
+            throw new ValidationError('Invalid file defaultWorkspaceId in configuration.')
+        }
         const diskWs =
             typeof rawDiskWs === 'string' && rawDiskWs.trim() !== '' ? rawDiskWs.trim() : undefined
         const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(diskConfig).value)
-        pairStoredScope(diskWs, diskProj, activeProjectRegistry(diskReg))
+        try {
+            pairStoredScope(diskWs, diskProj, activeProjectRegistry(diskReg, true))
+        } catch (err) {
+            if (isNetwork && err instanceof ValidationError) {
+                throw new ValidationError(
+                    'Projected configuration conflicts with an existing out-of-sandbox default workspace or project scope.'
+                )
+            }
+            throw err
+        }
     }
     const manager = context?.config?.runtime?.configManager
     if (manager instanceof ConfigManager) {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PROJECT_KEY_CONTROL_CHAR_RE } from '../../../../utils/project-registry-guards.js'
 import { coerceIntString, relaxedNumber, StrictWorkspaceIdSchema } from '../../schemas.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isRecord } from '../../../../utils/type-guards.js'
@@ -393,14 +394,23 @@ export const GetProjectSchemaMcp = z.preprocess(
                     obj['name'] = String(obj['id'])
                 }
             }
-            // [INVARIANT] Preserve conflicting aliases so .strict() fails closed instead of dropping them.
-            if (typeof obj['name'] === 'string') {
+            // [INVARIANT] Preserve conflicting or tainted aliases so .strict() fails closed instead of dropping them.
+            if (
+                typeof obj['name'] === 'string' &&
+                obj['name'].length <= 255 &&
+                !PROJECT_KEY_CONTROL_CHAR_RE.test(obj['name'])
+            ) {
                 const canonicalNorm = obj['name'].trim().toLowerCase()
                 for (const aliasKey of ['project_name', 'project', 'id'] as const) {
                     const aliasVal = obj[aliasKey]
+                    const isUntaintedAlias =
+                        typeof aliasVal === 'number' ||
+                        (typeof aliasVal === 'string' &&
+                            aliasVal.length <= 255 &&
+                            !PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
                     if (
                         aliasVal === undefined ||
-                        ((typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
+                        (isUntaintedAlias &&
                             String(aliasVal).trim().toLowerCase() === canonicalNorm)
                     ) {
                         Reflect.deleteProperty(obj, aliasKey)

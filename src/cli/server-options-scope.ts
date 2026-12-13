@@ -1,5 +1,11 @@
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
-import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
+import { logger } from '../utils/logger.js'
+import {
+    filterRegistryForNetworkTransport,
+    isForbiddenProjectKey,
+    mergeLiveAndDiskRegistry,
+    stripRemovedNetworkDefaultScope,
+} from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { activeProjectRegistry, pairStoredScope } from '../utils/write-scope.js'
 import type { ServerOptions } from '../server/mcp-server/types.js'
@@ -7,6 +13,7 @@ import type { CatchConfig } from './server-options-groups.js'
 import {
     resolveUnconflictedDefaultProject,
     resolveUnconflictedDefaultWorkspace,
+    validateProjectRegistryObject,
 } from './server-options-parsers.js'
 
 function resolveRawDefaultProjectCandidate(resolver: ConfigResolver): {
@@ -124,7 +131,8 @@ function pairConfiguredScope(
     catchConfig: CatchConfig,
     defaultWorkspaceId: string | undefined,
     defaultProjectNumber: number | undefined,
-    projectRegistry: ServerOptions['projectRegistry']
+    projectRegistry: ServerOptions['projectRegistry'],
+    suppressRegistryFallback = false
 ): { defaultWorkspaceId: string | undefined; defaultProjectNumber: number | undefined } {
     if (defaultWorkspaceId === undefined || defaultProjectNumber === undefined) {
         return { defaultWorkspaceId, defaultProjectNumber }
@@ -135,7 +143,7 @@ function pairConfiguredScope(
         const paired = pairStoredScope(
             defaultWorkspaceId,
             defaultProjectNumber,
-            activeProjectRegistry(projectRegistry)
+            activeProjectRegistry(projectRegistry, suppressRegistryFallback)
         )
         nextWs = paired.workspaceId
         if (typeof paired.projectNumber === 'number') nextProj = paired.projectNumber
@@ -147,19 +155,34 @@ export function resolveConfiguredDefaultScope(
     resolver: ConfigResolver,
     command: CliCommandLike,
     catchConfig: CatchConfig,
-    projectRegistry: ServerOptions['projectRegistry']
+    projectRegistry: ServerOptions['projectRegistry'],
+    options?: {
+        unfilteredProjectRegistry?: ServerOptions['projectRegistry']
+        isHttpTransport?: boolean
+    }
 ): { defaultWorkspaceId: string | undefined; defaultProjectNumber: number | undefined } {
     const commandName = command.name()
     const allowWorkspaceAsDefault = commandName === 'serve' || commandName === 'memory-journal-mcp'
     const initialProj = resolveDefaultProjectNumberOption(resolver, catchConfig)
     const initialWs = resolveDefaultWorkspaceIdOption(resolver, catchConfig, allowWorkspaceAsDefault)
+    const isHttp = options?.isHttpTransport === true
+    const strippedInitial = isHttp
+        ? stripRemovedNetworkDefaultScope(
+              options.unfilteredProjectRegistry,
+              projectRegistry,
+              initialWs,
+              initialProj
+          )
+        : { defaultWorkspaceId: initialWs, defaultProjectNumber: initialProj }
+    const effInitialWs = strippedInitial.defaultWorkspaceId
+    const effInitialProj = strippedInitial.defaultProjectNumber
     const wsFromCli =
         resolver.isCliProvided('defaultWorkspaceId') ||
         (allowWorkspaceAsDefault && resolver.isCliProvided('workspace'))
     const projFromCli =
         resolver.isCliProvided('defaultProject') || resolver.isCliProvided('defaultProjectNumber')
     const wsRank =
-        initialWs === undefined
+        effInitialWs === undefined
             ? 0
             : wsFromCli
               ? 3
@@ -167,7 +190,7 @@ export function resolveConfiguredDefaultScope(
                 ? 2
                 : 1
     const projRank =
-        initialProj === undefined
+        effInitialProj === undefined
             ? 0
             : projFromCli
               ? 3
@@ -175,12 +198,78 @@ export function resolveConfiguredDefaultScope(
                 ? 2
                 : 1
     const unconflictedWs = resolveUnconflictedDefaultWorkspace(
-        initialWs, initialProj, projectRegistry, wsRank > projRank, projRank > wsRank
+        effInitialWs, effInitialProj, projectRegistry, wsRank > projRank, projRank > wsRank
     )
     const unconflictedProj = resolveUnconflictedDefaultProject(
-        unconflictedWs, initialProj, projectRegistry, wsRank > projRank, projRank > wsRank
+        unconflictedWs, effInitialProj, projectRegistry, wsRank > projRank, projRank > wsRank
     )
-    return pairConfiguredScope(catchConfig, unconflictedWs, unconflictedProj, projectRegistry)
+    return pairConfiguredScope(catchConfig, unconflictedWs, unconflictedProj, projectRegistry, isHttp)
+}
+
+export function resolveStartupProjectRegistry(
+    resolver: ConfigResolver,
+    catchConfig: CatchConfig,
+    buildOptions: { preValidatedProjectRegistry?: ServerOptions['projectRegistry'] } | undefined,
+    envUpdates: Record<string, string>,
+    httpAllowedRoots?: readonly string[]
+): {
+    projectRegistry: ServerOptions['projectRegistry']
+    cliEnvProjectRegistry: ServerOptions['projectRegistry']
+    unfilteredProjectRegistry: ServerOptions['projectRegistry']
+} {
+    const isHttp = httpAllowedRoots !== undefined
+    const filterHttp = (
+        reg: ServerOptions['projectRegistry']
+    ): ServerOptions['projectRegistry'] =>
+        filterRegistryForNetworkTransport(reg, isHttp, httpAllowedRoots)
+    const hasCliOrEnvReg =
+        resolver.isCliProvided('projectRegistry') ||
+        (process.env['PROJECT_REGISTRY']?.trim() ?? '') !== ''
+    if (buildOptions?.preValidatedProjectRegistry !== undefined) {
+        const rawPre = buildOptions.preValidatedProjectRegistry
+        const filteredPre = filterHttp(rawPre)
+        if (filteredPre !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(filteredPre)
+        return {
+            projectRegistry: filteredPre,
+            cliEnvProjectRegistry: filteredPre,
+            unfilteredProjectRegistry: rawPre,
+        }
+    }
+    let cliEnvRegistry: ServerOptions['projectRegistry']
+    const rawProjectRegistry = catchConfig(() => {
+        if (hasCliOrEnvReg) {
+            cliEnvRegistry = validateProjectRegistryObject(
+                resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+            )
+            let fileReg: ServerOptions['projectRegistry']
+            if (resolver.hasConfigFileKey('projectRegistry')) {
+                try {
+                    fileReg = validateProjectRegistryObject(resolver.getConfigFileValue('projectRegistry'))
+                } catch (err) {
+                    logger.warning('Ignoring invalid projectRegistry in startup config file', {
+                        module: 'ServerOptions',
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                }
+            }
+            return cliEnvRegistry !== undefined && fileReg !== undefined
+                ? mergeLiveAndDiskRegistry(cliEnvRegistry, fileReg)
+                : (cliEnvRegistry ?? fileReg)
+        }
+        return validateProjectRegistryObject(resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'))
+    }, undefined)
+    const projectRegistry = filterHttp(rawProjectRegistry)
+    const filteredCliEnv = filterHttp(hasCliOrEnvReg ? cliEnvRegistry : rawProjectRegistry)
+    if (projectRegistry !== undefined) {
+        envUpdates['PROJECT_REGISTRY'] = JSON.stringify(projectRegistry)
+    } else if (isHttp && rawProjectRegistry !== undefined) {
+        envUpdates['PROJECT_REGISTRY'] = '{}'
+    }
+    return {
+        projectRegistry,
+        cliEnvProjectRegistry: filteredCliEnv,
+        unfilteredProjectRegistry: rawProjectRegistry,
+    }
 }
 
 export function resolveServerHostOption(

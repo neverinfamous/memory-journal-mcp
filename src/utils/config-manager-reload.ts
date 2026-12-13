@@ -5,75 +5,22 @@ import {
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     mergeLiveAndDiskRegistry,
+    stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
-    BRIEFING_CONFIG_KEY_MAP,
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
     readFileDefaultWorkspaceEntry,
-    type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
-    type DynamicConfig,
     type LastFileScopeAndFilterValues,
-    type UpdateConfigOptions,
 } from './config-manager-helpers.js'
+import {
+    applyMutatedProvenance,
+    type ConfigProvenanceState,
+} from './config-manager-reload-codemode.js'
 
-export interface ConfigProvenanceState {
-    toolFilterFromFile: boolean
-    codemodeFromFile: boolean
-    defaultWorkspaceIdFromFile: boolean
-    defaultProjectNumberFromFile: boolean
-    briefingKeysFromFile: Set<BriefingConfigurableKey>
-}
-
-export function applyMutatedProvenance(
-    provenance: ConfigProvenanceState,
-    prevConfig: DynamicConfig,
-    newConfig: Partial<DynamicConfig>,
-    nextConfig: DynamicConfig,
-    options?: UpdateConfigOptions
-): void {
-    const mutated = options?.mutatedFields
-    if (mutated !== undefined) {
-        if (mutated.rawToolFilter === true) provenance.toolFilterFromFile = true
-        if (mutated.codemodeInternalFullAccess === true) provenance.codemodeFromFile = true
-        if (mutated.defaultWorkspaceId === true) provenance.defaultWorkspaceIdFromFile = true
-        if (mutated.defaultProjectNumber === true) provenance.defaultProjectNumberFromFile = true
-        for (const key of mutated.briefingKeys ?? []) {
-            provenance.briefingKeysFromFile.add(key)
-        }
-        return
-    }
-    if ('rawToolFilter' in newConfig) {
-        provenance.toolFilterFromFile = true
-    }
-    if (
-        'codemodeInternalFullAccess' in newConfig &&
-        nextConfig.codemodeInternalFullAccess !== prevConfig.codemodeInternalFullAccess
-    ) {
-        provenance.codemodeFromFile = true
-    }
-    if ('briefingConfig' in newConfig) {
-        for (const { target } of Object.values(BRIEFING_CONFIG_KEY_MAP)) {
-            if (nextConfig.briefingConfig[target] !== prevConfig.briefingConfig[target]) {
-                provenance.briefingKeysFromFile.add(target)
-            }
-        }
-        if (
-            nextConfig.briefingConfig.defaultWorkspaceId !==
-            prevConfig.briefingConfig.defaultWorkspaceId
-        ) {
-            provenance.defaultWorkspaceIdFromFile = true
-        }
-        if (
-            nextConfig.briefingConfig.defaultProjectNumber !==
-            prevConfig.briefingConfig.defaultProjectNumber
-        ) {
-            provenance.defaultProjectNumberFromFile = true
-        }
-    }
-}
+export { applyMutatedProvenance, type ConfigProvenanceState }
 
 function applyValidatedReloadRegistry(
     rawValidated: NonNullable<BriefingConfig['projectRegistry']>,
@@ -83,14 +30,20 @@ function applyValidatedReloadRegistry(
     prevRegFromFile: boolean
 ): {
     nextRegistry: BriefingConfig['projectRegistry'] | undefined
+    rawUnfilteredRegistry: BriefingConfig['projectRegistry'] | undefined
     changed: boolean
     nextRegistryJson: string | undefined
     nextRegistryFromFile: boolean
 } {
+    const rawUnfilteredRegistry =
+        cliEnvBaseline.projectRegistry !== undefined
+            ? mergeLiveAndDiskRegistry(cliEnvBaseline.projectRegistry, rawValidated)
+            : rawValidated
     const validatedJson = JSON.stringify(rawValidated)
     if (validatedJson === prevRegJson) {
         return {
             nextRegistry: bc.projectRegistry,
+            rawUnfilteredRegistry,
             changed: false,
             nextRegistryJson: validatedJson,
             nextRegistryFromFile: prevRegFromFile,
@@ -111,6 +64,7 @@ function applyValidatedReloadRegistry(
     if (changed) bc.projectRegistry = effectiveValidated
     return {
         nextRegistry: bc.projectRegistry,
+        rawUnfilteredRegistry,
         changed,
         nextRegistryJson: validatedJson,
         nextRegistryFromFile: true,
@@ -124,6 +78,7 @@ function parseReloadedProjectRegistry(
     lastFile: LastFileScopeAndFilterValues | undefined
 ): {
     nextRegistry: BriefingConfig['projectRegistry'] | undefined
+    rawUnfilteredRegistry: BriefingConfig['projectRegistry'] | undefined
     changed: boolean
     nextRegistryJson: string | undefined
     nextRegistryFromFile: boolean
@@ -140,6 +95,7 @@ function parseReloadedProjectRegistry(
             if (rawValidated === undefined) {
                 return {
                     nextRegistry: bc.projectRegistry,
+                    rawUnfilteredRegistry: cliEnvBaseline.projectRegistry,
                     changed: false,
                     nextRegistryJson: prevRegJson,
                     nextRegistryFromFile: prevRegFromFile,
@@ -160,6 +116,7 @@ function parseReloadedProjectRegistry(
         }
         return {
             nextRegistry: bc.projectRegistry,
+            rawUnfilteredRegistry: cliEnvBaseline.projectRegistry,
             changed: false,
             nextRegistryJson: prevRegJson,
             nextRegistryFromFile: prevRegFromFile,
@@ -177,6 +134,7 @@ function parseReloadedProjectRegistry(
         bc.projectRegistry = fallbackBase
         return {
             nextRegistry: bc.projectRegistry,
+            rawUnfilteredRegistry: cliEnvBaseline.projectRegistry,
             changed: true,
             nextRegistryJson: undefined,
             nextRegistryFromFile: false,
@@ -184,6 +142,7 @@ function parseReloadedProjectRegistry(
     }
     return {
         nextRegistry: bc.projectRegistry,
+        rawUnfilteredRegistry: cliEnvBaseline.projectRegistry,
         changed: false,
         nextRegistryJson: undefined,
         nextRegistryFromFile: false,
@@ -384,32 +343,23 @@ export function applyReloadedBriefingScope(
     const projFromFile = provenance?.defaultProjectNumberFromFile ?? true
     const regOutcome = parseReloadedProjectRegistry(parsed, bc, cliEnvBaseline, lastFile)
     let changed = regOutcome.changed
-    const {
-        candidateWs,
-        candidateProj,
-        nextWsFromFile,
-        nextProjFromFile,
-        nextLastFileWs,
-        nextLastFileProj,
-    } = resolveReloadedScopeCandidates(
-        extractFileScopeInputs(parsed),
-        bc,
-        cliEnvBaseline,
-        wsFromFile,
-        projFromFile,
-        regOutcome.changed,
-        lastFile
-    )
+    const { candidateWs, candidateProj, nextWsFromFile, nextProjFromFile, nextLastFileWs, nextLastFileProj } =
+        resolveReloadedScopeCandidates(
+            extractFileScopeInputs(parsed), bc, cliEnvBaseline, wsFromFile, projFromFile, regOutcome.changed, lastFile
+        )
 
     try {
+        const isNetwork = cliEnvBaseline.registryAllowedRoots !== undefined
+        const stripped = isNetwork
+            ? stripRemovedNetworkDefaultScope(regOutcome.rawUnfilteredRegistry, regOutcome.nextRegistry, candidateWs, candidateProj)
+            : { defaultWorkspaceId: candidateWs, defaultProjectNumber: candidateProj }
         const paired = pairStoredScope(
-            candidateWs,
-            candidateProj,
-            activeProjectRegistry(regOutcome.nextRegistry)
+            stripped.defaultWorkspaceId,
+            stripped.defaultProjectNumber,
+            activeProjectRegistry(regOutcome.nextRegistry, isNetwork)
         )
         const nextWsId = paired.workspaceId
-        const nextProjNum =
-            typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined
+        const nextProjNum = typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined
         if (bc.defaultProjectNumber !== nextProjNum) {
             bc.defaultProjectNumber = nextProjNum
             changed = true

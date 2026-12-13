@@ -100,17 +100,20 @@ function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void
         const aliasTainted =
             typeof aliasVal === 'string' &&
             (aliasVal.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
-        if (curWs === undefined || (curBlank && !aliasBlank && !aliasTainted)) {
-            paramsObj['workspace_id'] = aliasVal
+        const aliasValidType =
+            typeof aliasVal === 'string' || (typeof aliasVal === 'number' && Number.isFinite(aliasVal))
+        if ((curWs === undefined || (curBlank && !aliasBlank)) && aliasValidType && !aliasTainted) {
+            paramsObj['workspace_id'] =
+                typeof aliasVal === 'number' ? String(aliasVal) : aliasVal
             Reflect.deleteProperty(paramsObj, aliasKey)
         } else if (
             (curBlank && aliasBlank) ||
-            (!aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
+            (aliasValidType && !aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
         ) {
             Reflect.deleteProperty(paramsObj, aliasKey)
         }
     }
-    if (typeof paramsObj['workspace_id'] === 'number') {
+    if (typeof paramsObj['workspace_id'] === 'number' && Number.isFinite(paramsObj['workspace_id'])) {
         paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
     } else if (
         typeof paramsObj['workspace_id'] === 'string' &&

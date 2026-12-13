@@ -97,10 +97,13 @@ function resolveGraphWorkspace(
         (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
     if (matched !== undefined) return { ws: matched }
     if (trimmed.toLowerCase() === 'default') return { ws: 'default' }
-    const configuredDefaultWs = context.briefingConfig?.defaultWorkspaceId?.trim()
+    const rawConfiguredWs = context.briefingConfig?.defaultWorkspaceId
+    const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
+        rawConfiguredWs !== undefined &&
         configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
+        configuredDefaultWs !== '' &&
+        !isForbiddenProjectKey(rawConfiguredWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
         return { ws: configuredDefaultWs }

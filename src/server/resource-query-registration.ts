@@ -10,15 +10,68 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { McpServer } from '@modelcontextprotocol/server'
+import { z } from 'zod'
 
 import { auditOperation } from '../audit/interceptor.js'
+import { InsufficientScopeError } from '../auth/errors.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
-import { ConfigurationError } from '../types/errors.js'
+import {
+    AuthorizationError,
+    ConfigurationError,
+    PermissionError,
+    ResourceNotFoundError,
+    ValidationError,
+} from '../types/errors.js'
+import { formatHandlerError, formatZodError } from '../utils/error-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
-import { generateFenceNonce, isValidFenceNonce } from '../utils/security-utils.js'
+import {
+    generateFenceNonce,
+    isValidFenceNonce,
+    sanitizeErrorForLogging,
+} from '../utils/security-utils.js'
 import { getBaseUri } from '../handlers/resources/fencing-helpers.js'
 import type { ResourceDefinition, ResourceReadHandler } from './registration.js'
+
+/**
+ * Map domain/validation resource-read and subscription exceptions to scrubbed JSON-RPC ProtocolError codes.
+ */
+export function mapResourceReadError(error: unknown): never {
+    if (error instanceof ProtocolError) {
+        const scrubbed = sanitizeErrorForLogging(error.message)
+        if (scrubbed !== error.message) {
+            throw new ProtocolError(error.code, scrubbed)
+        }
+        throw error
+    }
+    if (
+        error instanceof InsufficientScopeError ||
+        error instanceof PermissionError ||
+        error instanceof AuthorizationError ||
+        error instanceof ConfigurationError
+    ) {
+        throw error
+    }
+    if (error instanceof ResourceNotFoundError) {
+        throw new ProtocolError(
+            ProtocolErrorCode.ResourceNotFound,
+            sanitizeErrorForLogging(error.message)
+        )
+    }
+    if (error instanceof ValidationError) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            sanitizeErrorForLogging(error.message)
+        )
+    }
+    if (error instanceof z.ZodError) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            sanitizeErrorForLogging(formatZodError(error))
+        )
+    }
+    throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)
+}
 
 interface ResourceReadRequestState {
     uri?: URL
@@ -154,7 +207,7 @@ async function executeResourceReadWithTelemetry(
                 return await originalHandler(request, extra)
             } catch (error) {
                 recordUnrecordedResourceError(runtime, rawUri, requestState)
-                throw error
+                mapResourceReadError(error)
             }
         })
     )

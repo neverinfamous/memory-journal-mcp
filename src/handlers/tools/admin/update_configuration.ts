@@ -8,7 +8,8 @@ import {
 import { isRecord } from '../../../utils/type-guards.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    isNetworkTransportRuntime,
+    resolveEffectiveProjectRegistry,
     setActiveSessionProject,
 } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../../utils/write-scope.js'
@@ -223,7 +224,12 @@ function applyScopeConfigurationUpdate(
         return false
     }
 
-    const registry = newBc.projectRegistry ?? config.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = isNetworkTransportRuntime(config.runtime)
+    const registry = resolveEffectiveProjectRegistry(
+        newBc.projectRegistry ?? config.projectRegistry,
+        config.runtime,
+        config.allowedIoRoots
+    )
     const { nextWorkspaceId, nextProjectNumber } = resolveScopeWorkspaceAndProject(
         args,
         normalizedInputWs,
@@ -232,7 +238,11 @@ function applyScopeConfigurationUpdate(
         updatedKeys
     )
 
-    const paired = pairStoredScope(nextWorkspaceId, nextProjectNumber, activeProjectRegistry(registry))
+    const paired = pairStoredScope(
+        nextWorkspaceId,
+        nextProjectNumber,
+        activeProjectRegistry(registry, isNetwork)
+    )
     if (paired.workspaceId !== undefined) {
         newBc.defaultWorkspaceId = paired.workspaceId
         config.defaultWorkspaceId = paired.workspaceId

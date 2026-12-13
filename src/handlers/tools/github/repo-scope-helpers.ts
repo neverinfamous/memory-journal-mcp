@@ -9,8 +9,9 @@ import type { ToolContext } from '../../../types/index.js'
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
+    type loadProjectRegistryFromConfig,
 } from '../../../utils/workspace-resolver.js'
 import { isCrossPlatformAbsolutePath } from '../git-workdir.js'
 
@@ -182,7 +183,11 @@ export function resolveProjectNumber(
     ) {
         return undefined
     }
-    const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     if (!registry || !repo) return undefined
     const repoName = slug?.repo ?? repo
     const canonicalKey = findCanonicalRegistryKey(repoName, registry) ?? repoName
@@ -372,7 +377,11 @@ export function resolveGitHubRegistryScope(
     inputProjectNumber: number | undefined,
     slug?: ParsedRepoSlug
 ): RegistryScopeResolution | { error: true; response: Record<string, unknown> } {
-    const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     let fsMatchedKey: string | undefined
     if (slug?.isFilesystemPath === true) {
         const fsRes = resolveFilesystemRegistryKey(

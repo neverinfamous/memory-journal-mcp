@@ -1,5 +1,7 @@
-import type { ToolHandlerConfig } from '../types/index.js'
+import type { ProjectRegistryEntry, ToolHandlerConfig } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
+import { filterRegistryForNetworkTransport } from './project-registry-guards.js'
+import { isRecord } from './type-guards.js'
 import { isForbiddenProjectKey } from './workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
@@ -33,15 +35,55 @@ export {
 } from './workspace-resolver-registry.js'
 export type { ResolutionInput, ResolvedContext } from './workspace-resolver-registry.js'
 
-export type WorkspaceResolverConfig = WorkspaceResolverPureConfig
+export type WorkspaceResolverConfig = WorkspaceResolverPureConfig & {
+    allowedIoRoots?: readonly string[] | undefined
+}
+
+export function isNetworkTransportRuntime(runtime: unknown): boolean {
+    return isRecord(runtime) && runtime['networkTransport'] === true
+}
+
+/**
+ * Resolve the effective `projectRegistry`, suppressing ambient host `loadProjectRegistryFromConfig()`
+ * fallback and filtering entries against `allowedIoRoots` whenever `runtime.networkTransport === true`.
+ */
+export function resolveEffectiveProjectRegistry(
+    rawRegistry: Record<string, ProjectRegistryEntry> | undefined,
+    runtime?: unknown,
+    allowedIoRoots?: readonly string[]
+): Record<string, ProjectRegistryEntry> | undefined {
+    const isNetwork = isNetworkTransportRuntime(runtime)
+    const candidate = rawRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig())
+    return filterRegistryForNetworkTransport(candidate, isNetwork, allowedIoRoots)
+}
 
 export function resolveProjectContext(
     input: ResolutionInput,
     config?: WorkspaceResolverConfig
 ): ResolvedContext {
-    const fallbackRegistry =
-        config?.projectRegistry === undefined ? loadProjectRegistryFromConfig() : undefined
-    return resolveProjectContextWithRegistry(input, config, fallbackRegistry)
+    const isNetwork = isNetworkTransportRuntime(config?.runtime)
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
+    const scopedConfig =
+        isNetwork && config !== undefined
+            ? {
+                  ...config,
+                  ...(effectiveRegistry !== undefined
+                      ? { projectRegistry: effectiveRegistry }
+                      : {}),
+              }
+            : config
+    if (isNetwork && scopedConfig !== undefined && effectiveRegistry === undefined) {
+        delete scopedConfig.projectRegistry
+    }
+    return resolveProjectContextWithRegistry(
+        input,
+        scopedConfig,
+        isNetwork ? undefined : effectiveRegistry
+    )
 }
 
 /**
@@ -90,7 +132,11 @@ export function resolveCliQueryScope(
         return { workspaceId, projectNumber: requestedProject }
     }
     if (workspaceId.toLowerCase() === 'default' && config?.defaultProjectNumber !== undefined) {
-        const registry = config.projectRegistry ?? loadProjectRegistryFromConfig()
+        const registry = resolveEffectiveProjectRegistry(
+            config.projectRegistry,
+            config.runtime,
+            config.allowedIoRoots
+        )
         const safeProject = resolveOwnedConfigDefaultProject(
             parseConfiguredDefaultWs(config),
             config,
@@ -116,11 +162,21 @@ export function resolveAutoPruneScope(
     options?: {
         runtime?: WorkspaceResolverConfig['runtime']
         explicitWorkspace?: boolean
+        allowedIoRoots?: readonly string[]
     }
 ): { workspaceId: string; projectNumber?: number } {
-    const effectiveRegistry = projectRegistry ?? loadProjectRegistryFromConfig()
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        projectRegistry,
+        options?.runtime,
+        options?.allowedIoRoots
+    )
     const trimmedWs = defaultWorkspaceId?.trim()
-    if (trimmedWs !== undefined && trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
+    if (
+        defaultWorkspaceId !== undefined &&
+        trimmedWs !== undefined &&
+        trimmedWs !== '' &&
+        isForbiddenProjectKey(defaultWorkspaceId)
+    ) {
         throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${trimmedWs}'`)
     }
     const concreteDefaultWs =

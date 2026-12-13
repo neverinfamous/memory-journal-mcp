@@ -1,9 +1,68 @@
+import * as path from 'node:path'
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
+import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    isForbiddenProjectKey,
+} from '../../utils/project-registry-guards.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { relaxedNumber, StrictProjectNumberSchema } from './schemas.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { isRecord } from '../../utils/type-guards.js'
+
+const PATH_LIKE_GIT_TARGET_RE = /[/\\:%~]|^\s|\s$|^\.|\.$|\.\./
+const WIN32_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
+const WIN32_UNC_ABS_RE = /^[\\/]{2}[^.\\/?]+[\\/][^\\/]+/
+
+export function isPathLikeGitTarget(target: string): boolean {
+    return target.includes('\0') || PATH_LIKE_GIT_TARGET_RE.test(target)
+}
+
+/** Reject drive-root-relative (`\foo`, `/foo`), drive-relative (`C:foo`), and cross-OS prefixes on `networkTransport`. */
+export function isCrossPlatformAbsolutePath(candidate: string): boolean {
+    if (process.platform === 'win32') {
+        return WIN32_DRIVE_ABS_RE.test(candidate) || WIN32_UNC_ABS_RE.test(candidate)
+    }
+    return path.posix.isAbsolute(candidate)
+}
+
+export function parseGitProjectNumber(raw: number | string | undefined): number | undefined {
+    if (raw === undefined) return undefined
+    const parsed = parsePositiveProjectNumber(raw)
+    if (parsed === undefined) {
+        throw new ValidationError(
+            `Invalid project_number '${String(raw)}': expected a positive integer.`
+        )
+    }
+    return parsed
+}
+
+export function assertNonBlankGitTargetFields(input: {
+    repo?: string | undefined
+    repo_name?: string | undefined
+    workspace_id?: string | undefined
+    workspaceId?: string | undefined
+}): void {
+    for (const [key, val] of [
+        ['repo', input.repo],
+        ['repo_name', input.repo_name],
+        ['workspace_id', input.workspace_id],
+        ['workspaceId', input.workspaceId],
+    ] as const) {
+        if (val === undefined) continue
+        const trimmed = val.trim()
+        if (
+            trimmed === '' ||
+            val.length > 255 ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(val) ||
+            (trimmed !== '*' && isForbiddenProjectKey(val))
+        ) {
+            throw new ValidationError(
+                `Invalid ${key}: expected a valid repository or workspace identifier.`
+            )
+        }
+    }
+}
 
 export {
     assertNoStalenessAliasConflicts,
@@ -36,7 +95,12 @@ const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>
             error: `${fieldName} cannot be empty or whitespace.`,
         })
 
-const StrictGitTargetSchema = strictNonBlankString('Repository or workspace identifier', 255)
+const StrictGitTargetSchema = strictNonBlankString('Repository or workspace identifier', 255).refine(
+    (v) =>
+        !/[\p{Cc}\u2028\u2029]/u.test(v) &&
+        (v.trim() === '*' || !isForbiddenProjectKey(v)),
+    { error: 'Invalid repository or workspace identifier.' }
+)
 
 export const GitHistoryOptionsSchema = z.object({
     ref: strictNonBlankString('ref', 255).optional(),

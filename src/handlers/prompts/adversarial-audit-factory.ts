@@ -98,7 +98,8 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
                 parsed.workspace_id,
                 parsed.project_number,
                 briefingConfig,
-                parsed.target
+                parsed.target,
+                runtime
             )
             const target = sanitizePromptTarget(parsed.target ?? '{target}')
             const copilotInstruction = buildCopilotStep(

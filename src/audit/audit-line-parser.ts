@@ -212,3 +212,27 @@ export function decodeResourceRepoSegment(rawRepo: string | undefined): string |
         return null
     }
 }
+
+/**
+ * Detect raw `.`, `..`, `%2e`, `%2f`, `%5c`, or `\` traversal segments in a `memory://` URI path
+ * BEFORE `new URL(uri)` collapses dot-segments into a different resource host or workspace.
+ */
+export function hasRawUriTraversalSegments(uri: string): boolean {
+    const trimmed = uri.trim()
+    if (!/^memory:\/\//i.test(trimmed)) return false
+    const withoutScheme = trimmed.slice('memory://'.length)
+    const rawPath = withoutScheme.split(/[?#]/, 1)[0] ?? ''
+    if (rawPath === '') return false
+    for (const seg of rawPath.split('/')) {
+        if (/%2f|%5c|\\/i.test(seg)) return true
+        let decoded: string
+        try {
+            decoded = decodeURIComponent(seg)
+        } catch {
+            return true
+        }
+        const s = decoded.trim()
+        if (s === '.' || s === '..') return true
+    }
+    return false
+}

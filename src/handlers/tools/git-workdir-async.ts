@@ -11,9 +11,8 @@ import { assertSafeDirectoryPathAsync, PathTraversalError } from '../../utils/se
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
-import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
 import {
     assertAbsoluteGitPathOnNetworkTransport,
     assertNoConflictingGitTargets,
@@ -325,9 +324,11 @@ export async function resolveGitWorkingDirAsync(
     config?: ToolHandlerConfig
 ): Promise<string> {
     assertNonBlankGitTargetFields(input)
-    const isNetwork = config?.runtime?.networkTransport === true
-    const rawRegistry = config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig())
-    const registry = filterRegistryForNetworkTransport(rawRegistry, isNetwork, config?.allowedIoRoots)
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
     assertNoConflictingGitTargets(input, registry)
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()

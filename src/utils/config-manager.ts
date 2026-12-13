@@ -158,9 +158,15 @@ export class ConfigManager extends EventEmitter {
     public seedMissingScopeDefaults(defaults: ConfigCliEnvBaseline): void {
         if (this.configFilePath !== undefined) return
         const currentBc = this.config.briefingConfig
-        const rawWs = defaults.defaultWorkspaceId?.trim()
+        const rawDefWs = defaults.defaultWorkspaceId
+        const rawWs = rawDefWs?.trim()
         const validWs =
-            rawWs !== undefined && !isForbiddenProjectKey(rawWs) ? rawWs : undefined
+            rawDefWs !== undefined &&
+            rawWs !== undefined &&
+            rawWs !== '' &&
+            !isForbiddenProjectKey(rawDefWs)
+                ? rawWs
+                : undefined
         const setProject =
             currentBc.defaultProjectNumber === undefined && defaults.defaultProjectNumber !== undefined
         const setWorkspace =

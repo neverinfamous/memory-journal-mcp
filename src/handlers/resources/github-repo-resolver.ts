@@ -8,9 +8,12 @@ import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
-import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
+import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    isForbiddenProjectKey,
+} from '../../utils/project-registry-guards.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import type { BriefingConfig, ResourceResult } from './shared.js'
@@ -54,6 +57,8 @@ export function resolveTargetRepoGithub(
     const slugSegments = cleanSlug.split('/')
     if (
         rawTargetRepo.length > 255 ||
+        PROJECT_KEY_CONTROL_CHAR_RE.test(rawTargetRepo) ||
+        isForbiddenProjectKey(rawTargetRepo) ||
         !/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo) ||
         slugSegments.some((segment) => segment === '.' || segment === '..')
     ) {
@@ -62,10 +67,9 @@ export function resolveTargetRepoGithub(
             annotations: { lastModified },
         }
     }
-    const isNetwork = runtime?.networkTransport === true
-    const registry = filterRegistryForNetworkTransport(
-        config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
-        isNetwork,
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        runtime,
         config?.allowedIoRoots
     )
 
@@ -127,10 +131,9 @@ export async function resolveFallbackRegistryRepo(
     runtime: ServerRuntime | undefined,
     lastModified: string
 ): Promise<GitHubRepoResolved | undefined> {
-    const isNetwork = runtime?.networkTransport === true
-    const registry = filterRegistryForNetworkTransport(
-        config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
-        isNetwork,
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        runtime,
         config?.allowedIoRoots
     )
     if (!registry) return undefined
@@ -191,7 +194,11 @@ export async function resolveMissingRepoFallback(
     lastModified: string,
     branch: string | null | undefined
 ): Promise<GitHubRepoResolved | ResourceResult> {
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        runtime,
+        config?.allowedIoRoots
+    )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
     if ((targetRepo === undefined || targetRepo.trim() === '') && hasRegistry) {
@@ -226,15 +233,15 @@ export async function resolveGitHubRepo(
     const lastModified = new Date().toISOString()
 
     const trimmedTarget = targetRepo?.trim()
-    const normalizedTarget =
-        trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
+    const hasExplicitTarget =
+        targetRepo !== undefined && trimmedTarget !== undefined && trimmedTarget !== ''
     // [BOUNDARY]: Suppress default github when networkTransport === true and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
     let activeGithub =
-        normalizedTarget === undefined && runtime?.networkTransport === true ? undefined : github
+        !hasExplicitTarget && runtime?.networkTransport === true ? undefined : github
     let expectedOwner: string | undefined
     let registryKey: string | undefined
-    if (normalizedTarget !== undefined) {
-        const target = resolveTargetRepoGithub(config, normalizedTarget, runtime, lastModified)
+    if (hasExplicitTarget) {
+        const target = resolveTargetRepoGithub(config, targetRepo, runtime, lastModified)
         if ('data' in target) return target
         activeGithub = target.github
         expectedOwner = target.expectedOwner
@@ -242,8 +249,12 @@ export async function resolveGitHubRepo(
     }
 
     if (!activeGithub) {
-        const hasRegistry =
-            config?.projectRegistry && Object.keys(config.projectRegistry).length > 0
+        const effRegistry = resolveEffectiveProjectRegistry(
+            config?.projectRegistry,
+            runtime,
+            config?.allowedIoRoots
+        )
+        const hasRegistry = effRegistry !== undefined && Object.keys(effRegistry).length > 0
         return {
             data: injectTokenEstimate({
                 error: 'GitHub integration not available',
@@ -276,7 +287,7 @@ export async function resolveGitHubRepo(
     if (!owner || !repo) {
         return resolveMissingRepoFallback(
             config,
-            normalizedTarget,
+            hasExplicitTarget ? targetRepo : undefined,
             runtime,
             lastModified,
             repoInfo.branch

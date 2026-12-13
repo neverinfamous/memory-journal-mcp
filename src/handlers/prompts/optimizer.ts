@@ -8,8 +8,13 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { exactRegistryKey, isForbiddenProjectKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    uniqueWorkspaceForProject,
+} from '../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
@@ -31,7 +36,12 @@ export const optimizeJournalArgsSchema = z.object({
     ),
     limit: z.preprocess(coerceNumber, z.number().int().min(0).max(50000).optional()),
     project: z.preprocess(
-        (val) => (typeof val === 'string' ? val.trim() : val),
+        (val) =>
+            typeof val === 'string' &&
+            val.length <= 255 &&
+            !PROJECT_KEY_CONTROL_CHAR_RE.test(val)
+                ? val.trim()
+                : val,
         z.string().optional()
     ),
     autoRun: z.preprocess(
@@ -61,13 +71,24 @@ export const optimizeJournalArgsSchema = z.object({
 
 function resolveOptimizeTargetScope(
     targetProject: string | undefined,
-    registry: BriefingConfig['projectRegistry']
+    registry: BriefingConfig['projectRegistry'],
+    rawProjectArg?: string
 ): { workspaceId: string; projectNumber?: number } {
+    if (
+        rawProjectArg !== undefined &&
+        rawProjectArg !== '' &&
+        (rawProjectArg.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(rawProjectArg))
+    ) {
+        throw new ValidationError('Invalid project identifier.')
+    }
     if (targetProject === undefined || targetProject === '') {
         return { workspaceId: '*' }
     }
     const trimmedTarget = targetProject.trim()
-    if (trimmedTarget !== '*' && isForbiddenProjectKey(trimmedTarget)) {
+    if (
+        trimmedTarget !== '*' &&
+        (isForbiddenProjectKey(rawProjectArg ?? targetProject) || isForbiddenProjectKey(targetProject))
+    ) {
         throw new ValidationError(`Invalid project '${targetProject}'.`)
     }
     const matchedKey = exactRegistryKey(trimmedTarget, registry)
@@ -390,13 +411,23 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                 db: IDatabaseAdapter,
                 _teamDb?: unknown,
                 _github?: unknown,
-                briefingConfig?: Partial<BriefingConfig>
+                briefingConfig?: Partial<BriefingConfig>,
+                runtime?: object | null
             ) => {
                 // [INVARIANT] Parse each field independently so one invalid numeric/enum
                 // option (e.g., lookback) never discards `project` scope or valid siblings.
-                const parsed = parseOptimizePromptArgs(args ?? {})
-                const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
-                const targetScope = resolveOptimizeTargetScope(parsed.targetProject, registry)
+                const rawArgs = args ?? {}
+                const parsed = parseOptimizePromptArgs(rawArgs)
+                const registry = resolveEffectiveProjectRegistry(
+                    briefingConfig?.projectRegistry,
+                    runtime,
+                    briefingConfig?.allowedIoRoots
+                )
+                const targetScope = resolveOptimizeTargetScope(
+                    parsed.targetProject,
+                    registry,
+                    rawArgs['project']
+                )
                 const statsSnippet = buildStatsSnippet(db, targetScope.workspaceId, targetScope.projectNumber)
                 const unverifiedSnippet = buildUnverifiedSnippet(
                     db,

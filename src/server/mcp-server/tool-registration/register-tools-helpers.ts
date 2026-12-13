@@ -189,7 +189,7 @@ const activeBriefingConfigCache = new WeakMap<
 function sanitizeScopeWorkspaceId(raw: string | undefined): string | undefined {
     if (raw === undefined) return undefined
     const trimmed = raw.trim()
-    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(trimmed) ? trimmed : undefined
+    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(raw) ? trimmed : undefined
 }
 
 function resolveActiveScopeDefaults(

@@ -6,7 +6,11 @@
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_GITHUB } from '../../constants/icons.js'
-import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    resolveEffectiveProjectRegistry,
+    type loadProjectRegistryFromConfig,
+} from '../../utils/workspace-resolver.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type { GitHubIssue, GitHubPullRequest, GitHubWorkflowRun, GitHubMilestone } from '../../types/index.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
@@ -297,7 +301,11 @@ async function handleGitHubStatusResource(
     if (isResourceError(resolved)) return resolved
     const { owner, repo, branch, lastModified, github } = resolved
 
-    const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const activeWs =
         targetRepo !== undefined && targetRepo !== ''
             ? targetRepo

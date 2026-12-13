@@ -9,7 +9,7 @@ import {
 } from '../resources/shared.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
     setActiveSessionProject,
 } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
@@ -249,7 +249,11 @@ function handleLoadBriefingPrompt(
         : []
 
     const registry: Record<string, ProjectRegistryEntry> =
-        briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+        resolveEffectiveProjectRegistry(
+            briefingConfig?.projectRegistry,
+            runtime,
+            briefingConfig?.allowedIoRoots
+        ) ?? {}
     const registryKeys = Object.keys(registry)
     const activeWorkspace = resolveActiveBriefingLabel(registry, registryKeys, briefingConfig, runtime)
 
