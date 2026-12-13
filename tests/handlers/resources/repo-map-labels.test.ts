@@ -107,7 +107,7 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
             fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-parity-${crypto.randomUUID()}-`))
         )
         try {
-            const paddedUnlabeled = `├── padded.ts${' '.repeat(40_000)}(1 fileX)`
+            const paddedUnlabeled = `├── padded.ts${' '.repeat(25_000)}(1 fileX)`
             fs.writeFileSync(
                 path.join(parityRoot, 'AGENT_README.md'),
                 [
@@ -118,6 +118,7 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
                     '│   ├── c#-notes.md  #C# language notes',
                     '│   └── scripts/ (12 files)  #Collapsed scripts dir',
                     paddedUnlabeled,
+                    `├──${' '.repeat(25_000)}\u2028`,
                     '```',
                     '<!-- END: REPO_TREE -->',
                 ].join('\n'),
@@ -127,6 +128,16 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
             expect(parsed.labels.get('src')).toBe('Source modules without space after hash')
             expect(parsed.labels.get('src/c#-notes.md')).toBe('C# language notes')
             expect(parsed.labels.get('src/scripts')).toBe('Collapsed scripts dir')
+
+            expect(await labelFor('empty-h1.md', '#\nParagraph text\n# Real Heading\n')).toBe(
+                'Real Heading'
+            )
+            expect(await labelFor('intent-stars.ts', `// [INTENT] ${'*'.repeat(900)}\n`)).toBe(
+                `${'*'.repeat(71)}…`
+            )
+            expect(
+                await labelFor('intent-block.ts', '/** [INTENT] Preserves **bold** text */\n')
+            ).toBe('Preserves **bold** text')
         } finally {
             fs.rmSync(parityRoot, { recursive: true, force: true })
         }

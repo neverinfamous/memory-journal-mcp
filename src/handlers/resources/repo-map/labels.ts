@@ -20,10 +20,9 @@ const STATIC_LABEL_FILES = ['AGENT_README.md', 'REPO_MAP.md'] as const
 const MAX_STATIC_DOC_BYTES = 65_536
 const REPO_TREE_OPEN_RE = /<!--\s*(?:BEGIN:\s*REPO_TREE|REPO_TREE:START)\s*-->/i
 const REPO_TREE_CLOSE_RE = /<!--\s*(?:END:\s*REPO_TREE|REPO_TREE:END)\s*-->/i
-const TREE_LINE_RE = /^([│\s]*)(?:├──|└──)\s+(.+)$/
 const COUNT_INNER_RE = /^\d+\s+files?$/i
 const TODO_LABEL_RE = /^TODO(?:\s*:|\b)/i
-const MD_H1_RE = /^#\s+(.+)$/m
+const MD_H1_RE = /^#[ \t]+([^\r\n]+)$/m
 const INTENT_TAG_RE = /\[INTENT\]:?[ \t]*([^\r\n]+)/i
 const JSDOC_BLOCK_RE = /^\/\*\*([\s\S]*?)\*\//
 const PKG_DESC_RE = /"description"\s*:\s*"((?:[^"\\\r\n]|\\.)+)"/
@@ -130,16 +129,37 @@ function stripTrailingFileCountSuffix(rawEntry: string): string {
     return rawEntry.slice(0, openIdx).trimEnd()
 }
 
+function parseTreeRowPrefix(rawLine: string): { indentLen: number; rest: string } | null {
+    let i = 0
+    while (i < rawLine.length) {
+        const ch = rawLine[i]
+        if (ch !== '│' && ch !== ' ' && ch !== '\t') break
+        i += 1
+    }
+    if (!rawLine.startsWith('├──', i) && !rawLine.startsWith('└──', i)) {
+        return null
+    }
+    const afterBranch = i + 3
+    let bodyStart = afterBranch
+    while (bodyStart < rawLine.length) {
+        const ch = rawLine[bodyStart]
+        if (ch !== ' ' && ch !== '\t') break
+        bodyStart += 1
+    }
+    if (bodyStart === afterBranch) return null
+    const rest = rawLine.slice(bodyStart).trim()
+    return rest === '' ? null : { indentLen: i, rest }
+}
+
 function parseTreeCommentLabels(treeText: string): Map<string, string> {
     const labels = new Map<string, string>()
     const stack: string[] = []
     let baseDepth: number | null = null
     let invalidParentDepth: number | null = null
     for (const rawLine of treeText.split(/\r?\n/)) {
-        const match = TREE_LINE_RE.exec(rawLine)
-        if (!match) continue
-        const indentPrefix = match[1] ?? ''
-        const rawDepth = Math.floor(indentPrefix.length / 4)
+        const parsedPrefix = parseTreeRowPrefix(rawLine)
+        if (parsedPrefix === null) continue
+        const rawDepth = Math.floor(parsedPrefix.indentLen / 4)
         if (baseDepth === null || rawDepth < baseDepth) {
             baseDepth = rawDepth
         }
@@ -149,8 +169,7 @@ function parseTreeCommentLabels(treeText: string): Map<string, string> {
             invalidParentDepth = null
         }
         if (depth > stack.length) continue
-        const rest = (match[2] ?? '').trim()
-        const { leftPart, label: rawComment } = splitTreeBodyComment(rest)
+        const { leftPart, label: rawComment } = splitTreeBodyComment(parsedPrefix.rest)
         const cleanEntry = stripTrailingFileCountSuffix(leftPart)
         const entryName = cleanEntry.replace(/\/+$/, '').trim()
         if (entryName === '' || entryName.includes(' ')) {
@@ -259,18 +278,29 @@ function extractMarkdownTitle(head: string): string | null {
     return match?.[1] !== undefined ? sanitizeLabel(match[1]) : null
 }
 
+function stripTrailingBlockCommentCloser(text: string): string {
+    const trimmed = text.trimEnd()
+    if (!trimmed.endsWith('/')) return trimmed
+    let starIdx = trimmed.length - 1
+    while (starIdx > 0 && trimmed[starIdx - 1] === '*') {
+        starIdx -= 1
+    }
+    if (starIdx === trimmed.length - 1) return trimmed
+    return trimmed.slice(0, starIdx).trimEnd()
+}
+
 function extractCodeHeader(head: string): string | null {
     const trimmed = head.replace(/^\uFEFF/, '').replace(/^#![^\r\n]*\r?\n/, '').trimStart()
     const intentMatch = INTENT_TAG_RE.exec(trimmed)
     if (intentMatch?.[1] !== undefined) {
-        const intentBody = intentMatch[1].replace(/\s*\*+\/\s*$/, '')
+        const intentBody = stripTrailingBlockCommentCloser(intentMatch[1])
         const label = sanitizeLabel(intentBody)
         if (label !== null) return label
     }
     const jsdocMatch = JSDOC_BLOCK_RE.exec(trimmed)
     if (jsdocMatch?.[1] !== undefined) {
         for (const rawLine of jsdocMatch[1].split(/\r?\n/)) {
-            const line = rawLine.replace(/^\s*\*?\s?/, '').trim()
+            const line = rawLine.replace(/^[ \t]*\*?[ \t]?/, '').trim()
             if (
                 line === '' ||
                 line.startsWith('@') ||

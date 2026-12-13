@@ -53,6 +53,33 @@ describe('scripts/update-code-map.ts', () => {
 
         const missing = applyCodeMapSections('# Missing Markers\n', sections)
         expect(missing.ok).toBe(false)
+
+        const duplicateBegin = applyCodeMapSections(
+            `${STALE_TEMPLATE}\n<!-- BEGIN: TOOL_MAPPING -->\n<!-- END: TOOL_MAPPING -->\n`,
+            sections
+        )
+        expect(duplicateBegin).toMatchObject({
+            ok: false,
+            error: expect.stringMatching(/Duplicate BEGIN/i) as unknown,
+        })
+
+        const strayEnd = applyCodeMapSections(
+            `<!-- END: TOOL_MAPPING -->\n${STALE_TEMPLATE}`,
+            sections
+        )
+        expect(strayEnd).toMatchObject({
+            ok: false,
+            error: expect.stringMatching(/Reversed or stray END/i) as unknown,
+        })
+
+        const unclosedFlood = applyCodeMapSections(
+            '<!-- BEGIN: TOOL_MAPPING -->\n'.repeat(1_000),
+            sections
+        )
+        expect(unclosedFlood).toMatchObject({
+            ok: false,
+            error: expect.stringMatching(/Missing code-map marker block/i) as unknown,
+        })
     })
 
     it('updateCodeMap handles missing files, symlinks, --check drift, and idempotent updates', () => {

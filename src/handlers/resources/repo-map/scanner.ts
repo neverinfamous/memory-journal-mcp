@@ -10,10 +10,10 @@ import * as path from 'node:path'
 
 import type { CodeMapSummary } from './types.js'
 
-const CONTROL_CHAR_RE = /\p{Cc}/u
+const CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
 const WIN_DRIVE_RE = /^[A-Za-z]:/
 const WIN_RESERVED_DEVICE_RE =
-    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 export const NAME_COLLATOR = new Intl.Collator('en')
 
@@ -86,7 +86,7 @@ const SECRET_CONFIG_JSON_RE =
 const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/
 const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./
 const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^\r\n]*)/i
-const CODE_MAP_H2_RE = /^##\s+(.+)$/gm
+const CODE_MAP_H2_RE = /^##[ \t]+([^\r\n]+)$/gm
 
 function trimTrailingDotsAndSpaces(value: string): string {
     let end = value.length

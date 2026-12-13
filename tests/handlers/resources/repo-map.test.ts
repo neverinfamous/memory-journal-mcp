@@ -1631,6 +1631,10 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(isOsJunkFileName('Thumbs.db')).toBe(true)
         expect(isOsJunkFileName('Thumbs.DB.')).toBe(true)
         expect(isOsJunkFileName('README.md')).toBe(false)
+        expect(
+            parseCodeMapSummaryContent('test-server/code-map.md', '##\n| Col |\n## Real Section\n')
+                .sections
+        ).toEqual(['Real Section'])
 
         const junkDir = fs.realpathSync(
             fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-junk-${crypto.randomUUID()}-`))
