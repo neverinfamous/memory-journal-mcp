@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveDynamicCommitConfidence } from './commit-audit-trust.js';
+import { getChangelogImpactAdvisory } from './commit-changelog-advisory.js';
 import { generateHistoryEntry, createJournalEntry, resolveJournalTarget } from './commit-journal.js';
 import {
   CANONICAL_RELATION_TYPES,
@@ -170,8 +171,12 @@ export async function main(rawArgv?: readonly string[]): Promise<void> {
     });
     const resolvedArgs = { ...args, confidence: resolvedConfidence };
     const body = generateHistoryEntry(resolvedArgs, type, historyContent, cwd, resolvedJournalTarget);
+    const advisory = getChangelogImpactAdvisory({ header: firstLine, impact: args.impact, historyText: historyContent });
+    if (advisory !== null) console.warn(advisory);
     const sha = executeCommit(args.msg, body, cwd, args.add, repoRoot, addTargetsRepoRoot);
     await createJournalEntry(sha, args.msg, resolvedArgs, historyContent, cwd, getErrorMessage, stagedFiles.length > 0 ? stagedFiles : undefined, resolvedJournalTarget);
+    // [AGENT-HINT] Re-emit last so tailed output (e.g. Select -Last 1) still surfaces the advisory.
+    if (advisory !== null) console.warn(advisory);
   } catch (error) {
     if (error instanceof Error && error.stack) console.error(redactSensitiveText(error.stack));
     fatalError(`Commit failed: ${getErrorMessage(error)}`);

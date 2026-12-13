@@ -166,6 +166,7 @@ Options:
 - MULTI-LINE HISTORY: ALWAYS write history to a temporary file outside the repo (e.g. \`<scratch_dir>/hist.txt\`) and use \`--history-file <path>\` instead of \`--history\` to prevent shell escaping failures.
 - MESSAGE FORMAT: The commit message (\`--msg\` or first positional argument) MUST strictly follow conventional commits: \`type(scope): subject\`.
 - REQUIRED FLAGS: You MUST provide \`--impact\` (\`--confidence\` auto-computes from audit history and \`--validation\` defaults to \`passed\` when omitted).
+- IMPACT SCORING: Release notes omit non-fix commits scored below 0.4 (fix/security and breaking changes are exempt). Score user-visible \`feat\`/\`perf\` commits at 0.4 or higher; a CHANGELOG ADVISORY warning is printed when you do not.
 - STAGING: Stage ONLY explicit modified files using \`--add <path>\` (or additional positional arguments) to keep commits atomic; avoid wildcard \`--add .\`.
 - EXAMPLE: ${invocation} "fix(cli): resolve option errors" --history-file "<scratch_dir>/hist.txt" --impact 0.6 --add "src/index.ts"`;
 }
