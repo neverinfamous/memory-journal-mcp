@@ -79,12 +79,18 @@ import { applyDomainToolInterceptions } from '../../src/codemode/normalizers/dom
 import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
 import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
 import { buildGraphPivots } from '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
-import { extractAuditScopeFromArgs } from '../../src/audit/audit-query-helpers.js'
+import {
+    extractAuditScopeFromArgs,
+    extractAuditScopeFromPromptArgs,
+} from '../../src/audit/audit-query-helpers.js'
 import { loadAndValidateProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
 import {
     resolveEffectiveProjectRegistry,
+    resolveProjectContext,
     resolveWorkspaceFromFilePath,
 } from '../../src/utils/workspace-resolver.js'
+import { wrapToolHandlerWithInterceptors } from '../../src/handlers/tools/arg-interceptions.js'
+import { createAuditInterceptor } from '../../src/audit/interceptor.js'
 import { activeProjectRegistry as activeWriteRegistry } from '../../src/utils/write-scope.js'
 import { canonicalizeMemoryResourceUri } from '../../src/auth/scope-map.js'
 import { getBaseUri } from '../../src/handlers/resources/fencing-helpers.js'
@@ -3403,5 +3409,132 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 reqCtx
             )
         ).toEqual({})
+    })
+
+    it('enforces Pass 18 HTTP interceptor/resource/prompt/CodeMode scope stripping, path-less activeProjectRegistry parity, get_project alias/hijack immunity, prompt scope extraction, and audit/numeric subscription guards', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p18-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'sandbox-app')
+        const hostSecret = path.join(tmpDir, 'p18-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(hostSecret, { recursive: true })
+
+        const httpRuntime = new ServerRuntime()
+        httpRuntime.networkTransport = true
+        const mixedWithPathless = {
+            'host-secret': { path: hostSecret, project_number: 99 },
+            'sandbox-app': { path: sandboxRepo, project_number: 17 },
+            'cloud-app': { path: '', project_number: 12 },
+        }
+
+        // 1. A-1, A-2 & A-3: wrapToolHandlerWithInterceptors preserves filtered RequestContext & injectProjectNames, resolveProjectContext/readResource strip removed HTTP default scope, and activeProjectRegistry retains path-less entries
+        expect(
+            Object.keys(activeWriteRegistry(mixedWithPathless, { runtime: httpRuntime, allowedIoRoots: [sandboxRoot] }) ?? {}).sort()
+        ).toEqual(['cloud-app', 'sandbox-app'])
+
+        let capturedReqRegKeys: string[] = []
+        const wrapped = wrapToolHandlerWithInterceptors(
+            'get_recent_entries',
+            () => {
+                const store = requestContextStorage.getStore()
+                capturedReqRegKeys = Object.keys(store?.projectRegistry ?? {}).sort()
+                return { entries: [{ id: 1, projectNumber: 99 }, { id: 2, projectNumber: 17 }] }
+            },
+            {
+                runtime: httpRuntime,
+                allowedIoRoots: [sandboxRoot],
+                projectRegistry: mixedWithPathless,
+            }
+        )
+        const outPayload = (await wrapped({})) as { entries: Record<string, unknown>[] }
+        expect(capturedReqRegKeys).toEqual(['cloud-app', 'sandbox-app'])
+        expect(outPayload.entries[0]?.['projectName']).toBeUndefined()
+        expect(outPayload.entries[1]?.['projectName']).toBe('sandbox-app')
+
+        const resolvedHttpCtx = resolveProjectContext(
+            {},
+            {
+                runtime: httpRuntime,
+                allowedIoRoots: [sandboxRoot],
+                projectRegistry: mixedWithPathless,
+                defaultWorkspaceId: 'host-secret',
+                defaultProjectNumber: 99,
+            }
+        )
+        expect(resolvedHttpCtx.workspaceId).toBe('default')
+        expect(resolvedHttpCtx.projectNumber).toBeUndefined()
+
+        const unresAgentCtx = await readResource(
+            'memory://agent-context/host-secret?pin_session=false',
+            db,
+            undefined,
+            null,
+            null,
+            undefined,
+            {
+                ...DEFAULT_BRIEFING_CONFIG,
+                allowedIoRoots: [sandboxRoot],
+                projectRegistry: mixedWithPathless,
+                defaultWorkspaceId: 'host-secret',
+                defaultProjectNumber: 99,
+            },
+            httpRuntime
+        )
+        expect(String(unresAgentCtx.data)).toContain('unresolved')
+
+        // 2. D-1 & D-2: Dotted/aliased get_project & pre-Zod aliases resist sensitive-URI hijacking and active-session bleed; optimize-journal, load-briefing, and get_prompt extract prompt scope accurately
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'tenant-a', projectNumber: 5 } } as never
+        expect(
+            resolveToolCallAuditScope('mj.admin.getProject', { name: 'repo-b' }, true, undefined, reqCtx)
+        ).toEqual({ workspaceId: 'repo-b' })
+        expect(
+            resolveToolCallAuditScope('get_project', { project_name: 'repo-b' }, false, undefined, reqCtx)
+        ).toEqual({ workspaceId: 'repo-b' })
+        expect(
+            resolveToolCallAuditScope('register_project', { absolute_path: sandboxRepo, project_number: 5 }, false, undefined, reqCtx)
+        ).toEqual({ projectNumber: 5 })
+
+        const p18AuditLog = path.join(tmpDir, 'p18-audit.jsonl')
+        const p18Logger = new AuditLogger({
+            enabled: true,
+            logPath: p18AuditLog,
+            redact: false,
+            auditReads: false,
+            maxSizeBytes: 0,
+        })
+        const p18Interceptor = createAuditInterceptor(p18Logger, httpRuntime)
+        await p18Interceptor.around('mj.admin.getProject', { name: 'team' }, async () => ({ success: true }))
+        await p18Logger.close()
+        expect(fs.existsSync(p18AuditLog)).toBe(false)
+
+        expect(extractAuditScopeFromPromptArgs('optimize-journal', {}, reqCtx)).toEqual({})
+        expect(extractAuditScopeFromPromptArgs('optimize-journal', { project: 'tenant-b' }, reqCtx)).toEqual({
+            workspaceId: 'tenant-b',
+        })
+        expect(extractAuditScopeFromPromptArgs('optimize-journal', { project: '19' }, reqCtx)).toEqual({
+            projectNumber: 19,
+        })
+        expect(extractAuditScopeFromPromptArgs('load-briefing', { projects: 'tenant-b' }, reqCtx)).toEqual({
+            workspaceId: 'tenant-b',
+        })
+        expect(
+            resolveToolCallAuditScope(
+                'get_prompt',
+                { name: 'team-session-summary', arguments: { workspace_id: 'tenant-b', project_number: '19' } },
+                true,
+                'team-session-summary',
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+
+        // 3. D-3: validateResourceSubscription rejects malformed memory://audit query values and percent-encoded numeric template segments
+        expect(() => validateResourceSubscription('memory://audit?workspace_id=', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://audit?workspace_id=__proto__', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://audit?project_number=abc', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://audit?project_number=-1', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://audit?workspace_id=repo-b&project_number=5', httpRuntime)).not.toThrow()
+        expect(() => validateResourceSubscription('memory://staleness/%235', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://projects/%235/timeline', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/%205%20', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://milestones/%35', httpRuntime)).toThrow(ProtocolError)
     })
 })

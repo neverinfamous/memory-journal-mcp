@@ -25,6 +25,7 @@ import {
     hasUriScopeFallbackSuppression,
     isSensitiveAuditTarget, resolveResourceAuditCategory, type AuditScopeMetadata,
 } from './audit-query-helpers.js'
+import { isProjectRegistryNamedCall } from './audit-line-parser.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
 
 // Types
@@ -204,13 +205,15 @@ async function executeAuditedTool<T>(
 ): Promise<T> {
     const scope = getRequiredScope(toolName)
     const isReadScope = scope === 'read'
+    const isNamedProj = isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
     const canTargetSensitiveResourceOrPrompt =
-        DUMMY_FS_TOOL_SET.has(toolName) ||
-        (isReadScope &&
-            (/^memory:\/\//i.test(toolName) ||
-                toolName === 'read_resource' ||
-                toolName === 'get_prompt' ||
-                getToolGroup(toolName) === undefined))
+        !isNamedProj &&
+        (DUMMY_FS_TOOL_SET.has(toolName) ||
+            (isReadScope &&
+                (/^memory:\/\//i.test(toolName) ||
+                    toolName === 'read_resource' ||
+                    toolName === 'get_prompt' ||
+                    getToolGroup(toolName) === undefined)))
     const sensitiveTarget = canTargetSensitiveResourceOrPrompt
         ? extractSensitiveTargetFromArgs(toolName, args)
         : undefined

@@ -40,10 +40,12 @@ import {
 } from './shared.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { decodeResourceRepoSegment, hasRawUriTraversalSegments } from '../../audit/audit-line-parser.js'
-import { ResourceNotFoundError } from '../../types/errors.js'
+import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import { getAuditResourceDef } from '../../audit/index.js'
+import { validateAuditResourceQueryParams } from '../../audit/audit-resource.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { sanitizeScopeConfigForNetwork } from '../../utils/workspace-resolver.js'
 import {
     hasInvalidRepoPathSegments,
     MAX_WORKSPACE_ID_LENGTH,
@@ -147,6 +149,7 @@ export async function readResource(
         )
     }
     const { all: resources, exactMap, templates } = getAllResourceDefinitions(runtime)
+    const safeBriefingConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
     const context = {
         db,
         teamDb,
@@ -154,7 +157,8 @@ export async function readResource(
         teamVectorManager,
         filterConfig,
         github,
-        briefingConfig,
+        briefingConfig: safeBriefingConfig,
+        rawUnfilteredProjectRegistry: briefingConfig?.projectRegistry,
         runtime,
         resourceCount: resources.length,
     }
@@ -298,7 +302,6 @@ function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet 
 const NUMERIC_SUBSCRIPTION_PARAMS = new Set(['number', 'issue_number', 'pr_number', 'project_number'])
 const SUB_AGENT_CTX_QUERY_KEYS = new Set(['session_id', 'pin_session'])
 const SUB_GRAPH_QUERY_KEYS = new Set(['days', 'limit'])
-const SUB_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
 const EMPTY_SUB_QUERY_KEYS = new Set<string>()
 
 function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExecArray): void {
@@ -321,7 +324,12 @@ function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExe
         if (paramName === 'repo' && (decoded.trim() === '*' || hasInvalidRepoPathSegments(decoded))) {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository path in resource subscription URI')
         }
-        if (NUMERIC_SUBSCRIPTION_PARAMS.has(paramName) && parseCanonicalPositiveInt(decoded) === undefined) {
+        if (
+            NUMERIC_SUBSCRIPTION_PARAMS.has(paramName) &&
+            (rawGroup === undefined ||
+                !/^[1-9]\d*$/.test(rawGroup) ||
+                parseCanonicalPositiveInt(rawGroup) === undefined)
+        ) {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid numeric '${paramName}' in resource subscription URI`)
         }
     }
@@ -372,7 +380,14 @@ function validateSubscriptionQueryParams(uri: string, baseUri: string): void {
         return
     }
     if (baseUri === 'memory://audit') {
-        parseAllowedResourceQuery(uri, SUB_AUDIT_QUERY_KEYS, 'memory://audit')
+        try {
+            validateAuditResourceQueryParams(uri)
+        } catch (err: unknown) {
+            if (err instanceof ValidationError) {
+                throw new ProtocolError(ProtocolErrorCode.InvalidParams, err.message)
+            }
+            throw err
+        }
         return
     }
     parseAllowedResourceQuery(uri, EMPTY_SUB_QUERY_KEYS, baseUri)

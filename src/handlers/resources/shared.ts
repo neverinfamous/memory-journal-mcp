@@ -25,6 +25,7 @@ import {
     getActiveSessionProject,
     resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
+    sanitizeScopeConfigForNetwork,
 } from '../../utils/workspace-resolver.js'
 import {
     isForbiddenProjectKey,
@@ -131,7 +132,7 @@ export function resourceWorkspace(context: {
     briefingConfig?: Partial<BriefingConfig> | undefined
     runtime?: ServerRuntime | object | null | undefined
 }): string {
-    const cfg = context.briefingConfig
+    const cfg = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
     const registry = resolveEffectiveProjectRegistry(
         cfg?.projectRegistry,
         context.runtime,
@@ -210,7 +211,7 @@ export function resourceProjectNumber(
     },
     wsId: string
 ): number | undefined {
-    const cfg = context.briefingConfig
+    const cfg = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
     const registry = resolveEffectiveProjectRegistry(
         cfg?.projectRegistry,
         context.runtime,
@@ -270,6 +271,7 @@ export interface ResourceContext {
     filterConfig?: ToolFilterConfig | null | undefined
     github?: GitHubIntegration | null | undefined
     briefingConfig?: BriefingConfig | undefined
+    rawUnfilteredProjectRegistry?: BriefingConfig['projectRegistry'] | undefined
     runtime?: ServerRuntime | undefined
     resourceCount?: number | undefined
 }

@@ -301,7 +301,8 @@ function resolveRepoMapTarget(
     context: ResourceContext,
     repo: string | undefined
 ): ResolvedRepoTarget {
-    const unfilteredRegistry = context.briefingConfig?.projectRegistry
+    const unfilteredRegistry =
+        context.rawUnfilteredProjectRegistry ?? context.briefingConfig?.projectRegistry
     const registry = resolveEffectiveProjectRegistry(
         unfilteredRegistry,
         context.runtime,

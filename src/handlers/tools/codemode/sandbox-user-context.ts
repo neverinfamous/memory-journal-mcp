@@ -5,7 +5,10 @@
 import { globalSubscriptionManager } from '../../../server/subscription-manager.js'
 import { logger } from '../../../utils/logger.js'
 import { getRequestContext } from '../../../utils/request-context.js'
-import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../../utils/workspace-resolver.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
     normalizeUserContextPayload,
@@ -139,14 +142,15 @@ export function buildSandboxUserContext(
     } else {
         userContext = normalizeUserContextPayload(input.context)
     }
+    const safeCfg = sanitizeScopeConfigForNetwork(sessionContext.config, sessionContext.config?.runtime)
     const rawEffReg = resolveEffectiveProjectRegistry(
-        sessionContext.config?.projectRegistry,
-        sessionContext.config?.runtime,
-        sessionContext.config?.allowedIoRoots
+        safeCfg?.projectRegistry,
+        safeCfg?.runtime,
+        safeCfg?.allowedIoRoots
     )
     const reg =
         rawEffReg !== undefined
-            ? sanitizeRegistryPathsForEgress(rawEffReg, sessionContext.config?.runtime)
+            ? sanitizeRegistryPathsForEgress(rawEffReg, safeCfg?.runtime)
             : undefined
 
     const resolvedProjectNumber =
@@ -157,7 +161,7 @@ export function buildSandboxUserContext(
         sessionFromUser ??
         getRequestContext()?.sessionId ??
         'session-default'
-    const resolvedWorkspaceId = workspaceId ?? sessionContext.config?.defaultWorkspaceId
+    const resolvedWorkspaceId = workspaceId ?? safeCfg?.defaultWorkspaceId
 
     if (resolvedProjectNumber !== undefined) {
         userContext['project_number'] ??= resolvedProjectNumber

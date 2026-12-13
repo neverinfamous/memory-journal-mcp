@@ -10,6 +10,7 @@ import {
 import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
     setActiveSessionProject,
 } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
@@ -157,9 +158,10 @@ function resolveRequestedProjectUris(
 function resolveActiveBriefingLabel(
     registry: Record<string, ProjectRegistryEntry>,
     registryKeys: string[],
-    briefingConfig?: BriefingConfig,
+    rawBriefingConfig?: BriefingConfig,
     runtime?: object | null
 ): string {
+    const briefingConfig = sanitizeScopeConfigForNetwork(rawBriefingConfig, runtime)
     const scopeCtx = {
         briefingConfig: {
             ...briefingConfig,

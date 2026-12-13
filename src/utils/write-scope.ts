@@ -53,11 +53,23 @@ function filterProjectRegistryEntries(
     if (registry === undefined || allowedIoRoots === undefined) return registry
     const roots = [...allowedIoRoots]
     const clean = createNullProtoRecord<ProjectRegistry[string]>()
-    for (const [k, val] of Object.entries(registry)) {
-        const rawPath: unknown = 'path' in val ? val.path : undefined
-        if (typeof rawPath === 'string' && rawPath.trim() !== '' && isValidProjectPath(rawPath, roots)) {
-            clean[k] = val
+    for (const k in registry) {
+        if (
+            !Object.hasOwn(registry, k) ||
+            k === '__proto__' ||
+            k === 'constructor' ||
+            k === 'prototype' ||
+            isForbiddenProjectKey(k)
+        ) {
+            continue
         }
+        const val = registry[k]
+        if (val === undefined) continue
+        const rawPath: unknown = 'path' in val ? val.path : undefined
+        const entryPath = typeof rawPath === 'string' ? rawPath : ''
+        if (rawPath !== undefined && typeof rawPath !== 'string') continue
+        if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) continue
+        clean[k] = val
     }
     return clean
 }

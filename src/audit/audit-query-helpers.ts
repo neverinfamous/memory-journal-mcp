@@ -10,14 +10,11 @@ import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { isRecord } from '../utils/type-guards.js'
 import {
-    ADMIN_PROMPT_NAMES, canonicalizeMemoryResourceUri,
-    normalizePromptAliasForScope, TEAM_PROMPT_NAMES,
-} from '../auth/scope-map.js'
-import {
     classifyAuditWorkspaceString, decodeResourceRepoSegment, extractBatchArgsScope,
-    extractProjectNumberSlotFromResourceUrl, extractProjectRegistryNamedWorkspace,
-    extractRawProjectArgClass, extractRawWorkspaceArgClass, extractRepoPathFromResourceUrl,
-    hasRawUriTraversalSegments, isProjectRegistryNamedCall, iterAuditUriEntries,
+    extractProjectNumberSlotFromResourceUrl, extractProjectRegistryNamedProject,
+    extractProjectRegistryNamedWorkspace, extractRawProjectArgClass,
+    extractRawWorkspaceArgClass, extractRepoPathFromResourceUrl,
+    hasRawUriTraversalSegments, isProjectRegistryNamedCall,
     normalizeJournalResourceTarget, reconcileTopAndBatchAuditScope,
 } from './audit-batch-scope.js'
 export {
@@ -25,160 +22,38 @@ export {
     extractRawProjectArgClass, extractRawWorkspaceArgClass,
     firstDefinedNonBlank, firstNonEmptyString, iterAuditUriEntries,
 } from './audit-batch-scope.js'
-import type { AuditCategory } from './types.js'
 
 export interface AuditScopeMetadata {
     workspaceId?: string | undefined
     projectNumber?: number | undefined
 }
 
-const SENSITIVE_AUDIT_URI_RE =
-    /^memory:\/\/(?:team|audit|metrics\/users|insights\/team-collaboration)(?:\/|$|\?|#)/i
-const SCHEMELESS_SENSITIVE_PATH_RE =
-    /^(?:team|audit)(?:[/?#]|$)|^(?:metrics|insights)[/?#]/i
-
-const PROMPT_TARGET_KEYS = ['name', 'prompt', 'prompt_name', 'Name', 'promptName'] as const
-
-function isNormalizedSensitiveUri(normalized: string): boolean {
-    return SENSITIVE_AUDIT_URI_RE.test(normalized)
-}
-
-function isSensitivePromptName(trimmed: string): boolean {
-    if (TEAM_PROMPT_NAMES.has(trimmed) || ADMIN_PROMPT_NAMES.has(trimmed)) return true
-    const aliased = normalizePromptAliasForScope(trimmed)
-    return TEAM_PROMPT_NAMES.has(aliased) || ADMIN_PROMPT_NAMES.has(aliased)
-}
-
-function resolveSensitiveCategoryFromNormalized(normalized: string, rawOrName: string): AuditCategory {
-    if (/^memory:\/\/(?:audit|metrics\/users)(?:\/|$|\?|#)/i.test(normalized)) return 'audit'
-    const trimmed = rawOrName.trim()
-    const aliased =
-        ADMIN_PROMPT_NAMES.has(trimmed) || TEAM_PROMPT_NAMES.has(trimmed)
-            ? trimmed
-            : normalizePromptAliasForScope(trimmed)
-    if (ADMIN_PROMPT_NAMES.has(trimmed) || ADMIN_PROMPT_NAMES.has(aliased)) return 'admin'
-    if (
-        /^memory:\/\/(?:team|insights\/team-collaboration)(?:\/|$|\?|#)/i.test(normalized) ||
-        TEAM_PROMPT_NAMES.has(trimmed) ||
-        TEAM_PROMPT_NAMES.has(aliased)
-    ) {
-        return 'team'
-    }
-    return 'read'
-}
-
 export { parseAuditLine } from './audit-line-parser.js'
 
-export {
+import {
     compileAuditSearchFilters,
+    extractRawPromptAuditScope,
+    extractSensitiveTargetFromArgs,
+    isPromptDispatchToolName,
+    isSensitiveAuditTarget,
     matchesAuditFilters,
+    normalizeAuditResourceUri,
     parseAuditBoundaryTimestampMs,
+    resolvePromptDispatchTargetName,
+    resolveResourceAuditCategory,
     type CompiledAuditSearchFilters,
 } from './audit-filter-helpers.js'
-
-/** Normalize resource URI targets (stripping fragments, canonicalizing dot segments/percent encoding, and adding `memory://` for scheme-less paths). */
-export function normalizeAuditResourceUri(raw: string): string {
-    const trimmed = raw.replace(/[\t\r\n]+/g, '').trim()
-    if (!trimmed.includes('://')) {
-        const decodedSep = trimmed.replace(/%(?:2f|5c)/gi, '/')
-        if (SCHEMELESS_SENSITIVE_PATH_RE.test(decodedSep)) {
-            return canonicalizeMemoryResourceUri(`memory://${decodedSep}`)
-        }
-        if (!trimmed.includes('%')) return trimmed
-    }
-    return canonicalizeMemoryResourceUri(trimmed)
-}
-
-function checkUriKeyTarget(trimmed: string): string | undefined {
-    const normalized = normalizeAuditResourceUri(trimmed)
-    return isNormalizedSensitiveUri(normalized) ? normalized : undefined
-}
-
-/** Extract a sensitive resource URI or team/admin prompt target from tool arguments, if present. */
-export function extractSensitiveTargetFromArgs(toolName: string, args: unknown): string | undefined {
-    if (/^memory:\/\//i.test(toolName)) {
-        const hit = checkUriKeyTarget(toolName)
-        if (hit !== undefined) return hit
-    }
-    if (!isRecord(args)) return undefined
-
-    let trimmedName: string | undefined
-    let trimmedCapName: string | undefined
-
-    for (const { key, baseKey, val } of iterAuditUriEntries(args)) {
-        if (typeof val !== 'string') continue
-        const trimmed = val.trim()
-        if (trimmed === '') continue
-        if (baseKey === 'name' || baseKey === 'Name') {
-            if (key === 'name') trimmedName = trimmed
-            else if (key === 'Name') trimmedCapName = trimmed
-            const decodedCandidate = trimmed.replace(/%(?:2f|5c)/gi, '/')
-            if (!trimmed.includes('://') && !SCHEMELESS_SENSITIVE_PATH_RE.test(decodedCandidate)) continue
-        } else if (
-            (baseKey === 'ServerName' || baseKey === 'server_name') &&
-            (trimmed === 'memory-journal-mcp' || trimmed === 'memory-journal')
-        ) {
-            continue
-        }
-        const hit = checkUriKeyTarget(trimmed)
-        if (hit !== undefined) return hit
-    }
-
-    for (const key of PROMPT_TARGET_KEYS) {
-        const rawPromptArg = args[key]
-        const trimmed =
-            key === 'name'
-                ? trimmedName
-                : key === 'Name'
-                  ? trimmedCapName
-                  : typeof rawPromptArg === 'string'
-                    ? rawPromptArg.trim()
-                    : ''
-        if (trimmed === undefined || trimmed === '') continue
-        if (isSensitivePromptName(trimmed)) {
-            return trimmed
-        }
-    }
-
-    return undefined
-}
-
-function mayBeSensitiveResourceUri(raw: string): boolean {
-    const lower = raw.toLowerCase()
-    return (
-        lower.includes('team') ||
-        lower.includes('audit') ||
-        lower.includes('metrics') ||
-        lower.includes('insights') ||
-        raw.includes('%') ||
-        raw.includes('..') ||
-        raw.includes('\\') ||
-        /[\t\r\n]/.test(raw)
-    )
-}
-
-/** Whether a resource URI, team/admin prompt, or capability flags require unconditional audit logging. */
-export function isSensitiveAuditTarget(
-    uriOrName: string,
-    capabilities?: { requiresTeamScope?: boolean; requiresAuditScope?: boolean; requiresAdminScope?: boolean }
-): boolean {
-    if (
-        capabilities?.requiresTeamScope === true ||
-        capabilities?.requiresAuditScope === true ||
-        capabilities?.requiresAdminScope === true
-    ) {
-        return true
-    }
-    if (!mayBeSensitiveResourceUri(uriOrName)) {
-        return isSensitivePromptName(uriOrName)
-    }
-    const normalized = normalizeAuditResourceUri(uriOrName)
-    return isNormalizedSensitiveUri(normalized) || isSensitivePromptName(uriOrName)
-}
-
-/** Derive the audit category for an audited resource or prompt operation. */
-export function resolveResourceAuditCategory(uriOrName: string): AuditCategory {
-    return resolveSensitiveCategoryFromNormalized(normalizeAuditResourceUri(uriOrName), uriOrName)
+export {
+    compileAuditSearchFilters,
+    extractSensitiveTargetFromArgs,
+    isPromptDispatchToolName,
+    isSensitiveAuditTarget,
+    matchesAuditFilters,
+    normalizeAuditResourceUri,
+    parseAuditBoundaryTimestampMs,
+    resolvePromptDispatchTargetName,
+    resolveResourceAuditCategory,
+    type CompiledAuditSearchFilters,
 }
 
 export function applyActiveSessionScopeFallback(
@@ -214,8 +89,38 @@ export function applyActiveSessionScopeFallback(
     }
 }
 
+export function extractAuditScopeFromPromptArgs(
+    promptName: string,
+    rawArgs: unknown,
+    reqCtx?: RequestContext,
+    runtime?: object | null
+): AuditScopeMetadata {
+    const raw = extractRawPromptAuditScope(promptName, rawArgs, runtime)
+    return applyActiveSessionScopeFallback(
+        {
+            ...(raw.workspaceId !== undefined ? { workspaceId: raw.workspaceId } : {}),
+            ...(raw.projectNumber !== undefined ? { projectNumber: raw.projectNumber } : {}),
+        },
+        reqCtx,
+        raw.explicitWildcardWorkspace,
+        runtime,
+        raw.suppressSessionFallback
+    )
+}
+
 /** Extract optional workspaceId / projectNumber from tool arguments and optional active session context. */
 export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestContext, runtime?: object | null, skipSessionFallback = false, toolName?: string): AuditScopeMetadata {
+    if (toolName !== undefined && isPromptDispatchToolName(toolName)) {
+        const promptTarget = resolvePromptDispatchTargetName(toolName, toolArgs)
+        if (skipSessionFallback) {
+            const raw = extractRawPromptAuditScope(promptTarget, toolArgs, runtime)
+            return {
+                ...(raw.workspaceId !== undefined ? { workspaceId: raw.workspaceId } : {}),
+                ...(raw.projectNumber !== undefined ? { projectNumber: raw.projectNumber } : {}),
+            }
+        }
+        return extractAuditScopeFromPromptArgs(promptTarget, toolArgs, reqCtx, runtime)
+    }
     const args = toolArgs
     let workspaceId: string | undefined
     let projectNumber: number | undefined
@@ -230,18 +135,34 @@ export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestCon
         const useBatchAliases = batchScope.hasBatchContainer === true
         let wsClass = extractRawWorkspaceArgClass(args, useBatchAliases)
         const isNamedProjCall = !useBatchAliases && isProjectRegistryNamedCall(args, toolName)
-        if (isNamedProjCall && wsClass.kind === 'absent') {
-            wsClass = extractProjectRegistryNamedWorkspace(args)
+        if (isNamedProjCall) {
+            suppressNamedProjectFallback = true
+            if (wsClass.kind === 'absent') {
+                wsClass = extractProjectRegistryNamedWorkspace(args)
+            }
         }
         if (wsClass.kind === 'wildcard') explicitWildcardWorkspace = true
         else if (wsClass.kind === 'valid') {
             workspaceId = wsClass.workspaceId
             if (wsClass.overlong === true) overlongWorkspace = true
         } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') explicitInvalidWorkspace = true
-        const projClass = extractRawProjectArgClass(args, useBatchAliases)
+        let projClass = extractRawProjectArgClass(args, useBatchAliases)
+        if (isNamedProjCall) {
+            const namedProj = extractProjectRegistryNamedProject(args)
+            if (projClass.kind === 'absent') {
+                projClass = namedProj
+            } else if (namedProj.kind !== 'absent') {
+                if (
+                    projClass.kind !== 'valid' ||
+                    namedProj.kind !== 'valid' ||
+                    projClass.projectNumber !== namedProj.projectNumber
+                ) {
+                    projClass = { kind: 'invalid' }
+                }
+            }
+        }
         if (projClass.kind === 'valid') projectNumber = projClass.projectNumber
         else if (projClass.kind === 'invalid') explicitZeroProject = true
-        if (isNamedProjCall && projClass.kind === 'absent') suppressNamedProjectFallback = true
         if (useBatchAliases) {
             const reconciled = reconcileTopAndBatchAuditScope({
                 workspaceId,

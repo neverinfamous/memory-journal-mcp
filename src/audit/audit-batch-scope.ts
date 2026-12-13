@@ -13,6 +13,7 @@ export {
     decodeResourceRepoSegment,
     extractProjectNumberFromResourceUrl,
     extractProjectNumberSlotFromResourceUrl,
+    extractProjectRegistryNamedProject,
     extractProjectRegistryNamedWorkspace,
     extractRepoPathFromResourceUrl,
     firstDefinedNonBlank,

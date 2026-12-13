@@ -7,6 +7,7 @@ import {
     isNetworkTransportRuntime,
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
+    sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
 import { lookupRegistryEntry, resolveCwdRegistryProjectNumber } from './session-context-cwd.js'
 
@@ -400,7 +401,7 @@ function resolveSessionWorkspaceAndProjectPair(
 }
 
 export async function resolveCodeModeSessionContext(
-    context: ToolContext,
+    rawContext: ToolContext,
     input: ExecuteCodeInput
 ): Promise<
     | {
@@ -413,6 +414,11 @@ export async function resolveCodeModeSessionContext(
       }
     | { errorResponse: Record<string, unknown> }
 > {
+    const cleanCfg = sanitizeScopeConfigForNetwork(rawContext.config, rawContext.config?.runtime)
+    const context: ToolContext =
+        cleanCfg !== rawContext.config && cleanCfg !== undefined
+            ? { ...rawContext, config: cleanCfg }
+            : rawContext
     const effectiveRegistry = resolveEffectiveProjectRegistry(
         context.config?.projectRegistry,
         context.config?.runtime,

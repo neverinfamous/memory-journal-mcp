@@ -11,6 +11,7 @@ import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
+    sanitizeScopeConfigForNetwork,
     type loadProjectRegistryFromConfig,
 } from '../../../utils/workspace-resolver.js'
 import { isCrossPlatformAbsolutePath } from '../git-workdir.js'
@@ -377,10 +378,11 @@ export function resolveGitHubRegistryScope(
     inputProjectNumber: number | undefined,
     slug?: ParsedRepoSlug
 ): RegistryScopeResolution | { error: true; response: Record<string, unknown> } {
+    const safeCfg = sanitizeScopeConfigForNetwork(context.config, context.config?.runtime)
     const registry = resolveEffectiveProjectRegistry(
-        context.config?.projectRegistry,
-        context.config?.runtime,
-        context.config?.allowedIoRoots
+        safeCfg?.projectRegistry,
+        safeCfg?.runtime,
+        safeCfg?.allowedIoRoots
     )
     let fsMatchedKey: string | undefined
     if (slug?.isFilesystemPath === true) {
@@ -388,7 +390,7 @@ export function resolveGitHubRegistryScope(
             slug,
             registry,
             inputWorkspaceId,
-            context.config?.runtime?.networkTransport === true
+            safeCfg?.runtime?.networkTransport === true
         )
         if ('error' in fsRes) return fsRes
         fsMatchedKey = fsRes.key
@@ -400,7 +402,7 @@ export function resolveGitHubRegistryScope(
         trimmedWs !== undefined && trimmedWs !== '' && trimmedWs !== '*' && !namedDefault
             ? trimmedWs
             : undefined
-    const defaultWsRaw = context.config?.defaultWorkspaceId?.trim()
+    const defaultWsRaw = safeCfg?.defaultWorkspaceId?.trim()
     const configuredDefaultWs =
         defaultWsRaw !== undefined &&
         defaultWsRaw !== '' &&

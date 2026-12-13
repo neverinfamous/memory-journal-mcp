@@ -15,16 +15,20 @@ import {
     isForbiddenProjectKey,
     uniqueWorkspaceForProject,
 } from '../../utils/write-scope.js'
-import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 
 const ISSUE_COMMANDER_WORKFLOWS = new Set(['triage', 'milestone'])
 const PR_COMMANDER_WORKFLOWS = new Set(['summary', 'review', 'dependencies'])
 
 export function resolveFallbackProjectNumber(
-    briefingConfig?: BriefingConfig,
+    rawBriefingConfig?: BriefingConfig,
     runtime?: object | null
 ): string {
+    const briefingConfig = sanitizeScopeConfigForNetwork(rawBriefingConfig, runtime)
     const untrimmedDefaultWs = briefingConfig?.defaultWorkspaceId
     const rawDefaultWs = untrimmedDefaultWs?.trim()
     const num = briefingConfig?.defaultProjectNumber

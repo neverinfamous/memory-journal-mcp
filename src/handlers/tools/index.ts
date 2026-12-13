@@ -68,6 +68,10 @@ import {
 } from './call-guards.js'
 import { getAuthContext } from '../../auth/auth-context.js'
 import { getRequestContext } from '../../utils/request-context.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 
 // Re-export for backward compatibility
 export type { ToolHandlerConfig }
@@ -329,11 +333,12 @@ export async function callTool(
     db: IDatabaseAdapter,
     vectorManager?: VectorSearchManager,
     github?: GitHubIntegration,
-    config?: ToolHandlerConfig,
+    rawConfig?: ToolHandlerConfig,
     progress?: ProgressContext,
     teamDb?: IDatabaseAdapter,
     teamVectorManager?: VectorSearchManager
 ): Promise<unknown> {
+    const config = sanitizeScopeConfigForNetwork(rawConfig, rawConfig?.runtime)
     const elementLimitError = enforceToolInputElementBound(args, config)
     if (elementLimitError !== undefined) return elementLimitError
 
@@ -391,7 +396,14 @@ export async function callTool(
     const result = await runWithProgressContext(runTool, config, progress)
 
     if (!isProjectNamesInjected(result)) {
-        injectProjectNames(result, config?.projectRegistry)
+        injectProjectNames(
+            result,
+            resolveEffectiveProjectRegistry(
+                config?.projectRegistry,
+                config?.runtime,
+                config?.allowedIoRoots
+            )
+        )
     }
     return injectTokenEstimate(result)
 }

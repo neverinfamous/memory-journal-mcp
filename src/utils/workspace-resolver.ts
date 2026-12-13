@@ -1,6 +1,10 @@
 import type { ProjectRegistryEntry, ToolHandlerConfig } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
-import { filterRegistryForNetworkTransport } from './project-registry-guards.js'
+import {
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from './project-registry-guards.js'
+import { getRequestContext } from './request-context.js'
 import { isRecord } from './type-guards.js'
 import { isForbiddenProjectKey } from './workspace-registry-match.js'
 import {
@@ -43,42 +47,115 @@ export function isNetworkTransportRuntime(runtime: unknown): boolean {
     return isRecord(runtime) && runtime['networkTransport'] === true
 }
 
+export function isEffectiveNetworkTransport(runtime?: unknown): boolean {
+    return isNetworkTransportRuntime(runtime) || getRequestContext()?.networkTransport === true
+}
+
 /**
  * Resolve the effective `projectRegistry`, suppressing ambient host `loadProjectRegistryFromConfig()`
- * fallback and filtering entries against `allowedIoRoots` whenever `runtime.networkTransport === true`.
+ * fallback and filtering entries against `allowedIoRoots` whenever `networkTransport` is active.
  */
 export function resolveEffectiveProjectRegistry(
     rawRegistry: Record<string, ProjectRegistryEntry> | undefined,
     runtime?: unknown,
     allowedIoRoots?: readonly string[]
 ): Record<string, ProjectRegistryEntry> | undefined {
-    const isNetwork = isNetworkTransportRuntime(runtime)
+    const isNetwork = isEffectiveNetworkTransport(runtime)
     const candidate = rawRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig())
     return filterRegistryForNetworkTransport(candidate, isNetwork, allowedIoRoots)
+}
+
+interface NetworkSanitizableScope {
+    projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
+    defaultWorkspaceId?: string | undefined
+    defaultProjectNumber?: number | undefined
+    allowedIoRoots?: readonly string[] | undefined
+}
+
+const SANITIZED_SCOPE_CACHE = new WeakMap<
+    object,
+    {
+        roots: readonly string[] | undefined
+        reg: unknown
+        ws: string | undefined
+        proj: number | undefined
+        out: NetworkSanitizableScope
+    }
+>()
+
+/**
+ * Filter `projectRegistry` against `allowedIoRoots` and strip paired out-of-sandbox
+ * `defaultWorkspaceId` / `defaultProjectNumber` whenever network transport is active.
+ */
+export function sanitizeScopeConfigForNetwork<T extends NetworkSanitizableScope>(
+    config: T,
+    runtime?: unknown
+): T
+export function sanitizeScopeConfigForNetwork<T extends NetworkSanitizableScope>(
+    config: T | undefined,
+    runtime?: unknown
+): T | undefined
+export function sanitizeScopeConfigForNetwork(
+    config: NetworkSanitizableScope | undefined,
+    runtime?: unknown
+): NetworkSanitizableScope | undefined {
+    if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
+    const cached = SANITIZED_SCOPE_CACHE.get(config)
+    if (
+        cached !== undefined &&
+        cached.roots === config.allowedIoRoots &&
+        cached.reg === config.projectRegistry &&
+        cached.ws === config.defaultWorkspaceId &&
+        cached.proj === config.defaultProjectNumber
+    ) {
+        return cached.out
+    }
+    const effectiveRegistry = filterRegistryForNetworkTransport(
+        config.projectRegistry,
+        true,
+        config.allowedIoRoots
+    )
+    const stripped = stripRemovedNetworkDefaultScope(
+        config.projectRegistry,
+        effectiveRegistry,
+        config.defaultWorkspaceId,
+        config.defaultProjectNumber
+    )
+    const unchanged =
+        effectiveRegistry === config.projectRegistry &&
+        stripped.defaultWorkspaceId === config.defaultWorkspaceId &&
+        stripped.defaultProjectNumber === config.defaultProjectNumber
+    const out: NetworkSanitizableScope = unchanged
+        ? config
+        : {
+              ...config,
+              projectRegistry: effectiveRegistry,
+              defaultWorkspaceId: stripped.defaultWorkspaceId,
+              defaultProjectNumber: stripped.defaultProjectNumber,
+          }
+    SANITIZED_SCOPE_CACHE.set(config, {
+        roots: config.allowedIoRoots,
+        reg: config.projectRegistry,
+        ws: config.defaultWorkspaceId,
+        proj: config.defaultProjectNumber,
+        out,
+    })
+    return out
 }
 
 export function resolveProjectContext(
     input: ResolutionInput,
     config?: WorkspaceResolverConfig
 ): ResolvedContext {
-    const isNetwork = isNetworkTransportRuntime(config?.runtime)
-    const effectiveRegistry = resolveEffectiveProjectRegistry(
-        config?.projectRegistry,
-        config?.runtime,
-        config?.allowedIoRoots
-    )
-    const scopedConfig =
-        isNetwork && config !== undefined
-            ? {
-                  ...config,
-                  ...(effectiveRegistry !== undefined
-                      ? { projectRegistry: effectiveRegistry }
-                      : {}),
-              }
-            : config
-    if (isNetwork && scopedConfig !== undefined && effectiveRegistry === undefined) {
-        delete scopedConfig.projectRegistry
-    }
+    const isNetwork = isEffectiveNetworkTransport(config?.runtime)
+    const scopedConfig = sanitizeScopeConfigForNetwork(config, config?.runtime)
+    const effectiveRegistry = isNetwork
+        ? scopedConfig?.projectRegistry
+        : resolveEffectiveProjectRegistry(
+              config?.projectRegistry,
+              config?.runtime,
+              config?.allowedIoRoots
+          )
     return resolveProjectContextWithRegistry(
         input,
         scopedConfig,
@@ -127,19 +204,20 @@ export function resolveCliQueryScope(
     requestedProject: number | undefined,
     config?: WorkspaceResolverConfig
 ): { workspaceId: string; projectNumber?: number } {
-    const workspaceId = resolveWorkspaceId(explicitWorkspaceId, requestedProject, config)
+    const scopedCfg = sanitizeScopeConfigForNetwork(config, config?.runtime)
+    const workspaceId = resolveWorkspaceId(explicitWorkspaceId, requestedProject, scopedCfg)
     if (requestedProject !== undefined) {
         return { workspaceId, projectNumber: requestedProject }
     }
-    if (workspaceId.toLowerCase() === 'default' && config?.defaultProjectNumber !== undefined) {
+    if (workspaceId.toLowerCase() === 'default' && scopedCfg?.defaultProjectNumber !== undefined) {
         const registry = resolveEffectiveProjectRegistry(
-            config.projectRegistry,
-            config.runtime,
-            config.allowedIoRoots
+            scopedCfg.projectRegistry,
+            scopedCfg.runtime,
+            scopedCfg.allowedIoRoots
         )
         const safeProject = resolveOwnedConfigDefaultProject(
-            parseConfiguredDefaultWs(config),
-            config,
+            parseConfiguredDefaultWs(scopedCfg),
+            scopedCfg,
             workspaceId,
             registry
         )
@@ -165,17 +243,28 @@ export function resolveAutoPruneScope(
         allowedIoRoots?: readonly string[]
     }
 ): { workspaceId: string; projectNumber?: number } {
+    const isNetwork = isEffectiveNetworkTransport(options?.runtime)
     const effectiveRegistry = resolveEffectiveProjectRegistry(
         projectRegistry,
         options?.runtime,
         options?.allowedIoRoots
     )
-    const trimmedWs = defaultWorkspaceId?.trim()
+    const stripped = isNetwork
+        ? stripRemovedNetworkDefaultScope(
+              projectRegistry,
+              effectiveRegistry,
+              defaultWorkspaceId,
+              defaultProjectNumber
+          )
+        : { defaultWorkspaceId, defaultProjectNumber }
+    const effDefaultWs = stripped.defaultWorkspaceId
+    const effDefaultProj = stripped.defaultProjectNumber
+    const trimmedWs = effDefaultWs?.trim()
     if (
-        defaultWorkspaceId !== undefined &&
+        effDefaultWs !== undefined &&
         trimmedWs !== undefined &&
         trimmedWs !== '' &&
-        isForbiddenProjectKey(defaultWorkspaceId)
+        isForbiddenProjectKey(effDefaultWs)
     ) {
         throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${trimmedWs}'`)
     }
@@ -183,14 +272,14 @@ export function resolveAutoPruneScope(
         trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined
     const scopeConfig: WorkspaceResolverConfig = {
         ...(concreteDefaultWs !== undefined ? { defaultWorkspaceId: concreteDefaultWs } : {}),
-        ...(defaultProjectNumber !== undefined ? { defaultProjectNumber } : {}),
+        ...(effDefaultProj !== undefined ? { defaultProjectNumber: effDefaultProj } : {}),
         ...(effectiveRegistry !== undefined ? { projectRegistry: effectiveRegistry } : {}),
         ...(options?.runtime !== undefined ? { runtime: options.runtime } : { runtime: null }),
     }
     const resolved = resolveProjectContext(
         {
             ...(concreteDefaultWs !== undefined ? { workspace_id: concreteDefaultWs } : {}),
-            ...(defaultProjectNumber !== undefined ? { project_number: defaultProjectNumber } : {}),
+            ...(effDefaultProj !== undefined ? { project_number: effDefaultProj } : {}),
         },
         scopeConfig
     )

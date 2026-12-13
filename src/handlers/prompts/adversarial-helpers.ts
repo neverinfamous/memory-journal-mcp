@@ -9,7 +9,10 @@ import {
     resourceWorkspace,
     type BriefingConfig,
 } from '../resources/shared.js'
-import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
@@ -188,13 +191,14 @@ export function buildSubagentProtocolGuidance(mode: 'code' | 'general' = 'code')
 function resolvePriorScopeProject(
     priorWorkspace: string,
     hasExplicitTarget: boolean,
-    briefingConfig: BriefingConfig | undefined,
+    rawBriefingConfig: BriefingConfig | undefined,
     explicitProjectNumber: number | undefined,
     rawTargetOrTopic: string | undefined,
     placeholder: '{target}' | '{topic}',
     unmatchedTargetDefaultsToDefault: boolean,
     runtime?: object | null
 ): { priorProjectNumber: number | undefined; isUnregisteredDefault: boolean } {
+    const briefingConfig = sanitizeScopeConfigForNetwork(rawBriefingConfig, runtime)
     const registry = resolveEffectiveProjectRegistry(
         briefingConfig?.projectRegistry,
         runtime,

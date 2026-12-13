@@ -45,13 +45,7 @@ import {
 
 const ALLOWED_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
 
-function parseAuditResourceQueryScope(
-    uri: string,
-    runtime?: object | null
-): {
-    workspaceId?: string
-    projectNumber?: number
-} {
+export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof extractAuditScopeFromUriDetails> {
     parseAllowedResourceQuery(uri, ALLOWED_AUDIT_QUERY_KEYS, 'memory://audit')
     const details = extractAuditScopeFromUriDetails(uri)
     if (details.explicitBlankWorkspace === true || details.explicitInvalidWorkspace === true) {
@@ -67,20 +61,18 @@ function parseAuditResourceQueryScope(
             `Invalid project_number query parameter '${sanitizeDisplayIdentifier(details.rawProjectParam ?? '', 64)}': expected canonical non-negative integer.`
         )
     }
+    return details
+}
+
+function parseAuditResourceQueryScope(uri: string, runtime?: object | null): { workspaceId?: string; projectNumber?: number } {
+    const details = validateAuditResourceQueryParams(uri)
     const scopeFilter = applyActiveSessionScopeFallback(
-        details.scope,
-        undefined,
-        details.explicitWildcardWorkspace,
-        runtime,
-        details.explicitInvalidProject
+        details.scope, undefined, details.explicitWildcardWorkspace, runtime, details.explicitInvalidProject
     )
+    const proj = details.explicitZeroProject === true ? 0 : scopeFilter.projectNumber
     return {
         ...(scopeFilter.workspaceId !== undefined ? { workspaceId: scopeFilter.workspaceId } : {}),
-        ...(details.explicitZeroProject === true
-            ? { projectNumber: 0 }
-            : scopeFilter.projectNumber !== undefined
-              ? { projectNumber: scopeFilter.projectNumber }
-              : {}),
+        ...(proj !== undefined ? { projectNumber: proj } : {}),
     }
 }
 

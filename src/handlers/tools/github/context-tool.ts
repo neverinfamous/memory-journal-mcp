@@ -4,6 +4,7 @@ import type { GitHubIntegration } from '../../../github/github-integration/index
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { fenceNonCanonicalRefOrKey, sanitizeRemoteUrl } from '../../../utils/security-utils.js'
 import { GitHubContextOutputSchema } from './schemas.js'
+import { sanitizeScopeConfigForNetwork } from '../../../utils/workspace-resolver.js'
 import {
     fenceIssueMilestone,
     githubOwnerRepoParseFields,
@@ -40,7 +41,8 @@ async function executeGitHubContext(
     let targetGithub: GitHubIntegration
     let target: { owner: string; repo: string } | undefined
     let skipLocalGit = false
-    const configuredWs = context.config?.defaultWorkspaceId?.trim()
+    const safeCfg = sanitizeScopeConfigForNetwork(context.config, context.config?.runtime)
+    const configuredWs = safeCfg?.defaultWorkspaceId?.trim()
     const hasConcreteDefaultWs =
         configuredWs !== undefined &&
         configuredWs !== '' &&

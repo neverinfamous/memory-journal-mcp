@@ -11,7 +11,7 @@ import { z } from 'zod'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import { getPrompt } from '../handlers/prompts/index.js'
 import { auditOperation } from '../audit/interceptor.js'
-import { extractAuditScopeFromArgs } from '../audit/audit-query-helpers.js'
+import { extractAuditScopeFromPromptArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
 import {
@@ -374,7 +374,7 @@ function createPromptCallback(
                 forceAudit,
                 capabilities: promptDef.capabilities,
                 runtime,
-                ...extractAuditScopeFromArgs(providedArgs, undefined, runtime),
+                ...extractAuditScopeFromPromptArgs(promptDef.name, providedArgs, undefined, runtime),
             }
         )
     }

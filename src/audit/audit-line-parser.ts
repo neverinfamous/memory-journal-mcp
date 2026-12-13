@@ -1,5 +1,7 @@
+import { methodTokens } from '../codemode/method-tokens.js'
+import { projectAliasTarget } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
-import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
+import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isRecord } from '../utils/type-guards.js'
@@ -279,6 +281,16 @@ const PROJECT_REGISTRY_NAMED_TOOLS = new Set([
     'delete_project',
     'get_project',
 ])
+const PROJECT_REGISTRY_PREFIX_TOKENS = new Set(['mj', 'core', 'admin', 'projects'])
+const PROJECT_REGISTRY_SHORT_VERBS = new Set(['register', 'update', 'delete', 'get'])
+const PROJECT_REGISTRY_NAME_KEYS = [
+    'name',
+    'project_name',
+    'projectName',
+    'project',
+    'Project',
+    'repo',
+] as const
 const PROJECT_REGISTRY_HINT_KEYS = [
     'absolute_path',
     'absolutePath',
@@ -288,13 +300,30 @@ const PROJECT_REGISTRY_HINT_KEYS = [
     'auditProfile',
 ] as const
 
+function isNumericProjValue(val: unknown): boolean {
+    if (typeof val === 'number') return true
+    if (typeof val !== 'string') return false
+    return parsePositiveProjectNumber(val) !== undefined || /^-?\d+$/.test(val.trim())
+}
+
 export function isProjectRegistryNamedCall(
     rec: Record<string, unknown>,
     toolName?: string
 ): boolean {
     if (toolName !== undefined) {
-        const normalized = toolName.trim().replace(/^mj_(?:admin_)?/i, '')
-        return PROJECT_REGISTRY_NAMED_TOOLS.has(normalized)
+        if (projectAliasTarget(toolName) === 'get_project') return true
+        const tokens = methodTokens(toolName)
+        const hadProjectsNs =
+            tokens[0] === 'projects' || (tokens[0] === 'mj' && tokens[1] === 'projects')
+        let start = 0
+        while (start < tokens.length - 1 && PROJECT_REGISTRY_PREFIX_TOKENS.has(tokens[start] ?? '')) {
+            start += 1
+        }
+        const key = tokens.slice(start).join('_')
+        return (
+            PROJECT_REGISTRY_NAMED_TOOLS.has(key) ||
+            (hadProjectsNs && PROJECT_REGISTRY_SHORT_VERBS.has(key))
+        )
     }
     return (
         Object.hasOwn(rec, 'name') &&
@@ -308,11 +337,30 @@ export function extractProjectRegistryNamedWorkspace(
     | { kind: 'absent' }
     | { kind: 'invalid' }
     | { kind: 'valid'; workspaceId: string; overlong?: boolean } {
-    const rawName = Object.hasOwn(rec, 'name') ? rec['name'] : undefined
-    if (rawName === undefined) return { kind: 'absent' }
-    if (typeof rawName !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(rawName)) return { kind: 'invalid' }
-    const trimmed = rawName.trim()
-    if (trimmed === '' || trimmed === '*' || isForbiddenProjectKey(rawName)) return { kind: 'invalid' }
+    const candidates: unknown[] = []
+    for (const k of PROJECT_REGISTRY_NAME_KEYS) {
+        if (Object.hasOwn(rec, k) && rec[k] !== undefined) {
+            if ((k === 'project' || k === 'Project') && isNumericProjValue(rec[k])) continue
+            candidates.push(rec[k])
+        }
+    }
+    if (Object.hasOwn(rec, 'id') && rec['id'] !== undefined && !isNumericProjValue(rec['id'])) {
+        candidates.push(rec['id'])
+    }
+    if (candidates.length === 0) return { kind: 'absent' }
+    let agreed: string | undefined
+    let overlong = false
+    for (const rawVal of candidates) {
+        if (typeof rawVal !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(rawVal)) return { kind: 'invalid' }
+        const trimmed = rawVal.trim()
+        if (trimmed === '' || trimmed === '*' || isForbiddenProjectKey(rawVal)) return { kind: 'invalid' }
+        const cleaned = sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255)
+        if (agreed !== undefined && agreed.toLowerCase() !== cleaned.toLowerCase()) {
+            return { kind: 'invalid' }
+        }
+        agreed = cleaned
+        if (rawVal.length > 255) overlong = true
+    }
     const rawNew =
         Object.hasOwn(rec, 'new_name') && rec['new_name'] !== undefined
             ? rec['new_name']
@@ -327,16 +375,34 @@ export function extractProjectRegistryNamedWorkspace(
             rawNew.trim() === '' ||
             rawNew.trim() === '*' ||
             isForbiddenProjectKey(rawNew) ||
-            rawNew.trim().toLowerCase() !== trimmed.toLowerCase()
+            rawNew.trim().toLowerCase() !== agreed?.toLowerCase()
         ) {
             return { kind: 'invalid' }
         }
     }
-    return {
-        kind: 'valid',
-        workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255),
-        ...(rawName.length > 255 ? { overlong: true } : {}),
+    return agreed !== undefined
+        ? { kind: 'valid', workspaceId: agreed, ...(overlong ? { overlong: true } : {}) }
+        : { kind: 'invalid' }
+}
+
+export function extractProjectRegistryNamedProject(
+    rec: Record<string, unknown>
+): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; projectNumber: number } {
+    const vals: unknown[] = []
+    for (const k of ['project', 'Project', 'id'] as const) {
+        if (Object.hasOwn(rec, k) && rec[k] !== undefined && isNumericProjValue(rec[k])) {
+            vals.push(rec[k])
+        }
     }
+    if (vals.length === 0) return { kind: 'absent' }
+    let agreed: number | undefined
+    for (const v of vals) {
+        const parsed = parsePositiveProjectNumber(v)
+        if (parsed === undefined) return { kind: 'invalid' }
+        if (agreed !== undefined && agreed !== parsed) return { kind: 'invalid' }
+        agreed = parsed
+    }
+    return agreed !== undefined ? { kind: 'valid', projectNumber: agreed } : { kind: 'invalid' }
 }
 
 const MEMORY_URI_ROOT_PREFIXES = new Set([

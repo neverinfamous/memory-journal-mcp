@@ -1,8 +1,10 @@
 import type { ToolContext } from '../../../types/index.js'
 import {
     findCanonicalRegistryKey,
+    resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
     resolveWorkspaceId,
+    sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import { normalizeProjectFields } from '../schemas/hallucination-healer-scope.js'
@@ -59,7 +61,14 @@ function cloneAndNormalizeContainer(
         return container
     }
     const cloned: Record<string, unknown> = { ...container }
-    normalizeProjectFields(cloned, config?.projectRegistry)
+    normalizeProjectFields(
+        cloned,
+        resolveEffectiveProjectRegistry(
+            config?.projectRegistry,
+            config?.runtime,
+            config?.allowedIoRoots
+        )
+    )
     return cloned
 }
 
@@ -98,7 +107,11 @@ function normalizeRepoOrWorkspaceRaw(
 ): string {
     const trimmed = rawWs.trim()
     if (trimmed === '*' || !REPO_ALIAS_KEYS.has(key)) return trimmed
-    const registry = config?.projectRegistry
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
     const directKey = findCanonicalRegistryKey(trimmed, registry)
     if (directKey !== undefined) return directKey
     if (trimmed.includes('/') || trimmed.includes('\\')) {
@@ -112,8 +125,9 @@ function normalizeRepoOrWorkspaceRaw(
 
 function resolveWorkspaceFromContainers(
     containers: Record<string, unknown>[],
-    config: ToolContext['config']
+    rawConfig: ToolContext['config']
 ): string | undefined {
+    const config = sanitizeScopeConfigForNetwork(rawConfig, rawConfig?.runtime)
     if (containers.length === 0) {
         return resolveWorkspaceId(undefined, undefined, config)
     }
@@ -153,7 +167,11 @@ function collectUnmergedAliasWorkspaces(
     config: ToolContext['config'],
     addCandidate: (ws: string | undefined) => void
 ): void {
-    const registry = config?.projectRegistry
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
     for (const container of containers) {
         const destRaw = container['target_workspace_id'] ?? container['targetWorkspaceId']
         if (typeof destRaw === 'string' && destRaw.trim() !== '') {

@@ -21,6 +21,7 @@ import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 import type { AuditLogger } from '../../audit/index.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { sanitizeScopeConfigForNetwork } from '../../utils/workspace-resolver.js'
 
 function isAuditLoggerLike(val: unknown): val is AuditLogger {
     return isRecord(val) && typeof val['logDenial'] === 'function'
@@ -114,8 +115,9 @@ export function getPrompt(
     const auditLogger = isAuditLoggerLike(rawAuditLogger) ? rawAuditLogger : undefined
     enforceAccessBoundary(name, 'prompt', prompt.capabilities, auditLogger)
 
+    const safeBriefingConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
     return Promise.resolve().then(() =>
-        prompt.handler(args, db, teamDb, github, briefingConfig, runtime)
+        prompt.handler(args, db, teamDb, github, safeBriefingConfig, runtime)
     )
 }
 

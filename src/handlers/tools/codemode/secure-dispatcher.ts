@@ -439,7 +439,14 @@ async function invokeToolWithGuards(
             ? await auditInterceptor.around(tool.name, argsRecord, () => metricsWrapped(argsRecord))
             : await metricsWrapped(argsRecord)
 
-    injectProjectNames(result, sessionContext.config?.projectRegistry)
+    injectProjectNames(
+        result,
+        resolveEffectiveProjectRegistry(
+            sessionContext.config?.projectRegistry,
+            sessionContext.config?.runtime,
+            sessionContext.config?.allowedIoRoots
+        )
+    )
     notifySubscriptionsIfMutated(tool, argsRecord, result, sessionContext)
     return result
 }

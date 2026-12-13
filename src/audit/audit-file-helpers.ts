@@ -15,6 +15,7 @@ import {
 } from './audit-filter-helpers.js'
 import {
     extractBatchArgsScope,
+    extractProjectRegistryNamedProject,
     extractProjectRegistryNamedWorkspace,
     isProjectRegistryNamedCall,
 } from './audit-batch-scope.js'
@@ -26,11 +27,14 @@ import {
 import {
     applyActiveSessionScopeFallback,
     extractAuditScopeFromArgs,
+    extractAuditScopeFromPromptArgs,
     extractAuditScopeFromUriDetails,
     extractRawProjectArgClass,
     extractRawWorkspaceArgClass,
     hasUriScopeFallbackSuppression,
+    isPromptDispatchToolName,
     parseAuditLine,
+    resolvePromptDispatchTargetName,
     type AuditScopeMetadata,
 } from './audit-query-helpers.js'
 
@@ -350,6 +354,7 @@ function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: st
         (hasBatch && (batchScope.anyInvalidWs === true || batchScope.suppressedMalformedOrOversized === true))
     const hasExplicitProj =
         extractRawProjectArgClass(rec, hasBatch).kind !== 'absent' ||
+        (isNamedProjCall && extractProjectRegistryNamedProject(rec).kind !== 'absent') ||
         (hasBatch &&
             (batchScope.projectNumber !== undefined ||
                 batchScope.explicitZeroProject ||
@@ -357,6 +362,28 @@ function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: st
                 batchScope.hasPartialProj === true ||
                 batchScope.suppressedMalformedOrOversized === true))
     return { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall }
+}
+
+function resolveTargetMemoryUri(
+    toolName: string,
+    args: unknown,
+    canTargetResource: boolean,
+    sensitiveTarget: string | undefined,
+    isNamedProj: boolean
+): string | undefined {
+    const allowBareBriefing = !isNamedProj && resourceFallbackToolNames.has(toolName)
+    const rawArgUri =
+        !isNamedProj && (canTargetResource || sensitiveTarget !== undefined)
+            ? findMemoryUriInArgs(args, allowBareBriefing)
+            : undefined
+    return (
+        rawArgUri ??
+        (sensitiveTarget !== undefined && /^memory:\/\//i.test(sensitiveTarget)
+            ? `memory://${sensitiveTarget.slice('memory://'.length)}`
+            : /^memory:\/\//i.test(toolName)
+              ? `memory://${toolName.slice('memory://'.length)}`
+              : undefined)
+    )
 }
 
 export function resolveToolCallAuditScope(
@@ -367,16 +394,11 @@ export function resolveToolCallAuditScope(
     reqCtx: ReturnType<typeof getRequestContext>,
     runtime?: object | null
 ): AuditScopeMetadata {
-    const allowBareBriefing = resourceFallbackToolNames.has(toolName)
-    const rawArgUri =
-        canTargetResource || sensitiveTarget !== undefined ? findMemoryUriInArgs(args, allowBareBriefing) : undefined
-    const uriTarget =
-        rawArgUri ??
-        (sensitiveTarget !== undefined && /^memory:\/\//i.test(sensitiveTarget)
-            ? `memory://${sensitiveTarget.slice('memory://'.length)}`
-            : /^memory:\/\//i.test(toolName)
-              ? `memory://${toolName.slice('memory://'.length)}`
-              : undefined)
+    if (isPromptDispatchToolName(toolName)) {
+        return extractAuditScopeFromPromptArgs(resolvePromptDispatchTargetName(toolName, args), args, reqCtx, runtime)
+    }
+    const isNamedProj = isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
+    const uriTarget = resolveTargetMemoryUri(toolName, args, canTargetResource, sensitiveTarget, isNamedProj)
     if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime, false, toolName)
     const uriDetails = extractAuditScopeFromUriDetails(uriTarget)
     const uriScope = uriDetails.scope
@@ -419,7 +441,7 @@ export function resolveToolCallAuditScope(
         droppedUriCounterpart ||
         hasExplicitInvalidWs ||
         hasOverlongWs ||
-        (isNamedProjCall && !hasExplicitProj) ||
+        isNamedProjCall ||
         (hasBatch && batchScope.suppressFallback) ||
         (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
         (!hasExplicitWs && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))
