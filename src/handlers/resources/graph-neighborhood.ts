@@ -62,7 +62,7 @@ function resolveGraphWorkspace(
     context: ResourceContext,
     repo: string | undefined
 ): { ws: string; unresolvedRepo?: string } {
-    if (repo === undefined || repo.trim() === '') return { ws: resourceWorkspace(context) }
+    if (repo === undefined) return { ws: resourceWorkspace(context) }
     const trimmed = repo.trim()
     if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
         throw new ProtocolError(

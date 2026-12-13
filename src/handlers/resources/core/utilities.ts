@@ -11,6 +11,7 @@ import {
 } from '../../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import {
+    parseAllowedResourceQuery,
     resourceProjectNumber,
     resourceWorkspace,
     withResourceTokenMeta,
@@ -193,6 +194,8 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
     }
 }
 
+const EMPTY_UTILITY_QUERY_KEYS = new Set<string>()
+
 export const rulesResource: InternalResourceDef = {
     uri: 'memory://rules',
     name: 'Rules File',
@@ -201,7 +204,8 @@ export const rulesResource: InternalResourceDef = {
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
     annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
-    handler: async (_uri: string, context: ResourceContext): Promise<ResourceResult> => {
+    handler: async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://rules')
         const rawRulesPath = context.briefingConfig?.rulesFilePath ?? process.env['RULES_FILE_PATH']
         const rulesPath = rawRulesPath?.trim()
         if (!rulesPath) {
@@ -252,7 +256,8 @@ export const workflowsResource: InternalResourceDef = {
     mimeType: 'application/json',
     icons: [ICON_BRIEFING],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext): ResourceResult => {
+    handler: (uri: string, context: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://workflows')
         // Prefer briefingConfig.workflowSummary (set via CLI --workflow-summary or
         // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in src/cli/server-options-builder.ts). Fall back to env var
         // for callers that don't pass a briefingConfig (e.g., tests, direct readResource).

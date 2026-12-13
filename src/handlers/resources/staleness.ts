@@ -9,6 +9,7 @@ import type {
 } from './shared.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     safeDecodeUriSegment,
     sliceUntrustedInline,
     withResourceTokenMeta,
@@ -128,7 +129,10 @@ function findLatestByProjectCaseInsensitive(
     return undefined
 }
 
-function handleStalenessOverviewResource(_uri: string, context: ResourceContext): ResourceResult {
+const EMPTY_STALENESS_QUERY_KEYS = new Set<string>()
+
+function handleStalenessOverviewResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_STALENESS_QUERY_KEYS, 'memory://staleness')
     try {
         const registry =
             context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
@@ -254,6 +258,7 @@ function countRecentWeekEntries(
 }
 
 function handleProjectStalenessResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_STALENESS_QUERY_KEYS, 'memory://staleness/{project_number}')
     try {
         const projectNumber = parseStalenessProjectNumber(uri)
 

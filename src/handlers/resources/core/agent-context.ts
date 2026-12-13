@@ -118,7 +118,11 @@ function resolveExplicitTarget(
     return { workspaceId: trimmed }
 }
 
-function formatUnresolvedAgentContext(trimmedRepo: string, context: ResourceContext): ResourceResult {
+function formatUnresolvedAgentContext(
+    trimmedRepo: string,
+    context: ResourceContext,
+    uri?: string
+): ResourceResult {
     const safeRepo = sanitizeDisplayIdentifier(trimmedRepo)
     const listHint = resolveToolHintName(
         context?.filterConfig,
@@ -132,12 +136,14 @@ function formatUnresolvedAgentContext(trimmedRepo: string, context: ResourceCont
             ? `Use ${listHint} (or the project registry) to find the correct repo`
             : 'Check the project registry to find the correct repo'
     const instructionsText = `'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read memory://agent-context/{repo}.`
+    const invalidSessionLines = uri !== undefined ? validateInvalidSessionIdLine(uri) : []
     return {
         data: [
             `Project: ${formatYamlIdentifier(safeRepo)}`,
             'Project Number: unresolved',
             'Workspace ID: unresolved',
             `Instructions: ${JSON.stringify(instructionsText)}`,
+            ...invalidSessionLines,
         ].join('\n'),
     }
 }
@@ -172,10 +178,10 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
     let workspaceId: string
     let projectNumber: number | undefined
-    if (trimmedRepo !== undefined && trimmedRepo !== '') {
-        const target = resolveExplicitTarget(trimmedRepo, config, fallbackRegistry)
+    if (rawRepo !== undefined) {
+        const target = resolveExplicitTarget(trimmedRepo ?? '', config, fallbackRegistry)
         if (target.unresolvedRepo !== undefined) {
-            return formatUnresolvedAgentContext(target.unresolvedRepo, context)
+            return formatUnresolvedAgentContext(target.unresolvedRepo, context, uri)
         }
         workspaceId = target.workspaceId ?? 'default'
         projectNumber = target.projectNumber
@@ -221,6 +227,22 @@ const MAX_SESSION_ID_LENGTH = 128
 // eslint-disable-next-line no-control-regex -- explicit C0/C1 control-character validation on untrusted query param
 const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/
 
+function validateInvalidSessionIdLine(uri: string): string[] {
+    const rawQuery = extractQueryString(uri)
+    if (rawQuery === undefined) return []
+    const rawParam = new URLSearchParams(rawQuery).get('session_id')
+    if (rawParam === null) return []
+    const sessionId = rawParam.trim()
+    if (
+        sessionId === '' ||
+        sessionId.length > MAX_SESSION_ID_LENGTH ||
+        SESSION_ID_CONTROL_CHAR_RE.test(sessionId)
+    ) {
+        return ['Session Entries: invalid session_id']
+    }
+    return []
+}
+
 /**
  * [INTENT] After context compaction an agent loses the ids of entries it already wrote, so it
  * cannot link new entries to them. `?session_id=<id>` lists them (newest first) with link degrees.
@@ -228,19 +250,19 @@ const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/
 function buildSessionEntryLines(uri: string, context: ResourceContext, workspaceId: string): string[] {
     const rawQuery = extractQueryString(uri)
     if (rawQuery === undefined) return []
-    const sessionId = new URLSearchParams(rawQuery).get('session_id')?.trim()
-    const db = context?.db
+    const rawParam = new URLSearchParams(rawQuery).get('session_id')
+    if (rawParam === null) return []
+    const sessionId = rawParam.trim()
     if (
-        sessionId === undefined ||
         sessionId === '' ||
-        db === undefined ||
-        db === null ||
-        typeof db.getEntriesBySession !== 'function'
+        sessionId.length > MAX_SESSION_ID_LENGTH ||
+        SESSION_ID_CONTROL_CHAR_RE.test(sessionId)
     ) {
-        return []
-    }
-    if (sessionId.length > MAX_SESSION_ID_LENGTH || SESSION_ID_CONTROL_CHAR_RE.test(sessionId)) {
         return ['Session Entries: invalid session_id']
+    }
+    const db = context?.db
+    if (db === undefined || db === null || typeof db.getEntriesBySession !== 'function') {
+        return []
     }
     try {
         const entries = db.getEntriesBySession(sessionId, SESSION_ENTRY_LIMIT, workspaceId)

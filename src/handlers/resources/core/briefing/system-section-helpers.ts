@@ -107,13 +107,11 @@ export function parseGitCommitLines(
         .filter(Boolean)
 
     const cap = Math.max(1, commitCount)
-    const velocityWindow = Math.min(lines.length, cap)
     let highImpact = 0
     let lowImpact = 0
 
     const filteredCommits: GitHistorySummary['commits'] = []
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i] ?? ''
+    for (const line of lines) {
         const usesUs = line.includes('\x1f')
         const parts = usesUs ? line.split('\x1f') : line.split('|')
         const rawHash = (parts[0] ?? '').trim()
@@ -133,7 +131,7 @@ export function parseGitCommitLines(
         const typeMatch = /^([a-zA-Z]+)(?:\([^)]+\))?(!)?:/i.exec(subject)
         const commitType = typeMatch?.[1]?.toLowerCase()
         const isBreaking = Boolean(typeMatch?.[2])
-        if (i < velocityWindow) {
+        if (filteredCommits.length < cap && !isBadgeNoiseCommitSubject(subject)) {
             const isHigh =
                 impactTrailer !== undefined
                     ? impactTrailer >= 0.7 || isBreaking
@@ -143,8 +141,6 @@ export function parseGitCommitLines(
             } else {
                 lowImpact++
             }
-        }
-        if (filteredCommits.length < cap && !isBadgeNoiseCommitSubject(subject)) {
             const clippedSubject = clipPreview(subject, MAX_COMMIT_SUBJECT_LEN)
             filteredCommits.push({
                 hash,
@@ -159,7 +155,7 @@ export function parseGitCommitLines(
 
     return {
         stats: {
-            total: velocityWindow,
+            total: filteredCommits.length,
             highImpact,
             lowImpact,
             avgConfidence: 1.0,

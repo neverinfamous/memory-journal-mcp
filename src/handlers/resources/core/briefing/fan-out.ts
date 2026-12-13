@@ -32,7 +32,9 @@ export interface FanOutGate {
     readonly githubStarted: () => void
     /** Called by `buildBriefingSystemSummary` once `git log`/fs probes have started (idempotent). */
     readonly systemStarted: () => void
-    /** Resolve when both sections signalled or the cap elapsed, whichever comes first. */
+    /** Called by `loadBriefingAuditAssuranceAsync` once `git`/cache probes have started (idempotent). */
+    readonly auditStarted: () => void
+    /** Resolve when tracked sections signalled or the cap elapsed, whichever comes first. */
     readonly wait: () => Promise<void>
 }
 
@@ -40,15 +42,26 @@ export interface FanOutGate {
  * Create a bounded gate so cold-cache repo resolution can start its subprocesses before the
  * synchronous SQLite block monopolizes the event loop.
  */
-export function createFanOutGate(capMs: number = FAN_OUT_WARMUP_CAP_MS): FanOutGate {
+export function createFanOutGate(
+    capMs: number = FAN_OUT_WARMUP_CAP_MS,
+    options?: { trackAudit?: boolean }
+): FanOutGate {
     let resolveGithub: () => void = () => undefined
     let resolveSystem: () => void = () => undefined
+    let resolveAudit: () => void = () => undefined
     const githubReady = new Promise<void>((resolve) => {
         resolveGithub = resolve
     })
     const systemReady = new Promise<void>((resolve) => {
         resolveSystem = resolve
     })
+    const auditReady = new Promise<void>((resolve) => {
+        resolveAudit = resolve
+    })
+    const tracked =
+        options?.trackAudit === true
+            ? [githubReady, systemReady, auditReady]
+            : [githubReady, systemReady]
     const wait = async (): Promise<void> => {
         await yieldForAsyncFanOut()
         let timer: NodeJS.Timeout | undefined
@@ -57,7 +70,7 @@ export function createFanOutGate(capMs: number = FAN_OUT_WARMUP_CAP_MS): FanOutG
             timer.unref()
         })
         try {
-            await Promise.race([Promise.all([githubReady, systemReady]).then(() => undefined), capped])
+            await Promise.race([Promise.all(tracked).then(() => undefined), capped])
         } finally {
             // [SIDE-EFFECT] Always clear the cap timer so warm-cache reads leave no pending handles.
             if (timer !== undefined) clearTimeout(timer)
@@ -69,6 +82,9 @@ export function createFanOutGate(capMs: number = FAN_OUT_WARMUP_CAP_MS): FanOutG
         },
         systemStarted: () => {
             resolveSystem()
+        },
+        auditStarted: () => {
+            resolveAudit()
         },
         wait,
     }
@@ -132,58 +148,52 @@ export function settleBriefingSystemSection(
     return buildFallbackSystemContext(config, journalWorkspaceId, filterConfig)
 }
 
-async function buildSystemAndAuditAsync(
-    context: ResourceContext,
-    config: typeof DEFAULT_BRIEFING_CONFIG,
-    systemRepoPath: string | null | undefined,
-    journalWorkspaceId: string,
-    onFanOutStarted: () => void
-): Promise<{
-    system: SystemContext
-    auditAssurance: BriefingAuditAssurance | undefined
-}> {
-    let system: SystemContext
-    try {
-        const rawSystem = await buildBriefingSystemSummary(
-            config,
-            context.filterConfig,
-            systemRepoPath,
-            context.resourceCount,
-            journalWorkspaceId,
-            { lite: true, onFanOutStarted }
-        )
-        system = settleBriefingSystemSection(
-            { status: 'fulfilled', value: rawSystem },
-            config,
-            journalWorkspaceId,
-            context.filterConfig
-        )
-    } catch (reason: unknown) {
-        system = settleBriefingSystemSection(
-            { status: 'rejected', reason },
-            config,
-            journalWorkspaceId,
-            context.filterConfig
-        )
-    }
-    const auditAssurance = await loadBriefingAuditAssuranceAsync({
-        db: context.db,
-        workspaceId: journalWorkspaceId,
-        config,
-        repoRoot: systemRepoPath,
-        headHashHint: system.gitHistory?.commits[0]?.hash,
-        networkTransport: context.runtime?.networkTransport,
+export function settleBriefingAuditSection(
+    auditSettled: PromiseSettledResult<BriefingAuditAssurance | undefined>
+): BriefingAuditAssurance | undefined {
+    if (auditSettled.status === 'fulfilled') return auditSettled.value
+    logger.warning('Briefing Assurance section failed (degraded)', {
+        module: 'BRIEFING',
+        operation: 'audit-assurance',
+        error:
+            auditSettled.reason instanceof Error
+                ? auditSettled.reason.message
+                : String(auditSettled.reason),
     })
-    return { system, auditAssurance }
+    return undefined
+}
+
+async function reloadAssuranceForResolvedWorkspaceAsync(params: {
+    context: ResourceContext
+    config: typeof DEFAULT_BRIEFING_CONFIG
+    registry?: typeof DEFAULT_BRIEFING_CONFIG.projectRegistry
+    resolvedWorkspaceId: string
+    systemRepoPath: string | null | undefined
+    system: SystemContext
+}): Promise<BriefingAuditAssurance | undefined> {
+    const [settled] = await Promise.allSettled([
+        loadBriefingAuditAssuranceAsync({
+            db: params.context.db,
+            workspaceId: params.resolvedWorkspaceId,
+            config: params.config,
+            ...(params.registry !== undefined ? { registry: params.registry } : {}),
+            repoRoot: params.systemRepoPath,
+            headHashHint: params.system.gitHistory?.commits[0]?.hash,
+            networkTransport: params.context.runtime?.networkTransport,
+        }),
+    ])
+    return settleBriefingAuditSection(settled)
 }
 
 /**
  * [INTENT] Overlap async GitHub/system/audit probes with synchronous SQLite journal queries,
- * ensuring cold-cache subprocesses start before synchronous SQLite monopolizes the event loop.
+ * ensuring cold-cache subprocesses start before synchronous SQLite monopolizes the event loop
+ * and settling each section independently so an Assurance error never wipes SystemContext.
  */
 export async function runBriefingFanOutAsync<TSync extends { resolvedWorkspaceId: string }>(params: {
     context: ResourceContext
     config: typeof DEFAULT_BRIEFING_CONFIG
+    registry?: typeof DEFAULT_BRIEFING_CONFIG.projectRegistry
     activeGithub: ResourceContext['github']
     activeRepoPath: string | undefined
     activeWorkspaceId: string | undefined
@@ -199,6 +209,7 @@ export async function runBriefingFanOutAsync<TSync extends { resolvedWorkspaceId
     const {
         context,
         config,
+        registry,
         activeGithub,
         activeRepoPath,
         activeWorkspaceId,
@@ -206,7 +217,7 @@ export async function runBriefingFanOutAsync<TSync extends { resolvedWorkspaceId
         journalWorkspaceId,
         runSyncWork,
     } = params
-    const gate = createFanOutGate()
+    const gate = createFanOutGate(FAN_OUT_WARMUP_CAP_MS, { trackAudit: true })
     const githubPromise = buildGitHubSection(
         activeGithub,
         config,
@@ -214,32 +225,44 @@ export async function runBriefingFanOutAsync<TSync extends { resolvedWorkspaceId
         activeGithub !== undefined ? context.runtime : undefined,
         gate.githubStarted
     )
-    const systemAndAuditPromise = buildSystemAndAuditAsync(
-        context,
+    const systemPromise = buildBriefingSystemSummary(
         config,
+        context.filterConfig,
         systemRepoPath,
+        context.resourceCount,
         journalWorkspaceId,
-        gate.systemStarted
+        { lite: true, onFanOutStarted: gate.systemStarted }
     )
-    const settledPromise = Promise.allSettled([githubPromise, systemAndAuditPromise])
+    const auditPromise = loadBriefingAuditAssuranceAsync({
+        db: context.db,
+        workspaceId: journalWorkspaceId,
+        config,
+        ...(registry !== undefined ? { registry } : {}),
+        repoRoot: systemRepoPath,
+        networkTransport: context.runtime?.networkTransport,
+        onFanOutStarted: gate.auditStarted,
+    })
+    const settledPromise = Promise.allSettled([githubPromise, systemPromise, auditPromise])
     await gate.wait()
     const sync = runSyncWork()
-    const [githubSettled, sysAuditSettled] = await settledPromise
+    const [githubSettled, systemSettled, auditSettled] = await settledPromise
     const github = settleBriefingGitHubSection(githubSettled)
-    const system =
-        sysAuditSettled.status === 'fulfilled'
-            ? sysAuditSettled.value.system
-            : settleBriefingSystemSection(sysAuditSettled, config, journalWorkspaceId, context.filterConfig)
+    const system = settleBriefingSystemSection(
+        systemSettled,
+        config,
+        journalWorkspaceId,
+        context.filterConfig
+    )
     const auditAssurance =
-        sysAuditSettled.status === 'fulfilled' && sync.resolvedWorkspaceId === journalWorkspaceId
-            ? sysAuditSettled.value.auditAssurance
-            : await loadBriefingAuditAssuranceAsync({
-                  db: context.db,
-                  workspaceId: sync.resolvedWorkspaceId,
+        sync.resolvedWorkspaceId === journalWorkspaceId
+            ? settleBriefingAuditSection(auditSettled)
+            : await reloadAssuranceForResolvedWorkspaceAsync({
+                  context,
                   config,
-                  repoRoot: systemRepoPath,
-                  headHashHint: system.gitHistory?.commits[0]?.hash,
-                  networkTransport: context.runtime?.networkTransport,
+                  ...(registry !== undefined ? { registry } : {}),
+                  resolvedWorkspaceId: sync.resolvedWorkspaceId,
+                  systemRepoPath,
+                  system,
               })
     return { sync, github, system, auditAssurance }
 }

@@ -270,14 +270,13 @@ export function resolveBriefingScope(
 ): BriefingScopeResolution {
     const registry = config.projectRegistry ?? loadProjectRegistryFromConfig()
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
-    const trimmedTarget = targetRepo?.trim()
-    if (trimmedTarget !== undefined && trimmedTarget !== '') {
+    if (targetRepo !== undefined) {
         return resolveExplicitBriefingTarget(
             context,
             config,
             registry,
             hasRegistry,
-            trimmedTarget,
+            targetRepo,
             options
         )
     }

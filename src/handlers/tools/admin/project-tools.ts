@@ -36,6 +36,7 @@ import {
     writeProjectRegistryFile,
 } from '../../../utils/registry-config-file.js'
 import { createNullProtoRecord } from '../../../utils/type-guards.js'
+import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
 import {
     clearActiveSessionProject,
     getActiveSessionProject,
@@ -77,6 +78,7 @@ function saveConfig(
         applyDefaultsChange(diskConfig, change)
     }
     writeProjectRegistryFile(getRegistryConfigPath(context), diskConfig)
+    clearBriefingAssuranceCache()
     const effectiveRegistry = inMemoryRegistry ?? readRegistryObject(diskConfig['projectRegistry'])
     if (context?.config === undefined || effectiveRegistry === undefined) return
     context.config.projectRegistry = effectiveRegistry
@@ -104,7 +106,7 @@ function saveConfig(
             clearActiveSessionProject(runtime)
         }
     }
-    syncManagerRegistry(runtime?.configManager, effectiveRegistry, change)
+    syncManagerRegistry(runtime?.configManager, effectiveRegistry, change, diskConfig['projectRegistry'])
 }
 
 function coerceRegistryProjectNumber(raw: number | string | undefined): number | undefined {

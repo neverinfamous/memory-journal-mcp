@@ -1,7 +1,8 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
+import { readContainedBoundedFileAsync } from '../resources/core/briefing/system-section-helpers.js'
 import { ValidationError } from '../../types/errors.js'
 import {
     FIELD_SEPARATOR,
@@ -175,16 +176,81 @@ async function populateTreeBatchesAsync(
     await populateTreeBatchesAsync(cwd, shaList, offset + MAX_CONCURRENT_GIT_TREES, treeBySha)
 }
 
+export async function readFastGitHeadTokenAsync(cwd: string): Promise<string> {
+    const headContent = await readContainedBoundedFileAsync(cwd, ['.git', 'HEAD'], 256, 'exact')
+    if (headContent !== null) {
+        const headRaw = headContent.trim()
+        if (HEX_SHA_40_RE.test(headRaw.toLowerCase())) {
+            return headRaw.toLowerCase()
+        }
+        if (headRaw.startsWith('ref:')) {
+            const refRel = headRaw.slice('ref:'.length).trim()
+            const refSegs = refRel.split('/').filter((s) => s !== '')
+            if (
+                refSegs.length > 0 &&
+                !refSegs.some((s) => s === '.' || s === '..' || s.includes('\\'))
+            ) {
+                const refContent = await readContainedBoundedFileAsync(
+                    cwd,
+                    ['.git', ...refSegs],
+                    128,
+                    'exact'
+                )
+                const refOid = (refContent ?? '').trim().toLowerCase()
+                if (HEX_SHA_40_RE.test(refOid)) return refOid
+            }
+        }
+    }
+    try {
+        const { stdout } = await execFileAsync(
+            'git',
+            ['--no-optional-locks', 'rev-parse', '--verify', 'HEAD'],
+            {
+                cwd,
+                encoding: 'utf-8',
+                windowsHide: true,
+                timeout: 3000,
+                env: getSanitizedGitEnv(),
+            }
+        )
+        const oid = stdout.trim().toLowerCase()
+        return HEX_SHA_40_RE.test(oid) ? oid : ''
+    } catch {
+        return ''
+    }
+}
+
+function createSanitizedGitSpawn(): typeof spawn {
+    const sanitizedEnv = getSanitizedGitEnv()
+    return new Proxy(spawn, {
+        apply(target, _thisArg, argArray: unknown[]) {
+            const [cmd, args, opts] = argArray
+            const command = typeof cmd === 'string' ? cmd : 'git'
+            const spawnArgs: readonly string[] = Array.isArray(args)
+                ? args.filter((a): a is string => typeof a === 'string')
+                : []
+            const mergedOpts =
+                typeof opts === 'object' && opts !== null
+                    ? { ...opts, env: sanitizedEnv }
+                    : { env: sanitizedEnv }
+            return target(command, spawnArgs, mergedOpts)
+        },
+    })
+}
+
 export async function buildGitAncestrySnapshotAsync(
     cwd: string,
     runs: readonly AuditRunRecord[],
     maxCommits = AUDIT_ANCESTRY_COMMIT_WINDOW
 ): Promise<GitAncestrySnapshot> {
+    // [INVARIANT] Use '--first-parent -m' (not '--no-merges') so merge-commit HEADs on main resolve
+    // with linear first-parent file/rename diffs, and sanitize ambient GIT_* env overrides.
     const gitArgs = [
         '--no-optional-locks',
         'log',
+        '--first-parent',
+        '-m',
         '-M',
-        '--no-merges',
         '--name-status',
         '-z',
         `--format=${RECORD_SEPARATOR}%H${FIELD_SEPARATOR}%s`,
@@ -192,8 +258,16 @@ export async function buildGitAncestrySnapshotAsync(
         String(maxCommits),
         'HEAD',
     ]
+    const sanitizedSpawn = createSanitizedGitSpawn()
     const commits: AncestryCommitRecord[] = []
-    for await (const record of streamGitRecords(gitArgs, cwd)) {
+    for await (const record of streamGitRecords(
+        gitArgs,
+        cwd,
+        undefined,
+        undefined,
+        RECORD_SEPARATOR,
+        sanitizedSpawn
+    )) {
         const nlIdx = record.indexOf('\n')
         const header = (nlIdx === -1 ? record : record.slice(0, nlIdx)).replaceAll('\0', '')
         const sepIdx = header.indexOf(FIELD_SEPARATOR)
@@ -222,8 +296,9 @@ export async function buildGitAncestrySnapshotAsync(
         const lower = r.headSha.toLowerCase()
         if (lower.length === 40) {
             if (commitShas.has(lower)) distinctShas.add(lower)
-        } else if (commits.some((c) => c.sha.startsWith(lower))) {
-            distinctShas.add(lower)
+        } else {
+            const matched = commits.find((c) => c.sha.startsWith(lower))
+            if (matched !== undefined) distinctShas.add(matched.sha)
         }
     }
 

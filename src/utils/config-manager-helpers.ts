@@ -114,6 +114,11 @@ export interface MutatedConfigFields {
 
 export interface UpdateConfigOptions {
     mutatedFields?: MutatedConfigFields
+    /**
+     * Disk `projectRegistry` object written directly via `writeProjectRegistryFile` (e.g. `register_project`)
+     * so `lastFileNonBriefing.projectRegistryJson` tracks the new on-disk state without clobbering CLI/env baselines on self-reload.
+     */
+    syncedDiskProjectRegistry?: unknown
 }
 
 const INT_STR_RE = /^(?:0|[1-9]\d*)$/

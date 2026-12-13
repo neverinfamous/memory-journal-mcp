@@ -7,6 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { HttpTransport } from '../../transports/http/index.js'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import type { DynamicConfig } from '../../utils/config-manager.js'
+import { clearBriefingAssuranceCache } from '../../handlers/resources/core/briefing/audit-section.js'
 import { logger } from '../../utils/logger.js'
 import { flushAgentIssues } from '../../utils/issue-logger.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
@@ -86,6 +87,7 @@ export function registerConfigChangeListener(params: {
 }): void {
     const { configManager, allowedIoRoots, baseConfig, customToolHandlerConfig } = params
     configManager.on('changed', (newConfig: DynamicConfig) => {
+        clearBriefingAssuranceCache()
         const nextBriefing = resolveActiveBriefingConfig(newConfig.briefingConfig, allowedIoRoots)
         baseConfig.filterConfig = newConfig.toolFilterConfig
         baseConfig.briefingConfig = nextBriefing

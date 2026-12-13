@@ -215,12 +215,15 @@ export function readLiveProjectRegistry(context?: ToolContext): RegistryMap {
 export function syncManagerRegistry(
     manager: unknown,
     reg: RegistryMap,
-    change: RegistryKeyChange | undefined
+    change: RegistryKeyChange | undefined,
+    diskRegistry?: unknown
 ): void {
+    const syncOptions =
+        diskRegistry !== undefined ? { syncedDiskProjectRegistry: diskRegistry } : undefined
     if (manager instanceof ConfigManager) {
         const briefingConfig = { ...manager.getConfig().briefingConfig, projectRegistry: reg }
         applyDefaultsChange(briefingConfig, change)
-        manager.updateConfig({ briefingConfig })
+        manager.updateConfig({ briefingConfig }, false, syncOptions)
         return
     }
     if (hasUpdateConfig(manager)) {

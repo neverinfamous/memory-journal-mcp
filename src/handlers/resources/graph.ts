@@ -12,6 +12,7 @@ import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/res
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveScopedGitHubRepo,
     isResourceError,
     resourceWorkspace,
@@ -58,6 +59,8 @@ export function getGraphNeighborhoodResourceDefinitions(): InternalResourceDef[]
     ]
 }
 
+const EMPTY_ACTIONS_QUERY_KEYS = new Set<string>()
+
 /**
  * Get graph resource definitions
  */
@@ -72,7 +75,14 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
             icons: [ICON_GITHUB],
             annotations: withCacheHints(0, 'none', ASSISTANT_FOCUSED),
             handler: async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
+                parseAllowedResourceQuery(uri, EMPTY_ACTIONS_QUERY_KEYS, 'memory://actions/recent')
                 const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
+                if (match?.[1] !== undefined && safeDecodeUriSegment(match[1]).trim() === '') {
+                    throw new ProtocolError(
+                        ProtocolErrorCode.InvalidParams,
+                        "Invalid repository name '' for memory://actions/recent/{+repo}."
+                    )
+                }
                 const rawTarget =
                     match?.[1] !== undefined ? safeDecodeUriSegment(match[1]).trim() : ''
                 const targetRepo = rawTarget !== '' ? rawTarget : undefined

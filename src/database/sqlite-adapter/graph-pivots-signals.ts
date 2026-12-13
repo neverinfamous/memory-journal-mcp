@@ -129,6 +129,20 @@ export function queryOpenBlockers(
 }
 
 /**
+ * [INVARIANT] Exclude decisions/entries already superseded (`evolves_from` / `resolved`) by a live
+ * same-workspace entry so `Stale anchors:` and `Dirty · touches` focus on active authoritative entries.
+ */
+const NOT_SUPERSEDED_BY_LIVE_PEER_SQL = `NOT EXISTS (
+    SELECT 1 FROM relationships rs
+    CROSS JOIN memory_journal ms ON ms.id = rs.from_entry_id
+      AND ms.deleted_at IS NULL
+      AND ms.workspace_id = m.workspace_id
+    WHERE rs.to_entry_id = m.id
+      AND rs.relationship_type IN ('evolves_from', 'resolved')
+      AND rs.from_entry_id != rs.to_entry_id
+)`
+
+/**
  * SQL for {@link queryStaleAnchorSummary}; exported so the query-plan test exercises the exact
  * production statement (index usage must not regress to a table scan).
  */
@@ -145,6 +159,7 @@ export function buildStaleAnchorSummarySql(scoped: boolean): string {
                    AND MAX(m.timestamp, COALESCE(ea.reviewed_at, '')) >= ?
                    AND MAX(julianday(m.timestamp), COALESCE(julianday(ea.reviewed_at), -1.0)) >= julianday(?)
                    AND ${HIGH_SIGNAL_BRIEFING_ENTRY_SQL}
+                   AND ${NOT_SUPERSEDED_BY_LIVE_PEER_SQL}
              ) sub
              ORDER BY sub.prio ASC, sub.entry_id DESC
              LIMIT ?`
@@ -209,6 +224,7 @@ export function buildAnchoredEntriesForPathsSql(scoped: boolean): string {
              FROM matched_entries me
              CROSS JOIN memory_journal m ON m.id = me.entry_id AND m.deleted_at IS NULL AND m.is_archived = 0${wsClause}
              WHERE ${HIGH_SIGNAL_BRIEFING_ENTRY_SQL}
+               AND ${NOT_SUPERSEDED_BY_LIVE_PEER_SQL}
              ORDER BY prio ASC, m.id DESC
              LIMIT ?`
 }

@@ -19,9 +19,9 @@ export function resolveDefaultProjectNumberOption(
             resolver.hasConfigFileKey('defaultProjectNumber')) &&
             (process.env['DEFAULT_PROJECT_NUMBER']?.trim() ?? '') === '')
     return catchConfig(() => {
-        const configVal = resolver.resolveStringOrNumber('defaultProjectNumber')
         const raw =
-            resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER') ?? configVal
+            resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER') ??
+            resolver.resolveStringOrNumber('defaultProjectNumber')
         if (raw === undefined || raw === null) return undefined
         const str = String(raw).trim()
         if (str === '') {

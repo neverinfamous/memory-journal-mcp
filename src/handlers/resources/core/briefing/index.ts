@@ -324,8 +324,15 @@ async function buildBriefingData(
     options?: { pinSession?: boolean }
 ): Promise<ResourceResult> {
     const config = { ...DEFAULT_BRIEFING_CONFIG, ...context.briefingConfig }
-    const { hasRegistry, activeGithub, activeRepoPath, activeWorkspaceId, activeProjectNumber, unresolvedRepo } =
-        resolveBriefingScope(context, config, targetRepo, options)
+    const {
+        registry,
+        hasRegistry,
+        activeGithub,
+        activeRepoPath,
+        activeWorkspaceId,
+        activeProjectNumber,
+        unresolvedRepo,
+    } = resolveBriefingScope(context, config, targetRepo, options)
 
     if (unresolvedRepo !== undefined) {
         return buildUnresolvedRepoBriefing(context, unresolvedRepo)
@@ -346,6 +353,7 @@ async function buildBriefingData(
     const { sync, github, system, auditAssurance } = await runBriefingFanOutAsync({
         context,
         config,
+        ...(registry !== undefined ? { registry } : {}),
         activeGithub,
         activeRepoPath,
         activeWorkspaceId,

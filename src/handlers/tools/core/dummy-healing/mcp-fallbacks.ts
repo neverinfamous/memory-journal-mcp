@@ -16,6 +16,7 @@ import { getBackupTools } from '../../backup.js'
 import { getTeamTools } from '../../team/index.js'
 import { getCodeModeTools } from '../../codemode/index.js'
 import { getGitTools } from '../../git.js'
+import { sanitizeHealthStatusPaths } from '../../../resources/core/health.js'
 import { readResource, getResources } from '../../../resources/index.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { isDummyToolAllowedByFilter } from '../../dummy-filter-helpers.js'
@@ -314,7 +315,10 @@ export async function handleServerInfo(
     let dbHealth: unknown = healthData
     if (dbHealth === undefined && context !== undefined) {
         try {
-            dbHealth = context.db.getHealthStatus()
+            dbHealth = sanitizeHealthStatusPaths(
+                context.db.getHealthStatus(),
+                context.config?.runtime?.networkTransport === true
+            )
         } catch (err: unknown) {
             healthReadFailed = true
             dbHealth = {

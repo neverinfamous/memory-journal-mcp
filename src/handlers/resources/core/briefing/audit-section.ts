@@ -1,6 +1,7 @@
 import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../../../database/core/interfaces.js'
+import { readFastGitHeadTokenAsync } from '../../../tools/audit-trust-git.js'
 import {
     BASELINE_TRUST_SCORE,
     buildGitAncestrySnapshotAsync,
@@ -10,6 +11,7 @@ import {
 } from '../../../tools/audit-trust-scoring.js'
 import { BIG_FOUR_CORE_AUDITS } from '../../../tools/audit-trust-schemas.js'
 import type { BriefingConfig } from '../../shared.js'
+import { logger } from '../../../../utils/logger.js'
 import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../../../utils/workspace-resolver.js'
 import { resolveProjectRootAsync } from './system-section-helpers.js'
 
@@ -83,9 +85,10 @@ export function clearBriefingAssuranceCache(): void {
 
 function resolveConfiguredAuditProfile(
     workspaceId: string,
-    config?: BriefingConfig
+    config?: BriefingConfig,
+    registryOverride?: BriefingConfig['projectRegistry']
 ): readonly string[] | undefined {
-    const reg = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const reg = registryOverride ?? config?.projectRegistry ?? loadProjectRegistryFromConfig()
     if (reg === undefined) return undefined
     const canonical = findCanonicalRegistryKey(workspaceId, reg)
     return canonical !== undefined ? reg[canonical]?.audit_profile : undefined
@@ -100,22 +103,38 @@ async function computeBriefingAuditAssuranceAsync(
 ): Promise<BriefingAuditAssurance> {
     const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
     const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
-    const evalRes = canUseGit
-        ? evaluateGitAuditTrust({
-              runs,
-              snapshot: await buildGitAncestrySnapshotAsync(effectiveRoot, runs),
-              ...(configuredProfile !== undefined ? { configuredProfile } : {}),
-          })
-        : evaluateDbOnlyAuditTrust(runs, configuredProfile)
+    let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
+    if (canUseGit && effectiveRoot !== null) {
+        try {
+            snapshot = await buildGitAncestrySnapshotAsync(effectiveRoot, runs)
+        } catch (err: unknown) {
+            logger.warning('Briefing Assurance git ancestry probe failed; degrading to db_only', {
+                module: 'BRIEFING',
+                operation: 'audit-assurance-git',
+                workspaceId: ws,
+                error: err instanceof Error ? err.message : String(err),
+            })
+            snapshot = null
+        }
+    }
+    const evalRes =
+        snapshot !== null
+            ? evaluateGitAuditTrust({
+                  runs,
+                  snapshot,
+                  ...(configuredProfile !== undefined ? { configuredProfile } : {}),
+              })
+            : evaluateDbOnlyAuditTrust(runs, configuredProfile)
 
-    const coreActive = BIG_FOUR_CORE_AUDITS.filter((k) => {
+    const isKindActive = (k: string): boolean => {
         const row = evalRes.byAuditKind[k]
-        return row !== undefined && row.matched_run_id !== null && (evalRes.mode === 'db_only' || row.earned_score > 0)
-    }).length
-    const suppActive = effectiveProfile.filter((k) => {
-        const row = evalRes.byAuditKind[k]
-        return row !== undefined && row.matched_run_id !== null && (evalRes.mode === 'db_only' || row.earned_score > 0)
-    }).length
+        if (row === undefined || row.matched_run_id === null) return false
+        return evalRes.mode === 'db_only'
+            ? row.outcome_weight > 0 && !row.critical_blocker
+            : row.earned_score > 0
+    }
+    const coreActive = BIG_FOUR_CORE_AUDITS.filter(isKindActive).length
+    const suppActive = effectiveProfile.filter(isKindActive).length
 
     return {
         trustScore: evalRes.trustScore,
@@ -128,64 +147,100 @@ async function computeBriefingAuditAssuranceAsync(
     }
 }
 
+async function resolveEffectiveAssuranceRootAsync(
+    repoRoot: string | null | undefined,
+    networkTransport: boolean | undefined
+): Promise<string | null> {
+    if (repoRoot === null) return null
+    if (repoRoot !== undefined && repoRoot !== '') return repoRoot
+    if (networkTransport === true) return null
+    return resolveProjectRootAsync().catch(() => null)
+}
+
 export async function loadBriefingAuditAssuranceAsync(params: {
     db: IDatabaseAdapter | undefined
     workspaceId: string
     config?: BriefingConfig
+    registry?: BriefingConfig['projectRegistry']
     repoRoot: string | null | undefined
     headHashHint?: string | undefined
     networkTransport?: boolean | undefined
+    onFanOutStarted?: (() => void) | undefined
 }): Promise<BriefingAuditAssurance | undefined> {
-    if (params.db === undefined) return undefined
-    const db = params.db
-    const ws = params.workspaceId.trim()
-    if (ws === '' || ws === '*') return undefined
-    const configuredProfile = resolveConfiguredAuditProfile(ws, params.config)
-    const effectiveProfile = resolveEffectiveAuditProfile(configuredProfile)
-
-    // [INVARIANT] O(1) synchronous SQLite fast-path: zero Git subprocesses when 0 audit runs exist.
-    const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
-    if (latestRunId === null) {
-        return {
-            trustScore: BASELINE_TRUST_SCORE,
-            coreActive: 0,
-            suppActive: 0,
-            suppTotal: effectiveProfile.length,
-            driftedFilesCount: 0,
-            criticalBlocker: false,
-            mode: 'baseline',
-        }
+    const signalStarted = (): void => {
+        params.onFanOutStarted?.()
     }
+    const ws = params.workspaceId.trim()
+    if (params.db === undefined || ws === '' || ws === '*') {
+        signalStarted()
+        return undefined
+    }
+    const db = params.db
 
-    const effectiveRoot =
-        params.repoRoot === null
-            ? null
-            : params.repoRoot !== undefined && params.repoRoot !== ''
-              ? params.repoRoot
-              : params.networkTransport === true
-                ? null
-                : await resolveProjectRootAsync().catch(() => null)
-    const cacheKey = `${normalizeRootKey(effectiveRoot)}\0${ws}\0${String(latestRunId)}\0${params.headHashHint ?? ''}`
-    const cached = getCachedAssurance(cacheKey)
-    if (cached !== undefined) return cached
+    try {
+        // [INVARIANT] O(1) synchronous SQLite fast-path BEFORE any registry/FS/git probe when 0 audit runs exist.
+        const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
+        const configuredProfile = resolveConfiguredAuditProfile(ws, params.config, params.registry)
+        const effectiveProfile = resolveEffectiveAuditProfile(configuredProfile)
+        if (latestRunId === null) {
+            signalStarted()
+            return {
+                trustScore: BASELINE_TRUST_SCORE,
+                coreActive: 0,
+                suppActive: 0,
+                suppTotal: effectiveProfile.length,
+                driftedFilesCount: 0,
+                criticalBlocker: false,
+                mode: 'baseline',
+            }
+        }
 
-    const inflight = assuranceInflight.get(cacheKey)
-    if (inflight !== undefined) return inflight
+        const effectiveRoot = await resolveEffectiveAssuranceRootAsync(
+            params.repoRoot,
+            params.networkTransport
+        )
+        const headToken =
+            effectiveRoot !== null
+                ? (await readFastGitHeadTokenAsync(effectiveRoot)) || (params.headHashHint ?? '')
+                : (params.headHashHint ?? '')
+        const cacheKey = `${normalizeRootKey(effectiveRoot)}\0${ws}\0${String(latestRunId)}\0${effectiveProfile.join(',')}\0${headToken}`
+        const cached = getCachedAssurance(cacheKey)
+        if (cached !== undefined) {
+            signalStarted()
+            return cached
+        }
 
-    const loader = computeBriefingAuditAssuranceAsync(
-        db,
-        ws,
-        effectiveRoot,
-        configuredProfile,
-        effectiveProfile
-    )
-        .then((res) => setCachedAssurance(cacheKey, res))
-        .finally(() => {
-            assuranceInflight.delete(cacheKey)
+        const inflight = assuranceInflight.get(cacheKey)
+        if (inflight !== undefined) {
+            signalStarted()
+            return await inflight
+        }
+
+        signalStarted()
+        const loader = computeBriefingAuditAssuranceAsync(
+            db,
+            ws,
+            effectiveRoot,
+            configuredProfile,
+            effectiveProfile
+        )
+            .then((res) => setCachedAssurance(cacheKey, res))
+            .finally(() => {
+                assuranceInflight.delete(cacheKey)
+            })
+
+        assuranceInflight.set(cacheKey, loader)
+        return await loader
+    } catch (err: unknown) {
+        signalStarted()
+        logger.warning('Briefing Assurance section failed (degraded)', {
+            module: 'BRIEFING',
+            operation: 'audit-assurance',
+            workspaceId: ws,
+            error: err instanceof Error ? err.message : String(err),
         })
-
-    assuranceInflight.set(cacheKey, loader)
-    return loader
+        return undefined
+    }
 }
 
 export function formatBriefingAssuranceLine(assurance: BriefingAuditAssurance | undefined): string {

@@ -166,11 +166,28 @@ export function findRegistryRootForPath(
     return undefined
 }
 
+export function isCrossPlatformAbsolutePath(candidate: string): boolean {
+    return path.posix.isAbsolute(candidate) || path.win32.isAbsolute(candidate)
+}
+
+export function assertAbsoluteGitPathOnNetworkTransport(
+    candidate: string,
+    fieldName: string,
+    config?: ToolHandlerConfig
+): void {
+    if (config?.runtime?.networkTransport === true && !isCrossPlatformAbsolutePath(candidate)) {
+        throw new ValidationError(
+            `Relative ${fieldName} '${candidate}' is not allowed on network transport; pass a registered workspace name or an absolute allowed directory path.`
+        )
+    }
+}
+
 export function resolveExplicitGitTarget(
     target: string | undefined,
     pNum: number | undefined,
     registry: ToolHandlerConfig['projectRegistry'],
-    allowedRoots: string[]
+    allowedRoots: string[],
+    config?: ToolHandlerConfig
 ): string | undefined {
     if (target !== undefined && target !== '') {
         if (registry) {
@@ -184,6 +201,9 @@ export function resolveExplicitGitTarget(
             if (entry?.path !== undefined && entry.path !== '' && fs.existsSync(entry.path)) {
                 return entry.path
             }
+        }
+        if (isPathLikeGitTarget(target)) {
+            assertAbsoluteGitPathOnNetworkTransport(target, 'repo', config)
         }
         if (
             allowedRoots.length > 0 &&
@@ -335,6 +355,7 @@ function validateExplicitGitCwd(
     if (cwdPath === '') {
         throw new ValidationError("Invalid cwd '': expected a non-empty directory path.")
     }
+    assertAbsoluteGitPathOnNetworkTransport(cwdPath, 'cwd', config)
     const roots = buildAllowedGitRoots(config, registry)
     if (roots.length === 0) {
         throw new Error('Git working directory must be a registered repository path or an allowed I/O root')
@@ -427,7 +448,12 @@ export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHan
         )
     }
     return (
-        resolveExplicitGitTarget(target, pNum, registry, buildAllowedGitRoots(config, registry)) ??
-        resolveFallbackGitCwd(config, registry)
+        resolveExplicitGitTarget(
+            target,
+            pNum,
+            registry,
+            buildAllowedGitRoots(config, registry),
+            config
+        ) ?? resolveFallbackGitCwd(config, registry)
     )
 }

@@ -47,6 +47,8 @@ export interface ActiveThreadRow {
     entryType: string
     content: string
     recentLinks: number
+    /** True when at least one live same-workspace non-`commit-narrative` entry evolves from this hub. */
+    superseded?: boolean
 }
 
 export interface RecentLinkageStats {
@@ -143,6 +145,17 @@ const ACTIVE_THREAD_PRIORITY_MULT = '1.25'
 const ACTIVE_THREAD_MAINTENANCE_MULT = '0.25'
 const ACTIVE_THREAD_MIN_PEER_WEIGHT = '0.2'
 
+const ACTIVE_THREAD_SUPERSEDED_SQL = `EXISTS (
+    SELECT 1 FROM relationships rs
+    CROSS JOIN memory_journal ms ON ms.id = rs.from_entry_id
+      AND ms.deleted_at IS NULL AND ms.is_archived = 0
+      AND ms.workspace_id = m.workspace_id
+    WHERE rs.to_entry_id = top.entry_id
+      AND rs.relationship_type = 'evolves_from'
+      AND rs.from_entry_id != rs.to_entry_id
+      AND ${notInTagCteSql('ms', 'cn_tag')}
+)`
+
 function buildActiveThreadsSql(fromWs: string, toWs: string): string {
     return `WITH ${CN_TAG_CTE_SQL},
              ${SS_TAG_CTE_SQL},
@@ -217,7 +230,8 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
                  LIMIT ?
              )
              SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content,
-                    top.recent_links
+                    top.recent_links,
+                    ${ACTIVE_THREAD_SUPERSEDED_SQL} AS is_superseded
              FROM top_ids top
              CROSS JOIN memory_journal m ON m.id = top.entry_id
              ORDER BY top.activity_score DESC, top.recent_links DESC, top.entry_id DESC`
@@ -282,7 +296,13 @@ export function queryActiveThreads(
     const rows = db
         .prepare<
             unknown[],
-            { entry_id: number; entry_type: string; content: string; recent_links: number }
+            {
+                entry_id: number
+                entry_type: string
+                content: string
+                recent_links: number
+                is_superseded: number
+            }
         >(buildActiveThreadsSql(fromWs, toWs))
         .all(...params)
     return rows.map((r) => ({
@@ -290,6 +310,7 @@ export function queryActiveThreads(
         entryType: r.entry_type,
         content: r.content,
         recentLinks: r.recent_links,
+        ...(r.is_superseded === 1 ? { superseded: true } : {}),
     }))
 }
 
@@ -360,19 +381,19 @@ function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
              )
              SELECT r.from_entry_id AS from_id, r.to_entry_id AS to_id, r.relationship_type AS type
              FROM recent_rels r
-             CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
-             CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL${endpointWs}
+             CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL AND mf.is_archived = 0
+             CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL AND mt.is_archived = 0${endpointWs}
              ORDER BY
                  CASE
-                     WHEN r.relationship_type IN ('blocked_by', 'caused', 'resolved') THEN 0
-                     WHEN NOT EXISTS (
+                     WHEN EXISTS (
                          SELECT 1 FROM cn_tag ct
                          CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.id
-                     ) OR NOT EXISTS (
+                     ) AND EXISTS (
                          SELECT 1 FROM cn_tag ct
                          CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.id
-                     ) THEN 1
-                     ELSE 2
+                     ) THEN 2
+                     WHEN r.relationship_type IN ('blocked_by', 'caused') THEN 0
+                     ELSE 1
                  END ASC,
                  r.id DESC
              LIMIT ?`

@@ -95,7 +95,7 @@ When provided, the briefing contains:
 - This provides ~1k–1.4k tokens of high-value ambient context: GitHub CI status, active milestones, live `Map: memory://repo-map/{+repo}` and conditional `Code map:` pointers, `Assurance` audit-driven trust rollup (`0`-run SQLite fast-path + 60s LRU cache over `audit_runs` Big Four + `audit_profile` SHA-ancestry freshness; `record_audit_run`, `get_audit_trust`, `list_audit_runs`), recent git commits & `History-Impact` velocity, transient `Vector Maintenance` alerts (rendered only while `formatVersionStale && itemCount > 0 && !rebuildInProgress`, Team RBAC + tool-filter aware, disappearing once upgraded to v2), and compact graph pivots (degrees on recent/summary IDs, deduplicated active graph threads, unresolved `Blocked:` edges, `Decision conflicts:` pairs, `Stale anchors:`/`Dirty touches:` anchor pivots, commit→entry map, 14d linkage rate; disable via `--no-briefing-graph` / `BRIEFING_GRAPH=false` or `--no-briefing-insights` / `BRIEFING_INSIGHTS=false`). Server/DB health lives in `memory://health` (exposing personal and `teamDatabase.vectorIndex` `formatVersionStale`, `rebuildInProgress`, and `rebuildProgress`); upgrade large corpora without hitting Code Mode's 30s timeout via single-flight `rebuild_vector_index` / `team_rebuild_vector_index({ workspace_id: '*', background: true })` (fails closed on `MAINTENANCE_MODE`) or CLI `memory-journal-mcp admin rebuild-index [--team] --all-workspaces` (small corpora `<= 1,000` entries auto-upgrade 15s post-boot; opt large DBs in via `--auto-upgrade-vectors` / `AUTO_UPGRADE_VECTORS`).
 - A repo-scoped briefing read pins the session's active workspace/project scope; append `?pin_session=false` (e.g. `memory://briefing/{+repo}?pin_session=false`) to preview a secondary repo without re-pinning.
 
-Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://repo-map/{+repo}` (`?path=<dir>&depth=1-4`; stateless — omit `pin_session`) for a live, read-only file tree with directory counts, single-pass cached git recency, live SQLite `entry_anchors`, curated/header labels, and `code-map.md` section discovery (also via `memory-journal-mcp admin repo-map`). For mid-session context recovery (project number, workspace, or agent ID), query `memory://agent-context` / `memory://agent-context/{+repo}` (append `?session_id=<conversation-id>` after context compaction to recover recent link targets), and read `memory://graph` / `memory://graph/{+repo}` to scan workspace-scoped 14-day `edges (prioritized, newest first)` (Tier 0 causal `blocked_by`/`caused`/`resolved` > Tier 1 non-narrative structural > Tier 2 `commit-narrative`, default 15, `?limit=` up to 100) and unlinked IDs without fetching full entry bodies.
+Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://repo-map/{+repo}` (`?path=<dir>&depth=1-4`; stateless — omit `pin_session`) for a live, read-only file tree with directory counts, single-pass cached git recency, live SQLite `entry_anchors`, curated/header labels, and `code-map.md` section discovery (also via `memory-journal-mcp admin repo-map`). For mid-session context recovery (project number, workspace, or agent ID), query `memory://agent-context` / `memory://agent-context/{+repo}` (append `?session_id=<conversation-id>` after context compaction to recover recent link targets), and read `memory://graph` / `memory://graph/{+repo}` to scan workspace-scoped 14-day `edges (prioritized, newest first)` (Tier 0 open causal `blocked_by`/`caused` > Tier 1 non-narrative `resolved`/structural > Tier 2 `commit-narrative`, default 15, `?limit=` up to 100) and unlinked IDs without fetching full entry bodies.
 
 ---
 
@@ -171,7 +171,7 @@ memory-journal-mcp/
 │   ├── database/ (114 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (291 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (292 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
@@ -209,7 +209,7 @@ memory-journal-mcp/
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (255 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (256 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

@@ -27,9 +27,9 @@ tags: ["session-summary", "your-tag-1", "your-tag-2"]
 workspace: <Repository name - OPTIONAL, auto-resolved from active workspace>
 project: <Positive integer ID - OPTIONAL, auto-resolved from active workspace>
 impact: <Decimal score analyzing blast radius (e.g., 0.9+ for core architecture, 0.1 for docs)>
-trust: <Decimal score analyzing testing rigor. 0.3-0.5 for unverified, 0.8-1.0 if rigorously tested>
+trust: <Decimal score grounded in audit-driven assurance (0.25 unaudited baseline via get_audit_trust, 0.00 on failed validation/open Critical, scaling toward 1.00 as Big Four + audit_profile converge)>
 validation_status: "passed" # or "none", or "failed"
-auto_context: 
+auto_context: # INCLUDE ONLY when commits occurred during the session; omit auto_context on zero-commit sessions
   type: "session-commits"
   commits: ["<sha>"]
   branch: "<branch_name>"
@@ -68,7 +68,7 @@ ${registryHint}- If you lose track of your project number, workspace, or agent I
 ${markUntrustedContent(entrySummary)}
 
 **Execution:**
-- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "retrospective", tags: ["session-summary"], auto_context: { commits: ["<sha>"] }${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\`.
+- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "retrospective", tags: ["session-summary"], auto_context: { commits: ["<sha>"] }${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\` (omit \`auto_context\` on zero-commit sessions).
 - **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/session.md\``
 }
 

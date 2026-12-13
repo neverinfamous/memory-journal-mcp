@@ -1,6 +1,7 @@
 import { Octokit, graphql } from './octokit-runtime.js'
 import type { OctokitClient, OctokitGraphqlFn } from './octokit-types.js'
 import * as simpleGitImport from 'simple-git'
+import { getSanitizedGitEnv } from '../../handlers/tools/git-workdir.js'
 import { logger } from '../../utils/logger.js'
 import type { RateLimitSnapshot } from './types.js'
 
@@ -106,11 +107,15 @@ export class GitHubClient {
             cwd: process.cwd(),
         })
 
-        // simple-git sets windowsHide: true internally; spawnOptions only accepts uid/gid.
+        // [INVARIANT] Apply sanitized git env and GIT_OPTIONAL_LOCKS=0 so read-only briefing status checks
+        // neither acquire .git/index.lock nor inherit ambient GIT_DIR/GIT_WORK_TREE overrides.
         const gitOptions: Partial<simpleGitImport.SimpleGitOptions> = {
             baseDir: effectiveDir,
         }
-        this.git = simpleGit(gitOptions)
+        this.git = simpleGit(gitOptions).env({
+            ...getSanitizedGitEnv(),
+            GIT_OPTIONAL_LOCKS: '0',
+        })
 
         if (resolvedToken) {
             this.octokit = new Octokit({

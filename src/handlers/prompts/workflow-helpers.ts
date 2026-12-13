@@ -337,7 +337,7 @@ tags: ["domain-tag", "another-tag"]
 workspace: <Repository name - OPTIONAL, auto-resolved from active workspace>
 project: <Positive integer ID - OPTIONAL, auto-resolved from active workspace>
 impact: <Decimal score analyzing blast radius (e.g., 0.9+ for core architecture, 0.1 for docs)>
-trust: <Decimal score analyzing testing rigor. 0.3-0.5 for unverified, 0.8-1.0 if rigorously tested>
+trust: <Decimal score grounded in audit-driven assurance (0.25 unaudited baseline via get_audit_trust, 0.00 on failed validation/open Critical, scaling toward 1.00 as Big Four + audit_profile converge)>
 validation_status: "passed" # or "none", or "failed"
 relationships: 
   - target_id: 123

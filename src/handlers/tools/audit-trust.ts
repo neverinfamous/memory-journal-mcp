@@ -222,11 +222,19 @@ async function executeGetAuditTrust(
             regEntry,
             context
         )
+        let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
+        if (gitCwd !== null) {
+            try {
+                snapshot = await buildGitAncestrySnapshotAsync(gitCwd, runs)
+            } catch {
+                snapshot = null
+            }
+        }
         const evaluation =
-            gitCwd !== null
+            snapshot !== null
                 ? evaluateGitAuditTrust({
                       runs,
-                      snapshot: await buildGitAncestrySnapshotAsync(gitCwd, runs),
+                      snapshot,
                       ...(regEntry?.audit_profile !== undefined
                           ? { configuredProfile: regEntry.audit_profile }
                           : {}),

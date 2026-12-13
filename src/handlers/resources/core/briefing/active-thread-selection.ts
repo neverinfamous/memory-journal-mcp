@@ -119,7 +119,7 @@ export function selectActiveThreads(
     for (const t of rawThreads) {
         if (shownIds.has(t.entryId)) {
             tier2Shown.push(t)
-        } else if (supersededIds?.has(t.entryId) === true) {
+        } else if (supersededIds?.has(t.entryId) === true || t.superseded === true) {
             tier1Superseded.push(t)
         } else {
             tier0.push(t)

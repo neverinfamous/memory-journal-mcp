@@ -1,0 +1,526 @@
+import { execFileSync } from 'node:child_process'
+import * as crypto from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
+import { CORE_HELP } from '../../src/constants/instructions/core.js'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
+import {
+    buildAnchoredEntriesForPathsSql,
+    buildStaleAnchorSummarySql,
+} from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
+import { queryActiveThreads, queryRecentNeighborhood } from '../../src/database/sqlite-adapter/graph-pivots.js'
+import { getGitPromptDefinitions } from '../../src/handlers/prompts/git.js'
+import { getLoadBriefingPromptDefinitions } from '../../src/handlers/prompts/load-briefing.js'
+import { buildSummaryPromptText } from '../../src/handlers/prompts/workflow-prompt-builders.js'
+import { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from '../../src/handlers/resources/briefing-config.js'
+import { selectActiveThreads } from '../../src/handlers/resources/core/briefing/active-thread-selection.js'
+import {
+    clearBriefingAssuranceCache,
+    loadBriefingAuditAssuranceAsync,
+} from '../../src/handlers/resources/core/briefing/audit-section.js'
+import { parseGitCommitLines } from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
+import { fenceUntrustedList, sliceUntrustedInline } from '../../src/handlers/resources/fencing-helpers.js'
+import { readResource } from '../../src/handlers/resources/index.js'
+import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
+import * as auditGitMod from '../../src/handlers/tools/audit-trust-git.js'
+import { isDomainRelevantTouch } from '../../src/handlers/tools/audit-trust-domain-matchers.js'
+import { evaluateGitAuditTrust } from '../../src/handlers/tools/audit-trust-scoring.js'
+import { getFsFallbackToolDefinitions } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
+import { resolveGitWorkingDirAsync } from '../../src/handlers/tools/git-workdir-async.js'
+import { resolveGitWorkingDir } from '../../src/handlers/tools/git-workdir.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
+import { ConfigResolver } from '../../src/utils/config-resolver.js'
+import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { resolveDefaultProjectNumberOption } from '../../src/cli/server-options-scope.js'
+
+function gitExec(cwd: string, args: string[]): string {
+    return execFileSync('git', args, {
+        cwd,
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+    }).trim()
+}
+
+describe('Session Briefing Audit — Round 40 Regression Suite', () => {
+    let tmpDir: string
+    let db: DatabaseAdapter
+
+    beforeEach(async () => {
+        clearBriefingAssuranceCache()
+        tmpDir = path.join(os.tmpdir(), `mj-briefing-r40-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpDir, { recursive: true })
+        db = new DatabaseAdapter(':memory:')
+        await db.initialize()
+    })
+
+    afterEach(() => {
+        vi.restoreAllMocks()
+        clearBriefingAssuranceCache()
+        db.close()
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+    })
+
+    it('P1-1 & P2-L1: isolates Assurance git/DB errors from SystemContext and excludes critical_blocker runs in db_only active counts', async () => {
+        const repoDir = path.join(tmpDir, 'repo-fault')
+        fs.mkdirSync(path.join(repoDir, 'test-server'), { recursive: true })
+        fs.writeFileSync(path.join(repoDir, 'test-server', 'code-map.md'), '# Code Map\n')
+        gitExec(repoDir, ['init'])
+        gitExec(repoDir, ['config', 'user.name', 'Test'])
+        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
+        fs.writeFileSync(path.join(repoDir, 'a.ts'), 'export const a = 1\n')
+        gitExec(repoDir, ['add', '.'])
+        gitExec(repoDir, ['commit', '-m', 'feat: init'])
+        const sha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+        db.recordAuditRun({
+            workspaceId: 'repo-fault',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: sha,
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1, high: 0, moderate: 0, low: 0 },
+        })
+        db.recordAuditRun({
+            workspaceId: 'repo-fault',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: sha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        vi.spyOn(auditGitMod, 'buildGitAncestrySnapshotAsync').mockRejectedValue(
+            new Error('simulated git ancestry failure')
+        )
+
+        const briefingConfig: BriefingConfig = {
+            ...DEFAULT_BRIEFING_CONFIG,
+            allowedIoRoots: [tmpDir],
+            commitCount: 3,
+            projectRegistry: {
+                'repo-fault': { path: repoDir, project_number: 5, audit_profile: ['doc-audit'] },
+            },
+        }
+        const res = await readResource(
+            'memory://briefing/repo-fault',
+            db,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            briefingConfig,
+            new ServerRuntime()
+        )
+        const md = String(res.data)
+        // SystemContext (codeMapPath) must survive even when buildGitAncestrySnapshotAsync rejects!
+        expect(md).toContain('Code map: `test-server/code-map.md`')
+        // P2-L1: critical_blocker security run has outcome_weight 0, so only code-quality counts active (1/4 Big4)
+        expect(md).toContain('| **Assurance** | 0.00 (🚨 Critical open · 1/4 Big4 · 0/1 Supp) |')
+
+        // DB failure inside getLatestAuditRunId also degrades cleanly without failing memory://briefing
+        vi.spyOn(db, 'getLatestAuditRunId').mockImplementation(() => {
+            throw new Error('simulated sqlite error')
+        })
+        const degraded = await loadBriefingAuditAssuranceAsync({
+            db,
+            workspaceId: 'repo-fault',
+            repoRoot: repoDir,
+        })
+        expect(degraded).toBeUndefined()
+    })
+
+    it('P1-2 & P2-L2: preserves CLI/env projectRegistry baselines across register_project reload and short-circuits defaultProject before invalid file key', async () => {
+        const cfgPath = path.join(tmpDir, 'mj-config.json')
+        const diskRepoDir = path.join(tmpDir, 'disk-repo')
+        const cliRepoDir = path.join(tmpDir, 'cli-repo')
+        const newRepoDir = path.join(tmpDir, 'new-repo')
+        for (const d of [diskRepoDir, cliRepoDir, newRepoDir]) fs.mkdirSync(d, { recursive: true })
+
+        const diskReg = { 'disk-repo': { path: diskRepoDir, project_number: 1 } }
+        const cliReg = {
+            'disk-repo': { path: diskRepoDir, project_number: 1 },
+            'cli-repo': { path: cliRepoDir, project_number: 2 },
+        }
+        fs.writeFileSync(cfgPath, JSON.stringify({ projectRegistry: diskReg }), 'utf-8')
+
+        const mgr = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: cliReg },
+            },
+            cfgPath,
+            { projectRegistry: cliReg }
+        )
+        try {
+            const runtime = new ServerRuntime()
+            runtime.configManager = mgr
+            const regTool = getProjectTools({
+                db,
+                config: {
+                    allowedIoRoots: [tmpDir],
+                    projectRegistry: cliReg,
+                    briefingConfig: mgr.getConfig().briefingConfig,
+                    runtime,
+                },
+            }).find((t) => t.name === 'register_project')!
+
+            const regRes = (await regTool.handler({
+                name: 'new-repo',
+                absolute_path: newRepoDir,
+                project_number: 3,
+            })) as { success: boolean }
+            expect(regRes.success).toBe(true)
+
+            // Trigger self-reload immediately (simulating the 500ms fs.watch callback)
+            Reflect.apply(Reflect.get(mgr, 'reloadFromFile'), mgr, [])
+            const liveReg = mgr.getConfig().briefingConfig.projectRegistry ?? {}
+            expect(Object.keys(liveReg).sort()).toEqual(['cli-repo', 'disk-repo', 'new-repo'])
+        } finally {
+            mgr.close()
+        }
+
+        // P2-L2: CLI --default-project overrides malformed file defaultProjectNumber without recording config errors
+        const malformedCfgPath = path.join(tmpDir, 'malformed-proj.json')
+        fs.writeFileSync(
+            malformedCfgPath,
+            JSON.stringify({ defaultProjectNumber: { invalid: true } }),
+            'utf-8'
+        )
+        const resolver = new ConfigResolver(
+            { name: () => 'serve', getOptionValueSource: () => 'cli' },
+            { defaultProject: '5' },
+            malformedCfgPath
+        )
+        const errors: Error[] = []
+        const resolvedNum = resolveDefaultProjectNumberOption(resolver, (fn, fallback) => {
+            try {
+                return fn()
+            } catch (e) {
+                errors.push(e instanceof Error ? e : new Error(String(e)))
+                return fallback
+            }
+        })
+        expect(resolvedNum).toBe(5)
+        expect(errors).toHaveLength(0)
+    })
+
+    it('P1-3, P2-M1 & P2-M4: scores merge-commit HEADs, falls back past off-branch runs, canonicalizes short SHAs, and invalidates assuranceCache on new commits under commitCount=0', async () => {
+        const repoDir = path.join(tmpDir, 'merge-repo')
+        fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true })
+        gitExec(repoDir, ['init', '-b', 'main'])
+        gitExec(repoDir, ['config', 'user.name', 'Test'])
+        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
+        fs.writeFileSync(path.join(repoDir, 'src', 'index.ts'), 'export const x = 1\n')
+        gitExec(repoDir, ['add', '.'])
+        gitExec(repoDir, ['commit', '-m', 'feat: base'])
+        const baseSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+        gitExec(repoDir, ['checkout', '-b', 'feature'])
+        fs.writeFileSync(path.join(repoDir, 'src', 'feature.ts'), 'export const f = 2\n')
+        gitExec(repoDir, ['add', '.'])
+        gitExec(repoDir, ['commit', '-m', 'feat: branch'])
+
+        gitExec(repoDir, ['checkout', 'main'])
+        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n')
+        gitExec(repoDir, ['add', '.'])
+        gitExec(repoDir, ['commit', '-m', 'docs: main'])
+        gitExec(repoDir, ['merge', '--no-ff', 'feature', '-m', 'Merge branch feature'])
+        const mergeSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+        // Record short-SHA converged run at merge HEAD + an off-branch non-ancestor run with higher ID
+        const ancestorRun = db.recordAuditRun({
+            workspaceId: 'merge-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: mergeSha.slice(0, 8),
+            passCount: 2,
+            outcome: 'converged',
+        })
+        const offBranchRun = db.recordAuditRun({
+            workspaceId: 'merge-repo',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: 'a'.repeat(40),
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        const snapshot = await auditGitMod.buildGitAncestrySnapshotAsync(repoDir, [
+            offBranchRun,
+            ancestorRun,
+        ])
+        expect(snapshot.headSha).toBe(mergeSha)
+        // P2-M4: treeBySha stores canonical 40-char mergeSha even though ancestorRun.headSha was 8 chars
+        expect(snapshot.treeBySha.has(mergeSha)).toBe(true)
+
+        const evaluated = evaluateGitAuditTrust({
+            runs: [offBranchRun, ancestorRun],
+            snapshot,
+        })
+        expect(evaluated.coreScore).toBeGreaterThan(0.13)
+        expect(evaluated.driftedFilesCount).toBe(0)
+        expect(baseSha).not.toBe(mergeSha)
+
+        // P2-M1: even with headHashHint='' (commitCount: 0), a new semantic commit rotates assuranceCache via HEAD token
+        const beforeCommit = await loadBriefingAuditAssuranceAsync({
+            db,
+            workspaceId: 'merge-repo',
+            repoRoot: repoDir,
+            headHashHint: '',
+        })
+        expect(beforeCommit?.driftedFilesCount).toBe(0)
+
+        fs.writeFileSync(path.join(repoDir, 'src', 'index.ts'), 'export const x = 99\n')
+        gitExec(repoDir, ['add', '.'])
+        gitExec(repoDir, ['commit', '-m', 'fix: post-audit edit'])
+
+        const afterCommit = await loadBriefingAuditAssuranceAsync({
+            db,
+            workspaceId: 'merge-repo',
+            repoRoot: repoDir,
+            headHashHint: '',
+        })
+        expect(afterCommit?.driftedFilesCount).toBeGreaterThan(0)
+    })
+
+    it('P1-4 & P2-M2: enforces networkTransport path redaction on memory://health & load-briefing, gates teamDatabase on SCOPES.TEAM, and blocks relative git/fs paths', async () => {
+        const homeFakeDb = 'C:/Users/testuser/Desktop/memory-journal-mcp/data/mj.db'
+        const homeFakeBackup = 'C:/Users/testuser/Desktop/memory-journal-mcp/data/backups'
+        vi.spyOn(db, 'getHealthStatus').mockReturnValue({
+            database: {
+                path: homeFakeDb,
+                sizeBytes: 1024,
+                entryCount: 1,
+                deletedEntryCount: 0,
+                relationshipCount: 0,
+                tagCount: 0,
+            },
+            backups: { directory: homeFakeBackup, count: 0, lastBackup: null },
+        })
+        const teamDb = new DatabaseAdapter(':memory:')
+        await teamDb.initialize()
+        try {
+            const netRuntime = new ServerRuntime()
+            netRuntime.networkTransport = true
+
+            const healthReadOnly = await runWithAuthContext(
+                { authenticated: true, scopes: ['read'], claims: { sub: 'u1', scopes: ['read'] } },
+                () =>
+                    readResource(
+                        'memory://health',
+                        db,
+                        undefined,
+                        undefined,
+                        undefined,
+                        teamDb,
+                        DEFAULT_BRIEFING_CONFIG,
+                        netRuntime
+                    )
+            )
+            const healthJson = JSON.stringify(healthReadOnly.data)
+            expect(healthJson).not.toContain('testuser')
+            expect(healthJson).toContain('"path":"mj.db"')
+            expect(healthJson).toContain('"teamDatabase":{"configured":true}')
+
+            const loadPrompt = getLoadBriefingPromptDefinitions()[0]!
+            const promptRes = loadPrompt.handler(
+                {},
+                db,
+                undefined,
+                undefined,
+                {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        'demo-repo': { path: 'C:/Users/testuser/Desktop/demo-repo', project_number: 5 },
+                    },
+                },
+                netRuntime
+            )
+            const promptText = (promptRes.messages[0]?.content as { text: string }).text
+            expect(promptText).not.toContain('testuser')
+            expect(promptText).toContain('<registered>')
+
+            // P2-M2: relative cwd / repo / list_dir paths rejected on networkTransport
+            const netCfg = {
+                allowedIoRoots: [process.cwd()],
+                projectRegistry: { self: { path: process.cwd(), project_number: 5 } },
+                runtime: netRuntime,
+            }
+            expect(() => resolveGitWorkingDir({ cwd: '.' }, netCfg)).toThrow(/Relative cwd/)
+            await expect(resolveGitWorkingDirAsync({ repo: './' }, netCfg)).rejects.toThrow(
+                /Relative repo/
+            )
+            const listDir = getFsFallbackToolDefinitions({ db, config: netCfg }).find(
+                (t) => t.name === 'list_dir'
+            )!
+            const listRes = (await listDir.handler({ dir_path: '.' })) as {
+                success: boolean
+                code: string
+            }
+            expect(listRes.success).toBe(false)
+            expect(listRes.code).toBe('VALIDATION_ERROR')
+        } finally {
+            teamDb.close()
+        }
+    })
+
+    it('P2-M5, P2-M6 & SP2: excludes superseded decisions from stale/dirty anchors with indexed EQP, prioritizes non-narrative edges in memory://graph, and demotes evolved hubs', () => {
+        const nativeDb = (
+            db as unknown as {
+                connection: { getNativeDb: () => Parameters<typeof queryRecentNeighborhood>[0] }
+            }
+        ).connection.getNativeDb()
+
+        const oldDec = db.createEntry({
+            content: 'Old decision',
+            entryType: 'project_decision',
+            workspaceId: 'ws-piv',
+            projectNumber: 5,
+            anchors: [{ anchorPath: 'src/core.ts', anchorType: 'file', status: 'stale' }],
+        })
+        const newDec = db.createEntry({
+            content: 'New superseding decision',
+            entryType: 'project_decision',
+            workspaceId: 'ws-piv',
+            projectNumber: 5,
+            anchors: [{ anchorPath: 'src/core.ts', anchorType: 'file', status: 'valid' }],
+        })
+        db.linkEntries(newDec.id, oldDec.id, 'evolves_from', undefined, 'ws-piv')
+
+        expect(db.getStaleAnchorSummary(5, 'ws-piv').totalStaleEntries).toBe(0)
+        expect(db.getAnchoredEntriesForPaths(['src/core.ts'], 5, 'ws-piv')).toEqual([newDec.id])
+
+        // Verify EXPLAIN QUERY PLAN uses index lookups (no SCAN memory_journal)
+        const stalePlan = nativeDb
+            .prepare(`EXPLAIN QUERY PLAN ${buildStaleAnchorSummarySql(true)}`)
+            .all('ws-piv', '2026-01-01', '2026-01-01T00:00:00Z', 5) as { detail: string }[]
+        expect(stalePlan.map((r) => r.detail).join(' | ')).not.toContain('SCAN m ')
+        const dirtyPlan = nativeDb
+            .prepare(`EXPLAIN QUERY PLAN ${buildAnchoredEntriesForPathsSql(true)}`)
+            .all('["src/core.ts"]', 'ws-piv', 5) as { detail: string }[]
+        expect(dirtyPlan.map((r) => r.detail).join(' | ')).not.toContain('SCAN m ')
+
+        // P2-M5: commit-narrative resolved edge is Tier 2 behind non-narrative evolves_from (Tier 1)
+        const cnA = db.createEntry({
+            content: 'cn a',
+            tags: ['commit-narrative'],
+            workspaceId: 'ws-piv',
+            projectNumber: 5,
+        })
+        const cnB = db.createEntry({
+            content: 'cn b',
+            tags: ['commit-narrative'],
+            workspaceId: 'ws-piv',
+            projectNumber: 5,
+        })
+        db.linkEntries(cnA.id, cnB.id, 'resolved', undefined, 'ws-piv')
+        const hood = queryRecentNeighborhood(
+            nativeDb,
+            new Date(Date.now() - 86_400_000).toISOString(),
+            10,
+            'ws-piv'
+        )
+        expect(hood.edges[0]).toMatchObject({ from: newDec.id, to: oldDec.id, type: 'evolves_from' })
+
+        // SP2: hub superseded by live evolves_from successor carries superseded: true and demotes behind un-superseded hub
+        const peer1 = db.createEntry({ content: 'Peer 1', workspaceId: 'ws-piv', projectNumber: 5 })
+        const peer2 = db.createEntry({ content: 'Peer 2', workspaceId: 'ws-piv', projectNumber: 5 })
+        db.linkEntries(peer1.id, oldDec.id, 'references', undefined, 'ws-piv')
+        db.linkEntries(peer1.id, newDec.id, 'references', undefined, 'ws-piv')
+        db.linkEntries(peer2.id, newDec.id, 'references', undefined, 'ws-piv')
+        const rawThreads = queryActiveThreads(
+            nativeDb,
+            new Date(Date.now() - 86_400_000).toISOString(),
+            10,
+            'ws-piv'
+        )
+        const oldRow = rawThreads.find((r) => r.entryId === oldDec.id)
+        expect(oldRow?.superseded).toBe(true)
+        const picked = selectActiveThreads(rawThreads, new Set())
+        expect(picked[0]?.entryId).toBe(newDec.id)
+    })
+
+    it('P2-M7, P2-M8, P2-M9, P2-M10, P2-M11 & P2-L3: fences ¦/backticks, filters badge commits before Velocity, rejects %20/{+repo} & invalid query keys, and aligns scoring docs', async () => {
+        // P2-M7: literal '¦' inside item cannot spoof UNTRUSTED_LIST_SEPARATOR (' ¦ '), and unclosed backticks neutralize
+        const listFenced = fenceUntrustedList(['first ¦ spoofed', 'second'])
+        expect(listFenced.split(' ¦ ')).toHaveLength(2)
+        const slicedTick = sliceUntrustedInline('Title with `unclosed span', 18, '…')
+        expect(slicedTick).not.toContain('`')
+
+        // P2-M8: badge commit at HEAD is excluded from Velocity (N) tally
+        const parsedGit = parseGitCommitLines(
+            [
+                '53f3628\u001fchore(docs): update test badges\u001f0.1',
+                'e9c88dc\u001ffix(core): real high-impact fix\u001f0.8',
+                '6c7b6cb\u001fchore: minor cleanup\u001f0.2',
+            ].join('\n'),
+            2,
+            false
+        )
+        expect(parsedGit.commits).toHaveLength(2)
+        expect(parsedGit.stats.total).toBe(2)
+        expect(parsedGit.stats.highImpact).toBe(1)
+        expect(parsedGit.stats.lowImpact).toBe(1)
+
+        // P2-M9 & P2-M10: blank %20 {+repo} and unknown companion query params fail closed with InvalidParams
+        for (const badUri of [
+            'memory://briefing/%20',
+            'memory://graph/%20',
+            'memory://agent-context/%20',
+            'memory://actions/recent/%20',
+            'memory://staleness?workspace_id=foo',
+            'memory://staleness/5?workspace_id=foo',
+            'memory://rules?repo=bar',
+            'memory://workflows?foo=1',
+            'memory://skills?foo=1',
+            'memory://instructions?level=full',
+            'memory://health?verbose=true',
+        ]) {
+            await expect(readResource(badUri, db)).rejects.toThrow()
+        }
+        const blankSess = await readResource('memory://agent-context?session_id=%20', db)
+        expect(String(blankSess.data)).toContain('Session Entries: invalid session_id')
+
+        // P2-M11: scoring-contract parity across CORE_HELP and git/workflow prompts
+        expect(CORE_HELP).toContain('0.25')
+        const commitPrompt = getGitPromptDefinitions().find((p) => p.name === 'commit')!
+        const commitMsg = (commitPrompt.handler({}, db).messages[0]?.content as { text: string }).text
+        expect(commitMsg).toContain('[--confidence <0.0-1.0>]')
+        expect(commitMsg).not.toContain('--confidence <0.0-1.0>` **(Required)**')
+        const wfMsg = buildSummaryPromptText({
+            target: 'personal',
+            registryHint: '',
+            entrySummary: 'none',
+            attributionArgs: '',
+            cliFlags: '',
+        })
+        expect(wfMsg).toContain('0.25')
+
+        // P2-L3: expanded DOMAIN_PATH_MATCHERS['briefing-audit'] covers graph-pivots-signals & config-manager
+        expect(
+            isDomainRelevantTouch(
+                'briefing-audit',
+                ['*'],
+                'src/database/sqlite-adapter/graph-pivots-signals.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('briefing-audit', ['*'], 'src/utils/config-manager-reload.ts', false)
+        ).toBe(true)
+    })
+})

@@ -14,6 +14,7 @@ import {
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
 import {
+    assertAbsoluteGitPathOnNetworkTransport,
     assertNoConflictingGitTargets,
     assertNonBlankGitTargetFields,
     buildAllowedGitRoots,
@@ -136,6 +137,7 @@ async function validateExplicitGitCwdAsync(
     if (cwdPath === '') {
         throw new ValidationError("Invalid cwd '': expected a non-empty directory path.")
     }
+    assertAbsoluteGitPathOnNetworkTransport(cwdPath, 'cwd', config)
     const roots = buildAllowedGitRoots(config, registry)
     if (roots.length === 0) {
         throw new Error(
@@ -214,7 +216,8 @@ async function resolveExplicitGitTargetAsync(
     target: string | undefined,
     pNum: number | undefined,
     registry: ToolHandlerConfig['projectRegistry'],
-    allowedRoots: string[]
+    allowedRoots: string[],
+    config?: ToolHandlerConfig
 ): Promise<string | undefined> {
     if (target !== undefined && target !== '') {
         if (registry) {
@@ -232,6 +235,9 @@ async function resolveExplicitGitTargetAsync(
             ) {
                 return entry.path
             }
+        }
+        if (isPathLikeGitTarget(target)) {
+            assertAbsoluteGitPathOnNetworkTransport(target, 'repo', config)
         }
         if (
             allowedRoots.length > 0 &&
@@ -345,7 +351,8 @@ export async function resolveGitWorkingDirAsync(
             target,
             pNum,
             registry,
-            buildAllowedGitRoots(config, registry)
+            buildAllowedGitRoots(config, registry),
+            config
         )) ?? (await resolveFallbackGitCwdAsync(config, registry))
     )
 }

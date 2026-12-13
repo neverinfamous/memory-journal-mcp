@@ -186,6 +186,20 @@ function validateGrepRegexQuery(query: string): Record<string, unknown> | undefi
     }
 }
 
+function isAbsoluteFallbackPath(candidate: string): boolean {
+    return path.posix.isAbsolute(candidate) || path.win32.isAbsolute(candidate)
+}
+
+function relativeNetworkPathError(toolName: string, fieldName: string): Record<string, unknown> {
+    return {
+        success: false,
+        error: `🛠️ AUTONOMOUS HEALING: '${toolName}' requires an absolute '${fieldName}' on network transport (relative paths against host CWD are blocked).`,
+        code: 'VALIDATION_ERROR',
+        category: 'validation',
+        recoverable: true,
+    }
+}
+
 export async function handleGrepSearch(
     params: unknown,
     toolName: string,
@@ -213,6 +227,13 @@ export async function handleGrepSearch(
 
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     const trimmedRawPath = typeof rawPath === 'string' ? rawPath.trim() : ''
+    if (
+        trimmedRawPath !== '' &&
+        context?.config?.runtime?.networkTransport === true &&
+        !isAbsoluteFallbackPath(trimmedRawPath)
+    ) {
+        return relativeNetworkPathError(toolName, 'search_path')
+    }
     const searchPath = trimmedRawPath !== '' ? path.resolve(trimmedRawPath) : undefined
 
     if (searchPath !== undefined) {
@@ -280,7 +301,14 @@ export async function handleViewFile(
     const uriRoute = await tryHandleResourceUriFallback(targetPath, rawArgs, toolName, context)
     if (uriRoute.handled) return uriRoute.result
 
-    const resolved = path.resolve(targetPath.trim())
+    const trimmedTargetPath = targetPath.trim()
+    if (
+        context?.config?.runtime?.networkTransport === true &&
+        !isAbsoluteFallbackPath(trimmedTargetPath)
+    ) {
+        return relativeNetworkPathError(toolName, 'path')
+    }
+    const resolved = path.resolve(trimmedTargetPath)
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     try {
         await assertSafeFilePathAsync(resolved, allowedRoots)
@@ -333,6 +361,14 @@ export async function handleListDir(
             category: 'validation',
             recoverable: true,
         }
+    }
+
+    if (
+        targetDir !== undefined &&
+        context?.config?.runtime?.networkTransport === true &&
+        !isAbsoluteFallbackPath(targetDir.trim())
+    ) {
+        return relativeNetworkPathError(toolName, 'dir_path')
     }
 
     const dirToRead = targetDir !== undefined ? path.resolve(targetDir.trim()) : process.cwd()
