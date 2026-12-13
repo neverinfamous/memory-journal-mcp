@@ -1674,12 +1674,34 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 )
             ).toThrow(/reserved device name|trailing dot/i)
         }
-        for (const ctrlSubpath of ['src\n', '\tsrc', 'src\u2028', '\n']) {
+        for (const ctrlSubpath of ['src\n', '\tsrc', 'src\u2028', '\n', '..\u00a0', '.ssh\u00a0', '\u00a0/etc/passwd', '\ufeffsrc']) {
             expect(validateRelativeSegments(ctrlSubpath).kind).toBe('error')
         }
         expect(() => parseRepoMapQueryOptions('memory://repo-map/demo-repo?path=src%0A')).toThrow(
             /relative repository subpath/i
         )
+        await expect(
+            readResource(
+                'memory://repo-map/unknown-repo?path=..%C2%A0',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+        ).rejects.toThrow(/relative repository subpath/i)
+        await expect(
+            readResource(
+                'memory://repo-map/%20',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+        ).rejects.toThrow(/Invalid repository name/i)
 
         // Malicious ?path= rejected BEFORE unresolved/remote-only/HTTP early-return markdown
         await expect(

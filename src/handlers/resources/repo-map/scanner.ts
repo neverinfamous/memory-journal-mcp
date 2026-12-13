@@ -10,7 +10,7 @@ import * as path from 'node:path'
 
 import type { CodeMapSummary } from './types.js'
 
-const CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+const DISALLOWED_SUBPATH_CHAR_RE = /\p{Cc}|[^\S ]/u
 const WIN_DRIVE_RE = /^[A-Za-z]:/
 const WIN_RESERVED_DEVICE_RE =
     /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
@@ -208,7 +208,7 @@ export function validateRelativeSegments(
     | { kind: 'error'; error: string }
     | { kind: 'segments'; normalized: string; segments: string[] } {
     if (rawSubpath === undefined || rawSubpath === '') return { kind: 'root' }
-    if (CONTROL_CHAR_RE.test(rawSubpath)) {
+    if (DISALLOWED_SUBPATH_CHAR_RE.test(rawSubpath)) {
         return { kind: 'error', error: 'Invalid path parameter: must be a relative repository subpath.' }
     }
     const trimmed = rawSubpath.replace(/^ +/, '')

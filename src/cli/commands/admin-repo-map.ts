@@ -193,7 +193,12 @@ export function resolveCliRepoTarget(
     return resolveDefaultCliRepoTarget(serverOptions, options.defaultProject)
 }
 
-function validateCliRepoMapBounds(options: RepoMapCliOptions): { depth: number; maxEntries: number } {
+function validateCliRepoMapBounds(options: RepoMapCliOptions): {
+    depth: number
+    maxEntries: number
+    subpath: string | undefined
+} {
+    let subpath: string | undefined
     if (options.path !== undefined) {
         if (options.path.trim() === '') {
             process.stderr.write("Repo map failed: Invalid --path '': expected a non-empty relative subpath.\n")
@@ -204,6 +209,7 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): { depth: number; 
             process.stderr.write(`Repo map failed: ${pathCheck.error}\n`)
             process.exit(1)
         }
+        subpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
     }
     const depth = options.depth ?? DEFAULT_REPO_MAP_DEPTH
     if (depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
@@ -219,11 +225,11 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): { depth: number; 
         )
         process.exit(1)
     }
-    return { depth, maxEntries }
+    return { depth, maxEntries, subpath }
 }
 
 export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
-    const { depth, maxEntries } = validateCliRepoMapBounds(options)
+    const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
 
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false
@@ -249,7 +255,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
             workspaceId: target.workspaceId,
             repoPath: target.repoPath,
             options: {
-                subpath: options.path?.trim(),
+                subpath,
                 depth,
                 maxEntries,
                 includeGit,

@@ -39,7 +39,7 @@ const DEFAULT_ANCHOR_ROW_LIMIT = 500
 const MAX_ANCHOR_ROW_LIMIT = 1000
 const MAX_RECENT_IDS_PER_PATH = 3
 
-const ANCHOR_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u
+const ANCHOR_DISALLOWED_CHAR_RE = /\p{Cc}|[^\S ]/u
 const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
 const WIN32_RESERVED_SEGMENT_RE =
     /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
@@ -59,14 +59,18 @@ function trimPosixSlashes(value: string): string {
 
 /**
  * Strip `#symbol` and `:line`/`:line-range` suffixes, normalize separators to POSIX `/`,
- * and reject control chars, traversal, UNC, Win32 drive/ADS (`:`), and reserved device segments.
+ * and reject control/non-ASCII-whitespace chars, traversal, UNC, Win32 drive/ADS (`:`), and reserved device segments.
  */
 export function normalizeAnchorFilePath(raw: string): string | null {
-    if (ANCHOR_CONTROL_RE.test(raw)) return null
-    const hashIdx = raw.indexOf('#')
-    const withoutSymbol = (hashIdx === -1 ? raw : raw.slice(0, hashIdx)).trim()
-    if (withoutSymbol.startsWith('//') || withoutSymbol.startsWith('\\\\')) return null
-    const base = withoutSymbol.replace(ANCHOR_LINE_SUFFIX_RE, '').trim()
+    if (ANCHOR_DISALLOWED_CHAR_RE.test(raw)) return null
+    const leadingTrimmed = raw.replace(/^ +/, '')
+    if (leadingTrimmed === '') return null
+    const hashIdx = leadingTrimmed.indexOf('#')
+    const withoutSymbol = hashIdx === -1 ? leadingTrimmed : leadingTrimmed.slice(0, hashIdx)
+    if (withoutSymbol === '' || withoutSymbol.startsWith('//') || withoutSymbol.startsWith('\\\\')) {
+        return null
+    }
+    const base = withoutSymbol.replace(ANCHOR_LINE_SUFFIX_RE, '')
     if (base === '' || base.includes(':')) return null
     const slashNormalized = base.replace(/\\/g, '/')
     if (slashNormalized.startsWith('//')) return null

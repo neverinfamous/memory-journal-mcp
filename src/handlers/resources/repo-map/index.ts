@@ -117,6 +117,7 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
         }
     }
     const rawPath = params.get('path')
+    let validatedSubpath: string | undefined
     if (rawPath !== null) {
         if (rawPath.trim() === '') {
             throw new ProtocolError(
@@ -128,9 +129,10 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
         if (pathCheck.kind === 'error') {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, pathCheck.error)
         }
+        validatedSubpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
     }
     return {
-        subpath: rawPath !== null ? rawPath.trim() : undefined,
+        subpath: validatedSubpath,
         depth: parseStrictIntParam(
             params,
             'depth',
@@ -266,7 +268,7 @@ function resolveRepoMapTarget(
     const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
-    if (repo === undefined || repo.trim() === '') {
+    if (repo === undefined) {
         const ws = resourceWorkspace(context)
         if (ws === '*' || isForbiddenProjectKey(ws)) {
             throw new ProtocolError(
