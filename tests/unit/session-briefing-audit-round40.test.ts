@@ -34,7 +34,7 @@ import { resolveGitWorkingDir } from '../../src/handlers/tools/git-workdir.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
-import { getAuthResourceDefinition } from '../../src/audit/audit-resource.js'
+import { getAuditResourceDef } from '../../src/audit/audit-resource.js'
 import { AuditLogger } from '../../src/audit/audit-logger.js'
 import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 import { getIoTools } from '../../src/handlers/tools/io/tools.js'
@@ -741,7 +741,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             auditReads: false,
             maxSizeBytes: 1024 * 1024,
         })
-        const auditDef = getAuthResourceDefinition(() => loggerInst, netRuntime)
+        const auditDef = getAuditResourceDef(() => loggerInst)
         const auditRes = await runWithAuthContext(
             { authenticated: true, scopes: ['audit'], claims: { sub: 'auditor', scopes: ['audit'] } },
             () => Promise.resolve(auditDef.handler('memory://audit', { db, runtime: netRuntime }))
