@@ -245,20 +245,32 @@ function applyScopeConfigurationUpdate(
     )
     if (paired.workspaceId !== undefined) {
         newBc.defaultWorkspaceId = paired.workspaceId
-        config.defaultWorkspaceId = paired.workspaceId
     } else {
         delete newBc.defaultWorkspaceId
-        delete config.defaultWorkspaceId
     }
     if (typeof paired.projectNumber === 'number') {
         newBc.defaultProjectNumber = paired.projectNumber
-        config.defaultProjectNumber = paired.projectNumber
     } else {
         delete newBc.defaultProjectNumber
+    }
+    return true
+}
+
+function commitScopeConfigurationToRuntime(
+    newBc: StoredBriefingConfig,
+    config: ToolHandlerConfig
+): void {
+    if (newBc.defaultWorkspaceId !== undefined) {
+        config.defaultWorkspaceId = newBc.defaultWorkspaceId
+    } else {
+        delete config.defaultWorkspaceId
+    }
+    if (typeof newBc.defaultProjectNumber === 'number') {
+        config.defaultProjectNumber = newBc.defaultProjectNumber
+    } else {
         delete config.defaultProjectNumber
     }
     setActiveSessionProject(newBc.defaultWorkspaceId, newBc.defaultProjectNumber ?? null, config.runtime)
-    return true
 }
 
 interface ConfigManagerLike {
@@ -311,7 +323,8 @@ export function handleUpdateConfiguration(
     if (mutatedBriefingKeys.length > 0) {
         mutatedFields.briefingKeys = mutatedBriefingKeys
     }
-    if (applyScopeConfigurationUpdate(args, newBc, config, updatedKeys)) {
+    const scopeChanged = applyScopeConfigurationUpdate(args, newBc, config, updatedKeys)
+    if (scopeChanged) {
         bcChanged = true
         if (args.workspace_id !== undefined || args.project_number !== undefined) {
             mutatedFields.defaultWorkspaceId = true
@@ -327,6 +340,9 @@ export function handleUpdateConfiguration(
         Object.keys(updates).length > 0
             ? configManager.updateConfig(updates, true, { mutatedFields })
             : undefined
+    if (scopeChanged) {
+        commitScopeConfigurationToRuntime(newBc, config)
+    }
 
     return Promise.resolve({
         success: true,

@@ -17,7 +17,7 @@ import {
 } from './shared.js'
 import { sanitizeAuthor } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
-import { activeProjectRegistry } from '../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { enforceTeamResourceRbac } from './team.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
@@ -128,7 +128,11 @@ export const teamCollaborationResource: InternalResourceDef = {
         const wsId = resourceWorkspace(context)
         const projectNumber = resourceProjectNumber(context, wsId)
         enforceTeamResourceRbac(context, wsId)
-        const resolvedRegistry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
+        const resolvedRegistry = resolveEffectiveProjectRegistry(
+            context.briefingConfig?.projectRegistry,
+            context.runtime,
+            context.briefingConfig?.allowedIoRoots
+        )
         const hasActiveRegistry =
             resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
         if ((wsId === '*' || hasActiveRegistry) && projectNumber === undefined) {

@@ -1,5 +1,5 @@
 import { wrapWithMetrics } from '../../../observability/index.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
 import type { ServerRuntime } from '../../../utils/maintenance-lock.js'
 import { ADMIN_PROMPT_NAMES, TEAM_PROMPT_NAMES } from '../../../auth/scope-map.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
@@ -229,7 +229,11 @@ export async function dispatchKnownGroupFallbackTools(
         const target = requestedTool === 'projects' ? 'list_projects' : projectAliasTarget(requestedTool)
         if (target !== undefined) {
             const rawRegistry =
-                fallbackConfig.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+                resolveEffectiveProjectRegistry(
+                    fallbackConfig.projectRegistry,
+                    fallbackConfig.runtime,
+                    fallbackConfig.allowedIoRoots
+                ) ?? {}
             const registry = sanitizeRegistryPathsForEgress(rawRegistry, fallbackConfig.runtime)
             if (target === 'get_project') {
                 return formatSuccessPayload(

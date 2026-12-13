@@ -138,7 +138,8 @@ function resolveRegistryCandidate(
 
 function resolveProjectNumberFromHint(
     toolArgs: Record<string, unknown>,
-    projectRegistry: ServerOptions['projectRegistry']
+    projectRegistry: ServerOptions['projectRegistry'],
+    suppressConfigFallback = false
 ): void {
     // [INVARIANT] A `repo`/`project` string is only a lookup hint: `project_number` is assigned
     // solely after it resolves to a valid positive integer. Unresolved hints never leak
@@ -169,7 +170,8 @@ function resolveProjectNumberFromHint(
     }
 
     const strVal = repoHint
-    const registry = projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry =
+        projectRegistry ?? (suppressConfigFallback ? undefined : loadProjectRegistryFromConfig())
     if (registry === undefined) return
 
     const { canonicalKey, entry } = resolveRegistryCandidate(strVal, registry)
@@ -227,7 +229,8 @@ function isServerOptions(
 
 export function normalizeAndAliasToolCall(
     reqParams: ToolCallParams,
-    optionsOrRegistry?: ServerOptions | ServerOptions['projectRegistry']
+    optionsOrRegistry?: ServerOptions | ServerOptions['projectRegistry'],
+    suppressConfigFallback = false
 ): void {
     if (!isPlainRecord(reqParams.arguments)) {
         return
@@ -256,7 +259,8 @@ export function normalizeAndAliasToolCall(
         const registry = isServerOptions(optionsOrRegistry)
             ? optionsOrRegistry.projectRegistry
             : optionsOrRegistry
-        resolveProjectNumberFromHint(normalized, registry)
+        const isHttp = isServerOptions(optionsOrRegistry) && optionsOrRegistry.transport === 'http'
+        resolveProjectNumberFromHint(normalized, registry, isHttp || suppressConfigFallback)
     }
 }
 
@@ -307,13 +311,14 @@ export function applyCreateWorkspaceScope(
 function runArgInterceptionForCall(
     params: ToolCallParams,
     inputArg: unknown,
-    projectRegistry?: ServerOptions['projectRegistry']
+    projectRegistry?: ServerOptions['projectRegistry'],
+    forceBindRegistry = false
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
     const toolName = params.name
     if (toolName === undefined || toolName === '') return undefined
 
     const prevRegistryState = captureActiveProjectRegistryState()
-    setActiveProjectRegistry(projectRegistry)
+    setActiveProjectRegistry(projectRegistry, forceBindRegistry)
     let intercept: ReturnType<typeof applyArgInterceptions>
     try {
         intercept = applyArgInterceptions(toolName, [inputArg])
@@ -346,9 +351,10 @@ function runArgInterceptionForCall(
  */
 export function healIncomingToolCallParams(
     params: ToolCallParams,
-    _options: ServerOptions,
+    options: ServerOptions,
     liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
+    const isHttp = options.transport === 'http'
     const rawArgs: unknown = params.arguments
     if (
         rawArgs === undefined ||
@@ -362,12 +368,13 @@ export function healIncomingToolCallParams(
         const errResp = runArgInterceptionForCall(
             params,
             params.arguments,
-            liveBriefing.projectRegistry
+            liveBriefing.projectRegistry,
+            isHttp
         )
         if (errResp !== undefined) return errResp
     }
-    normalizeAndAliasToolCall(params, liveBriefing.projectRegistry)
-    const errResp = runArgInterceptionForCall(params, params.arguments, liveBriefing.projectRegistry)
+    normalizeAndAliasToolCall(params, liveBriefing.projectRegistry, isHttp)
+    const errResp = runArgInterceptionForCall(params, params.arguments, liveBriefing.projectRegistry, isHttp)
     if (errResp !== undefined) return errResp
     if (isPlainRecord(params.arguments)) {
         ALREADY_HEALED_ARGS.add(params.arguments)

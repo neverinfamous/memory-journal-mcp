@@ -1,5 +1,9 @@
+import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
 import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
+import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isRecord } from '../utils/type-guards.js'
+import { hasInvalidRepoPathSegments } from '../utils/workspace-registry-paths.js'
 import type { AuditCategory, AuditEntry } from './types.js'
 
 function normalizeAuditCategory(raw: unknown): AuditCategory {
@@ -214,8 +218,9 @@ export function decodeResourceRepoSegment(rawRepo: string | undefined): string |
 }
 
 /**
- * Detect raw `.`, `..`, `%2e`, `%2f`, `%5c`, or `\` traversal segments in a `memory://` URI path
- * BEFORE `new URL(uri)` collapses dot-segments into a different resource host or workspace.
+ * Detect raw `.`, `..`, `%2e`, host `%2f`, `%5c`, or `\` traversal segments in a `memory://` URI path
+ * BEFORE `new URL(uri)` collapses dot-segments into a different resource host or workspace,
+ * while permitting valid percent-encoded `owner%2Frepo` path segments (`idx >= 1`).
  */
 export function hasRawUriTraversalSegments(uri: string): boolean {
     const trimmed = uri.trim()
@@ -223,16 +228,45 @@ export function hasRawUriTraversalSegments(uri: string): boolean {
     const withoutScheme = trimmed.slice('memory://'.length)
     const rawPath = withoutScheme.split(/[?#]/, 1)[0] ?? ''
     if (rawPath === '') return false
-    for (const seg of rawPath.split('/')) {
-        if (/%2f|%5c|\\/i.test(seg)) return true
+    const segments = rawPath.split('/')
+    for (let idx = 0; idx < segments.length; idx += 1) {
+        const seg = segments[idx] ?? ''
+        if (idx === 0 ? /%2f|%5c|\\/i.test(seg) : /%5c|\\/i.test(seg)) return true
         let decoded: string
         try {
             decoded = decodeURIComponent(seg)
         } catch {
             return true
         }
+        if (decoded.includes('\\')) return true
+        if (idx > 0 && decoded.includes('/')) {
+            if (hasInvalidRepoPathSegments(decoded)) return true
+            continue
+        }
         const s = decoded.trim()
         if (s === '.' || s === '..') return true
     }
     return false
+}
+
+export function firstNonEmptyString(a: unknown, b: unknown, c: unknown): string | undefined {
+    if (typeof a === 'string' && a.trim() !== '') return a
+    if (typeof b === 'string' && b.trim() !== '') return b
+    return typeof c === 'string' && c.trim() !== '' ? c : undefined
+}
+
+export function firstDefinedNonBlank(a: unknown, b: unknown): unknown {
+    if (a !== undefined && !(typeof a === 'string' && a.trim() === '')) return a
+    return b !== undefined && !(typeof b === 'string' && b.trim() === '') ? b : undefined
+}
+
+export function classifyAuditWorkspaceString(
+    wsParam: string
+): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string } {
+    if (wsParam.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(wsParam)) return 'invalid'
+    const trimmedWs = wsParam.trim()
+    if (trimmedWs.length === 0) return 'blank'
+    if (trimmedWs === '*') return 'wildcard'
+    if (isForbiddenProjectKey(wsParam)) return 'invalid'
+    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
 }

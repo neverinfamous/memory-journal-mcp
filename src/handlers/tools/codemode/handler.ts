@@ -9,7 +9,10 @@ import {
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { ConfigurationError, ValidationError } from '../../../types/errors.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import {
+    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
 import {
     captureActiveProjectRegistryState,
     restoreActiveProjectRegistryState,
@@ -113,6 +116,7 @@ interface RecoveryRunOptions {
     sandboxProjectRegistry?: Record<string, unknown> | undefined
     healingEnabled: boolean
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
+    forceBindRegistry?: boolean | undefined
     rawParams?: unknown
     forbidMutatingRecovery?: boolean | undefined
     onRecoveredDryRun?: (() => void) | undefined
@@ -122,10 +126,11 @@ interface RecoveryRunOptions {
 
 function runWithScopedRegistry<T>(
     registry: Record<string, ProjectRegistryEntry> | undefined,
+    forceBind: boolean,
     fn: () => T
 ): T {
     const prev = captureActiveProjectRegistryState()
-    setActiveProjectRegistry(registry)
+    setActiveProjectRegistry(registry, forceBind)
     try {
         return fn()
     } finally {
@@ -205,7 +210,7 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
             ? undefined
             : extractJsonRecoveryControlFlags(originalInput, opts.rawParams)
         const effectiveReadonly = opts.isSandboxReadonly || recoveryFlags?.readonly === true
-        const recoveredCode = runWithScopedRegistry(opts.projectRegistry, () =>
+        const recoveredCode = runWithScopedRegistry(opts.projectRegistry, opts.forceBindRegistry === true, () =>
             isAlreadyValidJs
                 ? healTemplateBackticksOnRuntimeError(opts.executionCode)
                 : extractAndRecoverSqlCode(originalInput) ??
@@ -317,12 +322,13 @@ async function executeSandboxedInvocation(options: {
             numericProjectId,
             workspaceId
         )
+    const isNetwork = context.config?.runtime?.networkTransport === true
     return await runWithCodemodeInvocation(
         {
             sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId,
             autoVersion: input.auto_version ?? input.autoVersion ?? true,
             dryRun: isDryRun,
-            projectRegistry: context.config?.projectRegistry,
+            projectRegistry,
             onMutatingDispatch: () => { mutatedDuringRun = true },
         },
         () =>
@@ -333,7 +339,8 @@ async function executeSandboxedInvocation(options: {
                 requestedMaxResultSize, maxToolInputElements: context.config?.maxToolInputElements,
                 pinnedWorkspace, pinnedProject, sandboxProjectRegistry: projectRegistry,
                 healingEnabled: context.config?.agentHealing !== false,
-                projectRegistry: context.config?.projectRegistry,
+                projectRegistry,
+                forceBindRegistry: isNetwork,
                 rawParams,
                 forbidMutatingRecovery,
                 onRecoveredDryRun,
@@ -371,7 +378,13 @@ async function executeCodeModeHandler(
                 : false
         const effectiveReadonly = readonlyRequested || isGlobalReadonly
         const healingEnabled = context.config?.agentHealing !== false
-        const payloadRes = runWithScopedRegistry(context.config?.projectRegistry, () =>
+        const isNetwork = context.config?.runtime?.networkTransport === true
+        const effectivePreRegistry = resolveEffectiveProjectRegistry(
+            context.config?.projectRegistry,
+            context.config?.runtime,
+            context.config?.allowedIoRoots
+        )
+        const payloadRes = runWithScopedRegistry(effectivePreRegistry, isNetwork, () =>
             resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly, true)
         )
         if ('earlyReturn' in payloadRes) return payloadRes.earlyReturn

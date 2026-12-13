@@ -1,6 +1,10 @@
 import type { ToolHandlerConfig } from '../../../types/index.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
-import { resolveProjectContext } from '../../../utils/workspace-resolver.js'
+import {
+    isNetworkTransportRuntime,
+    resolveEffectiveProjectRegistry,
+    resolveProjectContext,
+} from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { DUMMY_ENTRY_CREATION_TOOL_NAMES } from '../../../handlers/tools/core/dummy-healing/alias-catalog.js'
 import { isRecord } from '../../../utils/type-guards.js'
@@ -111,8 +115,16 @@ function resolveBatchCreateScope(
         return
     }
 
+    const isNetwork = isNetworkTransportRuntime(resolverConfig.runtime)
     const rootProj = parsePositiveProjectNumber(toolArgs['project_number'])
-    const registry = activeProjectRegistry(resolverConfig.projectRegistry)
+    const registry = activeProjectRegistry(
+        resolveEffectiveProjectRegistry(
+            resolverConfig.projectRegistry,
+            resolverConfig.runtime,
+            resolverConfig.allowedIoRoots
+        ),
+        isNetwork
+    )
     if (rawRootWs !== undefined && rootProj !== undefined) {
         try {
             pairStoredScope(rawRootWs, rootProj, registry)

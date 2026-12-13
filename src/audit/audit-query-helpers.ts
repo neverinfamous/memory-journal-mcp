@@ -229,28 +229,31 @@ export function extractAuditScopeFromArgs(
     let overlongWorkspace = false
     let suppressBatchFallback = false
     if (isRecord(args)) {
-        const wsClass = extractRawWorkspaceArgClass(args)
+        const batchScope = extractBatchArgsScope(args)
+        const useBatchAliases = batchScope.hasBatchContainer === true
+        const wsClass = extractRawWorkspaceArgClass(args, useBatchAliases)
         if (wsClass.kind === 'wildcard') explicitWildcardWorkspace = true
         else if (wsClass.kind === 'valid') {
             workspaceId = wsClass.workspaceId
             if (wsClass.overlong === true) overlongWorkspace = true
         } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') explicitInvalidWorkspace = true
-        const projClass = extractRawProjectArgClass(args)
+        const projClass = extractRawProjectArgClass(args, useBatchAliases)
         if (projClass.kind === 'valid') projectNumber = projClass.projectNumber
         else if (projClass.kind === 'invalid') explicitZeroProject = true
-        if (!explicitWildcardWorkspace) {
-            const batchScope = extractBatchArgsScope(args)
-            if (workspaceId === undefined || projectNumber === undefined || batchScope.hasBatchContainer === true) {
-                const reconciled = reconcileTopAndBatchAuditScope({
-                    workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, explicitInvalidWorkspace,
-                    batchScope,
-                })
-                workspaceId = reconciled.workspaceId
-                projectNumber = reconciled.projectNumber
-                explicitWildcardWorkspace = reconciled.explicitWildcardWorkspace
-                explicitZeroProject = reconciled.explicitZeroProject
-                suppressBatchFallback = reconciled.suppressBatchFallback
-            }
+        if (useBatchAliases) {
+            const reconciled = reconcileTopAndBatchAuditScope({
+                workspaceId,
+                projectNumber,
+                explicitWildcardWorkspace,
+                explicitZeroProject,
+                explicitInvalidWorkspace,
+                batchScope,
+            })
+            workspaceId = reconciled.workspaceId
+            projectNumber = reconciled.projectNumber
+            explicitWildcardWorkspace = reconciled.explicitWildcardWorkspace
+            explicitZeroProject = reconciled.explicitZeroProject
+            suppressBatchFallback = reconciled.suppressBatchFallback
         }
     }
     const baseScope: AuditScopeMetadata = {

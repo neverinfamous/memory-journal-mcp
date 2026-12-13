@@ -37,8 +37,15 @@ import {
     type ResourceResult,
 } from './shared.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { decodeResourceRepoSegment, hasRawUriTraversalSegments } from '../../audit/audit-line-parser.js'
 import { ResourceNotFoundError } from '../../types/errors.js'
 import { getAuditResourceDef } from '../../audit/index.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import {
+    hasInvalidRepoPathSegments,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../utils/workspace-registry-paths.js'
 
 const templateRegexCache = new Map<string, RegExp>()
 
@@ -127,6 +134,13 @@ export async function readResource(
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Resource URI exceeds maximum length of 8192 bytes'
+        )
+    }
+    if (hasRawUriTraversalSegments(uri)) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid resource URI path segments'
         )
     }
     const { all: resources, exactMap, templates } = getAllResourceDefinitions(runtime)
@@ -278,6 +292,28 @@ function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet 
     return indexed
 }
 
+function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExecArray): void {
+    const paramNames = Array.from(uriTemplate.matchAll(/\{([^}]+)\}/g), (m) =>
+        (m[1] ?? '').replace(/^\+/, '')
+    )
+    for (let idx = 0; idx < paramNames.length; idx += 1) {
+        const rawGroup = match[idx + 1]
+        const decoded = decodeResourceRepoSegment(rawGroup)
+        if (
+            decoded === null ||
+            decoded === undefined ||
+            decoded.length > MAX_WORKSPACE_ID_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(decoded) ||
+            isForbiddenProjectKey(decoded)
+        ) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid resource subscription URI parameter')
+        }
+        if (paramNames[idx] === 'repo' && hasInvalidRepoPathSegments(decoded)) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository path in resource subscription URI')
+        }
+    }
+}
+
 /**
  * Validates whether the current request is authorized to subscribe to a resource.
  * Throws an error if the URI is not found or the user lacks the required scope.
@@ -294,8 +330,24 @@ export function validateResourceSubscription(
             'Resource URI exceeds maximum length of 8192 bytes'
         )
     }
+    if (hasRawUriTraversalSegments(uri)) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid resource URI path segments'
+        )
+    }
     const { exactMap, templates } = getAllResourceDefinitions(runtime)
     const baseUri = getBaseUri(uri)
+    if (
+        (baseUri === 'memory://help' || baseUri.startsWith('memory://help/')) &&
+        (uri.includes('?') || uri.includes('#'))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'memory://help resources do not accept query parameters or fragments'
+        )
+    }
 
     const checkTeamSubscriptionRbac = (capabilities: InternalResourceDef['capabilities']): void => {
         if (capabilities?.requiresTeamScope !== true || teamDb === undefined) return
@@ -317,7 +369,8 @@ export function validateResourceSubscription(
 
     // Check for template matches
     for (const resource of templates) {
-        if (getTemplateRegex(resource.uri).test(baseUri)) {
+        const match = getTemplateRegex(resource.uri).exec(baseUri)
+        if (match !== null) {
             enforceAccessBoundary(
                 baseUri,
                 'resource',
@@ -325,6 +378,7 @@ export function validateResourceSubscription(
                 runtime?.auditLogger
             )
             checkTeamSubscriptionRbac(resource.capabilities)
+            validateSubscriptionTemplateMatch(resource.uri, match)
             return
         }
     }

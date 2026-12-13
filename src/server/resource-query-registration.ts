@@ -12,6 +12,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
+import { hasRawUriTraversalSegments } from '../audit/audit-line-parser.js'
 import { auditOperation } from '../audit/interceptor.js'
 import { InsufficientScopeError } from '../auth/errors.js'
 import { enforceAccessBoundary } from '../auth/validation.js'
@@ -239,6 +240,29 @@ export function attachResourceQueryHandler(server: McpServer, runtime?: ServerRu
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
                 'Resource URI exceeds maximum allowed length (8192 bytes)'
+            )
+        }
+        if (hasRawUriTraversalSegments(rawUri)) {
+            return executeResourceReadWithTelemetry(
+                async () => {
+                    enforceAccessBoundary(rawUri, 'resource', undefined, runtime?.auditLogger)
+                    return auditOperation(
+                        runtime?.auditLogger ?? null,
+                        'resource',
+                        rawUri,
+                        () => {
+                            throw new ProtocolError(
+                                ProtocolErrorCode.InvalidParams,
+                                'Invalid resource URI path segments'
+                            )
+                        },
+                        { resourceUri: rawUri, ...(runtime !== undefined ? { runtime } : {}) }
+                    )
+                },
+                request,
+                extra,
+                rawUri,
+                runtime
             )
         }
         if (!rawUri.includes('?') && !rawUri.includes('#')) {

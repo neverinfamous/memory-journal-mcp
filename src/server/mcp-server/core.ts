@@ -150,6 +150,7 @@ function loadAndValidateTools(
 
 export async function createServer(options: ServerOptions): Promise<void> {
     const context = await initializeDependencies(options)
+    const effectiveOptions = context.effectiveOptions ?? options
     const {
         db,
         testDb,
@@ -168,7 +169,7 @@ export async function createServer(options: ServerOptions): Promise<void> {
     let shutdownMetrics: (() => Promise<void>) | undefined
 
     try {
-        const { baseConfig, customToolHandlerConfig } = buildServerToolConfigs(context, options)
+        const { baseConfig, customToolHandlerConfig } = buildServerToolConfigs(context, effectiveOptions)
         const { allTools, allToolNames } = loadAndValidateTools(context, customToolHandlerConfig)
 
         const resources = toResourceDefinitions(getResources())
@@ -176,7 +177,7 @@ export async function createServer(options: ServerOptions): Promise<void> {
 
         registerConfigChangeListener({
             configManager,
-            options,
+            options: effectiveOptions,
             allowedIoRoots,
             baseConfig,
             customToolHandlerConfig,
@@ -185,7 +186,7 @@ export async function createServer(options: ServerOptions): Promise<void> {
         const getServerInstance = (): McpServer =>
             createServerInstance(
                 context,
-                options,
+                effectiveOptions,
                 prompts,
                 resources,
                 allTools,
@@ -193,9 +194,9 @@ export async function createServer(options: ServerOptions): Promise<void> {
                 customToolHandlerConfig
             )
 
-        shutdownMetrics = startConfiguredMetricsServer(runtime, options)
+        shutdownMetrics = startConfiguredMetricsServer(runtime, effectiveOptions)
         await startSelectedTransport({
-            options,
+            options: effectiveOptions,
             getServerInstance,
             runtime,
             configManager,

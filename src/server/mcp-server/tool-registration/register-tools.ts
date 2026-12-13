@@ -242,7 +242,12 @@ async function executeRegisteredTool(
             syncCache.allowedIoRoots !== allowedIoRoots ||
             customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing
         ) {
-            const nextBriefing = resolveActiveBriefingConfig(currentConfig.briefingConfig, allowedIoRoots)
+            const nextBriefing = resolveActiveBriefingConfig(
+                currentConfig.briefingConfig,
+                allowedIoRoots,
+                undefined,
+                options.transport === 'http' || context.runtime.networkTransport
+            )
             syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
             syncCache.rawConfig = currentConfig
             syncCache.allowedIoRoots = allowedIoRoots
@@ -367,6 +372,7 @@ export function createServerInstance(
     customToolHandlerConfig: ToolHandlerConfig
 ): McpServer {
     const { configManager, db, teamDb, allowedIoRoots, runtime } = context
+    const isNetwork = options.transport === 'http' || runtime.networkTransport
     configManager.seedMissingScopeDefaults({
         ...(options.defaultProjectNumber !== undefined
             ? { defaultProjectNumber: options.defaultProjectNumber }
@@ -377,6 +383,7 @@ export function createServerInstance(
         ...(options.projectRegistry !== undefined
             ? { projectRegistry: options.projectRegistry }
             : {}),
+        ...(isNetwork ? { registryAllowedRoots: allowedIoRoots } : {}),
     })
 
     const readOnlyHints = getCachedReadOnlyHints(allTools)
@@ -407,7 +414,12 @@ export function createServerInstance(
     attachResourceAndSubscriptionHandlers(server, context, options, resources)
 
     const resolveLiveBriefingConfig = (): BriefingConfig =>
-        resolveActiveBriefingConfig(configManager.getConfig().briefingConfig, allowedIoRoots)
+        resolveActiveBriefingConfig(
+            configManager.getConfig().briefingConfig,
+            allowedIoRoots,
+            undefined,
+            isNetwork
+        )
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 
     const requestHandlers = getRequestHandlers(server.server)

@@ -32,7 +32,11 @@ import {
 } from '../../src/handlers/resources/core/briefing/audit-section.js'
 import { parseGitCommitLines } from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { fenceUntrustedList, sliceUntrustedInline } from '../../src/handlers/resources/fencing-helpers.js'
-import { readResource } from '../../src/handlers/resources/index.js'
+import { readResource, validateResourceSubscription } from '../../src/handlers/resources/index.js'
+import { getWorkflowPromptDefinitions } from '../../src/handlers/prompts/workflow.js'
+import { resolveActiveBriefingConfig } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
+import { hasInvalidRepoPathSegments } from '../../src/utils/workspace-registry-paths.js'
+import { hasRawUriTraversalSegments } from '../../src/audit/audit-line-parser.js'
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
 import * as auditGitMod from '../../src/handlers/tools/audit-trust-git.js'
 import { isDomainRelevantTouch } from '../../src/handlers/tools/audit-trust-domain-matchers.js'
@@ -2938,5 +2942,323 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 !err.message.includes('secret-token-xyz123456')
             )
         })
+    })
+
+    it('enforces Pass 16 HTTP registry isolation, atomic update_configuration rollback, raw URI traversal rejection, and batch alias/decoy audit attribution', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p16-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'sandbox-app')
+        const hostSecret = path.join(tmpDir, 'p16-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(hostSecret, { recursive: true })
+
+        const p16CfgPath = path.join(tmpDir, 'p16-config.json')
+        fs.writeFileSync(
+            p16CfgPath,
+            JSON.stringify({
+                projectRegistry: {
+                    'host-secret': { path: hostSecret, project_number: 99 },
+                    'sandbox-app': { path: sandboxRepo, project_number: 17 },
+                },
+            }),
+            'utf-8'
+        )
+        const prevCfgEnv = process.env['MEMORY_JOURNAL_MCP_CONFIG']
+        process.env['MEMORY_JOURNAL_MCP_CONFIG'] = p16CfgPath
+
+        try {
+        // 1. A1, A3, A5: HTTP runtime suppresses out-of-sandbox registry entries across prompts, resources, and resolveActiveBriefingConfig
+        const httpRuntime = new ServerRuntime()
+        httpRuntime.networkTransport = true
+        const wfPrompts = getWorkflowPromptDefinitions()
+        const prepareSummary = wfPrompts.find((p) => p.name === 'session-summary')!
+        const summaryRes = await Promise.resolve(
+            prepareSummary.handler(
+                { workspace_id: 'sandbox-app' },
+                db,
+                undefined,
+                undefined,
+                {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    allowedIoRoots: [sandboxRoot],
+                    projectRegistry: {
+                        'host-secret': { path: hostSecret, project_number: 99 },
+                        'sandbox-app': { path: sandboxRepo, project_number: 17 },
+                    },
+                },
+                httpRuntime
+            )
+        )
+        const summaryText = JSON.stringify(summaryRes)
+        expect(summaryText).toContain('sandbox-app')
+        expect(summaryText).not.toContain('host-secret')
+
+        expect(() =>
+            prepareSummary.handler(
+                { workspace_id: ' __proto__ ' },
+                db,
+                undefined,
+                undefined,
+                undefined,
+                httpRuntime
+            )
+        ).toThrow()
+
+        const resolvedHttpBriefing = resolveActiveBriefingConfig(
+            {
+                ...DEFAULT_BRIEFING_CONFIG,
+                defaultWorkspaceId: 'host-secret',
+                projectRegistry: {
+                    'host-secret': { path: hostSecret, project_number: 99 },
+                },
+            },
+            [sandboxRoot],
+            undefined,
+            true
+        )
+        expect(resolvedHttpBriefing.defaultProjectNumber).toBeUndefined()
+
+        // 2. A2 & A6: ConfigManager.updateConfig respects HTTP registryAllowedRoots and update_configuration defers live scope commit on throw
+        const httpCm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        'sandbox-app': { path: sandboxRepo, project_number: 17 },
+                    },
+                },
+            },
+            undefined,
+            { registryAllowedRoots: [sandboxRoot] }
+        )
+        httpCm.updateConfig({
+            briefingConfig: {
+                ...httpCm.getConfig().briefingConfig,
+                defaultWorkspaceId: 'host-secret',
+            },
+        })
+        expect(httpCm.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+
+        const throwingRuntime = new ServerRuntime()
+        throwingRuntime.configManager = {
+            getConfig: () => ({
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'sandbox-app',
+                    defaultProjectNumber: 17,
+                    projectRegistry: {
+                        'sandbox-app': { path: sandboxRepo, project_number: 17 },
+                    },
+                },
+            }),
+            getConfigFilePath: () => undefined,
+            updateConfig: () => {
+                throw new Error('simulated updateConfig failure')
+            },
+        }
+        const throwingConfig: Record<string, unknown> = {
+            runtime: throwingRuntime,
+            defaultWorkspaceId: 'sandbox-app',
+            defaultProjectNumber: 17,
+            briefingConfig: {
+                ...DEFAULT_BRIEFING_CONFIG,
+                defaultWorkspaceId: 'sandbox-app',
+                defaultProjectNumber: 17,
+                projectRegistry: {
+                    'sandbox-app': { path: sandboxRepo, project_number: 17 },
+                },
+            },
+        }
+        expect(() =>
+            handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ workspace_id: 'other-ws' }),
+                throwingConfig as never
+            )
+        ).toThrow('simulated updateConfig failure')
+        expect(throwingConfig['defaultWorkspaceId']).toBe('sandbox-app')
+        expect(throwingConfig['defaultProjectNumber']).toBe(17)
+
+        // 3. D-1 & D-2: Raw URI dot-segments & backslashes rejected pre-URL while valid owner%2Frepo succeeds; out-of-sandbox explicit repo-map fails pre-SQLite
+        expect(hasInvalidRepoPathSegments('foo\\bar')).toBe(true)
+        expect(hasRawUriTraversalSegments('memory://team/../briefing')).toBe(true)
+        expect(hasRawUriTraversalSegments('memory://team%2f..%2fbriefing')).toBe(true)
+        expect(hasRawUriTraversalSegments('memory://briefing/evil%2f..%2fowner')).toBe(true)
+        expect(hasRawUriTraversalSegments('memory://briefing/%2fleading')).toBe(true)
+        expect(hasRawUriTraversalSegments('memory://briefing/owner%2Frepo')).toBe(false)
+        expect(hasRawUriTraversalSegments('memory://kanban/owner%2Frepo/5')).toBe(false)
+
+        await expect(
+            readResource(
+                'memory://team/../briefing',
+                db,
+                undefined,
+                null,
+                null,
+                undefined,
+                DEFAULT_BRIEFING_CONFIG,
+                httpRuntime
+            )
+        ).rejects.toSatisfy((e: unknown) => e instanceof ProtocolError && e.code === ProtocolErrorCode.InvalidParams)
+
+        expect(() =>
+            validateResourceSubscription('memory://briefing/../team/recent', httpRuntime)
+        ).toThrow(ProtocolError)
+        expect(() =>
+            validateResourceSubscription('memory://briefing/foo\\bar', httpRuntime)
+        ).toThrow(ProtocolError)
+        expect(() =>
+            validateResourceSubscription('memory://help?foo=1', httpRuntime)
+        ).toThrow(ProtocolError)
+
+        let dbTouched = false
+        const trapDb = new Proxy(
+            {},
+            {
+                get: () => () => {
+                    dbTouched = true
+                    throw new Error('SQLite must not be queried before path validation')
+                },
+            }
+        )
+        await expect(
+            readResource(
+                'memory://repo-map/host-secret?depth=1&include_git=false',
+                trapDb as never,
+                undefined,
+                null,
+                null,
+                undefined,
+                {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    allowedIoRoots: [sandboxRoot],
+                    projectRegistry: {
+                        'host-secret': { path: hostSecret, project_number: 99 },
+                    },
+                },
+                httpRuntime
+            )
+        ).rejects.toThrow(/failed path safety validation/)
+        expect(dbTouched).toBe(false)
+
+        // 4. D-3 & D-4: Batch container ambiguity, polymorphic item aliases, wildcard/invalid decoy suppression, cross-workspace target_workspace_id, and URI/arg overlong & blank workspace suppression
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'sess-ws', projectNumber: 30 } } as never
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    entries: [{ workspace_id: 'ws-a', content: '1' }],
+                    updates: [{ entry_id: 1, workspace_id: 'ws-b', content: '2' }],
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                { items: 'malformed-not-array', workspace_id: 'decoy-ws', project_number: 42 },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                { entries: [1, 2] },
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'sess-ws', projectNumber: 30 })
+        expect(
+            extractAuditScopeFromArgs(
+                { entries: [{ repo: 'alias-ws', project: 19, content: 'x' }] },
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'alias-ws', projectNumber: 19 })
+        expect(
+            extractAuditScopeFromArgs(
+                { owner: 'octocat', repo: 'hello-world', workspace_id: 'my-app', project_number: 8 },
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'my-app', projectNumber: 8 })
+        expect(
+            extractAuditScopeFromArgs(
+                { entry_id: 1, workspace_id: 'src-ws', target_workspace_id: 'dest-ws' },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: '*',
+                    project_number: 42,
+                    entries: [{ workspace_id: 'real-ws', project_number: 9, content: 'x' }],
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: 'decoy-ws',
+                    project_number: 0,
+                    entries: [{ workspace_id: 'real-ws', content: 'x' }],
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: '',
+                    project_number: 42,
+                    entries: [{ project_number: 9, content: 'x' }],
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            resolveToolCallAuditScope(
+                'read_resource',
+                {
+                    uri: `memory://team/entries?workspace_id=${'a'.repeat(255)}&project_number=99`,
+                    workspace_id: 'a'.repeat(256),
+                },
+                true,
+                undefined,
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'a'.repeat(255) })
+
+        const p16AuditLogPath = path.join(tmpDir, 'p16-audit.jsonl')
+        const p16AuditLogger = new AuditLogger({
+            enabled: true,
+            logPath: p16AuditLogPath,
+            redact: false,
+            auditReads: true,
+            maxSizeBytes: 0,
+        })
+        await requestContextStorage.run(
+            { ephemeralSessionProject: { workspaceId: 'sess-ws', projectNumber: 30 } },
+            () =>
+                auditOperation(
+                    p16AuditLogger,
+                    'resource',
+                    'memory://team/entries?workspace_id=',
+                    () => 'ok',
+                    {
+                        resourceUri: 'memory://team/entries?workspace_id=',
+                        projectNumber: 30,
+                    }
+                )
+        )
+        await p16AuditLogger.close()
+        const loggedLine = JSON.parse(fs.readFileSync(p16AuditLogPath, 'utf-8').trim()) as Record<string, unknown>
+        expect(loggedLine['projectNumber']).toBe(30)
+        expect(loggedLine['workspaceId']).toBeUndefined()
+        } finally {
+            if (prevCfgEnv === undefined) {
+                delete process.env['MEMORY_JOURNAL_MCP_CONFIG']
+            } else {
+                process.env['MEMORY_JOURNAL_MCP_CONFIG'] = prevCfgEnv
+            }
+        }
     })
 })

@@ -9,14 +9,17 @@ import {
     resourceWorkspace,
     type BriefingConfig,
 } from '../resources/shared.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
     isForbiddenProjectKey,
     uniqueWorkspaceForProject,
 } from '../../utils/write-scope.js'
-import { resolveRegistryMatchForTarget } from './adversarial-args.js'
+import {
+    formatPriorEntries,
+    resolveRegistryMatchForTarget,
+} from './adversarial-args.js'
 
 export {
     planReviewArgsSchema,
@@ -26,41 +29,10 @@ export {
     AUDIT_ARGUMENTS,
     NON_LANGUAGE_AUDIT_ARGUMENTS,
     validateAdversarialPromptScope,
+    formatPriorEntries,
+    buildCopilotStep,
+    sanitizeCopilotTarget,
 } from './adversarial-args.js'
-
-/**
- * Format prior planning entries for context injection.
- */
-export function formatPriorEntries(
-    entries: { id: number; entryType: string; content: string; timestamp: string }[],
-    maxCount: number
-): string {
-    if (entries.length === 0) return '_No prior entries found._'
-
-    return entries
-        .slice(0, maxCount)
-        .map(
-            (e) =>
-                `- **#${String(e.id)}** (${e.entryType}, ${e.timestamp}): ${e.content.slice(0, 150)}${e.content.length > 150 ? '...' : ''}`
-        )
-        .join('\n')
-}
-
-export function buildCopilotStep(enabled: boolean, promptCmd: string): string {
-    if (enabled) {
-        return `Run \`${promptCmd}\` in NON-INTERACTIVE mode. You MUST wait for it to finish (it may take 10-20 seconds). If Copilot fails, alert the user immediately and note findings.`
-    }
-    return `**Optional (Skip by default)**: External Copilot CLI validation is opt-in (\`copilot: 'true'\`) and skipped by default unless explicitly requested by the user. Only if the user explicitly requests the GitHub Copilot audit, run \`${promptCmd}\` in NON-INTERACTIVE mode and wait for it to finish (it may take 10-20 seconds); if Copilot fails, alert the user immediately and note findings.`
-}
-
-export function sanitizeCopilotTarget(target: string): string {
-    if (target === '{target}' || target === '{topic}') return target
-    const cleaned = target
-        .replace(/[^a-zA-Z0-9_./:\\#@ -]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-    return cleaned !== '' ? cleaned : '{target}'
-}
 
 /** Maximum characters of a user-supplied target or topic echoed into a prompt header. */
 const MAX_PROMPT_TARGET_LENGTH = 300
@@ -97,15 +69,21 @@ export function sanitizePromptTarget(target: string): string {
 export function hasExplicitPromptTarget(
     briefingConfig?: Partial<BriefingConfig>,
     workspaceId?: string,
-    targetOrTopic?: string
+    targetOrTopic?: string,
+    runtime?: object | null
 ): boolean {
-    const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        briefingConfig?.projectRegistry,
+        runtime,
+        briefingConfig?.allowedIoRoots
+    )
     const requested = workspaceId?.trim()
     if (
+        workspaceId !== undefined &&
         requested !== undefined &&
         requested !== '' &&
         requested !== '*' &&
-        !isForbiddenProjectKey(requested)
+        !isForbiddenProjectKey(workspaceId)
     ) {
         if (requested.toLowerCase() === 'default') return true
         if (exactRegistryKey(requested, registry) !== undefined) return true
@@ -136,13 +114,18 @@ export function resolvePromptPriorWorkspace(
     runtime?: object | null,
     unmatchedTargetDefaultsToDefault = true
 ): string {
-    const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        briefingConfig?.projectRegistry,
+        runtime,
+        briefingConfig?.allowedIoRoots
+    )
     const requested = workspaceId?.trim()
     if (
+        workspaceId !== undefined &&
         requested !== undefined &&
         requested !== '' &&
         requested !== '*' &&
-        !isForbiddenProjectKey(requested)
+        !isForbiddenProjectKey(workspaceId)
     ) {
         if (requested.toLowerCase() === 'default') {
             const canonicalDef = exactRegistryKey(requested, registry)
@@ -209,9 +192,14 @@ function resolvePriorScopeProject(
     explicitProjectNumber: number | undefined,
     rawTargetOrTopic: string | undefined,
     placeholder: '{target}' | '{topic}',
-    unmatchedTargetDefaultsToDefault: boolean
+    unmatchedTargetDefaultsToDefault: boolean,
+    runtime?: object | null
 ): { priorProjectNumber: number | undefined; isUnregisteredDefault: boolean } {
-    const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        briefingConfig?.projectRegistry,
+        runtime,
+        briefingConfig?.allowedIoRoots
+    )
     const clean = rawTargetOrTopic?.trim()
     const unmatchedFallback =
         unmatchedTargetDefaultsToDefault &&
@@ -315,7 +303,7 @@ export function buildPlanReviewPriorContextSection(
         runtime,
         false
     )
-    const hasExplicitTarget = hasExplicitPromptTarget(briefingConfig, workspaceId, rawTopic)
+    const hasExplicitTarget = hasExplicitPromptTarget(briefingConfig, workspaceId, rawTopic, runtime)
     const { priorProjectNumber, isUnregisteredDefault } = resolvePriorScopeProject(
         priorWorkspace,
         hasExplicitTarget,
@@ -323,7 +311,8 @@ export function buildPlanReviewPriorContextSection(
         explicitProjectNumber,
         rawTopic,
         '{topic}',
-        false
+        false,
+        runtime
     )
     const hasTopic =
         rawTopic !== undefined && rawTopic.trim() !== '' && topic !== '{topic}'
@@ -394,7 +383,7 @@ export function buildPriorAuditSection(
         target,
         runtime
     )
-    const hasExplicitTarget = hasExplicitPromptTarget(briefingConfig, workspaceId, target)
+    const hasExplicitTarget = hasExplicitPromptTarget(briefingConfig, workspaceId, target, runtime)
     const { priorProjectNumber, isUnregisteredDefault } = resolvePriorScopeProject(
         priorWorkspace,
         hasExplicitTarget,
@@ -402,7 +391,8 @@ export function buildPriorAuditSection(
         explicitProjectNumber,
         target,
         '{target}',
-        true
+        true,
+        runtime
     )
     // [INTENT] Tag-only lookup: a text query restricted to the same tag/workspace can only
     // return a subset, so no secondary search is needed.

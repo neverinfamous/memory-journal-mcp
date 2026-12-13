@@ -50,7 +50,12 @@ function resolveAndSyncLiveBriefing(
         customToolHandlerConfig.briefingConfig === syncedState.liveBriefing
     const liveBriefing = canReuseSynced
         ? syncedState.liveBriefing
-        : resolveActiveBriefingConfig(liveConfig.briefingConfig, context.allowedIoRoots)
+        : resolveActiveBriefingConfig(
+              liveConfig.briefingConfig,
+              context.allowedIoRoots,
+              undefined,
+              options.transport === 'http' || context.runtime.networkTransport
+          )
     if (!canReuseSynced) {
         syncLiveHandlerConfig(customToolHandlerConfig, liveConfig, options, liveBriefing)
         if (syncedState !== undefined) {
@@ -199,6 +204,7 @@ async function runWithBoundToolContext(
     existingReqCtx: ReturnType<typeof getRequestContext>,
     healingEnabled: boolean,
     boundRegistry: ToolHandlerConfig['projectRegistry'],
+    forceBindRegistry: boolean,
     originalHandler: (request: unknown, extra: unknown) => Promise<unknown>,
     request: unknown,
     extra: unknown
@@ -206,7 +212,7 @@ async function runWithBoundToolContext(
     const needsFenceNonce = !isValidFenceNonce(existingReqCtx?.fenceNonce)
     const needsHealingOverride = !healingEnabled && existingReqCtx?.agentHealing !== false
     const needsRegistryBind =
-        boundRegistry !== undefined &&
+        (boundRegistry !== undefined || forceBindRegistry) &&
         (existingReqCtx?.hasProjectRegistry !== true ||
             existingReqCtx.projectRegistry !== boundRegistry)
     if (!needsFenceNonce && !needsHealingOverride && !needsRegistryBind) {
@@ -311,10 +317,13 @@ async function executeInterceptedToolCall(
         markPreCheckedToolRequest(extra, params?.name, context, customToolHandlerConfig, healingEnabled)
 
         const boundRegistry = liveBriefing?.projectRegistry ?? customToolHandlerConfig.projectRegistry
+        const forceBindRegistry =
+            options.transport === 'http' || context.runtime.networkTransport
         const result = await runWithBoundToolContext(
             getRequestContext(),
             healingEnabled,
             boundRegistry,
+            forceBindRegistry,
             originalHandler,
             request,
             extra
@@ -342,7 +351,9 @@ export function attachCallToolInterceptor(
         rawConfig: initialConfig,
         liveBriefing: resolveActiveBriefingConfig(
             initialConfig.briefingConfig,
-            context.allowedIoRoots
+            context.allowedIoRoots,
+            undefined,
+            options.transport === 'http' || context.runtime.networkTransport
         ),
     }
 

@@ -14,9 +14,8 @@ import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { ValidationError } from '../../../types/errors.js'
 import { enforceTeamToolRbac } from '../team/rbac.js'
-import { globalSubscriptionManager } from '../../../server/subscription-manager.js'
-import { logger } from '../../../utils/logger.js'
-import { activeProjectRegistry, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import { getRpcExecutionOverrides } from '../../../codemode/rpc-context.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import {
@@ -28,67 +27,14 @@ import {
 import { normalizeDispatchParams } from './dispatch-scope.js'
 import { resolveEffectiveRpcScope, validateRpcOverrideBounds } from './dispatch-rpc-bounds.js'
 import { getCodemodeInvocationState } from './invocation-store.js'
+import { notifySubscriptionsIfMutated } from './sandbox-user-context.js'
 
 export { resolveCodeModeSessionContext } from './session-context.js'
 export { checkSchemaAcceptsKey, deepCamelToSnake } from './dispatch-scope.js'
 
-const MUTATING_TOOL_NAMES = new Set([
-    'create_entry', 'update_entry', 'delete_entry', 'restore_entry',
-    'batch_create_entries', 'batch_update_entries', 'batch_delete_entries',
-    'team_add_member', 'team_update_member_role', 'team_remove_member',
-])
 const ENTRY_CREATOR_TOOLS = new Set([
     'create_entry', 'team_create_entry', 'batch_create_entries', 'team_batch_create_entries',
 ])
-
-function notifySubscriptionsIfMutated(
-    tool: ToolDefinition,
-    argsRecord: Record<string, unknown>,
-    result: unknown,
-    sessionContext: ToolContext
-): void {
-    if (!isRecord(result) || result['success'] !== true) return
-    if (
-        argsRecord['dry_run'] === true ||
-        result['simulated'] === true ||
-        result['dryRun'] === true ||
-        result['dry_run'] === true
-    ) {
-        return
-    }
-    const isMutation =
-        tool.annotations?.readOnlyHint === false ||
-        MUTATING_TOOL_NAMES.has(tool.name) ||
-        (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
-    if (!isMutation) return
-
-    const subMgr = sessionContext.config?.subscriptionManager ?? globalSubscriptionManager
-    const logSubErr = (err: unknown): void => {
-        logger.debug('Subscription notification failed', { error: err })
-    }
-    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
-    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
-
-    const teamWriteSkipped =
-        result['sharedWithTeam'] === false || typeof result['teamSkippedReason'] === 'string'
-    const touchesTeamStore =
-        tool.group === 'team' ||
-        (!teamWriteSkipped &&
-            (argsRecord['share_with_team'] === true ||
-                argsRecord['target'] === 'team' ||
-                argsRecord['target'] === 'both' ||
-                result['sharedWithTeam'] === true ||
-                (typeof result['sharedWithTeamCount'] === 'number' &&
-                    result['sharedWithTeamCount'] > 0) ||
-                (Array.isArray(argsRecord['entries']) &&
-                    argsRecord['entries'].some(
-                        (e) => isRecord(e) && e['share_with_team'] === true
-                    ))))
-    if (touchesTeamStore) {
-        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
-        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
-    }
-}
 
 export interface SecureDispatcherOptions {
     tools: ToolDefinition[]
@@ -321,7 +267,11 @@ async function executeDispatcherCall(
     if ('errorResult' in testDbRes) return testDbRes.errorResult
     const { cleanToolParams, callUseTestDb } = testDbRes
     const rpcOverrides = getRpcExecutionOverrides()
-    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+    const reg = resolveEffectiveProjectRegistry(
+        sessionContext.config?.projectRegistry,
+        sessionContext.config?.runtime,
+        sessionContext.config?.allowedIoRoots
+    )
     const scopeRes = resolveEffectiveRpcScope({ workspaceId, projectId, explicitWorkspace, sessionId }, rpcOverrides, reg)
     if ('errorResult' in scopeRes) return scopeRes.errorResult
 
@@ -458,7 +408,11 @@ function applyAutoVersion(
         if (lookupWorkspace === undefined && typeof paramsObj['project_number'] === 'number') {
             lookupWorkspace = uniqueWorkspaceForProject(
                 paramsObj['project_number'],
-                activeProjectRegistry(sessionContext.config?.projectRegistry)
+                resolveEffectiveProjectRegistry(
+                    sessionContext.config?.projectRegistry,
+                    sessionContext.config?.runtime,
+                    sessionContext.config?.allowedIoRoots
+                )
             )
         }
         const existingEntry = targetDb?.getEntryById(entryId, lookupWorkspace)

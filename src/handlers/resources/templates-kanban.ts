@@ -9,12 +9,14 @@ import { ICON_GITHUB } from '../../constants/icons.js'
 import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import { ValidationError } from '../../types/errors.js'
 import {
-    activeProjectRegistry,
     hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     pairStoredScope,
 } from '../../utils/write-scope.js'
-import { findCanonicalRegistryKey } from '../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    resolveEffectiveProjectRegistry,
+} from '../../utils/workspace-resolver.js'
 import type { KanbanBoard } from '../../types/index.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
@@ -46,7 +48,11 @@ function validateKanbanTargetScope(
     ) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository name format')
     }
-    const registry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
+    const registry = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const directKey = registry !== undefined ? findCanonicalRegistryKey(targetRepo, registry) : undefined
     let scopeWorkspace = directKey ?? targetRepo
     if (registry !== undefined && directKey === undefined) {

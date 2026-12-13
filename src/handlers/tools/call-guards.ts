@@ -26,6 +26,10 @@ import { assertToolFilterAllowsCall } from './dummy-filter-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 import { getRequestContext, requestContextStorage } from '../../utils/request-context.js'
+import {
+    isNetworkTransportRuntime,
+    resolveEffectiveProjectRegistry,
+} from '../../utils/workspace-resolver.js'
 
 export function runWithProgressContext(
     runTool: () => Promise<unknown>,
@@ -33,13 +37,18 @@ export function runWithProgressContext(
     progress?: ProgressContext
 ): Promise<unknown> {
     const existing = getRequestContext()
+    const isNetwork = isNetworkTransportRuntime(config.runtime)
+    const effectiveReg = resolveEffectiveProjectRegistry(
+        config.projectRegistry,
+        config.runtime,
+        config.allowedIoRoots
+    )
     const needsProgress = progress !== undefined && existing?.progress !== progress
     const needsHealing =
         config.agentHealing === false && existing?.agentHealing !== false
     const needsRegistry =
-        config.projectRegistry !== undefined &&
-        (existing?.hasProjectRegistry !== true ||
-            existing.projectRegistry !== config.projectRegistry)
+        (effectiveReg !== undefined || isNetwork) &&
+        (existing?.hasProjectRegistry !== true || existing.projectRegistry !== effectiveReg)
     if (!needsProgress && !needsHealing && !needsRegistry) return runTool()
     return requestContextStorage.run(
         {
@@ -47,7 +56,7 @@ export function runWithProgressContext(
             ...(needsProgress ? { progress } : {}),
             ...(needsHealing ? { agentHealing: false } : {}),
             ...(needsRegistry
-                ? { hasProjectRegistry: true, projectRegistry: config.projectRegistry }
+                ? { hasProjectRegistry: true, projectRegistry: effectiveReg }
                 : {}),
         },
         runTool
@@ -61,8 +70,14 @@ export function applyToolHealingArgs(
 ): { args: Record<string, unknown> } | { error: Record<string, unknown> } {
     if (config?.agentHealing === false || ALREADY_HEALED_ARGS.has(args)) return { args }
     const preValidatedMax = getValidatedToolInputMax(args)
+    const isNetwork = isNetworkTransportRuntime(config?.runtime)
+    const effectiveReg = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
     const prevRegistryState = captureActiveProjectRegistryState()
-    setActiveProjectRegistry(config?.projectRegistry)
+    setActiveProjectRegistry(effectiveReg, isNetwork)
     try {
         const intercept = applyArgInterceptions(name, [args])
         if ('error' in intercept) return intercept

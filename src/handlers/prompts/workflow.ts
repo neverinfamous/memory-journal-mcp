@@ -10,6 +10,7 @@ import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
     pairStoredScope,
     uniqueWorkspaceForProject,
@@ -18,7 +19,7 @@ import { ValidationError } from '../../types/errors.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import { resolvePromptPriorWorkspace } from './adversarial-helpers.js'
 import {
@@ -72,28 +73,49 @@ function validateWorkflowRegistryProject(
     }
 }
 
-function resolveWorkflowPromptScope(
-    args: Record<string, string> | undefined,
-    briefingConfig?: Partial<BriefingConfig>
-): {
-    workspaceHint?: string
-    projectNumber?: number
-    explicitDefaultRequested: boolean
-} {
-    const rawWorkspace = args?.['workspace_id']?.trim()
-    const rawProject = args?.['project_number']?.trim()
+function sanitizeWorkflowRawWorkspaceArg(rawWsInput: string | undefined): string | undefined {
+    if (
+        rawWsInput !== undefined &&
+        (rawWsInput.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(rawWsInput))
+    ) {
+        throw new ValidationError('Invalid workspace_id: control characters or overlong identifier.')
+    }
+    const rawWorkspace = rawWsInput?.trim()
     if (rawWorkspace === '*') {
         throw new ValidationError(
             "workspace_id '*' is a read-only wildcard and cannot be used to target a workflow write prompt."
         )
     }
-    if (rawWorkspace !== undefined && rawWorkspace !== '' && isForbiddenProjectKey(rawWorkspace)) {
+    if (
+        rawWsInput !== undefined &&
+        rawWorkspace !== undefined &&
+        rawWorkspace !== '' &&
+        isForbiddenProjectKey(rawWsInput)
+    ) {
         throw new ValidationError(`Invalid workspace_id '${rawWorkspace}'.`)
     }
+    return rawWorkspace
+}
+
+function resolveWorkflowPromptScope(
+    args: Record<string, string> | undefined,
+    briefingConfig?: Partial<BriefingConfig>,
+    runtime?: object | null
+): {
+    workspaceHint?: string
+    projectNumber?: number
+    explicitDefaultRequested: boolean
+} {
+    const rawWorkspace = sanitizeWorkflowRawWorkspaceArg(args?.['workspace_id'])
+    const rawProject = args?.['project_number']?.trim()
 
     const registry =
         rawProject !== undefined || (rawWorkspace !== undefined && rawWorkspace.length > 0)
-            ? (briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig())
+            ? resolveEffectiveProjectRegistry(
+                  briefingConfig?.projectRegistry,
+                  runtime,
+                  briefingConfig?.allowedIoRoots
+              )
             : undefined
     let numericProject: number | undefined
     if (rawProject !== undefined && rawProject.length > 0) {
@@ -165,7 +187,7 @@ function buildScopedWorkflowPromptDef(
             briefingConfig?: Partial<BriefingConfig>,
             runtime?: object | null
         ) => {
-            const scope = resolveWorkflowPromptScope(args, briefingConfig)
+            const scope = resolveWorkflowPromptScope(args, briefingConfig, runtime)
             const ws = resolvePromptPriorWorkspace(
                 briefingConfig,
                 scope.workspaceHint,

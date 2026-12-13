@@ -23,6 +23,36 @@ import type { BriefingConfig } from '../resources/shared.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { AUDIT_LANGUAGES, preprocessAuditLanguage } from './language-profiles/types.js'
 
+export function formatPriorEntries(
+    entries: { id: number; entryType: string; content: string; timestamp: string }[],
+    maxCount: number
+): string {
+    if (entries.length === 0) return '_No prior entries found._'
+    return entries
+        .slice(0, maxCount)
+        .map(
+            (e) =>
+                `- **#${String(e.id)}** (${e.entryType}, ${e.timestamp}): ${e.content.slice(0, 150)}${e.content.length > 150 ? '...' : ''}`
+        )
+        .join('\n')
+}
+
+export function buildCopilotStep(enabled: boolean, promptCmd: string): string {
+    if (enabled) {
+        return `Run \`${promptCmd}\` in NON-INTERACTIVE mode. You MUST wait for it to finish (it may take 10-20 seconds). If Copilot fails, alert the user immediately and note findings.`
+    }
+    return `**Optional (Skip by default)**: External Copilot CLI validation is opt-in (\`copilot: 'true'\`) and skipped by default unless explicitly requested by the user. Only if the user explicitly requests the GitHub Copilot audit, run \`${promptCmd}\` in NON-INTERACTIVE mode and wait for it to finish (it may take 10-20 seconds); if Copilot fails, alert the user immediately and note findings.`
+}
+
+export function sanitizeCopilotTarget(target: string): string {
+    if (target === '{target}' || target === '{topic}') return target
+    const cleaned = target
+        .replace(/[^a-zA-Z0-9_./:\\#@ -]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    return cleaned !== '' ? cleaned : '{target}'
+}
+
 export function resolveRegistryMatchForTarget(
     registry: NonNullable<BriefingConfig['projectRegistry']>,
     cleanTarget: string

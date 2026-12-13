@@ -18,10 +18,11 @@ export interface ActiveRegistrySnapshot {
 }
 
 export function setActiveProjectRegistry(
-    registry: Record<string, ProjectRegistryEntry> | undefined
+    registry: Record<string, ProjectRegistryEntry> | undefined,
+    forceBind = false
 ): void {
     activeProjectRegistry = registry
-    activeProjectRegistryBound = registry !== undefined
+    activeProjectRegistryBound = forceBind || registry !== undefined
 }
 
 export function setScopedProjectRegistryReader(

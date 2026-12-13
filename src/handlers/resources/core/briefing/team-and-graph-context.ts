@@ -5,7 +5,7 @@
 import { sliceUntrustedInline, type BriefingConfig, type ResourceContext } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
 import { isRecord } from '../../../../utils/type-guards.js'
-import { activeProjectRegistry } from '../../../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../../../utils/workspace-resolver.js'
 import { canAccessTeamSilently, isTeamFilterAllowed } from '../../../tools/search/helpers.js'
 import type { JournalEntry } from '../../../../types/index.js'
 import {
@@ -171,6 +171,11 @@ function canBuildScopedTeamContext(
     ) {
         return false
     }
+    const resolvedRegistry = resolveEffectiveProjectRegistry(
+        config.projectRegistry,
+        runtime,
+        config.allowedIoRoots
+    )
     const accessAllowed = canAccessTeamSilently(
         'search_entries',
         {
@@ -182,9 +187,9 @@ function canBuildScopedTeamContext(
                 ...(config.defaultProjectNumber !== undefined
                     ? { defaultProjectNumber: config.defaultProjectNumber }
                     : {}),
-                ...(config.projectRegistry !== undefined
-                    ? { projectRegistry: config.projectRegistry }
-                    : {}),
+                ...(resolvedRegistry !== undefined ? { projectRegistry: resolvedRegistry } : {}),
+                ...(config.allowedIoRoots !== undefined ? { allowedIoRoots: config.allowedIoRoots } : {}),
+                ...(runtime !== undefined ? { runtime } : {}),
                 teamDefaultRole: runtime?.teamDefaultRole ?? 'denied',
                 codemodeInternalFullAccess: codemodeFullAccess,
                 ...(filterConfig !== undefined ? { filterConfig } : {}),
@@ -194,7 +199,6 @@ function canBuildScopedTeamContext(
     )
     if (!accessAllowed) return false
 
-    const resolvedRegistry = activeProjectRegistry(config.projectRegistry)
     const hasActiveRegistry =
         resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
     return !(typeof projectNumber !== 'number' && hasActiveRegistry)

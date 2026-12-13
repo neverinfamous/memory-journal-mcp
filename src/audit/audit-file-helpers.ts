@@ -13,6 +13,7 @@ import {
     matchesAuditFilters,
     type CompiledAuditSearchFilters,
 } from './audit-filter-helpers.js'
+import { extractBatchArgsScope } from './audit-batch-scope.js'
 import {
     applyActiveSessionScopeFallback,
     extractAuditScopeFromArgs,
@@ -356,6 +357,45 @@ function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): string |
     return undefined
 }
 
+function summarizeArgAndBatchPresence(rec: Record<string, unknown>): {
+    batchScope: ReturnType<typeof extractBatchArgsScope>
+    hasBatch: boolean
+    hasExplicitWs: boolean
+    hasExplicitWildcard: boolean
+    hasOverlongWs: boolean
+    hasExplicitInvalidWs: boolean
+    hasExplicitProj: boolean
+} {
+    const batchScope = extractBatchArgsScope(rec)
+    const hasBatch = batchScope.hasBatchContainer === true
+    const wsClass = extractRawWorkspaceArgClass(rec, hasBatch)
+    const hasExplicitWs =
+        wsClass.kind !== 'absent' ||
+        (hasBatch &&
+            (batchScope.workspaceId !== undefined ||
+                batchScope.explicitWildcardWorkspace ||
+                batchScope.anyInvalidWs === true ||
+                batchScope.hasMixedWs === true ||
+                batchScope.hasPartialWs === true ||
+                batchScope.suppressedMalformedOrOversized === true))
+    const hasExplicitWildcard =
+        wsClass.kind === 'wildcard' || (wsClass.kind === 'absent' && batchScope.explicitWildcardWorkspace)
+    const hasOverlongWs = wsClass.kind === 'valid' && wsClass.overlong === true
+    const hasExplicitInvalidWs =
+        wsClass.kind === 'blank' ||
+        wsClass.kind === 'invalid' ||
+        (hasBatch && (batchScope.anyInvalidWs === true || batchScope.suppressedMalformedOrOversized === true))
+    const hasExplicitProj =
+        extractRawProjectArgClass(rec, hasBatch).kind !== 'absent' ||
+        (hasBatch &&
+            (batchScope.projectNumber !== undefined ||
+                batchScope.explicitZeroProject ||
+                batchScope.hasMixedProj === true ||
+                batchScope.hasPartialProj === true ||
+                batchScope.suppressedMalformedOrOversized === true))
+    return { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj }
+}
+
 export function resolveToolCallAuditScope(
     toolName: string,
     args: unknown,
@@ -381,11 +421,8 @@ export function resolveToolCallAuditScope(
     const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const rec = isRecord(args) ? args : undefined
     if (rec === undefined) return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
-    const wsClass = extractRawWorkspaceArgClass(rec)
-    const hasExplicitWs = wsClass.kind !== 'absent'
-    const hasExplicitWildcard = wsClass.kind === 'wildcard'
-    const hasExplicitInvalidWs = wsClass.kind === 'blank' || wsClass.kind === 'invalid'
-    const hasExplicitProj = extractRawProjectArgClass(rec).kind !== 'absent'
+    const { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj } =
+        summarizeArgAndBatchPresence(rec)
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
@@ -398,6 +435,7 @@ export function resolveToolCallAuditScope(
         !hasExplicitProj &&
         !hasExplicitWildcard &&
         !hasExplicitInvalidWs &&
+        !hasOverlongWs &&
         uriScope.projectNumber !== undefined &&
         (!hasExplicitWs ||
             (argScope.workspaceId !== undefined &&
@@ -416,6 +454,8 @@ export function resolveToolCallAuditScope(
     const suppressFallback =
         droppedUriCounterpart ||
         hasExplicitInvalidWs ||
+        hasOverlongWs ||
+        (hasBatch && batchScope.suppressFallback) ||
         (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
         (!hasExplicitWs && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))
     return applyActiveSessionScopeFallback(

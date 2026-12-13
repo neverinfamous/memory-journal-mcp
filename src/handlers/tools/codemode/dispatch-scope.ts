@@ -7,13 +7,13 @@ import { ValidationError } from '../../../types/errors.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
-    activeProjectRegistry,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
     pairStoredScope,
     PROJECT_KEY_CONTROL_CHAR_RE,
 } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { lookupRegistryEntry } from './session-context.js'
 import {
@@ -372,7 +372,11 @@ export async function normalizeDispatchParams(
     const finalParams = deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
     if (!isRecord(finalParams)) return { params: finalParams }
 
-    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+    const reg = resolveEffectiveProjectRegistry(
+        sessionContext.config?.projectRegistry,
+        sessionContext.config?.runtime,
+        sessionContext.config?.allowedIoRoots
+    )
     const isFreshFromNormalizer = consumeFreshNormalizedRecord(toolParams)
     const paramsObj =
         finalParams === toolParams && !isFreshFromNormalizer ? { ...finalParams } : finalParams

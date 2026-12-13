@@ -2,17 +2,76 @@
  * Builds the frozen sandbox `context` object (session scope, registry payload, result-size limits).
  */
 
+import { globalSubscriptionManager } from '../../../server/subscription-manager.js'
+import { logger } from '../../../utils/logger.js'
 import { getRequestContext } from '../../../utils/request-context.js'
-import { activeProjectRegistry } from '../../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
     normalizeUserContextPayload,
     parseByteSizeValue,
     parseTopLevelStringContextPayload,
 } from '../../../codemode/shared-context-parsers.js'
-import type { ToolContext } from '../../../types/index.js'
+import type { ProjectRegistryEntry, ToolContext, ToolDefinition } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
+import { sanitizeRegistryPathsForEgress } from '../admin/project-registry-merge.js'
 import { getNonEmptyString, type ExecuteCodeInput } from './natural-language-synthesizer.js'
 import { firstNonBlankString } from './json-entry-scope.js'
+
+const MUTATING_TOOL_NAMES = new Set([
+    'create_entry', 'update_entry', 'delete_entry', 'restore_entry',
+    'batch_create_entries', 'batch_update_entries', 'batch_delete_entries',
+    'team_add_member', 'team_update_member_role', 'team_remove_member',
+])
+
+export function notifySubscriptionsIfMutated(
+    tool: ToolDefinition,
+    argsRecord: Record<string, unknown>,
+    result: unknown,
+    sessionContext: ToolContext
+): void {
+    if (!isRecord(result) || result['success'] !== true) return
+    if (
+        argsRecord['dry_run'] === true ||
+        result['simulated'] === true ||
+        result['dryRun'] === true ||
+        result['dry_run'] === true
+    ) {
+        return
+    }
+    const isMutation =
+        tool.annotations?.readOnlyHint === false ||
+        MUTATING_TOOL_NAMES.has(tool.name) ||
+        (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
+    if (!isMutation) return
+
+    const subMgr = sessionContext.config?.subscriptionManager ?? globalSubscriptionManager
+    const logSubErr = (err: unknown): void => {
+        logger.debug('Subscription notification failed', { error: err })
+    }
+    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
+    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
+
+    const teamWriteSkipped =
+        result['sharedWithTeam'] === false || typeof result['teamSkippedReason'] === 'string'
+    const touchesTeamStore =
+        tool.group === 'team' ||
+        (!teamWriteSkipped &&
+            (argsRecord['share_with_team'] === true ||
+                argsRecord['target'] === 'team' ||
+                argsRecord['target'] === 'both' ||
+                result['sharedWithTeam'] === true ||
+                (typeof result['sharedWithTeamCount'] === 'number' &&
+                    result['sharedWithTeamCount'] > 0) ||
+                (Array.isArray(argsRecord['entries']) &&
+                    argsRecord['entries'].some(
+                        (e) => isRecord(e) && e['share_with_team'] === true
+                    ))))
+    if (touchesTeamStore) {
+        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
+        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
+    }
+}
 
 function applyReservedScopeKeys(
     userContext: Record<string, unknown>,
@@ -68,7 +127,7 @@ export function buildSandboxUserContext(
     requestedMaxResultSize: number | undefined
     pinnedWorkspace: string | undefined
     pinnedProject: number | undefined
-    projectRegistry: Record<string, unknown> | undefined
+    projectRegistry: Record<string, ProjectRegistryEntry> | undefined
 } {
     let userContext: Record<string, unknown>
     if (typeof input.context === 'string') {
@@ -80,7 +139,15 @@ export function buildSandboxUserContext(
     } else {
         userContext = normalizeUserContextPayload(input.context)
     }
-    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+    const rawEffReg = resolveEffectiveProjectRegistry(
+        sessionContext.config?.projectRegistry,
+        sessionContext.config?.runtime,
+        sessionContext.config?.allowedIoRoots
+    )
+    const reg =
+        rawEffReg !== undefined
+            ? sanitizeRegistryPathsForEgress(rawEffReg, sessionContext.config?.runtime)
+            : undefined
 
     const resolvedProjectNumber =
         numericProjectId ?? (typeof projectId === 'number' ? projectId : undefined)

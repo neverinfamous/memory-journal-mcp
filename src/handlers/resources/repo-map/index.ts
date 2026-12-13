@@ -14,7 +14,11 @@ import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo
 import { logger } from '../../../utils/logger.js'
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../../utils/resource-annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import { isValidProjectPath } from '../../../utils/project-registry-guards.js'
+import {
+    type loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
     hasInvalidRepoPathSegments,
@@ -233,7 +237,8 @@ function resolveExplicitRepoMapTarget(
     context: ResourceContext,
     rawRepo: string,
     registry: ReturnType<typeof loadProjectRegistryFromConfig>,
-    hasRegistry: boolean
+    hasRegistry: boolean,
+    unfilteredRegistry?: ReturnType<typeof loadProjectRegistryFromConfig>
 ): ResolvedRepoTarget {
     const trimmed = rawRepo.trim()
     if (
@@ -269,6 +274,25 @@ function resolveExplicitRepoMapTarget(
             ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
         }
     }
+    if (
+        context.runtime?.networkTransport === true &&
+        parsedNum === undefined &&
+        unfilteredRegistry !== undefined
+    ) {
+        const unfilteredKey = exactRegistryKey(trimmed, unfilteredRegistry)
+        const unfilteredPath =
+            unfilteredKey !== undefined ? unfilteredRegistry[unfilteredKey]?.path : undefined
+        if (
+            typeof unfilteredPath === 'string' &&
+            unfilteredPath !== '' &&
+            !isValidProjectPath(unfilteredPath, context.briefingConfig?.allowedIoRoots ?? [])
+        ) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Repository path failed path safety validation.'
+            )
+        }
+    }
 
     return resolveFallbackRepoMapTarget(context, trimmed, registry, hasRegistry)
 }
@@ -277,10 +301,12 @@ function resolveRepoMapTarget(
     context: ResourceContext,
     repo: string | undefined
 ): ResolvedRepoTarget {
-    const isNetwork = context.runtime?.networkTransport === true
-    const registry =
-        context.briefingConfig?.projectRegistry ??
-        (isNetwork ? undefined : loadProjectRegistryFromConfig())
+    const unfilteredRegistry = context.briefingConfig?.projectRegistry
+    const registry = resolveEffectiveProjectRegistry(
+        unfilteredRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
     if (repo === undefined) {
@@ -311,7 +337,7 @@ function resolveRepoMapTarget(
         }
     }
 
-    return resolveExplicitRepoMapTarget(context, repo, registry, hasRegistry)
+    return resolveExplicitRepoMapTarget(context, repo, registry, hasRegistry, unfilteredRegistry)
 }
 
 function queryLiveAnchors(

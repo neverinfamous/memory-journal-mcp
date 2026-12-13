@@ -372,6 +372,7 @@ export async function initializeDependencies(options: ServerOptions): Promise<Se
             github,
             configManager,
             allowedIoRoots,
+            effectiveOptions: configAndJobs.effectiveOptions,
             activeMetricsPath,
             ...(skillCatalog ? { skillCatalog } : {}),
         }

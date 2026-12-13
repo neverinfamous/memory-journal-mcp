@@ -3,9 +3,9 @@ import { EventEmitter } from 'node:events'
 import { logger } from './logger.js'
 import { parseToolFilter } from '../filtering/tool-filter.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
 import type { BriefingConfig } from '../handlers/resources/shared.js'
 import {
+    applySeedMissingScopeDefaults,
     buildInitialBaselines,
     seedInitialBriefingScopeFromFile,
     type BriefingBaselineMap,
@@ -157,52 +157,23 @@ export class ConfigManager extends EventEmitter {
      */
     public seedMissingScopeDefaults(defaults: ConfigCliEnvBaseline): void {
         if (this.configFilePath !== undefined) return
-        const currentBc = this.config.briefingConfig
-        const rawDefWs = defaults.defaultWorkspaceId
-        const rawWs = rawDefWs?.trim()
-        const validWs =
-            rawDefWs !== undefined &&
-            rawWs !== undefined &&
-            rawWs !== '' &&
-            !isForbiddenProjectKey(rawDefWs)
-                ? rawWs
-                : undefined
-        const setProject =
-            currentBc.defaultProjectNumber === undefined && defaults.defaultProjectNumber !== undefined
-        const setWorkspace =
-            currentBc.defaultWorkspaceId === undefined && validWs !== undefined
-        const setRegistry =
-            currentBc.projectRegistry === undefined && defaults.projectRegistry !== undefined
-        if (!setProject && !setWorkspace && !setRegistry) return
-
-        const bc = { ...currentBc }
-        if (setProject) {
-            bc.defaultProjectNumber = defaults.defaultProjectNumber
-            this.cliEnvBaseline.defaultProjectNumber ??= defaults.defaultProjectNumber
+        const bc = applySeedMissingScopeDefaults(
+            this.config.briefingConfig,
+            this.cliEnvBaseline,
+            defaults
+        )
+        if (bc !== undefined) {
+            this.config = { ...this.config, briefingConfig: bc }
         }
-        if (setWorkspace) {
-            bc.defaultWorkspaceId = validWs
-            this.cliEnvBaseline.defaultWorkspaceId ??= validWs
-        }
-        if (setRegistry) {
-            bc.projectRegistry = defaults.projectRegistry
-            this.cliEnvBaseline.projectRegistry ??= defaults.projectRegistry
-        }
-        this.config = { ...this.config, briefingConfig: bc }
     }
 
-    /**
-     * Apply a config update. When `persist` is set and a config file is in use, the change is
-     * also written to disk; the returned string is the write error, or undefined on success.
-     */
+    /** Apply a config update, optionally writing to disk; returns the write error or undefined. */
     public updateConfig(
         newConfig: Partial<DynamicConfig>,
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
-        if (!persist) {
-            this.lastPersistedContent = undefined
-        }
+        if (!persist) this.lastPersistedContent = undefined
         const prevConfig = this.config
         let nextConfig: DynamicConfig = { ...this.config, ...newConfig }
         if ('rawToolFilter' in newConfig) {
@@ -211,7 +182,8 @@ export class ConfigManager extends EventEmitter {
                 trimmedFilter !== undefined && trimmedFilter !== '' ? parseToolFilter(trimmedFilter) : null
         }
         if ('briefingConfig' in newConfig) {
-            const registry = activeProjectRegistry(nextConfig.briefingConfig.projectRegistry)
+            const isNetwork = this.cliEnvBaseline.registryAllowedRoots !== undefined
+            const registry = activeProjectRegistry(nextConfig.briefingConfig.projectRegistry, isNetwork)
             const paired = pairStoredScope(
                 nextConfig.briefingConfig.defaultWorkspaceId,
                 nextConfig.briefingConfig.defaultProjectNumber,

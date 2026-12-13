@@ -380,6 +380,7 @@ function resolveAuditOperationScope(
         droppedUriCounterpart ||
         optInvalidWs ||
         optInvalidProj ||
+        (optWsClass === undefined && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true)) ||
         (!hasOptProj &&
             !wildcardWs &&
             (optWsClass === undefined ? uriSuppress : uriDetails.explicitInvalidProject))

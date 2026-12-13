@@ -144,3 +144,40 @@ ${registryHint}- If you lose track of your project number, workspace, or agent I
 - **Option 1 (Code Mode / MCP Tool):** Execute via \`${updateApiCall}({ entry_id: <ENTRY_ID>, expected_version: <VERSION>, content: "..."${attributionArgs} })\`.
 - **Option 2 (CLI Scratch File):** Write your updated markdown file to your scratch directory (e.g. \`<scratch_dir>\`) to avoid shell quotes. Then execute: \`memory-journal-mcp entry update ${target === 'team' ? '--team ' : ''}${cliFlags}--id <ENTRY_ID> --expected-version <VERSION> --file <scratch_dir>/updated_entry.md\``
 }
+
+export function buildEntryTemplateText(
+    target: 'personal' | 'team',
+    registryHint: string,
+    attributionArgs: string,
+    cliFlags: string
+): string {
+    return `Create a ${target === 'team' ? 'team ' : ''}mid-thread journal entry using EXACTLY this template:
+
+**Required YAML Frontmatter:**
+At the top of your markdown file, include a YAML frontmatter block with the following keys:
+\`\`\`yaml
+---
+type: "project_decision" # canonical entry_type, e.g. project_decision, bug_fix, milestone, technical_note, feature_implementation (do NOT use "retrospective")
+tags: ["domain-tag", "another-tag"]
+workspace: <Repository name - OPTIONAL, auto-resolved from active workspace>
+project: <Positive integer ID - OPTIONAL, auto-resolved from active workspace>
+impact: <Decimal score analyzing blast radius (e.g., 0.9+ for core architecture, 0.1 for docs)>
+trust: <Decimal score grounded in audit-driven assurance (0.25 unaudited baseline via get_audit_trust, 0.00 on failed validation/open Critical, scaling toward 1.00 as Big Four + audit_profile converge)>
+validation_status: "passed" # or "none", or "failed"
+relationships: 
+  - target_id: 123
+    relation_type: "resolved" # one of: ${RELATIONSHIP_TYPES.join(', ')}
+---
+\`\`\`
+
+**Required Content Structure:**
+Just provide a concise markdown description of the specific architectural decision, strategic pivot, or blocker. Do NOT log routine code changes or bug fixes here; those belong strictly in Git. Keep it under 150 words. No top-level headers required.
+
+**Rules:**
+- Note: \`workspace_id\` and \`project_number\` are automatically resolved from your active workspace context if omitted.
+${registryHint}- If you lose track of your project number, workspace, or agent ID, read the \`memory://agent-context/{repo}\` resource to retrieve it instead of reloading the full briefing (which wastes tokens)
+
+**Execution:**
+- **Option 1 (Code Mode / MCP Tool - Recommended):** Execute directly via \`mj.core.createEntry({ content: "...", entry_type: "project_decision", tags: ["tag1"]${attributionArgs}${target === 'team' ? ', share_with_team: true' : ''} })\`.
+- **Option 2 (CLI Scratch File):** Write markdown file (with YAML frontmatter) to your scratch directory (e.g. \`<scratch_dir>\`) then execute: \`memory-journal-mcp entry create ${target === 'team' ? '--team ' : ''}${cliFlags}--file <scratch_dir>/entry.md\``
+}

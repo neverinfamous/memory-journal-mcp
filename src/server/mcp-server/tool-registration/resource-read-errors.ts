@@ -2,6 +2,8 @@ import { type McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextp
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { logAgentIssue } from '../../../utils/issue-logger.js'
 import { mapResourceReadError } from '../../resource-query-registration.js'
 import { resolveActiveBriefingConfig } from './register-tools-helpers.js'
 import type { ServerContext, ServerOptions } from '../types.js'
@@ -13,6 +15,27 @@ export function normalizeRfc3339(ts: string): string {
         return `${ts.replace(' ', 'T')}Z`
     }
     return ts
+}
+
+/** Convert a thrown tool error into the structured error payload and log it for agent healing. */
+export function formatToolFailure(
+    error: unknown,
+    toolName: string,
+    args: unknown
+): Record<string, unknown> {
+    const formatted = formatHandlerError(error)
+    const errorResult: Record<string, unknown> = { ...formatted }
+
+    logAgentIssue(
+        {
+            source: 'MCP',
+            action: toolName,
+            input: args,
+            error: formatted.error,
+        },
+        error
+    )
+    return errorResult
 }
 
 export function handleSubscribeRequest(
@@ -31,7 +54,9 @@ export function handleSubscribeRequest(
 
     const liveBriefing = resolveActiveBriefingConfig(
         context.configManager.getConfig().briefingConfig,
-        context.allowedIoRoots
+        context.allowedIoRoots,
+        undefined,
+        options.transport === 'http' || context.runtime.networkTransport
     )
     try {
         validateResourceSubscription(
@@ -59,4 +84,31 @@ export function handleSubscribeRequest(
         )
     }
     return {}
+}
+
+/** Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close. */
+export function attachStdioCloseCleanup(
+    server: Parameters<typeof globalSubscriptionManager.registerServer>[1] & {
+        close?: () => Promise<void>
+        server?: { onclose?: (() => void) | undefined }
+    }
+): void {
+    const unregister = (): void => {
+        globalSubscriptionManager.unregisterServerIfMatch('stdio', server)
+    }
+    if (typeof server.close === 'function') {
+        const boundClose = server.close.bind(server)
+        server.close = async () => {
+            unregister()
+            return boundClose()
+        }
+    }
+    const inner = server.server
+    if (inner !== undefined && typeof inner === 'object') {
+        const prevOnClose = inner.onclose
+        inner.onclose = () => {
+            unregister()
+            prevOnClose?.()
+        }
+    }
 }

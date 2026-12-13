@@ -95,11 +95,12 @@ export function isUntaintedBlankString(val: unknown): boolean {
     )
 }
 
-/** Return true when a `{+repo}` path parameter starts/ends with `/` or contains empty, `.` or `..` segments. */
+/** Return true when a `{+repo}` path parameter starts/ends with `/`, contains `\`, or contains empty, `.` or `..` segments. */
 export function hasInvalidRepoPathSegments(rawRepo: string): boolean {
     const trimmed = rawRepo.trim()
     if (
         trimmed === '' ||
+        rawRepo.includes('\\') ||
         rawRepo.startsWith('/') ||
         rawRepo.endsWith('/') ||
         trimmed.startsWith('/') ||

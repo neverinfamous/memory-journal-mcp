@@ -8,6 +8,7 @@ import {
     mergeLiveAndDiskRegistry,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
+import { MAX_WORKSPACE_ID_LENGTH, PROJECT_KEY_CONTROL_CHAR_RE } from './workspace-registry-paths.js'
 import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
     BRIEFING_CONFIG_KEY_MAP,
@@ -312,4 +313,53 @@ export function reloadBriefingConfigKeys(
         briefingKeysFromFile?.add(mapping.target)
     }
     return bcChanged
+}
+
+export function applySeedMissingScopeDefaults(
+    currentBc: BriefingConfig,
+    cliEnvBaseline: ConfigCliEnvBaseline,
+    defaults: ConfigCliEnvBaseline
+): BriefingConfig | undefined {
+    if (defaults.registryAllowedRoots !== undefined) {
+        cliEnvBaseline.registryAllowedRoots ??= defaults.registryAllowedRoots
+    }
+    const rawDefWs = defaults.defaultWorkspaceId
+    const rawWs = rawDefWs?.trim()
+    const validWs =
+        rawDefWs !== undefined &&
+        rawDefWs.length <= MAX_WORKSPACE_ID_LENGTH &&
+        !PROJECT_KEY_CONTROL_CHAR_RE.test(rawDefWs) &&
+        rawWs !== undefined &&
+        rawWs !== '' &&
+        !isForbiddenProjectKey(rawDefWs)
+            ? rawWs
+            : undefined
+    const effectiveRegistry =
+        cliEnvBaseline.registryAllowedRoots !== undefined
+            ? filterRegistryForNetworkTransport(
+                  defaults.projectRegistry,
+                  true,
+                  cliEnvBaseline.registryAllowedRoots
+              )
+            : defaults.projectRegistry
+    const setProject =
+        currentBc.defaultProjectNumber === undefined && defaults.defaultProjectNumber !== undefined
+    const setWorkspace = currentBc.defaultWorkspaceId === undefined && validWs !== undefined
+    const setRegistry = currentBc.projectRegistry === undefined && effectiveRegistry !== undefined
+    if (!setProject && !setWorkspace && !setRegistry) return undefined
+
+    const bc = { ...currentBc }
+    if (setProject) {
+        bc.defaultProjectNumber = defaults.defaultProjectNumber
+        cliEnvBaseline.defaultProjectNumber ??= defaults.defaultProjectNumber
+    }
+    if (setWorkspace) {
+        bc.defaultWorkspaceId = validWs
+        cliEnvBaseline.defaultWorkspaceId ??= validWs
+    }
+    if (setRegistry) {
+        bc.projectRegistry = effectiveRegistry
+        cliEnvBaseline.projectRegistry ??= effectiveRegistry
+    }
+    return bc
 }

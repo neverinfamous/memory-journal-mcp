@@ -20,6 +20,7 @@ import {
 } from '../../handlers/resources/repo-map/types.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     exactRegistryKey,
     isForbiddenProjectKey,
     resolveOwnedDefaultProjectNumber,
@@ -38,7 +39,16 @@ function resolveDefaultCliRepoTarget(
     explicitDefaultProject?: number
 ): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
     const registry = serverOptions.projectRegistry
-    const explicitDefaultWs = serverOptions.defaultWorkspaceId?.trim()
+    const rawExplicitDefaultWs = serverOptions.defaultWorkspaceId
+    const explicitDefaultWs = rawExplicitDefaultWs?.trim()
+    if (
+        rawExplicitDefaultWs !== undefined &&
+        explicitDefaultWs !== undefined &&
+        explicitDefaultWs !== '' &&
+        isForbiddenProjectKey(rawExplicitDefaultWs)
+    ) {
+        throw new Error(`Invalid default workspace '${explicitDefaultWs}' for admin repo-map.`)
+    }
     const defaultProj = serverOptions.defaultProjectNumber
     if ((explicitDefaultWs === undefined || explicitDefaultWs === '') && defaultProj !== undefined) {
         const uniqueWs = uniqueWorkspaceForProject(defaultProj, registry)
@@ -118,33 +128,42 @@ export function assertMatchingDefaultProject(
     }
 }
 
-export function resolveCliRepoTarget(
-    options: RepoMapCliOptions,
-    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
-): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
+function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
+    repoArg: string | undefined
+    wsArg: string | undefined
+    rawRequested: string | undefined
+    requested: string | undefined
+} {
+    if (options.repo !== undefined && (options.repo.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(options.repo))) {
+        throw new Error('Invalid --repo: control characters or overlong repository name.')
+    }
+    if (options.workspace !== undefined && (options.workspace.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(options.workspace))) {
+        throw new Error('Invalid --workspace: control characters or overlong workspace identifier.')
+    }
     const repoArg = options.repo?.trim()
     const wsArg = options.workspace?.trim()
-    if (repoArg === '') {
-        throw new Error("Invalid --repo '': expected a non-empty repository name.")
-    }
-    if (wsArg === '') {
-        throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-    }
-    const registry = serverOptions.projectRegistry
-    if (
-        repoArg !== undefined &&
-        wsArg !== undefined &&
-        !sameWorkspaceScope(repoArg, wsArg, registry)
-    ) {
-        throw new Error(`Conflicting --repo '${repoArg}' and --workspace '${wsArg}' options.`)
-    }
+    if (repoArg === '') throw new Error("Invalid --repo '': expected a non-empty repository name.")
+    if (wsArg === '') throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
+    const rawRequested = options.repo ?? options.workspace
     const requested = repoArg ?? wsArg
-    if (requested === '*' || (requested !== undefined && isForbiddenProjectKey(requested))) {
+    if (requested === '*' || (requested !== undefined && rawRequested !== undefined && isForbiddenProjectKey(rawRequested))) {
         throw new Error(
             requested === '*'
                 ? "Wildcard '*' is not supported for admin repo-map. Pass a concrete repository name."
                 : `Invalid repository name '${requested}' for admin repo-map.`
         )
+    }
+    return { repoArg, wsArg, rawRequested, requested }
+}
+
+export function resolveCliRepoTarget(
+    options: RepoMapCliOptions,
+    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
+): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
+    const { repoArg, wsArg, requested } = normalizeCliRepoAndWorkspaceOptions(options)
+    const registry = serverOptions.projectRegistry
+    if (repoArg !== undefined && wsArg !== undefined && !sameWorkspaceScope(repoArg, wsArg, registry)) {
+        throw new Error(`Conflicting --repo '${repoArg}' and --workspace '${wsArg}' options.`)
     }
 
     if (requested !== undefined && requested !== '') {

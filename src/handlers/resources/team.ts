@@ -20,7 +20,7 @@ import { logger } from '../../utils/logger.js'
 import { markUntrustedContent, sanitizeAuthor } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { fenceUntrustedInline } from './uri-and-fencing.js'
-import { activeProjectRegistry } from '../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
 /**
@@ -48,6 +48,11 @@ function enrichWithAuthor<T extends { id: number }>(
 export function enforceTeamResourceRbac(context: ResourceContext, wsId: string): void {
     const teamDb = context.teamDb
     if (teamDb?.isTeamRbacActive?.() !== true) return
+    const effReg = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     enforceTeamRbac(
         {
             db: teamDb,
@@ -59,9 +64,11 @@ export function enforceTeamResourceRbac(context: ResourceContext, wsId: string):
                 ...(context.briefingConfig?.defaultProjectNumber !== undefined
                     ? { defaultProjectNumber: context.briefingConfig.defaultProjectNumber }
                     : {}),
-                ...(context.briefingConfig?.projectRegistry !== undefined
-                    ? { projectRegistry: context.briefingConfig.projectRegistry }
+                ...(effReg !== undefined ? { projectRegistry: effReg } : {}),
+                ...(context.briefingConfig?.allowedIoRoots !== undefined
+                    ? { allowedIoRoots: context.briefingConfig.allowedIoRoots }
                     : {}),
+                ...(context.runtime !== undefined ? { runtime: context.runtime } : {}),
                 teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
             },
         },
@@ -149,7 +156,11 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
     const wsId = resourceWorkspace(context)
     const projectNumber = resourceProjectNumber(context, wsId)
     enforceTeamResourceRbac(context, wsId)
-    const resolvedRegistry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
+    const resolvedRegistry = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasActiveRegistry =
         resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
     if ((wsId === '*' || hasActiveRegistry) && projectNumber === undefined) {
