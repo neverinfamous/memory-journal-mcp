@@ -6,6 +6,7 @@
  * and applying scope filters during audit searches.
  */
 
+import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
 import type { RequestContext } from '../utils/request-context.js'
 import { getActiveSessionProject } from '../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
@@ -283,10 +284,22 @@ export interface UriAuditScopeDetails {
     scope: AuditScopeMetadata
     explicitWildcardWorkspace: boolean
     explicitInvalidProject: boolean
+    explicitInvalidWorkspace?: boolean
     explicitBlankWorkspace?: boolean
     explicitBlankProject?: boolean
     explicitZeroProject?: boolean
     rawProjectParam?: string
+}
+
+function classifyUriWorkspaceQueryParam(
+    wsParam: string
+): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string } {
+    if (wsParam.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(wsParam)) return 'invalid'
+    const trimmedWs = wsParam.trim()
+    if (trimmedWs.length === 0) return 'blank'
+    if (trimmedWs === '*') return 'wildcard'
+    if (isForbiddenProjectKey(trimmedWs)) return 'invalid'
+    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
 }
 
 /** Extract optional workspace_id / project_number query params or URI path scope from a memory:// URI. */
@@ -295,6 +308,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
     let projectNumber: number | undefined
     let explicitWildcardWorkspace = false
     let explicitInvalidProject = false
+    let explicitInvalidWorkspace = false
     let explicitBlankWorkspace = false
     let explicitBlankProject = false
     let explicitZeroProject = false
@@ -319,24 +333,21 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             hasConcretePathRepo &&
             wsParam !== null &&
             wsParam.trim().toLowerCase() !== trimmedRepo.toLowerCase()
-        if (
-            resourceHost !== 'repo-map' &&
-            !hasConcretePathRepo &&
-            !explicitWildcardWorkspace &&
-            wsParam !== null
-        ) {
-            const trimmedWs = wsParam.trim()
-            if (trimmedWs.length === 0) explicitBlankWorkspace = true
-            else if (trimmedWs === '*') explicitWildcardWorkspace = true
-            else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
+        if (resourceHost !== 'repo-map' && !hasConcretePathRepo && !explicitWildcardWorkspace && wsParam !== null) {
+            const wsClass = classifyUriWorkspaceQueryParam(wsParam)
+            if (wsClass === 'invalid') explicitInvalidWorkspace = true
+            else if (wsClass === 'blank') explicitBlankWorkspace = true
+            else if (wsClass === 'wildcard') explicitWildcardWorkspace = true
+            else workspaceId = wsClass.workspaceId
         }
-        if (workspaceId === undefined && !explicitWildcardWorkspace && decodedRepo !== undefined && trimmedRepo) {
+        const canUseFallbackPathRepo =
+            workspaceId === undefined && !explicitWildcardWorkspace && !explicitInvalidWorkspace && !explicitBlankWorkspace
+        if (canUseFallbackPathRepo && decodedRepo !== undefined && trimmedRepo) {
             workspaceId = sanitizeErrorForLogging(sliceForLogScrub(decodedRepo)).slice(0, 255)
         }
         const pathProject = extractProjectNumberFromResourceUrl(parsed)
         const allowQueryProject = resourceHost !== 'repo-map' && !hasConflictingWsParam
-        const projParam =
-            resourceHost !== 'repo-map' ? parsed.searchParams.get('project_number') : null
+        const projParam = resourceHost !== 'repo-map' ? parsed.searchParams.get('project_number') : null
         const trimmedProj = projParam?.trim()
         if (trimmedProj === '0') {
             explicitZeroProject = true
@@ -364,6 +375,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         },
         explicitWildcardWorkspace,
         explicitInvalidProject,
+        ...(explicitInvalidWorkspace ? { explicitInvalidWorkspace } : {}),
         ...(explicitBlankWorkspace ? { explicitBlankWorkspace } : {}),
         ...(explicitBlankProject ? { explicitBlankProject } : {}),
         ...(explicitZeroProject ? { explicitZeroProject } : {}),
@@ -379,12 +391,17 @@ export function extractAuditScopeFromUri(
 ): AuditScopeMetadata {
     const details = extractAuditScopeFromUriDetails(uri)
     if (skipSessionFallback) return details.scope
+    const suppressFallback =
+        details.explicitInvalidProject ||
+        details.explicitInvalidWorkspace === true ||
+        details.explicitBlankWorkspace === true ||
+        details.explicitBlankProject === true
     return applyActiveSessionScopeFallback(
         details.scope,
         reqCtx,
         details.explicitWildcardWorkspace,
         runtime,
-        details.explicitInvalidProject
+        suppressFallback
     )
 }
 

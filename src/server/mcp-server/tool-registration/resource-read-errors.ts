@@ -27,8 +27,14 @@ export function normalizeRfc3339(ts: string): string {
  * Map domain/validation resource-read and subscription exceptions to JSON-RPC ProtocolError codes.
  */
 export function mapResourceReadError(error: unknown): never {
+    if (error instanceof ProtocolError) {
+        const scrubbed = sanitizeErrorForLogging(error.message)
+        if (scrubbed !== error.message) {
+            throw new ProtocolError(error.code, scrubbed)
+        }
+        throw error
+    }
     if (
-        error instanceof ProtocolError ||
         error instanceof InsufficientScopeError ||
         error instanceof PermissionError ||
         error instanceof AuthorizationError ||

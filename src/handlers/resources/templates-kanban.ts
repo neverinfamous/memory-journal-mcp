@@ -15,6 +15,7 @@ import {
 import { findCanonicalRegistryKey } from '../../utils/workspace-resolver.js'
 import type { KanbanBoard } from '../../types/index.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import type { InternalResourceDef, ResourceContext } from './shared.js'
 import {
     fenceUntrustedInline,
@@ -35,9 +36,17 @@ function validateKanbanTargetScope(
     projectNumber: number,
     context: ResourceContext
 ): void {
+    const cleanSlug = targetRepo.startsWith('@') ? targetRepo.slice(1) : targetRepo
+    const slugSegments = cleanSlug.split('/')
+    if (
+        !/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo) ||
+        slugSegments.some((segment) => segment === '.' || segment === '..')
+    ) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository name format')
+    }
     const registry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
     const directKey = registry !== undefined ? findCanonicalRegistryKey(targetRepo, registry) : undefined
-    let scopeWorkspace = directKey ?? targetRepo
+    let scopeWorkspace = directKey ?? sanitizeDisplayIdentifier(targetRepo, 64)
     if (registry !== undefined && directKey === undefined) {
         const slashParts = targetRepo.split('/')
         const ownerPart = slashParts[0]

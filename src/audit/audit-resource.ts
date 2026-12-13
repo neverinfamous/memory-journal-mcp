@@ -20,6 +20,7 @@ import { getAuthContext } from '../auth/auth-context.js'
 import { hasScope, SCOPES } from '../auth/scopes.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
 import { redactHomePaths } from '../handlers/resources/core/briefing/preview-helpers.js'
+import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
 import {
     parseAllowedResourceQuery,
     type InternalResourceDef,
@@ -53,15 +54,17 @@ function parseAuditResourceQueryScope(
 } {
     parseAllowedResourceQuery(uri, ALLOWED_AUDIT_QUERY_KEYS, 'memory://audit')
     const details = extractAuditScopeFromUriDetails(uri)
-    if (details.explicitBlankWorkspace === true) {
-        throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
+    if (details.explicitBlankWorkspace === true || details.explicitInvalidWorkspace === true) {
+        throw new ValidationError(
+            'Invalid workspace_id query parameter: must be a non-empty valid workspace identifier (max 255 characters).'
+        )
     }
     if (
         (details.explicitInvalidProject && details.explicitZeroProject !== true) ||
         details.explicitBlankProject === true
     ) {
         throw new ValidationError(
-            `Invalid project_number query parameter '${details.rawProjectParam ?? ''}': expected canonical non-negative integer.`
+            `Invalid project_number query parameter '${sanitizeDisplayIdentifier(details.rawProjectParam ?? '', 64)}': expected canonical non-negative integer.`
         )
     }
     const scopeFilter = applyActiveSessionScopeFallback(

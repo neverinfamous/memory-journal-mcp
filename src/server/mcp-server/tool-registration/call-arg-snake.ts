@@ -100,6 +100,22 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['item_id', ['item_id', 'itemId']],
     ['target_status', ['target_status', 'targetStatus']],
     ['issue_number', ['issue_number', 'issueNumber']],
+    ['tool_filter', ['tool_filter', 'toolFilter']],
+    ['briefing_entries', ['briefing_entries', 'briefingEntries']],
+    ['briefing_commits', ['briefing_commits', 'briefingCommits']],
+    ['briefing_importance_threshold', ['briefing_importance_threshold', 'briefingImportanceThreshold']],
+    ['briefing_insights', ['briefing_insights', 'briefingInsights']],
+    ['briefing_summaries', ['briefing_summaries', 'briefingSummaries']],
+    ['briefing_include_team', ['briefing_include_team', 'briefingIncludeTeam']],
+    ['briefing_issues', ['briefing_issues', 'briefingIssues']],
+    ['briefing_prs', ['briefing_prs', 'briefingPrs']],
+    ['briefing_pr_count', ['briefing_pr_count', 'briefingPrCount']],
+    ['briefing_pr_status', ['briefing_pr_status', 'briefingPrStatus']],
+    ['briefing_milestones', ['briefing_milestones', 'briefingMilestones']],
+    ['briefing_workflows', ['briefing_workflows', 'briefingWorkflows']],
+    ['briefing_workflow_status', ['briefing_workflow_status', 'briefingWorkflowStatus']],
+    ['briefing_copilot', ['briefing_copilot', 'briefingCopilot']],
+    ['briefing_graph', ['briefing_graph', 'briefingGraph']],
 ])
 
 function preserveCamelSnakeAliasConflict(

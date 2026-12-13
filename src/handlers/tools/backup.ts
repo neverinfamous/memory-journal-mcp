@@ -17,6 +17,7 @@ import { ValidationError } from '../../types/errors.js'
 import { BACKUP_CONTROL_CHAR_RE } from '../../database/sqlite-adapter/backup-helpers.js'
 import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
 import { clearBriefingInsightsCache } from '../resources/core/briefing/insights-section.js'
+import { clearBriefingVectorNoticeCache } from '../resources/core/briefing/vector-notice.js'
 
 // Output Schemas
 
@@ -248,6 +249,7 @@ async function executeRestoreBackup(
     )
     clearBriefingAssuranceCache()
     clearBriefingInsightsCache()
+    clearBriefingVectorNoticeCache()
     // Send directly using captured primitives (db.restoreFromFile reinitializes DB)
     await notifyRestoreProgressComplete(progressServer, progressTokenValue)
 

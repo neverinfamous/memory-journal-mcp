@@ -4,7 +4,7 @@
 
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
-import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
+import { toSnakeCaseKey, UPDATE_CONFIG_CONFLICT_SNAKE_KEYS } from '../../../codemode/api/key-normalizer.js'
 import { preserveControlFlagAlias } from '../../../codemode/api/key-normalizer-postprocess.js'
 import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 
@@ -14,13 +14,15 @@ function isConflictingRootScopeAlias(
     canonicalVal: unknown,
     aliasVal: unknown
 ): boolean {
+    if (depth > 1 || aliasVal === undefined) return false
     const scopeKind = snakeKey === 'project_id' ? 'project_number' : snakeKey
-    return (
-        depth <= 1 &&
-        (scopeKind === 'workspace_id' || scopeKind === 'project_number') &&
-        aliasVal !== undefined &&
-        !sameScopeFieldValue(scopeKind, canonicalVal, aliasVal)
-    )
+    if (scopeKind === 'workspace_id' || scopeKind === 'project_number') {
+        return !sameScopeFieldValue(scopeKind, canonicalVal, aliasVal)
+    }
+    if (UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) {
+        return !Object.is(canonicalVal, aliasVal)
+    }
+    return false
 }
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -275,6 +277,16 @@ export function deepCamelToSnake(
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
             if (isConflictingRootScopeAlias(depth, snakeKey, obj[snakeKey], v)) newObj[k] = v
+            continue
+        }
+        if (
+            k !== snakeKey &&
+            depth <= 1 &&
+            UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey) &&
+            Object.hasOwn(newObj, snakeKey) &&
+            newObj[snakeKey] !== undefined
+        ) {
+            if (v !== undefined && !Object.is(newObj[snakeKey], v)) newObj[k] = v
             continue
         }
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {

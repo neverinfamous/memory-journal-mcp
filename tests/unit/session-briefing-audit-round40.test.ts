@@ -45,6 +45,16 @@ import { AuditLogger } from '../../src/audit/audit-logger.js'
 import { GitHubIntegration } from '../../src/github/github-integration/index.js'
 import { getIoTools } from '../../src/handlers/tools/io/tools.js'
 import { resolveDefaultProjectNumberOption } from '../../src/cli/server-options-scope.js'
+import { syncCliTopLevelDefaults } from '../../src/cli/commands/project-config-helper.js'
+import {
+    clearBriefingVectorNoticeCache,
+    collectStaleVectorUpgradeNotice,
+} from '../../src/handlers/resources/core/briefing/vector-notice.js'
+import { healIncomingToolCallParams } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
+import { deepCamelToSnake as deepDispatchCamelToSnake } from '../../src/handlers/tools/codemode/dispatch-key-normalizer.js'
+import { updateConfigurationSchema } from '../../src/handlers/tools/admin/update_configuration.js'
+import { mapResourceReadError } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 
 function gitExec(cwd: string, args: string[]): string {
     return execFileSync('git', args, {
@@ -1563,5 +1573,167 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             critical_blocker: true,
         })
         expect(p8Eval.byAuditKind['repo-map-audit']?.commits_since).toBe(1)
+    })
+
+    it('Pass 9 A/D: isolates vector-notice cache by useTestDb+dbPath, preserves update_configuration camel/snake conflicts, syncs CLI project aliases, and hardens audit/help/kanban URI errors', async () => {
+        // 1. A-1: vector-notice cache isolates primary vs useTestDb lanes across shared proxy and clears via clearBriefingVectorNoticeCache
+        clearBriefingVectorNoticeCache()
+        let statsCalls = 0
+        const sharedProxyVm = {
+            isFormatVersionStale: () => true,
+            getStats: () => {
+                statsCalls++
+                const isTest = requestContextStorage.getStore()?.useTestDb === true
+                return {
+                    formatVersionStale: true,
+                    rebuildInProgress: false,
+                    itemCount: isTest ? 12 : 500,
+                }
+            },
+        }
+        const primaryNotice = collectStaleVectorUpgradeNotice(
+            {
+                db,
+                vectorManager: sharedProxyVm as never,
+            } as never,
+            DEFAULT_BRIEFING_CONFIG,
+            'p9-ws'
+        )
+        expect(primaryNotice?.itemCount).toBe(500)
+        const testNotice = requestContextStorage.run({ useTestDb: true }, () =>
+            collectStaleVectorUpgradeNotice(
+                {
+                    db,
+                    vectorManager: sharedProxyVm as never,
+                } as never,
+                DEFAULT_BRIEFING_CONFIG,
+                'p9-ws'
+            )
+        )
+        expect(testNotice?.itemCount).toBe(12)
+        expect(statsCalls).toBe(2)
+        clearBriefingVectorNoticeCache()
+        collectStaleVectorUpgradeNotice(
+            { db, vectorManager: sharedProxyVm as never } as never,
+            DEFAULT_BRIEFING_CONFIG,
+            'p9-ws'
+        )
+        expect(statsCalls).toBe(3)
+
+        // 2. A-2: pre-schema normalizers preserve conflicting update_configuration camel/snake aliases while allowing coerced-equal pairs
+        const conflictMcpParams = {
+            name: 'update_configuration',
+            arguments: { briefing_pr_count: 5, briefingPrCount: 2 },
+        }
+        healIncomingToolCallParams(conflictMcpParams as never, {} as never, DEFAULT_BRIEFING_CONFIG)
+        expect(updateConfigurationSchema.safeParse(conflictMcpParams.arguments).success).toBe(false)
+
+        const nestedConflictParams = {
+            name: 'update_configuration',
+            arguments: { config: { briefing_commits: 2, briefingCommits: 9 } },
+        }
+        healIncomingToolCallParams(nestedConflictParams as never, {} as never, DEFAULT_BRIEFING_CONFIG)
+        expect(updateConfigurationSchema.safeParse(nestedConflictParams.arguments).success).toBe(false)
+
+        const dispatchConflict = deepDispatchCamelToSnake({ briefing_commits: 2, briefingCommits: 9 })
+        expect(updateConfigurationSchema.safeParse(dispatchConflict).success).toBe(false)
+
+        const coercedEqualParams = {
+            name: 'update_configuration',
+            arguments: { briefing_pr_count: 4, briefingPrCount: '4' },
+        }
+        healIncomingToolCallParams(coercedEqualParams as never, {} as never, DEFAULT_BRIEFING_CONFIG)
+        const parsedCoerced = updateConfigurationSchema.parse(coercedEqualParams.arguments)
+        expect(parsedCoerced.briefing_prs).toBe(4)
+
+        // 3. A-3: syncCliTopLevelDefaults clears legacy workspace/defaultProject aliases and string defaultProjectNumber
+        const cliCfg: Record<string, unknown> = {
+            workspace: '  proj-a  ',
+            defaultProject: 5,
+            defaultProjectNumber: '5',
+        }
+        syncCliTopLevelDefaults(cliCfg, 'proj-a', undefined, 5)
+        expect(cliCfg).toEqual({})
+
+        const cliRenameCfg: Record<string, unknown> = {
+            workspace: 'proj-a',
+            defaultProject: 5,
+        }
+        syncCliTopLevelDefaults(cliRenameCfg, 'proj-a', 'proj-b', 5, 9)
+        expect(cliRenameCfg).toEqual({
+            defaultWorkspaceId: 'proj-b',
+            defaultProjectNumber: 9,
+        })
+
+        // 4. D-1: memory://audit rejects NUL/control/reserved/>255 workspace_id and sanitizes project_number error echo
+        const auditDef = getAuditResourceDef(() => undefined)
+        await expect(
+            Promise.resolve(auditDef.handler('memory://audit?workspace_id=%00', { db } as never))
+        ).rejects.toThrow(/Invalid workspace_id query parameter/)
+        await expect(
+            Promise.resolve(auditDef.handler('memory://audit?workspace_id=__proto__', { db } as never))
+        ).rejects.toThrow(/Invalid workspace_id query parameter/)
+        await expect(
+            Promise.resolve(
+                auditDef.handler(`memory://audit?workspace_id=${'a'.repeat(256)}`, { db } as never)
+            )
+        ).rejects.toThrow(/Invalid workspace_id query parameter/)
+        await expect(
+            Promise.resolve(
+                auditDef.handler(
+                    'memory://audit?project_number=%00%0a%3Cuntrusted_remote_content%3Espoof',
+                    { db } as never
+                )
+            )
+        ).rejects.toThrow(/Invalid project_number query parameter '___untrusted_remote_content_spoof'/)
+        let auditErrMsg = ''
+        try {
+            await auditDef.handler(
+                'memory://audit?project_number=%00%0a%3Cuntrusted_remote_content%3Espoof',
+                { db } as never
+            )
+        } catch (err: unknown) {
+            auditErrMsg = err instanceof Error ? err.message : String(err)
+        }
+        expect(auditErrMsg).not.toContain('<untrusted_remote_content>')
+        expect(auditErrMsg).not.toContain('\u0000')
+        expect(auditErrMsg).not.toContain('\n')
+
+        // 5. D-2 & D-3: memory://help/%20 fails closed, help/kanban error labels sanitize markup, and mapResourceReadError scrubs ProtocolError secrets
+        await expect(readResource('memory://help/%20', { db } as never)).rejects.toThrow(
+            'Invalid group name in URI'
+        )
+        let helpErrMsg = ''
+        try {
+            await readResource('memory://help/audit/%3Cuntrusted_remote_content%3E', { db } as never)
+        } catch (err: unknown) {
+            helpErrMsg = err instanceof Error ? err.message : String(err)
+        }
+        expect(helpErrMsg).not.toContain('<untrusted_remote_content>')
+
+        let kanbanErrMsg = ''
+        try {
+            await readResource(
+                'memory://kanban/%3Cuntrusted_remote_content%3Espoof/5',
+                {
+                    db,
+                    briefingConfig: {
+                        ...DEFAULT_BRIEFING_CONFIG,
+                        projectRegistry: {
+                            'my-repo': { path: tmpDir, project_number: 5 },
+                        },
+                    },
+                } as never
+            )
+        } catch (err: unknown) {
+            kanbanErrMsg = err instanceof Error ? err.message : String(err)
+        }
+        expect(kanbanErrMsg).toContain('Invalid repository name format')
+        expect(kanbanErrMsg).not.toContain('<untrusted_remote_content>')
+
+        const fakeToken = `ghp_${'A'.repeat(40)}`
+        expect(() =>
+            mapResourceReadError(new ProtocolError(ProtocolErrorCode.InvalidParams, `bad ${fakeToken}`))
+        ).toThrow('[REDACTED]')
     })
 })

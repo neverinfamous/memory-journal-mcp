@@ -3,6 +3,11 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
 import { ConfigurationError } from '../../types/errors.js'
+import {
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+} from '../../utils/config-manager-helpers.js'
 import { isForbiddenProjectKey, parseAuditProfileArray } from '../../utils/project-registry-guards.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { formatCliError } from './cli-output.js'
@@ -113,8 +118,8 @@ export function withIsolatedProjectConfigEnv<T>(
 }
 
 /**
- * Case-insensitively synchronize or clear top-level `defaultWorkspaceId` and
- * `defaultProjectNumber` when a project entry is updated or deleted.
+ * Case-insensitively synchronize or clear top-level `defaultWorkspaceId` / `workspace`
+ * and `defaultProjectNumber` / `defaultProject` when a project entry is updated or deleted.
  */
 export function syncCliTopLevelDefaults(
     config: Record<string, unknown>,
@@ -123,32 +128,34 @@ export function syncCliTopLevelDefaults(
     prevProjNum?: number,
     nextProjNum?: number
 ): void {
-    const currentWs =
-        typeof config['defaultWorkspaceId'] === 'string' ? config['defaultWorkspaceId'] : undefined
-    const matchesWs = currentWs?.toLowerCase() === fromName.toLowerCase()
-    const currentProj =
-        typeof config['defaultProjectNumber'] === 'number'
-            ? config['defaultProjectNumber']
-            : undefined
-    const matchesProj =
-        prevProjNum !== undefined && currentProj !== undefined && currentProj === prevProjNum
+    const rawWs = readFileDefaultWorkspaceEntry(config).value
+    const effectiveWs = typeof rawWs === 'string' ? rawWs : undefined
+    const effectiveProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(config).value)
+    const matchesWs = effectiveWs?.trim().toLowerCase() === fromName.trim().toLowerCase()
+    const matchesProj = prevProjNum !== undefined && effectiveProj === prevProjNum
+    if (!matchesWs && !matchesProj) return
 
     if (toName !== undefined) {
         if (matchesWs) {
             config['defaultWorkspaceId'] = toName
+            Reflect.deleteProperty(config, 'workspace')
         }
-        if ((matchesWs || matchesProj) && typeof nextProjNum === 'number') {
+        if (typeof nextProjNum === 'number') {
             config['defaultProjectNumber'] = nextProjNum
+            Reflect.deleteProperty(config, 'defaultProject')
+        } else if (prevProjNum !== undefined && nextProjNum === undefined) {
+            Reflect.deleteProperty(config, 'defaultProjectNumber')
+            Reflect.deleteProperty(config, 'defaultProject')
         }
         return
     }
 
     if (matchesWs) {
-        delete config['defaultWorkspaceId']
+        Reflect.deleteProperty(config, 'defaultWorkspaceId')
+        Reflect.deleteProperty(config, 'workspace')
     }
-    if (matchesWs || matchesProj) {
-        delete config['defaultProjectNumber']
-    }
+    Reflect.deleteProperty(config, 'defaultProjectNumber')
+    Reflect.deleteProperty(config, 'defaultProject')
 }
 
 /** Validate and normalize `config['projectRegistry']`, writing errors and exiting on invalid entries. */

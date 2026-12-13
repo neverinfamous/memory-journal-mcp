@@ -17,6 +17,7 @@ import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { getAllToolNames, getToolGroup, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import {
     getBaseUri,
     safeDecodeUriSegment,
@@ -211,7 +212,7 @@ async function handleHelpGroupResource(
 ): Promise<ResourceResult> {
     assertNoHelpQueryParams(uri)
     const match = /^memory:\/\/help\/([^/?#]+)$/.exec(getBaseUri(uri))
-    const rawGroupName = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const rawGroupName = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const groupName = rawGroupName === 'export' ? 'io' : rawGroupName
 
     if (!groupName) {
@@ -267,21 +268,21 @@ async function handleHelpGroupResource(
     const staticKeys = [...HELP_CONTENT.keys()]
     throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        `Group "${groupName}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
+        `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
     )
 }
 
 function handleHelpAuditLanguageResource(uri: string): ResourceResult {
     assertNoHelpQueryParams(uri)
     const match = /^memory:\/\/help\/audit\/([^/?#]+)$/.exec(getBaseUri(uri))
-    const rawLang = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const rawLang = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const canonical = rawLang !== undefined ? resolveConcreteAuditLanguage(rawLang) : undefined
     const profile = canonical !== undefined ? LANGUAGE_PROFILE_MAP.get(canonical) : undefined
 
     if (profile === undefined) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            `Audit language "${rawLang ?? ''}" not found. Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
+            `Audit language "${sanitizeDisplayIdentifier(rawLang ?? '', 64)}" not found. Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
         )
     }
     return { data: profile.fullMarkdown, mimeType: 'text/markdown' }
