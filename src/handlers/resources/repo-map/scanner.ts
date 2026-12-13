@@ -85,8 +85,28 @@ const SECRET_CONFIG_JSON_RE =
     /^(?:mcp_config|cursor-mcp|memory-journal[.-]config)(?:[._-][^/\\]+)?\.json$/
 const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/
 const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./
-const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^\r\n]*)/i
-const CODE_MAP_H2_RE = /^##[ \t]+([^\r\n]+)$/gm
+const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^ \t\r\n][^\r\n]*)?/i
+const CODE_MAP_H2_RE = /^##[ \t]+([^ \t\r\n][^\r\n]*)$/gm
+
+export function trimTrailingSlashes(value: string): string {
+    let end = value.length
+    while (end > 0 && value.charCodeAt(end - 1) === 0x2f) {
+        end -= 1
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
+export function trimLeadingAndTrailingSlashes(value: string): string {
+    let start = 0
+    while (start < value.length && value.charCodeAt(start) === 0x2f) {
+        start += 1
+    }
+    let end = value.length
+    while (end > start && value.charCodeAt(end - 1) === 0x2f) {
+        end -= 1
+    }
+    return start === 0 && end === value.length ? value : value.slice(start, end)
+}
 
 function trimTrailingDotsAndSpaces(value: string): string {
     let end = value.length
@@ -199,7 +219,7 @@ export function validateRelativeSegments(
     ) {
         return { kind: 'error', error: 'Invalid path parameter: must be a relative repository subpath.' }
     }
-    const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/g, '')
+    const normalized = trimTrailingSlashes(trimmed.replace(/\\/g, '/'))
     const segments = normalized.split('/')
     for (const seg of segments) {
         if (seg === '' || seg === '.' || seg === '..') {

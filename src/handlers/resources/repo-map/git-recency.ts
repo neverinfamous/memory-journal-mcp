@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 
 import { logger } from '../../../utils/logger.js'
 import { getSanitizedGitEnv } from '../../tools/git-workdir.js'
+import { trimLeadingAndTrailingSlashes } from './scanner.js'
 import type { GitRecencyEntry, GitRecencyResult } from './types.js'
 
 const execFileAsync = promisify(execFile)
@@ -25,7 +26,9 @@ function normalizeGitOutputPath(raw: string): string | null {
     if (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2) {
         cleaned = cleaned.slice(1, -1)
     }
-    const posix = cleaned.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
+    const slashed = cleaned.replace(/\\/g, '/')
+    const withoutDotSlash = slashed.startsWith('./') ? slashed.slice(2) : slashed
+    const posix = trimLeadingAndTrailingSlashes(withoutDotSlash)
     return posix === '' ? null : posix
 }
 

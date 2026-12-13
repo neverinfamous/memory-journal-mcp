@@ -44,6 +44,19 @@ const ANCHOR_LINE_SUFFIX_RE = /:L?\d+(?:[-:]L?\d+)?$/i
 const WIN32_RESERVED_SEGMENT_RE =
     /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
+function trimPosixSlashes(value: string): string {
+    const withoutDotSlash = value.startsWith('./') ? value.slice(2) : value
+    let start = 0
+    while (start < withoutDotSlash.length && withoutDotSlash.charCodeAt(start) === 0x2f) {
+        start += 1
+    }
+    let end = withoutDotSlash.length
+    while (end > start && withoutDotSlash.charCodeAt(end - 1) === 0x2f) {
+        end -= 1
+    }
+    return withoutDotSlash.slice(start, end)
+}
+
 /**
  * Strip `#symbol` and `:line`/`:line-range` suffixes, normalize separators to POSIX `/`,
  * and reject control chars, traversal, UNC, Win32 drive/ADS (`:`), and reserved device segments.
@@ -57,7 +70,7 @@ export function normalizeAnchorFilePath(raw: string): string | null {
     if (base === '' || base.includes(':')) return null
     const slashNormalized = base.replace(/\\/g, '/')
     if (slashNormalized.startsWith('//')) return null
-    const posix = slashNormalized.replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
+    const posix = trimPosixSlashes(slashNormalized)
     if (posix === '') return null
     const segments = posix.split('/')
     for (const seg of segments) {

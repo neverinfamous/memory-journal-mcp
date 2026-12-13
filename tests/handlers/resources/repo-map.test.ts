@@ -1632,9 +1632,16 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(isOsJunkFileName('Thumbs.DB.')).toBe(true)
         expect(isOsJunkFileName('README.md')).toBe(false)
         expect(
-            parseCodeMapSummaryContent('test-server/code-map.md', '##\n| Col |\n## Real Section\n')
-                .sections
+            parseCodeMapSummaryContent(
+                'test-server/code-map.md',
+                '##   \n| Col |\n## Real Section\n'
+            ).sections
         ).toEqual(['Real Section'])
+        expect(validateRelativeSegments(`a${'/'.repeat(30_000)}b`).kind).toBe('error')
+        expect(
+            parseGitRecencyOutput(`COMMIT:a1b2c3d\t2026-11-28\na${'/'.repeat(30_000)}b\n`).byFile
+                .size
+        ).toBe(1)
 
         const junkDir = fs.realpathSync(
             fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-junk-${crypto.randomUUID()}-`))

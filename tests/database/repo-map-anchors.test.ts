@@ -40,6 +40,7 @@ describe('Repo Map Anchor Aggregation (queryRepoMapAnchors)', () => {
         expect(normalizeAnchorFilePath('src/\nbad.ts')).toBeNull()
         expect(normalizeAnchorFilePath('src/file.ts#\u2028sym')).toBeNull()
         expect(normalizeAnchorFilePath(`src/CON.${' '.repeat(200)}\rx`)).toBeNull()
+        expect(normalizeAnchorFilePath(`a${'/'.repeat(30_000)}b`)).toBeNull()
     })
 
     it('aggregates active and stale anchors per file, rolls up ancestor directories, and enforces workspace/project isolation', () => {

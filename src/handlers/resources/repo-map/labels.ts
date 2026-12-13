@@ -9,6 +9,7 @@
 import * as path from 'node:path'
 
 import { readSmallRegularFileAsync } from './async-scanner.js'
+import { trimTrailingSlashes } from './scanner.js'
 import {
     MAX_HEADER_BYTES,
     MAX_HEADER_READS,
@@ -22,8 +23,8 @@ const REPO_TREE_OPEN_RE = /<!--\s*(?:BEGIN:\s*REPO_TREE|REPO_TREE:START)\s*-->/i
 const REPO_TREE_CLOSE_RE = /<!--\s*(?:END:\s*REPO_TREE|REPO_TREE:END)\s*-->/i
 const COUNT_INNER_RE = /^\d+\s+files?$/i
 const TODO_LABEL_RE = /^TODO(?:\s*:|\b)/i
-const MD_H1_RE = /^#[ \t]+([^\r\n]+)$/m
-const INTENT_TAG_RE = /\[INTENT\]:?[ \t]*([^\r\n]+)/i
+const MD_H1_RE = /^#[ \t]+([^ \t\r\n][^\r\n]*)$/m
+const INTENT_TAG_RE = /\[INTENT\]:?[ \t]*([^ \t\r\n][^\r\n]*)/i
 const JSDOC_BLOCK_RE = /^\/\*\*([\s\S]*?)\*\//
 const PKG_DESC_RE = /"description"\s*:\s*"((?:[^"\\\r\n]|\\.)+)"/
 const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
@@ -171,7 +172,7 @@ function parseTreeCommentLabels(treeText: string): Map<string, string> {
         if (depth > stack.length) continue
         const { leftPart, label: rawComment } = splitTreeBodyComment(parsedPrefix.rest)
         const cleanEntry = stripTrailingFileCountSuffix(leftPart)
-        const entryName = cleanEntry.replace(/\/+$/, '').trim()
+        const entryName = trimTrailingSlashes(cleanEntry).trim()
         if (entryName === '' || entryName.includes(' ')) {
             stack.length = depth
             invalidParentDepth = depth
@@ -258,12 +259,22 @@ function stripHtmlComments(text: string): string {
     return current
 }
 
+function trimTrailingHorizontalSpace(value: string): string {
+    let end = value.length
+    while (end > 0) {
+        const ch = value.charCodeAt(end - 1)
+        if (ch !== 0x20 && ch !== 0x09) break
+        end -= 1
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
 function stripLeadingYamlFrontmatter(text: string): string {
     const clean = text.replace(/^\uFEFF/, '')
     const lines = clean.split(/\r?\n/)
-    if (lines.length < 2 || lines[0]?.replace(/[ \t]+$/, '') !== '---') return clean
+    if (lines.length < 2 || trimTrailingHorizontalSpace(lines[0] ?? '') !== '---') return clean
     for (let i = 1; i < lines.length; i += 1) {
-        const marker = lines[i]?.replace(/[ \t]+$/, '')
+        const marker = trimTrailingHorizontalSpace(lines[i] ?? '')
         if (marker === '---' || marker === '...') {
             return lines.slice(i + 1).join('\n')
         }
