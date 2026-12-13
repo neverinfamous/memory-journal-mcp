@@ -185,6 +185,132 @@ describe('Pass 152 Pass 2 Code-Quality Remediation', () => {
         )
     })
 
+    it('buildUnverifiedSnippet preserves audit-driven 0.25-0.89 passed trust scores and flags anomalies', () => {
+        const fakeDb = {
+            getRecentEntries: () => ({
+                entries: [
+                    {
+                        id: 1,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: 0.54,
+                        impactScore: 0.5,
+                        validationStatus: 'passed',
+                        content: 'Valid audit-driven trust entry',
+                    },
+                    {
+                        id: 2,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: 0.0,
+                        impactScore: 0.5,
+                        validationStatus: 'failed',
+                        content: 'Valid failed entry calibrated at 0.00',
+                    },
+                    {
+                        id: 3,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: 0.95,
+                        impactScore: 0.3,
+                        validationStatus: 'none',
+                        content: 'Unverified entry with validationStatus none',
+                    },
+                    {
+                        id: 4,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: 0.1,
+                        impactScore: 0.3,
+                        validationStatus: 'passed',
+                        content: 'Out-of-range low trust score below 0.25 baseline',
+                    },
+                    {
+                        id: 5,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: 0.5,
+                        impactScore: 0.3,
+                        validationStatus: 'failed',
+                        content: 'Contradictory failed validation with positive trust',
+                    },
+                    {
+                        id: 6,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: -0.1,
+                        impactScore: 0.3,
+                        validationStatus: 'failed',
+                        content: 'Negative failed trust anomaly',
+                    },
+                    {
+                        id: 7,
+                        entryType: 'technical_note',
+                        tags: ['commit-narrative'],
+                        trustScore: Number.NaN,
+                        impactScore: 0.3,
+                        validationStatus: 'failed',
+                        content: 'NaN failed trust anomaly',
+                    },
+                    {
+                        id: 8,
+                        entryType: 'technical_note',
+                        tags: null as unknown as string[],
+                        trustScore: 0.9,
+                        impactScore: 0.3,
+                        validationStatus: 'unknown' as unknown as 'none',
+                        content: null as unknown as string,
+                    },
+                ],
+            }),
+        }
+        const out = buildUnverifiedSnippet(
+            fakeDb as unknown as Parameters<typeof buildUnverifiedSnippet>[0],
+            10,
+            'ws',
+            5
+        )
+        expect(out).not.toContain('Valid audit-driven trust entry')
+        expect(out).not.toContain('Valid failed entry calibrated at 0.00')
+        expect(out).toContain('Unverified entry with validationStatus none')
+        expect(out).toContain('Out-of-range low trust score below 0.25 baseline')
+        expect(out).toContain('Contradictory failed validation with positive trust')
+        expect(out).toContain('Negative failed trust anomaly')
+        expect(out).toContain('NaN failed trust anomaly')
+        expect(out).toContain('ID: 8 | Type: technical_note | Tags: ')
+        expect(
+            buildUnverifiedSnippet(
+                fakeDb as unknown as Parameters<typeof buildUnverifiedSnippet>[0],
+                -1,
+                'ws',
+                5
+            )
+        ).toBe('_No unverified entries found._')
+
+        // Verify streaming 60_000 char budget truncation without slicing multi-MB joined strings
+        const hugeDb = {
+            getRecentEntries: () => ({
+                entries: Array.from({ length: 80 }, (_, idx) => ({
+                    id: idx + 100,
+                    entryType: 'technical_note',
+                    tags: ['commit-narrative'],
+                    trustScore: 0.5,
+                    impactScore: 0.3,
+                    validationStatus: 'none',
+                    content: 'x'.repeat(1200),
+                })),
+            }),
+        }
+        const truncatedOut = buildUnverifiedSnippet(
+            hugeDb as unknown as Parameters<typeof buildUnverifiedSnippet>[0],
+            80,
+            'ws',
+            5
+        )
+        expect(truncatedOut).toContain('... [additional entries truncated]')
+        expect(truncatedOut.length).toBeLessThanOrEqual(60_050)
+    })
+
     it('P3-M1: resolveTopLevelScopeAliases rejects numeric-string project conflicting with project_number', () => {
         const conflict = resolveTopLevelScopeAliases(
             { code: 'return 1', project: '5', project_number: 6 } as never,

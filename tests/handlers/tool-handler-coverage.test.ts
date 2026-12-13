@@ -564,6 +564,50 @@ describe('Tool Handler Coverage', () => {
             expect(result.entry.significanceType).toBeNull() // Missing property normalizes to null in Entry schema output
         })
 
+        it('should coerce recurring significance_type aliases cleanly without dead significance tags', async () => {
+            const milestoneAlias = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Milestone alias test',
+                    significance_type: 'milestone-achieved',
+                },
+                db
+            )) as { success: boolean; entry: { significanceType: string | null; tags: string[] } }
+            expect(milestoneAlias.success).toBe(true)
+            expect(milestoneAlias.entry.significanceType).toBe('milestone')
+            expect(milestoneAlias.entry.tags).not.toContain('significance:milestone-achieved')
+
+            const techMilestoneAlias = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Technical milestone alias test',
+                    significance_type: 'technical_milestone',
+                },
+                db
+            )) as { success: boolean; entry: { significanceType: string | null; tags: string[] } }
+            expect(techMilestoneAlias.success).toBe(true)
+            expect(techMilestoneAlias.entry.significanceType).toBe('milestone')
+            expect(techMilestoneAlias.entry.tags).not.toContain('significance:technical_milestone')
+
+            const routineAlias = (await callTool(
+                'create_entry',
+                {
+                    workspace_id: 'default',
+                    project_number: 1,
+                    content: 'Routine alias test',
+                    significance_type: 'routine',
+                },
+                db
+            )) as { success: boolean; entry: { significanceType: string | null; tags: string[] } }
+            expect(routineAlias.success).toBe(true)
+            expect(routineAlias.entry.significanceType).toBeNull()
+            expect(routineAlias.entry.tags).not.toContain('significance:routine')
+        })
+
         it('should return error for empty content', async () => {
             const result = (await callTool(
                 'create_entry',

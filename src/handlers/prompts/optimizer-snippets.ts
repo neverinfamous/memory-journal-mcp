@@ -7,6 +7,11 @@ import { logger } from '../../utils/logger.js'
 import { markUntrustedContentInline } from '../../utils/security-utils.js'
 import { isRecord } from '../../utils/type-guards.js'
 
+const MAX_OPTIMIZER_LOOKBACK = 2000
+const MAX_OPTIMIZER_ENTRY_CHARS = 1200
+const MAX_OPTIMIZER_SNIPPET_CHARS = 60_000
+const OPTIMIZER_SNIPPET_NEWLINE_RE = /[\r\n\u2028\u2029]+/g
+
 function readCountMap(raw: unknown): Record<string, number> | undefined {
     if (!isRecord(raw)) return undefined
     const out: Record<string, number> = {}
@@ -132,6 +137,45 @@ export function buildStatsSnippet(
     return statsSnippet
 }
 
+function isUnverifiedEntry(entry: unknown): entry is Record<string, unknown> {
+    if (!isRecord(entry)) return false
+    const status = entry['validationStatus']
+    const trust = entry['trustScore']
+    if (status !== 'passed' && status !== 'failed') return true
+    if (typeof trust !== 'number' || !Number.isFinite(trust)) return true
+    return status === 'failed' ? trust !== 0 : trust < 0.25 || trust > 1
+}
+
+function formatSnippetPrimitive(val: unknown): string {
+    if (val === undefined) return 'undefined'
+    if (val === null) return 'null'
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val)
+    if (typeof val === 'string') return val.replace(OPTIMIZER_SNIPPET_NEWLINE_RE, ' ')
+    return 'invalid'
+}
+
+function formatUnverifiedEntryBlock(entry: Record<string, unknown>): string {
+    const idText = formatSnippetPrimitive(entry['id'])
+    const safeType =
+        typeof entry['entryType'] === 'string'
+            ? entry['entryType'].replace(OPTIMIZER_SNIPPET_NEWLINE_RE, ' ')
+            : 'unknown'
+    const rawTags = Array.isArray(entry['tags']) ? entry['tags'] : []
+    const safeTags = rawTags
+        .filter((t): t is string => typeof t === 'string')
+        .map((t) => t.replace(OPTIMIZER_SNIPPET_NEWLINE_RE, ' '))
+        .join(', ')
+    const trustText = formatSnippetPrimitive(entry['trustScore'])
+    const impactText = formatSnippetPrimitive(entry['impactScore'])
+    const valText = formatSnippetPrimitive(entry['validationStatus'])
+    const rawContent = typeof entry['content'] === 'string' ? entry['content'] : ''
+    const body =
+        rawContent.length > MAX_OPTIMIZER_ENTRY_CHARS
+            ? `${rawContent.slice(0, MAX_OPTIMIZER_ENTRY_CHARS)}... [truncated]`
+            : rawContent
+    return `ID: ${idText} | Type: ${safeType} | Tags: ${safeTags}\nTrust: ${trustText} | Impact: ${impactText} | Validation: ${valText}\nContent:\n${body}\n---`
+}
+
 /** Build the list of recent entries that are unverified or low-trust. */
 export function buildUnverifiedSnippet(
     db: IDatabaseAdapter,
@@ -139,9 +183,16 @@ export function buildUnverifiedSnippet(
     workspaceId = '*',
     projectNumber?: number
 ): string {
+    const safeLookback =
+        Number.isSafeInteger(lookback) && lookback > 0
+            ? Math.min(lookback, MAX_OPTIMIZER_LOOKBACK)
+            : 0
+    if (safeLookback === 0) {
+        return '_No unverified entries found._'
+    }
     let unverifiedSnippet = '_No unverified entries found._'
     try {
-        const fetchLimit = Math.min(Math.max(lookback * 3, 50), 2000)
+        const fetchLimit = Math.min(Math.max(safeLookback * 3, 50), MAX_OPTIMIZER_LOOKBACK)
         const { entries } = db.getRecentEntries(
             fetchLimit,
             undefined,
@@ -151,28 +202,32 @@ export function buildUnverifiedSnippet(
             workspaceId,
             projectNumber
         )
-        const unverified = entries
-            .filter(
-                (e) =>
-                    e.validationStatus === 'none' ||
-                    (e.trustScore !== undefined && e.trustScore < 0.9)
-            )
-            .slice(0, lookback)
-        const MAX_OPTIMIZER_ENTRY_CHARS = 1200
-        const MAX_OPTIMIZER_SNIPPET_CHARS = 60_000
-        if (unverified.length > 0) {
-            unverifiedSnippet = unverified
-                .map((e) => {
-                    const body =
-                        e.content.length > MAX_OPTIMIZER_ENTRY_CHARS
-                            ? `${e.content.slice(0, MAX_OPTIMIZER_ENTRY_CHARS)}... [truncated]`
-                            : e.content
-                    return `ID: ${String(e.id)} | Type: ${e.entryType} | Tags: ${e.tags.join(', ')}\nTrust: ${String(e.trustScore)} | Impact: ${String(e.impactScore)} | Validation: ${String(e.validationStatus)}\nContent:\n${body}\n---`
-                })
-                .join('\n')
-            if (unverifiedSnippet.length > MAX_OPTIMIZER_SNIPPET_CHARS) {
-                unverifiedSnippet = `${unverifiedSnippet.slice(0, MAX_OPTIMIZER_SNIPPET_CHARS)}\n... [additional entries truncated]`
+        const chunks: string[] = []
+        let totalChars = 0
+        let truncatedByBudget = false
+        for (const entry of entries) {
+            if (!isUnverifiedEntry(entry)) continue
+            const block = formatUnverifiedEntryBlock(entry)
+            const sepLen = chunks.length > 0 ? 1 : 0
+            const remaining = MAX_OPTIMIZER_SNIPPET_CHARS - totalChars - sepLen
+            if (remaining <= 0) {
+                truncatedByBudget = true
+                break
             }
+            if (block.length > remaining) {
+                chunks.push(block.slice(0, remaining))
+                totalChars = MAX_OPTIMIZER_SNIPPET_CHARS
+                truncatedByBudget = true
+                break
+            }
+            chunks.push(block)
+            totalChars += sepLen + block.length
+            if (chunks.length >= safeLookback) break
+        }
+        if (chunks.length > 0) {
+            unverifiedSnippet = truncatedByBudget
+                ? `${chunks.join('\n')}\n... [additional entries truncated]`
+                : chunks.join('\n')
         }
     } catch (err) {
         logger.debug('Failed to fetch unverified entries for snippet', { error: err })

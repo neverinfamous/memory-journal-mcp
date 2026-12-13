@@ -55,13 +55,18 @@ const SIGNIFICANCE_ALIAS_MAP: Readonly<Record<string, string | undefined>> = {
     key_decision: 'decision',
     resolved: 'blocker_resolved',
     architectural: 'architecture',
+    'milestone-achieved': 'milestone',
+    milestone_achieved: 'milestone',
+    'technical-milestone': 'milestone',
+    technical_milestone: 'milestone',
     maintenance: undefined,
     minor: undefined,
+    routine: undefined,
 }
 
 /**
  * Normalize common significance_type aliases to their canonical enum equivalent,
- * returning `undefined` when an alias represents non-significant noise (`maintenance`/`minor`),
+ * returning `undefined` when an alias represents non-significant noise (`maintenance`/`minor`/`routine`),
  * or returning the trimmed raw value otherwise.
  */
 export function normalizeSignificanceValue(raw: string): string | undefined {

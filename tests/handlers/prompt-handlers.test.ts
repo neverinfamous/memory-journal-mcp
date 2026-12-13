@@ -242,6 +242,8 @@ describe('Prompt Handlers', () => {
             expect(fullText).toContain('max_content_chars >= 50')
             expect(fullText).toContain('cursor: res.next_cursor')
             expect(fullText).toContain("format: 'edges'")
+            expect(fullText).toContain('mj.git.getAuditTrust')
+            expect(fullText).toContain('never inflate unaudited')
             expect(fullText).not.toContain('### Addendum: Optimization Reference Parameters')
             expect(fullText).not.toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')
         })
