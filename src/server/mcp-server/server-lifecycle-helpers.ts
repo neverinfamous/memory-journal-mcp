@@ -219,6 +219,7 @@ export async function startSelectedTransport(params: {
                 options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false,
             hasProjectRegistry: true,
             projectRegistry: customToolHandlerConfig.projectRegistry,
+            networkTransport: true,
         })
     }
     const httpTransport = new HttpTransport(httpTransportConfig)

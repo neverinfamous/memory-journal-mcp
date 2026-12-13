@@ -68,7 +68,7 @@ export function createPropagateContextMiddleware(
     stateless = false,
     getDefaultRequestContext?: () => Pick<
         RequestContext,
-        'agentHealing' | 'hasProjectRegistry' | 'projectRegistry'
+        'agentHealing' | 'hasProjectRegistry' | 'projectRegistry' | 'networkTransport'
     >
 ): RequestHandler {
     return (req: AuthRequest, _res, next) => {
@@ -91,6 +91,7 @@ export function createPropagateContextMiddleware(
                               projectRegistry: defaults.projectRegistry,
                           }
                         : {}),
+                    networkTransport: existing?.networkTransport ?? defaults?.networkTransport ?? true,
                     ip,
                     ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
                     ...(stateless && existing?.ephemeralSessionProject === undefined

@@ -54,7 +54,9 @@ function resolveAndSyncLiveBriefing(
               liveConfig.briefingConfig,
               context.allowedIoRoots,
               undefined,
-              options.transport === 'http' || context.runtime.networkTransport
+              options.transport === 'http' ||
+                  options.statelessHttp === true ||
+                  context.runtime.networkTransport
           )
     if (!canReuseSynced) {
         syncLiveHandlerConfig(customToolHandlerConfig, liveConfig, options, liveBriefing)
@@ -251,7 +253,10 @@ function dispatchUnknownToolWithNonce(
             unknownToolName, normalizedToolArgs, healingEnabled, prompts,
             context, options, allTools, allToolNames, customToolHandlerConfig
         )
-    const isNetwork = options.transport === 'http' || context.runtime.networkTransport
+    const isNetwork =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        context.runtime.networkTransport
     const hasNonce = isValidFenceNonce(existingUnknownCtx?.fenceNonce)
     const hasNet = !isNetwork || existingUnknownCtx?.networkTransport === true
     return hasNonce && hasNet
@@ -300,8 +305,12 @@ async function executeInterceptedToolCall(
         )
         if (preBlocked !== undefined) return preBlocked
 
+        const isNetwork =
+            options.transport === 'http' ||
+            options.statelessHttp === true ||
+            context.runtime.networkTransport
         if (params !== undefined && healingEnabled) {
-            const healError = healIncomingToolCallParams(params, options, liveBriefing)
+            const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
             if (healError !== undefined) return healError
             if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)
         }
@@ -326,8 +335,7 @@ async function executeInterceptedToolCall(
         markPreCheckedToolRequest(extra, params?.name, context, customToolHandlerConfig, healingEnabled)
 
         const boundRegistry = liveBriefing?.projectRegistry ?? customToolHandlerConfig.projectRegistry
-        const forceBindRegistry =
-            options.transport === 'http' || context.runtime.networkTransport
+        const forceBindRegistry = isNetwork
         const result = await runWithBoundToolContext(
             getRequestContext(),
             healingEnabled,
@@ -362,7 +370,9 @@ export function attachCallToolInterceptor(
             initialConfig.briefingConfig,
             context.allowedIoRoots,
             undefined,
-            options.transport === 'http' || context.runtime.networkTransport
+            options.transport === 'http' ||
+                options.statelessHttp === true ||
+                context.runtime.networkTransport
         ),
     }
 

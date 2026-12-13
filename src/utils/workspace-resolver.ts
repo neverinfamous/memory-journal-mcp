@@ -51,6 +51,75 @@ export function isEffectiveNetworkTransport(runtime?: unknown): boolean {
     return isNetworkTransportRuntime(runtime) || getRequestContext()?.networkTransport === true
 }
 
+function hasGetConfigMethod(val: unknown): val is { getConfig: () => unknown } {
+    return isRecord(val) && 'getConfig' in val && typeof val['getConfig'] === 'function'
+}
+
+function isProjectRegistryEntryLike(val: unknown): val is ProjectRegistryEntry {
+    return (
+        isRecord(val) &&
+        (val['path'] === undefined || typeof val['path'] === 'string') &&
+        (val['project_number'] === undefined || typeof val['project_number'] === 'number')
+    )
+}
+
+function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEntry> | undefined {
+    if (!isRecord(val)) return undefined
+    const out: Record<string, ProjectRegistryEntry> = {}
+    for (const k in val) {
+        if (!Object.hasOwn(val, k)) continue
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+        const entry = val[k]
+        if (isProjectRegistryEntryLike(entry)) {
+            out[k] = entry
+        }
+    }
+    return out
+}
+
+function readFallbackLiveRegistry(runtime?: unknown): {
+    registry: Record<string, ProjectRegistryEntry> | undefined
+    allowedIoRoots: readonly string[] | undefined
+    hasBound: boolean
+} {
+    if (isRecord(runtime)) {
+        const rawDbScope = runtime['dbScopeConfig']
+        const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
+        const rawRoots = dbScope?.['allowedIoRoots']
+        const roots =
+            Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
+                ? rawRoots
+                : undefined
+        const mgr = runtime['configManager']
+        if (hasGetConfigMethod(mgr)) {
+            const cfg = mgr.getConfig()
+            const brief = isRecord(cfg) && isRecord(cfg['briefingConfig']) ? cfg['briefingConfig'] : undefined
+            const reg = toProjectRegistryRecord(brief?.['projectRegistry'])
+            if (reg !== undefined) {
+                return { registry: reg, allowedIoRoots: roots, hasBound: true }
+            }
+        }
+        const briefReg = isRecord(dbScope?.['briefingConfig'])
+            ? toProjectRegistryRecord(dbScope['briefingConfig']['projectRegistry'])
+            : undefined
+        const resolved = briefReg ?? toProjectRegistryRecord(dbScope?.['projectRegistry'])
+        if (resolved !== undefined) {
+            return { registry: resolved, allowedIoRoots: roots, hasBound: true }
+        }
+        if (roots !== undefined) {
+            return { registry: undefined, allowedIoRoots: roots, hasBound: false }
+        }
+    }
+    const reqCtx = getRequestContext()
+    if (reqCtx?.hasProjectRegistry === true) {
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+    }
+    if (reqCtx?.projectRegistry !== undefined) {
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+    }
+    return { registry: undefined, allowedIoRoots: undefined, hasBound: false }
+}
+
 /**
  * Resolve the effective `projectRegistry`, suppressing ambient host `loadProjectRegistryFromConfig()`
  * fallback and filtering entries against `allowedIoRoots` whenever `networkTransport` is active.
@@ -61,8 +130,13 @@ export function resolveEffectiveProjectRegistry(
     allowedIoRoots?: readonly string[]
 ): Record<string, ProjectRegistryEntry> | undefined {
     const isNetwork = isEffectiveNetworkTransport(runtime)
-    const candidate = rawRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig())
-    return filterRegistryForNetworkTransport(candidate, isNetwork, allowedIoRoots)
+    const fallback = rawRegistry === undefined ? readFallbackLiveRegistry(runtime) : undefined
+    const effectiveRoots = allowedIoRoots ?? fallback?.allowedIoRoots
+    const candidate =
+        rawRegistry ??
+        fallback?.registry ??
+        (isNetwork || fallback?.hasBound === true ? undefined : loadProjectRegistryFromConfig())
+    return filterRegistryForNetworkTransport(candidate, isNetwork, effectiveRoots)
 }
 
 interface NetworkSanitizableScope {

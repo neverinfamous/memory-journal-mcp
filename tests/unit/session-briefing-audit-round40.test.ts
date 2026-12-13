@@ -98,6 +98,7 @@ import { enrichEntryParamsAndBatch } from '../../src/codemode/api/cross-group-al
 import { stripRemovedNetworkDefaultScope } from '../../src/utils/project-registry-guards.js'
 import {
     createDeleteProjectFn,
+    createListProjectsFn,
     createRegisterProjectFn,
     createUpdateProjectFn,
 } from '../../src/codemode/api/project-registry-ops.js'
@@ -3536,5 +3537,241 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         expect(() => validateResourceSubscription('memory://projects/%235/timeline', httpRuntime)).toThrow(ProtocolError)
         expect(() => validateResourceSubscription('memory://kanban/%205%20', httpRuntime)).toThrow(ProtocolError)
         expect(() => validateResourceSubscription('memory://milestones/%35', httpRuntime)).toThrow(ProtocolError)
+    })
+
+    it('Pass 19: networkTransport project tools suppress unconfigured homedir config I/O, statelessHttp strips startup/pre-dispatch scope, and prompt + mj_execute_code audit attribution resolves live projectRegistry', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p19-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'tenant-b')
+        const spaceRepo = path.join(sandboxRoot, 'my app')
+        const hostSecretDir = path.join(tmpDir, 'p19-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(spaceRepo, { recursive: true })
+        fs.mkdirSync(hostSecretDir, { recursive: true })
+
+        // 1. A-1: networkTransport project tools & JournalApi ops suppress unconfigured homedir config reads/writes and enforce allowedRoots ?? []
+        const prevMjCfg = process.env['MEMORY_JOURNAL_CONFIG']
+        Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+        try {
+            const netRuntimeNoRoots = new ServerRuntime()
+            netRuntimeNoRoots.networkTransport = true
+            const noRootsTools = getProjectTools({
+                db,
+                config: { runtime: netRuntimeNoRoots },
+            })
+            const regNoRoots = noRootsTools.find((t) => t.name === 'register_project')
+            const listNoRoots = noRootsTools.find((t) => t.name === 'list_projects')
+            const blockedNoRoots = (await regNoRoots?.handler({
+                name: 'tenant-b',
+                absolute_path: sandboxRepo,
+                project_number: 19,
+            })) as Record<string, unknown>
+            expect(blockedNoRoots['success']).toBe(false)
+            const listedEmpty = (await listNoRoots?.handler({})) as Record<string, unknown>
+            expect(listedEmpty['success']).toBe(true)
+            expect(listedEmpty['items']).toEqual([])
+
+            const netRuntimeSandbox = new ServerRuntime()
+            netRuntimeSandbox.networkTransport = true
+            const inMemMgr = new ConfigManager({
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+            })
+            netRuntimeSandbox.configManager = inMemMgr
+            const sandboxTools = getProjectTools({
+                db,
+                config: {
+                    allowedIoRoots: [sandboxRoot],
+                    runtime: netRuntimeSandbox,
+                    briefingConfig: inMemMgr.getConfig().briefingConfig,
+                },
+            })
+            const regSandbox = sandboxTools.find((t) => t.name === 'register_project')
+            const listSandbox = sandboxTools.find((t) => t.name === 'list_projects')
+            const regRes = (await regSandbox?.handler({
+                name: 'tenant-b',
+                absolute_path: sandboxRepo,
+                project_number: 19,
+            })) as Record<string, unknown>
+            expect(regRes['success']).toBe(true)
+            const listedInMem = (await listSandbox?.handler({})) as { items: { name: string }[] }
+            expect(listedInMem.items.map((x) => x.name)).toEqual(['tenant-b'])
+
+            const listOpsRes = (await createListProjectsFn(undefined, {
+                networkTransport: true,
+                allowedIoRoots: [sandboxRoot],
+            })()) as Record<string, unknown>
+            expect(listOpsRes['success']).toBe(false)
+            const regOpsBlocked = await createRegisterProjectFn({}, [sandboxRoot], {
+                networkTransport: true,
+                allowedIoRoots: [sandboxRoot],
+            })('tenant-c', sandboxRepo, 20)
+            expect(regOpsBlocked.success).toBe(false)
+        } finally {
+            if (prevMjCfg !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = prevMjCfg
+        }
+
+        // 2. A-2: buildServerOptions --stateless strips out-of-sandbox projectRegistry/defaultScope and healIncomingToolCallParams suppresses disk fallback on statelessHttp
+        const p19CfgPath = path.join(tmpDir, 'p19-stateless-cfg.json')
+        fs.writeFileSync(
+            p19CfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'host-secret',
+                defaultProjectNumber: 99,
+                projectRegistry: {
+                    'host-secret': { path: hostSecretDir, project_number: 99 },
+                    'tenant-b': { path: sandboxRepo, project_number: 19 },
+                },
+            }),
+            'utf-8'
+        )
+        const p19Opts = { stateless: true, allowedIoRoots: sandboxRoot, dumpConfig: true }
+        const p19Cmd = {
+            name: () => 'serve',
+            getOptionValueSource: (key: string) =>
+                key === 'stateless' || key === 'allowedIoRoots' || key === 'dumpConfig' ? 'cli' : undefined,
+        }
+        const statelessResolver = new ConfigResolver(p19Cmd, p19Opts, p19CfgPath)
+        const statelessErrors: string[] = []
+        const builtStateless = buildServerOptions(
+            statelessResolver,
+            p19Opts,
+            p19Cmd,
+            statelessErrors
+        )
+        expect(statelessErrors).toEqual([])
+        expect(builtStateless.serverOptions.statelessHttp).toBe(true)
+        expect(Object.keys(builtStateless.serverOptions.projectRegistry ?? {})).toEqual(['tenant-b'])
+        expect(builtStateless.serverOptions.defaultWorkspaceId).toBeUndefined()
+        expect(builtStateless.serverOptions.defaultProjectNumber).toBeUndefined()
+
+        const prevEnvCfg = process.env['MEMORY_JOURNAL_CONFIG']
+        process.env['MEMORY_JOURNAL_CONFIG'] = p19CfgPath
+        try {
+            const statelessCallParams = {
+                name: 'mj_execute_code',
+                arguments: { code: 'return 1', repo_name: 'host-secret' } as Record<string, unknown>,
+            }
+            healIncomingToolCallParams(
+                statelessCallParams,
+                { transport: 'stdio', statelessHttp: true },
+                { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: undefined }
+            )
+            expect(statelessCallParams.arguments['workspace_id']).toBeUndefined()
+            expect(statelessCallParams.arguments['project_number']).toBeUndefined()
+
+            const inSandboxCallParams = {
+                name: 'mj_execute_code',
+                arguments: { code: 'return 1', repo_name: 'tenant-b' } as Record<string, unknown>,
+            }
+            healIncomingToolCallParams(
+                inSandboxCallParams,
+                { transport: 'stdio', statelessHttp: true },
+                {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+                }
+            )
+            expect(inSandboxCallParams.arguments['workspace_id']).toBe('tenant-b')
+            expect(inSandboxCallParams.arguments['project_number']).toBe(19)
+        } finally {
+            if (prevEnvCfg === undefined) Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+            else process.env['MEMORY_JOURNAL_CONFIG'] = prevEnvCfg
+        }
+
+        // 3. D-1 & D-2: Prompt & outer mj_execute_code audit scope attribution resolves live runtime projectRegistry and prevents cross-tenant session misattribution
+        const liveRuntime = new ServerRuntime()
+        liveRuntime.networkTransport = true
+        liveRuntime.dbScopeConfig = {
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: {
+                'host-secret': { path: hostSecretDir, project_number: 99 },
+                'tenant-b': { path: sandboxRepo, project_number: 19 },
+                'my app': { path: spaceRepo, project_number: 23 },
+            },
+        }
+        const pinnedReqCtx = {
+            ephemeralSessionProject: { workspaceId: 'tenant-a', projectNumber: 5 },
+        } as never
+
+        expect(
+            extractAuditScopeFromPromptArgs('optimize-journal', { project: '19' }, pinnedReqCtx, liveRuntime)
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            extractAuditScopeFromPromptArgs('load-briefing', { projects: '19' }, pinnedReqCtx, liveRuntime)
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            extractAuditScopeFromPromptArgs('load-briefing', { projects: 'my app' }, pinnedReqCtx, liveRuntime)
+        ).toEqual({ workspaceId: 'my app', projectNumber: 23 })
+        expect(
+            extractAuditScopeFromPromptArgs('team-session-summary', { project_number: '19' }, pinnedReqCtx, liveRuntime)
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            extractAuditScopeFromPromptArgs('team-session-summary', { workspace_id: '#19' }, pinnedReqCtx, liveRuntime)
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            extractAuditScopeFromPromptArgs(
+                'adversarial-audit-security',
+                { target: 'tenant-b/src/auth.ts' },
+                pinnedReqCtx,
+                liveRuntime
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            extractAuditScopeFromPromptArgs(
+                'adversarial-audit-security',
+                { target: 'unmatched/file.ts' },
+                pinnedReqCtx,
+                liveRuntime
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromPromptArgs(
+                'adversarial-plan-review',
+                { topic: 'tenant-b' },
+                pinnedReqCtx,
+                liveRuntime
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+
+        expect(
+            resolveToolCallAuditScope(
+                'mj_execute_code',
+                { code: 'return 1', repo_name: 'tenant-b' },
+                false,
+                undefined,
+                pinnedReqCtx,
+                liveRuntime
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            resolveToolCallAuditScope(
+                'mj_execute_code',
+                { code: 'return 1', repoName: 'acme/tenant-b' },
+                false,
+                undefined,
+                pinnedReqCtx,
+                liveRuntime
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            resolveToolCallAuditScope(
+                'mj_execute_code',
+                { entry: { content: 'x', workspace_id: 'tenant-b', project_number: 19 } },
+                false,
+                undefined,
+                pinnedReqCtx,
+                liveRuntime
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+        expect(
+            extractAuditScopeFromArgs(
+                { code: 'return 1', repo_name: 'host-secret' },
+                pinnedReqCtx,
+                liveRuntime,
+                false,
+                'mj_execute_code'
+            )
+        ).toEqual({})
     })
 })

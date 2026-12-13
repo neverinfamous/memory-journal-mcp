@@ -124,6 +124,9 @@ export interface HttpTransportConfig {
      * `projectRegistry`) so HTTP requests populate scope without re-entering ALS downstream.
      */
     getDefaultRequestContext?:
-        | (() => Pick<RequestContext, 'agentHealing' | 'hasProjectRegistry' | 'projectRegistry'>)
+        | (() => Pick<
+              RequestContext,
+              'agentHealing' | 'hasProjectRegistry' | 'projectRegistry' | 'networkTransport'
+          >)
         | undefined
 }

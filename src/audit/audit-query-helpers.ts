@@ -32,8 +32,10 @@ export { parseAuditLine } from './audit-line-parser.js'
 
 import {
     compileAuditSearchFilters,
+    extractExecuteCodeAuditScope,
     extractRawPromptAuditScope,
     extractSensitiveTargetFromArgs,
+    isExecuteCodeAuditToolName,
     isPromptDispatchToolName,
     isSensitiveAuditTarget,
     matchesAuditFilters,
@@ -45,7 +47,9 @@ import {
 } from './audit-filter-helpers.js'
 export {
     compileAuditSearchFilters,
+    extractExecuteCodeAuditScope,
     extractSensitiveTargetFromArgs,
+    isExecuteCodeAuditToolName,
     isPromptDispatchToolName,
     isSensitiveAuditTarget,
     matchesAuditFilters,
@@ -108,20 +112,67 @@ export function extractAuditScopeFromPromptArgs(
     )
 }
 
+function resolveExecuteCodeArgsAuditScope(
+    args: Record<string, unknown>,
+    reqCtx: RequestContext | undefined,
+    runtime: object | null | undefined,
+    skipSessionFallback: boolean
+): AuditScopeMetadata {
+    const codeScope = extractExecuteCodeAuditScope(args, runtime)
+    let wsId = codeScope.workspaceId
+    let projNum = codeScope.projectNumber
+    let isWildcard = codeScope.explicitWildcardWorkspace
+    let suppress = codeScope.suppressSessionFallback
+    const batchScope = extractBatchArgsScope(args)
+    if (batchScope.hasBatchContainer === true) {
+        const reconciled = reconcileTopAndBatchAuditScope({
+            workspaceId: wsId,
+            projectNumber: projNum,
+            explicitWildcardWorkspace: isWildcard,
+            explicitZeroProject: codeScope.hasExplicitInvalidWs === true,
+            explicitInvalidWorkspace: codeScope.hasExplicitInvalidWs === true,
+            batchScope,
+        })
+        wsId = reconciled.workspaceId
+        projNum = reconciled.projectNumber
+        isWildcard = reconciled.explicitWildcardWorkspace
+        suppress = suppress || reconciled.suppressBatchFallback || reconciled.explicitZeroProject
+    }
+    const codeBase: AuditScopeMetadata = {
+        ...(wsId !== undefined ? { workspaceId: wsId } : {}),
+        ...(projNum !== undefined ? { projectNumber: projNum } : {}),
+    }
+    if (skipSessionFallback) return codeBase
+    return applyActiveSessionScopeFallback(codeBase, reqCtx, isWildcard, runtime, suppress)
+}
+
+function resolvePromptDispatchArgsAuditScope(
+    toolName: string,
+    toolArgs: unknown,
+    reqCtx: RequestContext | undefined,
+    runtime: object | null | undefined,
+    skipSessionFallback: boolean
+): AuditScopeMetadata {
+    const promptTarget = resolvePromptDispatchTargetName(toolName, toolArgs)
+    if (skipSessionFallback) {
+        const raw = extractRawPromptAuditScope(promptTarget, toolArgs, runtime)
+        return {
+            ...(raw.workspaceId !== undefined ? { workspaceId: raw.workspaceId } : {}),
+            ...(raw.projectNumber !== undefined ? { projectNumber: raw.projectNumber } : {}),
+        }
+    }
+    return extractAuditScopeFromPromptArgs(promptTarget, toolArgs, reqCtx, runtime)
+}
+
 /** Extract optional workspaceId / projectNumber from tool arguments and optional active session context. */
 export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestContext, runtime?: object | null, skipSessionFallback = false, toolName?: string): AuditScopeMetadata {
     if (toolName !== undefined && isPromptDispatchToolName(toolName)) {
-        const promptTarget = resolvePromptDispatchTargetName(toolName, toolArgs)
-        if (skipSessionFallback) {
-            const raw = extractRawPromptAuditScope(promptTarget, toolArgs, runtime)
-            return {
-                ...(raw.workspaceId !== undefined ? { workspaceId: raw.workspaceId } : {}),
-                ...(raw.projectNumber !== undefined ? { projectNumber: raw.projectNumber } : {}),
-            }
-        }
-        return extractAuditScopeFromPromptArgs(promptTarget, toolArgs, reqCtx, runtime)
+        return resolvePromptDispatchArgsAuditScope(toolName, toolArgs, reqCtx, runtime, skipSessionFallback)
     }
     const args = toolArgs
+    if (isRecord(args) && isExecuteCodeAuditToolName(toolName)) {
+        return resolveExecuteCodeArgsAuditScope(args, reqCtx, runtime, skipSessionFallback)
+    }
     let workspaceId: string | undefined
     let projectNumber: number | undefined
     let explicitWildcardWorkspace = false

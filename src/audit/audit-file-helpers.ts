@@ -29,9 +29,11 @@ import {
     extractAuditScopeFromArgs,
     extractAuditScopeFromPromptArgs,
     extractAuditScopeFromUriDetails,
+    extractExecuteCodeAuditScope,
     extractRawProjectArgClass,
     extractRawWorkspaceArgClass,
     hasUriScopeFallbackSuppression,
+    isExecuteCodeAuditToolName,
     isPromptDispatchToolName,
     parseAuditLine,
     resolvePromptDispatchTargetName,
@@ -319,7 +321,7 @@ export async function rotateAuditLogFiles(
     }
 }
 
-function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: string): {
+function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: string, runtime?: object | null): {
     batchScope: ReturnType<typeof extractBatchArgsScope>
     hasBatch: boolean
     hasExplicitWs: boolean
@@ -331,6 +333,7 @@ function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: st
 } {
     const batchScope = extractBatchArgsScope(rec)
     const hasBatch = batchScope.hasBatchContainer === true
+    const codeScope = isExecuteCodeAuditToolName(toolName) ? extractExecuteCodeAuditScope(rec, runtime) : undefined
     let wsClass = extractRawWorkspaceArgClass(rec, hasBatch)
     const isNamedProjCall = !hasBatch && isProjectRegistryNamedCall(rec, toolName)
     if (isNamedProjCall && wsClass.kind === 'absent') {
@@ -338,6 +341,7 @@ function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: st
     }
     const hasExplicitWs =
         wsClass.kind !== 'absent' ||
+        codeScope?.hasExplicitWs === true ||
         (hasBatch &&
             (batchScope.workspaceId !== undefined ||
                 batchScope.explicitWildcardWorkspace ||
@@ -346,14 +350,18 @@ function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: st
                 batchScope.hasPartialWs === true ||
                 batchScope.suppressedMalformedOrOversized === true))
     const hasExplicitWildcard =
-        wsClass.kind === 'wildcard' || (wsClass.kind === 'absent' && batchScope.explicitWildcardWorkspace)
-    const hasOverlongWs = wsClass.kind === 'valid' && wsClass.overlong === true
+        wsClass.kind === 'wildcard' ||
+        codeScope?.explicitWildcardWorkspace === true ||
+        (wsClass.kind === 'absent' && batchScope.explicitWildcardWorkspace)
+    const hasOverlongWs = (wsClass.kind === 'valid' && wsClass.overlong === true) || codeScope?.hasOverlongWs === true
     const hasExplicitInvalidWs =
         wsClass.kind === 'blank' ||
         wsClass.kind === 'invalid' ||
+        codeScope?.hasExplicitInvalidWs === true ||
         (hasBatch && (batchScope.anyInvalidWs === true || batchScope.suppressedMalformedOrOversized === true))
     const hasExplicitProj =
         extractRawProjectArgClass(rec, hasBatch).kind !== 'absent' ||
+        codeScope?.hasExplicitProj === true ||
         (isNamedProjCall && extractProjectRegistryNamedProject(rec).kind !== 'absent') ||
         (hasBatch &&
             (batchScope.projectNumber !== undefined ||
@@ -407,7 +415,7 @@ export function resolveToolCallAuditScope(
     const rec = isRecord(args) ? args : undefined
     if (rec === undefined) return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     const { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall } =
-        summarizeArgAndBatchPresence(rec, toolName)
+        summarizeArgAndBatchPresence(rec, toolName, runtime)
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }

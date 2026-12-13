@@ -1,0 +1,291 @@
+/**
+ * Prompt audit scope attribution helpers (with re-exports for Code Mode scope extraction).
+ */
+
+import { normalizePromptAliasForScope } from '../auth/scope-map.js'
+import { resolveRegistryMatchForTarget } from '../handlers/prompts/adversarial-args.js'
+import {
+    DUMMY_GET_PROMPT_TOOL_NAMES,
+    DUMMY_PROMPT_TOOL_NAMES,
+} from '../handlers/tools/core/dummy-healing/alias-catalog.js'
+import type { ProjectRegistryEntry } from '../types/index.js'
+import { exactRegistryKey, uniqueWorkspaceForProject } from '../utils/workspace-registry-match.js'
+import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
+import { isRecord } from '../utils/type-guards.js'
+import { resolveEffectiveProjectRegistry } from '../utils/workspace-resolver.js'
+import {
+    classifyAuditWorkspaceString,
+    extractRawProjectArgClass,
+    extractRawWorkspaceArgClass,
+} from './audit-batch-scope.js'
+import {
+    CONFLICT_SCOPE,
+    extractExecuteCodeAuditScope,
+    isExecuteCodeAuditToolName,
+    type RawExtractedAuditScope,
+} from './audit-codemode-scope.js'
+export {
+    CONFLICT_SCOPE,
+    extractExecuteCodeAuditScope,
+    isExecuteCodeAuditToolName,
+    type RawExtractedAuditScope,
+}
+
+const GET_PROMPT_TOOL_SET = new Set<string>(DUMMY_GET_PROMPT_TOOL_NAMES)
+const DIRECT_PROMPT_TOOL_SET = new Set<string>([
+    ...DUMMY_PROMPT_TOOL_NAMES,
+    'optimize-journal',
+    'optimize_journal',
+    'optimizeJournal',
+])
+const PROMPT_NAME_ARG_KEYS = ['name', 'prompt', 'prompt_name', 'Name', 'promptName'] as const
+const WORKFLOW_PROMPT_NAMES = new Set([
+    'create-entry',
+    'update-entry',
+    'session-summary',
+    'create-team-entry',
+    'update-team-entry',
+    'team-session-summary',
+])
+
+export function isPromptDispatchToolName(toolName: string): boolean {
+    return GET_PROMPT_TOOL_SET.has(toolName) || DIRECT_PROMPT_TOOL_SET.has(toolName)
+}
+
+export function resolvePromptDispatchTargetName(toolName: string, args: unknown): string {
+    if (!GET_PROMPT_TOOL_SET.has(toolName)) return toolName
+    if (isRecord(args)) {
+        for (const k of PROMPT_NAME_ARG_KEYS) {
+            const raw = args[k]
+            if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
+        }
+    }
+    return 'load-briefing'
+}
+
+function mergeOuterAndNestedPromptArgs(rawArgs: unknown): Record<string, unknown> | 'conflict' {
+    if (!isRecord(rawArgs)) return {}
+    if (!isRecord(rawArgs['arguments'])) return rawArgs
+    const nested = rawArgs['arguments']
+    const outerWs = extractRawWorkspaceArgClass(rawArgs, true)
+    const innerWs = extractRawWorkspaceArgClass(nested, true)
+    if (outerWs.kind !== 'absent' && innerWs.kind !== 'absent') {
+        if (
+            outerWs.kind !== 'valid' ||
+            innerWs.kind !== 'valid' ||
+            outerWs.workspaceId.toLowerCase() !== innerWs.workspaceId.toLowerCase()
+        ) {
+            return 'conflict'
+        }
+    }
+    const outerProj = extractRawProjectArgClass(rawArgs, true)
+    const innerProj = extractRawProjectArgClass(nested, true)
+    if (outerProj.kind !== 'absent' && innerProj.kind !== 'absent') {
+        if (
+            outerProj.kind !== 'valid' ||
+            innerProj.kind !== 'valid' ||
+            outerProj.projectNumber !== innerProj.projectNumber
+        ) {
+            return 'conflict'
+        }
+    }
+    return { ...rawArgs, ...nested }
+}
+
+function extractLoadBriefingProjectsScope(
+    projectsRaw: string,
+    existingProjectNumber: number | undefined,
+    reg: Record<string, ProjectRegistryEntry> | undefined
+): RawExtractedAuditScope | undefined {
+    const tokens = projectsRaw
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => t !== '')
+    if (tokens.length === 0) return undefined
+    if (tokens.length > 1) return { explicitWildcardWorkspace: false, suppressSessionFallback: true }
+    const single = tokens[0]
+    if (single === undefined) return undefined
+    if (single === '*') return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    const matchedKey = exactRegistryKey(single, reg)
+    if (matchedKey !== undefined) {
+        const regNum = reg?.[matchedKey]?.project_number
+        if (
+            existingProjectNumber !== undefined &&
+            regNum !== undefined &&
+            existingProjectNumber !== regNum
+        ) {
+            return CONFLICT_SCOPE
+        }
+        const proj = existingProjectNumber ?? regNum
+        return {
+            workspaceId: matchedKey,
+            ...(proj !== undefined ? { projectNumber: proj } : {}),
+            explicitWildcardWorkspace: false,
+            suppressSessionFallback: true,
+        }
+    }
+    if (/^#?[+-]?\d+$/.test(single)) {
+        const num = parsePositiveProjectNumber(single)
+        if (
+            num === undefined ||
+            (existingProjectNumber !== undefined && existingProjectNumber !== num)
+        ) {
+            return CONFLICT_SCOPE
+        }
+        const ws = uniqueWorkspaceForProject(num, reg)
+        return {
+            ...(ws !== undefined ? { workspaceId: ws } : {}),
+            projectNumber: num,
+            explicitWildcardWorkspace: false,
+            suppressSessionFallback: true,
+        }
+    }
+    const cls = classifyAuditWorkspaceString(single)
+    if (cls === 'invalid' || cls === 'blank') return CONFLICT_SCOPE
+    if (cls === 'wildcard') return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    return {
+        workspaceId: cls.workspaceId,
+        ...(existingProjectNumber !== undefined ? { projectNumber: existingProjectNumber } : {}),
+        explicitWildcardWorkspace: false,
+        suppressSessionFallback: true,
+    }
+}
+
+function applyAdversarialTargetOrTopicScope(
+    effectiveName: string,
+    merged: Record<string, unknown>,
+    reg: Record<string, ProjectRegistryEntry> | undefined,
+    state: {
+        workspaceId: string | undefined
+        projectNumber: number | undefined
+        explicitWildcard: boolean
+        suppress: boolean
+    }
+): RawExtractedAuditScope | undefined {
+    const isPlan = effectiveName === 'adversarial-plan-review'
+    const isAudit =
+        effectiveName.startsWith('adversarial-audit-') ||
+        effectiveName === 'adversarial-build-skill'
+    if (!isPlan && !isAudit) return undefined
+    const argKey = isPlan ? 'topic' : 'target'
+    const placeholder = isPlan ? '{topic}' : '{target}'
+    const rawVal = typeof merged[argKey] === 'string' ? merged[argKey].trim() : ''
+    if (rawVal === '' || rawVal === placeholder) return undefined
+    const matched = reg !== undefined ? resolveRegistryMatchForTarget(reg, rawVal) : undefined
+    if (matched !== undefined) {
+        const matchedNum = reg?.[matched]?.project_number
+        if (
+            (state.workspaceId !== undefined &&
+                state.workspaceId.toLowerCase() !== matched.toLowerCase()) ||
+            (state.projectNumber !== undefined &&
+                matchedNum !== undefined &&
+                state.projectNumber !== matchedNum)
+        ) {
+            return CONFLICT_SCOPE
+        }
+        state.workspaceId ??= matched
+        state.projectNumber ??= matchedNum
+        state.suppress = true
+        return undefined
+    }
+    if (
+        isAudit &&
+        state.workspaceId === undefined &&
+        state.projectNumber === undefined &&
+        !state.explicitWildcard
+    ) {
+        state.suppress = true
+    }
+    return undefined
+}
+
+function applyPromptRegistryPairing(
+    effectiveName: string,
+    reg: Record<string, ProjectRegistryEntry> | undefined,
+    hasNoArgs: boolean,
+    state: {
+        workspaceId: string | undefined
+        projectNumber: number | undefined
+        explicitWildcard: boolean
+        suppress: boolean
+    }
+): RawExtractedAuditScope | undefined {
+    if (state.workspaceId !== undefined) {
+        const matchedKey = exactRegistryKey(state.workspaceId, reg)
+        if (matchedKey !== undefined) {
+            const regNum = reg?.[matchedKey]?.project_number
+            if (state.projectNumber !== undefined && regNum !== undefined && state.projectNumber !== regNum) {
+                return CONFLICT_SCOPE
+            }
+            state.workspaceId = matchedKey
+            state.projectNumber ??= regNum
+        } else if (/^#?[+-]?\d+$/.test(state.workspaceId)) {
+            const num = parsePositiveProjectNumber(state.workspaceId)
+            if (num === undefined || (state.projectNumber !== undefined && state.projectNumber !== num)) {
+                return CONFLICT_SCOPE
+            }
+            state.projectNumber = num
+            state.workspaceId = uniqueWorkspaceForProject(num, reg)
+            state.suppress = true
+        }
+    }
+    if (effectiveName === 'optimize-journal') {
+        if (hasNoArgs) return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+        if (state.workspaceId === undefined && state.projectNumber !== undefined && !state.suppress) {
+            state.workspaceId = uniqueWorkspaceForProject(state.projectNumber, reg)
+        }
+        state.suppress = true
+    } else if (state.workspaceId === undefined && state.projectNumber !== undefined && !state.suppress) {
+        const matchedWs = uniqueWorkspaceForProject(state.projectNumber, reg)
+        if (matchedWs !== undefined) {
+            state.workspaceId = matchedWs
+            state.suppress = true
+        } else if (WORKFLOW_PROMPT_NAMES.has(effectiveName)) {
+            state.suppress = true
+        }
+    }
+    return undefined
+}
+
+export function extractRawPromptAuditScope(
+    promptName: string,
+    rawArgs: unknown,
+    runtime?: object | null
+): RawExtractedAuditScope {
+    const canonical = normalizePromptAliasForScope(promptName)
+    const effectiveName = canonical === 'briefing' ? 'load-briefing' : canonical
+    const merged = mergeOuterAndNestedPromptArgs(rawArgs)
+    if (merged === 'conflict') return CONFLICT_SCOPE
+    const reg = resolveEffectiveProjectRegistry(undefined, runtime)
+    const wsClass = extractRawWorkspaceArgClass(merged, true)
+    const projClass = extractRawProjectArgClass(merged, true)
+    const state = {
+        workspaceId: wsClass.kind === 'valid' ? wsClass.workspaceId : undefined,
+        projectNumber: projClass.kind === 'valid' ? projClass.projectNumber : undefined,
+        explicitWildcard: wsClass.kind === 'wildcard',
+        suppress:
+            wsClass.kind === 'blank' ||
+            wsClass.kind === 'invalid' ||
+            projClass.kind === 'invalid' ||
+            (wsClass.kind === 'valid' && wsClass.overlong === true),
+    }
+    if (effectiveName === 'load-briefing' && wsClass.kind === 'absent' && typeof merged['projects'] === 'string') {
+        const projectsScope = extractLoadBriefingProjectsScope(merged['projects'], state.projectNumber, reg)
+        if (projectsScope !== undefined) return projectsScope
+    }
+    const pairOut = applyPromptRegistryPairing(
+        effectiveName,
+        reg,
+        wsClass.kind === 'absent' && projClass.kind === 'absent',
+        state
+    )
+    if (pairOut !== undefined) return pairOut
+    const advConflict = applyAdversarialTargetOrTopicScope(effectiveName, merged, reg, state)
+    if (advConflict !== undefined) return advConflict
+    return {
+        ...(state.workspaceId !== undefined ? { workspaceId: state.workspaceId } : {}),
+        ...(state.projectNumber !== undefined ? { projectNumber: state.projectNumber } : {}),
+        explicitWildcardWorkspace: state.explicitWildcard,
+        suppressSessionFallback: state.suppress,
+    }
+}

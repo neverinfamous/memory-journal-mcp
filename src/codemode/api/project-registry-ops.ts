@@ -18,6 +18,7 @@ import {
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import {
     checkHiddenNetworkRegistryConflict,
     checkRegistryConflicts,
@@ -38,12 +39,29 @@ import { ValidationError } from '../../types/errors.js'
 
 export { createGetProjectFn }
 
+function isNetworkRegistryMode(configOpts?: RegistryOpsConfig): boolean {
+    return configOpts?.networkTransport === true || isEffectiveNetworkTransport()
+}
+
+function resolveAllowedRegistryConfigPath(configOpts?: RegistryOpsConfig): string | undefined {
+    const explicit = configOpts?.getConfigFilePath?.()?.trim()
+    if (explicit !== undefined && explicit !== '') return resolveRegistryConfigPath(explicit)
+    const envPath = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
+    if (envPath !== undefined && envPath !== '') return resolveRegistryConfigPath(envPath)
+    if (isNetworkRegistryMode(configOpts)) return undefined
+    return resolveRegistryConfigPath(undefined)
+}
+
 function readRegistryConfig(configOpts?: RegistryOpsConfig): {
-    configPath: string
+    configPath: string | undefined
     config: Record<string, unknown>
     registry: Record<string, unknown>
 } {
-    const configPath = resolveRegistryConfigPath(configOpts?.getConfigFilePath?.())
+    const configPath = resolveAllowedRegistryConfigPath(configOpts)
+    if (configPath === undefined) {
+        const registry: Record<string, unknown> = {}
+        return { configPath: undefined, config: { projectRegistry: registry }, registry }
+    }
     const { config, registry } = readProjectRegistryFile(configPath)
     return { configPath, config, registry }
 }
@@ -93,8 +111,8 @@ function sanitizeRegistryItemsForNetwork(
     items: unknown[] | undefined,
     configOpts?: RegistryOpsConfig
 ): unknown[] | undefined {
-    if (items === undefined || configOpts?.networkTransport !== true) return items
-    const roots = configOpts.allowedIoRoots ?? []
+    if (items === undefined || !isNetworkRegistryMode(configOpts)) return items
+    const roots = configOpts?.allowedIoRoots ?? []
     const redactPaths = shouldRedactNetworkProjectPaths({ networkTransport: true })
     const out: unknown[] = []
     for (const item of items) {
@@ -117,7 +135,7 @@ function resolveRegistry(
             return sanitizeRegistryItemsForNetwork(parseProjectRegistry(live), configOpts)
         }
     }
-    if (configOpts?.networkTransport === true) return undefined
+    if (isNetworkRegistryMode(configOpts)) return undefined
     return parseProjectRegistry()
 }
 
@@ -137,12 +155,12 @@ function resolveEffectiveAllowedRoots(
     configOpts: RegistryOpsConfig | undefined
 ): string[] | undefined {
     const merged = allowedIoRoots ?? configOpts?.allowedIoRoots
-    if (configOpts?.networkTransport === true) return merged ?? []
+    if (isNetworkRegistryMode(configOpts)) return merged ?? []
     return merged
 }
 
 function validateAndPersistRegistryMutation(params: {
-    configPath: string
+    configPath: string | undefined
     config: Record<string, unknown>
     hiddenRegistry: Record<string, unknown>
     nextVisibleRegistry: Record<string, unknown>
@@ -150,7 +168,7 @@ function validateAndPersistRegistryMutation(params: {
     change?: RegistryKeyMutationChange | undefined
 }): RegistryOpResult | undefined {
     const { configPath, config, hiddenRegistry, nextVisibleRegistry, configOpts, change } = params
-    const isNetwork = configOpts?.networkTransport === true
+    const isNetwork = isNetworkRegistryMode(configOpts)
     const fullNextRegistry = { ...hiddenRegistry, ...nextVisibleRegistry }
     config['projectRegistry'] = fullNextRegistry
     try {
@@ -165,8 +183,18 @@ function validateAndPersistRegistryMutation(params: {
             isVal
         )
     }
+    if (configPath === undefined && configOpts?.onRegistryUpdate === undefined) {
+        return registryFail(
+            'Project registry persistence requires an explicit config file in network transport mode.',
+            'CONFIGURATION_ERROR',
+            'configuration',
+            false
+        )
+    }
     try {
-        saveRegistryConfig(configPath, config)
+        if (configPath !== undefined) {
+            saveRegistryConfig(configPath, config)
+        }
         configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change)
     } catch (err) {
         return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
@@ -200,7 +228,7 @@ export function createRegisterProjectFn(
             return invalidRegistryPathError(absolutePath, ' Must be a local absolute path.')
         }
 
-        let configPath: string
+        let configPath: string | undefined
         let config: Record<string, unknown>
         let rawRegistry: Record<string, unknown>
         try {
@@ -213,7 +241,7 @@ export function createRegisterProjectFn(
         }
         const { visibleRegistry, hiddenRegistry } = partitionDiskRegistryForNetwork(
             rawRegistry,
-            configOpts?.networkTransport,
+            isNetworkRegistryMode(configOpts),
             effectiveRoots
         )
         const conflict =
@@ -270,7 +298,7 @@ export function createUpdateProjectFn(
             return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
         }
         const { visibleRegistry, hiddenRegistry } = partitionDiskRegistryForNetwork(
-            loaded.registry, configOpts?.networkTransport, effectiveRoots
+            loaded.registry, isNetworkRegistryMode(configOpts), effectiveRoots
         )
         const existingKey = Object.hasOwn(visibleRegistry, name)
             ? name
@@ -319,7 +347,7 @@ export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args:
         if (isForbiddenProjectKey(rawName)) {
             return Promise.resolve(invalidRegistryNameError(rawName))
         }
-        let configPath: string
+        let configPath: string | undefined
         let config: Record<string, unknown>
         let rawRegistry: Record<string, unknown>
         try {
@@ -333,7 +361,7 @@ export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args:
         const effectiveRoots = resolveEffectiveAllowedRoots(undefined, configOpts)
         const { visibleRegistry, hiddenRegistry } = partitionDiskRegistryForNetwork(
             rawRegistry,
-            configOpts?.networkTransport,
+            isNetworkRegistryMode(configOpts),
             effectiveRoots
         )
 
@@ -379,7 +407,7 @@ export function createListProjectsFn(
             const { registry: rawReg } = readRegistryConfig(configOpts)
             const { visibleRegistry: reg } = partitionDiskRegistryForNetwork(
                 rawReg,
-                configOpts?.networkTransport,
+                isNetworkRegistryMode(configOpts),
                 resolveEffectiveAllowedRoots(undefined, configOpts)
             )
             const entries = Object.entries(reg)
@@ -401,7 +429,7 @@ export function createListProjectsFn(
             })
             return Promise.resolve(registryFail(registryError(err), 'REGISTRY_UNAVAILABLE', 'configuration', false))
         }
-        if (configOpts?.networkTransport !== true) {
+        if (!isNetworkRegistryMode(configOpts)) {
             const startup = parseProjectRegistry()
             if (startup !== undefined && startup.length > 0) return Promise.resolve(startup)
         }

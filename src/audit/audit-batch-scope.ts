@@ -27,7 +27,14 @@ export {
 
 const FORBIDDEN_WORKSPACE_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
 const WORKSPACE_ARG_KEYS = ['workspace_id', 'workspaceId', 'workspace', 'Workspace', 'WorkspaceId'] as const
-const BATCH_ONLY_WORKSPACE_KEYS = ['repo', 'project_name', 'projectName'] as const
+const BATCH_ONLY_WORKSPACE_KEYS = [
+    'repo',
+    'repo_name',
+    'repoName',
+    'repository',
+    'project_name',
+    'projectName',
+] as const
 const TARGET_WORKSPACE_KEYS = ['target_workspace_id', 'targetWorkspaceId', 'TargetWorkspaceId'] as const
 const POLYMORPHIC_PROJECT_KEYS = ['project', 'Project'] as const
 const PROJECT_ARG_KEYS = [
@@ -43,7 +50,7 @@ const BATCH_CONTAINER_KEYS = ['entries', 'updates', 'items'] as const
 function isNumericProjectAliasValue(val: unknown): boolean {
     if (typeof val === 'number') return true
     if (typeof val !== 'string') return false
-    return parsePositiveProjectNumber(val) !== undefined || /^-?\d+$/.test(val.trim())
+    return parsePositiveProjectNumber(val) !== undefined || /^#?[+-]?\d+$/.test(val.trim())
 }
 
 function classifyToolArgWorkspace(

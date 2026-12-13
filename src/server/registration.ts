@@ -374,7 +374,12 @@ function createPromptCallback(
                 forceAudit,
                 capabilities: promptDef.capabilities,
                 runtime,
-                ...extractAuditScopeFromPromptArgs(promptDef.name, providedArgs, undefined, runtime),
+                ...extractAuditScopeFromPromptArgs(
+                    promptDef.name,
+                    providedArgs,
+                    getRequestContext(),
+                    runtime
+                ),
             }
         )
     }

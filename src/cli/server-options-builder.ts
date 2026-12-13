@@ -307,6 +307,7 @@ function assembleServerOptions(params: {
     resolver: ConfigResolver
     catchConfig: CatchConfig
     transport: 'stdio' | 'http'
+    statelessHttp: boolean
     host: string | undefined
     db: string | undefined
     testDb: string | undefined
@@ -323,7 +324,7 @@ function assembleServerOptions(params: {
     cliEnvBaseline: NonNullable<ServerOptions['cliEnvBaseline']>
 }): ServerOptions {
     const {
-        resolver, catchConfig, transport, host, db, testDb, teamDb, testTeamDb,
+        resolver, catchConfig, transport, statelessHttp, host, db, testDb, teamDb, testTeamDb,
         instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
         toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline,
     } = params
@@ -331,7 +332,7 @@ function assembleServerOptions(params: {
         transport,
         port: catchConfig(() => resolver.resolveInt('port', 'PORT', 1, 65535) ?? 3000, 3000),
         host,
-        statelessHttp: catchConfig(() => resolver.resolveBool('stateless', 'STATELESS') ?? false, false),
+        statelessHttp,
         dbPath: db ?? defaultDbPath,
         testDbPath: testDb,
         teamDbPath: teamDb,
@@ -384,12 +385,18 @@ export function buildServerOptions(
 
     const host = resolveServerHostOption(resolver, catchConfig)
     const transport = resolveTransportOption(resolver, catchConfig)
+    const statelessHttp = catchConfig(
+        () => resolver.resolveBool('stateless', 'STATELESS') ?? false,
+        false
+    )
+    const isNetworkTransport = transport === 'http' || statelessHttp
     const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(resolver, catchConfig)
     const { envUpdates, logLevel } = resolveEnvironmentOverrides(resolver, catchConfig)
     const instructionLevel = resolveInstructionLevelOption(resolver, catchConfig)
     const pathListGroup = buildPathListOptionsGroup(resolver, catchConfig)
-    const httpAllowedRoots =
-        transport === 'http' ? (pathListGroup.allowedIoRoots ?? []) : undefined
+    const httpAllowedRoots = isNetworkTransport
+        ? (pathListGroup.allowedIoRoots ?? [])
+        : undefined
     const { projectRegistry, cliEnvProjectRegistry, unfilteredProjectRegistry } =
         resolveStartupProjectRegistry(
             resolver,
@@ -403,7 +410,7 @@ export function buildServerOptions(
         command,
         catchConfig,
         projectRegistry,
-        { unfilteredProjectRegistry, isHttpTransport: transport === 'http' }
+        { unfilteredProjectRegistry, isHttpTransport: isNetworkTransport }
     )
     const toolFilter = resolveToolFilterOption(resolver, catchConfig)
     const briefingConfig = buildBriefingConfigOptions(resolver, catchConfig, defaultProjectNumber, defaultWorkspaceId, projectRegistry)
@@ -416,7 +423,7 @@ export function buildServerOptions(
         briefingOverrides,
     })
     const serverOptions = assembleServerOptions({
-        resolver, catchConfig, transport, host, db, testDb, teamDb, testTeamDb,
+        resolver, catchConfig, transport, statelessHttp, host, db, testDb, teamDb, testTeamDb,
         instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
         toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline,
     })

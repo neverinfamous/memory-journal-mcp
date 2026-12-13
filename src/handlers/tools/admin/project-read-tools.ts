@@ -8,7 +8,10 @@ import {
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
+} from '../../../utils/workspace-resolver.js'
 import {
     applyDefaultsChange,
     filterValidDiskRegistry,
@@ -219,6 +222,13 @@ export function syncManagerRegistry(
     }
 }
 
+export function hasExplicitRegistryConfigFile(context?: ToolContext): boolean {
+    const mgr = context?.config?.runtime?.configManager
+    const fromManager = mgr instanceof ConfigManager ? mgr.getConfigFilePath() : undefined
+    if (fromManager !== undefined && fromManager.trim() !== '') return true
+    return (process.env['MEMORY_JOURNAL_CONFIG']?.trim() ?? '') !== ''
+}
+
 /**
  * [INTENT] Prefer live in-memory projectRegistry from ConfigManager / ToolContext so runtime
  * updates made via update_configuration or register_project are immediately visible before disk.
@@ -227,10 +237,8 @@ function resolveLiveRegistry(
     context: ToolContext,
     loadDiskConfig: () => Record<string, unknown>
 ): RawRegistry {
-    const inMemoryRoots =
-        context.config?.runtime?.networkTransport === true
-            ? (context.config.allowedIoRoots ?? [])
-            : undefined
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+    const inMemoryRoots = isNetwork ? (context.config?.allowedIoRoots ?? []) : undefined
     const mgr = context.config?.runtime?.configManager
     const rawLive =
         readManagerRegistry(mgr) ??
@@ -240,15 +248,14 @@ function resolveLiveRegistry(
         rawLive !== undefined && inMemoryRoots !== undefined
             ? filterValidDiskRegistry(rawLive, inMemoryRoots)
             : rawLive
+    const isTestEnv = process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
+    const hasExplicitFile = hasExplicitRegistryConfigFile(context)
+    const canReadDisk = isNetwork ? hasExplicitFile : hasExplicitFile || !isTestEnv
     if (live === undefined) {
+        if (!canReadDisk) return {}
         return filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), inMemoryRoots) ?? {}
     }
-    const isTestEnv = process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
-    const hasExplicitConfigFile =
-        (mgr instanceof ConfigManager && mgr.getConfigFilePath() !== undefined) ||
-        (process.env['MEMORY_JOURNAL_CONFIG']?.trim() ?? '') !== '' ||
-        !isTestEnv
-    if (!hasExplicitConfigFile) return live
+    if (!canReadDisk) return live
     const disk = filterValidDiskRegistry(
         readRegistryObject(loadDiskConfig()['projectRegistry']),
         inMemoryRoots

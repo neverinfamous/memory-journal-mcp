@@ -5,15 +5,18 @@ import {
     RegisterProjectSchemaMcp, UpdateProjectSchemaMcp, DeleteProjectSchemaMcp, ProjectOutputSchema,
 } from './schemas.js'
 import {
-    applyDefaultsChange, getProjectReadTools, projectConflictError, projectInvalidNameError,
-    projectInvalidPathError, projectNotFoundError, projectValidationError, readLiveProjectRegistry,
-    readRegistryObject, syncManagerRegistry, validateOptionalAuditProfile,
+    applyDefaultsChange, getProjectReadTools, hasExplicitRegistryConfigFile, projectConflictError,
+    projectInvalidNameError, projectInvalidPathError, projectNotFoundError, projectValidationError,
+    readLiveProjectRegistry, readRegistryObject, syncManagerRegistry, validateOptionalAuditProfile,
     type RegistryKeyChange, type RegistryMap,
 } from './project-read-tools.js'
 import {
     findCaseInsensitiveKeyConflict, findProjectNumberConflict, isForbiddenProjectKey, isValidProjectPath,
 } from '../../../utils/project-registry-guards.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
+} from '../../../utils/workspace-resolver.js'
 import {
     readProjectRegistryFile, resolveRegistryConfigPath, writeProjectRegistryFile,
 } from '../../../utils/registry-config-file.js'
@@ -24,15 +27,23 @@ import {
     omitRegistryEntries, syncActiveSessionAfterRegistryChange, validateUpdateProjectInputs,
 } from './project-registry-merge.js'
 
-function getRegistryConfigPath(context?: ToolContext): string {
+function getRegistryConfigPath(context?: ToolContext): string | undefined {
+    if (isEffectiveNetworkTransport(context?.config?.runtime) && !hasExplicitRegistryConfigFile(context)) {
+        return undefined
+    }
     const configManager = context?.config?.runtime?.configManager
-    const fromManager =
-        configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
+    const fromManager = configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
     return resolveRegistryConfigPath(fromManager)
 }
 
 function loadConfig(context?: ToolContext): Record<string, unknown> {
-    return readProjectRegistryFile(getRegistryConfigPath(context)).config
+    const configPath = getRegistryConfigPath(context)
+    return configPath === undefined ? { projectRegistry: {} } : readProjectRegistryFile(configPath).config
+}
+
+function resolveEffectiveProjectToolRoots(context: ToolContext, allowedRoots?: string[]): string[] | undefined {
+    const merged = allowedRoots ?? context.config?.allowedIoRoots
+    return isEffectiveNetworkTransport(context.config?.runtime) ? (merged ?? []) : merged
 }
 
 /**
@@ -48,10 +59,9 @@ function saveConfig(
     if (change !== undefined) {
         applyDefaultsChange(diskConfig, change)
     }
-    const inMemoryAllowedRoots =
-        context?.config?.runtime?.networkTransport === true
-            ? (context.config.allowedIoRoots ?? [])
-            : undefined
+    const inMemoryAllowedRoots = isEffectiveNetworkTransport(context?.config?.runtime)
+        ? (context?.config?.allowedIoRoots ?? [])
+        : undefined
     const effectiveRegistry =
         inMemoryRegistry !== undefined
             ? filterValidDiskRegistry(inMemoryRegistry, inMemoryAllowedRoots)
@@ -62,7 +72,10 @@ function saveConfig(
     if (effectiveRegistry !== undefined) {
         assertValidProjectedScope(context, effectiveRegistry, change, diskConfig)
     }
-    writeProjectRegistryFile(getRegistryConfigPath(context), diskConfig)
+    const configPath = getRegistryConfigPath(context)
+    if (configPath !== undefined) {
+        writeProjectRegistryFile(configPath, diskConfig)
+    }
     clearBriefingAssuranceCache()
     if (context?.config === undefined || effectiveRegistry === undefined) return
     context.config.projectRegistry = effectiveRegistry
@@ -130,7 +143,7 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
     const diskConfig = loadConfig(context)
     const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
     const diskRegistry: RegistryMap = filterValidDiskRegistry(rawDiskReg) ?? {}
-    const isNetwork = context.config?.runtime?.networkTransport === true
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const visibleDiskRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawDiskReg, context.config?.allowedIoRoots ?? []) ?? {})
         : diskRegistry
@@ -197,8 +210,9 @@ function handleRegisterProject(
     if (isForbiddenProjectKey(parsed.name)) return projectInvalidNameError(parsed.name)
     const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
     if (profileCheck.error !== undefined) return profileCheck.error
-    if (!isValidProjectPath(parsed.absolute_path, allowedRoots)) {
-        return projectInvalidPathError(parsed.absolute_path, invalidProjectPathSuggestion(allowedRoots))
+    const effectiveRoots = resolveEffectiveProjectToolRoots(context, allowedRoots)
+    if (!isValidProjectPath(parsed.absolute_path, effectiveRoots)) {
+        return projectInvalidPathError(parsed.absolute_path, invalidProjectPathSuggestion(effectiveRoots))
     }
 
     const regs = resolveMutatingProjectRegistries(context)
@@ -261,10 +275,11 @@ function handleUpdateProject(
 
     const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
     if (profileCheck.error !== undefined) return profileCheck.error
+    const effectiveRoots = resolveEffectiveProjectToolRoots(context, allowedRoots)
     const validation = validateUpdateProjectInputs(
         parsed,
         regs.visibleMerged,
-        allowedRoots,
+        effectiveRoots,
         regs.visibleMerged
     )
     if (
@@ -376,7 +391,7 @@ function handleDeleteProject(params: unknown, context: ToolContext): Record<stri
 }
 
 export function getProjectTools(context: ToolContext): ToolDefinition[] {
-    const allowedRoots = context.config?.allowedIoRoots
+    const allowedRoots = resolveEffectiveProjectToolRoots(context)
     return [
         {
             name: 'register_project',

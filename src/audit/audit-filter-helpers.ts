@@ -8,21 +8,17 @@ import {
     normalizePromptAliasForScope,
     TEAM_PROMPT_NAMES,
 } from '../auth/scope-map.js'
-import {
-    DUMMY_GET_PROMPT_TOOL_NAMES,
-    DUMMY_PROMPT_TOOL_NAMES,
-} from '../handlers/tools/core/dummy-healing/alias-catalog.js'
-import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { isRecord } from '../utils/type-guards.js'
-import { resolveEffectiveProjectRegistry } from '../utils/workspace-resolver.js'
-import { uniqueWorkspaceForProject } from '../utils/workspace-registry-match.js'
-import {
-    classifyAuditWorkspaceString,
-    extractRawProjectArgClass,
-    extractRawWorkspaceArgClass,
-    iterAuditUriEntries,
-} from './audit-batch-scope.js'
+import { iterAuditUriEntries } from './audit-batch-scope.js'
 import type { AuditCategory, AuditEntry, AuditSearchFilters } from './types.js'
+export {
+    extractExecuteCodeAuditScope,
+    extractRawPromptAuditScope,
+    isExecuteCodeAuditToolName,
+    isPromptDispatchToolName,
+    resolvePromptDispatchTargetName,
+    type RawExtractedAuditScope,
+} from './audit-prompt-codemode-scope.js'
 
 const AUDIT_DATE_ONLY_BOUND_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -116,138 +112,6 @@ export function matchesAuditFilters(
         return false
     }
     return true
-}
-
-const GET_PROMPT_TOOL_SET = new Set<string>(DUMMY_GET_PROMPT_TOOL_NAMES)
-const DIRECT_PROMPT_TOOL_SET = new Set<string>([
-    ...DUMMY_PROMPT_TOOL_NAMES,
-    'optimize-journal',
-    'optimize_journal',
-    'optimizeJournal',
-])
-const PROMPT_NAME_ARG_KEYS = ['name', 'prompt', 'prompt_name', 'Name', 'promptName'] as const
-
-export function isPromptDispatchToolName(toolName: string): boolean {
-    return GET_PROMPT_TOOL_SET.has(toolName) || DIRECT_PROMPT_TOOL_SET.has(toolName)
-}
-
-export function resolvePromptDispatchTargetName(toolName: string, args: unknown): string {
-    if (!GET_PROMPT_TOOL_SET.has(toolName)) return toolName
-    if (isRecord(args)) {
-        for (const k of PROMPT_NAME_ARG_KEYS) {
-            const raw = args[k]
-            if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
-        }
-    }
-    return 'load-briefing'
-}
-
-function mergeOuterAndNestedPromptArgs(rawArgs: unknown): Record<string, unknown> | 'conflict' {
-    if (!isRecord(rawArgs)) return {}
-    if (!isRecord(rawArgs['arguments'])) return rawArgs
-    const nested = rawArgs['arguments']
-    const outerWs = extractRawWorkspaceArgClass(rawArgs, true)
-    const innerWs = extractRawWorkspaceArgClass(nested, true)
-    if (outerWs.kind !== 'absent' && innerWs.kind !== 'absent') {
-        if (
-            outerWs.kind !== 'valid' ||
-            innerWs.kind !== 'valid' ||
-            outerWs.workspaceId.toLowerCase() !== innerWs.workspaceId.toLowerCase()
-        ) {
-            return 'conflict'
-        }
-    }
-    const outerProj = extractRawProjectArgClass(rawArgs, true)
-    const innerProj = extractRawProjectArgClass(nested, true)
-    if (outerProj.kind !== 'absent' && innerProj.kind !== 'absent') {
-        if (
-            outerProj.kind !== 'valid' ||
-            innerProj.kind !== 'valid' ||
-            outerProj.projectNumber !== innerProj.projectNumber
-        ) {
-            return 'conflict'
-        }
-    }
-    return { ...rawArgs, ...nested }
-}
-
-export interface RawPromptScopeExtraction {
-    workspaceId?: string | undefined
-    projectNumber?: number | undefined
-    explicitWildcardWorkspace: boolean
-    suppressSessionFallback: boolean
-}
-
-export function extractRawPromptAuditScope(
-    promptName: string,
-    rawArgs: unknown,
-    runtime?: object | null
-): RawPromptScopeExtraction {
-    const canonical = normalizePromptAliasForScope(promptName)
-    const effectiveName = canonical === 'briefing' ? 'load-briefing' : canonical
-    const merged = mergeOuterAndNestedPromptArgs(rawArgs)
-    if (merged === 'conflict') {
-        return { explicitWildcardWorkspace: false, suppressSessionFallback: true }
-    }
-    const wsClass = extractRawWorkspaceArgClass(merged, true)
-    const projClass = extractRawProjectArgClass(merged, true)
-
-    let workspaceId: string | undefined
-    let projectNumber: number | undefined
-    let explicitWildcard = wsClass.kind === 'wildcard'
-    let suppress = wsClass.kind === 'blank' || wsClass.kind === 'invalid' || projClass.kind === 'invalid'
-    if (wsClass.kind === 'valid') {
-        workspaceId = wsClass.workspaceId
-        if (wsClass.overlong === true) suppress = true
-    }
-    if (projClass.kind === 'valid') projectNumber = projClass.projectNumber
-
-    if (effectiveName === 'load-briefing' && wsClass.kind === 'absent' && typeof merged['projects'] === 'string') {
-        const tokens = merged['projects']
-            .split(/[,\s]+/)
-            .map((t) => t.trim())
-            .filter((t) => t !== '')
-        if (tokens.length > 1) {
-            return { explicitWildcardWorkspace: false, suppressSessionFallback: true }
-        }
-        const single = tokens[0]
-        if (single !== undefined) {
-            const num = /^#?[+-]?\d+$/.test(single) ? parsePositiveProjectNumber(single.replace(/^#/, '')) : undefined
-            if (single === '*') explicitWildcard = true
-            else if (num !== undefined) {
-                if (projectNumber !== undefined && projectNumber !== num) {
-                    return { explicitWildcardWorkspace: false, suppressSessionFallback: true }
-                }
-                projectNumber = num
-                const reg = resolveEffectiveProjectRegistry(undefined, runtime)
-                workspaceId = uniqueWorkspaceForProject(num, reg)
-                suppress = true
-            } else {
-                const cls = classifyAuditWorkspaceString(single)
-                if (cls === 'invalid' || cls === 'blank') suppress = true
-                else if (cls === 'wildcard') explicitWildcard = true
-                else workspaceId = cls.workspaceId
-            }
-        }
-    }
-
-    if (effectiveName === 'optimize-journal') {
-        if (wsClass.kind === 'absent' && projClass.kind === 'absent') {
-            return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
-        }
-        if (workspaceId === undefined && projectNumber !== undefined && !suppress) {
-            const reg = resolveEffectiveProjectRegistry(undefined, runtime)
-            workspaceId = uniqueWorkspaceForProject(projectNumber, reg)
-        }
-        suppress = true
-    }
-
-    return {
-        ...(workspaceId !== undefined ? { workspaceId } : {}),
-        ...(projectNumber !== undefined ? { projectNumber } : {}),
-        explicitWildcardWorkspace: explicitWildcard,
-        suppressSessionFallback: suppress,
-    }
 }
 
 const SENSITIVE_AUDIT_URI_RE =
