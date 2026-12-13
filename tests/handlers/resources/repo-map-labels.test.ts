@@ -69,6 +69,10 @@ describe('repo-map labels: Markdown title extraction strips HTML comments comple
         expect(truncated).toBe(`${'A'.repeat(71)}…`)
         expect(truncated?.length).toBe(72)
 
+        const emojiStraddle = await labelFor('emoji.md', `# ${'A'.repeat(70)}🚀B\n`)
+        expect(emojiStraddle).toBe(`${'A'.repeat(70)}…`)
+        expect(emojiStraddle?.isWellFormed()).toBe(true)
+
         const fenceRoot = fs.realpathSync(
             fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-fences-${crypto.randomUUID()}-`))
         )

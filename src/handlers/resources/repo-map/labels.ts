@@ -32,6 +32,17 @@ const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
 const CONTROL_CHARS_RE = /[\r\n\u2028\u2029\p{Cc}]+/gu
 const FENCE_OR_COMMENT_RE = /`{3,}|<!--|--!?>/g
 
+function sliceSurrogateSafe(text: string, maxUnits: number): string {
+    if (maxUnits <= 0) return ''
+    if (text.length <= maxUnits) return text
+    let end = maxUnits
+    const prev = text.charCodeAt(end - 1)
+    if (prev >= 0xd800 && prev <= 0xdbff) {
+        end -= 1
+    }
+    return text.slice(0, end)
+}
+
 function sanitizeLabel(raw: string): string | null {
     const cleaned = raw
         .replace(CONTROL_CHARS_RE, ' ')
@@ -40,7 +51,7 @@ function sanitizeLabel(raw: string): string | null {
         .trim()
     if (cleaned === '') return null
     if (cleaned.length <= MAX_LABEL_LEN) return cleaned
-    return `${cleaned.slice(0, MAX_LABEL_LEN - 1).trimEnd()}…`
+    return `${sliceSurrogateSafe(cleaned, MAX_LABEL_LEN - 1).trimEnd()}…`
 }
 
 function parseFenceOpen(line: string): { char: '`' | '~'; len: number } | null {
