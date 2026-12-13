@@ -309,7 +309,7 @@ function classifyUriPathRepoSegment(
     if (decodedRepo === null) return 'invalid'
     if (decodedRepo.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(decodedRepo)) return 'invalid'
     const trimmed = decodedRepo.trim()
-    if (trimmed.length === 0) return 'invalid'
+    if (trimmed.length === 0 || /^\/+$/.test(trimmed) || trimmed.includes('//')) return 'invalid'
     if (trimmed === '*') return 'wildcard'
     if (isForbiddenProjectKey(trimmed)) return 'invalid'
     if (trimmed.toLowerCase() === 'default') return 'default'

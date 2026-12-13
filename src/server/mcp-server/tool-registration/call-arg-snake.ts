@@ -85,6 +85,7 @@ function handleControlFlagKey(
 
 const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new Map([
     ['workspace_id', ['workspace_id', 'workspaceId']],
+    ['workspace', ['workspace', 'Workspace']],
     ['project_number', ['project_number', 'projectNumber']],
     ['project_id', ['project_id', 'projectId']],
     ['sort_by', ['sort_by', 'sortBy']],
@@ -101,6 +102,7 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['target_status', ['target_status', 'targetStatus']],
     ['issue_number', ['issue_number', 'issueNumber']],
     ['tool_filter', ['tool_filter', 'toolFilter']],
+    ['filter', ['filter', 'Filter']],
     ['briefing_entries', ['briefing_entries', 'briefingEntries']],
     ['briefing_commits', ['briefing_commits', 'briefingCommits']],
     ['briefing_importance_threshold', ['briefing_importance_threshold', 'briefingImportanceThreshold']],

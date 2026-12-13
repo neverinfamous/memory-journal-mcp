@@ -205,11 +205,20 @@ export function selectLatestBriefingEntries(
     const rawExtraSummaries = deprioritizeSummaries
         ? remaining.filter((e) => hasEntryTag(e, 'session-summary'))
         : []
-    const importantNonSummary = filterImportant(nonSummary)
+    const corePool = preferNonCommit
+        ? nonSummary.filter((e) => !hasEntryTag(e, 'commit-narrative'))
+        : nonSummary
+    const rawCommits = preferNonCommit
+        ? nonSummary.filter((e) => hasEntryTag(e, 'commit-narrative'))
+        : []
+    const importantCore = filterImportant(corePool)
     const importantExtra = rawExtraSummaries.length > 0 ? filterImportant(rawExtraSummaries) : []
-    const allSubThreshold = importantNonSummary.length === 0 && importantExtra.length === 0
-    const candidates = allSubThreshold ? nonSummary : importantNonSummary
+    const importantCommits = rawCommits.length > 0 ? filterImportant(rawCommits) : []
+    const allSubThreshold =
+        importantCore.length === 0 && importantExtra.length === 0 && importantCommits.length === 0
+    const candidates = importantCore.length > 0 ? importantCore : corePool
     const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
+    const commits = allSubThreshold ? rawCommits : importantCommits
     if (!preferNonCommit) {
         return [...candidates, ...extraSummaries].slice(0, entryCount)
     }
@@ -217,11 +226,8 @@ export function selectLatestBriefingEntries(
     const maintenance: JournalEntry[] = []
     const testEntries: JournalEntry[] = []
     const seenMaintenanceTagKeys = new Set<string>()
-    const commits: JournalEntry[] = []
     for (const e of candidates) {
-        if (hasEntryTag(e, 'commit-narrative')) {
-            commits.push(e)
-        } else if (e.entryType === 'maintenance') {
+        if (e.entryType === 'maintenance') {
             // [INTENT] Collapse repeated scheduled CMS/maintenance logs that share an identical
             // normalized tag set so one series never crowds out other maintenance or decision rows.
             const tagKey = maintenanceTagSetKey(e.tags)
@@ -276,16 +282,19 @@ function fetchCommitNarrativeBackfill(
     config: BriefingConfig,
     targetWs: string,
     projectNumber: number | null | undefined,
+    importanceThreshold: number,
     existing: readonly JournalEntry[]
 ): JournalEntry[] {
+    const backfillLimit =
+        importanceThreshold > 0 ? Math.max(config.entryCount * 3, 10) : config.entryCount
     const backfill = extractEntries(
         context.db.searchEntries('', {
-            limit: config.entryCount,
+            limit: backfillLimit,
             workspaceId: targetWs,
             ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
             tags: ['commit-narrative'],
             sortBy: 'timestamp',
-            skipImportanceAttachment: true,
+            ...(importanceThreshold <= 0 ? { skipImportanceAttachment: true } : {}),
         })
     )
     if (backfill.length === 0) return [...existing]
@@ -332,6 +341,7 @@ function selectRecentWithBackfill(
             config,
             targetWs,
             projectNumber,
+            importanceThreshold,
             rawRecentEntries
         )
         if (withBackfill.length > rawRecentEntries.length) {

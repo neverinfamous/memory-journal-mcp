@@ -46,7 +46,7 @@ function validateKanbanTargetScope(
     }
     const registry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
     const directKey = registry !== undefined ? findCanonicalRegistryKey(targetRepo, registry) : undefined
-    let scopeWorkspace = directKey ?? sanitizeDisplayIdentifier(targetRepo, 64)
+    let scopeWorkspace = directKey ?? targetRepo
     if (registry !== undefined && directKey === undefined) {
         const slashParts = targetRepo.split('/')
         const ownerPart = slashParts[0]
@@ -68,7 +68,14 @@ function validateKanbanTargetScope(
         pairStoredScope(scopeWorkspace, projectNumber, registry)
     } catch (err: unknown) {
         if (err instanceof ValidationError) {
-            throw new ProtocolError(ProtocolErrorCode.InvalidParams, err.message)
+            const safeMsg =
+                directKey === undefined && scopeWorkspace.length > 64
+                    ? err.message.replace(
+                          `'${scopeWorkspace}'`,
+                          `'${sanitizeDisplayIdentifier(scopeWorkspace, 64)}'`
+                      )
+                    : err.message
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, safeMsg)
         }
         throw err
     }
@@ -112,6 +119,12 @@ async function handleKanbanResource(uri: string, context: ResourceContext): Prom
     parseAllowedResourceQuery(uri, EMPTY_KANBAN_QUERY_KEYS, 'memory://kanban')
     const match = /^memory:\/\/kanban\/(?:(.+)\/)?([1-9]\d*)$/.exec(getBaseUri(uri))
     const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters for memory://kanban/{+repo}/{project_number}'
+        )
+    }
     if (decodedSeg?.trim() === '') {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,

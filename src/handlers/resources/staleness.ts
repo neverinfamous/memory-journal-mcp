@@ -199,14 +199,14 @@ function parseStalenessProjectNumber(uri: string): number {
     if (rawId === undefined) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid project number in URI')
     }
-    const matchedId = safeDecodeUriSegment(rawId).trim()
-    if (!/^[1-9]\d*$/.test(matchedId)) {
+    const decoded = safeDecodeUriSegment(rawId)
+    if (decoded !== rawId || !/^[1-9]\d*$/.test(rawId)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Project number must be a valid integer'
         )
     }
-    const parsed = Number.parseInt(matchedId, 10)
+    const parsed = Number.parseInt(rawId, 10)
     if (!Number.isSafeInteger(parsed) || parsed <= 0) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,

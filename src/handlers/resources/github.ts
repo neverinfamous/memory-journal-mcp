@@ -269,6 +269,12 @@ function parseGitHubStatusTargetRepo(uri: string): string | undefined {
     parseAllowedResourceQuery(uri, EMPTY_GITHUB_QUERY_KEYS, 'memory://github/status')
     const match = /^memory:\/\/github\/status(?:\/(.*))?$/.exec(getBaseUri(uri))
     const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters in memory://github/status/{+repo}'
+        )
+    }
     if (decodedSeg?.trim() === '') {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,

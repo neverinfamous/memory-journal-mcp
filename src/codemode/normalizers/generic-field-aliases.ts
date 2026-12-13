@@ -351,6 +351,13 @@ export function coerceNumericStringIds(
                 continue
             }
         }
+        const isProjectNumKey =
+            key === 'project_number' ||
+            key === 'projectNumber' ||
+            key === 'project_id' ||
+            key === 'projectId'
+        const isUpdateConfig =
+            methodName === 'update_configuration' || methodName === 'updateConfiguration'
         if (/^-?\d+$/.test(strVal)) {
             if (key === 'project_number' || key === 'projectNumber') {
                 return aliasValidationError(
@@ -358,8 +365,11 @@ export function coerceNumericStringIds(
                 )
             }
             coerceNonProjectNumericField(obj, key, strVal)
-        } else if ((key === 'project_number' || key === 'projectNumber') && /^p-?\d+$/i.test(strVal)) {
-            const parsed = parseCanonicalPositiveInt(strVal.replace(/^p-?/i, ''))
+        } else if (
+            isProjectNumKey &&
+            (isUpdateConfig ? /^(?:#|p-?)\d+$/i.test(strVal) : /^p-?\d+$/i.test(strVal))
+        ) {
+            const parsed = parseCanonicalPositiveInt(strVal.replace(/^(?:#|p-?)/i, ''))
             if (parsed === undefined) {
                 return aliasValidationError(
                     `project_number '${strVal}' is not a canonical positive integer`,

@@ -191,6 +191,17 @@ function reconcileWorkspaceAliases(
     return undefined
 }
 
+function parseComparableProjectNumber(val: unknown): number | undefined {
+    if (typeof val === 'number') {
+        return Number.isSafeInteger(val) && val > 0 ? val : undefined
+    }
+    if (typeof val !== 'string') return undefined
+    const m = /^(?:#|p-?)?([1-9]\d*)$/i.exec(val.trim())
+    if (m?.[1] === undefined) return undefined
+    const parsed = Number(m[1])
+    return Number.isSafeInteger(parsed) ? parsed : undefined
+}
+
 export function sameScopeFieldValue(
     snakeKey: string,
     canonicalVal: unknown,
@@ -209,13 +220,18 @@ export function sameScopeFieldValue(
         )
     }
     if (snakeKey === 'project_number') {
-        return (
+        if (
             (typeof canonicalVal === 'string' || typeof canonicalVal === 'number') &&
             (typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
             (String(canonicalVal).trim() === '' ||
                 String(aliasVal).trim() === '' ||
                 String(canonicalVal).trim() === String(aliasVal).trim())
-        )
+        ) {
+            return true
+        }
+        const leftNum = parseComparableProjectNumber(canonicalVal)
+        const rightNum = parseComparableProjectNumber(aliasVal)
+        return leftNum !== undefined && leftNum === rightNum
     }
     return true
 }

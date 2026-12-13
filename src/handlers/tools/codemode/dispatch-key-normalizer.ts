@@ -15,7 +15,12 @@ function isConflictingRootScopeAlias(
     aliasVal: unknown
 ): boolean {
     if (depth > 1 || aliasVal === undefined) return false
-    const scopeKind = snakeKey === 'project_id' ? 'project_number' : snakeKey
+    const scopeKind =
+        snakeKey === 'project_id'
+            ? 'project_number'
+            : snakeKey === 'workspace'
+              ? 'workspace_id'
+              : snakeKey
     if (scopeKind === 'workspace_id' || scopeKind === 'project_number') {
         return !sameScopeFieldValue(scopeKind, canonicalVal, aliasVal)
     }
@@ -218,6 +223,44 @@ function handleDispatchSpecialKey(
     return false
 }
 
+function preserveDispatchConflictingAlias(
+    obj: Record<string, unknown>,
+    newObj: Record<string, unknown>,
+    k: string,
+    snakeKey: string,
+    v: unknown,
+    depth: number
+): boolean {
+    if (k === snakeKey) return false
+    if (Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
+        if (isConflictingRootScopeAlias(depth, snakeKey, obj[snakeKey], v)) newObj[k] = v
+        return true
+    }
+    const targetSlot =
+        snakeKey === 'project_id'
+            ? 'project_number'
+            : snakeKey === 'workspace'
+              ? 'workspace_id'
+              : snakeKey
+    const existingCanonical =
+        Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined
+            ? newObj[snakeKey]
+            : Object.hasOwn(newObj, targetSlot) && newObj[targetSlot] !== undefined
+              ? newObj[targetSlot]
+              : undefined
+    if (
+        depth <= 1 &&
+        (targetSlot === 'workspace_id' ||
+            targetSlot === 'project_number' ||
+            UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) &&
+        existingCanonical !== undefined
+    ) {
+        if (isConflictingRootScopeAlias(depth, snakeKey, existingCanonical, v)) newObj[k] = v
+        return true
+    }
+    return false
+}
+
 /**
  * Recursively converts camelCase keys to snake_case.
  * [INVARIANT] `id -> entry_id` / `ids -> entry_ids` aliasing applies only to top-level keys
@@ -275,23 +318,7 @@ export function deepCamelToSnake(
             newObj['entry_ids'] = Array.isArray(vSnake) ? vSnake : [vSnake]
             continue
         }
-        if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
-            if (isConflictingRootScopeAlias(depth, snakeKey, obj[snakeKey], v)) newObj[k] = v
-            continue
-        }
-        const targetSlot = snakeKey === 'project_id' ? 'project_number' : snakeKey
-        if (
-            k !== snakeKey &&
-            depth <= 1 &&
-            (targetSlot === 'workspace_id' ||
-                targetSlot === 'project_number' ||
-                UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) &&
-            Object.hasOwn(newObj, targetSlot) &&
-            newObj[targetSlot] !== undefined
-        ) {
-            if (isConflictingRootScopeAlias(depth, snakeKey, newObj[targetSlot], v)) newObj[k] = v
-            continue
-        }
+        if (preserveDispatchConflictingAlias(obj, newObj, k, snakeKey, v, depth)) continue
         if (v === undefined && Object.hasOwn(newObj, snakeKey) && newObj[snakeKey] !== undefined) {
             continue
         }

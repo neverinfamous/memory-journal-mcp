@@ -77,14 +77,21 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
             handler: async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
                 parseAllowedResourceQuery(uri, EMPTY_ACTIONS_QUERY_KEYS, 'memory://actions/recent')
                 const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
-                if (match?.[1] !== undefined && safeDecodeUriSegment(match[1]).trim() === '') {
+                const decodedActionRepo =
+                    match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+                if (decodedActionRepo !== undefined && decodedActionRepo.length > 255) {
+                    throw new ProtocolError(
+                        ProtocolErrorCode.InvalidParams,
+                        'Repository name exceeds maximum length of 255 characters for memory://actions/recent/{+repo}.'
+                    )
+                }
+                if (decodedActionRepo?.trim() === '') {
                     throw new ProtocolError(
                         ProtocolErrorCode.InvalidParams,
                         "Invalid repository name '' for memory://actions/recent/{+repo}."
                     )
                 }
-                const rawTarget =
-                    match?.[1] !== undefined ? safeDecodeUriSegment(match[1]).trim() : ''
+                const rawTarget = decodedActionRepo !== undefined ? decodedActionRepo.trim() : ''
                 const targetRepo = rawTarget !== '' ? rawTarget : undefined
 
                 try {

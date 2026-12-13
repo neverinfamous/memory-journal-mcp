@@ -11,6 +11,7 @@ import {
     loadProjectRegistryFromConfig,
 } from '../../utils/workspace-resolver.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import type { BriefingConfig, ResourceResult } from './shared.js'
 
 /** Successful result from resolveGitHubRepo */
@@ -51,6 +52,7 @@ export function resolveTargetRepoGithub(
     const cleanSlug = targetRepo.startsWith('@') ? targetRepo.slice(1) : targetRepo
     const slugSegments = cleanSlug.split('/')
     if (
+        rawTargetRepo.length > 255 ||
         !/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo) ||
         slugSegments.some((segment) => segment === '.' || segment === '..')
     ) {
@@ -106,7 +108,9 @@ export function resolveTargetRepoGithub(
         }
     }
     return {
-        data: injectTokenEstimate({ error: `Repository not found in registry: ${targetRepo}` }),
+        data: injectTokenEstimate({
+            error: `Repository not found in registry: ${sanitizeDisplayIdentifier(targetRepo, 64)}`,
+        }),
         annotations: { lastModified },
     }
 }

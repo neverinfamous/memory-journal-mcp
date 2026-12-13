@@ -129,19 +129,25 @@ function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
             legacyPrKeys.push(k)
             continue
         }
-        if (k !== snakeKey && UPDATE_CONFIG_SNAKE_TARGETS.has(snakeKey)) {
+        const configTarget =
+            snakeKey === 'filter'
+                ? 'tool_filter'
+                : UPDATE_CONFIG_SNAKE_TARGETS.has(snakeKey)
+                  ? snakeKey
+                  : undefined
+        if (configTarget !== undefined && k !== configTarget) {
             const aliasVal = obj[k]
-            const snakeVal = obj[snakeKey]
+            const snakeVal = obj[configTarget]
             if (snakeVal === undefined) {
-                if (aliasVal !== undefined) obj[snakeKey] = aliasVal
+                if (aliasVal !== undefined) obj[configTarget] = aliasVal
                 Reflect.deleteProperty(obj, k)
-            } else if (aliasVal === undefined || sameNormalizedConfigAliasValue(snakeKey, snakeVal, aliasVal)) {
+            } else if (aliasVal === undefined || sameNormalizedConfigAliasValue(configTarget, snakeVal, aliasVal)) {
                 Reflect.deleteProperty(obj, k)
             }
             continue
         }
         const snakeScope =
-            snakeKey === 'workspace_id' || k === 'workspace'
+            snakeKey === 'workspace_id' || snakeKey === 'workspace'
                 ? 'workspace_id'
                 : snakeKey === 'project_number' || snakeKey === 'project_id'
                   ? 'project_number'
@@ -176,18 +182,6 @@ function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
 export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Record<string, unknown> {
     const obj: Record<string, unknown> = { ...layer }
     reconcileDynamicConfigKeyAliases(obj)
-
-    if (Object.hasOwn(obj, 'filter')) {
-        if (obj['tool_filter'] === undefined) {
-            obj['tool_filter'] = obj['filter']
-            Reflect.deleteProperty(obj, 'filter')
-        } else if (
-            obj['filter'] === undefined ||
-            sameNormalizedConfigAliasValue('tool_filter', obj['tool_filter'], obj['filter'])
-        ) {
-            Reflect.deleteProperty(obj, 'filter')
-        }
-    }
 
     if ('project_number' in obj) {
         normalizeConfigProjectNumber(obj)

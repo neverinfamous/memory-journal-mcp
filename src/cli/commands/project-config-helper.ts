@@ -9,6 +9,8 @@ import {
     readFileDefaultWorkspaceEntry,
 } from '../../utils/config-manager-helpers.js'
 import { isForbiddenProjectKey, parseAuditProfileArray } from '../../utils/project-registry-guards.js'
+import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
+import type { ProjectRegistryEntry } from '../../types/index.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { formatCliError } from './cli-output.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
@@ -156,6 +158,17 @@ export function syncCliTopLevelDefaults(
     }
     Reflect.deleteProperty(config, 'defaultProjectNumber')
     Reflect.deleteProperty(config, 'defaultProject')
+}
+
+/** Validate `config`'s file-level `(defaultWorkspaceId, defaultProjectNumber)` pairing against `validatedRegistry`. */
+export function assertValidCliProjectedFileScope(
+    config: Record<string, unknown>,
+    validatedRegistry: Record<string, ProjectRegistryEntry> | undefined
+): void {
+    const rawWs = readFileDefaultWorkspaceEntry(config).value
+    const fileWs = typeof rawWs === 'string' && rawWs.trim() !== '' ? rawWs.trim() : undefined
+    const fileProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(config).value)
+    pairStoredScope(fileWs, fileProj, activeProjectRegistry(validatedRegistry))
 }
 
 /** Validate and normalize `config['projectRegistry']`, writing errors and exiting on invalid entries. */

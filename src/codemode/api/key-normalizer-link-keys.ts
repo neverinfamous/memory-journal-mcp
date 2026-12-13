@@ -7,6 +7,7 @@ import { sameScopeFieldValue } from '../normalizers/project-alias-helpers.js'
 
 export const UPDATE_CONFIG_CONFLICT_SNAKE_KEYS = new Set([
     'tool_filter',
+    'filter',
     'briefing_entries',
     'briefing_commits',
     'briefing_importance_threshold',
@@ -32,7 +33,12 @@ export function shouldPreserveConflictingCamelAlias(
     result: Record<string, unknown>
 ): 'keep-camel' | 'skip-camel' | 'none' {
     if (key === snakeKey) return 'none'
-    const scopeKind = snakeKey === 'project_id' ? 'project_number' : snakeKey
+    const scopeKind =
+        snakeKey === 'project_id'
+            ? 'project_number'
+            : snakeKey === 'workspace'
+              ? 'workspace_id'
+              : snakeKey
     const isScopeSlot = scopeKind === 'workspace_id' || scopeKind === 'project_number'
     const isConfigSlot = UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)
     const hasSnakeInObj = Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined
@@ -46,12 +52,18 @@ export function shouldPreserveConflictingCamelAlias(
         }
         return 'skip-camel'
     }
-    if ((isScopeSlot || isConfigSlot) && Object.hasOwn(result, snakeKey) && result[snakeKey] !== undefined) {
+    const existingResultVal =
+        Object.hasOwn(result, snakeKey) && result[snakeKey] !== undefined
+            ? result[snakeKey]
+            : isScopeSlot && Object.hasOwn(result, scopeKind) && result[scopeKind] !== undefined
+              ? result[scopeKind]
+              : undefined
+    if ((isScopeSlot || isConfigSlot) && existingResultVal !== undefined) {
         if (value === undefined) return 'skip-camel'
         if (isScopeSlot) {
-            return !sameScopeFieldValue(scopeKind, result[snakeKey], value) ? 'keep-camel' : 'skip-camel'
+            return !sameScopeFieldValue(scopeKind, existingResultVal, value) ? 'keep-camel' : 'skip-camel'
         }
-        return !Object.is(result[snakeKey], value) ? 'keep-camel' : 'skip-camel'
+        return !Object.is(existingResultVal, value) ? 'keep-camel' : 'skip-camel'
     }
     return 'none'
 }

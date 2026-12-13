@@ -47,6 +47,12 @@ async function handleGitHubMilestonesListResource(
     parseAllowedResourceQuery(uri, EMPTY_MILESTONE_QUERY_KEYS, 'memory://github/milestones')
     const match = /^memory:\/\/github\/milestones(?:\/(.*))?$/.exec(getBaseUri(uri))
     const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters in memory://github/milestones/{+repo}'
+        )
+    }
     if (decodedSeg?.trim() === '') {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
@@ -85,6 +91,12 @@ async function handleGitHubMilestoneDetailResource(
     const lastModified = new Date().toISOString()
     const match = /^memory:\/\/milestones\/(?:(.+)\/)?([1-9]\d*)$/.exec(getBaseUri(uri))
     const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters in memory://milestones/{+repo}/{number}'
+        )
+    }
     if (decodedSeg?.trim() === '') {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,

@@ -23,7 +23,9 @@ import { getGitPromptDefinitions } from '../../src/handlers/prompts/git.js'
 import { getLoadBriefingPromptDefinitions } from '../../src/handlers/prompts/load-briefing.js'
 import { buildSummaryPromptText } from '../../src/handlers/prompts/workflow-prompt-builders.js'
 import { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from '../../src/handlers/resources/briefing-config.js'
-import { selectActiveThreads } from '../../src/handlers/resources/core/briefing/active-thread-selection.js'
+import { selectActiveThreads, normalizeActiveThreadDedupKey } from '../../src/handlers/resources/core/briefing/active-thread-selection.js'
+import { selectLatestBriefingEntries } from '../../src/handlers/resources/core/briefing/context-section.js'
+import { assertValidCliProjectedFileScope } from '../../src/cli/commands/project-config-helper.js'
 import {
     clearBriefingAssuranceCache,
     loadBriefingAuditAssuranceAsync,
@@ -1867,10 +1869,12 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         const valid200 = 'v'.repeat(200)
         const ac200 = await readResource(
             `memory://agent-context/${valid200}?pin_session=false`,
-            {
-                db,
-                briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: {} },
-            } as never
+            db,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: {} }
         )
         expect(String((ac200 as { data: unknown }).data)).toContain(`Workspace ID: ${valid200}`)
     })
@@ -2034,5 +2038,176 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         expect(extractAuditScopeFromUri('memory://kanban/repo-a/0', reqCtx)).toEqual({
             workspaceId: 'repo-a',
         })
+    })
+
+    it('Pass 12 A/B/D: preserves sub-threshold primary rows over backfilled commits/summaries, masks digits in workspace dedup keys, hardens Workspace/Filter/#N/disk-scope parity, and tightens staleness/kanban/audit URI edges', async () => {
+        // 1. B-1 & B-2: selectLatestBriefingEntries never evicts sub-threshold primary rows when backfilled commits or overflow summaries exceed threshold; normalizeActiveThreadDedupKey strips digit-containing workspace provenance
+        const subDecision = db.createEntry({
+            content: 'Sub-threshold architecture decision',
+            entryType: 'project_decision',
+            workspaceId: 'app-v2',
+            projectNumber: 5,
+            impactScore: 0.3,
+            trustScore: 0.25,
+        })
+        const highSummary = db.createEntry({
+            content: '## Accomplished\nx\n## Unfinished / Blocked\ny\n## Context for Next Session\nz\n## Commits\nw',
+            entryType: 'retrospective',
+            tags: ['session-summary'],
+            workspaceId: 'app-v2',
+            projectNumber: 5,
+            impactScore: 0.9,
+            trustScore: 0.9,
+        })
+        const highCommit = db.createEntry({
+            content: 'fix: commit narrative',
+            tags: ['commit-narrative'],
+            workspaceId: 'app-v2',
+            projectNumber: 5,
+            impactScore: 0.9,
+            trustScore: 0.9,
+        })
+        const selected = selectLatestBriefingEntries(
+            [subDecision, highSummary, highCommit],
+            new Set<number>(),
+            (entries) => entries.filter((e) => e.id !== subDecision.id),
+            3,
+            true,
+            true
+        )
+        expect(selected.map((e) => e.id)).toEqual([subDecision.id, highSummary.id, highCommit.id])
+
+        expect(
+            normalizeActiveThreadDedupKey(
+                '## Pass 126 Code-Quality Audit Remediation (`app-v2`, commit `429ecef`)',
+                'app-v2'
+            )
+        ).toBe(
+            normalizeActiveThreadDedupKey(
+                '# Pass 128 Code-Quality Audit Remediation (`191eafa`)',
+                'app-v2'
+            )
+        )
+
+        // 2. A-1, A-2 & A-3: Workspace/Filter/ProjectId conflicts fail closed, coerced-equal Workspace/Filter/#N/pN succeed, and projected file/disk scope conflicts fail closed
+        const wsConflict = { name: 'update_configuration', arguments: { workspace: 'ws-a', Workspace: 'ws-b' } }
+        healIncomingToolCallParams(wsConflict as never, {} as never, DEFAULT_BRIEFING_CONFIG)
+        expect(updateConfigurationSchema.safeParse(wsConflict.arguments).success).toBe(false)
+
+        const filterConflict = { name: 'update_configuration', arguments: { filter: 'starter', Filter: 'full' } }
+        healIncomingToolCallParams(filterConflict as never, {} as never, DEFAULT_BRIEFING_CONFIG)
+        expect(updateConfigurationSchema.safeParse(filterConflict.arguments).success).toBe(false)
+
+        expect(
+            deepDispatchCamelToSnake({ ProjectId: 3, projectId: 5 })
+        ).toMatchObject({ project_id: 3, projectId: 5 })
+
+        expect(updateConfigurationSchema.parse({ Workspace: 'ws-a', Filter: 'full' })).toMatchObject({
+            workspace_id: 'ws-a',
+            tool_filter: 'full',
+        })
+        const hashEqual = {
+            name: 'update_configuration',
+            arguments: { project_number: 5, projectId: '#5' },
+        }
+        expect(
+            healIncomingToolCallParams(hashEqual as never, {} as never, DEFAULT_BRIEFING_CONFIG)
+        ).toBeUndefined()
+        expect(updateConfigurationSchema.parse(hashEqual.arguments).project_number).toBe(5)
+
+        expect(() =>
+            assertValidCliProjectedFileScope(
+                { defaultWorkspaceId: 'repo-a', defaultProjectNumber: 5 },
+                {
+                    'repo-a': { path: tmpDir },
+                    'repo-b': { path: tmpDir, project_number: 5 },
+                }
+            )
+        ).toThrow(/belongs to workspace 'repo-b'/)
+
+        const diskScopeCfg = path.join(tmpDir, 'p12-disk-scope.json')
+        const diskDir = path.join(tmpDir, 'p12-disk')
+        const cliDir = path.join(tmpDir, 'p12-cli')
+        const newDir = path.join(tmpDir, 'p12-new')
+        for (const d of [diskDir, cliDir, newDir]) fs.mkdirSync(d, { recursive: true })
+        fs.writeFileSync(
+            diskScopeCfg,
+            JSON.stringify({
+                defaultWorkspaceId: 'disk-ws',
+                defaultProjectNumber: 5,
+                projectRegistry: {
+                    'disk-ws': { path: diskDir },
+                    'cli-ws': { path: cliDir, project_number: 2 },
+                },
+            }),
+            'utf-8'
+        )
+        const p12Mgr = new ConfigManager(
+            {
+                toolFilter: 'full',
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'cli-ws',
+                    defaultProjectNumber: 2,
+                    projectRegistry: {
+                        'disk-ws': { path: diskDir },
+                        'cli-ws': { path: cliDir, project_number: 2 },
+                    },
+                },
+            },
+            diskScopeCfg,
+            { defaultWorkspaceId: 'cli-ws', defaultProjectNumber: 2 }
+        )
+        try {
+            const p12Rt = new ServerRuntime()
+            p12Rt.configManager = p12Mgr
+            const p12ToolCtx = {
+                db,
+                config: {
+                    defaultWorkspaceId: 'cli-ws',
+                    defaultProjectNumber: 2,
+                    projectRegistry: p12Mgr.getConfig().briefingConfig.projectRegistry,
+                    runtime: p12Rt,
+                },
+            } as never
+            const regTool = getProjectTools(p12ToolCtx).find((t) => t.name === 'register_project')
+            const regRes = (await regTool?.handler(
+                { name: 'new-repo', absolute_path: newDir, project_number: 5 },
+                p12ToolCtx
+            )) as { success?: boolean }
+            expect(regRes.success).toBe(false)
+        } finally {
+            p12Mgr.close()
+        }
+
+        // 3. D-2 & D-3: staleness/%205 fails closed, double/trailing slashes suppress session fallback, and kanban 64+ char unregistered repo fails pairStoredScope
+        await expect(readResource('memory://staleness/%205', { db } as never)).rejects.toThrow(
+            'Project number must be a valid integer'
+        )
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'Repo-A', projectNumber: 5 } } as never
+        expect(extractAuditScopeFromUri('memory://briefing//', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://kanban//5', reqCtx)).toEqual({})
+        expect(extractAuditScopeFromUri('memory://staleness/5/', reqCtx)).toEqual({})
+
+        const k64 = 'k'.repeat(64)
+        await expect(
+            readResource(
+                `memory://kanban/${k64}extra/5`,
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        [k64]: { path: tmpDir, project_number: 5 },
+                    },
+                }
+            )
+        ).rejects.toThrow(/belongs to workspace/)
+        await expect(
+            readResource(`memory://github/status/${'g'.repeat(256)}`, { db } as never)
+        ).rejects.toThrow(/255 characters/)
     })
 })

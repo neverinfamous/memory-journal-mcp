@@ -101,10 +101,17 @@ describe('Pass 77 Audit — Storage, Briefing, Resources & Utilities', () => {
         const bareScope = resolveBriefingScope(
             { db: {} as never, runtime },
             { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: {} },
-            '   '
+            undefined
         )
         expect(bareScope.activeWorkspaceId).toBe('default')
         expect(bareScope.activeProjectNumber).toBe(7)
+        expect(() =>
+            resolveBriefingScope(
+                { db: {} as never, runtime },
+                { ...DEFAULT_BRIEFING_CONFIG, projectRegistry: {} },
+                '   '
+            )
+        ).toThrow(/Invalid repository name ''/)
 
         const rtUnreg = new ServerRuntime()
         const configuredScope = resolveBriefingScope(

@@ -21,7 +21,7 @@ import { isRecord } from '../../utils/type-guards.js'
 import { dumpConfigAndExit } from '../dump-config.js'
 import { formatCliError } from './cli-output.js'
 import {
-    extractStoredProjectRegistry,
+    assertValidCliProjectedFileScope,
     loadAndValidateProjectRegistry,
     parsePositiveCliProjectNumber,
     resolveProjectConfigPath,
@@ -355,7 +355,7 @@ export function projectUpdateAction(name: string, options: Record<string, unknow
     }
 
     const config = loadConfig(options)
-    const registry = extractStoredProjectRegistry(config['projectRegistry'])
+    const registry = loadAndValidateProjectRegistry(config)
 
     if (!Object.hasOwn(registry, name)) {
         process.stderr.write(`🛠️ AUTONOMOUS HEALING: Project '${name}' not found.\n`)
@@ -389,7 +389,8 @@ export function projectUpdateAction(name: string, options: Record<string, unknow
     config['projectRegistry'] = newRegistry
     syncCliTopLevelDefaults(config, name, targetName, prevProjNum, project.project_number)
     try {
-        validateProjectRegistryObject(config['projectRegistry'])
+        const validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
+        assertValidCliProjectedFileScope(config, validatedRegistry)
     } catch (e: unknown) {
         process.stderr.write(
             `Invalid project registry entry: ${formatCliError(e)}\n`
@@ -424,7 +425,7 @@ export function projectDeleteAction(name: string, options: Record<string, unknow
     }
 
     const config = loadConfig(options)
-    const registry = extractStoredProjectRegistry(config['projectRegistry'])
+    const registry = loadAndValidateProjectRegistry(config)
 
     if (!Object.hasOwn(registry, name)) {
         process.stderr.write(`🛠️ AUTONOMOUS HEALING: Project '${name}' not found.\n`)

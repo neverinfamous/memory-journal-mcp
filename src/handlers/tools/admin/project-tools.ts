@@ -83,7 +83,7 @@ function saveConfig(
                   inMemoryAllowedRoots
               )
     if (effectiveRegistry !== undefined) {
-        assertValidProjectedScope(context, effectiveRegistry, change)
+        assertValidProjectedScope(context, effectiveRegistry, change, diskConfig)
     }
     writeProjectRegistryFile(getRegistryConfigPath(context), diskConfig)
     clearBriefingAssuranceCache()

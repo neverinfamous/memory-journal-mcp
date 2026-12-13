@@ -35,6 +35,7 @@ import {
     projectInvalidPathError,
     projectNotFoundError,
     projectValidationError,
+    readRegistryObject,
     type RegistryKeyChange,
     type RegistryMap,
 } from './project-read-tools.js'
@@ -154,9 +155,18 @@ export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: 
 export function assertValidProjectedScope(
     context: ToolContext | undefined,
     effectiveRegistry: Record<string, ProjectRegistryEntry>,
-    change: RegistryKeyChange | undefined
+    change: RegistryKeyChange | undefined,
+    diskConfig?: Record<string, unknown>
 ): void {
     const activeReg = activeProjectRegistry(effectiveRegistry)
+    if (diskConfig !== undefined) {
+        const diskReg = filterValidDiskRegistry(readRegistryObject(diskConfig['projectRegistry']))
+        const rawDiskWs = readFileDefaultWorkspaceEntry(diskConfig).value
+        const diskWs =
+            typeof rawDiskWs === 'string' && rawDiskWs.trim() !== '' ? rawDiskWs.trim() : undefined
+        const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(diskConfig).value)
+        pairStoredScope(diskWs, diskProj, activeProjectRegistry(diskReg))
+    }
     const manager = context?.config?.runtime?.configManager
     if (manager instanceof ConfigManager) {
         const bc = { ...manager.getConfig().briefingConfig }

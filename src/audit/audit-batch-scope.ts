@@ -152,10 +152,11 @@ export function* iterAuditUriEntries(
 
 export function normalizeJournalResourceTarget(parsed: URL): { host: string; stripped: string } {
     const rawHost = parsed.hostname.toLowerCase()
-    const rawStripped = parsed.pathname.replace(/^\/+/, '')
+    const rawStripped = parsed.pathname.replace(/^\//, '')
     if (rawHost !== 'journal') return { host: rawHost, stripped: rawStripped }
     const slashIdx = rawStripped.indexOf('/')
-    if (slashIdx <= 0) return { host: rawStripped.trim().toLowerCase(), stripped: '' }
+    if (slashIdx === -1) return { host: rawStripped.trim().toLowerCase(), stripped: '' }
+    if (slashIdx === 0) return { host: 'journal', stripped: rawStripped }
     return {
         host: rawStripped.slice(0, slashIdx).trim().toLowerCase(),
         stripped: rawStripped.slice(slashIdx + 1),
@@ -189,9 +190,8 @@ export function extractRepoPathFromResourceUrl(parsed: URL): string | undefined 
     }
     if (host === 'milestones' || host === 'kanban') {
         const lastSlash = stripped.lastIndexOf('/')
-        if (lastSlash > 0) {
-            const repo = stripped.slice(0, lastSlash)
-            return repo.length > 0 ? repo : undefined
+        if (lastSlash >= 0) {
+            return stripped.slice(0, lastSlash)
         }
     }
     return undefined
@@ -205,29 +205,29 @@ export type ExtractedUriProjectSlot =
 export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedUriProjectSlot {
     const { host, stripped } = normalizeJournalResourceTarget(parsed)
     if (stripped.length === 0) return { kind: 'absent' }
-    const segments = stripped.split('/').filter((s) => s.length > 0)
+    const segments = stripped.split('/')
     const first = segments[0]
     if (first === undefined) return { kind: 'absent' }
     const toSlot = (seg: string): ExtractedUriProjectSlot => {
         const num = parseCanonicalPositiveInt(seg)
         return num !== undefined ? { kind: 'valid', projectNumber: num } : { kind: 'invalid' }
     }
-    if (host === 'projects' && segments.length === 2 && segments[1] === 'timeline') {
-        return toSlot(first)
+    if (host === 'projects') {
+        return segments.length === 2 && segments[1] === 'timeline' ? toSlot(first) : { kind: 'invalid' }
     }
-    if (
-        host === 'commits' &&
-        (segments.length === 1 ||
-            (segments.length === 2 && (segments[1] === 'by-issue' || segments[1] === 'by-pr')))
-    ) {
-        return toSlot(first)
+    if (host === 'commits') {
+        return segments.length === 1 ||
+            (segments.length === 2 && (segments[1] === 'by-issue' || segments[1] === 'by-pr'))
+            ? toSlot(first)
+            : { kind: 'invalid' }
     }
-    if (host === 'staleness' && segments.length === 1) {
-        return toSlot(first)
+    if (host === 'staleness') {
+        return segments.length === 1 ? toSlot(first) : { kind: 'invalid' }
     }
     if (host === 'kanban') {
+        if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
         const lastSegment = segments[segments.length - 1]
-        if (lastSegment !== undefined) return toSlot(lastSegment)
+        return lastSegment !== undefined ? toSlot(lastSegment) : { kind: 'invalid' }
     }
     return { kind: 'absent' }
 }
