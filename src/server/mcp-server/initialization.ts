@@ -11,9 +11,14 @@ import { AuditLogger, createAuditInterceptor } from '../../audit/index.js'
 import { teardownVectorManagers } from './core-helpers.js'
 import { createVectorManagers } from './initialization-helpers.js'
 import { initConfigAndStartupJobs, resolveFinalAllowedIoRoots } from './initialization-config.js'
+import {
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from '../../utils/project-registry-guards.js'
 
 import type { ServerOptions, ServerContext } from './types.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import type { ToolHandlerConfig } from '../../types/index.js'
 
 /**
  * Resolves the bundled `skills/` directory relative to the current module,
@@ -103,7 +108,10 @@ function resolveIsolatedBackupsDir(targetDbPath: string, roleSuffix: string): st
     return path.join(path.dirname(targetDbPath), dirName)
 }
 
-async function initializeTeamDatabase(options: ServerOptions): Promise<{
+async function initializeTeamDatabase(
+    options: ServerOptions,
+    dbScopeConfig: ToolHandlerConfig
+): Promise<{
     primaryTeamDb: IDatabaseAdapter | undefined
     testTeamDb: IDatabaseAdapter | undefined
     teamDb: IDatabaseAdapter | undefined
@@ -116,13 +124,13 @@ async function initializeTeamDatabase(options: ServerOptions): Promise<{
     let primaryTeamDb: IDatabaseAdapter | undefined
     let testTeamDb: IDatabaseAdapter | undefined
     try {
-        primaryTeamDb = await DatabaseAdapterFactory.create(teamDbPath, options)
+        primaryTeamDb = await DatabaseAdapterFactory.create(teamDbPath, dbScopeConfig)
         await primaryTeamDb.initialize()
         primaryTeamDb.applyTeamSchema()
         logger.info('Team database initialized', { module: 'McpServer', teamDbPath })
 
         if (testTeamDbPath) {
-            testTeamDb = await DatabaseAdapterFactory.create(testTeamDbPath, options, {
+            testTeamDb = await DatabaseAdapterFactory.create(testTeamDbPath, dbScopeConfig, {
                 backupsDir: resolveIsolatedBackupsDir(testTeamDbPath, 'team-test'),
             })
             await testTeamDb.initialize()
@@ -259,7 +267,11 @@ async function safeCloseStartupResources(resources: {
     }
 }
 
-async function setupCoreDatabasesAndAudit(options: ServerOptions, runtime: ServerRuntime): Promise<{
+async function setupCoreDatabasesAndAudit(
+    options: ServerOptions,
+    runtime: ServerRuntime,
+    dbScopeConfig: ToolHandlerConfig
+): Promise<{
     primaryDb: IDatabaseAdapter
     testDb: IDatabaseAdapter | undefined
     db: IDatabaseAdapter
@@ -269,12 +281,12 @@ async function setupCoreDatabasesAndAudit(options: ServerOptions, runtime: Serve
     let primaryDb: IDatabaseAdapter | undefined
     let testDb: IDatabaseAdapter | undefined
     try {
-        primaryDb = await DatabaseAdapterFactory.create(dbPath, options)
+        primaryDb = await DatabaseAdapterFactory.create(dbPath, dbScopeConfig)
         await primaryDb.initialize()
         logger.info('Database initialized', { module: 'McpServer', dbPath })
 
         if (testDbPath) {
-            testDb = await DatabaseAdapterFactory.create(testDbPath, options, {
+            testDb = await DatabaseAdapterFactory.create(testDbPath, dbScopeConfig, {
                 backupsDir: resolveIsolatedBackupsDir(testDbPath, 'test'),
             })
             await testDb.initialize()
@@ -314,10 +326,42 @@ async function setupCoreDatabasesAndAudit(options: ServerOptions, runtime: Serve
     }
 }
 
+function buildInitialDbScopeConfig(
+    options: ServerOptions,
+    runtime: ServerRuntime,
+    allowedIoRoots: string[]
+): ToolHandlerConfig {
+    const filteredReg = runtime.networkTransport
+        ? filterRegistryForNetworkTransport(options.projectRegistry, true, allowedIoRoots)
+        : options.projectRegistry
+    const stripped = runtime.networkTransport
+        ? stripRemovedNetworkDefaultScope(
+              options.projectRegistry,
+              filteredReg,
+              options.defaultWorkspaceId,
+              options.defaultProjectNumber
+          )
+        : {
+              defaultWorkspaceId: options.defaultWorkspaceId,
+              defaultProjectNumber: options.defaultProjectNumber,
+          }
+    return {
+        ...options,
+        runtime,
+        allowedIoRoots,
+        projectRegistry: filteredReg,
+        defaultWorkspaceId: stripped.defaultWorkspaceId,
+        defaultProjectNumber: stripped.defaultProjectNumber,
+    }
+}
+
 export async function initializeDependencies(options: ServerOptions): Promise<ServerContext> {
     const runtime = new ServerRuntime()
     runtime.teamDefaultRole = options.teamDefaultRole ?? 'denied'
     runtime.networkTransport = options.transport === 'http' || options.statelessHttp === true
+    const allowedIoRoots = resolveFinalAllowedIoRoots(options)
+    const dbScopeConfig = buildInitialDbScopeConfig(options, runtime, allowedIoRoots)
+    runtime.dbScopeConfig = dbScopeConfig
     let primaryDb: IDatabaseAdapter | undefined
     let testDb: IDatabaseAdapter | undefined
     let primaryTeamDb: IDatabaseAdapter | undefined
@@ -325,12 +369,12 @@ export async function initializeDependencies(options: ServerOptions): Promise<Se
     let configManager: ConfigManager | undefined
 
     try {
-        const coreSetup = await setupCoreDatabasesAndAudit(options, runtime)
+        const coreSetup = await setupCoreDatabasesAndAudit(options, runtime, dbScopeConfig)
         primaryDb = coreSetup.primaryDb
         testDb = coreSetup.testDb
         const { db, activeMetricsPath } = coreSetup
 
-        const teamResult = await initializeTeamDatabase(options)
+        const teamResult = await initializeTeamDatabase(options, dbScopeConfig)
         primaryTeamDb = teamResult.primaryTeamDb
         testTeamDb = teamResult.testTeamDb
         const { teamDb } = teamResult
@@ -347,7 +391,6 @@ export async function initializeDependencies(options: ServerOptions): Promise<Se
         runtime.pendingVectorInit = pendingVectorInit
         runtime.disposeVectorManagers = disposeVectorManagers
 
-        const allowedIoRoots = resolveFinalAllowedIoRoots(options)
         const configAndJobs = await initConfigAndStartupJobs({
             options,
             db,
@@ -355,6 +398,9 @@ export async function initializeDependencies(options: ServerOptions): Promise<Se
             allowedIoRoots,
         })
         configManager = configAndJobs.configManager
+        dbScopeConfig.projectRegistry = configAndJobs.effectiveOptions.projectRegistry
+        dbScopeConfig.defaultWorkspaceId = configAndJobs.effectiveOptions.defaultWorkspaceId
+        dbScopeConfig.defaultProjectNumber = configAndJobs.effectiveOptions.defaultProjectNumber
 
         const [github, skillCatalog] = await Promise.all([
             initializeGitHubIntegration(configAndJobs.effectiveOptions, runtime),

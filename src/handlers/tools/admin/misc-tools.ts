@@ -110,7 +110,7 @@ function executeMergeTags(
             alignedProjectFilter(
                 wsId,
                 input.project_number,
-                activeProjectRegistry(context.config?.projectRegistry)
+                activeProjectRegistry(context.config?.projectRegistry, context.config)
             )
         )
         return {
@@ -184,7 +184,7 @@ function parseAuditDateBoundaryMs(
 
 function validateAuditSearchInput(
     input: ReturnType<typeof SearchAuditLogSchema.parse>,
-    registry: NonNullable<ToolContext['config']>['projectRegistry'] | undefined
+    config: ToolContext['config']
 ): {
     validatedWs?: string | undefined
     normalizedDateRange?: { start?: string; end?: string } | undefined
@@ -214,7 +214,11 @@ function validateAuditSearchInput(
             throw new ValidationError('workspace_id cannot be empty or whitespace.')
         }
         if (trimmedWs !== '*' && input.project_number !== undefined) {
-            const paired = pairStoredScope(trimmedWs, input.project_number, activeProjectRegistry(registry))
+            const paired = pairStoredScope(
+                trimmedWs,
+                input.project_number,
+                activeProjectRegistry(config?.projectRegistry, config)
+            )
             validatedWs = paired.workspaceId ?? trimmedWs
         } else {
             validatedWs = trimmedWs
@@ -231,7 +235,7 @@ async function executeSearchAuditLog(
         const input = SearchAuditLogSchema.parse(params)
         const { validatedWs, normalizedDateRange } = validateAuditSearchInput(
             input,
-            context.config?.projectRegistry
+            context.config
         )
 
         if (!context.config?.runtime?.auditLogger) {

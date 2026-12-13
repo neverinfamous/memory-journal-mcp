@@ -152,7 +152,7 @@ async function executeRebuildVectorIndex(
             }
         }
         const isWildcard = parsed.workspace_id?.trim() === '*'
-        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
         const wsId = isWildcard
             ? '*'
             : resolveWorkspaceId(parsed.workspace_id, parsed.project_number, context.config)
@@ -232,7 +232,7 @@ async function executeAddToVectorIndex(
             }
         }
         const isWildcard = workspace_id?.trim() === '*'
-        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
         const wsId = isWildcard
             ? '*'
             : resolveWorkspaceId(workspace_id, project_number, context.config)

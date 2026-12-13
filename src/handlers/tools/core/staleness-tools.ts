@@ -205,7 +205,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
                     const scopedProject = alignedProjectFilter(
                         wsId,
                         input.project_number,
-                        activeProjectRegistry(context.config?.projectRegistry)
+                        activeProjectRegistry(context.config?.projectRegistry, context.config)
                     )
 
                     let updatedCount = 0

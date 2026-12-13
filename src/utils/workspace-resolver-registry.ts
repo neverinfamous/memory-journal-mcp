@@ -3,7 +3,9 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { logger } from './logger.js'
 import { readCachedConfigObject } from './registry-config-file.js'
+import { getRequestContext } from './request-context.js'
 import {
+    filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     isValidProjectPath,
     parseAuditProfileArray,
@@ -116,7 +118,7 @@ function sanitizeLoadedProjectRegistry(
 }
 
 export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryEntry> | undefined {
-    if (isTestRunner()) {
+    if (isTestRunner() || getRequestContext()?.networkTransport === true) {
         return undefined
     }
     try {
@@ -140,7 +142,10 @@ export function resolveProjectNumberFromPath(
     cwd: string,
     registryOverride?: Record<string, RegistryEntry>
 ): number | undefined {
-    if (registryOverride === undefined && isTestRunner()) {
+    if (
+        registryOverride === undefined &&
+        (isTestRunner() || getRequestContext()?.networkTransport === true)
+    ) {
         return undefined
     }
     try {
@@ -169,6 +174,11 @@ export function resolveWorkspaceFromFilePath(
     config?: ToolHandlerConfig
 ): ResolvedContext | undefined {
     if (targetPath.trim() === '') return undefined
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork =
+        config?.runtime?.networkTransport === true ||
+        getRequestContext()?.networkTransport === true
+    const registry = isNetwork
+        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, config?.allowedIoRoots)
+        : (config?.projectRegistry ?? loadProjectRegistryFromConfig())
     return registry !== undefined ? findBestMatchingPathEntry(targetPath, registry) : undefined
 }

@@ -15,10 +15,10 @@ import {
 } from '../auth/scope-map.js'
 import {
     classifyAuditWorkspaceString, decodeResourceRepoSegment, extractBatchArgsScope,
-    extractProjectNumberSlotFromResourceUrl, extractRawProjectArgClass,
-    extractRawWorkspaceArgClass, extractRepoPathFromResourceUrl,
-    hasRawUriTraversalSegments, iterAuditUriEntries, normalizeJournalResourceTarget,
-    reconcileTopAndBatchAuditScope,
+    extractProjectNumberSlotFromResourceUrl, extractProjectRegistryNamedWorkspace,
+    extractRawProjectArgClass, extractRawWorkspaceArgClass, extractRepoPathFromResourceUrl,
+    hasRawUriTraversalSegments, isProjectRegistryNamedCall, iterAuditUriEntries,
+    normalizeJournalResourceTarget, reconcileTopAndBatchAuditScope,
 } from './audit-batch-scope.js'
 export {
     AUDIT_URI_KEYS, AUDIT_URI_KEY_PAIRS, classifyAuditWorkspaceString,
@@ -78,7 +78,7 @@ export {
 
 /** Normalize resource URI targets (stripping fragments, canonicalizing dot segments/percent encoding, and adding `memory://` for scheme-less paths). */
 export function normalizeAuditResourceUri(raw: string): string {
-    const trimmed = raw.trim()
+    const trimmed = raw.replace(/[\t\r\n]+/g, '').trim()
     if (!trimmed.includes('://')) {
         const decodedSep = trimmed.replace(/%(?:2f|5c)/gi, '/')
         if (SCHEMELESS_SENSITIVE_PATH_RE.test(decodedSep)) {
@@ -215,12 +215,8 @@ export function applyActiveSessionScopeFallback(
 }
 
 /** Extract optional workspaceId / projectNumber from tool arguments and optional active session context. */
-export function extractAuditScopeFromArgs(
-    args: unknown,
-    reqCtx?: RequestContext,
-    runtime?: object | null,
-    skipSessionFallback = false
-): AuditScopeMetadata {
+export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestContext, runtime?: object | null, skipSessionFallback = false, toolName?: string): AuditScopeMetadata {
+    const args = toolArgs
     let workspaceId: string | undefined
     let projectNumber: number | undefined
     let explicitWildcardWorkspace = false
@@ -228,10 +224,15 @@ export function extractAuditScopeFromArgs(
     let explicitInvalidWorkspace = false
     let overlongWorkspace = false
     let suppressBatchFallback = false
+    let suppressNamedProjectFallback = false
     if (isRecord(args)) {
         const batchScope = extractBatchArgsScope(args)
         const useBatchAliases = batchScope.hasBatchContainer === true
-        const wsClass = extractRawWorkspaceArgClass(args, useBatchAliases)
+        let wsClass = extractRawWorkspaceArgClass(args, useBatchAliases)
+        const isNamedProjCall = !useBatchAliases && isProjectRegistryNamedCall(args, toolName)
+        if (isNamedProjCall && wsClass.kind === 'absent') {
+            wsClass = extractProjectRegistryNamedWorkspace(args)
+        }
         if (wsClass.kind === 'wildcard') explicitWildcardWorkspace = true
         else if (wsClass.kind === 'valid') {
             workspaceId = wsClass.workspaceId
@@ -240,6 +241,7 @@ export function extractAuditScopeFromArgs(
         const projClass = extractRawProjectArgClass(args, useBatchAliases)
         if (projClass.kind === 'valid') projectNumber = projClass.projectNumber
         else if (projClass.kind === 'invalid') explicitZeroProject = true
+        if (isNamedProjCall && projClass.kind === 'absent') suppressNamedProjectFallback = true
         if (useBatchAliases) {
             const reconciled = reconcileTopAndBatchAuditScope({
                 workspaceId,
@@ -263,7 +265,7 @@ export function extractAuditScopeFromArgs(
     if (skipSessionFallback || suppressBatchFallback) return baseScope
     return applyActiveSessionScopeFallback(
         baseScope, reqCtx, explicitWildcardWorkspace, runtime,
-        explicitZeroProject || explicitInvalidWorkspace || overlongWorkspace
+        explicitZeroProject || explicitInvalidWorkspace || overlongWorkspace || suppressNamedProjectFallback
     )
 }
 

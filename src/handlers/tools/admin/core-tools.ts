@@ -240,7 +240,7 @@ function executeDeleteEntry(params: unknown, context: ToolContext): Record<strin
         project_number,
         wsId,
         existingByPk,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     if (preconditionError !== undefined) return preconditionError
 

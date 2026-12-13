@@ -199,6 +199,7 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
     const needsFenceNonce = !isValidFenceNonce(reqCtx?.fenceNonce)
     const needsTestDbCtx = effectiveUseTestDb && reqCtx?.useTestDb !== true
     const needsSessCtx = hasSessionId && reqCtx?.sessionId !== opts.sessionId
+    const needsNetCtx = opts.forceBindRegistry === true && reqCtx?.networkTransport !== true
 
     const executeAndRecover = async (): Promise<void> => {
         execResult = await executeSandboxPoolWithOverrides(opts, opts.executionCode, effectiveUseTestDb)
@@ -234,12 +235,13 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
         execResult = await executeSandboxPoolWithOverrides(opts, recoveredCode, effectiveUseTestDb, recoveryFlags)
     }
 
-    if (needsFenceNonce || needsTestDbCtx || needsSessCtx) {
+    if (needsFenceNonce || needsTestDbCtx || needsSessCtx || needsNetCtx) {
         const nextRequestContext = {
             ...(reqCtx ?? {}),
             ...(needsFenceNonce ? { fenceNonce: generateFenceNonce() } : {}),
             ...(effectiveUseTestDb ? { useTestDb: true } : {}),
             ...(hasSessionId ? { sessionId: opts.sessionId } : {}),
+            ...(opts.forceBindRegistry === true ? { networkTransport: true } : {}),
         }
         await requestContextStorage.run(nextRequestContext, executeAndRecover)
     } else {

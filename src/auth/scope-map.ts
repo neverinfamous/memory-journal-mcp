@@ -109,9 +109,9 @@ function scopeForCoreMethod(toolName: string): StandardScope {
     return SCOPES.ADMIN
 }
 
-/** Canonicalize a `memory://` URI (trim, lowercase scheme/host, decode percent escapes, collapse dot segments, strip fragment). */
+/** Canonicalize a `memory://` URI (strip WHATWG URL-ignored `[\t\r\n]`, trim, lowercase scheme/host, decode percent escapes, collapse dot segments, strip fragment). */
 export function canonicalizeMemoryResourceUri(rawUri: string): string {
-    const trimmed = rawUri.trim().replace(/#.*$/, '')
+    const trimmed = rawUri.replace(/[\t\r\n]+/g, '').trim().replace(/#.*$/, '')
     if (!/^memory:\/\//i.test(trimmed)) return trimmed
     try {
         const parsed = new URL(trimmed)

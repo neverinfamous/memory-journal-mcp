@@ -13,7 +13,16 @@ import {
     matchesAuditFilters,
     type CompiledAuditSearchFilters,
 } from './audit-filter-helpers.js'
-import { extractBatchArgsScope } from './audit-batch-scope.js'
+import {
+    extractBatchArgsScope,
+    extractProjectRegistryNamedWorkspace,
+    isProjectRegistryNamedCall,
+} from './audit-batch-scope.js'
+import {
+    findMemoryUriInArgs,
+    registerDynamicMemoryUriRoots,
+    resourceFallbackToolNames,
+} from './audit-line-parser.js'
 import {
     applyActiveSessionScopeFallback,
     extractAuditScopeFromArgs,
@@ -21,10 +30,11 @@ import {
     extractRawProjectArgClass,
     extractRawWorkspaceArgClass,
     hasUriScopeFallbackSuppression,
-    iterAuditUriEntries,
     parseAuditLine,
     type AuditScopeMetadata,
 } from './audit-query-helpers.js'
+
+export { registerDynamicMemoryUriRoots }
 
 const AUDIT_SEARCH_CHUNK_BYTES = 65_536
 
@@ -305,59 +315,7 @@ export async function rotateAuditLogFiles(
     }
 }
 
-const MEMORY_URI_ROOT_PREFIXES = new Set([
-    'briefing', 'agent-context', 'agent-id', 'repo-map', 'graph', 'actions', 'github', 'milestones', 'kanban',
-    'projects', 'commits', 'staleness', 'team', 'insights', 'metrics', 'help', 'recent',
-    'significant', 'tags', 'statistics', 'rules', 'workflows', 'audit', 'health', 'search', 'entries',
-    'tools', 'issues', 'prs', 'skills', 'instructions', 'journal', 'status', 'server',
-])
-
-let dynamicMemoryUriRootsResolver: (() => ReadonlySet<string>) | undefined
-const resourceFallbackToolNames = new Set<string>(['read_resource'])
-
-/** Register live resource root prefixes and fallback resource tool names for scheme-less audit URI resolution. */
-export function registerDynamicMemoryUriRoots(
-    resolver: () => ReadonlySet<string>,
-    toolNames?: Iterable<string>
-): void {
-    dynamicMemoryUriRootsResolver = resolver
-    if (toolNames !== undefined) {
-        for (const name of toolNames) resourceFallbackToolNames.add(name)
-    }
-}
-
-function canonicalizeMemorySchemeUri(raw: string, allowBareBriefing = false): string | undefined {
-    const trimmed = raw.trim()
-    if (trimmed === '') return undefined
-    if (/^memory:\/\//i.test(trimmed)) {
-        return `memory://${trimmed.slice('memory://'.length)}`
-    }
-    if (!trimmed.includes('://')) {
-        const root = trimmed.split(/[/?#]/, 1)[0]?.toLowerCase() ?? ''
-        const isKnownRoot =
-            root !== '' &&
-            (MEMORY_URI_ROOT_PREFIXES.has(root) || dynamicMemoryUriRootsResolver?.().has(root) === true)
-        if (isKnownRoot) {
-            return `memory://${trimmed}`
-        }
-        if (allowBareBriefing && root !== '') {
-            return `memory://briefing/${trimmed}`
-        }
-    }
-    return undefined
-}
-
-function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): string | undefined {
-    if (!isRecord(args)) return undefined
-    for (const { val } of iterAuditUriEntries(args)) {
-        if (typeof val !== 'string') continue
-        const normalized = canonicalizeMemorySchemeUri(val, allowBareBriefing)
-        if (normalized !== undefined) return normalized
-    }
-    return undefined
-}
-
-function summarizeArgAndBatchPresence(rec: Record<string, unknown>): {
+function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: string): {
     batchScope: ReturnType<typeof extractBatchArgsScope>
     hasBatch: boolean
     hasExplicitWs: boolean
@@ -365,10 +323,15 @@ function summarizeArgAndBatchPresence(rec: Record<string, unknown>): {
     hasOverlongWs: boolean
     hasExplicitInvalidWs: boolean
     hasExplicitProj: boolean
+    isNamedProjCall: boolean
 } {
     const batchScope = extractBatchArgsScope(rec)
     const hasBatch = batchScope.hasBatchContainer === true
-    const wsClass = extractRawWorkspaceArgClass(rec, hasBatch)
+    let wsClass = extractRawWorkspaceArgClass(rec, hasBatch)
+    const isNamedProjCall = !hasBatch && isProjectRegistryNamedCall(rec, toolName)
+    if (isNamedProjCall && wsClass.kind === 'absent') {
+        wsClass = extractProjectRegistryNamedWorkspace(rec)
+    }
     const hasExplicitWs =
         wsClass.kind !== 'absent' ||
         (hasBatch &&
@@ -393,7 +356,7 @@ function summarizeArgAndBatchPresence(rec: Record<string, unknown>): {
                 batchScope.hasMixedProj === true ||
                 batchScope.hasPartialProj === true ||
                 batchScope.suppressedMalformedOrOversized === true))
-    return { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj }
+    return { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall }
 }
 
 export function resolveToolCallAuditScope(
@@ -414,19 +377,19 @@ export function resolveToolCallAuditScope(
             : /^memory:\/\//i.test(toolName)
               ? `memory://${toolName.slice('memory://'.length)}`
               : undefined)
-    if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime)
+    if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime, false, toolName)
     const uriDetails = extractAuditScopeFromUriDetails(uriTarget)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
     const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const rec = isRecord(args) ? args : undefined
     if (rec === undefined) return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
-    const { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj } =
-        summarizeArgAndBatchPresence(rec)
+    const { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall } =
+        summarizeArgAndBatchPresence(rec, toolName)
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
-    const argScope = extractAuditScopeFromArgs(args, reqCtx, runtime, true)
+    const argScope = extractAuditScopeFromArgs(args, reqCtx, runtime, true, toolName)
     const canInheritUriWorkspace =
         !hasExplicitWs &&
         uriScope.workspaceId !== undefined &&
@@ -436,6 +399,7 @@ export function resolveToolCallAuditScope(
         !hasExplicitWildcard &&
         !hasExplicitInvalidWs &&
         !hasOverlongWs &&
+        !isNamedProjCall &&
         uriScope.projectNumber !== undefined &&
         (!hasExplicitWs ||
             (argScope.workspaceId !== undefined &&
@@ -455,6 +419,7 @@ export function resolveToolCallAuditScope(
         droppedUriCounterpart ||
         hasExplicitInvalidWs ||
         hasOverlongWs ||
+        (isNamedProjCall && !hasExplicitProj) ||
         (hasBatch && batchScope.suppressFallback) ||
         (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
         (!hasExplicitWs && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))

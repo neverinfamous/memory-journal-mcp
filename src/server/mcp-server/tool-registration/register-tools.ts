@@ -23,6 +23,7 @@ import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
+import { hasRawUriTraversalSegments } from '../../../audit/audit-line-parser.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import {
     attachListToolsInterceptor,
@@ -345,6 +346,12 @@ function attachResourceAndSubscriptionHandlers(
             undefined,
             context.runtime.auditLogger
         )
+        if (hasRawUriTraversalSegments(request.params.uri)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid resource URI path segments'
+            )
+        }
         const sessionId =
             isRecord(extra) && typeof extra.sessionId === 'string'
                 ? extra.sessionId

@@ -173,7 +173,7 @@ function executeGetRecentEntries(
         const projectNumber = alignedProjectFilter(
             wsId,
             input.project_number,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
         const result = context.db.getRecentEntries(
             input.limit,
@@ -280,7 +280,7 @@ function executeListTags(
         const effectiveProjectFilter = alignedProjectFilter(
             wsId,
             input.project_number,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
         const rawTags = context.db.listTags(wsId, effectiveProjectFilter)
         const limited = input.limit !== undefined ? rawTags.slice(0, input.limit) : rawTags

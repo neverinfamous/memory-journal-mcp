@@ -159,14 +159,15 @@ function resolveScopeWorkspaceAndProject(
     normalizedInputWs: string | undefined,
     registry: ToolHandlerConfig['projectRegistry'],
     newBc: StoredBriefingConfig,
-    updatedKeys: string[]
+    updatedKeys: string[],
+    isNetwork: boolean
 ): { nextWorkspaceId: string | undefined; nextProjectNumber: number | undefined } {
     let nextWorkspaceId = newBc.defaultWorkspaceId
     let nextProjectNumber = newBc.defaultProjectNumber
 
     if (normalizedInputWs !== undefined && args.project_number !== undefined) {
         const canonical = findCanonicalRegistryKey(normalizedInputWs, registry) ?? normalizedInputWs
-        const exactKey = exactRegistryKey(canonical, activeProjectRegistry(registry)) ?? canonical
+        const exactKey = exactRegistryKey(canonical, activeProjectRegistry(registry, isNetwork)) ?? canonical
         const regProjNum = registry?.[exactKey]?.project_number
         if (regProjNum !== undefined && args.project_number !== regProjNum) {
             throw new ValidationError(
@@ -199,7 +200,7 @@ function resolveScopeWorkspaceAndProject(
         const exactKey =
             normalizedInputWs === 'default'
                 ? 'default'
-                : (exactRegistryKey(canonical, activeProjectRegistry(registry)) ?? canonical)
+                : (exactRegistryKey(canonical, activeProjectRegistry(registry, isNetwork)) ?? canonical)
         nextWorkspaceId = exactKey
         if (args.project_number === undefined) {
             // [INVARIANT] Switching to an unnumbered workspace must clear the stale default
@@ -235,7 +236,8 @@ function applyScopeConfigurationUpdate(
         normalizedInputWs,
         registry,
         newBc,
-        updatedKeys
+        updatedKeys,
+        isNetwork
     )
 
     const paired = pairStoredScope(

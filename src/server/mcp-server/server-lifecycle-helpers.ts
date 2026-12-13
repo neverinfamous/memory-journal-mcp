@@ -88,7 +88,14 @@ export function registerConfigChangeListener(params: {
     const { configManager, allowedIoRoots, baseConfig, customToolHandlerConfig } = params
     configManager.on('changed', (newConfig: DynamicConfig) => {
         clearBriefingAssuranceCache()
-        const nextBriefing = resolveActiveBriefingConfig(newConfig.briefingConfig, allowedIoRoots)
+        const isNetwork =
+            params.options.transport === 'http' || baseConfig.runtime?.networkTransport === true
+        const nextBriefing = resolveActiveBriefingConfig(
+            newConfig.briefingConfig,
+            allowedIoRoots,
+            undefined,
+            isNetwork
+        )
         baseConfig.filterConfig = newConfig.toolFilterConfig
         baseConfig.briefingConfig = nextBriefing
         customToolHandlerConfig.filterConfig = newConfig.toolFilterConfig
@@ -99,6 +106,12 @@ export function registerConfigChangeListener(params: {
             target.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
             target.projectRegistry = nextBriefing.projectRegistry
             target.codemodeInternalFullAccess = newConfig.codemodeInternalFullAccess
+        }
+        const dbScope = baseConfig.runtime?.dbScopeConfig
+        if (dbScope !== null && dbScope !== undefined) {
+            dbScope.defaultProjectNumber = nextBriefing.defaultProjectNumber
+            dbScope.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
+            dbScope.projectRegistry = nextBriefing.projectRegistry
         }
         void Promise.resolve(globalSubscriptionManager.notifyResourceUpdated('memory://briefing')).catch((error: unknown) => {
             logger.debug('Failed to send briefing updated notification to MCP client', {

@@ -81,7 +81,14 @@ import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
 import { buildGraphPivots } from '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
 import { extractAuditScopeFromArgs } from '../../src/audit/audit-query-helpers.js'
 import { loadAndValidateProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
-import { resolveEffectiveProjectRegistry } from '../../src/utils/workspace-resolver.js'
+import {
+    resolveEffectiveProjectRegistry,
+    resolveWorkspaceFromFilePath,
+} from '../../src/utils/workspace-resolver.js'
+import { activeProjectRegistry as activeWriteRegistry } from '../../src/utils/write-scope.js'
+import { canonicalizeMemoryResourceUri } from '../../src/auth/scope-map.js'
+import { getBaseUri } from '../../src/handlers/resources/fencing-helpers.js'
+import { enrichEntryParamsAndBatch } from '../../src/codemode/api/cross-group-aliases.js'
 import { stripRemovedNetworkDefaultScope } from '../../src/utils/project-registry-guards.js'
 import {
     createDeleteProjectFn,
@@ -3260,5 +3267,141 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 process.env['MEMORY_JOURNAL_MCP_CONFIG'] = prevCfgEnv
             }
         }
+    })
+
+    it('enforces Pass 17 HTTP activeProjectRegistry/DatabaseAdapter/seed isolation, WHATWG tab-smuggled URI rejection, subscription numeric/query parity, 101..500 mark_anchors_stale scope, and project-tool audit attribution', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p17-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'sandbox-app')
+        const hostSecret = path.join(tmpDir, 'p17-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(hostSecret, { recursive: true })
+
+        const httpRuntime = new ServerRuntime()
+        httpRuntime.networkTransport = true
+        const mixedReg = {
+            'host-secret': { path: hostSecret, project_number: 7 },
+            'sandbox-app': { path: sandboxRepo, project_number: 17 },
+        }
+
+        // 1. A-1, A-2, A-3 & D-2: activeProjectRegistry(reg, cfg), resolveWorkspaceFromFilePath, enrichEntryParamsAndBatch, DatabaseAdapter, and ConfigManager.seedMissingScopeDefaults/updateConfig strip out-of-sandbox scope on HTTP
+        expect(
+            Object.keys(activeWriteRegistry(mixedReg, { runtime: httpRuntime, allowedIoRoots: [sandboxRoot] }) ?? {})
+        ).toEqual(['sandbox-app'])
+        expect(
+            resolveWorkspaceFromFilePath(hostSecret, {
+                runtime: httpRuntime,
+                allowedIoRoots: [sandboxRoot],
+                projectRegistry: mixedReg,
+            })
+        ).toBeUndefined()
+
+        const cmEntry: Record<string, unknown> = { content: 'x', workspace_id: 'probe', project_number: 7 }
+        expect(() => enrichEntryParamsAndBatch(cmEntry, () => undefined)).not.toThrow()
+
+        const httpDb = new DatabaseAdapter(':memory:', {
+            runtime: httpRuntime,
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: mixedReg,
+            defaultWorkspaceId: 'host-secret',
+            defaultProjectNumber: 7,
+        })
+        await httpDb.initialize()
+        try {
+            const created = httpDb.createEntry({
+                content: 'http isolated write',
+                workspaceId: 'probe',
+                projectNumber: 7,
+            })
+            expect(created.workspaceId).toBe('probe')
+            expect(created.projectNumber).toBe(7)
+        } finally {
+            httpDb.close()
+        }
+
+        const seededHttpCm = new ConfigManager({
+            rawToolFilter: undefined,
+            toolFilterConfig: null,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        seededHttpCm.seedMissingScopeDefaults({
+            projectRegistry: mixedReg,
+            defaultWorkspaceId: 'host-secret',
+            defaultProjectNumber: 7,
+            registryAllowedRoots: [sandboxRoot],
+        })
+        expect(Object.keys(seededHttpCm.getConfig().briefingConfig.projectRegistry ?? {})).toEqual(['sandbox-app'])
+        expect(seededHttpCm.getConfig().briefingConfig.defaultWorkspaceId).toBeUndefined()
+        expect(seededHttpCm.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+
+        seededHttpCm.updateConfig({
+            briefingConfig: {
+                ...seededHttpCm.getConfig().briefingConfig,
+                projectRegistry: mixedReg,
+                defaultWorkspaceId: 'host-secret',
+                defaultProjectNumber: 7,
+            },
+        })
+        expect(Object.keys(seededHttpCm.getConfig().briefingConfig.projectRegistry ?? {})).toEqual(['sandbox-app'])
+        expect(seededHttpCm.getConfig().briefingConfig.defaultWorkspaceId).toBeUndefined()
+        expect(seededHttpCm.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+
+        // 2. D-1 & D-3: WHATWG [\t\r\n] smuggled URIs rejected & canonicalized, and validateResourceSubscription enforces numeric params, memory://tools, and query allowlists
+        expect(hasRawUriTraversalSegments('memory://briefing/attacker/.\t./victim?pin_session=false')).toBe(true)
+        expect(hasRawUriTraversalSegments('memory://team%\t2fbriefing?x=1')).toBe(true)
+        expect(hasRawUriTraversalSegments('mem\tory://briefing/attacker/../victim')).toBe(true)
+        expect(getBaseUri('mem\tory://team/recent?foo=1')).toBe('memory://team/recent')
+        expect(canonicalizeMemoryResourceUri('mem\tory://team/recent')).toBe('memory://team/recent')
+
+        expect(() => validateResourceSubscription('memory://staleness/0', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/abc', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/owner/repo/not-a-number', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://projects/foo/timeline', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://tools?foo=1', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://recent?bad=1', httpRuntime)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://briefing?pin_session=false', httpRuntime)).not.toThrow()
+
+        // 3. D-4 & D-5: 101..500 mark_anchors_stale preserves explicit top-level scope (501+ suppressed), and register/update/delete_project attributes to name instead of active session
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'repo-a', projectNumber: 5 } } as never
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: 'my-repo',
+                    project_number: 12,
+                    updates: Array.from({ length: 200 }, (_, i) => ({ id: i + 1, status: 'stale' })),
+                },
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'my-repo', projectNumber: 12 })
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: 'my-repo',
+                    project_number: 12,
+                    updates: Array.from({ length: 501 }, (_, i) => ({ id: i + 1, status: 'stale' })),
+                },
+                reqCtx
+            )
+        ).toEqual({})
+        expect(
+            resolveToolCallAuditScope('delete_project', { name: 'repo-b' }, false, undefined, reqCtx)
+        ).toEqual({ workspaceId: 'repo-b' })
+        expect(
+            resolveToolCallAuditScope(
+                'register_project',
+                { name: 'repo-b', absolute_path: sandboxRepo, project_number: 19 },
+                false,
+                undefined,
+                reqCtx
+            )
+        ).toEqual({ workspaceId: 'repo-b', projectNumber: 19 })
+        expect(
+            resolveToolCallAuditScope(
+                'update_project',
+                { name: 'repo-b', new_name: 'repo-c' },
+                false,
+                undefined,
+                reqCtx
+            )
+        ).toEqual({})
     })
 })

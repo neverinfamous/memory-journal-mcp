@@ -40,7 +40,7 @@ function executeTeamGetStatistics(
 ): unknown {
     const { group_by, project_number, workspace_id } = TeamGetStatisticsSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(workspace_id, project_number, context.config)
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, project_number, workspace_id) ?? undefined
@@ -88,7 +88,7 @@ function executeTeamGetCrossProjectInsights(
         throw new ValidationError('start_date cannot be after end_date')
     }
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, input.project_number, input.workspace_id) ??
@@ -155,7 +155,7 @@ function executeTeamGetCollaborationMatrix(
     const { period, limit, project_number, workspace_id } =
         TeamCollaborationMatrixSchema.parse(params ?? {})
     const workspaceId = resolveWorkspaceId(workspace_id, project_number, context.config)
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const projectNumber =
         resolveTeamProjectNumber(context, workspaceId, project_number, workspace_id) ?? undefined

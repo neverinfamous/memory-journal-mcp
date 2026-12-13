@@ -53,7 +53,7 @@ export function resolveImportScope(
     const hasExplicitWs = explicitWs !== undefined && explicitWs !== ''
     const projectOwner =
         !hasExplicitWs && dirMatch === undefined && input.project_number !== undefined
-            ? uniqueWorkspaceForProject(input.project_number, activeProjectRegistry(config?.projectRegistry))
+            ? uniqueWorkspaceForProject(input.project_number, activeProjectRegistry(config?.projectRegistry, config))
             : undefined
     if (!hasExplicitWs && dirMatch === undefined && input.project_number === undefined) {
         return { wsId: undefined, effectiveProjectNum: undefined }

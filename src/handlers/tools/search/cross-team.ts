@@ -331,7 +331,7 @@ export async function handleCrossTeamSearch(
     }
     const { config } = context
     const wsId = resolveWorkspaceId(args.workspace_id, args.project_number, config)
-    const activeRegistry = activeProjectRegistry(config?.projectRegistry)
+    const activeRegistry = activeProjectRegistry(config?.projectRegistry, config)
     const hasActiveRegistry =
         activeRegistry !== undefined && Object.keys(activeRegistry).length > 0
     const resolvedProj = resolveTeamProjectNumber(

@@ -11,6 +11,7 @@ export interface RequestContext {
     ephemeralSessionProject?: { workspaceId?: string; projectNumber?: number } | undefined
     hasProjectRegistry?: boolean | undefined
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
+    networkTransport?: boolean | undefined
     /** Per-request 128-bit lowercase hex nonce used for `<untrusted_remote_content_<nonce>>` egress fencing. */
     fenceNonce?: string | undefined
 }

@@ -145,7 +145,7 @@ export function resolveTeamProjectNumber(
         // [INVARIANT] The wildcard never inherits the server default project; callers must supply or derive it from the stored entry.
         return explicitProjectNumber
     }
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const paired = pairStoredScope(trimmed, explicitProjectNumber, registry)
     if (paired.projectNumber !== undefined && paired.projectNumber !== null) return paired.projectNumber
     // [INVARIANT] Only an omitted workspace that resolved to `default` keeps the configured project;
@@ -227,7 +227,7 @@ export function executeTeamGetEntryById(
         if (entry.projectNumber === null || entry.projectNumber === undefined) return false
         const storedWs = concreteWorkspace(entry.workspaceId)
         if (storedWs === undefined) return false
-        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
         const regKey = exactRegistryKey(storedWs, registry)
         if (regKey?.toLowerCase() !== wsId.trim().toLowerCase()) return false
         if (registry?.[regKey]?.project_number !== projectNumber) return false

@@ -211,11 +211,12 @@ async function runWithBoundToolContext(
 ): Promise<unknown> {
     const needsFenceNonce = !isValidFenceNonce(existingReqCtx?.fenceNonce)
     const needsHealingOverride = !healingEnabled && existingReqCtx?.agentHealing !== false
+    const needsNetworkFlag = forceBindRegistry && existingReqCtx?.networkTransport !== true
     const needsRegistryBind =
         (boundRegistry !== undefined || forceBindRegistry) &&
         (existingReqCtx?.hasProjectRegistry !== true ||
             existingReqCtx.projectRegistry !== boundRegistry)
-    if (!needsFenceNonce && !needsHealingOverride && !needsRegistryBind) {
+    if (!needsFenceNonce && !needsHealingOverride && !needsRegistryBind && !needsNetworkFlag) {
         return originalHandler(request, extra)
     }
     return requestContextStorage.run(
@@ -223,6 +224,7 @@ async function runWithBoundToolContext(
             ...(existingReqCtx ?? {}),
             ...(needsFenceNonce ? { fenceNonce: generateFenceNonce() } : {}),
             ...(needsHealingOverride ? { agentHealing: false } : {}),
+            ...(forceBindRegistry ? { networkTransport: true } : {}),
             ...(needsRegistryBind
                 ? { hasProjectRegistry: true, projectRegistry: boundRegistry }
                 : {}),
@@ -249,10 +251,17 @@ function dispatchUnknownToolWithNonce(
             unknownToolName, normalizedToolArgs, healingEnabled, prompts,
             context, options, allTools, allToolNames, customToolHandlerConfig
         )
-    return isValidFenceNonce(existingUnknownCtx?.fenceNonce)
+    const isNetwork = options.transport === 'http' || context.runtime.networkTransport
+    const hasNonce = isValidFenceNonce(existingUnknownCtx?.fenceNonce)
+    const hasNet = !isNetwork || existingUnknownCtx?.networkTransport === true
+    return hasNonce && hasNet
         ? runUnknown()
         : requestContextStorage.run(
-              { ...(existingUnknownCtx ?? {}), fenceNonce: generateFenceNonce() },
+              {
+                  ...(existingUnknownCtx ?? {}),
+                  ...(hasNonce ? {} : { fenceNonce: generateFenceNonce() }),
+                  ...(isNetwork ? { networkTransport: true, hasProjectRegistry: true } : {}),
+              },
               runUnknown
           )
 }

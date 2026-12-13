@@ -323,7 +323,7 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const seedError = assertPersonalVisualizeSeedExists(input, wsId, context)
     if (seedError !== undefined) return seedError

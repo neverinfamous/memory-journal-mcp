@@ -55,7 +55,7 @@ function validateUpdateProjectScope(
     if (scoped === null || scoped === undefined) {
         return { errorResponse: notFoundErrorResponse(entryId) }
     }
-    const registry = activeProjectRegistry(config?.projectRegistry)
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
     const trimmedWsInput = workspaceInput?.trim()
     const existingWs = scoped.workspaceId ?? resolvedWorkspace
     if (scoped.projectNumber !== undefined && scoped.projectNumber !== null) {
@@ -137,7 +137,7 @@ function resolveMoveUpdateScope(
         }
     }
 
-    const registry = activeProjectRegistry(config?.projectRegistry)
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
     if (
         !isWildcardOrDefaultSource &&
         typeof input.project_number === 'number' &&

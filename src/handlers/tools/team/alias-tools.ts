@@ -186,7 +186,7 @@ function handleConsolidateAuthors(context: ToolContext) {
             const effectiveProject = alignedProjectFilter(
                 workspaceId,
                 scopedProject ?? undefined,
-                activeProjectRegistry(context.config?.projectRegistry)
+                activeProjectRegistry(context.config?.projectRegistry, context.config)
             )
 
             const updatedCount =

@@ -28,12 +28,13 @@ import {
     uniqueWorkspaceForProject,
 } from '../../../utils/write-scope.js'
 import {
+    MUTATING_TOOLS,
     attachStdioCloseCleanup,
     formatToolFailure,
     mapResourceReadError,
     normalizeRfc3339,
 } from './resource-read-errors.js'
-export { attachStdioCloseCleanup, formatToolFailure }
+export { MUTATING_TOOLS, attachStdioCloseCleanup, formatToolFailure }
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -44,19 +45,6 @@ export {
     relaxInputSchemaForMcp,
     relaxOutputSchemaForMcp,
 } from './schema-relaxation.js'
-
-export const MUTATING_TOOLS = new Set([
-    'create_entry',
-    'update_entry',
-    'delete_entry',
-    'restore_entry',
-    'batch_create_entries',
-    'batch_update_entries',
-    'batch_delete_entries',
-    'team_add_member',
-    'team_update_member_role',
-    'team_remove_member',
-])
 
 /** Notify resource subscribers after a successful state-mutating tool call. */
 export function notifyMutationSubscribers(
@@ -378,6 +366,12 @@ export function syncLiveHandlerConfig(
     }
     if (target.projectRegistry !== liveBriefing.projectRegistry) {
         target.projectRegistry = liveBriefing.projectRegistry
+    }
+    const dbScope = target.runtime?.dbScopeConfig
+    if (dbScope !== null && dbScope !== undefined) {
+        dbScope.defaultProjectNumber = liveBriefing.defaultProjectNumber
+        dbScope.defaultWorkspaceId = liveBriefing.defaultWorkspaceId
+        dbScope.projectRegistry = liveBriefing.projectRegistry
     }
 }
 

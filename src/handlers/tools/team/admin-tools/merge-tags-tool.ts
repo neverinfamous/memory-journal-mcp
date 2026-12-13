@@ -56,7 +56,7 @@ export function createTeamMergeTagsTool(context: ToolContext): ToolDefinition {
                     source_tag,
                     target_tag,
                     wsId,
-                    alignedProjectFilter(wsId, scopedProject, activeProjectRegistry(context.config?.projectRegistry))
+                    alignedProjectFilter(wsId, scopedProject, activeProjectRegistry(context.config?.projectRegistry, context.config))
                 )
                 triggerTeamNotifications(context)
                 return {

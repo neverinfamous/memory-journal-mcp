@@ -50,7 +50,7 @@ function resolveBatchItemProjectNumber(
         namedWorkspace !== undefined && namedWorkspace.trim() !== '*'
             ? namedWorkspace
             : undefined
-    const callerRegistry = activeProjectRegistry(config?.projectRegistry)
+    const callerRegistry = activeProjectRegistry(config?.projectRegistry, config)
     const canonicalCaller =
         callerWorkspace !== undefined
             ? (findCanonicalRegistryKey(callerWorkspace, callerRegistry) ?? callerWorkspace)
@@ -78,7 +78,7 @@ function validateRootBatchScope(
         }
     }
     if (input.workspace_id !== undefined && input.project_number !== undefined) {
-        const registry = activeProjectRegistry(config?.projectRegistry)
+        const registry = activeProjectRegistry(config?.projectRegistry, config)
         const explicitDefault = input.workspace_id.trim().toLowerCase() === 'default'
         const resolved = resolveProjectContext(
             { workspace_id: input.workspace_id, project_number: input.project_number },
@@ -159,7 +159,7 @@ function validateTeamBatchCreateEntries(
     const rootError = validateRootBatchScope(input, config)
     if (rootError !== undefined) return rootError
 
-    const registry = activeProjectRegistry(config?.projectRegistry)
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
     const scopeCache = new Map<string, { targetWorkspaceId: string; projectNumber: number }>()
     const authorCache = new Map<string, ReturnType<typeof resolveTeamCreateAuthor>>()
     const resolvedEntries: ResolvedBatchCreateItem[] = []

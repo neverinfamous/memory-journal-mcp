@@ -1,7 +1,11 @@
 import {
     findCanonicalRegistryKey,
+    isNetworkTransportRuntime,
     loadProjectRegistryFromConfig,
 } from './workspace-resolver.js'
+import { isValidProjectPath } from './project-registry-guards.js'
+import { createNullProtoRecord } from './type-guards.js'
+import { getRequestContext } from './request-context.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     concreteWorkspace,
@@ -37,20 +41,56 @@ export {
     type ProjectRegistry,
 }
 
+export interface RegistryScopeContext {
+    runtime?: object | null | undefined
+    allowedIoRoots?: readonly string[] | undefined
+}
+
+function filterProjectRegistryEntries(
+    registry: ProjectRegistry | undefined,
+    allowedIoRoots: readonly string[] | undefined
+): ProjectRegistry | undefined {
+    if (registry === undefined || allowedIoRoots === undefined) return registry
+    const roots = [...allowedIoRoots]
+    const clean = createNullProtoRecord<ProjectRegistry[string]>()
+    for (const [k, val] of Object.entries(registry)) {
+        const rawPath: unknown = 'path' in val ? val.path : undefined
+        if (typeof rawPath === 'string' && rawPath.trim() !== '' && isValidProjectPath(rawPath, roots)) {
+            clean[k] = val
+        }
+    }
+    return clean
+}
+
 export function activeProjectRegistry(
     registry?: Record<string, ProjectRegistryEntry>,
-    suppressConfigFallback?: boolean
+    suppressOrContext?: boolean | RegistryScopeContext
 ): Record<string, ProjectRegistryEntry> | undefined
 export function activeProjectRegistry(
     registry?: ProjectRegistry,
-    suppressConfigFallback?: boolean
+    suppressOrContext?: boolean | RegistryScopeContext
 ): ProjectRegistry | undefined
 export function activeProjectRegistry(
     registry?: ProjectRegistry,
-    suppressConfigFallback = false
+    suppressOrContext: boolean | RegistryScopeContext = false
 ): ProjectRegistry | undefined {
+    const reqCtx = getRequestContext()
+    if (typeof suppressOrContext === 'object' && suppressOrContext !== null) {
+        const isNet =
+            isNetworkTransportRuntime(suppressOrContext.runtime) ||
+            reqCtx?.networkTransport === true
+        if (isNet) {
+            return filterProjectRegistryEntries(registry, suppressOrContext.allowedIoRoots)
+        }
+        if (registry !== undefined) return registry
+        return reqCtx?.hasProjectRegistry === true ? undefined : loadProjectRegistryFromConfig()
+    }
+    const suppress =
+        suppressOrContext ||
+        reqCtx?.networkTransport === true ||
+        reqCtx?.hasProjectRegistry === true
     if (registry !== undefined) return registry
-    return suppressConfigFallback ? undefined : loadProjectRegistryFromConfig()
+    return suppress ? undefined : loadProjectRegistryFromConfig()
 }
 
 function effectiveDefaultWorkspace(

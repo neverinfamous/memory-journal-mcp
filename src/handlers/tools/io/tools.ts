@@ -116,7 +116,7 @@ async function executeExportEntries(
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     await sendProgress(progress, 0, 2, 'Fetching entries...')
     const rawEntries = fetchEntriesForExport(db, input, wsId, projectNumber)
@@ -150,7 +150,7 @@ async function executeExportMarkdown(
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const allowedRoots = context.config?.allowedIoRoots ?? []
     await assertSafeDirectoryPathAsync(input.output_dir, allowedRoots)

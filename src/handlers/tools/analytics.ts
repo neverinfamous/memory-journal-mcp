@@ -346,7 +346,7 @@ function executeGetStatistics(
         const effectiveProjectFilter = alignedProjectFilter(
             wsId,
             resolvedProjectNumber,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
         const stats = context.db.getStatistics(
             group_by,
@@ -390,7 +390,7 @@ function executeGetCrossProjectInsights(
         const effectiveProjectFilter = alignedProjectFilter(
             wsId,
             resolvedProjectNumber,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
 
         const results = context.db.getCrossProjectInsights({

@@ -120,13 +120,22 @@ function getServerRequestHandlers(server: McpServer): RequestHandlerMap | undefi
     return undefined
 }
 
-function runWithResourceFenceNonce<T>(fn: () => Promise<T>): Promise<T> {
+function runWithResourceFenceNonce<T>(
+    fn: () => Promise<T>,
+    isNetworkTransport = false
+): Promise<T> {
     const existing = getRequestContext()
-    if (isValidFenceNonce(existing?.fenceNonce)) {
+    const hasNonce = isValidFenceNonce(existing?.fenceNonce)
+    const hasNet = !isNetworkTransport || existing?.networkTransport === true
+    if (hasNonce && hasNet) {
         return fn()
     }
     return requestContextStorage.run(
-        { ...(existing ?? {}), fenceNonce: generateFenceNonce() },
+        {
+            ...(existing ?? {}),
+            ...(hasNonce ? {} : { fenceNonce: generateFenceNonce() }),
+            ...(isNetworkTransport ? { networkTransport: true } : {}),
+        },
         fn
     )
 }
@@ -170,7 +179,7 @@ export function createAuditedResourceCallback(
                     runtime,
                 }
             )
-        })
+        }, runtime?.networkTransport === true)
 }
 
 function recordUnrecordedResourceError(
@@ -211,7 +220,7 @@ async function executeResourceReadWithTelemetry(
                 mapResourceReadError(error)
             }
         })
-    )
+    , runtime?.networkTransport === true)
 }
 
 /**

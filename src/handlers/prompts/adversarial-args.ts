@@ -255,7 +255,7 @@ function assertTargetWorkspaceCompatibility(
         }
     }
     if (projectNumber !== undefined) {
-        pairStoredScope(targetMatch, projectNumber, activeProjectRegistry(registry))
+        pairStoredScope(targetMatch, projectNumber, activeProjectRegistry(registry, true))
     }
 }
 

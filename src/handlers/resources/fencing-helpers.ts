@@ -152,9 +152,10 @@ export function fenceUntrustedList(items: readonly string[], separator = UNTRUST
 
 /** Extract base URI without query parameters or fragments for matching. */
 export function getBaseUri(uri: string): string {
-    // Handle memory:// URIs specially since URL parser treats the path as host
-    if (uri.startsWith('memory://')) {
-        const withoutScheme = uri.slice('memory://'.length)
+    // Strip WHATWG URL-ignored ASCII tabs/newlines before scheme check so `mem\tory://...` never falls through to `new URL()`
+    const clean = uri.replace(/[\t\r\n]+/g, '').trim()
+    if (/^memory:\/\//i.test(clean)) {
+        const withoutScheme = clean.slice('memory://'.length)
         const queryIndex = withoutScheme.indexOf('?')
         const hashIndex = withoutScheme.indexOf('#')
 

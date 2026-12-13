@@ -73,10 +73,20 @@ function buildServerToolConfigs(
         allowedIoRoots,
         initialDynamicConfig.toolFilterConfig
     )
+    const isNetwork = options.transport === 'http' || runtime.networkTransport
     baseConfig.briefingConfig = resolveActiveBriefingConfig(
         initialDynamicConfig.briefingConfig,
-        allowedIoRoots
+        allowedIoRoots,
+        undefined,
+        isNetwork
     )
+    if (isNetwork) {
+        baseConfig.projectRegistry = baseConfig.briefingConfig.projectRegistry
+        baseConfig.defaultWorkspaceId = sanitizeDefaultWorkspaceId(
+            baseConfig.briefingConfig.defaultWorkspaceId
+        )
+        baseConfig.defaultProjectNumber = baseConfig.briefingConfig.defaultProjectNumber
+    }
     if (
         baseConfig.defaultProjectNumber === undefined &&
         baseConfig.briefingConfig.defaultProjectNumber !== undefined

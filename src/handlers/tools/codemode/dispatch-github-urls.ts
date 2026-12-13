@@ -69,7 +69,7 @@ function resolveGithubUrlScope(
     if (wsForLookup === '*' || isDefaultWs(wsForLookup)) {
         return { allowed: false, repoHint: undefined, unregisteredWs: undefined }
     }
-    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry, sessionContext.config)
     let unregisteredWs: string | undefined
     if (wsForLookup !== undefined) {
         const wsEntry = lookupRegistryEntry(reg, wsForLookup)

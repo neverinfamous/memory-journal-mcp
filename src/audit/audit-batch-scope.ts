@@ -13,10 +13,12 @@ export {
     decodeResourceRepoSegment,
     extractProjectNumberFromResourceUrl,
     extractProjectNumberSlotFromResourceUrl,
+    extractProjectRegistryNamedWorkspace,
     extractRepoPathFromResourceUrl,
     firstDefinedNonBlank,
     firstNonEmptyString,
     hasRawUriTraversalSegments,
+    isProjectRegistryNamedCall,
     iterAuditUriEntries,
     normalizeJournalResourceTarget,
     type ExtractedUriProjectSlot,
@@ -199,7 +201,7 @@ const SUPPRESSED_BATCH_SCOPE: BatchArgsScopeResult = {
     suppressFallback: true,
 }
 
-const MAX_AUDIT_BATCH_SCOPE_ITEMS = 100
+const MAX_AUDIT_BATCH_SCOPE_ITEMS = 500
 
 function isCanonicalDeleteIdValue(val: unknown): boolean {
     if (typeof val === 'number') return parsePositiveProjectNumber(val) !== undefined

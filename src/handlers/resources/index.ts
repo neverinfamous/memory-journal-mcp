@@ -19,7 +19,7 @@ export type { ResourceContext, ResourceResult, InternalResourceDef } from './sha
 
 import { getCoreResourceDefinitions } from './core/index.js'
 import { getDynamicGraphResourceDefinitions } from './graph.js'
-import { getRepoMapResourceDefinitions } from './repo-map/index.js'
+import { getRepoMapResourceDefinitions, parseRepoMapQueryOptions } from './repo-map/index.js'
 import { getGitHubResourceDefinitions } from './github.js'
 import { getTemplateResourceDefinitions } from './templates.js'
 import { getAgentContextResource, getAgentIdResource } from './core/agent-context.js'
@@ -30,6 +30,8 @@ import { getStalenessResourceDefinitions } from './staleness.js'
 import { getToolsCatalogResourceDefinitions } from './tools-catalog.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
+    parsePinSessionOption,
     resourceWorkspace,
     type BriefingConfig,
     type InternalResourceDef,
@@ -41,6 +43,7 @@ import { decodeResourceRepoSegment, hasRawUriTraversalSegments } from '../../aud
 import { ResourceNotFoundError } from '../../types/errors.js'
 import { getAuditResourceDef } from '../../audit/index.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
     hasInvalidRepoPathSegments,
     MAX_WORKSPACE_ID_LENGTH,
@@ -292,11 +295,18 @@ function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet 
     return indexed
 }
 
+const NUMERIC_SUBSCRIPTION_PARAMS = new Set(['number', 'issue_number', 'pr_number', 'project_number'])
+const SUB_AGENT_CTX_QUERY_KEYS = new Set(['session_id', 'pin_session'])
+const SUB_GRAPH_QUERY_KEYS = new Set(['days', 'limit'])
+const SUB_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
+const EMPTY_SUB_QUERY_KEYS = new Set<string>()
+
 function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExecArray): void {
     const paramNames = Array.from(uriTemplate.matchAll(/\{([^}]+)\}/g), (m) =>
         (m[1] ?? '').replace(/^\+/, '')
     )
     for (let idx = 0; idx < paramNames.length; idx += 1) {
+        const paramName = paramNames[idx] ?? ''
         const rawGroup = match[idx + 1]
         const decoded = decodeResourceRepoSegment(rawGroup)
         if (
@@ -308,10 +318,64 @@ function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExe
         ) {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid resource subscription URI parameter')
         }
-        if (paramNames[idx] === 'repo' && hasInvalidRepoPathSegments(decoded)) {
+        if (paramName === 'repo' && (decoded.trim() === '*' || hasInvalidRepoPathSegments(decoded))) {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository path in resource subscription URI')
         }
+        if (NUMERIC_SUBSCRIPTION_PARAMS.has(paramName) && parseCanonicalPositiveInt(decoded) === undefined) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid numeric '${paramName}' in resource subscription URI`)
+        }
     }
+}
+
+function validateSubscriptionQueryParams(uri: string, baseUri: string): void {
+    if (
+        (baseUri === 'memory://help' || baseUri.startsWith('memory://help/') || baseUri === 'memory://tools') &&
+        (uri.includes('?') || uri.includes('#'))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'memory://help resources do not accept query parameters or fragments'
+        )
+    }
+    if (!uri.includes('?')) return
+    if (baseUri === 'memory://briefing' || baseUri === 'memory://journal/briefing' || baseUri.startsWith('memory://briefing/')) {
+        parsePinSessionOption(uri)
+        return
+    }
+    if (
+        baseUri === 'memory://agent-context' ||
+        baseUri === 'memory://agent-id' ||
+        baseUri === 'memory://journal/agent-context' ||
+        baseUri === 'memory://journal/agent-id' ||
+        baseUri.startsWith('memory://agent-context/') ||
+        baseUri.startsWith('memory://agent-id/')
+    ) {
+        parsePinSessionOption(uri, SUB_AGENT_CTX_QUERY_KEYS, 'memory://agent-context')
+        return
+    }
+    if (baseUri === 'memory://graph' || baseUri === 'memory://journal/graph' || baseUri.startsWith('memory://graph/')) {
+        const p = parseAllowedResourceQuery(uri, SUB_GRAPH_QUERY_KEYS, 'memory://graph')
+        const rawDays = p.get('days')
+        const rawLimit = p.get('limit')
+        if (rawDays !== null) {
+            const d = parseCanonicalPositiveInt(rawDays)
+            if (d === undefined || d < 1 || d > 90) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid 'days' query parameter for memory://graph")
+        }
+        if (rawLimit !== null) {
+            const l = parseCanonicalPositiveInt(rawLimit)
+            if (l === undefined || l < 1 || l > 100) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid 'limit' query parameter for memory://graph")
+        }
+        return
+    }
+    if (baseUri === 'memory://repo-map' || baseUri === 'memory://journal/repo-map' || baseUri.startsWith('memory://repo-map/')) {
+        parseRepoMapQueryOptions(uri)
+        return
+    }
+    if (baseUri === 'memory://audit') {
+        parseAllowedResourceQuery(uri, SUB_AUDIT_QUERY_KEYS, 'memory://audit')
+        return
+    }
+    parseAllowedResourceQuery(uri, EMPTY_SUB_QUERY_KEYS, baseUri)
 }
 
 /**
@@ -339,15 +403,6 @@ export function validateResourceSubscription(
     }
     const { exactMap, templates } = getAllResourceDefinitions(runtime)
     const baseUri = getBaseUri(uri)
-    if (
-        (baseUri === 'memory://help' || baseUri.startsWith('memory://help/')) &&
-        (uri.includes('?') || uri.includes('#'))
-    ) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            'memory://help resources do not accept query parameters or fragments'
-        )
-    }
 
     const checkTeamSubscriptionRbac = (capabilities: InternalResourceDef['capabilities']): void => {
         if (capabilities?.requiresTeamScope !== true || teamDb === undefined) return
@@ -364,6 +419,7 @@ export function validateResourceSubscription(
     if (exactMatch) {
         enforceAccessBoundary(baseUri, 'resource', exactMatch.capabilities, runtime?.auditLogger)
         checkTeamSubscriptionRbac(exactMatch.capabilities)
+        validateSubscriptionQueryParams(uri, baseUri)
         return
     }
 
@@ -379,6 +435,7 @@ export function validateResourceSubscription(
             )
             checkTeamSubscriptionRbac(resource.capabilities)
             validateSubscriptionTemplateMatch(resource.uri, match)
+            validateSubscriptionQueryParams(uri, baseUri)
             return
         }
     }

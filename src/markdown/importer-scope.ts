@@ -97,7 +97,7 @@ export function resolveImportedFileContext(
         throw new ValidationError('project_number must be a positive integer')
     }
 
-    const effectiveRegistry = activeProjectRegistry(options.config?.projectRegistry)
+    const effectiveRegistry = activeProjectRegistry(options.config?.projectRegistry, options.config)
     const lockedWorkspace = concreteCallerWorkspace(options.workspaceId)
     const fileWorkspace = concreteCallerWorkspace(metadata.workspace_id)
     if (

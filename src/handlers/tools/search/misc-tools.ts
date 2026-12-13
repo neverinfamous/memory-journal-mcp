@@ -124,7 +124,7 @@ function executeListDeletedEntries(context: ToolContext, params: unknown): unkno
         const projectNumber = alignedProjectFilter(
             wsId,
             rawProj,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
         const result = context.db.getDeletedEntries({
             limit: parsed.limit,

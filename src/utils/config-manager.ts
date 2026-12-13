@@ -2,11 +2,10 @@ import * as fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { logger } from './logger.js'
 import { parseToolFilter } from '../filtering/tool-filter.js'
-import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
-import type { BriefingConfig } from '../handlers/resources/shared.js'
 import {
     applySeedMissingScopeDefaults,
     buildInitialBaselines,
+    sanitizeBriefingConfigForUpdate,
     seedInitialBriefingScopeFromFile,
     type BriefingBaselineMap,
     type BriefingConfigurableKey,
@@ -156,11 +155,11 @@ export class ConfigManager extends EventEmitter {
      * (when no config file is watched/reloaded, preserving file hot-reload clearing).
      */
     public seedMissingScopeDefaults(defaults: ConfigCliEnvBaseline): void {
-        if (this.configFilePath !== undefined) return
         const bc = applySeedMissingScopeDefaults(
             this.config.briefingConfig,
             this.cliEnvBaseline,
-            defaults
+            defaults,
+            this.configFilePath !== undefined
         )
         if (bc !== undefined) {
             this.config = { ...this.config, briefingConfig: bc }
@@ -182,20 +181,13 @@ export class ConfigManager extends EventEmitter {
                 trimmedFilter !== undefined && trimmedFilter !== '' ? parseToolFilter(trimmedFilter) : null
         }
         if ('briefingConfig' in newConfig) {
-            const isNetwork = this.cliEnvBaseline.registryAllowedRoots !== undefined
-            const registry = activeProjectRegistry(nextConfig.briefingConfig.projectRegistry, isNetwork)
-            const paired = pairStoredScope(
-                nextConfig.briefingConfig.defaultWorkspaceId,
-                nextConfig.briefingConfig.defaultProjectNumber,
-                registry
-            )
-            const nextBc: BriefingConfig = {
-                ...nextConfig.briefingConfig,
-                defaultWorkspaceId: paired.workspaceId,
-                defaultProjectNumber:
-                    typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
+            nextConfig = {
+                ...nextConfig,
+                briefingConfig: sanitizeBriefingConfigForUpdate(
+                    nextConfig.briefingConfig,
+                    this.cliEnvBaseline
+                ),
             }
-            nextConfig = { ...nextConfig, briefingConfig: nextBc }
         }
         const prevProvenance =
             persist && this.configFilePath ? snapshotProvenance(this.provenanceView()) : undefined

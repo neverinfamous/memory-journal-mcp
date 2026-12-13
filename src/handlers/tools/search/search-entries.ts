@@ -177,7 +177,7 @@ function buildSearchEntriesContext(
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const includeTeam = resolveAuthorizedIncludeTeam(
         'search_entries',

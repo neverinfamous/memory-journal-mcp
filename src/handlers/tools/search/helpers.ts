@@ -113,7 +113,7 @@ export function resolveAuthorizedIncludeTeam(
         }
         return false
     }
-    const registry = activeProjectRegistry(config?.projectRegistry)
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (projectNumber === undefined && (workspaceId === '*' || hasActiveRegistry)) {
         if (explicit) {

@@ -224,7 +224,7 @@ export function resolveTeamImportScope(
         !hasExplicitWs && explicitPn === undefined
             ? resolveWorkspaceFromFilePath(sourceDir, context.config)
             : undefined
-    const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry)
+    const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const projectOwner =
         !hasExplicitWs && dirMatch === undefined && explicitPn !== undefined
             ? uniqueWorkspaceForProject(explicitPn, effectiveRegistry)

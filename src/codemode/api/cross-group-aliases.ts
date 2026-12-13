@@ -137,7 +137,10 @@ export function enrichEntryRecord(
         : preloadedRegistry !== undefined
           ? (preloadedRegistry ?? undefined)
           : readProjectRegistryPayload(registryProvider?.())
-    const activeReg = activeProjectRegistry(providerRegistry)
+    const activeReg = activeProjectRegistry(
+        providerRegistry,
+        registryProvider !== undefined || preloadedRegistry !== undefined
+    )
     const { hasExplicitWs, trimmedWs } = getEffectiveEntryWorkspace(
         rec, itemRepoRaw, activeReg, fallbackWs, fallbackProj
     )

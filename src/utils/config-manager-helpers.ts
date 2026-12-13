@@ -315,14 +315,67 @@ export function reloadBriefingConfigKeys(
     return bcChanged
 }
 
+function sanitizeExistingNetworkBriefing(
+    currentBc: BriefingConfig,
+    cliEnvBaseline: ConfigCliEnvBaseline,
+    roots: readonly string[]
+): { bc: BriefingConfig; changed: boolean } {
+    let changed = false
+    let bc = currentBc
+    if (currentBc.projectRegistry !== undefined) {
+        const filteredCur = filterRegistryForNetworkTransport(currentBc.projectRegistry, true, roots)
+        const strippedCur = stripRemovedNetworkDefaultScope(
+            currentBc.projectRegistry,
+            filteredCur,
+            currentBc.defaultWorkspaceId,
+            currentBc.defaultProjectNumber
+        )
+        if (
+            JSON.stringify(currentBc.projectRegistry) !== JSON.stringify(filteredCur) ||
+            currentBc.defaultWorkspaceId !== strippedCur.defaultWorkspaceId ||
+            currentBc.defaultProjectNumber !== strippedCur.defaultProjectNumber
+        ) {
+            bc = {
+                ...currentBc,
+                projectRegistry: filteredCur,
+                defaultWorkspaceId: strippedCur.defaultWorkspaceId,
+                defaultProjectNumber: strippedCur.defaultProjectNumber,
+            }
+            changed = true
+        }
+    }
+    if (cliEnvBaseline.projectRegistry !== undefined) {
+        const filteredBase = filterRegistryForNetworkTransport(cliEnvBaseline.projectRegistry, true, roots)
+        const strippedBase = stripRemovedNetworkDefaultScope(
+            cliEnvBaseline.projectRegistry,
+            filteredBase,
+            cliEnvBaseline.defaultWorkspaceId,
+            cliEnvBaseline.defaultProjectNumber
+        )
+        cliEnvBaseline.projectRegistry = filteredBase
+        cliEnvBaseline.defaultWorkspaceId = strippedBase.defaultWorkspaceId
+        cliEnvBaseline.defaultProjectNumber = strippedBase.defaultProjectNumber
+    }
+    return { bc, changed }
+}
+
 export function applySeedMissingScopeDefaults(
     currentBc: BriefingConfig,
     cliEnvBaseline: ConfigCliEnvBaseline,
-    defaults: ConfigCliEnvBaseline
+    defaults: ConfigCliEnvBaseline,
+    hasConfigFile = false
 ): BriefingConfig | undefined {
     if (defaults.registryAllowedRoots !== undefined) {
         cliEnvBaseline.registryAllowedRoots ??= defaults.registryAllowedRoots
     }
+    const roots = cliEnvBaseline.registryAllowedRoots
+    const existing =
+        roots !== undefined
+            ? sanitizeExistingNetworkBriefing(currentBc, cliEnvBaseline, roots)
+            : { bc: currentBc, changed: false }
+    if (hasConfigFile) return existing.changed ? existing.bc : undefined
+
+    const baseBc = existing.bc
     const rawDefWs = defaults.defaultWorkspaceId
     const rawWs = rawDefWs?.trim()
     const validWs =
@@ -335,31 +388,69 @@ export function applySeedMissingScopeDefaults(
             ? rawWs
             : undefined
     const effectiveRegistry =
-        cliEnvBaseline.registryAllowedRoots !== undefined
-            ? filterRegistryForNetworkTransport(
-                  defaults.projectRegistry,
-                  true,
-                  cliEnvBaseline.registryAllowedRoots
-              )
+        roots !== undefined
+            ? filterRegistryForNetworkTransport(defaults.projectRegistry, true, roots)
             : defaults.projectRegistry
+    const strippedSeed =
+        roots !== undefined
+            ? stripRemovedNetworkDefaultScope(
+                  defaults.projectRegistry,
+                  effectiveRegistry,
+                  validWs,
+                  defaults.defaultProjectNumber
+              )
+            : { defaultWorkspaceId: validWs, defaultProjectNumber: defaults.defaultProjectNumber }
     const setProject =
-        currentBc.defaultProjectNumber === undefined && defaults.defaultProjectNumber !== undefined
-    const setWorkspace = currentBc.defaultWorkspaceId === undefined && validWs !== undefined
-    const setRegistry = currentBc.projectRegistry === undefined && effectiveRegistry !== undefined
-    if (!setProject && !setWorkspace && !setRegistry) return undefined
+        baseBc.defaultProjectNumber === undefined && strippedSeed.defaultProjectNumber !== undefined
+    const setWorkspace =
+        baseBc.defaultWorkspaceId === undefined && strippedSeed.defaultWorkspaceId !== undefined
+    const setRegistry = baseBc.projectRegistry === undefined && effectiveRegistry !== undefined
+    if (!setProject && !setWorkspace && !setRegistry) {
+        return existing.changed ? baseBc : undefined
+    }
 
-    const bc = { ...currentBc }
+    const bc = { ...baseBc }
     if (setProject) {
-        bc.defaultProjectNumber = defaults.defaultProjectNumber
-        cliEnvBaseline.defaultProjectNumber ??= defaults.defaultProjectNumber
+        bc.defaultProjectNumber = strippedSeed.defaultProjectNumber
+        cliEnvBaseline.defaultProjectNumber ??= strippedSeed.defaultProjectNumber
     }
     if (setWorkspace) {
-        bc.defaultWorkspaceId = validWs
-        cliEnvBaseline.defaultWorkspaceId ??= validWs
+        bc.defaultWorkspaceId = strippedSeed.defaultWorkspaceId
+        cliEnvBaseline.defaultWorkspaceId ??= strippedSeed.defaultWorkspaceId
     }
     if (setRegistry) {
         bc.projectRegistry = effectiveRegistry
         cliEnvBaseline.projectRegistry ??= effectiveRegistry
     }
     return bc
+}
+
+export function sanitizeBriefingConfigForUpdate(
+    nextBcInput: BriefingConfig,
+    cliEnvBaseline: ConfigCliEnvBaseline
+): BriefingConfig {
+    const roots = cliEnvBaseline.registryAllowedRoots
+    const isNetwork = roots !== undefined
+    const filteredReg = isNetwork
+        ? filterRegistryForNetworkTransport(nextBcInput.projectRegistry, true, roots)
+        : nextBcInput.projectRegistry
+    const stripped = isNetwork
+        ? stripRemovedNetworkDefaultScope(
+              nextBcInput.projectRegistry,
+              filteredReg,
+              nextBcInput.defaultWorkspaceId,
+              nextBcInput.defaultProjectNumber
+          )
+        : {
+              defaultWorkspaceId: nextBcInput.defaultWorkspaceId,
+              defaultProjectNumber: nextBcInput.defaultProjectNumber,
+          }
+    const registry = activeProjectRegistry(filteredReg, isNetwork)
+    const paired = pairStoredScope(stripped.defaultWorkspaceId, stripped.defaultProjectNumber, registry)
+    return {
+        ...nextBcInput,
+        projectRegistry: filteredReg,
+        defaultWorkspaceId: paired.workspaceId,
+        defaultProjectNumber: typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
+    }
 }

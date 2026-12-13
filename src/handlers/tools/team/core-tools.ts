@@ -88,7 +88,7 @@ function resolveTeamCreateScopeAndAuthor(
     const paired = pairStoredScope(
         resolved.workspaceId,
         input.project_number ?? resolved.projectNumber,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const wsId = paired.workspaceId ?? resolved.workspaceId
     const projectNumber = paired.projectNumber
@@ -289,7 +289,7 @@ function executeTeamListTags(
         input.project_number,
         context.config
     )
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const resolvedProject =
         resolveTeamProjectNumber(

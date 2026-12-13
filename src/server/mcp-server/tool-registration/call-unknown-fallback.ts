@@ -39,7 +39,12 @@ async function tryAutonomousUnknownToolFallback(
         fallbackConfig,
         currentConfig,
         options,
-        resolveActiveBriefingConfig(currentConfig.briefingConfig, allowedIoRoots)
+        resolveActiveBriefingConfig(
+            currentConfig.briefingConfig,
+            allowedIoRoots,
+            undefined,
+            options.transport === 'http' || runtime.networkTransport
+        )
     )
     const toolContext: ToolContext = {
         db,
