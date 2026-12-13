@@ -132,8 +132,8 @@ describe('Security Audit Pass 175 — L1-L7 & AP1 Regression Suite', () => {
     })
 
     describe('AP1: AUDIT_PROMPT_REVISION pass175 and security prompt budget', () => {
-        it('bumps AUDIT_PROMPT_REVISION to 2026-12-13-audit-pass177 and documents variadic arg-count / 0-byte buffer leaf caps', async () => {
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
+        it('bumps AUDIT_PROMPT_REVISION to 2026-12-13-audit-pass178 and documents variadic arg-count / 0-byte buffer leaf caps', async () => {
+            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass178')
             const prompt = getSecurityAuditPromptDefinition()
             const res = await prompt.handler({}, { searchByDateRange: () => [] } as never)
             const text =
@@ -142,7 +142,7 @@ describe('Security Audit Pass 175 — L1-L7 & AP1 Regression Suite', () => {
                 'text' in res.messages[0].content
                     ? String(res.messages[0].content.text)
                     : ''
-            expect(text).toContain('Prompt revision: 2026-12-13-audit-pass177')
+            expect(text).toContain('Prompt revision: 2026-12-13-audit-pass178')
             expect(text).toContain('variadic arg-count')
             expect(text).toContain('0-byte buffer leaf')
             expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(15 * 1024)

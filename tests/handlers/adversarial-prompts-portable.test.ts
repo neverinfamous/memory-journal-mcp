@@ -55,11 +55,11 @@ function renderPrompt(
 }
 
 describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
-    it('shares AUDIT_PROMPT_REVISION 2026-12-13-audit-pass177 across all 3 prompts', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
-        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
-        expect(SECURITY_PROMPT_REVISION).toBe('2026-12-13-audit-pass177')
+    it('shares AUDIT_PROMPT_REVISION 2026-12-13-audit-pass178 across all 3 prompts', () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass178')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-13-audit-pass178')
+        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-13-audit-pass178')
+        expect(SECURITY_PROMPT_REVISION).toBe('2026-12-13-audit-pass178')
     })
 
     it('stays compact under size ceilings and free of memory-journal-mcp-specific symbols across all language modes', () => {
@@ -77,7 +77,7 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
             expect(sec.length, `Sec length exceeded for ${language}`).toBeLessThanOrEqual(15_000)
 
             for (const text of [cq, perf, sec]) {
-                expect(text).toContain('Prompt revision: 2026-12-13-audit-pass177')
+                expect(text).toContain('Prompt revision: 2026-12-13-audit-pass178')
                 expect(text).toContain('mj.git.recordAuditRun')
                 expect(text).toContain('Shift-Left Graduation First')
                 expect(text).toContain('NEVER append repo-specific symbol names')
