@@ -208,10 +208,12 @@ export function validateRelativeSegments(
     | { kind: 'error'; error: string }
     | { kind: 'segments'; normalized: string; segments: string[] } {
     if (rawSubpath === undefined || rawSubpath === '') return { kind: 'root' }
-    const trimmed = rawSubpath.trim()
+    if (CONTROL_CHAR_RE.test(rawSubpath)) {
+        return { kind: 'error', error: 'Invalid path parameter: must be a relative repository subpath.' }
+    }
+    const trimmed = rawSubpath.replace(/^ +/, '')
     if (trimmed === '' || trimmed === '.' || trimmed === './') return { kind: 'root' }
     if (
-        CONTROL_CHAR_RE.test(trimmed) ||
         trimmed.startsWith('/') ||
         trimmed.startsWith('\\') ||
         WIN_DRIVE_RE.test(trimmed) ||

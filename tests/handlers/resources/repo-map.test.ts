@@ -1665,8 +1665,8 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             readSmallRegularFileAsync(repoDir, path.join(repoDir, 'secrets.env'), 128, verifiedDirs)
         ).resolves.toBeNull()
 
-        // Win32 DOS reserved devices and trailing dot/space segments rejected pre-filesystem
-        for (const badSubpath of ['CON', 'src/NUL', 'AUX.txt', 'CONIN$', 'COM1', 'COM\u00b9', 'LPT0', 'src.']) {
+        // Win32 DOS reserved devices, trailing dot/space segments, and pre-trim control/line-separator chars rejected pre-filesystem
+        for (const badSubpath of ['CON', 'src/NUL', 'AUX.txt', 'CONIN$', 'COM1', 'COM\u00b9', 'LPT0', 'src.', 'src ']) {
             expect(validateRelativeSegments(badSubpath).kind).toBe('error')
             expect(() =>
                 parseRepoMapQueryOptions(
@@ -1674,6 +1674,12 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
                 )
             ).toThrow(/reserved device name|trailing dot/i)
         }
+        for (const ctrlSubpath of ['src\n', '\tsrc', 'src\u2028', '\n']) {
+            expect(validateRelativeSegments(ctrlSubpath).kind).toBe('error')
+        }
+        expect(() => parseRepoMapQueryOptions('memory://repo-map/demo-repo?path=src%0A')).toThrow(
+            /relative repository subpath/i
+        )
 
         // Malicious ?path= rejected BEFORE unresolved/remote-only/HTTP early-return markdown
         await expect(
