@@ -1601,13 +1601,31 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             else process.env['GIT_SSH_COMMAND'] = savedSshCmd
         }
 
-        // Trailing dots/spaces and .bak secret classification
+        // Trailing dots/spaces and trailing/infix/numbered .bak/.backup secret classification
         expect(isSecretFileName('secrets.env.')).toBe(true)
         expect(isSecretFileName('secrets.env.bak')).toBe(true)
+        expect(isSecretFileName('secrets.bak.env')).toBe(true)
+        expect(isSecretFileName('secrets.env.bak.1')).toBe(true)
+        expect(isSecretFileName('secrets.env.backup')).toBe(true)
         expect(isSecretFileName('.env.bak')).toBe(true)
+        expect(isSecretFileName('.env.bak.2')).toBe(true)
+        expect(isSecretFileName('.env.bak.local')).toBe(true)
         expect(isSecretFileName('mcp_config.json.bak')).toBe(true)
+        expect(isSecretFileName('mcp_config_reserve.bak.json')).toBe(true)
+        expect(isSecretFileName('cursor-mcp.json')).toBe(true)
+        expect(isSecretFileName('cursor-mcp.bak.json')).toBe(true)
         expect(isSecretFileName('memory-journal.config.json.bak')).toBe(true)
+        expect(isSecretFileName('memory-journal.config.bak.json')).toBe(true)
+        expect(isSecretFileName('memory-journal-config.json')).toBe(true)
+        expect(isSecretFileName('memory-journal-config.bak.json')).toBe(true)
         expect(isSecretFileName('.env.example.bak')).toBe(false)
+        expect(isSecretFileName('.env.bak.example')).toBe(false)
+        expect(isSecretFileName('mcp_config_example.bak.json')).toBe(false)
+        expect(isSecretFileName('cursor-mcp-example.json')).toBe(false)
+        expect(isSecretFileName('memory-journal-config-example.json')).toBe(false)
+        expect(isSecretFileName('memory-journal.config.yaml')).toBe(false)
+        expect(isSecretFileName('config.bak.json')).toBe(false)
+        expect(isSecretFileName('AGENTS.bak.md')).toBe(false)
 
         const verifiedDirs = new Map<string, Promise<boolean>>()
         await expect(
