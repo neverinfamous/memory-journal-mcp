@@ -28,7 +28,7 @@ import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { scrubAuditArgs } from './audit-arg-scrubber.js'
 import { estimateTokens, estimatePayloadTokens } from '../observability/token-estimator.js'
 import {
-    applyActiveSessionScopeFallback, estimateOperationResultTokens,
+    applyActiveSessionScopeFallback, classifyAuditWorkspaceString, estimateOperationResultTokens,
     extractAuditScopeFromUriDetails, extractSensitiveTargetFromArgs,
     hasUriScopeFallbackSuppression,
     isSensitiveAuditTarget, resolveResourceAuditCategory, type AuditScopeMetadata,
@@ -339,20 +339,33 @@ function resolveAuditOperationScope(
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
     const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
+    const optWsClass =
+        options?.workspaceId !== undefined
+            ? classifyAuditWorkspaceString(options.workspaceId)
+            : undefined
+    const effectiveOptWs =
+        optWsClass !== undefined && typeof optWsClass === 'object' ? optWsClass.workspaceId : undefined
+    const optInvalidWs = optWsClass === 'invalid' || optWsClass === 'blank'
+    const wildcardWs = optWsClass !== undefined ? optWsClass === 'wildcard' : uriWildcard
     const merged: AuditScopeMetadata = {
-        ...(options?.workspaceId !== undefined || uriScope.workspaceId !== undefined
-            ? { workspaceId: options?.workspaceId ?? uriScope.workspaceId }
-            : {}),
-        ...(options?.projectNumber !== undefined || uriScope.projectNumber !== undefined
-            ? { projectNumber: options?.projectNumber ?? uriScope.projectNumber }
-            : {}),
+        ...(optWsClass !== undefined
+            ? effectiveOptWs !== undefined
+                ? { workspaceId: effectiveOptWs }
+                : {}
+            : uriScope.workspaceId !== undefined
+              ? { workspaceId: uriScope.workspaceId }
+              : {}),
+        ...(options?.projectNumber !== undefined
+            ? { projectNumber: options.projectNumber }
+            : !wildcardWs && !optInvalidWs && uriScope.projectNumber !== undefined
+              ? { projectNumber: uriScope.projectNumber }
+              : {}),
     }
-    const wildcardWs =
-        options?.workspaceId !== undefined ? options.workspaceId.trim() === '*' : uriWildcard
     const suppressFallback =
-        options?.projectNumber === undefined &&
-        options?.workspaceId?.trim() !== '*' &&
-        (options?.workspaceId === undefined ? uriSuppress : uriDetails.explicitInvalidProject)
+        optInvalidWs ||
+        (options?.projectNumber === undefined &&
+            !wildcardWs &&
+            (optWsClass === undefined ? uriSuppress : uriDetails.explicitInvalidProject))
     return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, options?.runtime, suppressFallback)
 }
 

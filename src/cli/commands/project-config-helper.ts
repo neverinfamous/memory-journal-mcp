@@ -180,11 +180,7 @@ export function loadAndValidateProjectRegistry(
         process.stderr.write('Invalid project registry entry: expected an object\n')
         process.exit(1)
     }
-    const registry = extractStoredProjectRegistry(rawRegistry)
-    if (
-        rawRegistry !== undefined &&
-        Object.keys(rawRegistry).length !== Object.keys(registry).length
-    ) {
+    if (rawRegistry !== undefined) {
         try {
             validateProjectRegistryObject(rawRegistry)
         } catch (e: unknown) {
@@ -194,6 +190,7 @@ export function loadAndValidateProjectRegistry(
             process.exit(1)
         }
     }
+    const registry = extractStoredProjectRegistry(rawRegistry)
     config['projectRegistry'] = registry
     return registry
 }

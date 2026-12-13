@@ -10,6 +10,8 @@ import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotation
 import { ValidationError } from '../../types/errors.js'
 import {
     activeProjectRegistry,
+    hasInvalidRepoPathSegments,
+    isForbiddenProjectKey,
     pairStoredScope,
 } from '../../utils/write-scope.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-resolver.js'
@@ -125,10 +127,13 @@ async function handleKanbanResource(uri: string, context: ResourceContext): Prom
             'Repository name exceeds maximum length of 255 characters for memory://kanban/{+repo}/{project_number}'
         )
     }
-    if (decodedSeg?.trim() === '') {
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            'Repository segment cannot be empty or whitespace in memory://kanban/{+repo}/{project_number}'
+            'Repository segment cannot be empty or invalid in memory://kanban/{+repo}/{project_number}'
         )
     }
     const targetRepo = decodedSeg?.trim()

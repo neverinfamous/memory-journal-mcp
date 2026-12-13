@@ -17,8 +17,8 @@ import {
     applyActiveSessionScopeFallback,
     extractAuditScopeFromArgs,
     extractAuditScopeFromUriDetails,
+    extractRawWorkspaceArgClass,
     firstDefinedNonBlank,
-    firstNonEmptyString,
     hasUriScopeFallbackSuppression,
     iterAuditUriEntries,
     parseAuditLine,
@@ -384,11 +384,15 @@ export function resolveToolCallAuditScope(
     if (rec === undefined) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
-    const rawWsArg = firstNonEmptyString(rec['workspace_id'], rec['workspaceId'], rec['workspace'])
-    const hasExplicitWs = rawWsArg !== undefined
-    const hasExplicitWildcard = rawWsArg?.trim() === '*'
+    const wsClass = extractRawWorkspaceArgClass(rec)
+    const hasExplicitWs = wsClass.kind !== 'absent'
+    const hasExplicitWildcard = wsClass.kind === 'wildcard'
+    const hasExplicitInvalidWs = wsClass.kind === 'blank' || wsClass.kind === 'invalid'
     const rawProjArg = firstDefinedNonBlank(rec['project_number'], rec['projectNumber'])
-    const hasExplicitProj = rawProjArg !== undefined
+    const hasExplicitProj =
+        rawProjArg !== undefined ||
+        rec['project_number'] !== undefined ||
+        rec['projectNumber'] !== undefined
     if (!hasExplicitWs && !hasExplicitProj) {
         return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
@@ -405,11 +409,12 @@ export function resolveToolCallAuditScope(
             ? argScope.projectNumber !== undefined
                 ? { projectNumber: argScope.projectNumber }
                 : {}
-            : !hasExplicitWildcard && uriScope.projectNumber !== undefined
+            : !hasExplicitWildcard && !hasExplicitInvalidWs && uriScope.projectNumber !== undefined
               ? { projectNumber: uriScope.projectNumber }
               : {}),
     }
     const suppressFallback =
+        hasExplicitInvalidWs ||
         (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
         (!hasExplicitWs &&
             (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))

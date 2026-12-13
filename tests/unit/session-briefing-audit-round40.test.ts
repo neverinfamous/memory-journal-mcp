@@ -56,7 +56,10 @@ import {
 import { healIncomingToolCallParams } from '../../src/server/mcp-server/tool-registration/call-arg-normalizer.js'
 import { deepCamelToSnake as deepDispatchCamelToSnake } from '../../src/handlers/tools/codemode/dispatch-key-normalizer.js'
 import { convertKeysToSnakeCase } from '../../src/codemode/api/key-normalizer.js'
-import { updateConfigurationSchema } from '../../src/handlers/tools/admin/update_configuration.js'
+import {
+    handleUpdateConfiguration,
+    updateConfigurationSchema,
+} from '../../src/handlers/tools/admin/update_configuration.js'
 import { mapResourceReadError } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { extractAuditScopeFromUri } from '../../src/audit/audit-query-helpers.js'
@@ -67,6 +70,12 @@ import {
     getActiveSessionProject,
     setActiveSessionProject,
 } from '../../src/utils/workspace-resolver-session.js'
+import { applyDomainToolInterceptions } from '../../src/codemode/normalizers/domain-tool-interceptions.js'
+import { normalizeDispatchParams } from '../../src/handlers/tools/codemode/dispatch-scope.js'
+import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
+import { buildGraphPivots } from '../../src/handlers/resources/core/briefing/graph-pivots-section.js'
+import { extractAuditScopeFromArgs } from '../../src/audit/audit-query-helpers.js'
+import { loadAndValidateProjectRegistry } from '../../src/cli/commands/project-config-helper.js'
 
 function gitExec(cwd: string, args: string[]): string {
     return execFileSync('git', args, {
@@ -2209,5 +2218,278 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         await expect(
             readResource(`memory://github/status/${'g'.repeat(256)}`, { db } as never)
         ).rejects.toThrow(/255 characters/)
+    })
+
+    it('Pass 13 A/B/D: rejects nested config intra-layer conflicts, blank dispatch workspace_id, out-of-sandbox HTTP update/delete, non-ancestor/older critical clearing, maintenance eviction of sub-threshold primary rows, and trailing-slash/blank audit URIs', async () => {
+        // 1. A-1: nested config intra-layer conflict fails closed even when top-level overrides the snake key across double normalization
+        const interceptedNested = applyDomainToolInterceptions('update_configuration', [
+            { briefing_commits: 9, config: { briefing_commits: 2, briefingCommits: 9 } },
+        ])
+        expect('obj' in interceptedNested || 'args' in interceptedNested).toBe(true)
+        const interceptedArg =
+            'args' in interceptedNested ? interceptedNested.args[0] : undefined
+        expect(updateConfigurationSchema.safeParse(interceptedArg).success).toBe(false)
+
+        // 2. A-2 & A-5: loadAndValidateProjectRegistry rejects relative path even when key count matches, and untrimmed control/overlong project names fail closed
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT:${String(code)}`)
+        }) as never)
+        const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        try {
+            expect(() =>
+                loadAndValidateProjectRegistry({
+                    projectRegistry: { badrel: { path: 'relative/not/allowed', project_number: 7 } },
+                })
+            ).toThrow('EXIT:1')
+        } finally {
+            exitSpy.mockRestore()
+            stderrSpy.mockRestore()
+        }
+
+        // 3. A-3 & A-4: normalizeDispatchParams preserves blank workspace_id='', and HTTP update_project/delete_project cannot mutate or delete out-of-sandbox disk entries
+        const fakeUpdateCfgTool = {
+            name: 'update_configuration',
+            inputSchema: updateConfigurationSchema,
+            annotations: { readOnlyHint: false },
+        } as never
+        const dispRes = await normalizeDispatchParams(
+            fakeUpdateCfgTool,
+            { workspace_id: '   ', briefing_commits: 4 },
+            {
+                sessionContext: { db, config: {} } as never,
+                projectId: 5,
+                workspaceId: 'session-ws',
+                explicitWorkspace: true,
+            }
+        )
+        expect('params' in dispRes && (dispRes.params as Record<string, unknown>)['workspace_id']).toBe('')
+
+        const allowedDir = path.join(tmpDir, 'p13-allowed')
+        const outsideDir = path.join(tmpDir, 'p13-outside')
+        for (const d of [allowedDir, outsideDir]) fs.mkdirSync(d, { recursive: true })
+        const p13CfgPath = path.join(tmpDir, 'p13-http-reg.json')
+        fs.writeFileSync(
+            p13CfgPath,
+            JSON.stringify({
+                projectRegistry: {
+                    'in-sandbox': { path: allowedDir, project_number: 11 },
+                    'host-secret': { path: outsideDir, project_number: 12 },
+                },
+            }),
+            'utf-8'
+        )
+        const p13Rt = new ServerRuntime()
+        p13Rt.networkTransport = true
+        const p13Mgr = new ConfigManager(
+            {
+                toolFilter: 'full',
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    projectRegistry: {
+                        'in-sandbox': { path: allowedDir, project_number: 11 },
+                    },
+                },
+            },
+            p13CfgPath
+        )
+        try {
+            p13Rt.configManager = p13Mgr
+            expect(() =>
+                handleUpdateConfiguration(
+                    updateConfigurationSchema.parse('params' in dispRes ? dispRes.params : {}),
+                    { runtime: p13Rt }
+                )
+            ).toThrow('workspace_id cannot be empty.')
+            const httpCtx = {
+                db,
+                config: {
+                    allowedIoRoots: [allowedDir],
+                    projectRegistry: { 'in-sandbox': { path: allowedDir, project_number: 11 } },
+                    runtime: p13Rt,
+                },
+            } as never
+            const projTools = getProjectTools(httpCtx)
+            const updTool = projTools.find((t) => t.name === 'update_project')!
+            const delTool = projTools.find((t) => t.name === 'delete_project')!
+            const regTool = projTools.find((t) => t.name === 'register_project')!
+
+            const updHidden = (await updTool.handler({
+                name: 'host-secret',
+                project_number: 99,
+            })) as { success: boolean; error?: string }
+            expect(updHidden.success).toBe(false)
+            expect(updHidden.error ?? '').not.toContain(outsideDir)
+
+            const delHidden = (await delTool.handler({ name: 'host-secret' })) as {
+                success: boolean
+            }
+            expect(delHidden.success).toBe(false)
+
+            const padCtrl = (await regTool.handler({
+                name: 'valid-name\n',
+                absolute_path: allowedDir,
+            })) as { success: boolean }
+            expect(padCtrl.success).toBe(false)
+        } finally {
+            p13Mgr.close()
+        }
+
+        // 4. B-1 & B-2: off-branch or backfilled older-ancestor critical=0 runs never clear active on-branch critical>0 runs, and registered non-git path degrades to db_only on stdio
+        const shaHead = 'c'.repeat(40)
+        const shaMid = 'b'.repeat(40)
+        const shaOld = 'a'.repeat(40)
+        const shaOffBranch = 'f'.repeat(40)
+        const snapB1 = {
+            headSha: shaHead,
+            commits: [
+                { sha: shaHead, subject: 'feat: head', nonSemantic: false, files: [{ file: 'src/a.ts' }], isFilesTruncated: false },
+                { sha: shaMid, subject: 'feat: mid', nonSemantic: false, files: [{ file: 'src/a.ts' }], isFilesTruncated: false },
+                { sha: shaOld, subject: 'feat: old', nonSemantic: false, files: [{ file: 'src/a.ts' }], isFilesTruncated: false },
+            ],
+            headTreeFiles: new Set(['src/a.ts']),
+            treeBySha: new Map([
+                [shaHead, new Set(['src/a.ts'])],
+                [shaMid, new Set(['src/a.ts'])],
+                [shaOld, new Set(['src/a.ts'])],
+            ]),
+        }
+        const critOnMid = db.recordAuditRun({
+            workspaceId: 'p13-git',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: shaMid,
+            passCount: 1,
+            outcome: 'findings_open',
+            openCounts: { critical: 1 },
+        })
+        const cleanOffBranch = db.recordAuditRun({
+            workspaceId: 'p13-git',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: shaOffBranch,
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const cleanBackfilledOld = db.recordAuditRun({
+            workspaceId: 'p13-git',
+            projectNumber: 5,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: shaOld,
+            passCount: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0 },
+        })
+        const evalBlocked = evaluateGitAuditTrust({
+            runs: [cleanBackfilledOld, cleanOffBranch, critOnMid],
+            snapshot: snapB1,
+        })
+        expect(evalBlocked.criticalBlocker).toBe(true)
+        expect(evalBlocked.trustScore).toBe(0)
+        expect(evalBlocked.byAuditKind['security']?.critical_blocker).toBe(true)
+        expect(evalBlocked.byAuditKind['security']?.matched_run_id).toBe(critOnMid.id)
+
+        const nonGitRegDir = path.join(tmpDir, 'p13-nongit-reg')
+        fs.mkdirSync(nonGitRegDir, { recursive: true })
+        const trustTool = getAuditTrustTools({
+            db,
+            config: {
+                projectRegistry: {
+                    'p13-nongit': { path: nonGitRegDir, project_number: 88 },
+                },
+            },
+        } as never).find((t) => t.name === 'get_audit_trust')!
+        const trustRes = (await trustTool.handler({ workspace_id: 'p13-nongit' })) as {
+            success: boolean
+            mode?: string
+        }
+        expect(trustRes.success).toBe(true)
+        expect(trustRes.mode).toBe('db_only')
+
+        // 5. B-3 & B-4: above-threshold maintenance never evicts sub-threshold primary rows, and buildGraphPivots forwards explicit synthetic `now`
+        const subPrimary = db.createEntry({
+            content: 'Sub-threshold primary architecture decision',
+            entryType: 'project_decision',
+            workspaceId: 'p13-tier',
+            impactScore: 0.2,
+        })
+        const highMaint = db.createEntry({
+            content: 'High-importance maintenance sweep',
+            entryType: 'maintenance',
+            tags: ['cms-sweep'],
+            workspaceId: 'p13-tier',
+            impactScore: 0.95,
+        })
+        const tierSelected = selectLatestBriefingEntries(
+            [highMaint, subPrimary],
+            new Set(),
+            (items) => items.filter((e) => e.id === highMaint.id),
+            5,
+            true,
+            true
+        )
+        expect(tierSelected.map((e) => e.id)).toEqual([subPrimary.id, highMaint.id])
+
+        const activeSpy = vi.fn().mockReturnValue([])
+        const staleSpy = vi.fn().mockReturnValue({ totalStaleEntries: 0, entryIds: [] })
+        const syntheticNow = Date.parse('2026-06-15T12:00:00.000Z')
+        buildGraphPivots(
+            {
+                db: {
+                    getRelationshipDegrees: () => new Map(),
+                    getActiveThreads: activeSpy,
+                    getRecentLinkageStats: () => ({ recentEntries: 1, unlinkedEntries: 0 }),
+                    getStaleAnchorSummary: staleSpy,
+                },
+            } as never,
+            'p13-clock',
+            [],
+            [],
+            syntheticNow
+        )
+        expect(activeSpy).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.any(Number),
+            'p13-clock',
+            '2026-06-15T12:00:00.000Z'
+        )
+        expect(staleSpy).toHaveBeenCalledWith(expect.any(Number), 'p13-clock', syntheticNow)
+
+        // 6. D-1, D-2, D-3: trailing-slash/empty-segment URIs reject & suppress session fallback, and blank/invalid workspace_id args suppress session fallback
+        for (const badRepoUri of [
+            'memory://briefing//',
+            'memory://briefing/org//repo',
+            'memory://agent-context//',
+            'memory://graph/repo/',
+            'memory://repo-map//repo',
+        ]) {
+            await expect(readResource(badRepoUri, db)).rejects.toThrow()
+        }
+        const reqCtx = { ephemeralSessionProject: { workspaceId: 'Repo-A', projectNumber: 5 } } as never
+        for (const badAuditUri of [
+            'memory://briefing/',
+            'memory://github/status/',
+            'memory://actions/recent/',
+            'memory://kanban/5/',
+            'memory://milestones/0',
+            'memory://commits/',
+        ]) {
+            expect(extractAuditScopeFromUri(badAuditUri, reqCtx)).toEqual({})
+        }
+        expect(extractAuditScopeFromArgs({ workspace_id: '   ' }, reqCtx)).toEqual({})
+        expect(extractAuditScopeFromArgs({ workspace_id: '__proto__' }, reqCtx)).toEqual({})
+        expect(
+            resolveToolCallAuditScope(
+                'read_resource',
+                { uri: 'memory://audit', workspace_id: '   ' },
+                reqCtx
+            )
+        ).toEqual({})
     })
 })

@@ -6,6 +6,7 @@ import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     concreteWorkspace,
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     workspacesForProject,
@@ -19,6 +20,7 @@ import {
 export {
     concreteWorkspace,
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     workspacesForProject,

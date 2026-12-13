@@ -74,7 +74,7 @@ function validateWorkspaceCandidate(
         if (rejectBlank) throw new Error(`Invalid ${label} '': cannot be empty or whitespace.`)
         return undefined
     }
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (isForbiddenProjectKey(raw)) {
         throw new Error(`Invalid ${label} '${trimmed}': cannot be '*' or a reserved key.`)
     }
     return trimmed

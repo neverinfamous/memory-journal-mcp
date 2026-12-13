@@ -51,10 +51,27 @@ export function isForbiddenProjectKey(key: string): boolean {
     )
 }
 
-/** Trim and reject forbidden (`''`, `'*'`, prototype-pollution) default workspace IDs. */
+/** Trim and reject forbidden (`''`, `'*'`, prototype-pollution, control-char, >255) default workspace IDs. */
 export function sanitizeDefaultWorkspaceId(raw: string | undefined): string | undefined {
-    const trimmed = raw?.trim()
-    return trimmed !== undefined && !isForbiddenProjectKey(trimmed) ? trimmed : undefined
+    return raw !== undefined && !isForbiddenProjectKey(raw) ? raw.trim() : undefined
+}
+
+/** Return true when a `{+repo}` path parameter starts/ends with `/` or contains empty, `.` or `..` segments. */
+export function hasInvalidRepoPathSegments(rawRepo: string): boolean {
+    const trimmed = rawRepo.trim()
+    if (
+        trimmed === '' ||
+        rawRepo.startsWith('/') ||
+        rawRepo.endsWith('/') ||
+        trimmed.startsWith('/') ||
+        trimmed.endsWith('/')
+    ) {
+        return true
+    }
+    return rawRepo.split('/').some((seg) => {
+        const s = seg.trim()
+        return s === '' || s === '.' || s === '..'
+    })
 }
 
 export const PROJECT_KEYWORD_ALIASES: Record<string, string[]> = {

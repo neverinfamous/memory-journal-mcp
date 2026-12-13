@@ -303,8 +303,13 @@ export class RelationshipsManager {
         return queryRelationshipDegrees(this.db, entryIds, workspaceId)
     }
 
-    getActiveThreads(sinceIso: string, limit: number, workspaceId?: string): ActiveThreadRow[] {
-        return queryActiveThreads(this.db, sinceIso, limit, workspaceId)
+    getActiveThreads(
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        nowIso?: string
+    ): ActiveThreadRow[] {
+        return queryActiveThreads(this.db, sinceIso, limit, workspaceId, nowIso)
     }
 
     getSupersededTargets(sourceIds: readonly number[], workspaceId?: string): Set<number> {
@@ -381,8 +386,12 @@ export class RelationshipsManager {
         return queryDownstreamImpact(this.db, sourceEntryIds, workspaceId, limit)
     }
 
-    getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {
-        return queryStaleAnchorSummary(this.db, limit, workspaceId)
+    getStaleAnchorSummary(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): StaleAnchorSummary {
+        return queryStaleAnchorSummary(this.db, limit, workspaceId, nowMs)
     }
 
     getAnchoredEntriesForPaths(

@@ -18,21 +18,14 @@ import {
     normalizePromptAliasForScope, TEAM_PROMPT_NAMES,
 } from '../auth/scope-map.js'
 import {
-    decodeResourceRepoSegment,
-    extractBatchArgsScope,
-    extractProjectNumberSlotFromResourceUrl,
-    extractRepoPathFromResourceUrl,
-    firstDefinedNonBlank,
-    firstNonEmptyString,
-    iterAuditUriEntries,
-    normalizeJournalResourceTarget,
+    classifyAuditWorkspaceString, decodeResourceRepoSegment, extractBatchArgsScope,
+    extractProjectNumberSlotFromResourceUrl, extractRawWorkspaceArgClass,
+    extractRepoPathFromResourceUrl, firstDefinedNonBlank,
+    iterAuditUriEntries, normalizeJournalResourceTarget,
 } from './audit-batch-scope.js'
 export {
-    AUDIT_URI_KEYS,
-    AUDIT_URI_KEY_PAIRS,
-    firstDefinedNonBlank,
-    firstNonEmptyString,
-    iterAuditUriEntries,
+    AUDIT_URI_KEYS, AUDIT_URI_KEY_PAIRS, classifyAuditWorkspaceString,
+    extractRawWorkspaceArgClass, firstDefinedNonBlank, firstNonEmptyString, iterAuditUriEntries,
 } from './audit-batch-scope.js'
 import type { AuditCategory } from './types.js'
 
@@ -237,26 +230,28 @@ export function extractAuditScopeFromArgs(
     let projectNumber: number | undefined
     let explicitWildcardWorkspace = false
     let explicitZeroProject = false
+    let explicitInvalidWorkspace = false
     let suppressBatchFallback = false
 
     if (isRecord(args)) {
-        const rawWs = firstNonEmptyString(args['workspace_id'], args['workspaceId'], args['workspace'])
-        if (rawWs !== undefined) {
-            const trimmedWs = rawWs.trim()
-            if (trimmedWs === '*') explicitWildcardWorkspace = true
-            else workspaceId = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
-        }
+        const wsClass = extractRawWorkspaceArgClass(args)
+        if (wsClass.kind === 'wildcard') explicitWildcardWorkspace = true
+        else if (wsClass.kind === 'valid') workspaceId = wsClass.workspaceId
+        else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') explicitInvalidWorkspace = true
+
         const rawProj = firstDefinedNonBlank(args['project_number'], args['projectNumber'])
+        const hasAnyProjArg =
+            args['project_number'] !== undefined || args['projectNumber'] !== undefined
         const parsedProject = parsePositiveProjectNumber(rawProj)
         if (parsedProject !== undefined) projectNumber = parsedProject
-        else if (rawProj !== undefined) explicitZeroProject = true
+        else if (rawProj !== undefined || hasAnyProjArg) explicitZeroProject = true
 
         const needsBatchFallback =
-            (workspaceId === undefined && !explicitWildcardWorkspace) ||
+            (workspaceId === undefined && !explicitWildcardWorkspace && !explicitInvalidWorkspace) ||
             (projectNumber === undefined && !explicitZeroProject)
         const batchScope = needsBatchFallback ? extractBatchArgsScope(args) : undefined
         if (batchScope !== undefined) {
-            if (workspaceId === undefined && !explicitWildcardWorkspace) {
+            if (workspaceId === undefined && !explicitWildcardWorkspace && !explicitInvalidWorkspace) {
                 explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
                 if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) {
                     workspaceId = batchScope.workspaceId
@@ -277,7 +272,13 @@ export function extractAuditScopeFromArgs(
         ...(projectNumber !== undefined ? { projectNumber } : {}),
     }
     if (skipSessionFallback || suppressBatchFallback) return baseScope
-    return applyActiveSessionScopeFallback(baseScope, reqCtx, explicitWildcardWorkspace, runtime, explicitZeroProject)
+    return applyActiveSessionScopeFallback(
+        baseScope,
+        reqCtx,
+        explicitWildcardWorkspace,
+        runtime,
+        explicitZeroProject || explicitInvalidWorkspace
+    )
 }
 
 export interface UriAuditScopeDetails {
@@ -291,17 +292,6 @@ export interface UriAuditScopeDetails {
     rawProjectParam?: string
 }
 
-function classifyUriWorkspaceQueryParam(
-    wsParam: string
-): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string } {
-    if (wsParam.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(wsParam)) return 'invalid'
-    const trimmedWs = wsParam.trim()
-    if (trimmedWs.length === 0) return 'blank'
-    if (trimmedWs === '*') return 'wildcard'
-    if (isForbiddenProjectKey(trimmedWs)) return 'invalid'
-    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
-}
-
 function classifyUriPathRepoSegment(
     decodedRepo: string | null | undefined
 ): 'none' | 'invalid' | 'wildcard' | 'default' | { workspaceId: string } {
@@ -309,9 +299,21 @@ function classifyUriPathRepoSegment(
     if (decodedRepo === null) return 'invalid'
     if (decodedRepo.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(decodedRepo)) return 'invalid'
     const trimmed = decodedRepo.trim()
-    if (trimmed.length === 0 || /^\/+$/.test(trimmed) || trimmed.includes('//')) return 'invalid'
+    if (
+        trimmed.length === 0 ||
+        decodedRepo.startsWith('/') ||
+        decodedRepo.endsWith('/') ||
+        trimmed.startsWith('/') ||
+        trimmed.endsWith('/') ||
+        decodedRepo.split('/').some((seg) => {
+            const s = seg.trim()
+            return s === '' || s === '.' || s === '..'
+        })
+    ) {
+        return 'invalid'
+    }
     if (trimmed === '*') return 'wildcard'
-    if (isForbiddenProjectKey(trimmed)) return 'invalid'
+    if (isForbiddenProjectKey(decodedRepo)) return 'invalid'
     if (trimmed.toLowerCase() === 'default') return 'default'
     return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255) }
 }
@@ -400,7 +402,7 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
             !explicitInvalidWorkspace &&
             wsParam !== null
         ) {
-            const wsClass = classifyUriWorkspaceQueryParam(wsParam)
+            const wsClass = classifyAuditWorkspaceString(wsParam)
             if (wsClass === 'invalid') explicitInvalidWorkspace = true
             else if (wsClass === 'blank') explicitBlankWorkspace = true
             else if (wsClass === 'wildcard') explicitWildcardWorkspace = true

@@ -180,6 +180,7 @@ function validateAndRegisterProjectEntry(
     let validatedRegistry: ServerOptions['projectRegistry']
     try {
         validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
+        assertValidCliProjectedFileScope(config, validatedRegistry)
     } catch (e: unknown) {
         process.stderr.write(
             `Invalid project registry entry: ${formatCliError(e)}\n`
@@ -305,16 +306,15 @@ function applyProjectUpdateFields(
         modified = true
     }
 
-    const targetName =
-        typeof options['rename'] === 'string'
-            ? options['rename'].trim()
-            : options['rename'] !== undefined
-              ? ''
-              : name
-    if (targetName === '' || isForbiddenProjectKey(targetName)) {
+    const rawRename = options['rename']
+    if (
+        rawRename !== undefined &&
+        (typeof rawRename !== 'string' || isForbiddenProjectKey(rawRename))
+    ) {
         process.stderr.write('--rename requires a valid non-empty project name.\n')
         process.exit(1)
     }
+    const targetName = typeof rawRename === 'string' ? rawRename.trim() : name
     if (targetName !== name) {
         // [INVARIANT] Renaming must never silently overwrite another registered project.
         if (Object.hasOwn(registry, targetName)) {
@@ -436,6 +436,13 @@ export function projectDeleteAction(name: string, options: Record<string, unknow
     const rest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== name))
     config['projectRegistry'] = rest
     syncCliTopLevelDefaults(config, name, undefined, prevProjNum)
+    try {
+        const validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
+        assertValidCliProjectedFileScope(config, validatedRegistry)
+    } catch (e: unknown) {
+        process.stderr.write(`Invalid project registry entry: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
     saveConfig(config, options)
 
     if (isJsonOutput(options, command)) {

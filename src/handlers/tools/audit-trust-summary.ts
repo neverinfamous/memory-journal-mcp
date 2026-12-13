@@ -4,8 +4,8 @@ import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-gi
 import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
 import {
     createEmptyKindStats,
+    findActiveCriticalCandidateForFile,
     recordKindStatMatch,
-    runClearsCriticalForFile,
     selectDbOnlyDisplayRun,
 } from './audit-trust-domain-matchers.js'
 
@@ -238,9 +238,10 @@ function buildEmptyTargetCoreKindSummary(
     kind: string,
     candidates: readonly AuditRunRecord[],
     coreEachWeight: number,
-    computeOutcomeWeightFn: OutcomeWeightFn
+    computeOutcomeWeightFn: OutcomeWeightFn,
+    snapshot?: GitAncestrySnapshot
 ): AuditKindEvaluation {
-    const { run: latest, activeCrit } = selectDbOnlyDisplayRun(candidates)
+    const { run: latest, activeCrit } = selectDbOnlyDisplayRun(candidates, snapshot)
     return {
         audit_kind: kind,
         tier: 'core',
@@ -271,13 +272,19 @@ function accumulateFallbackCoreStats(params: {
 }): CoreKindStatsAccumulator {
     const acc = createEmptyKindStats()
     for (const fp of params.targetFiles) {
-        let criticalCleared = false
+        const activeCrit = findActiveCriticalCandidateForFile(
+            params.candidates,
+            fp,
+            params.snapshot,
+            params.pendingSet
+        )
+        if (activeCrit !== undefined) {
+            recordKindStatMatch(acc, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
+            continue
+        }
         for (let ci = 0; ci < params.candidates.length; ci++) {
             const run = params.candidates[ci]
-            if (run === undefined || (run.openCounts.critical > 0 && criticalCleared)) continue
-            if (!criticalCleared && runClearsCriticalForFile(run, fp, params.snapshot, params.pendingSet)) {
-                criticalCleared = true
-            }
+            if (run === undefined || run.openCounts.critical > 0) continue
             const ev = params.evaluateCoreFn(run, fp, params.snapshot, params.pendingSet)
             if (!ev.matched) continue
             const ow = params.computeOutcomeWeightFn(run)
@@ -305,7 +312,8 @@ function summarizeCoreAuditKind(params: {
             params.kind,
             params.candidates,
             params.coreEachWeight,
-            params.computeOutcomeWeightFn
+            params.computeOutcomeWeightFn,
+            params.snapshot
         )
     }
     const acc = accumulateFallbackCoreStats(params)
@@ -334,11 +342,12 @@ function summarizeSupplementarySlot(
     s: PrecomputedSuppScore,
     pre: CoreKindStatsAccumulator | undefined,
     denom: number,
-    computeOutcomeWeightFn: OutcomeWeightFn
+    computeOutcomeWeightFn: OutcomeWeightFn,
+    snapshot?: GitAncestrySnapshot
 ): AuditKindEvaluation {
     if (s.candidates.length === 0 || denom === 0) {
         const rawCands = s.candidates.map((c) => c.run)
-        const { run: latest, activeCrit } = selectDbOnlyDisplayRun(rawCands)
+        const { run: latest, activeCrit } = selectDbOnlyDisplayRun(rawCands, snapshot)
         return {
             audit_kind: s.slug,
             tier: latest?.tier ?? 'supplementary',
@@ -448,7 +457,8 @@ export function buildByAuditKindSummary(params: {
             s,
             params.precomputedSuppStats?.get(s.slug),
             denom,
-            params.computeOutcomeWeightFn
+            params.computeOutcomeWeightFn,
+            params.snapshot
         )
     }
     return out

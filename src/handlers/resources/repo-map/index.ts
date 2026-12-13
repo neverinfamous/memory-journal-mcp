@@ -17,6 +17,7 @@ import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -232,7 +233,12 @@ function resolveExplicitRepoMapTarget(
     hasRegistry: boolean
 ): ResolvedRepoTarget {
     const trimmed = rawRepo.trim()
-    if (rawRepo.length > 255 || trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (
+        rawRepo.length > 255 ||
+        trimmed === '*' ||
+        isForbiddenProjectKey(rawRepo) ||
+        hasInvalidRepoPathSegments(rawRepo)
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'

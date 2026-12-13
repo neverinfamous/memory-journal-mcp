@@ -197,7 +197,11 @@ function extractFileScopeInputs(parsed: Record<string, unknown>): {
             logger.warning("Ignoring wildcard defaultWorkspaceId '*' in reloaded config file", {
                 module: 'ConfigManager',
             })
-        } else if (trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
+        } else if (
+            rawWsId.length > 255 ||
+            /[\p{Cc}\u2028\u2029]/u.test(rawWsId) ||
+            (trimmedWs !== '' && isForbiddenProjectKey(rawWsId))
+        ) {
             wsState = 'invalid'
             logger.warning('Ignoring forbidden defaultWorkspaceId key in reloaded config file', {
                 module: 'ConfigManager',

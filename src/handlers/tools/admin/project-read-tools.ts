@@ -232,10 +232,14 @@ function resolveLiveRegistry(
             ? (context.config.allowedIoRoots ?? [])
             : undefined
     const mgr = context.config?.runtime?.configManager
-    const live =
+    const rawLive =
         readManagerRegistry(mgr) ??
         readRegistryObject(context.config?.briefingConfig?.projectRegistry) ??
         readRegistryObject(context.config?.projectRegistry)
+    const live =
+        rawLive !== undefined && inMemoryRoots !== undefined
+            ? filterValidDiskRegistry(rawLive, inMemoryRoots)
+            : rawLive
     if (live === undefined) {
         return filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), inMemoryRoots) ?? {}
     }

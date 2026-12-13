@@ -89,22 +89,19 @@ function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void
         const aliasVal = paramsObj[aliasKey]
         if (aliasVal === undefined) continue
         const curWs = paramsObj['workspace_id']
-        if (curWs === undefined) {
+        const curBlank = typeof curWs === 'string' && curWs.trim() === ''
+        const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
+        if (curWs === undefined || (curBlank && !aliasBlank)) {
             paramsObj['workspace_id'] = aliasVal
             Reflect.deleteProperty(paramsObj, aliasKey)
-        } else if (sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
+        } else if ((curBlank && aliasBlank) || sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
             Reflect.deleteProperty(paramsObj, aliasKey)
         }
     }
     if (typeof paramsObj['workspace_id'] === 'number') {
         paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
     } else if (typeof paramsObj['workspace_id'] === 'string') {
-        const trimmedWs = paramsObj['workspace_id'].trim()
-        if (trimmedWs === '') {
-            delete paramsObj['workspace_id']
-        } else {
-            paramsObj['workspace_id'] = trimmedWs
-        }
+        paramsObj['workspace_id'] = paramsObj['workspace_id'].trim()
     }
 }
 
@@ -244,6 +241,7 @@ function resolveRootScopePairing(
     if (
         !hasCrossWorkspaceTarget &&
         typeof paramsObj['workspace_id'] === 'string' &&
+        paramsObj['workspace_id'] !== '' &&
         paramsObj['workspace_id'] !== '*' &&
         checkSchemaAcceptsKey(tool.inputSchema, 'project_number')
     ) {

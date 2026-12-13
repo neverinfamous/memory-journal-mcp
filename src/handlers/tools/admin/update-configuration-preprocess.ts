@@ -143,6 +143,8 @@ function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
                 Reflect.deleteProperty(obj, k)
             } else if (aliasVal === undefined || sameNormalizedConfigAliasValue(configTarget, snakeVal, aliasVal)) {
                 Reflect.deleteProperty(obj, k)
+            } else {
+                obj['__conflicting_config_alias__'] = k
             }
             continue
         }
@@ -162,6 +164,8 @@ function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
                 Reflect.deleteProperty(obj, k)
             } else if (aliasVal === undefined || sameConfigScopeValue(snakeScope, snakeVal, aliasVal)) {
                 Reflect.deleteProperty(obj, k)
+            } else {
+                obj['__conflicting_config_alias__'] = k
             }
         }
     }
@@ -171,11 +175,17 @@ function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
     const legacyConflict =
         firstLegacy !== undefined &&
         definedLegacyVals.some((v) => !sameNormalizedConfigAliasValue('briefing_prs', firstLegacy, v))
-    if (!legacyConflict) {
+    const prsConflict =
+        obj['briefing_prs'] !== undefined &&
+        firstLegacy !== undefined &&
+        !sameNormalizedConfigAliasValue('briefing_prs', obj['briefing_prs'], firstLegacy)
+    if (!legacyConflict && !prsConflict) {
         if (obj['briefing_prs'] === undefined && firstLegacy !== undefined) {
             obj['briefing_prs'] = firstLegacy
         }
         for (const k of legacyPrKeys) Reflect.deleteProperty(obj, k)
+    } else {
+        obj['__conflicting_config_alias__'] = legacyPrKeys[0]
     }
 }
 

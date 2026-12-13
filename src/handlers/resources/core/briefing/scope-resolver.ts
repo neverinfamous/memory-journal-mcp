@@ -13,6 +13,7 @@ import { isValidProjectPath } from '../../../../utils/project-registry-guards.js
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -245,7 +246,12 @@ function resolveExplicitBriefingTarget(
     options?: { pinSession?: boolean }
 ): BriefingScopeResolution {
     const trimmed = targetRepo.trim()
-    if (targetRepo.length > 255 || trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (
+        targetRepo.length > 255 ||
+        trimmed === '*' ||
+        isForbiddenProjectKey(targetRepo) ||
+        hasInvalidRepoPathSegments(targetRepo)
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'

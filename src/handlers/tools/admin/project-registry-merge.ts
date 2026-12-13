@@ -250,11 +250,15 @@ export function invalidProjectPathSuggestion(allowedRoots?: string[]): string {
 
 function validateUpdateRenameTarget(
     parsed: ReturnType<typeof UpdateProjectSchemaMcp.parse>,
-    mergedRegistry: RegistryMap,
+    conflictRegistry: RegistryMap,
     resolvedName: string
 ): { error?: Record<string, unknown>; targetName?: string; coercedUpdateNum?: number } {
     const targetName = parsed.new_name !== undefined ? parsed.new_name.trim() : resolvedName
-    if (isForbiddenProjectKey(targetName)) {
+    if (
+        parsed.new_name !== undefined
+            ? isForbiddenProjectKey(parsed.new_name)
+            : isForbiddenProjectKey(resolvedName)
+    ) {
         return {
             error: projectValidationError(
                 'Invalid target project name.',
@@ -263,14 +267,18 @@ function validateUpdateRenameTarget(
         }
     }
     if (targetName !== resolvedName) {
-        if (Object.hasOwn(mergedRegistry, targetName)) {
+        if (Object.hasOwn(conflictRegistry, targetName)) {
             return {
                 error: projectConflictError(
                     `Project '${targetName}' already exists; refusing to overwrite it.`
                 ),
             }
         }
-        const renameConflict = findCaseInsensitiveKeyConflict(mergedRegistry, targetName, resolvedName)
+        const renameConflict = findCaseInsensitiveKeyConflict(
+            conflictRegistry,
+            targetName,
+            resolvedName
+        )
         if (renameConflict !== undefined) {
             return {
                 error: projectConflictError(
@@ -281,7 +289,7 @@ function validateUpdateRenameTarget(
     }
     const coercedUpdateNum = coerceRegistryProjectNumber(parsed.project_number)
     if (coercedUpdateNum !== undefined) {
-        const numConflict = findProjectNumberConflict(mergedRegistry, coercedUpdateNum, [
+        const numConflict = findProjectNumberConflict(conflictRegistry, coercedUpdateNum, [
             resolvedName,
             targetName,
         ])
@@ -299,7 +307,8 @@ function validateUpdateRenameTarget(
 export function validateUpdateProjectInputs(
     parsed: ReturnType<typeof UpdateProjectSchemaMcp.parse>,
     mergedRegistry: RegistryMap,
-    allowedRoots?: string[]
+    allowedRoots?: string[],
+    conflictRegistry: RegistryMap = mergedRegistry
 ): { error?: Record<string, unknown>; targetName?: string; resolvedName?: string; coercedUpdateNum?: number } {
     if (invalidProjectNumber(parsed.project_number)) {
         return {
@@ -310,11 +319,9 @@ export function validateUpdateProjectInputs(
         }
     }
     const cleanName = parsed.name.trim()
-    const cleanNewName = parsed.new_name?.trim()
     if (
-        cleanName === '' ||
-        isForbiddenProjectKey(cleanName) ||
-        (cleanNewName !== undefined && (cleanNewName === '' || isForbiddenProjectKey(cleanNewName)))
+        isForbiddenProjectKey(parsed.name) ||
+        (parsed.new_name !== undefined && isForbiddenProjectKey(parsed.new_name))
     ) {
         return {
             error: projectValidationError(
@@ -337,7 +344,7 @@ export function validateUpdateProjectInputs(
     if (resolvedName === undefined || !mergedRegistry[resolvedName]) {
         return { error: projectNotFoundError(parsed.name) }
     }
-    const targetRes = validateUpdateRenameTarget(parsed, mergedRegistry, resolvedName)
+    const targetRes = validateUpdateRenameTarget(parsed, conflictRegistry, resolvedName)
     if (targetRes.error !== undefined || targetRes.targetName === undefined) {
         return targetRes.error !== undefined
             ? { error: targetRes.error }

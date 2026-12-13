@@ -2,6 +2,7 @@
  * Uniform batch-item scope extraction helpers for audit logging.
  */
 
+import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
 import {
     parseCanonicalPositiveInt,
     parsePositiveProjectNumber,
@@ -19,6 +20,45 @@ export function firstNonEmptyString(a: unknown, b: unknown, c: unknown): string 
 export function firstDefinedNonBlank(a: unknown, b: unknown): unknown {
     if (a !== undefined && !(typeof a === 'string' && a.trim() === '')) return a
     return b !== undefined && !(typeof b === 'string' && b.trim() === '') ? b : undefined
+}
+
+export function classifyAuditWorkspaceString(
+    wsParam: string
+): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string } {
+    if (wsParam.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(wsParam)) return 'invalid'
+    const trimmedWs = wsParam.trim()
+    if (trimmedWs.length === 0) return 'blank'
+    if (trimmedWs === '*') return 'wildcard'
+    if (isForbiddenProjectKey(wsParam)) return 'invalid'
+    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
+}
+
+export type AuditWorkspaceArgClass =
+    | { kind: 'absent' }
+    | { kind: 'blank' }
+    | { kind: 'invalid' }
+    | { kind: 'wildcard' }
+    | { kind: 'valid'; workspaceId: string }
+
+export function extractRawWorkspaceArgClass(rec: Record<string, unknown>): AuditWorkspaceArgClass {
+    const a = rec['workspace_id']
+    const b = rec['workspaceId']
+    const c = rec['workspace']
+    if (a === undefined && b === undefined && c === undefined) return { kind: 'absent' }
+    const nonBlank = firstNonEmptyString(a, b, c)
+    if (nonBlank !== undefined) {
+        const cls = classifyAuditWorkspaceString(nonBlank)
+        if (cls === 'wildcard') return { kind: 'wildcard' }
+        if (cls === 'invalid' || cls === 'blank') return { kind: 'invalid' }
+        return { kind: 'valid', workspaceId: cls.workspaceId }
+    }
+    for (const candidate of [a, b, c]) {
+        if (typeof candidate === 'string') {
+            const cls = classifyAuditWorkspaceString(candidate)
+            return cls === 'invalid' ? { kind: 'invalid' } : { kind: 'blank' }
+        }
+    }
+    return { kind: 'invalid' }
 }
 
 export interface BatchArgsScopeResult {
@@ -63,6 +103,7 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
     let allItemsHaveWs = true
     let hasMixedWs = false
     let anyWildcardWs = false
+    let anyInvalidWs = false
 
     let firstProj: number | undefined
     let allItemsHaveProj = true
@@ -71,23 +112,26 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
 
     for (const item of rawItems) {
         if (!isRecord(item)) return EMPTY_BATCH_SCOPE
-        const rawWs = firstNonEmptyString(item['workspace_id'], item['workspaceId'], item['workspace'])
-        if (rawWs === undefined) {
+        const wsClass = extractRawWorkspaceArgClass(item)
+        if (wsClass.kind === 'absent') {
+            allItemsHaveWs = false
+        } else if (wsClass.kind === 'wildcard') {
+            anyWildcardWs = true
+            allItemsHaveWs = false
+        } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') {
+            anyInvalidWs = true
             allItemsHaveWs = false
         } else {
-            const trimmedWs = rawWs.trim()
-            if (trimmedWs === '*') {
-                anyWildcardWs = true
-                allItemsHaveWs = false
-            } else {
-                const cleanWs = sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255)
-                if (firstWs === undefined) firstWs = cleanWs
-                else if (firstWs.toLowerCase() !== cleanWs.toLowerCase()) hasMixedWs = true
-            }
+            const cleanWs = wsClass.workspaceId
+            if (firstWs === undefined) firstWs = cleanWs
+            else if (firstWs.toLowerCase() !== cleanWs.toLowerCase()) hasMixedWs = true
         }
 
         const rawProj = firstDefinedNonBlank(item['project_number'], item['projectNumber'])
+        const hasAnyProjField =
+            item['project_number'] !== undefined || item['projectNumber'] !== undefined
         if (rawProj === undefined) {
+            if (hasAnyProjField) anyInvalidProj = true
             allItemsHaveProj = false
         } else {
             const parsedProj = parsePositiveProjectNumber(rawProj)
@@ -103,15 +147,17 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
     }
 
     const uniformWs =
-        !hasMixedWs && allItemsHaveWs && !anyWildcardWs ? firstWs : undefined
+        !hasMixedWs && allItemsHaveWs && !anyWildcardWs && !anyInvalidWs ? firstWs : undefined
     const uniformProj =
-        !hasMixedProj && !hasMixedWs && allItemsHaveProj && !anyInvalidProj ? firstProj : undefined
+        !hasMixedProj && !hasMixedWs && allItemsHaveProj && !anyInvalidProj && !anyInvalidWs
+            ? firstProj
+            : undefined
     return {
         ...(uniformWs !== undefined ? { workspaceId: uniformWs } : {}),
         ...(uniformProj !== undefined ? { projectNumber: uniformProj } : {}),
         explicitWildcardWorkspace: anyWildcardWs,
         explicitZeroProject: anyInvalidProj,
-        suppressFallback: hasMixedWs || hasMixedProj,
+        suppressFallback: hasMixedWs || hasMixedProj || anyInvalidWs,
     }
 }
 
@@ -150,23 +196,30 @@ export function* iterAuditUriEntries(
     }
 }
 
-export function normalizeJournalResourceTarget(parsed: URL): { host: string; stripped: string } {
+export function normalizeJournalResourceTarget(parsed: URL): {
+    host: string
+    stripped: string
+    hasTrailingSlash: boolean
+} {
     const rawHost = parsed.hostname.toLowerCase()
+    const hasTrailingSlash = parsed.pathname.endsWith('/')
     const rawStripped = parsed.pathname.replace(/^\//, '')
-    if (rawHost !== 'journal') return { host: rawHost, stripped: rawStripped }
+    if (rawHost !== 'journal') return { host: rawHost, stripped: rawStripped, hasTrailingSlash }
     const slashIdx = rawStripped.indexOf('/')
-    if (slashIdx === -1) return { host: rawStripped.trim().toLowerCase(), stripped: '' }
-    if (slashIdx === 0) return { host: 'journal', stripped: rawStripped }
+    if (slashIdx === -1) {
+        return { host: rawStripped.trim().toLowerCase(), stripped: '', hasTrailingSlash: false }
+    }
+    if (slashIdx === 0) return { host: 'journal', stripped: rawStripped, hasTrailingSlash }
     return {
         host: rawStripped.slice(0, slashIdx).trim().toLowerCase(),
         stripped: rawStripped.slice(slashIdx + 1),
+        hasTrailingSlash,
     }
 }
 
 /** Extract the repository path segment from a scoped `memory://` resource URL. */
 export function extractRepoPathFromResourceUrl(parsed: URL): string | undefined {
-    const { host, stripped } = normalizeJournalResourceTarget(parsed)
-    if (stripped.length === 0) return undefined
+    const { host, stripped, hasTrailingSlash } = normalizeJournalResourceTarget(parsed)
     if (
         host === 'briefing' ||
         host === 'agent-context' ||
@@ -174,21 +227,22 @@ export function extractRepoPathFromResourceUrl(parsed: URL): string | undefined 
         host === 'graph' ||
         host === 'repo-map'
     ) {
+        if (stripped.length === 0) return hasTrailingSlash ? '' : undefined
         return stripped
     }
-    if (host === 'actions' && stripped.startsWith('recent/')) {
-        const repo = stripped.slice('recent/'.length)
-        return repo.length > 0 ? repo : undefined
+    if (host === 'actions') {
+        if (stripped.startsWith('recent/')) return stripped.slice('recent/'.length)
+        return stripped.length === 0 && hasTrailingSlash ? '' : undefined
     }
     if (host === 'github') {
         for (const prefix of ['status/', 'milestones/']) {
-            if (stripped.startsWith(prefix)) {
-                const repo = stripped.slice(prefix.length)
-                return repo.length > 0 ? repo : undefined
-            }
+            if (stripped.startsWith(prefix)) return stripped.slice(prefix.length)
         }
+        return stripped.length === 0 && hasTrailingSlash ? '' : undefined
     }
     if (host === 'milestones' || host === 'kanban') {
+        if (stripped.length === 0) return hasTrailingSlash ? '' : undefined
+        if (hasTrailingSlash) return ''
         const lastSlash = stripped.lastIndexOf('/')
         if (lastSlash >= 0) {
             return stripped.slice(0, lastSlash)
@@ -202,9 +256,16 @@ export type ExtractedUriProjectSlot =
     | { kind: 'invalid' }
     | { kind: 'valid'; projectNumber: number }
 
+const NUMERIC_SLOT_HOSTS = new Set(['projects', 'commits', 'staleness', 'kanban', 'milestones'])
+
 export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedUriProjectSlot {
-    const { host, stripped } = normalizeJournalResourceTarget(parsed)
-    if (stripped.length === 0) return { kind: 'absent' }
+    const { host, stripped, hasTrailingSlash } = normalizeJournalResourceTarget(parsed)
+    if (stripped.length === 0) {
+        return hasTrailingSlash && NUMERIC_SLOT_HOSTS.has(host)
+            ? { kind: 'invalid' }
+            : { kind: 'absent' }
+    }
+    if (hasTrailingSlash && NUMERIC_SLOT_HOSTS.has(host)) return { kind: 'invalid' }
     const segments = stripped.split('/')
     const first = segments[0]
     if (first === undefined) return { kind: 'absent' }
@@ -228,6 +289,13 @@ export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedU
         if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
         const lastSegment = segments[segments.length - 1]
         return lastSegment !== undefined ? toSlot(lastSegment) : { kind: 'invalid' }
+    }
+    if (host === 'milestones') {
+        if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
+        const lastSegment = segments[segments.length - 1]
+        return lastSegment !== undefined && parseCanonicalPositiveInt(lastSegment) !== undefined
+            ? { kind: 'absent' }
+            : { kind: 'invalid' }
     }
     return { kind: 'absent' }
 }

@@ -10,6 +10,7 @@ import {
     computeOutcomeWeight,
     createEmptyKindStats,
     fileExistedAtCoveringRun,
+    findActiveCriticalCandidateForFile,
     freshnessFromSemanticCommits,
     getRunTree,
     groupRunsByKind,
@@ -19,7 +20,6 @@ import {
     recordKindStatMatch,
     resolveEffectiveAuditProfile,
     resolveTargetFiles,
-    runClearsCriticalForFile,
     runCoversCriticalTargetForFile,
     runCoversFilePath,
     scopePathCoversFile,
@@ -209,14 +209,21 @@ function scoreSingleFile(
     for (const kind of BIG_FOUR_CORE_AUDITS) {
         const stats = coreStats.get(kind)
         const candidates = byKind.get(kind) ?? []
-        let criticalCleared = false
+        const activeCrit = findActiveCriticalCandidateForFile(
+            candidates,
+            filePath,
+            snapshot,
+            pendingSet,
+            index
+        )
+        if (activeCrit !== undefined) {
+            critical = true
+            recordKindStatMatch(stats, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
+            continue
+        }
         for (let ci = 0; ci < candidates.length; ci++) {
             const run = candidates[ci]
-            if (run === undefined) continue
-            if (run.openCounts.critical > 0 && criticalCleared) continue
-            if (!criticalCleared && runClearsCriticalForFile(run, filePath, snapshot, pendingSet, index)) {
-                criticalCleared = true
-            }
+            if (run === undefined || run.openCounts.critical > 0) continue
             const ev = evaluateCoreRunForFile(run, filePath, snapshot, pendingSet, index)
             if (!ev.matched) continue
             const { outcomeWeight, criticalBlocker } = outcomeWeightByRun.get(run) ?? computeOutcomeWeight(run)
@@ -234,6 +241,22 @@ function scoreSingleFile(
     if (!existed && allRuns.length > 0 && !filePath.endsWith('.md')) drifted = true
     const total = critical ? 0 : Math.min(1, BASELINE_TRUST_SCORE + coreEarned + suppEarned)
     return { coreEarned, suppEarned, total, critical, drifted }
+}
+
+function hasEmptyTreeActiveCritical(
+    byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    suppScores: readonly PrecomputedSuppScore[],
+    snapshot: GitAncestrySnapshot,
+    index: AncestryIndex
+): boolean {
+    return (
+        BIG_FOUR_CORE_AUDITS.some((kind) =>
+            hasActiveCriticalInCandidates(byKind.get(kind) ?? [], snapshot, index)
+        ) ||
+        suppScores.some((s) =>
+            hasActiveCriticalInCandidates(s.candidates.map((c) => c.run), snapshot, index)
+        )
+    )
 }
 
 function accumulateFileAuditScores(params: {
@@ -256,29 +279,14 @@ function accumulateFileAuditScores(params: {
     driftedFiles: string[]
     fileScores: { path: string; trust_score: number; critical_blocker: boolean }[]
 } {
-    const {
-        targetFiles,
-        runs,
-        byKind,
-        suppScores,
-        snapshot,
-        pendingSet,
-        index,
-        coreStats,
-        suppStats,
-        includeFileScores,
-        hasQueryFilter,
-    } = params
+    const { targetFiles, runs, byKind, suppScores, snapshot, pendingSet, index, coreStats, suppStats, includeFileScores, hasQueryFilter } = params
     let coreSum = 0
     let suppSum = 0
     let totalSum = 0
     const outcomeWeightByRun = new Map<AuditRunRecord, { outcomeWeight: number; criticalBlocker: boolean }>()
     for (const r of runs) outcomeWeightByRun.set(r, computeOutcomeWeight(r))
     let anyCritical =
-        !hasQueryFilter &&
-        targetFiles.length === 0 &&
-        (BIG_FOUR_CORE_AUDITS.some((kind) => hasActiveCriticalInCandidates(byKind.get(kind) ?? [])) ||
-            suppScores.some((s) => hasActiveCriticalInCandidates(s.candidates.map((c) => c.run))))
+        !hasQueryFilter && targetFiles.length === 0 && hasEmptyTreeActiveCritical(byKind, suppScores, snapshot, index)
     const driftedFiles: string[] = []
     const fileScores: { path: string; trust_score: number; critical_blocker: boolean }[] = []
 

@@ -186,6 +186,20 @@ function maintenanceTagSetKey(tags: readonly string[] | undefined): string | und
     return [...normalized].sort().join('\u0000')
 }
 
+function dedupeMaintenanceEntries(entries: readonly JournalEntry[]): JournalEntry[] {
+    const out: JournalEntry[] = []
+    const seenKeys = new Set<string>()
+    for (const e of entries) {
+        const tagKey = maintenanceTagSetKey(e.tags)
+        if (tagKey !== undefined) {
+            if (seenKeys.has(tagKey)) continue
+            seenKeys.add(tagKey)
+        }
+        out.push(e)
+    }
+    return out
+}
+
 export function selectLatestBriefingEntries(
     rawRecentEntries: readonly JournalEntry[],
     summaryIds: ReadonlySet<number>,
@@ -214,34 +228,37 @@ export function selectLatestBriefingEntries(
     const importantCore = filterImportant(corePool)
     const importantExtra = rawExtraSummaries.length > 0 ? filterImportant(rawExtraSummaries) : []
     const importantCommits = rawCommits.length > 0 ? filterImportant(rawCommits) : []
-    const allSubThreshold =
-        importantCore.length === 0 && importantExtra.length === 0 && importantCommits.length === 0
-    const candidates = importantCore.length > 0 ? importantCore : corePool
-    const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
-    const commits = allSubThreshold ? rawCommits : importantCommits
     if (!preferNonCommit) {
+        const allSubThreshold =
+            importantCore.length === 0 && importantExtra.length === 0 && importantCommits.length === 0
+        const candidates = importantCore.length > 0 ? importantCore : corePool
+        const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
         return [...candidates, ...extraSummaries].slice(0, entryCount)
     }
-    const primary: JournalEntry[] = []
-    const maintenance: JournalEntry[] = []
-    const testEntries: JournalEntry[] = []
-    const seenMaintenanceTagKeys = new Set<string>()
-    for (const e of candidates) {
-        if (e.entryType === 'maintenance') {
-            // [INTENT] Collapse repeated scheduled CMS/maintenance logs that share an identical
-            // normalized tag set so one series never crowds out other maintenance or decision rows.
-            const tagKey = maintenanceTagSetKey(e.tags)
-            if (tagKey !== undefined) {
-                if (seenMaintenanceTagKeys.has(tagKey)) continue
-                seenMaintenanceTagKeys.add(tagKey)
-            }
-            maintenance.push(e)
-        } else if (e.entryType === 'test_entry') {
-            testEntries.push(e)
-        } else {
-            primary.push(e)
-        }
-    }
+    const importantCoreIds = new Set(importantCore.map((e) => e.id))
+    const rawPrimary = corePool.filter(
+        (e) => e.entryType !== 'maintenance' && e.entryType !== 'test_entry'
+    )
+    const rawMaintPool = corePool.filter((e) => e.entryType === 'maintenance')
+    const rawTest = corePool.filter((e) => e.entryType === 'test_entry')
+    const importantPrimary = rawPrimary.filter((e) => importantCoreIds.has(e.id))
+    const importantMaintPool = rawMaintPool.filter((e) => importantCoreIds.has(e.id))
+    const importantTest = rawTest.filter((e) => importantCoreIds.has(e.id))
+    const coreSubThreshold =
+        importantPrimary.length === 0 &&
+        importantMaintPool.length === 0 &&
+        importantTest.length === 0
+    const allSubThreshold =
+        coreSubThreshold && importantExtra.length === 0 && importantCommits.length === 0
+    // [INVARIANT] `primary` falls back to `rawPrimary` whenever zero `primary` candidates meet the
+    // threshold so `maintenance`, `test_entry`, `extraSummaries`, or `commits` never evict decisions/fixes.
+    const primary = importantPrimary.length > 0 ? importantPrimary : rawPrimary
+    const maintenance = dedupeMaintenanceEntries(
+        coreSubThreshold ? rawMaintPool : importantMaintPool
+    )
+    const testEntries = coreSubThreshold ? rawTest : importantTest
+    const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
+    const commits = allSubThreshold ? rawCommits : importantCommits
     return [...primary, ...maintenance, ...testEntries, ...extraSummaries, ...commits].slice(
         0,
         entryCount

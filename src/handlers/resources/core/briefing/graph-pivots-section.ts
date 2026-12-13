@@ -209,11 +209,16 @@ function safeLoadDecisionConflicts(
 function safeLoadStaleAnchors(
     db: NonNullable<ResourceContext['db']>,
     ws: string,
-    excludeIds: ReadonlySet<number>
+    excludeIds: ReadonlySet<number>,
+    now?: number
 ): StaleAnchorSummary | undefined {
     if (typeof db.getStaleAnchorSummary !== 'function') return undefined
     try {
-        const stale = db.getStaleAnchorSummary(STALE_ANCHOR_ID_LIMIT + excludeIds.size, ws)
+        const limit = STALE_ANCHOR_ID_LIMIT + excludeIds.size
+        const stale =
+            now !== undefined
+                ? db.getStaleAnchorSummary(limit, ws, now)
+                : db.getStaleAnchorSummary(limit, ws)
         if (stale.totalStaleEntries <= 0) return undefined
         const distinct = stale.entryIds.filter((id) => !excludeIds.has(id))
         const entryIds =
@@ -257,7 +262,8 @@ function safeLoadActiveThreads(
     ws: string,
     entryIds: readonly number[],
     shownIds: Set<number>,
-    shownUnfencedTexts: readonly string[] | undefined
+    shownUnfencedTexts: readonly string[] | undefined,
+    now?: number
 ): { activeThreads: BriefingActiveThread[]; ok: boolean } {
     if (typeof db.getActiveThreads !== 'function') {
         return { activeThreads: [], ok: false }
@@ -269,7 +275,10 @@ function safeLoadActiveThreads(
                 : undefined
         const fetchLimit =
             ACTIVE_THREAD_LIMIT * 3 + shownIds.size + (supersededIds?.size ?? 0)
-        const rawThreads = db.getActiveThreads(since, fetchLimit, ws)
+        const rawThreads =
+            now !== undefined
+                ? db.getActiveThreads(since, fetchLimit, ws, new Date(now).toISOString())
+                : db.getActiveThreads(since, fetchLimit, ws)
         const selected = selectActiveThreads(
             rawThreads,
             shownIds,
@@ -302,7 +311,7 @@ export function buildGraphPivots(
     workspaceId: string | undefined,
     entryIds: readonly number[],
     commitHashes: readonly string[],
-    now: number = Date.now(),
+    now?: number,
     dirtyPaths?: readonly string[],
     shownUnfencedTexts?: readonly string[]
 ): BriefingGraphPivots | undefined {
@@ -317,8 +326,9 @@ export function buildGraphPivots(
     ) {
         return undefined
     }
+    const effectiveNow = now ?? Date.now()
     const ws = workspaceId ?? 'default'
-    const since = isoDaysAgo(GRAPH_PIVOT_WINDOW_DAYS, now)
+    const since = isoDaysAgo(GRAPH_PIVOT_WINDOW_DAYS, effectiveNow)
     const { degrees, ok: degreesOk, attempted: degreesAttempted } = safeLoadDegrees(db, entryIds, ws)
     const commitRefs = safeLoadCommitRefs(db, commitHashes, ws)
     const shownIds = new Set(entryIds)
@@ -328,7 +338,8 @@ export function buildGraphPivots(
         ws,
         entryIds,
         shownIds,
-        shownUnfencedTexts
+        shownUnfencedTexts,
+        now
     )
 
     let stats = { recentEntries: 0, unlinkedEntries: 0 }
@@ -342,9 +353,9 @@ export function buildGraphPivots(
 
     if ((!degreesAttempted || !degreesOk) && !threadsOk && !statsOk) return undefined
     const openBlockers = safeLoadOpenBlockers(db, ws)
-    const decisionConflicts = safeLoadDecisionConflicts(db, ws, now)
+    const decisionConflicts = safeLoadDecisionConflicts(db, ws, effectiveNow)
     const staleExcludeIds = new Set([...shownIds, ...activeThreads.map((t) => t.id)])
-    const staleAnchors = safeLoadStaleAnchors(db, ws, staleExcludeIds)
+    const staleAnchors = safeLoadStaleAnchors(db, ws, staleExcludeIds, now)
     const dirtyTouchedDecisions = safeLoadDirtyTouchedDecisions(db, dirtyPaths, ws)
     return {
         windowDays: GRAPH_PIVOT_WINDOW_DAYS,

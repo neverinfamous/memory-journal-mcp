@@ -198,11 +198,11 @@ async function resolveOptionalLocalGitRepoAsync(
     regEntry: ProjectRegistryEntry | undefined,
     context: ToolContext
 ): Promise<string | null> {
-    if (
-        isUsableAuditRepoPath(regEntry?.path, context) &&
-        (await hasLocalGitDirAsync(regEntry.path))
-    ) {
-        return regEntry.path
+    if (regEntry !== undefined) {
+        return isUsableAuditRepoPath(regEntry.path, context) &&
+            (await hasLocalGitDirAsync(regEntry.path))
+            ? regEntry.path
+            : null
     }
     if (context.config?.runtime?.networkTransport === true) {
         return null

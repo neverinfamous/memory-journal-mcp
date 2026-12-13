@@ -19,6 +19,7 @@ import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/sec
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -64,7 +65,12 @@ function resolveGraphWorkspace(
 ): { ws: string; unresolvedRepo?: string } {
     if (repo === undefined) return { ws: resourceWorkspace(context) }
     const trimmed = repo.trim()
-    if (repo.length > 255 || trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (
+        repo.length > 255 ||
+        trimmed === '*' ||
+        isForbiddenProjectKey(repo) ||
+        hasInvalidRepoPathSegments(repo)
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'

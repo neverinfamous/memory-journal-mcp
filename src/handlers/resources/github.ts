@@ -27,6 +27,7 @@ import { createGitHubMilestoneResources } from './github-milestones.js'
 import { logger } from '../../utils/logger.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
+import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { fenceKanbanStatus } from '../tools/github/fencing-helpers.js'
 
 // Resource API Limits
@@ -275,10 +276,13 @@ function parseGitHubStatusTargetRepo(uri: string): string | undefined {
             'Repository name exceeds maximum length of 255 characters in memory://github/status/{+repo}'
         )
     }
-    if (decodedSeg?.trim() === '') {
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            'Repository segment cannot be empty or whitespace in memory://github/status/{+repo}'
+            'Repository segment cannot be empty or invalid in memory://github/status/{+repo}'
         )
     }
     return decodedSeg?.trim()

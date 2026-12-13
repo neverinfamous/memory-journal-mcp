@@ -261,6 +261,48 @@ export function runClearsCriticalForFile(
     )
 }
 
+function doesGitRunClearCriticalCandidate(
+    cj: number,
+    clearIdx: number,
+    ci: number,
+    critIdx: number
+): boolean {
+    if (clearIdx >= 0 && critIdx >= 0) return clearIdx < critIdx || (clearIdx === critIdx && cj < ci)
+    if (clearIdx >= 0) return cj < ci
+    return critIdx < 0 && cj < ci
+}
+
+/**
+ * Find the highest-priority active (un-superseded) `openCounts.critical > 0` candidate covering
+ * `filePath`, honoring Git ancestry so non-ancestor (`clearIdx < 0`) or backfilled older-ancestor
+ * (`clearIdx > critIdx >= 0`) clean runs never clear or shadow an active on-branch critical blocker.
+ */
+export function findActiveCriticalCandidateForFile(
+    candidates: readonly AuditRunRecord[],
+    filePath: string,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedSet: ReadonlySet<string>,
+    index?: AncestryIndex
+): { ci: number; run: AuditRunRecord } | undefined {
+    if (!candidates.some((r) => r.openCounts.critical > 0)) return undefined
+    for (let ci = 0; ci < candidates.length; ci++) {
+        const critRun = candidates[ci]
+        if (critRun === undefined || critRun.openCounts.critical <= 0) continue
+        if (!runCoversCriticalTargetForFile(critRun, filePath, snapshot, pendingModifiedSet, index)) continue
+        const critIdx = lookupRunIdx(snapshot, critRun.headSha, index)
+        const cleared = candidates.some((cand, cj) => {
+            if (cand.openCounts.critical > 0) return false
+            const clearIdx = lookupRunIdx(snapshot, cand.headSha, index)
+            return (
+                doesGitRunClearCriticalCandidate(cj, clearIdx, ci, critIdx) &&
+                runClearsCriticalForFile(cand, filePath, snapshot, pendingModifiedSet, index)
+            )
+        })
+        if (!cleared) return { ci, run: critRun }
+    }
+    return undefined
+}
+
 /** True when every scope prefix of `critRun` is covered by at least one newer `critical === 0` run. */
 export function isCriticalRunSuperseded(
     critRun: Pick<AuditRunRecord, 'scopePaths'>,
@@ -274,35 +316,37 @@ export function isCriticalRunSuperseded(
     )
 }
 
-/** True when `candidates` (ordered newest-first) contains an un-superseded `openCounts.critical > 0` run. */
-export function hasActiveCriticalInCandidates(candidates: readonly AuditRunRecord[]): boolean {
-    const newerClearRuns: AuditRunRecord[] = []
-    for (const run of candidates) {
-        if (run.openCounts.critical === 0) {
-            newerClearRuns.push(run)
-        } else if (!isCriticalRunSuperseded(run, newerClearRuns)) {
-            return true
-        }
+/** Pick the display run and active critical-blocker flag for `db_only` or empty-tree Git mode. */
+export function selectDbOnlyDisplayRun(
+    candidates: readonly AuditRunRecord[],
+    snapshot?: GitAncestrySnapshot,
+    index?: AncestryIndex
+): { run: AuditRunRecord | undefined; activeCrit: boolean } {
+    for (let ci = 0; ci < candidates.length; ci++) {
+        const critRun = candidates[ci]
+        if (critRun === undefined || critRun.openCounts.critical <= 0) continue
+        const critIdx = snapshot !== undefined ? lookupRunIdx(snapshot, critRun.headSha, index) : -1
+        const qualifyingClears = candidates.filter((cand, cj) => {
+            if (cand.openCounts.critical > 0) return false
+            const clearIdx = snapshot !== undefined ? lookupRunIdx(snapshot, cand.headSha, index) : -1
+            return doesGitRunClearCriticalCandidate(cj, clearIdx, ci, critIdx)
+        })
+        if (!isCriticalRunSuperseded(critRun, qualifyingClears)) return { run: critRun, activeCrit: true }
     }
-    return false
+    const ancestorClean =
+        snapshot !== undefined
+            ? candidates.find((r) => r.openCounts.critical === 0 && lookupRunIdx(snapshot, r.headSha, index) >= 0)
+            : undefined
+    return { run: ancestorClean ?? candidates[0], activeCrit: false }
 }
 
-/** Pick the display run and active critical-blocker flag for `db_only` mode without masking un-superseded critical runs behind narrow clean runs. */
-export function selectDbOnlyDisplayRun(candidates: readonly AuditRunRecord[]): {
-    run: AuditRunRecord | undefined
-    activeCrit: boolean
-} {
-    const newerClearRuns: AuditRunRecord[] = []
-    for (const run of candidates) {
-        if (run.openCounts.critical > 0) {
-            if (!isCriticalRunSuperseded(run, newerClearRuns)) {
-                return { run, activeCrit: true }
-            }
-            continue
-        }
-        newerClearRuns.push(run)
-    }
-    return { run: candidates[0], activeCrit: false }
+/** True when `candidates` contains an un-superseded `openCounts.critical > 0` run (ancestry-aware when `snapshot` is supplied). */
+export function hasActiveCriticalInCandidates(
+    candidates: readonly AuditRunRecord[],
+    snapshot?: GitAncestrySnapshot,
+    index?: AncestryIndex
+): boolean {
+    return selectDbOnlyDisplayRun(candidates, snapshot, index).activeCrit
 }
 
 export function fileExistedAtCoveringRun(
@@ -377,22 +421,22 @@ export function scoreSuppSlotsForFile(
     let critical = false
     for (const s of suppScores) {
         const stats = suppStats.get(s.slug)
-        let criticalCleared = false
+        const rawRuns = s.candidates.map((c) => c.run)
+        const activeCrit = findActiveCriticalCandidateForFile(
+            rawRuns,
+            filePath,
+            snapshot,
+            pendingSet,
+            index
+        )
+        if (activeCrit !== undefined) {
+            critical = true
+            recordKindStatMatch(stats, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
+            continue
+        }
         for (let ci = 0; ci < s.candidates.length; ci++) {
             const cand = s.candidates[ci]
-            if (cand === undefined) continue
-            if (cand.run.openCounts.critical > 0) {
-                if (criticalCleared) continue
-                if (!runCoversCriticalTargetForFile(cand.run, filePath, snapshot, pendingSet, index)) {
-                    continue
-                }
-                critical = true
-                recordKindStatMatch(stats, ci, cand.run, 0, 0, 0, true)
-                break
-            }
-            if (!criticalCleared && runClearsCriticalForFile(cand.run, filePath, snapshot, pendingSet, index)) {
-                criticalCleared = true
-            }
+            if (cand === undefined || cand.run.openCounts.critical > 0) continue
             if (!fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)) continue
             suppEarned += cand.earned
             recordKindStatMatch(stats, ci, cand.run, cand.freshness, cand.earned, cand.commitsSince, false)

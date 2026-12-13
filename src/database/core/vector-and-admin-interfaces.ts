@@ -250,7 +250,12 @@ export interface IDatabaseVectorAndAdminAdapter {
     getOrphanCount(workspaceId?: string): number
     // Graph pivots (optional so lightweight adapters/mocks degrade gracefully)
     getRelationshipDegrees?(entryIds: readonly number[], workspaceId?: string): Map<number, number>
-    getActiveThreads?(sinceIso: string, limit: number, workspaceId?: string): ActiveThreadRow[]
+    getActiveThreads?(
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        nowIso?: string
+    ): ActiveThreadRow[]
     getSupersededTargets?(sourceIds: readonly number[], workspaceId?: string): Set<number>
     getRecentLinkageStats?(sinceIso: string, workspaceId?: string): RecentLinkageStats
     getEntryIdsByCommitShas?(shas: readonly string[], workspaceId?: string): Map<string, number>
@@ -293,7 +298,11 @@ export interface IDatabaseVectorAndAdminAdapter {
         workspaceId?: string,
         limit?: number
     ): DownstreamImpactEntry[]
-    getStaleAnchorSummary?(limit: number, workspaceId?: string): StaleAnchorSummary
+    getStaleAnchorSummary?(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): StaleAnchorSummary
     getAnchoredEntriesForPaths?(
         dirtyPaths: readonly string[],
         limit: number,

@@ -2,6 +2,7 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_MILESTONE } from '../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
+import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
@@ -53,10 +54,13 @@ async function handleGitHubMilestonesListResource(
             'Repository name exceeds maximum length of 255 characters in memory://github/milestones/{+repo}'
         )
     }
-    if (decodedSeg?.trim() === '') {
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            'Repository segment cannot be empty or whitespace in memory://github/milestones/{+repo}'
+            'Repository segment cannot be empty or invalid in memory://github/milestones/{+repo}'
         )
     }
     const targetRepo = decodedSeg?.trim()
@@ -97,10 +101,13 @@ async function handleGitHubMilestoneDetailResource(
             'Repository name exceeds maximum length of 255 characters in memory://milestones/{+repo}/{number}'
         )
     }
-    if (decodedSeg?.trim() === '') {
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            'Repository segment cannot be empty or whitespace in memory://milestones/{+repo}/{number}'
+            'Repository segment cannot be empty or invalid in memory://milestones/{+repo}/{number}'
         )
     }
     const targetRepo = decodedSeg?.trim()
