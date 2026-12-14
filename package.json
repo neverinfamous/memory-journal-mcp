@@ -108,7 +108,6 @@
     "@types/node": "^26.6.11",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "@vitest/coverage-v8": "^5.1.2",
-    "dotenv": "^18.0.10",
     "esbuild": "0.28.2",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",

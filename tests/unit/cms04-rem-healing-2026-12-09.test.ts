@@ -21,7 +21,7 @@ import { getTeamAdminBatchTools } from '../../src/handlers/tools/team/admin-tool
 import { parseRepoMapQueryOptions } from '../../src/handlers/resources/repo-map/index.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import type { ToolContext, ToolDefinition, ToolHandlerConfig } from '../../src/types/index.js'
-import type { VectorSearchManager } from '../../src/vector/vector-search-manager.js'
+import type { VectorSearchManager } from '../../src/vector/vector-search-manager/index.js'
 
 const TEST_REGISTRY: NonNullable<ToolHandlerConfig['projectRegistry']> = {
     'test-ws': { path: process.cwd(), project_number: 10 },

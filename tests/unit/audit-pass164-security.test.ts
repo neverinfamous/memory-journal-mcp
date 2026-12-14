@@ -14,7 +14,7 @@ import {
 } from '../../src/handlers/resources/core/briefing/system-section-helpers.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-security.js'
-import type { ToolContext } from '../../src/handlers/tools/types.js'
+import type { ToolContext } from '../../src/types/index.js'
 import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
 
 describe('Pass 164 security audit regressions', () => {

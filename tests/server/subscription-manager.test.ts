@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { SubscriptionManager } from '../../src/server/subscription-manager.js'
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { McpServer } from '@modelcontextprotocol/server'
+
+type Server = McpServer['server']
 
 describe('SubscriptionManager', () => {
     let manager: SubscriptionManager
