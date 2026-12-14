@@ -7,7 +7,7 @@ import {
     resolveCliReadScope,
     writeSafeCliOutputFile,
 } from './db-helper.js'
-import { formatCliError } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 export const visualizeSchema = visualizeOptionsSchema
 
@@ -27,26 +27,28 @@ const REL_SYMBOLS: Record<string, string> = {
     caused: '-.->',
 }
 
+function sanitizeMermaidText(raw: string): string {
+    return stripAnsiAndControlChars(raw, { preserveNewlines: false })
+        .replace(/[\r\n`]+/g, ' ')
+        .replace(/"/g, "'")
+        .replace(/\[/g, '(')
+        .replace(/\]/g, ')')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+}
+
 function renderMermaidNode(node: GraphNode): string {
     const rawContent =
         typeof node.metadata?.['content'] === 'string' ? node.metadata['content'] : ''
     if (rawContent === '') {
-        const safeLabel = node.label
-            .slice(0, 50)
-            .replace(/[\r\n`]+/g, ' ')
-            .replace(/"/g, "'")
-            .replace(/\[/g, '(')
-            .replace(/\]/g, ')')
+        const safeLabel = sanitizeMermaidText(node.label.slice(0, 50))
         return `    E${String(node.id)}["#${String(node.id)}: ${safeLabel}"]`
     }
-    let contentPreview = rawContent
-        .slice(0, MERMAID_CONTENT_PREVIEW_LENGTH)
-        .replace(/[\r\n`]+/g, ' ')
+    let contentPreview = sanitizeMermaidText(rawContent.slice(0, MERMAID_CONTENT_PREVIEW_LENGTH))
     if (rawContent.length > MERMAID_CONTENT_PREVIEW_LENGTH) {
         contentPreview += '...'
     }
-    contentPreview = contentPreview.replace(/"/g, "'").replace(/\[/g, '(').replace(/\]/g, ')')
-    const entryTypeShort = node.group.slice(0, 20).replace(/[\r\n`"]+/g, ' ')
+    const entryTypeShort = sanitizeMermaidText(node.group.slice(0, 20))
     return `    E${String(node.id)}["#${String(node.id)}: ${contentPreview}<br/>${entryTypeShort}"]`
 }
 
@@ -68,7 +70,10 @@ function renderMermaid(graph: RelationshipGraph): string {
         mermaidLines.push(...graph.nodes.map(renderMermaidNode), '')
         for (const edge of graph.edges) {
             const arrow = Object.hasOwn(REL_SYMBOLS, edge.type) ? (REL_SYMBOLS[edge.type] ?? '-->') : '-->'
-            const safeEdgeType = edge.type.replace(/[\r\n`|]+/g, '_')
+            const safeEdgeType = stripAnsiAndControlChars(edge.type, { preserveNewlines: false })
+                .replace(/[\r\n`|]+/g, '_')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
             mermaidLines.push(`    E${String(edge.from)} ${arrow}|${safeEdgeType}| E${String(edge.to)}`)
         }
         mermaidLines.push('', ...graph.nodes.map(renderMermaidStyle))
@@ -109,7 +114,7 @@ export async function visualizeAction(options: z.infer<typeof visualizeSchema>, 
                     ) + '\n'
                 )
             } else {
-                process.stderr.write(`Visualization written to ${outPath}\n`)
+                process.stdout.write(`Visualization written to ${formatCliError(outPath)}\n`)
             }
         } else if (options.json === true) {
             process.stdout.write(

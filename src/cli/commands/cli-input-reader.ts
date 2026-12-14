@@ -1,7 +1,9 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import { ValidationError } from '../../types/errors.js'
 import { hasUnsafeAdsColon, hasWinReservedDeviceSegment } from '../../utils/path-safety.js'
 import { CliExitError } from './db-core.js'
+import { formatCliError } from './cli-output.js'
 
 /** Maximum CLI input file / stdin size (2 MiB) to prevent memory exhaustion or device hangs. */
 export const MAX_CLI_INPUT_BYTES = 2 * 1024 * 1024
@@ -43,6 +45,18 @@ export function readBoundedCliInputFile(
     const trimmed = rawPath.trim()
     assertSyntacticallySafeCliPath(trimmed, flagName)
 
+    const resolvedDir = path.dirname(path.resolve(trimmed))
+    let cur = resolvedDir
+    while (true) {
+        const dirStat = fs.lstatSync(cur, { throwIfNoEntry: false })
+        if (dirStat?.isSymbolicLink()) {
+            throw new ValidationError(`${flagName} ancestor directory cannot be a symlink: ${cur}`)
+        }
+        const parent = path.dirname(cur)
+        if (parent === cur) break
+        cur = parent
+    }
+
     const lstat = fs.lstatSync(trimmed, { throwIfNoEntry: false })
     if (lstat === undefined) {
         throw new ValidationError(`File not found for ${flagName}: ${trimmed}`)
@@ -59,13 +73,21 @@ export function readBoundedCliInputFile(
     }
 
     const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
-    const fd = fs.openSync(trimmed, openFlags)
+    let fd: number
+    try {
+        fd = fs.openSync(trimmed, openFlags)
+    } catch (err: unknown) {
+        throw new ValidationError(`Failed to open ${flagName}: ${formatCliError(err)}`)
+    }
     try {
         const fstat = fs.fstatSync(fd)
         if (!fstat.isFile() || fstat.size > maxBytes) {
             throw new ValidationError(
                 `${flagName} failed regular-file or ${String(maxBytes)}-byte size check.`
             )
+        }
+        if (lstat.ino !== 0 && fstat.ino !== 0 && (lstat.dev !== fstat.dev || lstat.ino !== fstat.ino)) {
+            throw new ValidationError(`${flagName} changed during open; aborting read.`)
         }
         const buf = Buffer.allocUnsafe(Math.min(maxBytes + 1, 16_384))
         const chunks: Buffer[] = []
@@ -94,6 +116,7 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
     let hasInput = false
     let idleTimeoutId: ReturnType<typeof setTimeout> | undefined
     let totalTimeoutId: ReturnType<typeof setTimeout> | undefined
+    let settled = false
     return await new Promise<string>((resolve, reject) => {
         const cleanup = (): void => {
             if (idleTimeoutId !== undefined) clearTimeout(idleTimeoutId)
@@ -104,8 +127,10 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
             process.stdin.pause()
         }
         const failStdin = (err: Error, stderrMsg?: string): void => {
+            if (settled) return
+            settled = true
             cleanup()
-            if (stderrMsg !== undefined) process.stderr.write(stderrMsg)
+            if (stderrMsg !== undefined) process.stderr.write(formatCliError(stderrMsg))
             reject(err)
         }
         const resetIdleTimer = (): void => {
@@ -121,6 +146,7 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
             idleTimeoutId.unref()
         }
         const onData = (chunk: string | Buffer): void => {
+            if (settled) return
             hasInput = true
             const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk
             totalBytes += buf.length
@@ -136,8 +162,10 @@ export async function readPipedStdinWithTimeout(): Promise<string> {
             resetIdleTimer()
         }
         const onEnd = (): void => {
+            if (settled) return
+            settled = true
             cleanup()
-            resolve(Buffer.concat(chunks, totalBytes).toString('utf8'))
+            resolve(Buffer.concat(chunks, totalBytes).toString('utf8').replace(/^\uFEFF/, ''))
         }
         const onError = (err: Error): void => {
             failStdin(err)

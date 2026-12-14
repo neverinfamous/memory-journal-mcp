@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import * as fsPromises from 'node:fs/promises'
 import * as path from 'node:path'
@@ -159,7 +160,7 @@ export async function assertSafeCliOutputFile(
     return resolvedPath
 }
 
-/** Validate, safely open with `O_NOFOLLOW` + `0o600`, verify regular file, and write CLI text output. */
+/** Validate, atomically write to a `0o600` temp file (`O_EXCL`), and rename onto `safePath`. */
 export async function writeSafeCliOutputFile(
     rawPath: string,
     flagName: string,
@@ -167,21 +168,32 @@ export async function writeSafeCliOutputFile(
 ): Promise<string> {
     const safePath = await assertSafeCliOutputFile(rawPath, flagName)
     await fsPromises.mkdir(path.dirname(safePath), { recursive: true, mode: 0o700 })
-    const flags =
-        fsConstants.O_WRONLY |
-        fsConstants.O_CREAT |
-        fsConstants.O_TRUNC |
-        (fsConstants.O_NOFOLLOW ?? 0)
-    const handle = await fsPromises.open(safePath, flags, 0o600)
     try {
-        const stat = await handle.stat()
-        if (!stat.isFile()) {
-            throw new Error(`Refusing to write non-regular file: ${safePath}`)
+        const existing = await fsPromises.lstat(safePath)
+        if (existing.isSymbolicLink() || !existing.isFile()) {
+            throw new Error(`Refusing to overwrite symlink or non-regular file: ${safePath}`)
         }
+    } catch (err: unknown) {
+        if (getErrnoCode(err) !== 'ENOENT') throw err
+    }
+
+    const tmpPath = `${safePath}.${crypto.randomUUID()}.tmp`
+    const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL
+    const handle = await fsPromises.open(tmpPath, flags, 0o600)
+    let renamed = false
+    try {
         await handle.writeFile(content, 'utf-8')
-        await handle.chmod(0o600).catch(() => undefined)
+        if (process.platform !== 'win32') {
+            await handle.chmod(0o600)
+        }
+        await handle.close()
+        await fsPromises.rename(tmpPath, safePath)
+        renamed = true
         return safePath
     } finally {
-        await handle.close()
+        await handle.close().catch(() => undefined)
+        if (!renamed) {
+            await fsPromises.unlink(tmpPath).catch(() => undefined)
+        }
     }
 }

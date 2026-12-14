@@ -5,6 +5,7 @@
  */
 
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
+import { stripAnsiAndControlChars } from './commands/cli-output.js'
 
 const SENSITIVE_KEY_FRAGMENTS = [
     'token',
@@ -24,8 +25,11 @@ const SENSITIVE_KEY_FRAGMENTS = [
     'connectionstring',
 ] as const
 
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const MAX_CONFIG_CLONE_DEPTH = 32
+
 const REDACTED_FLAG_VALUE_RE =
-    /(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]{1,32}[-_]){0,4}(?:token|secret|password|passphrase|key|auth|webhook|issuer)(?:[-_][a-z0-9]{1,32}){0,4}(?:=|\s+))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi
+    /(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]{1,32}[-_]){0,4}(?:token|secret|password|passphrase|key|auth|webhook|issuer|credential|private|cookie|bearer|dsn|connectionstring)(?:[-_][a-z0-9]{1,32}){0,4}(?:=|\s+))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -33,46 +37,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function redactScalarString(value: string, keySensitive: boolean): string {
     if (keySensitive && value.length > 0) return '[REDACTED]'
-    return sanitizeErrorForLogging(value.replace(REDACTED_FLAG_VALUE_RE, '$1[REDACTED]'))
+    const cleaned = stripAnsiAndControlChars(value, { preserveNewlines: true })
+    return sanitizeErrorForLogging(cleaned.replace(REDACTED_FLAG_VALUE_RE, '$1[REDACTED]'))
 }
 
-function maskSensitiveArray(items: unknown[], parentKeySensitive: boolean): void {
-    for (let i = 0; i < items.length; i++) {
-        const item = items[i]
-        if (typeof item === 'string') {
-            items[i] = redactScalarString(item, parentKeySensitive)
-        } else if (Array.isArray(item)) {
-            maskSensitiveArray(item, parentKeySensitive)
-        } else if (isRecord(item)) {
-            maskSensitive(item, parentKeySensitive)
-        }
+function cloneAndRedactValue(value: unknown, parentKeySensitive: boolean, depth: number): unknown {
+    if (depth > MAX_CONFIG_CLONE_DEPTH) return '[TRUNCATED]'
+    if (typeof value === 'string') return redactScalarString(value, parentKeySensitive)
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null
+    if (typeof value === 'boolean' || value === null) return value
+    if (typeof value === 'bigint') return value.toString()
+    if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null
+    if (Array.isArray(value)) {
+        return value.map((item) => cloneAndRedactValue(item, parentKeySensitive, depth + 1))
     }
-}
-
-function maskSensitive(obj: Record<string, unknown>, parentKeySensitive = false): void {
-    for (const key of Object.keys(obj)) {
-        if (!Object.hasOwn(obj, key) || key === '__proto__' || key === 'constructor' || key === 'prototype') {
-            continue
+    if (isRecord(value)) {
+        const out: Record<string, unknown> = {}
+        Object.setPrototypeOf(out, null)
+        for (const key of Object.keys(value)) {
+            if (!Object.hasOwn(value, key) || FORBIDDEN_PROTO_KEYS.has(key)) continue
+            const propVal = value[key]
+            if (propVal === undefined || typeof propVal === 'function' || typeof propVal === 'symbol') {
+                continue
+            }
+            const lowerKey = key.toLowerCase()
+            const keySensitive =
+                parentKeySensitive || SENSITIVE_KEY_FRAGMENTS.some((f) => lowerKey.includes(f))
+            out[key] = cloneAndRedactValue(propVal, keySensitive, depth + 1)
         }
-        const lowerKey = key.toLowerCase()
-        const keySensitive =
-            parentKeySensitive || SENSITIVE_KEY_FRAGMENTS.some((f) => lowerKey.includes(f))
-        const value = obj[key]
-        if (typeof value === 'string') {
-            obj[key] = redactScalarString(value, keySensitive)
-        } else if (Array.isArray(value)) {
-            maskSensitiveArray(value, keySensitive)
-        } else if (isRecord(value)) {
-            maskSensitive(value, keySensitive)
-        }
+        return out
     }
+    return undefined
 }
 
-/** Deep-copy `config` via JSON and redact string values under sensitive-looking keys. */
+/** Deep-copy `config` into null-prototype records and redact string values under sensitive-looking keys. */
 export function redactConfig(config: unknown): unknown {
-    const copy: unknown = JSON.parse(JSON.stringify(config ?? {}))
-    if (isRecord(copy)) maskSensitive(copy)
-    return copy
+    return cloneAndRedactValue(config ?? {}, false, 0)
 }
 
 /** Write the redacted configuration to stdout and exit successfully. */

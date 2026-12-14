@@ -1,17 +1,12 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { RelationshipType, ToolHandlerConfig } from '../../types/index.js'
 import { z } from 'zod'
-import { ValidationError, AuthorizationError } from '../../types/errors.js'
+import { AuthorizationError, ValidationError } from '../../types/errors.js'
 import type { CliCommandLike } from '../../utils/config-resolver.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { CliExitError } from './db-core.js'
 import { resolveEntryAnchors } from '../../handlers/tools/core/entry-anchors.js'
 import { linkRequestedRelationships } from '../../handlers/tools/relationship-linking.js'
-import {
-    extractUpdateEntryCliOptions,
-    prepareCliEntryUpdate,
-    validateCliUpdateArgsAndTarget,
-} from './entry-update-helpers.js'
 import { formatCliError } from './cli-output.js'
 import {
     getDb,
@@ -24,7 +19,6 @@ import {
 import {
     applyCliEntryFlagAliases,
     extractHealedEntryOptions,
-    firstNonBlankString,
     validateCliEntryContent,
     type HealedEntryOptions,
 } from './entry-payload-helpers.js'
@@ -34,8 +28,9 @@ import {
 } from './entry-link-helpers.js'
 
 export { getDb, parseContent, parseFrontmatter, buildEntryPayload, type EntryPayload }
+export { updateEntryAction } from './entry-update-action.js'
 
-function handleCliEntryError(e: unknown, actionLabel: 'create' | 'update'): number {
+export function handleCliEntryError(e: unknown, actionLabel: 'create' | 'update'): number {
     if (e instanceof CliExitError) {
         return e.exitCode
     }
@@ -43,7 +38,7 @@ function handleCliEntryError(e: unknown, actionLabel: 'create' | 'update'): numb
         const issues = e.issues
         if (issues.length > 0) {
             process.stderr.write(
-                `Validation Error:\n${issues.map((err) => `- ${err.path.join('.')}: ${err.message}`).join('\n')}\n`
+                `Validation Error:\n${issues.map((err) => `- ${formatCliError(err.path.join('.'))}: ${formatCliError(err.message)}`).join('\n')}\n`
             )
         } else {
             process.stderr.write(`Validation Error:\n${formatCliError(e)}\n`)
@@ -85,7 +80,7 @@ async function loadCliEntryContentAndPayload(
 
 const LINK_WARNING_RE = /-> #(\d+) was not created: ([\s\S]+)$/
 
-function linkCliEntryRelationships(
+export function linkCliEntryRelationships(
     db: IDatabaseAdapter,
     entryId: number,
     payload: EntryPayload,
@@ -119,7 +114,7 @@ function linkCliEntryRelationships(
     })
 }
 
-function writeCliEntryResult(
+export function writeCliEntryResult(
     entry: { id: number; version?: number | undefined },
     linkFailures: { target_id: number; error: string }[],
     jsonOutput: boolean | undefined,
@@ -142,10 +137,10 @@ function writeCliEntryResult(
     } else {
         const versionSuffix =
             verb === 'updated' && entry.version !== undefined ? ` to version ${String(entry.version)}` : ''
-        process.stderr.write(`Successfully ${verb} entry #${String(entry.id)}${versionSuffix}\n`)
+        process.stdout.write(`Successfully ${verb} entry #${String(entry.id)}${versionSuffix}\n`)
         for (const failure of linkFailures) {
             process.stderr.write(
-                `Warning: entry #${String(entry.id)} was ${verb}, but linking to #${String(failure.target_id)} failed: ${failure.error}\n`
+                `Warning: entry #${String(entry.id)} was ${verb}, but linking to #${String(failure.target_id)} failed: ${formatCliError(failure.error)}\n`
             )
         }
     }
@@ -282,7 +277,7 @@ function isCliCommandLike(val: unknown): val is CliCommandLike {
     )
 }
 
-function extractCliCommandAndRawOptions(
+export function extractCliCommandAndRawOptions(
     args: unknown[],
     fallbackName: string
 ): { command: CliCommandLike; rawOptions: unknown; restArgs: unknown[] } {
@@ -297,7 +292,13 @@ function extractCliCommandAndRawOptions(
 
 export async function createEntryAction(...args: unknown[]): Promise<void> {
     const { command, rawOptions, restArgs } = extractCliCommandAndRawOptions(args, 'create')
-    const options = extractHealedEntryOptions(rawOptions)
+    let options: HealedEntryOptions
+    try {
+        options = extractHealedEntryOptions(rawOptions)
+    } catch (e) {
+        const exitCode = handleCliEntryError(e, 'create')
+        process.exit(exitCode)
+    }
     applyCliEntryFlagAliases(options, restArgs)
     const exitCode = await runCreateEntry(options, command)
     if (exitCode !== undefined) process.exit(exitCode)
@@ -322,146 +323,4 @@ export async function createEntryFromFileInProcess(options: {
     }
     const exitCode = await runCreateEntry(healedOptions, stubCommand, true)
     return exitCode ?? 0
-}
-
-function buildUpdatedEntryPayload(
-    options: HealedEntryOptions,
-    config: ToolHandlerConfig,
-    rawContent: string,
-    trimmedTargetWs: string | undefined,
-    existingWorkspaceId: string | undefined
-): { content: string; payload: EntryPayload; metaSourceWs: string | undefined } {
-    const { frontmatter, body } = parseFrontmatter(rawContent)
-    let content = body
-    if (options.title && !content.startsWith('# ')) {
-        content = `# ${options.title}\n\n${content}`
-    }
-    validateCliEntryContent(content)
-    const metadata = { ...frontmatter, ...parseMetadata(options.metadata) }
-    const metaSourceWs = firstNonBlankString(
-        metadata['workspace_id'],
-        metadata['workspaceId'],
-        metadata['workspace']
-    )
-    if (metaSourceWs === '*') {
-        throw new ValidationError(
-            "workspace_id '*' cannot be used to update an entry. Pass a concrete workspace.",
-            { workspaceId: '*' }
-        )
-    }
-    const effectiveOptions =
-        trimmedTargetWs !== undefined
-            ? {
-                  ...options,
-                  workspaceId: trimmedTargetWs,
-                  workspace: trimmedTargetWs,
-                  workspace_id: trimmedTargetWs,
-              }
-            : options
-    const effectiveMetadata =
-        trimmedTargetWs !== undefined
-            ? { ...metadata, workspace_id: trimmedTargetWs, workspace: trimmedTargetWs }
-            : metadata
-    const payload = buildEntryPayload(
-        effectiveOptions,
-        effectiveMetadata,
-        config,
-        content,
-        existingWorkspaceId
-    )
-    return { content, payload, metaSourceWs }
-}
-
-async function enforceCliUpdateTeamPermissions(
-    db: IDatabaseAdapter,
-    config: ToolHandlerConfig,
-    entryId: number,
-    existingEntry: ReturnType<IDatabaseAdapter['getEntryById']>,
-    trimmedTargetWs: string | undefined,
-    rawWorkspaceOpt: string | undefined
-): Promise<void> {
-    const [{ enforceCliTeamRbac }, { checkSingleTeamOwnership }] = await Promise.all([
-        import('./db-helper.js'),
-        import('../../handlers/tools/team/admin-tools/ownership-helper.js'),
-    ])
-    enforceCliTeamRbac(db, config, 'member', existingEntry?.workspaceId ?? trimmedTargetWs ?? rawWorkspaceOpt)
-    if (
-        trimmedTargetWs !== undefined &&
-        existingEntry?.workspaceId !== undefined &&
-        existingEntry.workspaceId.toLowerCase() !== trimmedTargetWs.toLowerCase()
-    ) {
-        enforceCliTeamRbac(db, config, 'member', trimmedTargetWs)
-    }
-    if (existingEntry !== null && existingEntry !== undefined) {
-        const denied = checkSingleTeamOwnership(db, { db, teamDb: db, config }, entryId, 'modify', existingEntry.workspaceId)
-        if (denied !== null) throw new AuthorizationError(String(denied['error']))
-    }
-}
-
-export async function updateEntryAction(...args: unknown[]): Promise<void> {
-    const { command, rawOptions, restArgs } = extractCliCommandAndRawOptions(args, 'update')
-    const options = extractUpdateEntryCliOptions(rawOptions)
-    applyCliEntryFlagAliases(options, restArgs)
-    const { db, config } = await getDb(options, command)
-    let exitCode: number | undefined
-    try {
-        const { entryId, version, rawWorkspaceOpt, trimmedTargetWs } = validateCliUpdateArgsAndTarget(options)
-        const existingEntry = db.getEntryById(entryId, '*')
-        if (options.team === true) {
-            await enforceCliUpdateTeamPermissions(db, config, entryId, existingEntry, trimmedTargetWs, rawWorkspaceOpt)
-        }
-        if (existingEntry === null) {
-            process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
-            throw new CliExitError(1)
-        }
-        const rawContent =
-            options.file === undefined &&
-            options.content === undefined &&
-            existingEntry?.content !== undefined
-                ? existingEntry.content
-                : await parseContent(options)
-        const { content, payload, metaSourceWs } = buildUpdatedEntryPayload(
-            options,
-            config,
-            rawContent,
-            trimmedTargetWs,
-            existingEntry?.workspaceId
-        )
-        const updates = await prepareCliEntryUpdate({
-            entryId,
-            version,
-            existingEntry,
-            rawWorkspaceOpt,
-            trimmedTargetWs,
-            metaSourceWs,
-            content,
-            payload,
-            config,
-            db,
-            isTeam: Boolean(options.team),
-        })
-        const result = db.updateEntry(entryId, updates)
-        if (result === null) {
-            process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
-            throw new CliExitError(1)
-        }
-        const effectiveProjectNumber =
-            typeof result.projectNumber === 'number' && result.projectNumber > 0
-                ? result.projectNumber
-                : payload.projectNumber
-        const linkFailures = linkCliEntryRelationships(
-            db,
-            entryId,
-            payload,
-            result.workspaceId ?? payload.workspaceId,
-            effectiveProjectNumber
-        )
-        db.flushSave()
-        writeCliEntryResult(result, linkFailures, options.json, 'updated')
-    } catch (e) {
-        exitCode = handleCliEntryError(e, 'update')
-    } finally {
-        db.close()
-    }
-    if (exitCode !== undefined) process.exit(exitCode)
 }

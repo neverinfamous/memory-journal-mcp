@@ -9,6 +9,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { z } from 'zod'
 import { fileURLToPath } from 'node:url'
 import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
 import { normalizeAuditRepoPath } from '../../handlers/tools/audit-trust-paths.js'
@@ -53,6 +54,9 @@ function isEncryptedSqliteFile(dbPath: string): boolean {
         return false
     }
     try {
+        if (!fs.fstatSync(fd).isFile()) {
+            return false
+        }
         const header = Buffer.alloc(16)
         const bytesRead = fs.readSync(fd, header, 0, 16, 0)
         return bytesRead === 16 && !header.equals(SQLITE_PLAIN_HEADER)
@@ -176,7 +180,8 @@ function discoverDefaultConfigPath(cwd: string): string {
         path.join(home, '.memory-journal', 'config.json'),
     ]
     for (const cand of candidates) {
-        if (fs.lstatSync(cand, { throwIfNoEntry: false }) !== undefined) return cand
+        const stat = fs.lstatSync(cand, { throwIfNoEntry: false })
+        if (stat !== undefined && !stat.isSymbolicLink() && stat.isFile()) return cand
     }
     return resolveRegistryConfigPath()
 }
@@ -323,7 +328,11 @@ export async function resolveStagedAuditTrustInProcess(
         try {
             const db = new DatabaseAdapter(dbPath)
             try {
-                await db.initialize()
+                try {
+                    await db.initialize()
+                } finally {
+                    restoreCipherEnv()
+                }
                 const latestId = db.getLatestAuditRunId(workspaceId)
                 if (latestId === null) {
                     return {
@@ -377,25 +386,34 @@ async function readBoundedStdin(): Promise<string> {
     return Buffer.concat(chunks).toString('utf-8')
 }
 
+const STDIN_AUDIT_TRUST_REQUEST_SCHEMA = z
+    .object({
+        cwd: z.string().trim().min(1).max(4096),
+        workspaceId: z.string().max(255).optional(),
+        projectNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+        configPath: z.string().max(4096).optional(),
+        stagedPaths: z.array(z.string().max(4096)).max(5000).optional(),
+        modifiedPaths: z.array(z.string().max(4096)).max(5000).optional(),
+    })
+    .strict()
+
 async function runStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
-        const parsed: unknown = JSON.parse(raw)
-        if (!isRecord(parsed) || typeof parsed['cwd'] !== 'string' || parsed['cwd'].trim() === '') {
+        const parsedJson: unknown = JSON.parse(raw)
+        const validated = STDIN_AUDIT_TRUST_REQUEST_SCHEMA.safeParse(parsedJson)
+        if (!validated.success) {
             process.stdout.write(`${JSON.stringify(fallbackResult())}\n`)
             return
         }
+        const p = validated.data
         const res = await resolveStagedAuditTrustInProcess({
-            cwd: parsed['cwd'],
-            ...(typeof parsed['workspaceId'] === 'string' ? { workspaceId: parsed['workspaceId'] } : {}),
-            ...(typeof parsed['projectNumber'] === 'number' ? { projectNumber: parsed['projectNumber'] } : {}),
-            ...(typeof parsed['configPath'] === 'string' ? { configPath: parsed['configPath'] } : {}),
-            ...(Array.isArray(parsed['stagedPaths'])
-                ? { stagedPaths: parsed['stagedPaths'].filter((x): x is string => typeof x === 'string') }
-                : {}),
-            ...(Array.isArray(parsed['modifiedPaths'])
-                ? { modifiedPaths: parsed['modifiedPaths'].filter((x): x is string => typeof x === 'string') }
-                : {}),
+            cwd: p.cwd,
+            ...(p.workspaceId !== undefined ? { workspaceId: p.workspaceId } : {}),
+            ...(p.projectNumber !== undefined ? { projectNumber: p.projectNumber } : {}),
+            ...(p.configPath !== undefined ? { configPath: p.configPath } : {}),
+            ...(p.stagedPaths !== undefined ? { stagedPaths: p.stagedPaths } : {}),
+            ...(p.modifiedPaths !== undefined ? { modifiedPaths: p.modifiedPaths } : {}),
         })
         process.stdout.write(`${JSON.stringify(res)}\n`)
     } catch {

@@ -154,48 +154,51 @@ function buildExecToolConfig(
     return customToolHandlerConfig
 }
 
-async function cleanupExecResources(context: ServerContext): Promise<void> {
-    try {
-        context.runtime.stopBackgroundTasks?.()
-    } catch {
-        // best-effort timer teardown
-    }
-    try {
-        context.configManager.close()
-    } catch {
-        // best-effort config watcher teardown
-    }
-    if (context.runtime.auditLogger) {
+async function cleanupExecResources(context: ServerContext): Promise<boolean> {
+    let teardownFailed = false
+    const runStep = (name: string, fn: () => void): void => {
         try {
-            await context.runtime.auditLogger.close()
-        } catch {
-            // best-effort audit logger teardown
+            fn()
+        } catch (err: unknown) {
+            teardownFailed = true
+            process.stderr.write(`Exec teardown warning (${name}): ${formatCliError(err)}\n`)
         }
+    }
+    const runAsyncStep = async (name: string, fn: () => Promise<void>): Promise<void> => {
+        try {
+            await fn()
+        } catch (err: unknown) {
+            teardownFailed = true
+            process.stderr.write(`Exec teardown warning (${name}): ${formatCliError(err)}\n`)
+        }
+    }
+
+    runStep('stopBackgroundTasks', () => {
+        context.runtime.stopBackgroundTasks?.()
+    })
+    runStep('configManager.close', () => {
+        context.configManager.close()
+    })
+    if (context.runtime.auditLogger) {
+        const auditLogger = context.runtime.auditLogger
+        await runAsyncStep('auditLogger.close', () => auditLogger.close())
     }
     if (context.activeMetricsPath) {
-        try {
-            await context.runtime.metrics.saveToFile(context.activeMetricsPath)
-        } catch {
-            // best-effort metrics flush
-        }
+        const metricsPath = context.activeMetricsPath
+        await runAsyncStep('metrics.saveToFile', () => context.runtime.metrics.saveToFile(metricsPath))
     }
     await flushAgentIssues().catch(() => undefined)
-    try {
+    runStep('disposeCodemodeResources', () => {
         disposeCodemodeResources()
-    } catch {
-        // best-effort codemode worker teardown
-    }
-    await teardownVectorManagers(context.runtime)
-    try {
+    })
+    await runAsyncStep('teardownVectorManagers', () => teardownVectorManagers(context.runtime))
+    runStep('closeServerResources', () => {
         closeServerResources([context.db, context.testDb, context.teamDb, context.testTeamDb])
-    } catch {
-        // best-effort db close
-    }
-    try {
+    })
+    runStep('closeCrossTeamAdapters', () => {
         closeCrossTeamAdapters()
-    } catch {
-        // best-effort cross-team db close
-    }
+    })
+    return teardownFailed
 }
 
 export async function execAction(scriptPath: string, options: ExecOptions, command: Command): Promise<void> {
@@ -207,6 +210,17 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
     const context = await initializeDependencies(serverOptions)
 
     let exitCode = 0
+    let shuttingDown = false
+    const onSignal = (): void => {
+        if (shuttingDown) return
+        shuttingDown = true
+        void cleanupExecResources(context).then((teardownFailed) => {
+            process.exit(teardownFailed ? 1 : 0)
+        })
+    }
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
+
     try {
         const customToolHandlerConfig = buildExecToolConfig(
             context,
@@ -241,7 +255,14 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
         process.stderr.write(`Execution failed: ${formatCliError(error)}\n`)
         exitCode = 1
     } finally {
-        await cleanupExecResources(context)
+        process.off('SIGINT', onSignal)
+        process.off('SIGTERM', onSignal)
+        if (!shuttingDown) {
+            const teardownFailed = await cleanupExecResources(context)
+            if (teardownFailed) exitCode = 1
+        }
     }
-    process.exit(exitCode)
+    if (!shuttingDown) {
+        process.exit(exitCode)
+    }
 }

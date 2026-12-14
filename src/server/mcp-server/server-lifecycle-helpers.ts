@@ -16,7 +16,6 @@ import type { ServerOptions } from './types.js'
 import {
     buildHttpTransportConfig,
     logShutdownError,
-    runShutdownStep,
     teardownVectorManagers,
 } from './core-helpers.js'
 import { resolveActiveBriefingConfig } from './tool-registration/register-tools-helpers.js'
@@ -42,38 +41,49 @@ export async function executeGracefulShutdown(params: GracefulShutdownParams): P
         activeMetricsPath,
         closeDatabases,
     } = params
+    let teardownFailed = false
+    const runCheckedStep = async (stepName: string, fn: () => Promise<void> | void): Promise<void> => {
+        try {
+            await fn()
+        } catch (err: unknown) {
+            teardownFailed = true
+            logShutdownError(`${label} (${stepName})`, err)
+        }
+    }
     try {
         logger.info('Shutting down...', { module: 'McpServer' })
-        runtime.stopBackgroundTasks?.()
-        configManager.close()
+        await runCheckedStep('stop background tasks', () => {
+            runtime.stopBackgroundTasks?.()
+        })
+        await runCheckedStep('config manager close', () => {
+            configManager.close()
+        })
         if (shutdownMetrics) {
-            await shutdownMetrics().catch((err: unknown) => {
-                logger.debug('Error shutting down metrics server', {
-                    module: 'McpServer',
-                    error: String(err),
-                })
-            })
+            await runCheckedStep('metrics server shutdown', shutdownMetrics)
         }
         if (stopHttpTransport) {
-            await runShutdownStep('http transport stop', stopHttpTransport)
+            await runCheckedStep('http transport stop', stopHttpTransport)
         }
-        await runShutdownStep('audit log close', async () => {
+        await runCheckedStep('audit log close', async () => {
             if (runtime.auditLogger) await runtime.auditLogger.close()
         })
         if (activeMetricsPath) {
-            await runShutdownStep('metrics save', () =>
+            await runCheckedStep('metrics save', () =>
                 runtime.metrics.saveToFile(activeMetricsPath)
             )
         }
     } catch (error: unknown) {
+        teardownFailed = true
         logShutdownError(label, error)
     } finally {
         params.detachSignals?.()
         await flushAgentIssues().catch(() => undefined)
-        await teardownVectorManagers(runtime)
-        closeDatabases()
-        // [INTENT] Preserve any non-zero exit code set earlier instead of forcing 0.
-        const code = typeof process.exitCode === 'number' ? process.exitCode : 0
+        await runCheckedStep('vector manager teardown', () => teardownVectorManagers(runtime))
+        await runCheckedStep('database close', () => {
+            closeDatabases()
+        })
+        // [INTENT] Preserve any non-zero exit code set earlier, and fail closed (1) if teardown errored.
+        const code = teardownFailed ? 1 : typeof process.exitCode === 'number' ? process.exitCode : 0
         process.exit(code)
     }
 }

@@ -15,6 +15,40 @@ export const UNKNOWN_RECORD_SCHEMA = z.record(z.string(), z.unknown())
 export const relationTypeSchema = z.enum(RELATIONSHIP_TYPES)
 export const entryTypeSchema = z.enum(ENTRY_TYPES)
 
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+export function createNullProtoRecord(): Record<string, unknown> {
+    const out: Record<string, unknown> = {}
+    Object.setPrototypeOf(out, null)
+    return out
+}
+
+export function sanitizeProtoSafeRecord(obj: Record<string, unknown>, depth = 0): Record<string, unknown> {
+    if (depth > 16) return createNullProtoRecord()
+    const out = createNullProtoRecord()
+    for (const key of Object.keys(obj)) {
+        if (!Object.hasOwn(obj, key) || FORBIDDEN_PROTO_KEYS.has(key)) continue
+        const val = obj[key]
+        if (Array.isArray(val)) {
+            out[key] = val.map((item: unknown): unknown => {
+                if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
+                    const itemRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
+                    return itemRec.success ? sanitizeProtoSafeRecord(itemRec.data, depth + 1) : item
+                }
+                return item
+            })
+        } else if (typeof val === 'object' && val !== null) {
+            const valRec = UNKNOWN_RECORD_SCHEMA.safeParse(val)
+            if (valRec.success) {
+                out[key] = sanitizeProtoSafeRecord(valRec.data, depth + 1)
+            }
+        } else {
+            out[key] = val
+        }
+    }
+    return out
+}
+
 const PASSED_STATUSES = ['passed', 'pass', 'success', 'ok', 'validated', 'valid', 'verified', 'true', '1']
 const FAILED_STATUSES = ['failed', 'fail', 'error', 'failing', 'false', '0']
 const NONE_STATUSES = ['none', 'null', 'undefined', 'skip', 'skipped', 'unknown', 'pending']

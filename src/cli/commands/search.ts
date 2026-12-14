@@ -63,7 +63,9 @@ export async function searchAction(query: string | undefined, options: z.infer<t
         failed = true
         process.stderr.write(`Search failed: ${formatCliError(e)}\n`)
     } finally {
-        await vectorManager?.dispose().catch(() => undefined)
+        await vectorManager?.dispose().catch((err: unknown) => {
+            process.stderr.write(`Warning: failed to dispose vector manager: ${formatCliError(err)}\n`)
+        })
         db.close()
     }
     if (failed) {

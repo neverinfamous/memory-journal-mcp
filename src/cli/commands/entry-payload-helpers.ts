@@ -53,14 +53,16 @@ export function extractLooseCliOptions<T extends z.ZodRawShape>(
     if (parsed.success) {
         return parsed.data
     }
-    const cleaned: Record<string, unknown> = { ...raw }
     for (const issue of parsed.error.issues) {
         const key = issue.path[0]
-        if (typeof key === 'string') {
-            Reflect.deleteProperty(cleaned, key)
+        if (key === 'validationStatus' || key === 'validation_status' || key === 'validation') {
+            normalizeValidationStatus(raw[key])
         }
     }
-    return looseSchema.parse(cleaned)
+    const issueMessages = parsed.error.issues
+        .map((issue) => `${issue.path.map(String).join('.')}: ${issue.message}`)
+        .join('; ')
+    throw new ValidationError(`Invalid CLI entry options: ${issueMessages}`)
 }
 
 /** Reject unrecognized CLI validation flags stripped during loose option extraction. */
@@ -236,13 +238,15 @@ export function resolveEntryTypeAndTags(
 function parseStrictPositiveProjectNumber(raw: unknown): number | undefined {
     if (raw === undefined || raw === null) return undefined
     if (typeof raw !== 'string' && typeof raw !== 'number') {
-        throw new Error('Invalid project number. Expected a positive integer.')
+        throw new ValidationError('Invalid project number. Expected a positive integer.')
     }
-    if (typeof raw === 'string' && raw.trim() === '') return undefined
+    if (typeof raw === 'string' && raw.trim() === '') {
+        throw new ValidationError('Invalid project number: cannot be blank.')
+    }
     const canonicalSource = typeof raw === 'string' ? raw.trim().replace(PROJECT_PREFIX_RE, '') : raw
     const parsed = parsePositiveProjectNumber(canonicalSource)
     if (parsed === undefined || (typeof raw === 'string' && !PREFIXED_POSITIVE_INT_RE.test(raw.trim()))) {
-        throw new Error(`Invalid project number '${String(raw)}'. Expected a positive integer.`)
+        throw new ValidationError(`Invalid project number '${String(raw)}'. Expected a positive integer.`)
     }
     return parsed
 }
@@ -303,7 +307,13 @@ function resolveSignificanceType(
         metadata['significance_type'] ??
         metadata['significanceType'] ??
         metadata['significance']
-    if (typeof sigRaw !== 'string' || sigRaw.trim() === '') return undefined
+    if (sigRaw === undefined || sigRaw === null) return undefined
+    if (typeof sigRaw !== 'string' || sigRaw.trim() === '') {
+        const display = typeof sigRaw === 'string' ? sigRaw : typeof sigRaw
+        throw new ValidationError(
+            `Invalid significance_type '${display}'. Expected one of: ${SIGNIFICANCE_TYPES.join(', ')}`
+        )
+    }
     const normalized = normalizeSignificanceValue(sigRaw)
     if (normalized === undefined) return undefined
     const matched = SIGNIFICANCE_TYPES.find((t) => t === normalized)

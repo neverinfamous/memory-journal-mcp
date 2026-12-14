@@ -158,6 +158,26 @@ export function resolveAuthTokenOption(resolver: ConfigResolver): string | undef
     return undefined
 }
 
+export function resolveNonBlankStringOption(
+    resolver: ConfigResolver,
+    cliKey: string,
+    envKey: string
+): string | undefined {
+    const raw = resolver.resolve(cliKey, envKey)
+    if (raw === undefined || raw === null) return undefined
+    if (typeof raw !== 'string') {
+        throw new Error(`Invalid ${cliKey}: expected string, got ${typeof raw}`)
+    }
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+        if (resolver.isCliProvided(cliKey) || resolver.hasConfigFileKey(cliKey)) {
+            throw new Error(`Invalid blank ${cliKey} value.`)
+        }
+        return undefined
+    }
+    return trimmed
+}
+
 export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: CatchConfig): {
     corsOrigins: string[] | undefined
     enableHSTS: boolean
@@ -176,13 +196,13 @@ export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: Ca
         enableHSTS: catchConfig(() => resolver.resolveBool('enableHsts', 'MCP_ENABLE_HSTS') ?? false, false),
         authToken: catchConfig(() => resolveAuthTokenOption(resolver), undefined),
         oauthEnabled: catchConfig(() => resolver.resolveBool('oauthEnabled', 'OAUTH_ENABLED') ?? false, false),
-        oauthIssuer: catchConfig(() => resolver.resolveString('oauthIssuer', 'OAUTH_ISSUER'), undefined),
-        oauthAudience: catchConfig(() => resolver.resolveString('oauthAudience', 'OAUTH_AUDIENCE'), undefined),
+        oauthIssuer: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthIssuer', 'OAUTH_ISSUER'), undefined),
+        oauthAudience: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthAudience', 'OAUTH_AUDIENCE'), undefined),
         oauthJwksUri: catchConfig(() => resolveOAuthJwksUriOption(resolver), undefined),
         oauthClockTolerance: catchConfig(() => resolver.resolveInt('oauthClockTolerance', 'OAUTH_CLOCK_TOLERANCE', 0) ?? 60, 60),
         allowPlaintextLoopbackOAuth: catchConfig(() => resolver.resolveBool('oauthAllowPlaintextLoopback', 'OAUTH_ALLOW_PLAINTEXT_LOOPBACK') ?? false, false),
         trustProxy: catchConfig(() => resolver.resolveBool('trustProxy', 'TRUST_PROXY') ?? false, false),
-        publicOrigin: catchConfig(() => resolver.resolveString('publicOrigin', 'PUBLIC_ORIGIN'), undefined),
+        publicOrigin: catchConfig(() => resolveNonBlankStringOption(resolver, 'publicOrigin', 'PUBLIC_ORIGIN'), undefined),
     }
 }
 

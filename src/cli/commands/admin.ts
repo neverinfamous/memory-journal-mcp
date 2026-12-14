@@ -43,7 +43,7 @@ export async function backupAction(options: z.infer<typeof backupSchema>, comman
         if (options.json === true) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
-            process.stderr.write(`Backup successful: ${result.path} (${String(result.sizeBytes)} bytes)\n`)
+            process.stdout.write(`Backup successful: ${result.path} (${String(result.sizeBytes)} bytes)\n`)
         }
     } catch (e) {
         process.stderr.write(`Backup failed: ${formatCliError(e)}\n`)
@@ -57,6 +57,10 @@ export async function backupAction(options: z.infer<typeof backupSchema>, comman
 }
 
 export async function restoreAction(file: string, options: z.infer<typeof restoreSchema>, command: Command): Promise<void> {
+    if (options.dumpConfig !== true && file.trim() === '') {
+        process.stderr.write('Restore failed: backup file path cannot be blank.\n')
+        process.exit(1)
+    }
     const { db } = await getDb(options, command)
     let exitCode = 0
     try {
@@ -64,7 +68,7 @@ export async function restoreAction(file: string, options: z.infer<typeof restor
         if (options.json === true) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
-            process.stderr.write(`Restore successful from ${result.restoredFrom}. Previous entries: ${String(result.previousEntryCount)}, New entries: ${String(result.newEntryCount)}\n`)
+            process.stdout.write(`Restore successful from ${result.restoredFrom}. Previous entries: ${String(result.previousEntryCount)}, New entries: ${String(result.newEntryCount)}\n`)
         }
     } catch (e) {
         process.stderr.write(`Restore failed: ${formatCliError(e)}\n`)
@@ -86,7 +90,7 @@ export async function vacuumAction(options: z.infer<typeof vacuumSchema>, comman
         if (options.json === true) {
             process.stdout.write(JSON.stringify({ status: 'success', action: 'vacuum' }) + '\n')
         } else {
-            process.stderr.write("Vacuum and optimize successful.\n")
+            process.stdout.write("Vacuum and optimize successful.\n")
         }
     } catch (e) {
         process.stderr.write(`Vacuum failed: ${formatCliError(e)}\n`)
@@ -180,12 +184,12 @@ function printCliPruneResult(
         process.stdout.write(JSON.stringify(result) + '\n')
         return
     }
-    process.stderr.write(`Prune result:\n`)
-    process.stderr.write(`  Archived:     ${String(result.archivedCount)}\n`)
-    process.stderr.write(`  Soft Deleted: ${String(result.prunedCount)}\n`)
-    process.stderr.write(`  Hard Deleted: ${String(result.hardDeletedCount)}\n`)
+    process.stdout.write(`Prune result:\n`)
+    process.stdout.write(`  Archived:     ${String(result.archivedCount)}\n`)
+    process.stdout.write(`  Soft Deleted: ${String(result.prunedCount)}\n`)
+    process.stdout.write(`  Hard Deleted: ${String(result.hardDeletedCount)}\n`)
     if (result.backupFile) {
-        process.stderr.write(`  Safety backup created: ${result.backupFile}\n`)
+        process.stdout.write(`  Safety backup created: ${result.backupFile}\n`)
     }
     if (result.aborted === true) {
         process.stderr.write('  Safety backup failed. No rows were changed.\n')
@@ -259,7 +263,7 @@ function createCliAuditLogger(
     if (command.getOptionValueSource('auditLogMaxSize') === 'cli' && options.auditLogMaxSize !== undefined) {
         const parsedMaxSize = parseCanonicalPositiveInt(options.auditLogMaxSize)
         if (parsedMaxSize === undefined) {
-            process.stderr.write(`Error: Invalid --audit-log-max-size '${options.auditLogMaxSize}'. Expected a positive safe integer.\n`)
+            process.stderr.write(`Error: Invalid --audit-log-max-size '${formatCliError(options.auditLogMaxSize)}'. Expected a positive safe integer.\n`)
             process.exit(1)
         }
         maxSizeBytes = parsedMaxSize
@@ -305,6 +309,14 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
             dumpConfigAndExit(serverOptions)
         }
 
+        if (options.tool?.trim() === '') {
+            process.stderr.write('Audit search failed: --tool cannot be blank.\n')
+            process.exit(1)
+        }
+        if (options.user?.trim() === '') {
+            process.stderr.write('Audit search failed: --user cannot be blank.\n')
+            process.exit(1)
+        }
         const logger = createCliAuditLogger(options, command, serverOptions, configPath)
         const statusFilter = options.status === 'success' ? true : (options.status === 'error' ? false : undefined)
 
@@ -395,14 +407,13 @@ export async function rebuildIndexAction(options: z.infer<typeof rebuildIndexSch
         const stats = createdVectorManager.getStats()
 
         if (!result.success) {
+            const firstErr = result.firstError !== null ? ` (${formatCliError(result.firstError)})` : ''
             process.stderr.write(
-                `Rebuild index failed: ${String(result.failed)} entries could not be indexed${result.firstError !== null ? ` (${result.firstError})` : ''}\n`
+                `Rebuild index failed: ${String(result.failed)} entries could not be indexed${firstErr}\n`
             )
-            writeCliResult(
-                { status: 'failed', ...result, stats },
-                options.json,
-                `Rebuild index failed (${String(result.failed)} failed)`
-            )
+            if (options.json !== false) {
+                process.stdout.write(JSON.stringify({ status: 'failed', ...result, stats }, null, 2) + '\n')
+            }
             exitCode = 1
         } else {
             writeCliResult(

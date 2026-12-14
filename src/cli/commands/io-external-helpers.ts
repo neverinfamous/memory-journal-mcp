@@ -12,6 +12,31 @@ const FILENAME_COLLATOR = new Intl.Collator()
 
 type ExternalImportFormat = 'notion' | 'obsidian' | 'logseq'
 
+async function readBoundedHandleUtf8(
+    handle: fs.FileHandle,
+    maxBytes: number
+): Promise<string> {
+    const chunkBuf = Buffer.allocUnsafe(Math.min(65_536, maxBytes + 1))
+    const chunks: Buffer[] = []
+    let totalRead = 0
+    const readNext = async (): Promise<void> => {
+        const remaining = maxBytes + 1 - totalRead
+        const toRead = Math.min(chunkBuf.length, remaining)
+        const { bytesRead } = await handle.read(chunkBuf, 0, toRead, null)
+        if (bytesRead === 0) return
+        totalRead += bytesRead
+        if (totalRead > maxBytes) {
+            throw new Error(
+                `File exceeds maximum allowed import size (${String(maxBytes)} bytes)`
+            )
+        }
+        chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)))
+        await readNext()
+    }
+    await readNext()
+    return Buffer.concat(chunks, totalRead).toString('utf-8').replace(/^\uFEFF/, '')
+}
+
 async function readSingleExternalFile(
     resolvedDir: string,
     filename: string,
@@ -31,7 +56,7 @@ async function readSingleExternalFile(
                 `File exceeds maximum allowed import size (${String(MAX_IMPORT_FILE_SIZE_BYTES)} bytes)`
             )
         }
-        const content = await handle.readFile('utf-8')
+        const content = await readBoundedHandleUtf8(handle, MAX_IMPORT_FILE_SIZE_BYTES)
         const converted = convertFile(content, filename, format)
         if (!converted.body.trim()) return { ok: true, file: null }
         return {
@@ -61,6 +86,11 @@ export async function collectExternalMarkdownFiles(
     format: ExternalImportFormat,
     limit = DEFAULT_EXTERNAL_IMPORT_LIMIT
 ): Promise<{ parsedFiles: ParsedFile[]; errors: { file: string; error: string }[] }> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_DIRECTORY_SCAN_ENTRIES) {
+        throw new Error(
+            `Invalid external import limit '${String(limit)}'. Expected an integer between 1 and ${String(MAX_DIRECTORY_SCAN_ENTRIES)}.`
+        )
+    }
     const pinnedDir = await fs.realpath(resolvedDir)
     const allowedRoots = [pinnedDir]
     await assertSafeDirectoryPathAsync(pinnedDir, allowedRoots)
@@ -70,7 +100,7 @@ export async function collectExternalMarkdownFiles(
     try {
         for await (const dirent of dir) {
             if (++scannedEntries > MAX_DIRECTORY_SCAN_ENTRIES) break
-            if (dirent.isFile() && dirent.name.endsWith('.md')) {
+            if (dirent.isFile() && dirent.name.toLowerCase().endsWith('.md')) {
                 allMdFiles.push(dirent.name)
                 if (allMdFiles.length >= MAX_DIRECTORY_SCAN_ENTRIES) break
             }

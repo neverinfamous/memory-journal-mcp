@@ -225,7 +225,7 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): {
         }
         const pathCheck = validateRelativeSegments(options.path)
         if (pathCheck.kind === 'error') {
-            process.stderr.write(`Repo map failed: ${pathCheck.error}\n`)
+            process.stderr.write(`Repo map failed: ${formatCliError(pathCheck.error)}\n`)
             process.exit(1)
         }
         subpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
@@ -252,7 +252,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
 
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false
-    const { serverOptions } = resolveCliServerOptions(options, command)
+    const { serverOptions, teamDb } = resolveCliServerOptions(options, command)
     if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
         dumpConfigAndExit(serverOptions)
@@ -262,7 +262,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
     try {
         const target = resolveCliRepoTarget(options, serverOptions)
         if (includeAnchors) {
-            const opened = await getDb(options, command)
+            const opened = await getDb(options, command, { preResolved: { serverOptions, teamDb } })
             db = opened.db
         }
         const anchors =

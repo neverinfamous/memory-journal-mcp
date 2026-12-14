@@ -16,7 +16,7 @@ import {
     addOutputOptions
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
-import { formatCliError } from './commands/cli-output.js'
+import { colorizeStderrError, formatCliError } from './commands/cli-output.js'
 import type * as cliSchemas from './schemas.js'
 import { registerAdminCommands, registerProjectCommands } from './register-admin-commands.js'
 import { registerEntryCommands } from './register-entry-commands.js'
@@ -37,8 +37,13 @@ serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.server
         process.exit(1);
     }
     if (program.opts<{ json?: unknown }>().json === true) {
-        program.outputHelp();
-        return;
+        const hasServeFlags = Object.entries(options).some(([k, v]) => v !== undefined && k !== 'json');
+        if (!hasServeFlags && (!Array.isArray(argsArray) || argsArray.length === 0)) {
+            program.outputHelp();
+            return;
+        }
+        process.stderr.write(`${colorizeStderrError('Error:')} --json is only supported with --help on 'serve', not when starting the server.\n`);
+        process.exit(1);
     }
     const { serveAction } = await import('./commands/serve.js');
     await serveAction(options, cmd);
@@ -248,6 +253,6 @@ program
 normalizedArgv = normalizeCliArgv(process.argv, program)
 
 void program.parseAsync(normalizedArgv).catch((err: unknown) => {
-    process.stderr.write(`\x1b[31mError:\x1b[0m ${formatCliError(err)}\n`)
+    process.stderr.write(`${colorizeStderrError('Error:')} ${formatCliError(err)}\n`)
     process.exitCode = 1
 })

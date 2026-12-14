@@ -52,7 +52,21 @@ export function readSafeRegularConfigTextSync(
         if (stat.size > maxBytes) {
             throw new Error(`Config file exceeds maximum allowed size (${String(maxBytes)} bytes)`)
         }
-        return { content: fs.readFileSync(fd, 'utf-8').replace(/^\uFEFF/, ''), stat }
+        const chunks: Buffer[] = []
+        let totalRead = 0
+        const chunkBuf = Buffer.allocUnsafe(Math.min(65_536, maxBytes + 1))
+        while (true) {
+            const remaining = maxBytes + 1 - totalRead
+            const toRead = Math.min(chunkBuf.length, remaining)
+            const bytesRead = fs.readSync(fd, chunkBuf, 0, toRead, null)
+            if (bytesRead === 0) break
+            totalRead += bytesRead
+            if (totalRead > maxBytes) {
+                throw new Error(`Config file exceeds maximum allowed size (${String(maxBytes)} bytes)`)
+            }
+            chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)))
+        }
+        return { content: Buffer.concat(chunks, totalRead).toString('utf-8').replace(/^\uFEFF/, ''), stat }
     } finally {
         fs.closeSync(fd)
     }

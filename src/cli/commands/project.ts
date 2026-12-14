@@ -66,29 +66,51 @@ function saveConfig(config: Record<string, unknown>, options?: Record<string, un
     writeProjectRegistryFile(resolveProjectConfigPath(options), config)
 }
 
+function validateAndAssertRegistry(config: Record<string, unknown>): ServerOptions['projectRegistry'] {
+    try {
+        const validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
+        assertValidCliProjectedFileScope(config, validatedRegistry)
+        return validatedRegistry
+    } catch (e: unknown) {
+        process.stderr.write(`Invalid project registry entry: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
+}
+
+function runProjectSyncAction(label: string, fn: () => void): void {
+    try {
+        fn()
+    } catch (e: unknown) {
+        process.stderr.write(`${label} failed: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
+}
+
 export function projectListAction(options: Record<string, unknown>, command: Command): void {
-    handleProjectDumpConfig(options, command)
-    const config = loadConfig(options)
-    const rawRegistry = config['projectRegistry']
-    const registry = isRecord(rawRegistry) ? rawRegistry : {}
+    runProjectSyncAction('Project list', () => {
+        handleProjectDumpConfig(options, command)
+        const config = loadConfig(options)
+        const rawRegistry = config['projectRegistry']
+        const registry = isRecord(rawRegistry) ? rawRegistry : {}
 
-    if (isJsonOutput(options, command)) {
-        process.stdout.write(JSON.stringify(registry, null, 2) + '\n')
-        return
-    }
+        if (isJsonOutput(options, command)) {
+            process.stdout.write(JSON.stringify(registry, null, 2) + '\n')
+            return
+        }
 
-    if (Object.keys(registry).length === 0) {
-        process.stdout.write('No projects registered.\n')
-        return
-    }
+        if (Object.keys(registry).length === 0) {
+            process.stdout.write('No projects registered.\n')
+            return
+        }
 
-    for (const [name, data] of Object.entries(registry)) {
-        if (!isRecord(data)) continue
-        const projPath = typeof data['path'] === 'string' ? data['path'] : ''
-        const projNum =
-            typeof data['project_number'] === 'number' ? data['project_number'] : 'None'
-        process.stdout.write(`${name}: ${projPath} (Project Number: ${String(projNum)})\n`)
-    }
+        for (const [name, data] of Object.entries(registry)) {
+            if (!isRecord(data)) continue
+            const projPath = typeof data['path'] === 'string' ? data['path'] : ''
+            const projNum =
+                typeof data['project_number'] === 'number' ? data['project_number'] : 'None'
+            process.stdout.write(`${name}: ${projPath} (Project Number: ${String(projNum)})\n`)
+        }
+    })
 }
 
 function buildValidatedProjectServerOptions(
@@ -177,16 +199,7 @@ function validateAndRegisterProjectEntry(
     }
     registry[name] = newEntry
 
-    let validatedRegistry: ServerOptions['projectRegistry']
-    try {
-        validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
-        assertValidCliProjectedFileScope(config, validatedRegistry)
-    } catch (e: unknown) {
-        process.stderr.write(
-            `Invalid project registry entry: ${formatCliError(e)}\n`
-        )
-        process.exit(1)
-    }
+    const validatedRegistry = validateAndAssertRegistry(config)
 
     const serverOptions = buildValidatedProjectServerOptions(options, command, validatedRegistry)
     if (serverOptions === undefined) return undefined
@@ -255,33 +268,38 @@ export async function projectCreateAction(
     options: Record<string, unknown>,
     command: Command
 ): Promise<void> {
-    handleProjectDumpConfig(options, command)
-    const registered = validateAndRegisterProjectEntry(name, options, command)
-    if (!registered) return
+    try {
+        handleProjectDumpConfig(options, command)
+        const registered = validateAndRegisterProjectEntry(name, options, command)
+        if (!registered) return
 
-    const { absPath, serverOptions, effectiveProjNum } = registered
-    const isJson = isJsonOutput(options, command)
-    if (!isJson) {
-        process.stdout.write(`Project '${name}' successfully registered at ${absPath}.\n`)
-    }
-
-    if (options['skipInit'] === true || effectiveProjNum === undefined) {
-        if (isJson) {
-            process.stdout.write(
-                JSON.stringify({ status: 'success', name, path: absPath, initialized: false }) +
-                    '\n'
-            )
-        } else {
-            process.stdout.write(
-                options['skipInit'] === true
-                    ? `\nSkipping automated database initialization (--skip-init).\n`
-                    : `\nSkipping automated database initialization because no project number was specified (use --number <n> to create an initialization entry).\n`
-            )
+        const { absPath, serverOptions, effectiveProjNum } = registered
+        const isJson = isJsonOutput(options, command)
+        if (!isJson) {
+            process.stdout.write(`Project '${name}' successfully registered at ${absPath}.\n`)
         }
-        return
-    }
 
-    await createProjectInitEntry(name, absPath, effectiveProjNum, serverOptions, isJson)
+        if (options['skipInit'] === true || effectiveProjNum === undefined) {
+            if (isJson) {
+                process.stdout.write(
+                    JSON.stringify({ status: 'success', name, path: absPath, initialized: false }) +
+                        '\n'
+                )
+            } else {
+                process.stdout.write(
+                    options['skipInit'] === true
+                        ? `\nSkipping automated database initialization (--skip-init).\n`
+                        : `\nSkipping automated database initialization because no project number was specified (use --number <n> to create an initialization entry).\n`
+                )
+            }
+            return
+        }
+
+        await createProjectInitEntry(name, absPath, effectiveProjNum, serverOptions, isJson)
+    } catch (e: unknown) {
+        process.stderr.write(`Project create failed: ${formatCliError(e)}\n`)
+        process.exit(1)
+    }
 }
 
 function applyProjectUpdateFields(
@@ -348,30 +366,57 @@ function applyProjectUpdateFields(
 }
 
 export function projectUpdateAction(name: string, options: Record<string, unknown>, command: Command): void {
-    handleProjectDumpConfig(options, command)
-    if (!isValidExplicitProjectName(name)) {
-        process.stderr.write('Invalid project name.\n')
-        process.exit(1)
-    }
+    runProjectSyncAction('Project update', () => {
+        handleProjectDumpConfig(options, command)
+        if (!isValidExplicitProjectName(name)) {
+            process.stderr.write('Invalid project name.\n')
+            process.exit(1)
+        }
 
-    const config = loadConfig(options)
-    const registry = loadAndValidateProjectRegistry(config)
+        const config = loadConfig(options)
+        const registry = loadAndValidateProjectRegistry(config)
 
-    if (!Object.hasOwn(registry, name)) {
-        process.stderr.write(`🛠️ AUTONOMOUS HEALING: Project '${name}' not found.\n`)
-        process.exit(1)
-    }
+        if (!Object.hasOwn(registry, name)) {
+            process.stderr.write(`🛠️ AUTONOMOUS HEALING: Project '${formatCliError(name)}' not found.\n`)
+            process.exit(1)
+        }
 
-    const existing = registry[name] ?? { path: '' }
-    const prevProjNum = existing.project_number
-    const project = { ...existing }
-    const { targetName, modified } = applyProjectUpdateFields(name, options, registry, project)
-    if (!modified) {
+        const existing = registry[name] ?? { path: '' }
+        const prevProjNum = existing.project_number
+        const project = { ...existing }
+        const { targetName, modified } = applyProjectUpdateFields(name, options, registry, project)
+        if (!modified) {
+            if (isJsonOutput(options, command)) {
+                process.stdout.write(
+                    JSON.stringify({
+                        status: 'unchanged',
+                        name,
+                        path: project.path,
+                        ...(project.project_number !== undefined
+                            ? { project_number: project.project_number }
+                            : {}),
+                    }) + '\n'
+                )
+            } else {
+                process.stdout.write('No updates specified.\n')
+            }
+            return
+        }
+
+        const rest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== name))
+        const newRegistry = { ...rest, [targetName]: project }
+        config['projectRegistry'] = newRegistry
+        syncCliTopLevelDefaults(config, name, targetName, prevProjNum, project.project_number)
+        validateAndAssertRegistry(config)
+        saveConfig(config, options)
+
         if (isJsonOutput(options, command)) {
             process.stdout.write(
                 JSON.stringify({
-                    status: 'unchanged',
-                    name,
+                    status: 'success',
+                    action: 'update',
+                    name: targetName,
+                    previousName: name,
                     path: project.path,
                     ...(project.project_number !== undefined
                         ? { project_number: project.project_number }
@@ -379,76 +424,39 @@ export function projectUpdateAction(name: string, options: Record<string, unknow
                 }) + '\n'
             )
         } else {
-            process.stdout.write('No updates specified.\n')
+            process.stdout.write(`Project '${targetName}' successfully updated.\n`)
         }
-        return
-    }
-
-    const rest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== name))
-    const newRegistry = { ...rest, [targetName]: project }
-    config['projectRegistry'] = newRegistry
-    syncCliTopLevelDefaults(config, name, targetName, prevProjNum, project.project_number)
-    try {
-        const validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
-        assertValidCliProjectedFileScope(config, validatedRegistry)
-    } catch (e: unknown) {
-        process.stderr.write(
-            `Invalid project registry entry: ${formatCliError(e)}\n`
-        )
-        process.exit(1)
-    }
-    saveConfig(config, options)
-
-    if (isJsonOutput(options, command)) {
-        process.stdout.write(
-            JSON.stringify({
-                status: 'success',
-                action: 'update',
-                name: targetName,
-                previousName: name,
-                path: project.path,
-                ...(project.project_number !== undefined
-                    ? { project_number: project.project_number }
-                    : {}),
-            }) + '\n'
-        )
-    } else {
-        process.stdout.write(`Project '${targetName}' successfully updated.\n`)
-    }
+    })
 }
 
 export function projectDeleteAction(name: string, options: Record<string, unknown>, command: Command): void {
-    handleProjectDumpConfig(options, command)
-    if (!isValidExplicitProjectName(name)) {
-        process.stderr.write('Project name is required.\n')
-        process.exit(1)
-    }
+    runProjectSyncAction('Project delete', () => {
+        handleProjectDumpConfig(options, command)
+        if (!isValidExplicitProjectName(name)) {
+            process.stderr.write('Project name is required.\n')
+            process.exit(1)
+        }
 
-    const config = loadConfig(options)
-    const registry = loadAndValidateProjectRegistry(config)
+        const config = loadConfig(options)
+        const registry = loadAndValidateProjectRegistry(config)
 
-    if (!Object.hasOwn(registry, name)) {
-        process.stderr.write(`🛠️ AUTONOMOUS HEALING: Project '${name}' not found.\n`)
-        process.exit(1)
-    }
+        if (!Object.hasOwn(registry, name)) {
+            process.stderr.write(`🛠️ AUTONOMOUS HEALING: Project '${formatCliError(name)}' not found.\n`)
+            process.exit(1)
+        }
 
-    const prevProjNum = registry[name]?.project_number
-    const rest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== name))
-    config['projectRegistry'] = rest
-    syncCliTopLevelDefaults(config, name, undefined, prevProjNum)
-    try {
-        const validatedRegistry = validateProjectRegistryObject(config['projectRegistry'])
-        assertValidCliProjectedFileScope(config, validatedRegistry)
-    } catch (e: unknown) {
-        process.stderr.write(`Invalid project registry entry: ${formatCliError(e)}\n`)
-        process.exit(1)
-    }
-    saveConfig(config, options)
+        const prevProjNum = registry[name]?.project_number
+        const rest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== name))
+        config['projectRegistry'] = rest
+        syncCliTopLevelDefaults(config, name, undefined, prevProjNum)
+        validateAndAssertRegistry(config)
+        saveConfig(config, options)
 
-    if (isJsonOutput(options, command)) {
-        process.stdout.write(JSON.stringify({ status: 'success', action: 'delete', name }) + '\n')
-    } else {
-        process.stdout.write(`Project '${name}' successfully deleted.\n`)
-    }
+        if (isJsonOutput(options, command)) {
+            process.stdout.write(JSON.stringify({ status: 'success', action: 'delete', name }) + '\n')
+        } else {
+            process.stdout.write(`Project '${name}' successfully deleted.\n`)
+        }
+    })
 }
 

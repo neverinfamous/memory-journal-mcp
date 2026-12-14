@@ -61,7 +61,10 @@ export async function getCliCommandDb(
         team?: boolean | undefined
     },
     command: CliCommandLike,
-    opts?: { throwOnExit?: boolean | undefined }
+    opts?: {
+        throwOnExit?: boolean | undefined
+        preResolved?: { serverOptions: ServerOptions; teamDb: string | undefined } | undefined
+    }
 ): Promise<{ db: IDatabaseAdapter; serverOptions: ServerOptions }> {
     const failExit = (code: number): never => {
         if (opts?.throwOnExit === true) {
@@ -70,7 +73,7 @@ export async function getCliCommandDb(
         process.exit(code)
     }
 
-    const { serverOptions, teamDb } = resolveCliServerOptions(options, command, opts)
+    const { serverOptions, teamDb } = opts?.preResolved ?? resolveCliServerOptions(options, command, opts)
 
     // [INVARIANT] `--dump-config` is answered before any database is opened.
     if (options['dumpConfig'] === true) {
@@ -97,9 +100,9 @@ export async function getCliCommandDb(
     }
     const dbPath = options.team && teamDb ? teamDb : serverOptions.dbPath
     const db = await DatabaseAdapterFactory.create(dbPath, serverOptions)
-    await db.initialize()
-    if (options.team === true) {
-        try {
+    try {
+        await db.initialize()
+        if (options.team === true) {
             db.applyTeamSchema()
             if (
                 serverOptions.teamAdmin &&
@@ -109,10 +112,10 @@ export async function getCliCommandDb(
             ) {
                 db.addTeamMember(serverOptions.teamAdmin, 'admin', 'system', 'Bootstrap Admin')
             }
-        } catch (err) {
-            db.close()
-            throw err
         }
+    } catch (err) {
+        db.close()
+        throw err
     }
     return { db, serverOptions }
 }

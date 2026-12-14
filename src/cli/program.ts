@@ -1,7 +1,7 @@
 import { Command, type Help, type Option } from 'commander'
 import type { ZodType } from 'zod'
 import { VERSION } from '../version.js'
-import { formatCliError } from './commands/cli-output.js'
+import { colorizeStderrError, formatCliError } from './commands/cli-output.js'
 import {
     extractCommitForwardArgs,
     normalizeCliArgv,
@@ -29,13 +29,22 @@ function resolveOptionGroupName(opt: Option): string {
     return name === 'help' || name === 'version' ? 'Standard Options' : 'Command Options'
 }
 
+const DECORATIVE_EMOJI_RE = /\p{Extended_Pictographic}[\uFE0F\u200D]*/gu
+
 function buildCommandTree(c: Command, helper: Help): CommandHelpJson {
     const rawAiInstructions = commandAiInstructions.get(c)
     const cleanedAiInstructions = rawAiInstructions
         ? rawAiInstructions
               .replace(/^\n*🤖 AI AGENT INSTRUCTIONS:\n*/, '')
               .split('\n')
-              .map((s) => s.trim().replace(/^- /, ''))
+              .map((s) =>
+                  s
+                      .trim()
+                      .replace(/^- /, '')
+                      .replace(DECORATIVE_EMOJI_RE, '')
+                      .replace(/\s{2,}/g, ' ')
+                      .trim()
+              )
               .filter(Boolean)
         : null
 
@@ -217,9 +226,9 @@ export function withValidation<T>(
                     error: `Validation Error: ${errorMessages}`
                 });
 
-                process.stderr.write(`\x1b[31mValidation Error:\x1b[0m\n`);
+                process.stderr.write(`${colorizeStderrError('Validation Error:')}\n`);
                 err.issues.forEach((e: { path: PropertyKey[]; message: string }) => {
-                    const path = e.path.length > 0 ? e.path.map(String).join('.') + ': ' : '';
+                    const path = e.path.length > 0 ? formatCliError(e.path.map(String).join('.')) + ': ' : '';
                     process.stderr.write(`  - ${path}${formatCliError(e.message)}\n`);
                 });
                 process.stderr.write('\n');
@@ -255,9 +264,9 @@ export function createProgram(): Command {
                     .catch(() => undefined);
 
                 if (redacted.includes('unknown option')) {
-                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${redacted}`)
+                    write(`${colorizeStderrError('Error:')} 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${redacted}`)
                 } else {
-                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: ${redacted}`)
+                    write(`${colorizeStderrError('Error:')} 🛠️ AUTONOMOUS HEALING: ${redacted}`)
                 }
             }
         })

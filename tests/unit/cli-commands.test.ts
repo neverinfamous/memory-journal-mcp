@@ -215,7 +215,7 @@ describe('CLI Program & Commands', () => {
             stdoutOutput = []
             stderrOutput = []
             await backupAction({ db: dbPath, json: false }, dummyCmd)
-            expect(stderrOutput.join('')).toContain('Backup successful:')
+            expect(stdoutOutput.join('')).toContain('Backup successful:')
 
             // 3. restoreAction (JSON mode and text mode)
             stdoutOutput = []
@@ -223,9 +223,9 @@ describe('CLI Program & Commands', () => {
             const restoreJson = JSON.parse(stdoutOutput.join('')) as { restoredFrom: string }
             expect(restoreJson.restoredFrom).toBe(backupJson.filename)
 
-            stderrOutput = []
+            stdoutOutput = []
             await restoreAction(backupJson.filename, { db: dbPath, json: false }, dummyCmd)
-            expect(stderrOutput.join('')).toContain('Restore successful')
+            expect(stdoutOutput.join('')).toContain('Restore successful')
 
             // 4. vacuumAction (JSON mode and text mode)
             stdoutOutput = []
@@ -235,9 +235,9 @@ describe('CLI Program & Commands', () => {
                 action: 'vacuum',
             })
 
-            stderrOutput = []
+            stdoutOutput = []
             await vacuumAction({ db: dbPath, json: false }, dummyCmd)
-            expect(stderrOutput.join('')).toContain('Vacuum and optimize successful')
+            expect(stdoutOutput.join('')).toContain('Vacuum and optimize successful')
 
             // 5. pruneAction (JSON mode and text mode)
             stdoutOutput = []
@@ -257,7 +257,7 @@ describe('CLI Program & Commands', () => {
             const pruneJson = JSON.parse(stdoutOutput.join('')) as { archivedCount: number }
             expect(pruneJson.archivedCount).toBe(0)
 
-            stderrOutput = []
+            stdoutOutput = []
             await pruneAction(
                 {
                     db: dbPath,
@@ -268,7 +268,7 @@ describe('CLI Program & Commands', () => {
                 },
                 dummyCmd
             )
-            expect(stderrOutput.join('')).toContain('Prune result:')
+            expect(stdoutOutput.join('')).toContain('Prune result:')
         })
 
         it('should run auditAction when auditLog is provided and fail when missing', async () => {

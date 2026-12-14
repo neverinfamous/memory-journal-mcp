@@ -105,14 +105,17 @@ export function validateProjectRegistryObject(
                 throw new Error(`Invalid or unsafe project registry path for '${key}': ${entry.path}`)
             }
             const resolvedPath = path.resolve(entry.path)
+            let stat: fs.Stats | undefined
             try {
-                const stat = fs.lstatSync(resolvedPath)
-                if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
-                if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
+                stat = fs.lstatSync(resolvedPath)
             } catch (e) {
                 if (!isNodeErrorCode(e, 'ENOENT')) {
                     throw new Error(`Project registry path error: ${resolvedPath}`, { cause: e })
                 }
+            }
+            if (stat !== undefined) {
+                if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
+                if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
             }
             entry.path = resolvedPath
         }

@@ -173,7 +173,8 @@ export function normalizeCliArgv(argv: readonly string[], rootProgram?: Command)
     const valueFlags = collectValueTakingFlags(argv, rootProgram)
     let pastDoubleDash = false
     let expectValue = false
-    return argv.map((arg) => {
+    return argv.map((arg, idx) => {
+        if (idx < 2) return arg
         if (pastDoubleDash) return arg
         if (expectValue) {
             expectValue = false

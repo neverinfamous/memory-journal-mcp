@@ -28,9 +28,29 @@ const safeCoerceCanonicalDecimal = (val: unknown): unknown => {
     return val
 }
 
+const safeCoerceStrictInt = (val: unknown): unknown => {
+    if (val === undefined || val === null) return undefined
+    if (typeof val === 'number') {
+        if (!Number.isSafeInteger(val)) return Number.NaN
+        return Object.is(val, -0) ? 0 : val
+    }
+    if (typeof val === 'string') {
+        const trimmed = val.trim()
+        if (!/^-?(?:0|[1-9]\d*)$/.test(trimmed)) return val
+        const parsed = Number(trimmed)
+        if (!Number.isSafeInteger(parsed) || Object.is(parsed, -0)) return val
+        return parsed
+    }
+    return val
+}
+
 export const safeCoercePositiveInt = z.preprocess(
-    safeCoerceCanonicalDecimal,
+    safeCoerceStrictInt,
     z.number().int().positive().optional()
+)
+export const safeCoerceNonNegativeInt = z.preprocess(
+    safeCoerceStrictInt,
+    z.number().int().min(0).optional()
 )
 export const safeCoerceNonNegativeNumber = z.preprocess(
     safeCoerceCanonicalDecimal,
@@ -86,7 +106,7 @@ export const databaseOptionsSchema = z.object({
 export const safeCoerceDefaultProject = z.preprocess((val) => {
     if (val === undefined || val === null) return undefined
     if (typeof val === 'number') {
-        return Number.isSafeInteger(val) && val > 0 ? val : val
+        return Number.isSafeInteger(val) && val > 0 ? val : Number.NaN
     }
     if (typeof val === 'string') {
         const trimmed = val.trim()
@@ -200,6 +220,7 @@ export const serverOptionsSchema = coreOptionsSchema
     .extend(pruningOptionsSchema.shape)
     .extend(briefingOptionsSchema.shape)
     .extend(metricsOptionsSchema.shape)
+    .strict()
 
 export type ServerOptionsSchema = z.infer<typeof serverOptionsSchema>
 
@@ -210,18 +231,21 @@ export const execOptionsSchema = coreOptionsSchema
     .extend(codeModeOptionsSchema.shape)
     .extend(auditOptionsSchema.shape)
     .extend(outputOptionsSchema.shape)
+    .strict()
 
 export const adminBackupOptionsSchema = z.object({
     dest: z.string().optional()
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const adminRestoreOptionsSchema = coreOptionsSchema
     .extend(databaseOptionsSchema.shape)
     .extend(outputOptionsSchema.shape)
+    .strict()
 
 export const adminVacuumOptionsSchema = coreOptionsSchema
     .extend(databaseOptionsSchema.shape)
     .extend(outputOptionsSchema.shape)
+    .strict()
 
 export const adminPruneOptionsSchema = pruningOptionsSchema
     .extend(coreOptionsSchema.shape)
@@ -230,15 +254,16 @@ export const adminPruneOptionsSchema = pruningOptionsSchema
     .extend(outputOptionsSchema.shape)
     .extend({
         // Specific overrides from prune command
-        archiveOlderThanDays: safeCoerceNonNegativeNumber,
-        pruneOlderThanDays: safeCoerceNonNegativeNumber,
-        hardDeleteOlderThanDays: safeCoerceNonNegativeNumber,
+        archiveOlderThanDays: safeCoerceNonNegativeInt.pipe(z.number().max(36_500).optional()),
+        pruneOlderThanDays: safeCoerceNonNegativeInt.pipe(z.number().max(36_500).optional()),
+        hardDeleteOlderThanDays: safeCoerceNonNegativeInt.pipe(z.number().max(36_500).optional()),
         importanceThreshold: safeCoerceUnitInterval,
         pruneImportanceThreshold: safeCoerceUnitInterval,
         dryRun: z.boolean().optional(),
         excludeTags: z.string().optional(),
         allWorkspaces: z.boolean().optional(),
     })
+    .strict()
 
 export const baseEntryOptionsSchema = z.object({
     file: z.string().optional(),
@@ -258,11 +283,11 @@ export const baseEntryOptionsSchema = z.object({
     project: safeCoerceDefaultProject,
     projectNumber: safeCoerceDefaultProject,
     project_number: safeCoerceDefaultProject,
-    trustScore: safeCoerceNumber,
-    trust_score: safeCoerceNumber,
-    confidence: safeCoerceNumber,
-    impactScore: safeCoerceNumber,
-    impact_score: safeCoerceNumber,
+    trustScore: safeCoerceUnitInterval,
+    trust_score: safeCoerceUnitInterval,
+    confidence: safeCoerceUnitInterval,
+    impactScore: safeCoerceUnitInterval,
+    impact_score: safeCoerceUnitInterval,
     validationStatus: safeCoerceValidationStatus,
     validation_status: safeCoerceValidationStatus,
     validation: safeCoerceValidationStatus,
@@ -284,14 +309,14 @@ export const baseEntryOptionsSchema = z.object({
 
 export type BaseEntryOptionsSchema = z.infer<typeof baseEntryOptionsSchema>
 
-export const createEntryOptionsSchema = baseEntryOptionsSchema
+export const createEntryOptionsSchema = baseEntryOptionsSchema.strict()
 
 export const updateEntryOptionsSchema = baseEntryOptionsSchema.extend({
     id: safeCoercePositiveInt,
     expectedVersion: safeCoercePositiveInt,
     targetWorkspace: z.string().optional(),
     target_workspace: z.string().optional(),
-})
+}).strict()
 
 export const searchOptionsSchema = z.object({
     query: z.string().optional(),
@@ -299,56 +324,76 @@ export const searchOptionsSchema = z.object({
     keyword: z.string().optional(),
     mode: z.enum(['auto', 'fts', 'semantic', 'hybrid']).optional(),
     team: z.boolean().optional(),
-    limit: safeCoercePositiveInt
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+    limit: safeCoercePositiveInt.pipe(z.number().max(10_000).optional())
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const ioExportJsonOptionsSchema = z.object({
     dest: z.string().optional()
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const ioExportMarkdownOptionsSchema = z.object({
     dir: z.string().optional()
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const ioImportMarkdownOptionsSchema = z.object({
     dir: z.string().optional()
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const ioImportExternalOptionsSchema = z.object({
     dir: z.string().optional(),
     format: z.enum(['notion', 'obsidian', 'logseq']).optional(),
-    limit: safeCoercePositiveInt,
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+    limit: safeCoercePositiveInt.pipe(z.number().max(10_000).optional()),
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const visualizeOptionsSchema = z.object({
     out: z.string().optional(),
     team: z.boolean().optional()
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const analyticsOptionsSchema = z.object({
     team: z.boolean().optional()
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const adminAuditSearchOptionsSchema = z.object({
-    limit: safeCoercePositiveInt,
+    limit: safeCoercePositiveInt.pipe(z.number().max(10_000).optional()),
     tool: z.string().optional(),
     user: z.string().optional(),
     category: z.enum(['read', 'write', 'admin', 'team', 'audit']).optional(),
     status: z.enum(['success', 'error']).optional()
-}).extend(coreOptionsSchema.shape).extend(auditOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(auditOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const adminRebuildIndexOptionsSchema = z.object({
     team: z.boolean().optional(),
     allWorkspaces: z.boolean().optional(),
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const adminRepoMapOptionsSchema = z.object({
     repo: z.string().optional(),
     path: z.string().optional(),
-    depth: safeCoercePositiveInt,
-    maxEntries: safeCoercePositiveInt,
+    depth: safeCoercePositiveInt.pipe(z.number().min(1).max(4).optional()),
+    maxEntries: safeCoercePositiveInt.pipe(z.number().min(1).max(250).optional()),
     git: z.boolean().optional(),
     anchors: z.boolean().optional(),
-}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape)
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
+
+export const projectListOptionsSchema = coreOptionsSchema
+    .extend(outputOptionsSchema.shape)
+    .strict()
+
+export const projectCreateOptionsSchema = z.object({
+    path: z.string().optional(),
+    number: safeCoerceDefaultProject,
+    skipInit: z.boolean().optional(),
+}).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
+
+export const projectUpdateOptionsSchema = z.object({
+    path: z.string().optional(),
+    number: safeCoerceDefaultProject,
+    rename: z.string().optional(),
+}).extend(coreOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
+
+export const projectDeleteOptionsSchema = coreOptionsSchema
+    .extend(outputOptionsSchema.shape)
+    .strict()
 
 

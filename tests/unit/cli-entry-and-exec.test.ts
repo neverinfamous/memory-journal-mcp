@@ -171,6 +171,7 @@ describe('CLI Entry & Exec Commands', () => {
 
             stdoutOutput = []
             stderrOutput = []
+            stdoutOutput = []
             await createEntryAction(
                 {
                     db: dbPath,
@@ -184,7 +185,7 @@ describe('CLI Entry & Exec Commands', () => {
                 },
                 dummyCmd
             )
-            expect(stderrOutput.join('')).toContain('Successfully created entry #2')
+            expect(stdoutOutput.join('')).toContain('Successfully created entry #2')
 
             // 3. Update entry #1 via updateEntryAction (JSON and text modes)
             stdoutOutput = []
@@ -505,10 +506,10 @@ describe('CLI Entry & Exec Commands', () => {
             )
             process.env['MEMORY_JOURNAL_CONFIG'] = cfgFile
             try {
-                stderrOutput = []
+                stdoutOutput = []
                 const code = await createEntryFromFileInProcess({ file: mdFile })
                 expect(code).toBe(0)
-                expect(stderrOutput.join('')).toContain('Successfully created entry #')
+                expect(stdoutOutput.join('')).toContain('Successfully created entry #')
             } finally {
                 if (savedConfigEnv !== undefined) {
                     process.env['MEMORY_JOURNAL_CONFIG'] = savedConfigEnv

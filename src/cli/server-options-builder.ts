@@ -22,6 +22,7 @@ import {
     resolveDatabasePaths,
     resolveInstructionLevelOption,
     resolveMaxToolInputElementsOption,
+    resolveNonBlankStringOption,
     resolveTeamDefaultRoleOption,
     type CatchConfig,
 } from './server-options-groups.js'
@@ -117,7 +118,7 @@ function buildBriefingConfigOptions(
         ),
         graphPivots: catchConfig(() => resolver.resolveBool('briefingGraph', 'BRIEFING_GRAPH') ?? true, true),
         insights: catchConfig(() => resolver.resolveBool('briefingInsights', 'BRIEFING_INSIGHTS') ?? true, true),
-        workflowSummary: catchConfig(() => resolver.resolveString('workflowSummary', 'MEMORY_JOURNAL_WORKFLOW_SUMMARY'), undefined),
+        workflowSummary: catchConfig(() => resolveNonBlankStringOption(resolver, 'workflowSummary', 'MEMORY_JOURNAL_WORKFLOW_SUMMARY'), undefined),
         defaultProjectNumber,
         defaultWorkspaceId,
         projectRegistry,
@@ -338,7 +339,7 @@ function assembleServerOptions(params: {
         teamDbPath: teamDb,
         testTeamDbPath: testTeamDb,
         teamDefaultRole: resolveTeamDefaultRoleOption(resolver, catchConfig),
-        teamAdmin: catchConfig(() => resolver.resolveString('teamAdmin', 'TEAM_ADMIN'), undefined),
+        teamAdmin: catchConfig(() => resolveNonBlankStringOption(resolver, 'teamAdmin', 'TEAM_ADMIN'), undefined),
         toolFilter,
         defaultProjectNumber,
         defaultWorkspaceId,
@@ -351,7 +352,7 @@ function assembleServerOptions(params: {
         ...(briefingOverrides !== undefined ? { briefingOverrides } : {}),
         cliEnvBaseline,
         auditConfig: buildAuditConfigOption(resolver, catchConfig),
-        embeddingModel: catchConfig(() => resolver.resolveString('embeddingModel', 'EMBEDDING_MODEL'), undefined),
+        embeddingModel: catchConfig(() => resolveNonBlankStringOption(resolver, 'embeddingModel', 'EMBEDDING_MODEL'), undefined),
         ...(instructionLevel !== undefined ? { instructionLevel } : {}),
         configFilePath: catchConfig(() => resolver.loadedConfigPath, undefined),
         maxToolInputElements: resolveMaxToolInputElementsOption(resolver, catchConfig),
@@ -359,6 +360,61 @@ function assembleServerOptions(params: {
         ...buildOAuthOptionsGroup(resolver, catchConfig),
         ...buildLifecycleOptionsGroup(resolver, catchConfig),
     }
+}
+
+function resolveServerOptionsCore(
+    activeResolver: ConfigResolver,
+    command: CliCommandLike,
+    catchConfig: CatchConfig,
+    transport: 'http' | 'stdio',
+    statelessHttp: boolean,
+    isNetworkTransport: boolean,
+    buildOptions?: { preValidatedProjectRegistry?: ServerOptions['projectRegistry'] }
+): {
+    serverOptions: ServerOptions
+    db: string | undefined
+    teamDb: string | undefined
+    host: string | undefined
+    envUpdates: Record<string, string>
+    logLevel: ReturnType<typeof parseLogLevelOption> | undefined
+} {
+    const host = resolveServerHostOption(activeResolver, catchConfig)
+    const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(activeResolver, catchConfig)
+    const { envUpdates, logLevel } = resolveEnvironmentOverrides(activeResolver, catchConfig)
+    const instructionLevel = resolveInstructionLevelOption(activeResolver, catchConfig)
+    const pathListGroup = buildPathListOptionsGroup(activeResolver, catchConfig)
+    const httpAllowedRoots = isNetworkTransport ? (pathListGroup.allowedIoRoots ?? []) : undefined
+    const { projectRegistry, cliEnvProjectRegistry, unfilteredProjectRegistry } =
+        resolveStartupProjectRegistry(activeResolver, catchConfig, buildOptions, envUpdates, httpAllowedRoots)
+    const { defaultWorkspaceId, defaultProjectNumber } = resolveConfiguredDefaultScope(
+        activeResolver,
+        command,
+        catchConfig,
+        projectRegistry,
+        { unfilteredProjectRegistry, isHttpTransport: isNetworkTransport }
+    )
+    const toolFilter = resolveToolFilterOption(activeResolver, catchConfig)
+    const briefingConfig = buildBriefingConfigOptions(
+        activeResolver,
+        catchConfig,
+        defaultProjectNumber,
+        defaultWorkspaceId,
+        projectRegistry
+    )
+    const briefingOverrides = collectCliEnvBriefingOverrides(activeResolver, briefingConfig)
+    const cliEnvBaseline = collectCliEnvServerBaseline(activeResolver, command, {
+        toolFilter,
+        defaultWorkspaceId,
+        defaultProjectNumber,
+        projectRegistry: cliEnvProjectRegistry,
+        briefingOverrides,
+    })
+    const serverOptions = assembleServerOptions({
+        resolver: activeResolver, catchConfig, transport, statelessHttp, host, db, testDb, teamDb, testTeamDb,
+        instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
+        toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline,
+    })
+    return { serverOptions, db, teamDb, host, envUpdates, logLevel }
 }
 
 export function buildServerOptions(
@@ -383,56 +439,15 @@ export function buildServerOptions(
         }
     }
 
-    const initialTransport = resolveTransportOption(resolver, catchConfig)
-    const initialStateless = catchConfig(
-        () => resolver.resolveBool('stateless', 'STATELESS') ?? false,
-        false
-    )
-    const isNetworkTransport = initialTransport === 'http' || initialStateless
+    const transport = resolveTransportOption(resolver, catchConfig)
+    const statelessHttp = catchConfig(() => resolver.resolveBool('stateless', 'STATELESS') ?? false, false)
+    const isNetworkTransport = transport === 'http' || statelessHttp
     const activeResolver =
-        isNetworkTransport && !resolver.isExplicitConfig
-            ? resolver.cloneWithoutConfigFile()
-            : resolver
-    const transport = initialTransport
-    const statelessHttp = initialStateless
-    const host = resolveServerHostOption(activeResolver, catchConfig)
-    const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(activeResolver, catchConfig)
-    const { envUpdates, logLevel } = resolveEnvironmentOverrides(activeResolver, catchConfig)
-    const instructionLevel = resolveInstructionLevelOption(activeResolver, catchConfig)
-    const pathListGroup = buildPathListOptionsGroup(activeResolver, catchConfig)
-    const httpAllowedRoots = isNetworkTransport
-        ? (pathListGroup.allowedIoRoots ?? [])
-        : undefined
-    const { projectRegistry, cliEnvProjectRegistry, unfilteredProjectRegistry } =
-        resolveStartupProjectRegistry(
-            activeResolver,
-            catchConfig,
-            buildOptions,
-            envUpdates,
-            httpAllowedRoots
-        )
-    const { defaultWorkspaceId, defaultProjectNumber } = resolveConfiguredDefaultScope(
-        activeResolver,
-        command,
-        catchConfig,
-        projectRegistry,
-        { unfilteredProjectRegistry, isHttpTransport: isNetworkTransport }
+        isNetworkTransport && !resolver.isExplicitConfig ? resolver.cloneWithoutConfigFile() : resolver
+
+    const { serverOptions, db, teamDb, host, envUpdates, logLevel } = resolveServerOptionsCore(
+        activeResolver, command, catchConfig, transport, statelessHttp, isNetworkTransport, buildOptions
     )
-    const toolFilter = resolveToolFilterOption(activeResolver, catchConfig)
-    const briefingConfig = buildBriefingConfigOptions(activeResolver, catchConfig, defaultProjectNumber, defaultWorkspaceId, projectRegistry)
-    const briefingOverrides = collectCliEnvBriefingOverrides(activeResolver, briefingConfig)
-    const cliEnvBaseline = collectCliEnvServerBaseline(activeResolver, command, {
-        toolFilter,
-        defaultWorkspaceId,
-        defaultProjectNumber,
-        projectRegistry: cliEnvProjectRegistry,
-        briefingOverrides,
-    })
-    const serverOptions = assembleServerOptions({
-        resolver: activeResolver, catchConfig, transport, statelessHttp, host, db, testDb, teamDb, testTeamDb,
-        instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
-        toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline,
-    })
 
     if (options['dumpConfig'] !== true && configErrors.length === 0) {
         for (const [envKey, envVal] of Object.entries(envUpdates)) {
