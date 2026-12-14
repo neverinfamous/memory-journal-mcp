@@ -137,7 +137,8 @@ export function syncExternalDiskRegistrySnapshot(
     syncedDiskConfig?: Record<string, unknown>,
     provenance?: ConfigProvenanceState,
     cliEnvBaseline?: ConfigCliEnvBaseline,
-    nextBriefingConfig?: DynamicConfig['briefingConfig']
+    nextBriefingConfig?: DynamicConfig['briefingConfig'],
+    syncedDiskDefaultsChanged = false
 ): void {
     try {
         const validated =
@@ -153,7 +154,8 @@ export function syncExternalDiskRegistrySnapshot(
     if (syncedDiskConfig === undefined) return
     const scopeInfo = inspectProtectedNetworkDiskScope(
         syncedDiskConfig,
-        cliEnvBaseline?.registryAllowedRoots
+        cliEnvBaseline?.registryAllowedRoots,
+        cliEnvBaseline?.projectRegistry
     )
     if (scopeInfo.protected) {
         if (nextBriefingConfig !== undefined) {
@@ -178,18 +180,22 @@ export function syncExternalDiskRegistrySnapshot(
     const prevWs = lastFileNonBriefing.defaultWorkspaceId
     const prevProj = lastFileNonBriefing.defaultProjectNumber
     const { diskWs, diskProj } = scopeInfo
-    if (nextBriefingConfig === undefined || diskWs === nextBriefingConfig.defaultWorkspaceId) {
+    const wsMatchesMemory =
+        nextBriefingConfig === undefined || diskWs === nextBriefingConfig.defaultWorkspaceId
+    if (wsMatchesMemory || syncedDiskDefaultsChanged) {
         lastFileNonBriefing.defaultWorkspaceId = diskWs
-        if (provenance !== undefined) {
+        if (provenance !== undefined && wsMatchesMemory) {
             if (diskWs === undefined) provenance.defaultWorkspaceIdFromFile = false
             else if (diskWs !== prevWs && cliEnvBaseline?.defaultWorkspaceId === undefined) {
                 provenance.defaultWorkspaceIdFromFile = true
             }
         }
     }
-    if (nextBriefingConfig === undefined || diskProj === nextBriefingConfig.defaultProjectNumber) {
+    const projMatchesMemory =
+        nextBriefingConfig === undefined || diskProj === nextBriefingConfig.defaultProjectNumber
+    if (projMatchesMemory || syncedDiskDefaultsChanged) {
         lastFileNonBriefing.defaultProjectNumber = diskProj
-        if (provenance !== undefined) {
+        if (provenance !== undefined && projMatchesMemory) {
             if (diskProj === undefined) provenance.defaultProjectNumberFromFile = false
             else if (diskProj !== prevProj && cliEnvBaseline?.defaultProjectNumber === undefined) {
                 provenance.defaultProjectNumberFromFile = true
@@ -232,6 +238,7 @@ export function finalizePostUpdateProvenance(params: {
     if (persist && hasConfigFile && persistError === undefined) {
         if (protectedDiskScope !== undefined) {
             const explicitScopeMutation =
+                options?.preserveInMemoryScope === true ||
                 options?.mutatedFields?.defaultWorkspaceId === true ||
                 options?.mutatedFields?.defaultProjectNumber === true
             const nextBc = { ...nextConfig.briefingConfig }
@@ -263,7 +270,8 @@ export function finalizePostUpdateProvenance(params: {
             options.syncedDiskConfig,
             provenance,
             cliEnvBaseline,
-            nextBc
+            nextBc,
+            options.syncedDiskDefaultsChanged === true
         )
         nextConfig = { ...nextConfig, briefingConfig: nextBc }
     }

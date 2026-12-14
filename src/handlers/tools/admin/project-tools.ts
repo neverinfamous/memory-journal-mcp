@@ -22,9 +22,10 @@ import {
 } from '../../../utils/registry-config-file.js'
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
 import {
-    assertValidProjectedScope, coerceRegistryProjectNumber, filterValidDiskRegistry,
-    invalidProjectNumber, invalidProjectPathSuggestion, mergeLiveAndDiskRegistry,
-    omitRegistryEntries, syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
+    assertValidProjectedScope, checkHiddenNetworkConflict, coerceRegistryProjectNumber,
+    filterValidDiskRegistry, invalidProjectNumber, invalidProjectPathSuggestion,
+    mergeLiveAndDiskRegistry, mergeWithCliBaselineRegistry, omitRegistryEntries,
+    syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
     validateUpdateProjectInputs,
 } from './project-registry-merge.js'
 
@@ -38,6 +39,9 @@ function getRegistryConfigPath(context?: ToolContext): string | undefined {
 }
 
 function loadConfig(context?: ToolContext): Record<string, unknown> {
+    if (context?.config?.runtime?.configManager instanceof ConfigManager) {
+        context.config.runtime.configManager.flushPendingReload()
+    }
     const configPath = getRegistryConfigPath(context)
     return configPath === undefined ? { projectRegistry: {} } : readProjectRegistryFile(configPath).config
 }
@@ -144,8 +148,8 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
 } {
     const diskConfig = loadConfig(context)
     const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
-    const diskRegistry: RegistryMap = filterValidDiskRegistry(rawDiskReg) ?? {}
     const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+    const diskRegistry: RegistryMap = filterValidDiskRegistry(rawDiskReg, undefined, isNetwork) ?? {}
     const visibleDiskRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawDiskReg, context.config?.allowedIoRoots ?? []) ?? {})
         : diskRegistry
@@ -153,11 +157,14 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
         ? omitRegistryEntries(diskRegistry, Object.keys(visibleDiskRegistry))
         : {}
     const rawLiveRegistry = readLiveProjectRegistry(context)
+    const fullLiveForHidden = isNetwork
+        ? mergeWithCliBaselineRegistry(rawLiveRegistry, context.config?.runtime?.configManager)
+        : rawLiveRegistry
     const visibleLiveRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawLiveRegistry, context.config?.allowedIoRoots ?? []) ?? {})
         : rawLiveRegistry
     const hiddenLiveRegistry: RegistryMap = isNetwork
-        ? omitRegistryEntries(rawLiveRegistry, Object.keys(visibleLiveRegistry))
+        ? omitRegistryEntries(fullLiveForHidden, Object.keys(visibleLiveRegistry))
         : {}
     return {
         diskConfig,
@@ -169,31 +176,6 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
         hiddenMerged: mergeLiveAndDiskRegistry(hiddenLiveRegistry, hiddenDiskRegistry),
         isNetwork,
     }
-}
-
-function checkHiddenNetworkConflict(
-    targetName: string | undefined,
-    projectNumber: number | undefined,
-    hiddenRegistry: RegistryMap,
-    isNetwork: boolean
-): Record<string, unknown> | undefined {
-    if (!isNetwork) return undefined
-    if (
-        targetName !== undefined &&
-        (Object.hasOwn(hiddenRegistry, targetName) ||
-            findCaseInsensitiveKeyConflict(hiddenRegistry, targetName) !== undefined)
-    ) {
-        return projectConflictError('Project name conflicts with a restricted host project entry.')
-    }
-    if (
-        projectNumber !== undefined &&
-        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
-    ) {
-        return projectConflictError(
-            `Project number ${String(projectNumber)} is already assigned to a restricted host project.`
-        )
-    }
-    return undefined
 }
 
 function handleRegisterProject(

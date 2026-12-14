@@ -17,6 +17,7 @@ import {
     isExecuteCodeAuditToolName,
     isPromptDispatchToolName,
     resolvePromptDispatchTargetName,
+    type PromptAuditDispatchMode,
     type RawExtractedAuditScope,
 } from './audit-prompt-codemode-scope.js'
 export {
@@ -25,6 +26,7 @@ export {
     isExecuteCodeAuditToolName,
     isPromptDispatchToolName,
     resolvePromptDispatchTargetName,
+    type PromptAuditDispatchMode,
     type RawExtractedAuditScope,
 }
 
@@ -171,6 +173,46 @@ export function normalizeAuditResourceUri(raw: string): string {
 function checkUriKeyTarget(trimmed: string): string | undefined {
     const normalized = normalizeAuditResourceUri(trimmed)
     return isNormalizedSensitiveUri(normalized) ? normalized : undefined
+}
+
+const FILE_VIEW_URI_KEYS = [
+    'path', 'Path', 'target_file', 'targetFile', 'target', 'Target',
+    'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',
+] as const
+
+/** Extract a `memory://` resource URI from file-view fallback tool arguments (including `_`-prefixed keys). */
+export function extractMemoryUriFromFileViewArgs(toolArgs: Record<string, unknown>): string | undefined {
+    for (const key of FILE_VIEW_URI_KEYS) {
+        const direct = toolArgs[key] ?? toolArgs[`_${key}`]
+        if (typeof direct === 'string' && /^memory:\/\//i.test(direct.trim())) {
+            return direct.trim()
+        }
+    }
+    return undefined
+}
+
+/** Extract a non-entry `memory://` resource URI when `get_entry_by_id` will rewrite to `read_resource`. */
+export function extractEntryToResourceRewriteTarget(
+    toolName: string,
+    args: unknown,
+    healingEnabled = true
+): string | undefined {
+    if (!healingEnabled || toolName !== 'get_entry_by_id' || !isRecord(args)) return undefined
+    if (args['entry_id'] !== undefined || args['entryId'] !== undefined) return undefined
+    const rawUri =
+        typeof args['uri'] === 'string'
+            ? args['uri'].trim()
+            : typeof args['Uri'] === 'string'
+              ? args['Uri'].trim()
+              : undefined
+    if (
+        rawUri !== undefined &&
+        /^memory:\/\//i.test(rawUri) &&
+        !/^memory:\/\/(?:entries|entry)\/\d+$/i.test(rawUri)
+    ) {
+        return rawUri
+    }
+    return undefined
 }
 
 /** Extract a sensitive resource URI or team/admin prompt target from tool arguments, if present. */

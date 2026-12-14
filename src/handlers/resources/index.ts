@@ -23,7 +23,10 @@ import { getRepoMapResourceDefinitions, parseRepoMapQueryOptions } from './repo-
 import { getGitHubResourceDefinitions } from './github.js'
 import { getTemplateResourceDefinitions } from './templates.js'
 import { getAgentContextResource, getAgentIdResource } from './core/agent-context.js'
-import { enforceTeamResourceRbac, getTeamResourceDefinitions } from './team.js'
+import {
+    enforceTeamSubscriptionRbacOrThrow,
+    getTeamResourceDefinitions,
+} from './team.js'
 import { getHelpResourceDefinitions } from './help.js'
 import { validateSubscriptionTemplateParam } from './help-schema-params.js'
 import { getInsightResourceDefinitions } from './insights.js'
@@ -33,10 +36,8 @@ import {
     getBaseUri,
     parseAllowedResourceQuery,
     parsePinSessionOption,
-    resourceWorkspace,
     type BriefingConfig,
     type InternalResourceDef,
-    type ResourceContext,
     type ResourceResult,
 } from './shared.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -402,7 +403,7 @@ function validateSubscriptionQueryParams(uri: string, baseUri: string): void {
 export function validateResourceSubscription(
     uri: string,
     runtime?: ServerRuntime,
-    teamDb?: IDatabaseAdapter,
+    teamDb?: IDatabaseAdapter | null,
     briefingConfig?: BriefingConfig
 ): void {
     if (Buffer.byteLength(uri, 'utf8') > 8192) {
@@ -421,22 +422,11 @@ export function validateResourceSubscription(
     const { exactMap, templates } = getAllResourceDefinitions(runtime)
     const baseUri = getBaseUri(uri)
 
-    const checkTeamSubscriptionRbac = (capabilities: InternalResourceDef['capabilities']): void => {
-        if (capabilities?.requiresTeamScope !== true || teamDb === undefined) return
-        const subCtx: ResourceContext = {
-            db: teamDb,
-            teamDb,
-            ...(briefingConfig !== undefined ? { briefingConfig } : {}),
-            ...(runtime !== undefined ? { runtime } : {}),
-        }
-        enforceTeamResourceRbac(subCtx, resourceWorkspace(subCtx))
-    }
-
     const exactMatch = exactMap.get(baseUri)
-    if (exactMatch) {
+    if (exactMatch && !exactMatch.uri.includes('{')) {
         enforceAccessBoundary(baseUri, 'resource', exactMatch.capabilities, runtime?.auditLogger)
-        checkTeamSubscriptionRbac(exactMatch.capabilities)
         validateSubscriptionQueryParams(uri, baseUri)
+        enforceTeamSubscriptionRbacOrThrow(exactMatch.capabilities, teamDb, briefingConfig, runtime)
         return
     }
 
@@ -450,9 +440,9 @@ export function validateResourceSubscription(
                 resource.capabilities,
                 runtime?.auditLogger
             )
-            checkTeamSubscriptionRbac(resource.capabilities)
             validateSubscriptionTemplateMatch(resource.uri, match)
             validateSubscriptionQueryParams(uri, baseUri)
+            enforceTeamSubscriptionRbacOrThrow(resource.capabilities, teamDb, briefingConfig, runtime)
             return
         }
     }

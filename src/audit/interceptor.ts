@@ -25,6 +25,7 @@ import {
     hasUriScopeFallbackSuppression,
     isSensitiveAuditTarget, resolveResourceAuditCategory, type AuditScopeMetadata,
 } from './audit-query-helpers.js'
+import { extractEntryToResourceRewriteTarget } from './audit-filter-helpers.js'
 import { isProjectRegistryNamedCall } from './audit-line-parser.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
 
@@ -205,18 +206,15 @@ async function executeAuditedTool<T>(
 ): Promise<T> {
     const scope = getRequiredScope(toolName)
     const isReadScope = scope === 'read'
+    const reqCtx = getRequestContext()
     const isNamedProj = isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
+    const isEntryRewrite = extractEntryToResourceRewriteTarget(toolName, args, reqCtx?.agentHealing !== false) !== undefined
     const canTargetSensitiveResourceOrPrompt =
         !isNamedProj &&
-        (DUMMY_FS_TOOL_SET.has(toolName) ||
+        (DUMMY_FS_TOOL_SET.has(toolName) || isEntryRewrite ||
             (isReadScope &&
-                (/^memory:\/\//i.test(toolName) ||
-                    toolName === 'read_resource' ||
-                    toolName === 'get_prompt' ||
-                    getToolGroup(toolName) === undefined)))
-    const sensitiveTarget = canTargetSensitiveResourceOrPrompt
-        ? extractSensitiveTargetFromArgs(toolName, args)
-        : undefined
+                (/^memory:\/\//i.test(toolName) || toolName === 'read_resource' || toolName === 'get_prompt' || getToolGroup(toolName) === undefined)))
+    const sensitiveTarget = canTargetSensitiveResourceOrPrompt ? extractSensitiveTargetFromArgs(toolName, args) : undefined
 
     // Read-scoped tools are only audited when --audit-reads is enabled or targeting a sensitive URI/prompt
     if (!ALWAYS_AUDITED_SCOPES.has(scope) && !auditReads && sensitiveTarget === undefined) {
@@ -224,7 +222,6 @@ async function executeAuditedTool<T>(
     }
 
     const authCtx = getAuthContext()
-    const reqCtx = getRequestContext()
     const user = authCtx?.authenticated === true ? (authCtx.claims?.sub ?? null) : null
     const scopes = getGrantedAuthScopes(authCtx)
     const sessionId = reqCtx?.sessionId

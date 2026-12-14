@@ -3,6 +3,7 @@
  */
 
 import type { ToolDefinition, ToolHandlerConfig } from '../../types/index.js'
+import { extractEntryToResourceRewriteTarget } from '../../audit/audit-filter-helpers.js'
 import {
     isPromptDispatchToolName,
     promoteGetPromptArgAliases,
@@ -149,23 +150,8 @@ export function getEntryToResourceRewriteUri(
     mapToUse: Map<string, ToolDefinition>,
     config?: ToolHandlerConfig
 ): string | undefined {
-    if (
-        config?.agentHealing === false ||
-        name !== 'get_entry_by_id' ||
-        args['entry_id'] !== undefined
-    ) {
-        return undefined
-    }
-    const trimmedUri = typeof args['uri'] === 'string' ? args['uri'].trim() : undefined
-    if (
-        trimmedUri !== undefined &&
-        /^memory:\/\//i.test(trimmedUri) &&
-        !/^memory:\/\/(?:entries|entry)\/\d+$/i.test(trimmedUri) &&
-        mapToUse.has('read_resource')
-    ) {
-        return trimmedUri
-    }
-    return undefined
+    if (!mapToUse.has('read_resource')) return undefined
+    return extractEntryToResourceRewriteTarget(name, args, config?.agentHealing !== false)
 }
 
 function checkPreHealingFilterBlock(
@@ -246,7 +232,14 @@ export function enforcePreHealingToolGuards(
             return { blocked: false }
         }
     }
-    const accessTargets = resolvePromptOrResourceAccessTargets(name, args ?? {}, undefined, getCachedGuardPromptDefs())
+    const healingEnabled = config?.agentHealing !== false
+    const accessTargets = resolvePromptOrResourceAccessTargets(
+        name,
+        args ?? {},
+        undefined,
+        getCachedGuardPromptDefs(),
+        healingEnabled
+    )
     if (config !== undefined) {
         const filterBlocked = checkPreHealingFilterBlock(name, preTool, accessTargets, config)
         if (filterBlocked !== undefined) return { blocked: true, result: filterBlocked }

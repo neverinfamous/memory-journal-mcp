@@ -11,6 +11,10 @@ import {
     handleListPrompts,
     handleGetPrompt,
 } from '../../../handlers/tools/core/dummy-healing.js'
+import {
+    extractEntryToResourceRewriteTarget,
+    extractMemoryUriFromFileViewArgs,
+} from '../../../audit/audit-filter-helpers.js'
 import { PROMPT_NAME_ARG_KEYS } from '../../../audit/audit-prompt-codemode-scope.js'
 import { getBaseUri } from '../../../handlers/resources/shared.js'
 import {
@@ -329,21 +333,6 @@ export function findMatchingPromptDefinition(
     return prompts.find((p) => p.name === canonical || p.name === normalized || p.name === rawName)
 }
 
-const FILE_VIEW_URI_KEYS = [
-    'path', 'Path', 'target_file', 'targetFile', 'target', 'Target',
-    'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',
-] as const
-
-function extractMemoryUriFromFileViewArgs(toolArgs: Record<string, unknown>): string | undefined {
-    for (const key of FILE_VIEW_URI_KEYS) {
-        const direct = toolArgs[key] ?? toolArgs[`_${key}`]
-        if (typeof direct === 'string' && /^memory:\/\//i.test(direct.trim())) {
-            return direct.trim()
-        }
-    }
-    return undefined
-}
-
 function resolveGetPromptTarget(
     toolArgs: Record<string, unknown>,
     prompts: PromptDefinition[]
@@ -355,6 +344,9 @@ function resolveGetPromptTarget(
             rawPromptName = val.trim()
             break
         }
+    }
+    if (rawPromptName === undefined && Object.keys(toolArgs).length === 0) {
+        rawPromptName = 'load-briefing'
     }
     const targetPrompt =
         rawPromptName !== undefined ? findMatchingPromptDefinition(rawPromptName, prompts) : undefined
@@ -376,7 +368,8 @@ export function resolvePromptOrResourceAccessTargets(
     requestedTool: string,
     toolArgs: Record<string, unknown>,
     matchingPrompt: PromptDefinition | undefined,
-    prompts: PromptDefinition[]
+    prompts: PromptDefinition[],
+    healingEnabled = true
 ): FallbackAccessTarget[] | undefined {
     if (matchingPrompt !== undefined) {
         return [
@@ -428,6 +421,17 @@ export function resolvePromptOrResourceAccessTargets(
                 { targetName: getBaseUri(memUri), targetType: 'resource' },
             ]
         }
+    }
+    const entryRewriteUri = extractEntryToResourceRewriteTarget(
+        requestedTool,
+        toolArgs,
+        healingEnabled
+    )
+    if (entryRewriteUri !== undefined) {
+        return [
+            { targetName: 'read_resource', targetType: 'tool' },
+            { targetName: getBaseUri(entryRewriteUri), targetType: 'resource' },
+        ]
     }
     return undefined
 }

@@ -1,10 +1,27 @@
 import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
+import { ValidationError } from '../../../types/errors.js'
+import type { ToolHandlerConfig } from '../../../types/index.js'
+import { ConfigManager } from '../../../utils/config-manager.js'
+import {
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+} from '../../../utils/config-manager-baselines.js'
+import {
+    findCaseInsensitiveKeyConflict,
+    findProjectNumberConflict,
+    isForbiddenProjectKey,
+    stripRemovedNetworkDefaultScope,
+} from '../../../utils/project-registry-guards.js'
+import { readProjectRegistryFile } from '../../../utils/registry-config-file.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import {
+    activeProjectRegistry,
     isUntaintedBlankString,
     MAX_WORKSPACE_ID_LENGTH,
+    pairStoredScope,
     PROJECT_KEY_CONTROL_CHAR_RE,
 } from '../../../utils/write-scope.js'
 import {
@@ -12,6 +29,12 @@ import {
     coerceFiniteNumberString,
     coerceIntString,
 } from '../schemas/constants-and-primitives.js'
+import { readRegistryObject } from './project-read-tools.js'
+import {
+    filterValidDiskRegistry,
+    mergeWithCliBaselineRegistry,
+    omitRegistryEntries,
+} from './project-registry-merge.js'
 
 const BRIEFING_BOOLEAN_SNAKE_KEYS = new Set([
     'briefing_insights',
@@ -249,4 +272,77 @@ export function preprocessUpdateConfig(val: unknown): unknown {
         }
     }
     return obj
+}
+
+export function assertNoHiddenScopeCollision(
+    hiddenRegistry: ToolHandlerConfig['projectRegistry'],
+    workspaceId: string | undefined,
+    projectNumber: number | null | undefined
+): void {
+    if (hiddenRegistry === undefined) return
+    if (
+        workspaceId !== undefined &&
+        (Object.hasOwn(hiddenRegistry, workspaceId) ||
+            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
+    ) {
+        throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
+    }
+    if (
+        typeof projectNumber === 'number' &&
+        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+    ) {
+        throw new ValidationError(
+            `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
+        )
+    }
+}
+
+export function validateNetworkDiskScopePersistence(
+    configManager: unknown,
+    config: ToolHandlerConfig,
+    paired: { workspaceId?: string | undefined; projectNumber?: number | null | undefined }
+): boolean {
+    const cliHiddenBase = mergeWithCliBaselineRegistry(undefined, configManager)
+    const visibleCli = filterValidDiskRegistry(cliHiddenBase, config.allowedIoRoots ?? []) ?? {}
+    const hiddenCli = omitRegistryEntries(cliHiddenBase, Object.keys(visibleCli))
+    assertNoHiddenScopeCollision(hiddenCli, paired.workspaceId, paired.projectNumber)
+
+    const cfgPath =
+        configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
+    if (cfgPath === undefined || cfgPath.trim() === '') return false
+    const diskConfig = readProjectRegistryFile(cfgPath).config
+    const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
+    const structuralDiskReg = filterValidDiskRegistry(rawDiskReg, undefined, true) ?? {}
+    const fullDiskReg = mergeWithCliBaselineRegistry(structuralDiskReg, configManager)
+    const visibleDiskReg = filterValidDiskRegistry(fullDiskReg, config.allowedIoRoots ?? []) ?? {}
+    const hiddenDiskReg = omitRegistryEntries(fullDiskReg, Object.keys(visibleDiskReg))
+    assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
+    const wsEntry = readFileDefaultWorkspaceEntry(diskConfig)
+    const diskDefaultWs =
+        typeof wsEntry.value === 'string' &&
+        !isForbiddenProjectKey(wsEntry.value) &&
+        wsEntry.value.trim() !== ''
+            ? wsEntry.value.trim()
+            : undefined
+    const diskDefaultProj = parseFileDefaultProjectNumber(
+        readFileDefaultProjectEntry(diskConfig).value
+    )
+    const strippedDisk = stripRemovedNetworkDefaultScope(
+        fullDiskReg,
+        visibleDiskReg,
+        diskDefaultWs,
+        diskDefaultProj
+    )
+    if (
+        strippedDisk.defaultWorkspaceId !== diskDefaultWs ||
+        strippedDisk.defaultProjectNumber !== diskDefaultProj
+    ) {
+        return false
+    }
+    pairStoredScope(
+        paired.workspaceId,
+        typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
+        activeProjectRegistry(fullDiskReg, false)
+    )
+    return true
 }

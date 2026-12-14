@@ -14,22 +14,8 @@ import {
 } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../../utils/write-scope.js'
 import { ValidationError } from '../../../types/errors.js'
-import {
-    isForbiddenProjectKey,
-    stripRemovedNetworkDefaultScope,
-} from '../../../utils/project-registry-guards.js'
-import {
-    parseFileDefaultProjectNumber,
-    readFileDefaultProjectEntry,
-    readFileDefaultWorkspaceEntry,
-} from '../../../utils/config-manager-baselines.js'
-import { readProjectRegistryFile } from '../../../utils/registry-config-file.js'
-import { readRegistryObject } from './project-read-tools.js'
-import {
-    assertNoHiddenScopeCollision,
-    filterValidDiskRegistry,
-    omitRegistryEntries,
-} from './project-registry-merge.js'
+import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
+import { omitRegistryEntries } from './project-registry-merge.js'
 import {
     coerceBoolString,
     coerceFiniteNumberString,
@@ -39,7 +25,11 @@ import {
 } from '../schemas.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { MAX_BRIEFING_COUNT } from '../../../handlers/resources/briefing-config.js'
-import { preprocessUpdateConfig } from './update-configuration-preprocess.js'
+import {
+    assertNoHiddenScopeCollision,
+    preprocessUpdateConfig,
+    validateNetworkDiskScopePersistence,
+} from './update-configuration-preprocess.js'
 
 export const updateConfigurationSchema = z.preprocess(
     preprocessUpdateConfig,
@@ -228,50 +218,6 @@ function resolveScopeWorkspaceAndProject(
     return { nextWorkspaceId, nextProjectNumber }
 }
 
-function validateNetworkDiskScopePersistence(
-    configManager: unknown,
-    config: ToolHandlerConfig,
-    paired: { workspaceId?: string | undefined; projectNumber?: number | null | undefined }
-): boolean {
-    const cfgPath =
-        configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
-    if (cfgPath === undefined || cfgPath.trim() === '') return false
-    const diskConfig = readProjectRegistryFile(cfgPath).config
-    const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
-    const fullDiskReg = filterValidDiskRegistry(rawDiskReg) ?? {}
-    const visibleDiskReg = filterValidDiskRegistry(rawDiskReg, config.allowedIoRoots ?? []) ?? {}
-    const hiddenDiskReg = omitRegistryEntries(fullDiskReg, Object.keys(visibleDiskReg))
-    assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
-    const wsEntry = readFileDefaultWorkspaceEntry(diskConfig)
-    const diskDefaultWs =
-        typeof wsEntry.value === 'string' &&
-        !isForbiddenProjectKey(wsEntry.value) &&
-        wsEntry.value.trim() !== ''
-            ? wsEntry.value.trim()
-            : undefined
-    const diskDefaultProj = parseFileDefaultProjectNumber(
-        readFileDefaultProjectEntry(diskConfig).value
-    )
-    const strippedDisk = stripRemovedNetworkDefaultScope(
-        fullDiskReg,
-        visibleDiskReg,
-        diskDefaultWs,
-        diskDefaultProj
-    )
-    if (
-        strippedDisk.defaultWorkspaceId !== diskDefaultWs ||
-        strippedDisk.defaultProjectNumber !== diskDefaultProj
-    ) {
-        return false
-    }
-    pairStoredScope(
-        paired.workspaceId,
-        typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
-        activeProjectRegistry(fullDiskReg, false)
-    )
-    return true
-}
-
 /** Validate and apply workspace_id / project_number scope updates without deep nesting. */
 function applyScopeConfigurationUpdate(
     args: UpdateConfigurationArgs,
@@ -384,28 +330,21 @@ export function handleUpdateConfiguration(
 ): Promise<{ success: boolean; updated: string[] }> {
     if (!config.runtime) throw new Error('Runtime is not available')
     const rawMgr = config.runtime.configManager
-
-    if (!isConfigManager(rawMgr)) {
-        throw new Error('ConfigManager is not initialized in this runtime')
-    }
+    if (!isConfigManager(rawMgr)) throw new Error('ConfigManager is not initialized in this runtime')
     const configManager = rawMgr
-    if (configManager instanceof ConfigManager) {
-        configManager.flushPendingReload()
-    }
+    if (configManager instanceof ConfigManager) configManager.flushPendingReload()
 
     const updates: Partial<Parameters<ConfigManager['updateConfig']>[0]> = {}
     const updatedKeys: string[] = []
     const mutatedBriefingKeys: BriefingConfigurableKey[] = []
     const mutatedFields: MutatedConfigFields = {}
-
     if (args.tool_filter !== undefined) {
         updates.rawToolFilter = args.tool_filter
         updatedKeys.push('tool_filter')
         mutatedFields.rawToolFilter = true
     }
 
-    const currentBriefingConfig = configManager.getConfig().briefingConfig
-    const newBc = { ...currentBriefingConfig }
+    const newBc = { ...configManager.getConfig().briefingConfig }
     for (const [argKey, target] of BRIEFING_ARG_TARGETS) {
         const value = args[argKey]
         if (value === undefined) continue
@@ -414,15 +353,9 @@ export function handleUpdateConfiguration(
         mutatedBriefingKeys.push(target)
     }
     let bcChanged = mutatedBriefingKeys.length > 0
-    if (mutatedBriefingKeys.length > 0) {
-        mutatedFields.briefingKeys = mutatedBriefingKeys
-    }
+    if (bcChanged) mutatedFields.briefingKeys = mutatedBriefingKeys
     const { changed: scopeChanged, persistScopeToDisk } = applyScopeConfigurationUpdate(
-        args,
-        newBc,
-        config,
-        updatedKeys,
-        configManager
+        args, newBc, config, updatedKeys, configManager
     )
     const nonScopeChanged = args.tool_filter !== undefined || mutatedBriefingKeys.length > 0
     if (scopeChanged) {
@@ -443,7 +376,10 @@ export function handleUpdateConfiguration(
     const shouldPersist = nonScopeChanged || (scopeChanged && persistScopeToDisk)
     const persistError =
         Object.keys(updates).length > 0
-            ? configManager.updateConfig(updates, shouldPersist, { mutatedFields })
+            ? configManager.updateConfig(updates, shouldPersist, {
+                  mutatedFields,
+                  ...(scopeChanged && !persistScopeToDisk ? { preserveInMemoryScope: true } : {}),
+              })
             : undefined
     syncRuntimeScopeAfterUpdate(scopeChanged, newBc, config, configManager)
 

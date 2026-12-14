@@ -4652,4 +4652,340 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         expect(() => validateResourceSubscription('memory://help/gotchas', netRt)).not.toThrow()
         expect(() => validateResourceSubscription('memory://github/status/owner/repo', netRt)).not.toThrow()
     })
+
+    it('Pass 24: preserves symlinked/CLI out-of-sandbox host scopes, keeps preserveInMemoryScope & inactive disk defaults synced, guards post-heal & get_entry_by_id rewrites, isolates get_prompt vs direct prompt envelopes, and hardens subscription parity', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p24-sandbox')
+        const sandboxA = path.join(sandboxRoot, 'sandbox-a')
+        const sandboxB = path.join(sandboxRoot, 'sandbox-b')
+        const cliHostDir = path.join(tmpDir, 'p24-cli-host')
+        for (const d of [sandboxA, sandboxB, cliHostDir]) fs.mkdirSync(d, { recursive: true })
+
+        // 1. A-P2 #1..#4: Symlinked/unprobed out-of-sandbox disk entries + CLI baseline entries + preserveInMemoryScope + inactive disk default rename
+        const p24CfgPath = path.join(tmpDir, 'p24-net-cfg.json')
+        // Out-of-sandbox relative/symlink-style path that fails isValidProjectPath(val.path, undefined)
+        const unprobedHostEntry = { path: 'relative/host/symlink-repo', project_number: 88 }
+        fs.writeFileSync(
+            p24CfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'sandbox-a',
+                defaultProjectNumber: 10,
+                projectRegistry: {
+                    'host-symlink': unprobedHostEntry,
+                    'sandbox-a': { path: sandboxA, project_number: 10 },
+                    'sandbox-b': { path: sandboxB, project_number: 11 },
+                },
+            }),
+            'utf-8'
+        )
+        const netRt = new ServerRuntime()
+        netRt.networkTransport = true
+        const p24Cm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'sandbox-a',
+                    defaultProjectNumber: 10,
+                    projectRegistry: {
+                        'sandbox-a': { path: sandboxA, project_number: 10 },
+                        'sandbox-b': { path: sandboxB, project_number: 11 },
+                    },
+                },
+            },
+            p24CfgPath,
+            {
+                registryAllowedRoots: [sandboxRoot],
+                projectRegistry: { 'cli-host': { path: cliHostDir, project_number: 99 } },
+            }
+        )
+        netRt.configManager = p24Cm
+        const p24ToolCfg = {
+            runtime: netRt,
+            allowedIoRoots: [sandboxRoot],
+            defaultWorkspaceId: 'sandbox-a' as string | undefined,
+            defaultProjectNumber: 10 as number | undefined,
+            projectRegistry: {
+                'sandbox-a': { path: sandboxA, project_number: 10 },
+                'sandbox-b': { path: sandboxB, project_number: 11 },
+            },
+            briefingConfig: p24Cm.getConfig().briefingConfig,
+        }
+        try {
+            // Collision against out-of-sandbox CLI baseline entry AND structural disk entry is blocked
+            expect(() =>
+                handleUpdateConfiguration(
+                    updateConfigurationSchema.parse({ workspace_id: 'cli-host' }),
+                    p24ToolCfg
+                )
+            ).toThrow()
+            expect(() =>
+                handleUpdateConfiguration(
+                    updateConfigurationSchema.parse({ workspace_id: 'host-symlink' }),
+                    p24ToolCfg
+                )
+            ).toThrow()
+
+            // Host switches disk default to CLI-registered out-of-sandbox `cli-host` before reloadFromFile runs
+            fs.writeFileSync(
+                p24CfgPath,
+                JSON.stringify({
+                    defaultWorkspaceId: 'cli-host',
+                    defaultProjectNumber: 99,
+                    projectRegistry: {
+                        'host-symlink': unprobedHostEntry,
+                        'sandbox-a': { path: sandboxA, project_number: 10 },
+                        'sandbox-b': { path: sandboxB, project_number: 11 },
+                    },
+                }),
+                'utf-8'
+            )
+            // Combined scope + non-scope update preserves `sandbox-b` in ConfigManager AND `cli-host` on disk
+            await handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ workspace_id: 'sandbox-b', briefing_entries: 5 }),
+                p24ToolCfg
+            )
+            expect(p24Cm.getConfig().briefingConfig.defaultWorkspaceId).toBe('sandbox-b')
+            expect(p24ToolCfg.defaultWorkspaceId).toBe('sandbox-b')
+            const diskAfterCliHost = JSON.parse(fs.readFileSync(p24CfgPath, 'utf-8')) as Record<string, unknown>
+            expect(diskAfterCliHost['defaultWorkspaceId']).toBe('cli-host')
+            expect(diskAfterCliHost['defaultProjectNumber']).toBe(99)
+
+            // register_project / update_project preserves unprobed out-of-sandbox `host-symlink` entry on disk
+            const projTools = getProjectTools({ db, config: p24ToolCfg })
+            const updateProj = projTools.find((t) => t.name === 'update_project')
+            const blockedRename = (await updateProj?.handler({
+                name: 'sandbox-a',
+                new_name: 'host-symlink',
+            })) as Record<string, unknown>
+            expect(blockedRename['success']).toBe(false)
+            const okRename = (await updateProj?.handler({
+                name: 'sandbox-a',
+                new_name: 'sandbox-a2',
+            })) as Record<string, unknown>
+            expect(okRename['success']).toBe(true)
+            const diskAfterRename = JSON.parse(fs.readFileSync(p24CfgPath, 'utf-8')) as {
+                projectRegistry: Record<string, unknown>
+            }
+            expect(diskAfterRename.projectRegistry['host-symlink']).toEqual(unprobedHostEntry)
+        } finally {
+            p24Cm.close()
+        }
+
+        // Inactive disk default renamed via update_project does NOT clobber active CLI defaultWorkspaceId on reloadFromFile
+        const stdioCfgPath = path.join(tmpDir, 'p24-stdio-cfg.json')
+        fs.writeFileSync(
+            stdioCfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'sandbox-a',
+                defaultProjectNumber: 10,
+                projectRegistry: {
+                    'sandbox-a': { path: sandboxA, project_number: 10 },
+                    'sandbox-b': { path: sandboxB, project_number: 11 },
+                },
+            }),
+            'utf-8'
+        )
+        const stdioRt = new ServerRuntime()
+        const stdioCm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'sandbox-b',
+                    defaultProjectNumber: 11,
+                    projectRegistry: {
+                        'sandbox-a': { path: sandboxA, project_number: 10 },
+                        'sandbox-b': { path: sandboxB, project_number: 11 },
+                    },
+                },
+            },
+            stdioCfgPath,
+            { defaultWorkspaceId: 'sandbox-b', defaultProjectNumber: 11 }
+        )
+        stdioRt.configManager = stdioCm
+        try {
+            const stdioTools = getProjectTools({
+                db,
+                config: {
+                    runtime: stdioRt,
+                    defaultWorkspaceId: 'sandbox-b',
+                    defaultProjectNumber: 11,
+                    projectRegistry: stdioCm.getConfig().briefingConfig.projectRegistry,
+                    briefingConfig: stdioCm.getConfig().briefingConfig,
+                },
+            })
+            await stdioTools.find((t) => t.name === 'update_project')?.handler({
+                name: 'sandbox-a',
+                new_name: 'sandbox-a-renamed',
+            })
+            Reflect.apply(Reflect.get(stdioCm, 'reloadFromFile'), stdioCm, [])
+            expect(stdioCm.getConfig().briefingConfig.defaultWorkspaceId).toBe('sandbox-b')
+        } finally {
+            stdioCm.close()
+        }
+
+        // 2. D-P2 #1, #2, #3 & #5: Post-heal array/wrapped RBAC block, get_entry_by_id({ uri: "memory://audit" }) pre-guard & audit logging, get_prompt vs direct prompt envelope isolation, and get_prompt({}) target resolution
+        const p24AuditPath = path.join(tmpDir, 'p24-audit.jsonl')
+        const p24Logger = new AuditLogger({
+            enabled: true,
+            logPath: p24AuditPath,
+            redact: false,
+            auditReads: false,
+            maxSizeBytes: 0,
+        })
+        const dRt = new ServerRuntime()
+        dRt.networkTransport = true
+        dRt.auditLogger = p24Logger
+        dRt.auditInterceptor = createAuditInterceptor(p24Logger, dRt)
+        const dCm = new ConfigManager({
+            rawToolFilter: 'full,-load-briefing',
+            toolFilterConfig: parseToolFilter('full,-load-briefing'),
+            briefingConfig: {
+                ...DEFAULT_BRIEFING_CONFIG,
+                projectRegistry: { 'sandbox-b': { path: sandboxB, project_number: 11 } },
+            },
+        })
+        dRt.configManager = dCm
+        dRt.dbScopeConfig = {
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: { 'sandbox-b': { path: sandboxB, project_number: 11 } },
+        }
+        const dTools = getTools(db, null, undefined, undefined, { runtime: dRt })
+        for (const t of dTools) dRt.toolMapCache?.set(t.name, t)
+        const dNames = new Set(dTools.map((t) => t.name))
+        const dPrompts = toPromptDefinitions(getPrompts())
+        const dHandlers = new Map<string, (req: unknown, extra: unknown) => Promise<unknown>>()
+        dHandlers.set('tools/call', async () => ({ content: [{ type: 'text', text: '{"success":true}' }] }))
+        attachCallToolInterceptor(
+            dHandlers,
+            {
+                configManager: dCm,
+                db,
+                teamDb: null,
+                vectorManager: undefined,
+                teamVectorManager: undefined,
+                github: undefined,
+                runtime: dRt,
+                allowedIoRoots: [sandboxRoot],
+                metrics: new MetricsAccumulator(),
+            } as unknown as Parameters<typeof attachCallToolInterceptor>[1],
+            { transport: 'http' },
+            dPrompts,
+            dTools,
+            dNames,
+            {
+                runtime: dRt,
+                filterConfig: dCm.getConfig().toolFilterConfig,
+                allowedIoRoots: [sandboxRoot],
+                projectRegistry: { 'sandbox-b': { path: sandboxB, project_number: 11 } },
+            }
+        )
+        const dCall = dHandlers.get('tools/call')!
+        try {
+            await runWithAuthContext(
+                { authenticated: true, scopes: ['read'], claims: { sub: 'reader-2', scopes: ['read'] } },
+                async () => {
+                    // PascalCase ResourceUri -> resource_uri after deepCamelToSnake blocked post-heal
+                    const arrBlocked = (await dCall(
+                        {
+                            params: {
+                                name: 'read_resource',
+                                arguments: { ResourceUri: 'memory://audit' },
+                            },
+                        },
+                        {}
+                    )) as { structuredContent: Record<string, unknown>; isError?: boolean }
+                    expect(arrBlocked.isError).toBe(true)
+                    expect(arrBlocked.structuredContent['code']).toBe('PERMISSION_DENIED')
+
+                    // get_entry_by_id({ uri: "memory://audit" }) blocked pre-SDK
+                    const entryRewriteBlocked = (await dCall(
+                        { params: { name: 'get_entry_by_id', arguments: { uri: 'memory://audit' } } },
+                        {}
+                    )) as { structuredContent: Record<string, unknown>; isError?: boolean }
+                    expect(entryRewriteBlocked.isError).toBe(true)
+                    expect(entryRewriteBlocked.structuredContent['code']).toBe('PERMISSION_DENIED')
+                }
+            )
+            //Authorized get_entry_by_id({ uri: "memory://audit" }) logs sensitive audit entry under auditReads: false
+            await dRt.auditInterceptor.around(
+                'get_entry_by_id',
+                { uri: 'memory://audit' },
+                async () => ({ success: true })
+            )
+        } finally {
+            await p24Logger.close()
+            dCm.close()
+        }
+        const p24Entries = fs
+            .readFileSync(p24AuditPath, 'utf-8')
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .map((l) => JSON.parse(l) as { tool: string; category: string; success: boolean })
+        expect(p24Entries.map((e) => `${e.tool}:${e.category}:${String(e.success)}`)).toEqual([
+            'memory://audit:audit:false',
+            'memory://audit:audit:false',
+            'get_entry_by_id:audit:true',
+        ])
+
+        // Prompt envelope & numeric/blank projects parity
+        const pinnedCtx = {
+            ephemeralSessionProject: { workspaceId: 'sandbox-a', projectNumber: 10 },
+        } as never
+        expect(
+            resolveToolCallAuditScope(
+                'get_prompt',
+                { name: 'optimize-journal', project: 'sandbox-b', arguments: {} },
+                true,
+                'optimize-journal',
+                pinnedCtx,
+                dRt
+            )
+        ).toEqual({})
+        expect(
+            resolveToolCallAuditScope(
+                'optimize-journal',
+                { arguments: { project: 'sandbox-b' } },
+                false,
+                undefined,
+                pinnedCtx,
+                dRt
+            )
+        ).toEqual({})
+        expect(
+            resolveToolCallAuditScope(
+                'load-briefing',
+                { projects: 11 },
+                false,
+                undefined,
+                pinnedCtx,
+                dRt
+            )
+        ).toEqual({ workspaceId: 'sandbox-b', projectNumber: 11 })
+        expect(
+            resolveToolCallAuditScope(
+                'load-briefing',
+                { projects: '   ', project: 'sandbox-b' },
+                false,
+                undefined,
+                pinnedCtx,
+                dRt
+            )
+        ).toEqual({})
+
+        // 3. D-Sub #1..#5: github/milestones/{+repo}, unexpanded {template} URIs, @./@.. dot-segments, and teamDb === null parity
+        expect(() => validateResourceSubscription('memory://github/milestones/a/b/c', dRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://github/milestones/owner/repo', dRt)).not.toThrow()
+        expect(() => validateResourceSubscription('memory://help/audit/{lang}', dRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://help/{group}', dRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/{+repo}/{project_number}', dRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://projects/{number}/timeline', dRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/@./5', dRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/@../repo/5', dRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://team/recent', dRt, null)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://team/recent', dRt)).not.toThrow()
+    })
 })

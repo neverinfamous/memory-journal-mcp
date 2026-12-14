@@ -102,6 +102,10 @@ export interface MutatedConfigFields {
 
 export interface UpdateConfigOptions {
     mutatedFields?: MutatedConfigFields
+    /** Preserve newly applied in-memory scope when disk scope persistence was intentionally skipped on network transport. */
+    preserveInMemoryScope?: boolean
+    /** Whether `project-tools` itself rewrote on-disk defaults via `applyDefaultsChange`. */
+    syncedDiskDefaultsChanged?: boolean
     /**
      * Disk `projectRegistry` object written directly via `writeProjectRegistryFile` (e.g. `register_project`)
      * so `lastFileNonBriefing.projectRegistryJson` tracks the new on-disk state without clobbering CLI/env baselines on self-reload.

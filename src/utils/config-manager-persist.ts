@@ -7,6 +7,7 @@ import { createNullProtoRecord, isRecord } from './type-guards.js'
 import {
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
+    mergeLiveAndDiskRegistry,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
@@ -56,7 +57,8 @@ export interface ProtectedNetworkDiskScopeInfo {
  */
 export function inspectProtectedNetworkDiskScope(
     parsed: Record<string, unknown>,
-    registryAllowedRoots: readonly string[] | undefined
+    registryAllowedRoots: readonly string[] | undefined,
+    cliProjectRegistry?: Record<string, ProjectRegistryEntry>
 ): ProtectedNetworkDiskScopeInfo {
     const wsEntry = readFileDefaultWorkspaceEntry(parsed)
     const rawWs = typeof wsEntry.value === 'string' ? wsEntry.value.trim() : ''
@@ -67,8 +69,21 @@ export function inspectProtectedNetworkDiskScope(
         return { protected: false, diskWs, diskProj }
     }
     const rawDiskReg = extractRawDiskRegistryForGuard(parsed['projectRegistry'])
-    const visibleDiskReg = filterRegistryForNetworkTransport(rawDiskReg, true, registryAllowedRoots)
-    const stripped = stripRemovedNetworkDefaultScope(rawDiskReg, visibleDiskReg, diskWs, diskProj)
+    const combinedUnfilteredReg =
+        cliProjectRegistry !== undefined && rawDiskReg !== undefined
+            ? mergeLiveAndDiskRegistry(cliProjectRegistry, rawDiskReg)
+            : (cliProjectRegistry ?? rawDiskReg)
+    const visibleDiskReg = filterRegistryForNetworkTransport(
+        combinedUnfilteredReg,
+        true,
+        registryAllowedRoots
+    )
+    const stripped = stripRemovedNetworkDefaultScope(
+        combinedUnfilteredReg,
+        visibleDiskReg,
+        diskWs,
+        diskProj
+    )
     const isProtected =
         stripped.defaultWorkspaceId !== diskWs || stripped.defaultProjectNumber !== diskProj
     return { protected: isProtected, diskWs, diskProj }
@@ -201,7 +216,8 @@ export function persistDynamicConfigToFile(
     provenance: PersistProvenanceFlags,
     onYamlCommentWarning: () => void,
     registryAllowedRoots?: readonly string[],
-    onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void
+    onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void,
+    cliProjectRegistry?: Record<string, ProjectRegistryEntry>
 ): string {
     const loaded = readSafeRegularConfigTextSync(configPath)
     if (loaded === undefined) {
@@ -214,7 +230,11 @@ export function persistDynamicConfigToFile(
         throw new Error('Configuration file root must be a JSON/YAML object')
     }
     const parsed = rawParsed
-    const scopeCheck = inspectProtectedNetworkDiskScope(parsed, registryAllowedRoots)
+    const scopeCheck = inspectProtectedNetworkDiskScope(
+        parsed,
+        registryAllowedRoots,
+        cliProjectRegistry
+    )
     applyPersistableConfigKeys(parsed, config, provenance, scopeCheck.protected)
     if (isYaml) onYamlCommentWarning()
     const serialized = serializeConfigObject(parsed, isYaml)

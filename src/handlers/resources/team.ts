@@ -20,7 +20,13 @@ import { logger } from '../../utils/logger.js'
 import { markUntrustedContent, sanitizeAuthor } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { fenceUntrustedInline } from './uri-and-fencing.js'
-import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
+import type { BriefingConfig } from './shared.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
 /**
@@ -76,6 +82,29 @@ export function enforceTeamResourceRbac(context: ResourceContext, wsId: string):
         'viewer',
         wsId
     )
+}
+
+export function enforceTeamSubscriptionRbacOrThrow(
+    capabilities: InternalResourceDef['capabilities'],
+    teamDb: IDatabaseAdapter | null | undefined,
+    briefingConfig?: BriefingConfig,
+    runtime?: ServerRuntime
+): void {
+    if (capabilities?.requiresTeamScope !== true || teamDb === undefined) return
+    if (teamDb === null) {
+        throw new ProtocolError(
+            ProtocolErrorCode.ResourceNotFound,
+            'Team database not configured. Set TEAM_DB_PATH to enable.'
+        )
+    }
+    const safeBriefing = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
+    const subCtx: ResourceContext = {
+        db: teamDb,
+        teamDb,
+        ...(safeBriefing !== undefined ? { briefingConfig: safeBriefing } : {}),
+        ...(runtime !== undefined ? { runtime } : {}),
+    }
+    enforceTeamResourceRbac(subCtx, resourceWorkspace(subCtx))
 }
 
 const EMPTY_TEAM_RESOURCE_QUERY_KEYS = new Set<string>()

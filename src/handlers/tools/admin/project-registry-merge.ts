@@ -119,7 +119,8 @@ export function omitRegistryKey<T extends ProjectRegistryEntry>(
 /** Validate untrusted disk `projectRegistry` entries against key/number/uniqueness invariants and `allowedRoots`. */
 export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: number }>(
     rawRegistry: Record<string, T> | undefined,
-    allowedRoots?: string[]
+    allowedRoots?: string[],
+    skipPathCheck = false
 ): Record<string, T> | undefined {
     if (rawRegistry === undefined) return undefined
     const out = createNullProtoRecord<T>()
@@ -144,7 +145,7 @@ export function filterValidDiskRegistry<T extends ProjectRegistryEntry & { id?: 
         }
         const entryNum = resolveEntryNumber(val)
         if (entryNum !== undefined && seenProjectNumbers.has(entryNum)) continue
-        if (val.path !== '' && !isValidProjectPath(val.path, allowedRoots)) continue
+        if (!skipPathCheck && val.path !== '' && !isValidProjectPath(val.path, allowedRoots)) continue
         out[key] = val
         seenLowerKeys.add(lowerKey)
         if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
@@ -162,7 +163,11 @@ export function assertValidProjectedScope(
     const isNetwork = context?.config?.runtime?.networkTransport === true
     const activeReg = activeProjectRegistry(effectiveRegistry, isNetwork)
     if (diskConfig !== undefined) {
-        const diskReg = filterValidDiskRegistry(readRegistryObject(diskConfig['projectRegistry']))
+        const diskReg = filterValidDiskRegistry(
+            readRegistryObject(diskConfig['projectRegistry']),
+            undefined,
+            isNetwork
+        )
         const rawDiskWs = readFileDefaultWorkspaceEntry(diskConfig).value
         if (typeof rawDiskWs === 'string' && rawDiskWs.trim() !== '' && isForbiddenProjectKey(rawDiskWs)) {
             throw new ValidationError('Invalid file defaultWorkspaceId in configuration.')
@@ -384,25 +389,39 @@ export function syncContextScopeFromConfigManager(
     }
 }
 
-export function assertNoHiddenScopeCollision(
-    hiddenRegistry: NonNullable<ToolContext['config']>['projectRegistry'],
-    workspaceId: string | undefined,
-    projectNumber: number | null | undefined
-): void {
-    if (hiddenRegistry === undefined) return
+export function mergeWithCliBaselineRegistry(
+    baseRegistry: Record<string, ProjectRegistryEntry> | undefined,
+    manager: unknown
+): Record<string, ProjectRegistryEntry> {
+    const cliReg =
+        manager instanceof ConfigManager ? manager.getUnfilteredCliProjectRegistry() : undefined
+    if (cliReg !== undefined && baseRegistry !== undefined) {
+        return mergeLiveAndDiskRegistry(cliReg, baseRegistry)
+    }
+    return cliReg ?? baseRegistry ?? {}
+}
+
+export function checkHiddenNetworkConflict(
+    targetName: string | undefined,
+    projectNumber: number | undefined,
+    hiddenRegistry: Record<string, ProjectRegistryEntry>,
+    isNetwork: boolean
+): Record<string, unknown> | undefined {
+    if (!isNetwork) return undefined
     if (
-        workspaceId !== undefined &&
-        (Object.hasOwn(hiddenRegistry, workspaceId) ||
-            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
+        targetName !== undefined &&
+        (Object.hasOwn(hiddenRegistry, targetName) ||
+            findCaseInsensitiveKeyConflict(hiddenRegistry, targetName) !== undefined)
     ) {
-        throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
+        return projectConflictError('Project name conflicts with a restricted host project entry.')
     }
     if (
-        typeof projectNumber === 'number' &&
+        projectNumber !== undefined &&
         findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
     ) {
-        throw new ValidationError(
-            `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
+        return projectConflictError(
+            `Project number ${String(projectNumber)} is already assigned to a restricted host project.`
         )
     }
+    return undefined
 }

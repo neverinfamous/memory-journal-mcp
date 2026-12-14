@@ -8,7 +8,10 @@ import { getActiveSessionProject } from '../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
-import { isRecord } from '../utils/type-guards.js'
+import {
+    isGetPromptToolName,
+    type PromptAuditDispatchMode,
+} from './audit-prompt-codemode-scope.js'
 import {
     classifyAuditWorkspaceString, decodeResourceRepoSegment, extractBatchArgsScope,
     extractProjectNumberSlotFromResourceUrl, extractProjectRegistryNamedProject,
@@ -93,13 +96,15 @@ export function applyActiveSessionScopeFallback(
     }
 }
 
+import { isRecord } from '../utils/type-guards.js'
 export function extractAuditScopeFromPromptArgs(
     promptName: string,
     rawArgs: unknown,
     reqCtx?: RequestContext,
-    runtime?: object | null
+    runtime?: object | null,
+    mode: PromptAuditDispatchMode = 'prompts_get'
 ): AuditScopeMetadata {
-    const raw = extractRawPromptAuditScope(promptName, rawArgs, runtime)
+    const raw = extractRawPromptAuditScope(promptName, rawArgs, runtime, mode)
     return applyActiveSessionScopeFallback(
         {
             ...(raw.workspaceId !== undefined ? { workspaceId: raw.workspaceId } : {}),
@@ -154,14 +159,17 @@ function resolvePromptDispatchArgsAuditScope(
     skipSessionFallback: boolean
 ): AuditScopeMetadata {
     const promptTarget = resolvePromptDispatchTargetName(toolName, toolArgs)
+    const mode: PromptAuditDispatchMode = isGetPromptToolName(toolName)
+        ? 'get_prompt_tool'
+        : 'direct_prompt_tool'
     if (skipSessionFallback) {
-        const raw = extractRawPromptAuditScope(promptTarget, toolArgs, runtime)
+        const raw = extractRawPromptAuditScope(promptTarget, toolArgs, runtime, mode)
         return {
             ...(raw.workspaceId !== undefined ? { workspaceId: raw.workspaceId } : {}),
             ...(raw.projectNumber !== undefined ? { projectNumber: raw.projectNumber } : {}),
         }
     }
-    return extractAuditScopeFromPromptArgs(promptTarget, toolArgs, reqCtx, runtime)
+    return extractAuditScopeFromPromptArgs(promptTarget, toolArgs, reqCtx, runtime, mode)
 }
 
 /** Extract optional workspaceId / projectNumber from tool arguments and optional active session context. */

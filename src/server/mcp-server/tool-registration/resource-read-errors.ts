@@ -72,13 +72,15 @@ export function handleSubscribeRequest(
         context.configManager.getConfig().briefingConfig,
         context.allowedIoRoots,
         undefined,
-        options.transport === 'http' || context.runtime.networkTransport
+        options.transport === 'http' ||
+            options.statelessHttp === true ||
+            context.runtime.networkTransport
     )
     try {
         validateResourceSubscription(
             uri,
             context.runtime,
-            context.teamDb ?? undefined,
+            context.teamDb,
             liveBriefing
         )
     } catch (error) {

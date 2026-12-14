@@ -8,6 +8,7 @@ import { logger } from '../utils/logger.js'
 import type { getRequestContext } from '../utils/request-context.js'
 import { getErrnoCode, isRecord } from '../utils/type-guards.js'
 import type { AuditEntry, AuditSearchFilters } from './types.js'
+import { isGetPromptToolName } from './audit-prompt-codemode-scope.js'
 import {
     compileAuditSearchFilters,
     matchesAuditFilters,
@@ -403,7 +404,8 @@ export function resolveToolCallAuditScope(
     runtime?: object | null
 ): AuditScopeMetadata {
     if (isPromptDispatchToolName(toolName)) {
-        return extractAuditScopeFromPromptArgs(resolvePromptDispatchTargetName(toolName, args), args, reqCtx, runtime)
+        const mode = isGetPromptToolName(toolName) ? 'get_prompt_tool' : 'direct_prompt_tool'
+        return extractAuditScopeFromPromptArgs(resolvePromptDispatchTargetName(toolName, args), args, reqCtx, runtime, mode)
     }
     const isNamedProj = isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
     const uriTarget = resolveTargetMemoryUri(toolName, args, canTargetResource, sensitiveTarget, isNamedProj)

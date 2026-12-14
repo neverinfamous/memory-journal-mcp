@@ -149,6 +149,10 @@ export class ConfigManager extends EventEmitter {
         return this.configFilePath
     }
 
+    public getUnfilteredCliProjectRegistry(): DynamicConfig['briefingConfig']['projectRegistry'] {
+        return this.cliEnvBaseline.projectRegistry
+    }
+
     /**
      * Fill missing scope defaults from `ServerOptions` for in-memory `ConfigManager` instances
      * (when no config file is watched/reloaded, preserving file hot-reload clearing).
@@ -285,7 +289,8 @@ export class ConfigManager extends EventEmitter {
                     })
                 },
                 this.cliEnvBaseline.registryAllowedRoots,
-                onProtectedNetworkScope
+                onProtectedNetworkScope,
+                this.cliEnvBaseline.projectRegistry
             )
             // [SIDE-EFFECT] rename replaces the inode, so re-arm the watcher on the new file.
             if (!this.closed && this.watcher !== undefined) {

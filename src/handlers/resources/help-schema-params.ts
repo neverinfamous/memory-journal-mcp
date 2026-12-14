@@ -27,7 +27,7 @@ export const GROUP_DESCRIPTIONS: Record<string, string> = {
 
 const GITHUB_SLUG_SUBSCRIPTION_TEMPLATES = new Set([
     'memory://github/status/{+repo}',
-    'memory://milestones/{+repo}',
+    'memory://github/milestones/{+repo}',
     'memory://milestones/{+repo}/{number}',
     'memory://kanban/{+repo}/{project_number}',
     'memory://actions/recent/{+repo}',
@@ -67,7 +67,11 @@ export function validateSubscriptionTemplateParam(
         return
     }
     if (paramName === 'repo' && GITHUB_SLUG_SUBSCRIPTION_TEMPLATES.has(uriTemplate)) {
-        if (!GITHUB_SUBSCRIPTION_REPO_SLUG_RE.test(trimmed)) {
+        const cleanSlug = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed
+        if (
+            !GITHUB_SUBSCRIPTION_REPO_SLUG_RE.test(trimmed) ||
+            cleanSlug.split('/').some((seg) => seg === '.' || seg === '..')
+        ) {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository name format')
         }
     }

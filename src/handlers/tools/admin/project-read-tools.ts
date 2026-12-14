@@ -204,6 +204,7 @@ export function syncManagerRegistry(
             ? {
                   ...(diskRegistry !== undefined ? { syncedDiskProjectRegistry: diskRegistry } : {}),
                   ...(diskConfig !== undefined ? { syncedDiskConfig: diskConfig } : {}),
+                  ...(change !== undefined ? { syncedDiskDefaultsChanged: true } : {}),
               }
             : undefined
     if (manager instanceof ConfigManager) {

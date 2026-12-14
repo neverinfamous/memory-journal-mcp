@@ -161,7 +161,13 @@ function enforceBlockedRegisteredTool(
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
     if (checkName === undefined || !allToolNames.has(checkName)) return undefined
     const toolArgs = isRecord(rawArgs) ? rawArgs : {}
-    const accessTargets = resolvePromptOrResourceAccessTargets(checkName, toolArgs, undefined, prompts)
+    const accessTargets = resolvePromptOrResourceAccessTargets(
+        checkName,
+        toolArgs,
+        undefined,
+        prompts,
+        healingEnabled
+    )
     const filterBlocked = checkRegisteredToolFilterBlock(
         checkName, accessTargets, healingEnabled, allTools, config, readOnlyHints
     )
@@ -373,11 +379,8 @@ async function executeInterceptedToolCall(
             const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
             if (healError !== undefined) return healError
             if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)
-        }
-
-        if (params?.name !== preHealName && params?.name !== preHealAlias) {
             const postBlocked = enforceBlockedRegisteredTool(
-                params?.name, params?.arguments, healingEnabled, prompts, allTools, allToolNames,
+                params.name, params.arguments, healingEnabled, prompts, allTools, allToolNames,
                 context, customToolHandlerConfig, readOnlyHints
             )
             if (postBlocked !== undefined) return postBlocked
