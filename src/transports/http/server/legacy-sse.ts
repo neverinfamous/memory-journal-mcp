@@ -10,6 +10,9 @@ import { randomUUID } from 'node:crypto'
 import type { Request, Response } from 'express'
 import { logger } from '../../../utils/logger.js'
 
+/** Default SSE keep-alive heartbeat interval in milliseconds (`0` disables). */
+export const DEFAULT_LEGACY_SSE_KEEP_ALIVE_MS = 15_000
+
 /**
  * A custom Server Transport that implements the Legacy SSE (MCP 2024-11-05) protocol.
  * This is required because the official @modelcontextprotocol/server v2 package
@@ -20,12 +23,17 @@ import { logger } from '../../../utils/logger.js'
 export class LegacySSEServerTransport implements Transport {
     private res: Response | null = null
     private detachStreamListeners?: (() => void) | undefined
+    private keepAliveTimer: ReturnType<typeof setInterval> | null = null
     public sessionId: string
     public onclose?: (() => void) | undefined
     public onerror?: ((error: Error) => void) | undefined
     public onmessage?: Transport['onmessage'] | undefined
 
-    constructor(private messagesEndpoint: string, sessionId?: string) {
+    constructor(
+        private messagesEndpoint: string,
+        sessionId?: string,
+        private readonly keepAliveMs: number = DEFAULT_LEGACY_SSE_KEEP_ALIVE_MS
+    ) {
         this.sessionId = sessionId ?? randomUUID()
     }
 
@@ -38,6 +46,10 @@ export class LegacySSEServerTransport implements Transport {
         const res = this.res
         const detach = this.detachStreamListeners
         const onclose = this.onclose
+        if (this.keepAliveTimer !== null) {
+            clearInterval(this.keepAliveTimer)
+            this.keepAliveTimer = null
+        }
         this.res = null
         this.detachStreamListeners = undefined
         this.onerror = undefined
@@ -54,12 +66,53 @@ export class LegacySSEServerTransport implements Transport {
     }
 
     send(message: JSONRPCMessage): Promise<void> {
-        if (!this.res || this.res.writableEnded || this.res.destroyed) {
+        const res = this.res
+        if (!res || res.writableEnded || res.destroyed) {
             return Promise.reject(new Error('Not connected'))
         }
-        // Send JSON-RPC message as SSE data
-        this.res.write(`event: message\ndata: ${JSON.stringify(message)}\n\n`)
-        return Promise.resolve()
+        const payload = `event: message\ndata: ${JSON.stringify(message)}\n\n`
+        let written: boolean
+        try {
+            written = res.write(payload)
+        } catch (err: unknown) {
+            void this.close()
+            return Promise.reject(err instanceof Error ? err : new Error(String(err)))
+        }
+        if (written) {
+            return Promise.resolve()
+        }
+        return new Promise<void>((resolve, reject) => {
+            const cleanup = (): void => {
+                if (typeof res.off === 'function') {
+                    res.off('drain', onDrain)
+                    res.off('close', onAbort)
+                    res.off('error', onError)
+                } else if (typeof res.removeListener === 'function') {
+                    res.removeListener('drain', onDrain)
+                    res.removeListener('close', onAbort)
+                    res.removeListener('error', onError)
+                }
+            }
+            const onDrain = (): void => {
+                cleanup()
+                resolve()
+            }
+            const onAbort = (): void => {
+                cleanup()
+                reject(new Error('SSE stream closed'))
+            }
+            const onError = (err: Error): void => {
+                cleanup()
+                reject(err)
+            }
+            if (typeof res.once === 'function') {
+                res.once('drain', onDrain)
+                res.once('close', onAbort)
+                res.once('error', onError)
+            } else {
+                resolve()
+            }
+        })
     }
 
     /**
@@ -122,6 +175,22 @@ export class LegacySSEServerTransport implements Transport {
             req.off?.('error', onError)
             res.off?.('close', onClose)
             res.off?.('error', onError)
+        }
+
+        if (this.keepAliveMs > 0) {
+            this.keepAliveTimer = setInterval(() => {
+                const activeRes = this.res
+                if (activeRes === null || activeRes.writableEnded || activeRes.destroyed) {
+                    void this.close()
+                    return
+                }
+                try {
+                    activeRes.write(': keep-alive\n\n')
+                } catch {
+                    void this.close()
+                }
+            }, this.keepAliveMs)
+            this.keepAliveTimer.unref()
         }
     }
 

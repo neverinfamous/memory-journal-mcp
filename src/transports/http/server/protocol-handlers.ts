@@ -8,7 +8,7 @@ import {
     createSessionCreator,
     createSessionOwnerVerifier,
     createStatefulGetHandler,
-    createStatelessHandler,
+    createStatelessHandlerWithLifecycle,
     startSessionSweeper,
     type McpRouteState,
     type SseTransportMap,
@@ -22,7 +22,7 @@ export function registerMcpProtocolRoutes(
     serverFactory: McpServerFactory,
     activeServers: Set<McpServer>,
     sseTransports: SseTransportMap
-): () => void {
+): () => Promise<void> {
     const state: McpRouteState = {
         config,
         serverFactory,
@@ -32,7 +32,8 @@ export function registerMcpProtocolRoutes(
         sessionLastActivity: new Map<string, number>(),
     }
 
-    const statelessMcpHandler = createStatelessHandler(state)
+    const { handler: statelessMcpHandler, close: closeStatelessHandler } =
+        createStatelessHandlerWithLifecycle(state)
     const sweepTimer = startSessionSweeper(state)
     const verifySessionOwner = createSessionOwnerVerifier(state)
     const createSessionAndHandle = createSessionCreator(state)
@@ -64,7 +65,15 @@ export function registerMcpProtocolRoutes(
         createDeleteHandler(state, verifySessionOwner)
     )
 
-    return () => {
+    return async () => {
         clearInterval(sweepTimer)
+        const transportsToClose = Array.from(sseTransports.values())
+        sseTransports.clear()
+        state.sessionOwners.clear()
+        state.sessionLastActivity.clear()
+        await Promise.allSettled([
+            closeStatelessHandler(),
+            ...transportsToClose.map((transport) => transport.close()),
+        ])
     }
 }

@@ -69,7 +69,7 @@ export function handleRootInfo(_req: Request, res: Response): void {
         version: VERSION,
         description: 'Project context management for AI-assisted development',
         endpoints: {
-            'POST /mcp': 'JSON-RPC requests (Streamable HTTP, MCP 2025-03-26)',
+            'POST /mcp': 'JSON-RPC requests (Streamable HTTP, MCP 2025-03-26 / 2025-11-25 / 2026-07-28)',
             'GET /mcp': 'SSE stream for server-to-client notifications',
             'DELETE /mcp': 'Session termination',
             'GET /sse': 'Legacy SSE connection (MCP 2024-11-05)',

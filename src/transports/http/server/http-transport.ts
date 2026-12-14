@@ -113,7 +113,7 @@ export class HttpTransport {
 
     private readonly rateLimitMap = new Map<string, RateLimitEntry>()
     private rateLimitCleanupTimer: ReturnType<typeof setInterval> | null = null
-    private stopSessionSweep: (() => void) | null = null
+    private stopSessionSweep: (() => Promise<void>) | null = null
 
     constructor(config: HttpTransportConfig) {
         this.config = {
@@ -121,6 +121,7 @@ export class HttpTransport {
             enableRateLimit: config.enableRateLimit ?? true,
         }
         this.app = express()
+        this.app.disable?.('x-powered-by')
 
         if (this.config.trustProxy === true) {
             this.app.set('trust proxy', 'loopback')
@@ -215,7 +216,7 @@ export class HttpTransport {
                 clearInterval(this.rateLimitCleanupTimer)
                 this.rateLimitCleanupTimer = null
             }
-            this.stopSessionSweep?.()
+            await this.stopSessionSweep?.().catch(() => undefined)
             this.stopSessionSweep = null
             throw error
         }
@@ -421,7 +422,12 @@ export class HttpTransport {
             clearInterval(this.rateLimitCleanupTimer)
             this.rateLimitCleanupTimer = null
         }
-        this.stopSessionSweep?.()
+        await this.stopSessionSweep?.().catch((err: unknown) => {
+            logger.error('Error closing protocol handlers', {
+                module: 'HTTP',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
         this.stopSessionSweep = null
 
         const serversToClose = Array.from(this.activeServers)
