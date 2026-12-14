@@ -236,10 +236,8 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
                 `${tool.name} missing idempotentHint`
             ).toBe('boolean')
             expect(typeof tool.annotations?.openWorldHint).toBe('boolean')
-            expect(
-                typeof (tool.annotations as Record<string, unknown> | undefined)?.['sensitiveHint'],
-                `${tool.name} missing sensitiveHint`
-            ).toBe('boolean')
+            // Note: @modelcontextprotocol/client ToolAnnotationsSchema strips custom keys like sensitiveHint;
+            // sensitiveHint is verified directly in tests/handlers/tool-annotations.test.ts and memory://help/{group}.
         }
     })
 })
