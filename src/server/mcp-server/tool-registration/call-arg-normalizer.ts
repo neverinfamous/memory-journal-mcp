@@ -6,7 +6,10 @@ import {
     DUMMY_SQL_EXECUTION_TOOL_NAMES,
     projectAliasTarget,
 } from '../../../handlers/tools/core/dummy-healing.js'
-import { isPromptDispatchToolName } from '../../../audit/audit-prompt-codemode-scope.js'
+import {
+    isPromptDispatchToolName,
+    promoteGetPromptArgAliases,
+} from '../../../audit/audit-prompt-codemode-scope.js'
 import { applyArgInterceptions } from '../../../handlers/tools/arg-interceptions.js'
 import {
     captureActiveProjectRegistryState,
@@ -257,12 +260,7 @@ export function normalizeAndAliasToolCall(
     }
     const toolName = reqParams.name
     if (toolName !== undefined && GET_PROMPT_TOOL_NAMES.has(toolName)) {
-        const raw = reqParams.arguments
-        if (raw['promptName'] !== undefined && raw['prompt_name'] === undefined) {
-            const copy = { ...raw, prompt_name: raw['promptName'] }
-            Reflect.deleteProperty(copy, 'promptName')
-            reqParams.arguments = copy
-        }
+        reqParams.arguments = promoteGetPromptArgAliases(reqParams.arguments)
         return
     }
     if (toolName !== undefined && isPromptDispatchToolName(toolName)) {

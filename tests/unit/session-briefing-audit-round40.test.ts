@@ -109,6 +109,16 @@ import {
     createUpdateProjectFn,
 } from '../../src/codemode/api/project-registry-ops.js'
 import { attachResourceQueryHandler } from '../../src/server/resource-query-registration.js'
+import { extractSensitiveTargetFromArgs } from '../../src/audit/audit-filter-helpers.js'
+import { attachCallToolInterceptor } from '../../src/server/mcp-server/tool-registration/call-interceptor.js'
+import { formatToolFailure } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
+import { applyToolHealingArgs, enforcePreHealingToolGuards } from '../../src/handlers/tools/call-guards.js'
+import { callTool, getTools } from '../../src/handlers/tools/index.js'
+import { getPrompts } from '../../src/handlers/prompts/index.js'
+import { toPromptDefinitions } from '../../src/server/definition-parsers.js'
+import { PermissionError } from '../../src/types/errors.js'
+import * as issueLoggerMod from '../../src/utils/issue-logger.js'
+import { MetricsAccumulator } from '../../src/observability/index.js'
 
 function gitExec(cwd: string, args: string[]): string {
     return execFileSync('git', args, {
@@ -4259,5 +4269,387 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 netRt
             )
         ).rejects.toThrow(ProtocolError)
+    })
+
+    it('Pass 23: unreloaded out-of-sandbox disk defaults survive non-scope update_configuration and register_project, prompt/resource shims enforce pre-audit RBAC/filter without category spoofing or arg deletion, and help/github subscriptions validate params', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p23-sandbox')
+        const sandboxRepoB = path.join(sandboxRoot, 'tenant-b')
+        const sandboxRepoC = path.join(sandboxRoot, 'tenant-c')
+        const sandboxRepoD = path.join(sandboxRoot, 'tenant-d')
+        const hostSecretDir = path.join(tmpDir, 'p23-host-secret')
+        for (const d of [sandboxRepoB, sandboxRepoC, sandboxRepoD, hostSecretDir]) {
+            fs.mkdirSync(d, { recursive: true })
+        }
+
+        // 1. A-1: Unreloaded external disk switch to out-of-sandbox host default survives non-scope update_configuration and strips stale file scope
+        const p23CfgPath = path.join(tmpDir, 'p23-net-cfg.json')
+        fs.writeFileSync(
+            p23CfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'tenant-b',
+                defaultProjectNumber: 19,
+                projectRegistry: {
+                    'host-secret': { path: hostSecretDir, project_number: 99 },
+                    'tenant-b': { path: sandboxRepoB, project_number: 19 },
+                },
+            }),
+            'utf-8'
+        )
+        const netRt = new ServerRuntime()
+        netRt.networkTransport = true
+        const p23Cm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'tenant-b',
+                    defaultProjectNumber: 19,
+                    projectRegistry: { 'tenant-b': { path: sandboxRepoB, project_number: 19 } },
+                },
+            },
+            p23CfgPath,
+            { registryAllowedRoots: [sandboxRoot] }
+        )
+        netRt.configManager = p23Cm
+        const p23ToolCfg: Parameters<typeof handleUpdateConfiguration>[1] = {
+            runtime: netRt,
+            allowedIoRoots: [sandboxRoot],
+            defaultWorkspaceId: 'tenant-b',
+            defaultProjectNumber: 19,
+            projectRegistry: { 'tenant-b': { path: sandboxRepoB, project_number: 19 } },
+        }
+        try {
+            // Host edits config on disk to out-of-sandbox default BEFORE reloadFromFile runs
+            fs.writeFileSync(
+                p23CfgPath,
+                JSON.stringify({
+                    defaultWorkspaceId: 'host-secret',
+                    defaultProjectNumber: 'p99',
+                    projectRegistry: {
+                        'host-secret': { path: hostSecretDir, project_number: 99 },
+                        'tenant-b': { path: sandboxRepoB, project_number: 19 },
+                    },
+                }),
+                'utf-8'
+            )
+            await handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ briefing_commits: 5 }),
+                p23ToolCfg
+            )
+            const diskAfterNonScope = JSON.parse(fs.readFileSync(p23CfgPath, 'utf-8')) as Record<string, unknown>
+            expect(diskAfterNonScope['briefingCommits']).toBe(5)
+            expect(diskAfterNonScope['defaultWorkspaceId']).toBe('host-secret')
+            expect(diskAfterNonScope['defaultProjectNumber']).toBe('p99')
+            expect(p23Cm.getConfig().briefingConfig.defaultWorkspaceId).toBeUndefined()
+            expect(p23Cm.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+            expect(p23ToolCfg.defaultWorkspaceId).toBeUndefined()
+            expect(p23ToolCfg.defaultProjectNumber).toBeUndefined()
+        } finally {
+            p23Cm.close()
+        }
+
+        // 2. A-2: Unreloaded external disk switch to out-of-sandbox host default before register_project neither promotes *FromFile nor poisons reloadFromFile
+        const p23RegCfgPath = path.join(tmpDir, 'p23-reg-cfg.json')
+        fs.writeFileSync(
+            p23RegCfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'tenant-b',
+                defaultProjectNumber: 19,
+                projectRegistry: {
+                    'host-secret': { path: hostSecretDir, project_number: 99 },
+                    'tenant-b': { path: sandboxRepoB, project_number: 19 },
+                },
+            }),
+            'utf-8'
+        )
+        const regRt = new ServerRuntime()
+        regRt.networkTransport = true
+        const regCm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'tenant-b',
+                    defaultProjectNumber: 19,
+                    projectRegistry: { 'tenant-b': { path: sandboxRepoB, project_number: 19 } },
+                },
+            },
+            p23RegCfgPath,
+            { registryAllowedRoots: [sandboxRoot] }
+        )
+        regRt.configManager = regCm
+        const regToolCfg = {
+            runtime: regRt,
+            allowedIoRoots: [sandboxRoot],
+            defaultWorkspaceId: 'tenant-b' as string | undefined,
+            defaultProjectNumber: 19 as number | undefined,
+            projectRegistry: { 'tenant-b': { path: sandboxRepoB, project_number: 19 } },
+            briefingConfig: regCm.getConfig().briefingConfig,
+        }
+        try {
+            fs.writeFileSync(
+                p23RegCfgPath,
+                JSON.stringify({
+                    defaultWorkspaceId: 'host-secret',
+                    defaultProjectNumber: 'p99',
+                    projectRegistry: {
+                        'host-secret': { path: hostSecretDir, project_number: 99 },
+                        'tenant-b': { path: sandboxRepoB, project_number: 19 },
+                    },
+                }),
+                'utf-8'
+            )
+            const projTools = getProjectTools({ db, config: regToolCfg })
+            const registerProj = projTools.find((t) => t.name === 'register_project')
+            const regOut = (await registerProj?.handler({
+                name: 'tenant-c',
+                absolute_path: sandboxRepoC,
+                project_number: 20,
+            })) as Record<string, unknown>
+            expect(regOut['success']).toBe(true)
+            expect(regCm.getConfig().briefingConfig.defaultWorkspaceId).toBeUndefined()
+            expect(regCm.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+            expect(regToolCfg.defaultWorkspaceId).toBeUndefined()
+
+            await handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ briefing_commits: 6 }),
+                regToolCfg
+            )
+            const diskAfterRegAndUpdate = JSON.parse(fs.readFileSync(p23RegCfgPath, 'utf-8')) as Record<string, unknown>
+            expect(diskAfterRegAndUpdate['defaultWorkspaceId']).toBe('host-secret')
+            expect(diskAfterRegAndUpdate['defaultProjectNumber']).toBe('p99')
+
+            // Unreloaded external switch to IN-SANDBOX tenant-c before another register_project still reloads cleanly
+            fs.writeFileSync(
+                p23RegCfgPath,
+                JSON.stringify({
+                    ...diskAfterRegAndUpdate,
+                    defaultWorkspaceId: 'tenant-c',
+                    defaultProjectNumber: 20,
+                }),
+                'utf-8'
+            )
+            await registerProj?.handler({
+                name: 'tenant-d',
+                absolute_path: sandboxRepoD,
+                project_number: 21,
+            })
+            Reflect.apply(Reflect.get(regCm, 'reloadFromFile'), regCm, [])
+            expect(regCm.getConfig().briefingConfig.defaultWorkspaceId).toBe('tenant-c')
+            expect(regCm.getConfig().briefingConfig.defaultProjectNumber).toBe(20)
+        } finally {
+            regCm.close()
+        }
+
+        // 3. D-1: extractSensitiveTargetFromArgs blocks URI-key category spoofing and secondary prompt-key forgery
+        expect(
+            extractSensitiveTargetFromArgs('get_prompt', {
+                name: 'cms-rem-supervisor',
+                target: 'memory://team/recent',
+            })
+        ).toBe('cms-rem-supervisor')
+        expect(
+            extractSensitiveTargetFromArgs('optimize-journal', {
+                project: 'tenant-b',
+                uri: 'memory://audit',
+            })
+        ).toBe('optimize-journal')
+        expect(
+            extractSensitiveTargetFromArgs('adversarial-audit-security', {
+                target: 'audit/interceptor.ts',
+            })
+        ).toBeUndefined()
+        expect(
+            extractSensitiveTargetFromArgs('get_prompt', {
+                name: 'load-briefing',
+                Name: 'cms-rem-supervisor',
+                prompt: 'cms-rem-supervisor',
+            })
+        ).toBeUndefined()
+        expect(
+            extractSensitiveTargetFromArgs('read_resource', {
+                uri: 'memory://briefing',
+                prompt: 'cms-rem-supervisor',
+            })
+        ).toBeUndefined()
+
+        // 4. D-2 & D-3: Registered get_prompt/read_resource/view_file enforce pre-audit RBAC & filter without double-logging or agent-issues pollution, and direct callTool preserves prompt args
+        const issueSpy = vi.spyOn(issueLoggerMod, 'logAgentIssue').mockImplementation(() => undefined)
+        formatToolFailure(new PermissionError('Missing admin scope'), 'get_prompt', { name: 'cms-rem-supervisor' })
+        expect(issueSpy).not.toHaveBeenCalled()
+
+        const p23AuditPath = path.join(tmpDir, 'p23-rbac-audit.jsonl')
+        const p23AuditLogger = new AuditLogger({
+            enabled: true,
+            logPath: p23AuditPath,
+            redact: false,
+            auditReads: false,
+            maxSizeBytes: 0,
+        })
+        const guardRt = new ServerRuntime()
+        guardRt.networkTransport = true
+        guardRt.auditLogger = p23AuditLogger
+        guardRt.auditInterceptor = createAuditInterceptor(p23AuditLogger, guardRt)
+        const guardCm = new ConfigManager({
+            rawToolFilter: 'full,-team',
+            toolFilterConfig: parseToolFilter('full,-team'),
+            briefingConfig: {
+                ...DEFAULT_BRIEFING_CONFIG,
+                projectRegistry: { 'tenant-b': { path: sandboxRepoB, project_number: 19 } },
+            },
+        })
+        guardRt.configManager = guardCm
+        const allRegisteredTools = getTools(db, null, undefined, undefined, { runtime: guardRt })
+        for (const t of allRegisteredTools) guardRt.toolMapCache?.set(t.name, t)
+        const allNames = new Set(allRegisteredTools.map((t) => t.name))
+        const allPrompts = toPromptDefinitions(getPrompts())
+        const handlers = new Map<string, (req: unknown, extra: unknown) => Promise<unknown>>()
+        let innerInvocations = 0
+        handlers.set('tools/call', async () => {
+            innerInvocations += 1
+            return { content: [{ type: 'text', text: '{"success":true}' }] }
+        })
+        const guardHandlerCfg = {
+            runtime: guardRt,
+            filterConfig: guardCm.getConfig().toolFilterConfig,
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: { 'tenant-b': { path: sandboxRepoB, project_number: 19 } },
+        }
+        attachCallToolInterceptor(
+            handlers,
+            {
+                configManager: guardCm,
+                db,
+                teamDb: null,
+                vectorManager: undefined,
+                teamVectorManager: undefined,
+                github: undefined,
+                runtime: guardRt,
+                allowedIoRoots: [sandboxRoot],
+                metrics: new MetricsAccumulator(),
+            } as unknown as Parameters<typeof attachCallToolInterceptor>[1],
+            { transport: 'http' },
+            allPrompts,
+            allRegisteredTools,
+            allNames,
+            guardHandlerCfg
+        )
+        const interceptedCall = handlers.get('tools/call')!
+        try {
+            // Filter block on registered get_prompt targeting disabled team prompt -> 0 inner invocations, 0 audit entries
+            const filterBlockedPrompt = (await interceptedCall(
+                { params: { name: 'get_prompt', arguments: { name: 'team-session-summary' } } },
+                {}
+            )) as { structuredContent: Record<string, unknown>; isError?: boolean }
+            expect(filterBlockedPrompt.isError).toBe(true)
+            expect(filterBlockedPrompt.structuredContent['code']).toBe('TOOL_DISABLED')
+            expect(innerInvocations).toBe(0)
+
+            // RBAC denial on registered get_prompt & read_resource & view_file -> 0 inner invocations, 1 logDenial each, 0 agent-issues
+            await runWithAuthContext(
+                { authenticated: true, scopes: ['read'], claims: { sub: 'reader-1', scopes: ['read'] } },
+                async () => {
+                    const deniedPrompt = (await interceptedCall(
+                        { params: { name: 'get_prompt', arguments: { Name: 'cms-rem-supervisor' } } },
+                        {}
+                    )) as { structuredContent: Record<string, unknown>; isError?: boolean }
+                    expect(deniedPrompt.isError).toBe(true)
+                    expect(deniedPrompt.structuredContent['code']).toBe('PERMISSION_DENIED')
+
+                    const deniedRes = (await interceptedCall(
+                        { params: { name: 'read_resource', arguments: { uri: 'memory://audit' } } },
+                        {}
+                    )) as { structuredContent: Record<string, unknown>; isError?: boolean }
+                    expect(deniedRes.isError).toBe(true)
+                    expect(deniedRes.structuredContent['code']).toBe('PERMISSION_DENIED')
+
+                    const deniedView = (await interceptedCall(
+                        { params: { name: 'view_file', arguments: { path: 'memory://audit' } } },
+                        {}
+                    )) as { structuredContent: Record<string, unknown>; isError?: boolean }
+                    expect(deniedView.isError).toBe(true)
+                    expect(deniedView.structuredContent['code']).toBe('PERMISSION_DENIED')
+                }
+            )
+            expect(innerInvocations).toBe(0)
+            expect(issueSpy).not.toHaveBeenCalled()
+
+            // Direct callTool healing & pre-healing guards preserve prompt args (`project`, `repo`) and enforce filter
+            const healedOpt = applyToolHealingArgs(
+                'get_prompt',
+                { name: 'optimize-journal', project: 'tenant-b' },
+                guardHandlerCfg
+            )
+            expect('args' in healedOpt && healedOpt.args['project']).toBe('tenant-b')
+            expect('args' in healedOpt && healedOpt.args['workspace_id']).toBeUndefined()
+            const healedLoad = applyToolHealingArgs('load-briefing', { repo: 'tenant-b' }, guardHandlerCfg)
+            expect('args' in healedLoad && healedLoad.args['repo']).toBe('tenant-b')
+            expect('args' in healedLoad && healedLoad.args['repo_name']).toBeUndefined()
+
+            const getPromptToolDef = allRegisteredTools.find((t) => t.name === 'get_prompt')
+            const directGuardBlocked = enforcePreHealingToolGuards(
+                'get_prompt',
+                getPromptToolDef,
+                guardHandlerCfg,
+                { name: 'team-session-summary' }
+            )
+            expect(directGuardBlocked.blocked).toBe(true)
+
+            const directOptRes = (await callTool(
+                'get_prompt',
+                { name: 'optimize-journal', project: 'tenant-b' },
+                db,
+                undefined,
+                undefined,
+                {
+                    ...guardHandlerCfg,
+                    filterConfig: null,
+                    briefingConfig: guardCm.getConfig().briefingConfig,
+                }
+            )) as { success: boolean; messages?: { content?: { text?: string } }[] }
+            expect(directOptRes.success).toBe(true)
+            expect(JSON.stringify(directOptRes.messages ?? [])).toContain('tenant-b')
+        } finally {
+            await p23AuditLogger.close()
+            guardCm.close()
+        }
+        const loggedLines = fs
+            .readFileSync(p23AuditPath, 'utf-8')
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .map(
+                (l) =>
+                    JSON.parse(l) as {
+                        tool: string
+                        category: string
+                        success: boolean
+                        workspaceId?: string
+                        projectNumber?: number
+                    }
+            )
+        expect(loggedLines.map((e) => `${e.tool}:${e.category}:${String(e.success)}`)).toEqual([
+            'cms-rem-supervisor:admin:false',
+            'memory://audit:audit:false',
+            'view_file:admin:false',
+            'get_prompt:admin:true',
+        ])
+        expect(loggedLines[3]?.workspaceId).toBe('tenant-b')
+        expect(loggedLines[3]?.projectNumber).toBe(19)
+
+        // 5. D-4: validateResourceSubscription enforces memory://help/{group}, memory://help/audit/{lang}, and GitHub {+repo} slug parity
+        expect(() => validateResourceSubscription('memory://help/audit/java', netRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://help/not-a-group', netRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/a/b/c/5', netRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://github/status/a/b/c', netRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://kanban/bad$slug/5', netRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://actions/recent/a/b/c', netRt)).toThrow(ProtocolError)
+        expect(() => validateResourceSubscription('memory://help/audit/typescript', netRt)).not.toThrow()
+        expect(() => validateResourceSubscription('memory://help/core', netRt)).not.toThrow()
+        expect(() => validateResourceSubscription('memory://help/export', netRt)).not.toThrow()
+        expect(() => validateResourceSubscription('memory://help/gotchas', netRt)).not.toThrow()
+        expect(() => validateResourceSubscription('memory://github/status/owner/repo', netRt)).not.toThrow()
     })
 })

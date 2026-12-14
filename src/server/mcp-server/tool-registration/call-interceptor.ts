@@ -3,6 +3,7 @@ import {
     exceedsMaxToolInputElements,
     formatTokenEstimatedError,
     hasToolCallRequestShape,
+    resolvePromptOrResourceAccessTargets,
     toThrownValidationResponse,
     toValidationFailureResponse,
 } from './call-interceptor-helpers.js'
@@ -15,7 +16,10 @@ import {
 } from './call-arg-normalizer.js'
 import { ALREADY_HEALED_REQUESTS, PRE_CHECKED_TOOL_REQUESTS } from './healed-args-marker.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
-import { assertToolFilterAllowsCall } from '../../../handlers/tools/dummy-filter-helpers.js'
+import {
+    assertToolFilterAllowsCall,
+    isAutonomousShimBlockedByFilter,
+} from '../../../handlers/tools/dummy-filter-helpers.js'
 import { ZodError } from 'zod'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { AuthorizationError, MemoryJournalMcpError, PermissionError } from '../../../types/errors.js'
@@ -94,9 +98,61 @@ function checkCallElementLimit(
  * BEFORE healing and BEFORE SDK `validateToolInput` so unauthorized/disabled calls cannot
  * bypass `auditLogger.logDenial()`, leak schema errors, or pollute `agent-issues.jsonl`.
  */
+function checkRegisteredToolFilterBlock(
+    checkName: string,
+    accessTargets: ReturnType<typeof resolvePromptOrResourceAccessTargets>,
+    healingEnabled: boolean,
+    allTools: ToolRegistration[],
+    config: ToolHandlerConfig,
+    readOnlyHints?: ReadonlyMap<string, boolean | undefined>
+): ReturnType<typeof formatTokenEstimatedError> | undefined {
+    const filterCfg = config.filterConfig
+    if (filterCfg === undefined || filterCfg === null) return undefined
+    const readOnlyHint =
+        readOnlyHints !== undefined
+            ? readOnlyHints.get(checkName)
+            : allTools.find((t) => t.name === checkName)?.annotations?.readOnlyHint
+    const disabled = assertToolFilterAllowsCall(
+        checkName,
+        readOnlyHint,
+        filterCfg,
+        healingEnabled,
+        config.codemodeInternalFullAccess === true
+    )
+    if (disabled !== undefined) return formatTokenEstimatedError(disabled, true)
+    if (accessTargets === undefined) return undefined
+    const promptTargetName = accessTargets.find((t) => t.targetType === 'prompt')?.targetName
+    if (
+        !isAutonomousShimBlockedByFilter(
+            checkName,
+            promptTargetName,
+            filterCfg,
+            config.codemodeInternalFullAccess === true
+        )
+    ) {
+        return undefined
+    }
+    return formatTokenEstimatedError(
+        {
+            success: false,
+            error:
+                promptTargetName !== undefined
+                    ? `Tool '${checkName}' (prompt '${promptTargetName}') is disabled by the active --tool-filter configuration.`
+                    : `Tool '${checkName}' is disabled by the active --tool-filter configuration.`,
+            code: 'TOOL_DISABLED',
+            category: 'authorization',
+            suggestion: 'Update the active tool filter or use an enabled tool.',
+            recoverable: false,
+        },
+        true
+    )
+}
+
 function enforceBlockedRegisteredTool(
     checkName: string | undefined,
+    rawArgs: unknown,
     healingEnabled: boolean,
+    prompts: PromptDefinition[],
     allTools: ToolRegistration[],
     allToolNames: Set<string>,
     context: ServerContext,
@@ -104,26 +160,26 @@ function enforceBlockedRegisteredTool(
     readOnlyHints?: ReadonlyMap<string, boolean | undefined>
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
     if (checkName === undefined || !allToolNames.has(checkName)) return undefined
-    const filterCfg = config.filterConfig
-    if (filterCfg !== undefined && filterCfg !== null) {
-        const readOnlyHint =
-            readOnlyHints !== undefined
-                ? readOnlyHints.get(checkName)
-                : allTools.find((t) => t.name === checkName)?.annotations?.readOnlyHint
-        const disabled = assertToolFilterAllowsCall(
-            checkName,
-            readOnlyHint,
-            filterCfg,
-            healingEnabled,
-            config.codemodeInternalFullAccess === true
-        )
-        if (disabled !== undefined) {
-            return formatTokenEstimatedError(disabled, true)
-        }
-    }
+    const toolArgs = isRecord(rawArgs) ? rawArgs : {}
+    const accessTargets = resolvePromptOrResourceAccessTargets(checkName, toolArgs, undefined, prompts)
+    const filterBlocked = checkRegisteredToolFilterBlock(
+        checkName, accessTargets, healingEnabled, allTools, config, readOnlyHints
+    )
+    if (filterBlocked !== undefined) return filterBlocked
     const capabilities = context.runtime.toolMapCache?.get(checkName)?.capabilities
     try {
         enforceAccessBoundary(checkName, 'tool', capabilities, context.runtime.auditLogger)
+        if (accessTargets !== undefined) {
+            for (const target of accessTargets) {
+                if (target.targetType === 'tool' && target.targetName === checkName) continue
+                enforceAccessBoundary(
+                    target.targetName,
+                    target.targetType,
+                    target.capabilities,
+                    context.runtime.auditLogger
+                )
+            }
+        }
     } catch (error: unknown) {
         if (error instanceof PermissionError || error instanceof AuthorizationError) {
             return formatTokenEstimatedError({ ...formatHandlerError(error) }, true)
@@ -136,7 +192,9 @@ function enforceBlockedRegisteredTool(
 function enforcePreHealToolBlocks(
     preHealName: string | undefined,
     preHealAlias: string | undefined,
+    rawArgs: unknown,
     healingEnabled: boolean,
+    prompts: PromptDefinition[],
     allTools: ToolRegistration[],
     allToolNames: Set<string>,
     context: ServerContext,
@@ -144,12 +202,12 @@ function enforcePreHealToolBlocks(
     readOnlyHints?: ReadonlyMap<string, boolean | undefined>
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
     const nameBlocked = enforceBlockedRegisteredTool(
-        preHealName, healingEnabled, allTools, allToolNames, context, config, readOnlyHints
+        preHealName, rawArgs, healingEnabled, prompts, allTools, allToolNames, context, config, readOnlyHints
     )
     if (nameBlocked !== undefined) return nameBlocked
     if (preHealAlias !== undefined && preHealAlias !== preHealName) {
         return enforceBlockedRegisteredTool(
-            preHealAlias, healingEnabled, allTools, allToolNames, context, config, readOnlyHints
+            preHealAlias, rawArgs, healingEnabled, prompts, allTools, allToolNames, context, config, readOnlyHints
         )
     }
     return undefined
@@ -160,20 +218,22 @@ function handleInterceptedCallError(error: unknown, request: unknown): unknown {
     if (handled !== undefined) return handled
     if (error instanceof MemoryJournalMcpError || error instanceof ZodError) {
         const errorResult = { ...formatHandlerError(error) }
-        const reqObj = isRecord(request) ? request : undefined
-        const reqParams =
-            reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined
-        const action = typeof reqParams?.['name'] === 'string' ? reqParams['name'] : 'unknown'
-        const input = isRecord(reqParams?.['arguments']) ? reqParams['arguments'] : {}
-        logAgentIssue(
-            {
-                source: 'MCP',
-                action,
-                input,
-                error: errorResult.error,
-            },
-            error
-        )
+        if (!(error instanceof PermissionError || error instanceof AuthorizationError)) {
+            const reqObj = isRecord(request) ? request : undefined
+            const reqParams =
+                reqObj !== undefined && isRecord(reqObj['params']) ? reqObj['params'] : undefined
+            const action = typeof reqParams?.['name'] === 'string' ? reqParams['name'] : 'unknown'
+            const input = isRecord(reqParams?.['arguments']) ? reqParams['arguments'] : {}
+            logAgentIssue(
+                {
+                    source: 'MCP',
+                    action,
+                    input,
+                    error: errorResult.error,
+                },
+                error
+            )
+        }
         return formatTokenEstimatedError(errorResult, true)
     }
     throw error
@@ -300,7 +360,7 @@ async function executeInterceptedToolCall(
         const preHealName = params?.name
         const preHealAlias = healingEnabled ? resolveToolNameAlias(preHealName) : undefined
         const preBlocked = enforcePreHealToolBlocks(
-            preHealName, preHealAlias, healingEnabled, allTools, allToolNames,
+            preHealName, preHealAlias, params?.arguments, healingEnabled, prompts, allTools, allToolNames,
             context, customToolHandlerConfig, readOnlyHints
         )
         if (preBlocked !== undefined) return preBlocked
@@ -317,7 +377,7 @@ async function executeInterceptedToolCall(
 
         if (params?.name !== preHealName && params?.name !== preHealAlias) {
             const postBlocked = enforceBlockedRegisteredTool(
-                params?.name, healingEnabled, allTools, allToolNames,
+                params?.name, params?.arguments, healingEnabled, prompts, allTools, allToolNames,
                 context, customToolHandlerConfig, readOnlyHints
             )
             if (postBlocked !== undefined) return postBlocked

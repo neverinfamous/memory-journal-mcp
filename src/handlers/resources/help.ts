@@ -31,6 +31,7 @@ import type { getTools } from '../../handlers/tools/index.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     extractParameters,
+    GROUP_DESCRIPTIONS,
     peelZodType,
     type ParameterInfo,
 } from './help-schema-params.js'
@@ -43,21 +44,6 @@ import {
 export { extractParameters, peelZodType, type ParameterInfo }
 
 const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
-
-/** Human-readable descriptions for each tool group */
-const GROUP_DESCRIPTIONS: Record<string, string> = {
-    core: 'Journal entries, tags, entry history, and anchor staleness marking',
-    search: 'Full-text search, semantic search, date range queries, and vector index stats',
-    analytics: 'Entry analytics, importance scoring, and productivity trends',
-    relationships: 'Link and visualize relationships between journal entries',
-    io: 'Markdown & external knowledge-base import/export (JSON frontmatter, Notion/Obsidian/Logseq)',
-    admin: 'Runtime config, entry mutations, batch operations, auto-pruning, project registry, and audit logs',
-    github: 'GitHub integration — issues, PRs, milestones, workflow runs, Kanban boards',
-    git: 'Git history mining — commit search, release tracking, pattern analysis, entry anchor staleness checks, and audit-run ledger & dynamic trust scoring',
-    backup: 'Create and restore database backups',
-    team: 'Team collaboration — shared entries, cross-project insights, team analytics',
-    codemode: 'Sandboxed JavaScript execution with access to the journal API',
-}
 
 function filterVisibleHelpTools(
     rawTools: MinimalToolDef[],

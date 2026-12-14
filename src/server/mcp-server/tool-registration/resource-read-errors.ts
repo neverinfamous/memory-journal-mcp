@@ -1,6 +1,7 @@
 import { type McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
+import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
@@ -39,15 +40,17 @@ export function formatToolFailure(
     const formatted = formatHandlerError(error)
     const errorResult: Record<string, unknown> = { ...formatted }
 
-    logAgentIssue(
-        {
-            source: 'MCP',
-            action: toolName,
-            input: args,
-            error: formatted.error,
-        },
-        error
-    )
+    if (!(error instanceof PermissionError || error instanceof AuthorizationError)) {
+        logAgentIssue(
+            {
+                source: 'MCP',
+                action: toolName,
+                input: args,
+                error: formatted.error,
+            },
+            error
+        )
+    }
     return errorResult
 }
 

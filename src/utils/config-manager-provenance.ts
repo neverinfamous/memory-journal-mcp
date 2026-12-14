@@ -4,19 +4,20 @@
  */
 
 import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
 import {
     applyReloadedBriefingScope,
-    parseFileDefaultProjectNumber,
-    readFileDefaultProjectEntry,
-    readFileDefaultWorkspaceEntry,
     reloadBriefingConfigKeys,
     type BriefingBaselineMap,
     type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
     type DynamicConfig,
     type LastFileScopeAndFilterValues,
+    type UpdateConfigOptions,
 } from './config-manager-helpers.js'
+import {
+    inspectProtectedNetworkDiskScope,
+    type ProtectedNetworkDiskScopeInfo,
+} from './config-manager-persist.js'
 import {
     resolveReloadedCodemode,
     resolveReloadedToolFilter,
@@ -97,13 +98,46 @@ export function syncPersistedLastFileValues(
     }
 }
 
+/** Strip stale file-sourced scope from `bc` and reset provenance when disk switched to an out-of-sandbox host default. */
+export function applyProtectedNetworkDiskScopeReset(params: {
+    bc: DynamicConfig['briefingConfig']
+    cliEnvBaseline: ConfigCliEnvBaseline | undefined
+    lastFileNonBriefing: LastFileScopeAndFilterValues
+    scopeInfo: ProtectedNetworkDiskScopeInfo
+    wasWsFromFile: boolean
+    wasProjFromFile: boolean
+    preserveInMemoryScope?: boolean
+}): { defaultWorkspaceIdFromFile: false; defaultProjectNumberFromFile: false } {
+    const { bc, cliEnvBaseline, lastFileNonBriefing, scopeInfo } = params
+    lastFileNonBriefing.defaultWorkspaceId = scopeInfo.diskWs
+    lastFileNonBriefing.defaultProjectNumber = scopeInfo.diskProj
+    if (params.preserveInMemoryScope !== true) {
+        if (params.wasWsFromFile) {
+            if (cliEnvBaseline?.defaultWorkspaceId !== undefined) {
+                bc.defaultWorkspaceId = cliEnvBaseline.defaultWorkspaceId
+            } else {
+                delete bc.defaultWorkspaceId
+            }
+        }
+        if (params.wasProjFromFile) {
+            if (cliEnvBaseline?.defaultProjectNumber !== undefined) {
+                bc.defaultProjectNumber = cliEnvBaseline.defaultProjectNumber
+            } else {
+                delete bc.defaultProjectNumber
+            }
+        }
+    }
+    return { defaultWorkspaceIdFromFile: false, defaultProjectNumberFromFile: false }
+}
+
 /** Sync `lastFileNonBriefing` disk registry and scope snapshots after an external `project-tools` file write. */
 export function syncExternalDiskRegistrySnapshot(
     syncedDiskProjectRegistry: unknown,
     lastFileNonBriefing: LastFileScopeAndFilterValues,
     syncedDiskConfig?: Record<string, unknown>,
     provenance?: ConfigProvenanceState,
-    cliEnvBaseline?: ConfigCliEnvBaseline
+    cliEnvBaseline?: ConfigCliEnvBaseline,
+    nextBriefingConfig?: DynamicConfig['briefingConfig']
 ): void {
     try {
         const validated =
@@ -116,32 +150,124 @@ export function syncExternalDiskRegistrySnapshot(
     } catch {
         // Keep previous lastFileNonBriefing snapshot if disk registry payload was invalid
     }
-    if (syncedDiskConfig !== undefined) {
-        const prevWs = lastFileNonBriefing.defaultWorkspaceId
-        const prevProj = lastFileNonBriefing.defaultProjectNumber
-        const wsEntry = readFileDefaultWorkspaceEntry(syncedDiskConfig)
-        const diskWs =
-            typeof wsEntry.value === 'string' &&
-            !isForbiddenProjectKey(wsEntry.value) &&
-            wsEntry.value.trim() !== ''
-                ? wsEntry.value.trim()
-                : undefined
-        const diskProj = parseFileDefaultProjectNumber(
-            readFileDefaultProjectEntry(syncedDiskConfig).value
-        )
+    if (syncedDiskConfig === undefined) return
+    const scopeInfo = inspectProtectedNetworkDiskScope(
+        syncedDiskConfig,
+        cliEnvBaseline?.registryAllowedRoots
+    )
+    if (scopeInfo.protected) {
+        if (nextBriefingConfig !== undefined) {
+            applyProtectedNetworkDiskScopeReset({
+                bc: nextBriefingConfig,
+                cliEnvBaseline,
+                lastFileNonBriefing,
+                scopeInfo,
+                wasWsFromFile: provenance?.defaultWorkspaceIdFromFile === true,
+                wasProjFromFile: provenance?.defaultProjectNumberFromFile === true,
+            })
+        } else {
+            lastFileNonBriefing.defaultWorkspaceId = scopeInfo.diskWs
+            lastFileNonBriefing.defaultProjectNumber = scopeInfo.diskProj
+        }
+        if (provenance !== undefined) {
+            provenance.defaultWorkspaceIdFromFile = false
+            provenance.defaultProjectNumberFromFile = false
+        }
+        return
+    }
+    const prevWs = lastFileNonBriefing.defaultWorkspaceId
+    const prevProj = lastFileNonBriefing.defaultProjectNumber
+    const { diskWs, diskProj } = scopeInfo
+    if (nextBriefingConfig === undefined || diskWs === nextBriefingConfig.defaultWorkspaceId) {
         lastFileNonBriefing.defaultWorkspaceId = diskWs
-        lastFileNonBriefing.defaultProjectNumber = diskProj
         if (provenance !== undefined) {
             if (diskWs === undefined) provenance.defaultWorkspaceIdFromFile = false
             else if (diskWs !== prevWs && cliEnvBaseline?.defaultWorkspaceId === undefined) {
                 provenance.defaultWorkspaceIdFromFile = true
             }
+        }
+    }
+    if (nextBriefingConfig === undefined || diskProj === nextBriefingConfig.defaultProjectNumber) {
+        lastFileNonBriefing.defaultProjectNumber = diskProj
+        if (provenance !== undefined) {
             if (diskProj === undefined) provenance.defaultProjectNumberFromFile = false
             else if (diskProj !== prevProj && cliEnvBaseline?.defaultProjectNumber === undefined) {
                 provenance.defaultProjectNumberFromFile = true
             }
         }
     }
+}
+
+/** Finalize post-persist / external-sync provenance and stripped network scope after `updateConfig`. */
+export function finalizePostUpdateProvenance(params: {
+    persist: boolean
+    hasConfigFile: boolean
+    persistError: string | undefined
+    prevProvenance: ProvenanceSnapshot | undefined
+    provenance: ConfigProvenanceState
+    protectedDiskScope: ProtectedNetworkDiskScopeInfo | undefined
+    nextConfig: DynamicConfig
+    options: UpdateConfigOptions | undefined
+    cliEnvBaseline: ConfigCliEnvBaseline
+    lastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>
+    lastFileNonBriefing: LastFileScopeAndFilterValues
+}): DynamicConfig {
+    const {
+        persist,
+        hasConfigFile,
+        persistError,
+        prevProvenance,
+        provenance,
+        protectedDiskScope,
+        options,
+        cliEnvBaseline,
+        lastFileBriefingValues,
+        lastFileNonBriefing,
+    } = params
+    let nextConfig = params.nextConfig
+    if (persistError !== undefined && prevProvenance !== undefined) {
+        restoreProvenance(provenance, prevProvenance)
+        return nextConfig
+    }
+    if (persist && hasConfigFile && persistError === undefined) {
+        if (protectedDiskScope !== undefined) {
+            const explicitScopeMutation =
+                options?.mutatedFields?.defaultWorkspaceId === true ||
+                options?.mutatedFields?.defaultProjectNumber === true
+            const nextBc = { ...nextConfig.briefingConfig }
+            applyProtectedNetworkDiskScopeReset({
+                bc: nextBc,
+                cliEnvBaseline,
+                lastFileNonBriefing,
+                scopeInfo: protectedDiskScope,
+                wasWsFromFile: prevProvenance?.defaultWorkspaceIdFromFile === true,
+                wasProjFromFile: prevProvenance?.defaultProjectNumberFromFile === true,
+                preserveInMemoryScope: explicitScopeMutation,
+            })
+            nextConfig = { ...nextConfig, briefingConfig: nextBc }
+            provenance.defaultWorkspaceIdFromFile = false
+            provenance.defaultProjectNumberFromFile = false
+        }
+        syncPersistedLastFileValues(nextConfig, provenance, lastFileBriefingValues, lastFileNonBriefing)
+        return nextConfig
+    }
+    if (
+        !persist &&
+        options !== undefined &&
+        ('syncedDiskProjectRegistry' in options || 'syncedDiskConfig' in options)
+    ) {
+        const nextBc = { ...nextConfig.briefingConfig }
+        syncExternalDiskRegistrySnapshot(
+            options.syncedDiskProjectRegistry,
+            lastFileNonBriefing,
+            options.syncedDiskConfig,
+            provenance,
+            cliEnvBaseline,
+            nextBc
+        )
+        nextConfig = { ...nextConfig, briefingConfig: nextBc }
+    }
+    return nextConfig
 }
 
 /** Commit reloaded `lastFileNonBriefing` snapshots after `reloadFromFile` succeeds. */

@@ -46,7 +46,29 @@ const COLLIDING_CRUD_TOOL_NAMES = new Set<string>([
     'mj_update_entry',
     'mjUpdateEntry',
 ])
-const PROMPT_NAME_ARG_KEYS = ['name', 'prompt', 'prompt_name', 'Name', 'promptName'] as const
+export const PROMPT_NAME_ARG_KEYS = [
+    'name',
+    'Name',
+    'prompt',
+    'prompt_name',
+    'promptName',
+] as const
+
+export function promoteGetPromptArgAliases(raw: Record<string, unknown>): Record<string, unknown> {
+    const promoteName = raw['Name'] !== undefined && raw['name'] === undefined
+    const promotePromptName = raw['promptName'] !== undefined && raw['prompt_name'] === undefined
+    if (!promoteName && !promotePromptName) return raw
+    const copy: Record<string, unknown> = { ...raw }
+    if (promoteName) {
+        copy['name'] = raw['Name']
+        Reflect.deleteProperty(copy, 'Name')
+    }
+    if (promotePromptName) {
+        copy['prompt_name'] = raw['promptName']
+        Reflect.deleteProperty(copy, 'promptName')
+    }
+    return copy
+}
 const WORKFLOW_PROMPT_NAMES = new Set([
     'load-briefing',
     'create-entry',

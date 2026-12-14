@@ -368,3 +368,41 @@ export function validateUpdateProjectInputs(
         ? { targetName: targetRes.targetName, resolvedName, coercedUpdateNum: targetRes.coercedUpdateNum }
         : { targetName: targetRes.targetName, resolvedName }
 }
+
+/** Mirror live `ConfigManager` default scope back onto `ToolHandlerConfig` after external disk sync. */
+export function syncContextScopeFromConfigManager(
+    targetConfig: NonNullable<ToolContext['config']>,
+    manager: unknown
+): void {
+    if (!(manager instanceof ConfigManager)) return
+    const syncedBc = manager.getConfig().briefingConfig
+    targetConfig.defaultWorkspaceId = syncedBc.defaultWorkspaceId
+    targetConfig.defaultProjectNumber = syncedBc.defaultProjectNumber
+    if (targetConfig.briefingConfig !== undefined) {
+        targetConfig.briefingConfig.defaultWorkspaceId = syncedBc.defaultWorkspaceId
+        targetConfig.briefingConfig.defaultProjectNumber = syncedBc.defaultProjectNumber
+    }
+}
+
+export function assertNoHiddenScopeCollision(
+    hiddenRegistry: NonNullable<ToolContext['config']>['projectRegistry'],
+    workspaceId: string | undefined,
+    projectNumber: number | null | undefined
+): void {
+    if (hiddenRegistry === undefined) return
+    if (
+        workspaceId !== undefined &&
+        (Object.hasOwn(hiddenRegistry, workspaceId) ||
+            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
+    ) {
+        throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
+    }
+    if (
+        typeof projectNumber === 'number' &&
+        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+    ) {
+        throw new ValidationError(
+            `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
+        )
+    }
+}

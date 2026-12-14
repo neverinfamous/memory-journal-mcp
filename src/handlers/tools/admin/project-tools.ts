@@ -24,7 +24,8 @@ import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit
 import {
     assertValidProjectedScope, coerceRegistryProjectNumber, filterValidDiskRegistry,
     invalidProjectNumber, invalidProjectPathSuggestion, mergeLiveAndDiskRegistry,
-    omitRegistryEntries, syncActiveSessionAfterRegistryChange, validateUpdateProjectInputs,
+    omitRegistryEntries, syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
+    validateUpdateProjectInputs,
 } from './project-registry-merge.js'
 
 function getRegistryConfigPath(context?: ToolContext): string | undefined {
@@ -93,6 +94,7 @@ function saveConfig(
         diskConfig['projectRegistry'],
         diskConfig
     )
+    syncContextScopeFromConfigManager(context.config, runtime?.configManager)
 }
 
 function buildRegisteredProjectMutation(params: {

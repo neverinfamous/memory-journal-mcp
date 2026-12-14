@@ -3,6 +3,7 @@ import {
     DUMMY_LIST_RESOURCE_TOOL_NAMES,
     DUMMY_LIST_PROMPT_TOOL_NAMES,
     DUMMY_GET_PROMPT_TOOL_NAMES,
+    DUMMY_FILE_VIEW_TOOL_NAMES,
     extractUriFromArgs,
     handleReadResource,
     handlePrompt,
@@ -10,6 +11,7 @@ import {
     handleListPrompts,
     handleGetPrompt,
 } from '../../../handlers/tools/core/dummy-healing.js'
+import { PROMPT_NAME_ARG_KEYS } from '../../../audit/audit-prompt-codemode-scope.js'
 import { getBaseUri } from '../../../handlers/resources/shared.js'
 import {
     getSerializedPayloadJson,
@@ -327,18 +329,33 @@ export function findMatchingPromptDefinition(
     return prompts.find((p) => p.name === canonical || p.name === normalized || p.name === rawName)
 }
 
+const FILE_VIEW_URI_KEYS = [
+    'path', 'Path', 'target_file', 'targetFile', 'target', 'Target',
+    'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',
+] as const
+
+function extractMemoryUriFromFileViewArgs(toolArgs: Record<string, unknown>): string | undefined {
+    for (const key of FILE_VIEW_URI_KEYS) {
+        const direct = toolArgs[key] ?? toolArgs[`_${key}`]
+        if (typeof direct === 'string' && /^memory:\/\//i.test(direct.trim())) {
+            return direct.trim()
+        }
+    }
+    return undefined
+}
+
 function resolveGetPromptTarget(
     toolArgs: Record<string, unknown>,
     prompts: PromptDefinition[]
 ): { targetName: string; capabilities: PromptDefinition['capabilities'] } {
-    const rawPromptName =
-        typeof toolArgs['name'] === 'string' && toolArgs['name'].trim() !== ''
-            ? toolArgs['name'].trim()
-            : typeof toolArgs['prompt'] === 'string' && toolArgs['prompt'].trim() !== ''
-              ? toolArgs['prompt'].trim()
-              : typeof toolArgs['prompt_name'] === 'string' && toolArgs['prompt_name'].trim() !== ''
-                ? toolArgs['prompt_name'].trim()
-                : undefined
+    let rawPromptName: string | undefined
+    for (const key of PROMPT_NAME_ARG_KEYS) {
+        const val = toolArgs[key]
+        if (typeof val === 'string' && val.trim() !== '') {
+            rawPromptName = val.trim()
+            break
+        }
+    }
     const targetPrompt =
         rawPromptName !== undefined ? findMatchingPromptDefinition(rawPromptName, prompts) : undefined
     return {
@@ -402,6 +419,15 @@ export function resolvePromptOrResourceAccessTargets(
                     : {}),
             },
         ]
+    }
+    if (matchesExactName(requestedTool, DUMMY_FILE_VIEW_TOOL_NAMES)) {
+        const memUri = extractMemoryUriFromFileViewArgs(toolArgs)
+        if (memUri !== undefined) {
+            return [
+                { targetName: 'read_resource', targetType: 'tool' },
+                { targetName: getBaseUri(memUri), targetType: 'resource' },
+            ]
+        }
     }
     return undefined
 }

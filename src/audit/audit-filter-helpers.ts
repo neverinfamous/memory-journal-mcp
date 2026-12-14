@@ -11,7 +11,7 @@ import {
 import { isRecord } from '../utils/type-guards.js'
 import { iterAuditUriEntries } from './audit-batch-scope.js'
 import type { AuditCategory, AuditEntry, AuditSearchFilters } from './types.js'
-export {
+import {
     extractExecuteCodeAuditScope,
     extractRawPromptAuditScope,
     isExecuteCodeAuditToolName,
@@ -19,6 +19,14 @@ export {
     resolvePromptDispatchTargetName,
     type RawExtractedAuditScope,
 } from './audit-prompt-codemode-scope.js'
+export {
+    extractExecuteCodeAuditScope,
+    extractRawPromptAuditScope,
+    isExecuteCodeAuditToolName,
+    isPromptDispatchToolName,
+    resolvePromptDispatchTargetName,
+    type RawExtractedAuditScope,
+}
 
 const AUDIT_DATE_ONLY_BOUND_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -118,7 +126,6 @@ const SENSITIVE_AUDIT_URI_RE =
     /^memory:\/\/(?:team|audit|metrics\/users|insights\/team-collaboration)(?:\/|$|\?|#)/i
 const SCHEMELESS_SENSITIVE_PATH_RE =
     /^(?:team|audit)(?:[/?#]|$)|^(?:metrics|insights)[/?#]/i
-const PROMPT_TARGET_KEYS = ['name', 'prompt', 'prompt_name', 'Name', 'promptName'] as const
 
 function isNormalizedSensitiveUri(normalized: string): boolean {
     return SENSITIVE_AUDIT_URI_RE.test(normalized)
@@ -168,20 +175,20 @@ function checkUriKeyTarget(trimmed: string): string | undefined {
 
 /** Extract a sensitive resource URI or team/admin prompt target from tool arguments, if present. */
 export function extractSensitiveTargetFromArgs(toolName: string, args: unknown): string | undefined {
+    if (isPromptDispatchToolName(toolName)) {
+        const targetPrompt = resolvePromptDispatchTargetName(toolName, args)
+        return isSensitivePromptName(targetPrompt) ? targetPrompt : undefined
+    }
     if (/^memory:\/\//i.test(toolName)) {
         const hit = checkUriKeyTarget(toolName)
         if (hit !== undefined) return hit
     }
     if (!isRecord(args)) return undefined
-    let trimmedName: string | undefined
-    let trimmedCapName: string | undefined
-    for (const { key, baseKey, val } of iterAuditUriEntries(args)) {
+    for (const { baseKey, val } of iterAuditUriEntries(args)) {
         if (typeof val !== 'string') continue
         const trimmed = val.trim()
         if (trimmed === '') continue
         if (baseKey === 'name' || baseKey === 'Name') {
-            if (key === 'name') trimmedName = trimmed
-            else if (key === 'Name') trimmedCapName = trimmed
             const decodedCandidate = trimmed.replace(/%(?:2f|5c)/gi, '/')
             if (!trimmed.includes('://') && !SCHEMELESS_SENSITIVE_PATH_RE.test(decodedCandidate)) continue
         } else if (
@@ -192,19 +199,6 @@ export function extractSensitiveTargetFromArgs(toolName: string, args: unknown):
         }
         const hit = checkUriKeyTarget(trimmed)
         if (hit !== undefined) return hit
-    }
-    for (const key of PROMPT_TARGET_KEYS) {
-        const rawPromptArg = args[key]
-        const trimmed =
-            key === 'name'
-                ? trimmedName
-                : key === 'Name'
-                  ? trimmedCapName
-                  : typeof rawPromptArg === 'string'
-                    ? rawPromptArg.trim()
-                    : ''
-        if (trimmed === undefined || trimmed === '') continue
-        if (isSensitivePromptName(trimmed)) return trimmed
     }
     return undefined
 }

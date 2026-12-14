@@ -15,8 +15,6 @@ import {
 import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../../utils/write-scope.js'
 import { ValidationError } from '../../../types/errors.js'
 import {
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
     isForbiddenProjectKey,
     stripRemovedNetworkDefaultScope,
 } from '../../../utils/project-registry-guards.js'
@@ -27,7 +25,11 @@ import {
 } from '../../../utils/config-manager-baselines.js'
 import { readProjectRegistryFile } from '../../../utils/registry-config-file.js'
 import { readRegistryObject } from './project-read-tools.js'
-import { filterValidDiskRegistry, omitRegistryEntries } from './project-registry-merge.js'
+import {
+    assertNoHiddenScopeCollision,
+    filterValidDiskRegistry,
+    omitRegistryEntries,
+} from './project-registry-merge.js'
 import {
     coerceBoolString,
     coerceFiniteNumberString,
@@ -226,29 +228,6 @@ function resolveScopeWorkspaceAndProject(
     return { nextWorkspaceId, nextProjectNumber }
 }
 
-function assertNoHiddenScopeCollision(
-    hiddenRegistry: ToolHandlerConfig['projectRegistry'],
-    workspaceId: string | undefined,
-    projectNumber: number | null | undefined
-): void {
-    if (hiddenRegistry === undefined) return
-    if (
-        workspaceId !== undefined &&
-        (Object.hasOwn(hiddenRegistry, workspaceId) ||
-            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
-    ) {
-        throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
-    }
-    if (
-        typeof projectNumber === 'number' &&
-        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
-    ) {
-        throw new ValidationError(
-            `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
-        )
-    }
-}
-
 function validateNetworkDiskScopePersistence(
     configManager: unknown,
     config: ToolHandlerConfig,
@@ -379,6 +358,26 @@ function isConfigManager(val: unknown): val is ConfigManagerLike {
     )
 }
 
+function syncRuntimeScopeAfterUpdate(
+    scopeChanged: boolean,
+    newBc: StoredBriefingConfig,
+    config: ToolHandlerConfig,
+    configManager: ConfigManagerLike
+): void {
+    if (scopeChanged) {
+        commitScopeConfigurationToRuntime(newBc, config)
+        return
+    }
+    if (!(configManager instanceof ConfigManager)) return
+    const syncedBc = configManager.getConfig().briefingConfig
+    if (
+        config.defaultWorkspaceId !== syncedBc.defaultWorkspaceId ||
+        config.defaultProjectNumber !== syncedBc.defaultProjectNumber
+    ) {
+        commitScopeConfigurationToRuntime(syncedBc, config)
+    }
+}
+
 export function handleUpdateConfiguration(
     args: UpdateConfigurationArgs,
     config: ToolHandlerConfig
@@ -390,6 +389,9 @@ export function handleUpdateConfiguration(
         throw new Error('ConfigManager is not initialized in this runtime')
     }
     const configManager = rawMgr
+    if (configManager instanceof ConfigManager) {
+        configManager.flushPendingReload()
+    }
 
     const updates: Partial<Parameters<ConfigManager['updateConfig']>[0]> = {}
     const updatedKeys: string[] = []
@@ -443,9 +445,7 @@ export function handleUpdateConfiguration(
         Object.keys(updates).length > 0
             ? configManager.updateConfig(updates, shouldPersist, { mutatedFields })
             : undefined
-    if (scopeChanged) {
-        commitScopeConfigurationToRuntime(newBc, config)
-    }
+    syncRuntimeScopeAfterUpdate(scopeChanged, newBc, config, configManager)
 
     return Promise.resolve({
         success: true,

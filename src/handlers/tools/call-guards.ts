@@ -3,6 +3,10 @@
  */
 
 import type { ToolDefinition, ToolHandlerConfig } from '../../types/index.js'
+import {
+    isPromptDispatchToolName,
+    promoteGetPromptArgAliases,
+} from '../../audit/audit-prompt-codemode-scope.js'
 import { getAuthContext } from '../../auth/auth-context.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 import {
@@ -10,10 +14,15 @@ import {
     restoreActiveProjectRegistryState,
     setActiveProjectRegistry,
 } from '../../codemode/normalizers/project-alias-helpers.js'
+import { getPrompts } from '../prompts/index.js'
+import { toPromptDefinitions } from '../../server/definition-parsers.js'
+import type { PromptDefinition } from '../../server/registration.js'
+import { DUMMY_GET_PROMPT_TOOL_NAMES } from './core/dummy-healing/alias-catalog.js'
 import {
     ALREADY_HEALED_ARGS,
     PRE_CHECKED_TOOL_ARGS,
 } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
+import { resolvePromptOrResourceAccessTargets } from '../../server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import {
     canReuseInputBoundsMark,
     exceedsMaxToolInputElements,
@@ -22,7 +31,10 @@ import {
     resolveEffectiveMaxToolInputElements,
 } from '../../utils/tool-input-bounds.js'
 import { applyArgInterceptions } from './arg-interceptions.js'
-import { assertToolFilterAllowsCall } from './dummy-filter-helpers.js'
+import {
+    assertToolFilterAllowsCall,
+    isAutonomousShimBlockedByFilter,
+} from './dummy-filter-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import type { ProgressContext } from '../../utils/progress-utils.js'
 import { getRequestContext, requestContextStorage } from '../../utils/request-context.js'
@@ -63,12 +75,26 @@ export function runWithProgressContext(
     )
 }
 
+const GET_PROMPT_DIRECT_SET = new Set<string>(DUMMY_GET_PROMPT_TOOL_NAMES)
+let cachedGuardPromptDefs: PromptDefinition[] | null = null
+
+function getCachedGuardPromptDefs(): PromptDefinition[] {
+    cachedGuardPromptDefs ??= toPromptDefinitions(getPrompts())
+    return cachedGuardPromptDefs
+}
+
 export function applyToolHealingArgs(
     name: string,
     args: Record<string, unknown>,
     config?: ToolHandlerConfig
 ): { args: Record<string, unknown> } | { error: Record<string, unknown> } {
     if (config?.agentHealing === false || ALREADY_HEALED_ARGS.has(args)) return { args }
+    if (GET_PROMPT_DIRECT_SET.has(name)) {
+        return { args: promoteGetPromptArgAliases(args) }
+    }
+    if (isPromptDispatchToolName(name)) {
+        return { args }
+    }
     const preValidatedMax = getValidatedToolInputMax(args)
     const isNetwork = isNetworkTransportRuntime(config?.runtime)
     const effectiveReg = resolveEffectiveProjectRegistry(
@@ -142,6 +168,65 @@ export function getEntryToResourceRewriteUri(
     return undefined
 }
 
+function checkPreHealingFilterBlock(
+    name: string,
+    preTool: ToolDefinition,
+    accessTargets: ReturnType<typeof resolvePromptOrResourceAccessTargets>,
+    config: ToolHandlerConfig
+): Record<string, unknown> | undefined {
+    if (!config.filterConfig) return undefined
+    const preDisabled = assertToolFilterAllowsCall(
+        name,
+        preTool.annotations.readOnlyHint,
+        config.filterConfig,
+        config.agentHealing,
+        config.codemodeInternalFullAccess === true
+    )
+    if (preDisabled !== undefined) return preDisabled
+    if (accessTargets === undefined) return undefined
+    const promptTargetName = accessTargets.find((t) => t.targetType === 'prompt')?.targetName
+    if (
+        !isAutonomousShimBlockedByFilter(
+            name,
+            promptTargetName,
+            config.filterConfig,
+            config.codemodeInternalFullAccess === true
+        )
+    ) {
+        return undefined
+    }
+    return {
+        success: false,
+        error:
+            promptTargetName !== undefined
+                ? `Tool '${name}' (prompt '${promptTargetName}') is disabled by the active --tool-filter configuration.`
+                : `Tool '${name}' is disabled by the active --tool-filter configuration.`,
+        code: 'TOOL_DISABLED',
+        category: 'authorization',
+        suggestion: 'Update the active tool filter or use an enabled tool.',
+        recoverable: false,
+    }
+}
+
+function enforcePreHealingAccessBoundaries(
+    name: string,
+    preTool: ToolDefinition,
+    accessTargets: ReturnType<typeof resolvePromptOrResourceAccessTargets>,
+    auditLogger: NonNullable<ToolHandlerConfig['runtime']>['auditLogger']
+): void {
+    enforceAccessBoundary(name, 'tool', preTool.capabilities, auditLogger)
+    if (accessTargets === undefined) return
+    for (const target of accessTargets) {
+        if (target.targetType === 'tool' && target.targetName === name) continue
+        enforceAccessBoundary(
+            target.targetName,
+            target.targetType,
+            target.capabilities,
+            auditLogger
+        )
+    }
+}
+
 export function enforcePreHealingToolGuards(
     name: string,
     preTool: ToolDefinition | undefined,
@@ -161,19 +246,19 @@ export function enforcePreHealingToolGuards(
             return { blocked: false }
         }
     }
-    if (config?.filterConfig) {
-        const preDisabled = assertToolFilterAllowsCall(
-            name,
-            preTool.annotations.readOnlyHint,
-            config.filterConfig,
-            config.agentHealing,
-            config.codemodeInternalFullAccess === true
-        )
-        if (preDisabled !== undefined) return { blocked: true, result: preDisabled }
+    const accessTargets = resolvePromptOrResourceAccessTargets(name, args ?? {}, undefined, getCachedGuardPromptDefs())
+    if (config !== undefined) {
+        const filterBlocked = checkPreHealingFilterBlock(name, preTool, accessTargets, config)
+        if (filterBlocked !== undefined) return { blocked: true, result: filterBlocked }
     }
     if (config?.runtime?.maintenanceManager !== undefined) {
         try {
-            enforceAccessBoundary(name, 'tool', preTool.capabilities, config.runtime.auditLogger)
+            enforcePreHealingAccessBoundaries(
+                name,
+                preTool,
+                accessTargets,
+                config.runtime.auditLogger
+            )
         } catch (error) {
             return {
                 blocked: true,

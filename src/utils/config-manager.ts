@@ -22,10 +22,8 @@ import {
 import {
     commitReloadNonBriefingValues,
     computeReloadUpdates,
-    restoreProvenance,
+    finalizePostUpdateProvenance,
     snapshotProvenance,
-    syncExternalDiskRegistrySnapshot,
-    syncPersistedLastFileValues,
     type ComputedReloadResult,
     type ProvenanceSnapshot,
 } from './config-manager-provenance.js'
@@ -33,6 +31,7 @@ import {
     parseRawConfigFileWithContent,
     parseRawConfigObjectFromFile,
     persistDynamicConfigToFile,
+    type ProtectedNetworkDiskScopeInfo,
     type RawConfigFileReadResult,
 } from './config-manager-persist.js'
 
@@ -198,35 +197,28 @@ export class ConfigManager extends EventEmitter {
         }
         this.config = nextConfig
 
-        const persistError = persist && this.configFilePath ? this.persistToFile() : undefined
-        if (persistError !== undefined && prevProvenance !== undefined) {
-            const provenance = this.provenanceView()
-            restoreProvenance(provenance, prevProvenance)
-            this.applyProvenanceFlags(provenance)
-        } else if (persist && this.configFilePath && persistError === undefined) {
-            const provenance = this.provenanceView()
-            syncPersistedLastFileValues(
-                nextConfig,
-                provenance,
-                this.lastFileBriefingValues,
-                this.lastFileNonBriefing
-            )
-            this.applyProvenanceFlags(provenance)
-        } else if (
-            !persist &&
-            options !== undefined &&
-            ('syncedDiskProjectRegistry' in options || 'syncedDiskConfig' in options)
-        ) {
-            const provenance = this.provenanceView()
-            syncExternalDiskRegistrySnapshot(
-                options.syncedDiskProjectRegistry,
-                this.lastFileNonBriefing,
-                options.syncedDiskConfig,
-                provenance,
-                this.cliEnvBaseline
-            )
-            this.applyProvenanceFlags(provenance)
-        }
+        let protectedDiskScope: ProtectedNetworkDiskScopeInfo | undefined
+        const persistError =
+            persist && this.configFilePath
+                ? this.persistToFile((info) => {
+                      protectedDiskScope = info
+                  })
+                : undefined
+        const postProvenance = this.provenanceView()
+        this.config = finalizePostUpdateProvenance({
+            persist,
+            hasConfigFile: Boolean(this.configFilePath),
+            persistError,
+            prevProvenance,
+            provenance: postProvenance,
+            protectedDiskScope,
+            nextConfig,
+            options,
+            cliEnvBaseline: this.cliEnvBaseline,
+            lastFileBriefingValues: this.lastFileBriefingValues,
+            lastFileNonBriefing: this.lastFileNonBriefing,
+        })
+        this.applyProvenanceFlags(postProvenance)
 
         this.emit('changed', this.config)
         return persistError
@@ -259,7 +251,17 @@ export class ConfigManager extends EventEmitter {
         this.watcher = undefined
     }
 
-    private persistToFile(): string | undefined {
+    /** Flush any pending debounced file-watcher reload immediately before a read-modify-write update. */
+    public flushPendingReload(): void {
+        if (this.closed || this.debounceTimer === undefined) return
+        clearTimeout(this.debounceTimer)
+        this.debounceTimer = undefined
+        this.reloadFromFile()
+    }
+
+    private persistToFile(
+        onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void
+    ): string | undefined {
         if (!this.configFilePath) return undefined
         if (this.debounceTimer !== undefined) {
             clearTimeout(this.debounceTimer)
@@ -281,7 +283,9 @@ export class ConfigManager extends EventEmitter {
                     logger.warning('YAML file updates from update_configuration tool will drop comments.', {
                         module: 'ConfigManager',
                     })
-                }
+                },
+                this.cliEnvBaseline.registryAllowedRoots,
+                onProtectedNetworkScope
             )
             // [SIDE-EFFECT] rename replaces the inode, so re-arm the watcher on the new file.
             if (!this.closed && this.watcher !== undefined) {

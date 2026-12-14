@@ -25,6 +25,7 @@ import { getTemplateResourceDefinitions } from './templates.js'
 import { getAgentContextResource, getAgentIdResource } from './core/agent-context.js'
 import { enforceTeamResourceRbac, getTeamResourceDefinitions } from './team.js'
 import { getHelpResourceDefinitions } from './help.js'
+import { validateSubscriptionTemplateParam } from './help-schema-params.js'
 import { getInsightResourceDefinitions } from './insights.js'
 import { getStalenessResourceDefinitions } from './staleness.js'
 import { getToolsCatalogResourceDefinitions } from './tools-catalog.js'
@@ -324,6 +325,7 @@ function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExe
         if (paramName === 'repo' && (decoded.trim() === '*' || hasInvalidRepoPathSegments(decoded))) {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository path in resource subscription URI')
         }
+        validateSubscriptionTemplateParam(uriTemplate, paramName, decoded)
         if (
             NUMERIC_SUBSCRIPTION_PARAMS.has(paramName) &&
             (rawGroup === undefined ||
