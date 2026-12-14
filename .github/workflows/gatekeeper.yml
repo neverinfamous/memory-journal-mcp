@@ -10,7 +10,7 @@ on:
 
 concurrency:
   group: gatekeeper-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
   lint:
     uses: ./.github/workflows/lint-and-test.yml
