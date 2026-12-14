@@ -74,14 +74,18 @@ function buildPruneAbortResponse(
     error: string,
     dryRun: boolean,
     counts: { archivedCount: number; prunedCount: number; hardDeletedCount: number },
-    backupFile?: string | null
+    backupFile?: string | null,
+    conflict?: boolean
 ): Record<string, unknown> {
     return {
         success: false,
         error,
-        code: 'INTERNAL_ERROR',
-        category: 'internal',
-        suggestion: 'Check backup directory permissions and disk space, then retry run_auto_prune.',
+        code: conflict === true ? 'CONFLICT' : 'INTERNAL_ERROR',
+        category: conflict === true ? 'conflict' : 'internal',
+        suggestion:
+            conflict === true
+                ? 'Wait for the active run_auto_prune call to finish before retrying.'
+                : 'Check backup directory permissions and disk space, then retry run_auto_prune.',
         recoverable: true,
         archivedCount: counts.archivedCount,
         prunedCount: counts.prunedCount,
@@ -102,12 +106,16 @@ async function resolveTeamPruneExtra(
 
     const teamRes = await runSingleDbPrune(context.teamDb, parsed, context.config, pruneScope)
     if (teamRes.aborted === true) {
+        const isConflict = teamRes.alreadyInProgress === true
         return {
             abortResponse: buildPruneAbortResponse(
-                'Team safety backup failed after personal prune.',
+                isConflict
+                    ? 'Team auto-prune is already in progress after personal prune.'
+                    : 'Team safety backup failed after personal prune.',
                 parsed.dry_run,
                 personalResult,
-                personalResult.backupFile
+                personalResult.backupFile,
+                isConflict
             ),
         }
     }
@@ -144,11 +152,20 @@ async function executeRunAutoPrune(
         }
         const teamRes = await runSingleDbPrune(teamDb, parsed, config, pruneScope)
         if (teamRes.aborted === true) {
-            return buildPruneAbortResponse('Team safety backup failed and no rows were changed.', parsed.dry_run, {
-                archivedCount: 0,
-                prunedCount: 0,
-                hardDeletedCount: 0,
-            })
+            const isConflict = teamRes.alreadyInProgress === true
+            return buildPruneAbortResponse(
+                isConflict
+                    ? 'Team auto-prune is already in progress and no rows were changed.'
+                    : 'Team safety backup failed and no rows were changed.',
+                parsed.dry_run,
+                {
+                    archivedCount: 0,
+                    prunedCount: 0,
+                    hardDeletedCount: 0,
+                },
+                undefined,
+                isConflict
+            )
         }
         return {
             success: true,
@@ -162,7 +179,16 @@ async function executeRunAutoPrune(
 
     const pruneResult = await runSingleDbPrune(db, parsed, config, pruneScope)
     if (pruneResult.aborted === true) {
-        return buildPruneAbortResponse('Safety backup failed and no rows were changed.', parsed.dry_run, pruneResult)
+        const isConflict = pruneResult.alreadyInProgress === true
+        return buildPruneAbortResponse(
+            isConflict
+                ? 'Auto-prune is already in progress and no rows were changed.'
+                : 'Safety backup failed and no rows were changed.',
+            parsed.dry_run,
+            pruneResult,
+            undefined,
+            isConflict
+        )
     }
 
     const teamOutcome = await resolveTeamPruneExtra(parsed, context, pruneScope, pruneResult)
