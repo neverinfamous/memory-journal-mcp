@@ -60,6 +60,9 @@ export default tseslint.config(
             '@typescript-eslint/no-unsafe-call': 'error',
             '@typescript-eslint/no-unsafe-return': 'error',
             '@typescript-eslint/no-unsafe-argument': 'error',
+            // Zero-value behind active TSEnumDeclaration ban in no-restricted-syntax
+            '@typescript-eslint/no-unsafe-enum-assignment': 'off',
+            '@typescript-eslint/no-unsafe-enum-comparison': 'off',
             '@typescript-eslint/consistent-type-imports': [
                 'error',
                 {
