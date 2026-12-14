@@ -256,6 +256,8 @@ function reconcileWorkspaceAliases(
     for (const aliasKey of ['workspaceId', 'workspace'] as const) {
         const aliasVal = obj[aliasKey]
         if (aliasVal === undefined) continue
+        const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
+        if (hasCanonicalNonBlankWs && aliasBlank) continue
         if (!hasCanonicalNonBlankWs || sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
             Reflect.deleteProperty(obj, aliasKey)
         }

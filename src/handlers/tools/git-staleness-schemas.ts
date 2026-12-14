@@ -4,7 +4,7 @@
 
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
-import { relaxedNumber, StrictWorkspaceIdSchema } from './schemas.js'
+import { relaxedNumber, StrictWorkspaceIdSchema } from './schemas/constants-and-primitives.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sameWorkspaceScope, type RegistryEntry } from '../../utils/workspace-registry-match.js'
 

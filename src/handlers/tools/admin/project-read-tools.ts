@@ -263,7 +263,7 @@ function resolveLiveRegistry(
         const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
         return filterValidDiskRegistry(dedupedDisk, inMemoryRoots) ?? {}
     }
-    if (!canReadDisk) return live
+    if (!canReadDisk || (mgr === undefined && Object.keys(live).length === 0)) return live
     const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
     const disk = filterValidDiskRegistry(dedupedDisk, inMemoryRoots)
     return disk !== undefined ? mergeLiveAndDiskRegistry(live, disk) : live

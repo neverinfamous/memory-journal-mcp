@@ -6,7 +6,7 @@ import {
     isForbiddenProjectKey,
 } from '../../utils/project-registry-guards.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
-import { relaxedNumber, StrictProjectNumberSchema } from './schemas.js'
+import { relaxedNumber, StrictProjectNumberSchema } from './schemas/constants-and-primitives.js'
 import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { isRecord } from '../../utils/type-guards.js'
 

@@ -353,12 +353,18 @@ describe('Pass 83 Audit — Code Mode Dispatch, Search, Insights & CLI Hardening
             timestamp: '2020-01-01T00:00:00Z',
         })
         pruneDb.close()
+        const pruneEmptyCfg = path.join(dir, 'prune-empty.json')
+        fs.writeFileSync(pruneEmptyCfg, JSON.stringify({}), 'utf-8')
         process.env['PRUNE_EXCLUDE_TAGS'] = 'architecture'
         const pruneCmd = new Command()
+        pruneCmd.setOptionValueWithSource('db', pruneDbPath, 'cli')
+        pruneCmd.setOptionValueWithSource('pruneOlderThanDays', 1, 'cli')
         stdoutChunks.length = 0
         await pruneAction(
             {
                 db: pruneDbPath,
+                config: pruneEmptyCfg,
+                workspace: 'default',
                 excludeTags: '',
                 dryRun: true,
                 pruneOlderThanDays: 1,

@@ -357,8 +357,10 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         )
         expect(parsedZod).toBe('limit: Too small')
 
-        const extractedScope = extractAuditScopeFromUri('memory://kanban/%ZZ/16')
-        expect(extractedScope.projectNumber).toBe(16)
+        const malformedScope = extractAuditScopeFromUri('memory://kanban/%ZZ/16')
+        expect(malformedScope.projectNumber).toBeUndefined()
+        const validKanbanScope = extractAuditScopeFromUri('memory://kanban/my-repo/16')
+        expect(validKanbanScope.projectNumber).toBe(16)
 
         const gitDir = makeTempDir('mj-p68-chlog-')
         const runGit = (args: string[]): string =>
