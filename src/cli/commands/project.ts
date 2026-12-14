@@ -268,38 +268,33 @@ export async function projectCreateAction(
     options: Record<string, unknown>,
     command: Command
 ): Promise<void> {
-    try {
-        handleProjectDumpConfig(options, command)
-        const registered = validateAndRegisterProjectEntry(name, options, command)
-        if (!registered) return
+    handleProjectDumpConfig(options, command)
+    const registered = validateAndRegisterProjectEntry(name, options, command)
+    if (!registered) return
 
-        const { absPath, serverOptions, effectiveProjNum } = registered
-        const isJson = isJsonOutput(options, command)
-        if (!isJson) {
-            process.stdout.write(`Project '${name}' successfully registered at ${absPath}.\n`)
-        }
-
-        if (options['skipInit'] === true || effectiveProjNum === undefined) {
-            if (isJson) {
-                process.stdout.write(
-                    JSON.stringify({ status: 'success', name, path: absPath, initialized: false }) +
-                        '\n'
-                )
-            } else {
-                process.stdout.write(
-                    options['skipInit'] === true
-                        ? `\nSkipping automated database initialization (--skip-init).\n`
-                        : `\nSkipping automated database initialization because no project number was specified (use --number <n> to create an initialization entry).\n`
-                )
-            }
-            return
-        }
-
-        await createProjectInitEntry(name, absPath, effectiveProjNum, serverOptions, isJson)
-    } catch (e: unknown) {
-        process.stderr.write(`Project create failed: ${formatCliError(e)}\n`)
-        process.exit(1)
+    const { absPath, serverOptions, effectiveProjNum } = registered
+    const isJson = isJsonOutput(options, command)
+    if (!isJson) {
+        process.stdout.write(`Project '${name}' successfully registered at ${absPath}.\n`)
     }
+
+    if (options['skipInit'] === true || effectiveProjNum === undefined) {
+        if (isJson) {
+            process.stdout.write(
+                JSON.stringify({ status: 'success', name, path: absPath, initialized: false }) +
+                    '\n'
+            )
+        } else {
+            process.stdout.write(
+                options['skipInit'] === true
+                    ? `\nSkipping automated database initialization (--skip-init).\n`
+                    : `\nSkipping automated database initialization because no project number was specified (use --number <n> to create an initialization entry).\n`
+            )
+        }
+        return
+    }
+
+    await createProjectInitEntry(name, absPath, effectiveProjNum, serverOptions, isJson)
 }
 
 function applyProjectUpdateFields(

@@ -13,6 +13,7 @@ vi.mock('node:fs', async (importOriginal) => {
         lstatSync: vi.fn(),
         openSync: vi.fn(),
         fstatSync: vi.fn(),
+        readSync: vi.fn(),
         closeSync: vi.fn(),
     }
 })
@@ -41,14 +42,32 @@ describe('ConfigResolver', () => {
             }
             return regularFileStat
         }) as typeof fs.lstatSync)
+        let readOffset = 0
         vi.mocked(fs.openSync).mockImplementation(((p: fs.PathLike) => {
             if (!fs.existsSync(p)) {
                 throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
             }
+            readOffset = 0
             return 42
         }) as typeof fs.openSync)
         vi.mocked(fs.fstatSync).mockReturnValue(regularFileStat)
-        vi.mocked(fs.closeSync).mockImplementation(() => undefined)
+        vi.mocked(fs.readSync).mockImplementation(((
+            _fd: number,
+            buffer: NodeJS.ArrayBufferView,
+            offset: number,
+            length: number
+        ) => {
+            const raw = fs.readFileSync(42, 'utf-8')
+            const srcBuf = Buffer.from(typeof raw === 'string' ? raw : '', 'utf-8')
+            if (readOffset >= srcBuf.length) return 0
+            const toCopy = Math.min(length, srcBuf.length - readOffset)
+            srcBuf.copy(Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength), offset, readOffset, readOffset + toCopy)
+            readOffset += toCopy
+            return toCopy
+        }) as typeof fs.readSync)
+        vi.mocked(fs.closeSync).mockImplementation(() => {
+            readOffset = 0
+        })
     })
 
     afterEach(() => {

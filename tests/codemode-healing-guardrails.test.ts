@@ -789,14 +789,14 @@ describe('Code Mode Anti-Hallucination & Healing Guardrails', () => {
 
             const schemaRes = baseEntryOptionsSchema.safeParse({
                 validationStatus: 'validated',
-                trustScore: '9',
-                impactScore: '3'
+                trustScore: '0.9',
+                impactScore: '0.3'
             })
             expect(schemaRes.success).toBe(true)
             if (schemaRes.success) {
                 expect(schemaRes.data.validationStatus).toBe('passed')
-                expect(schemaRes.data.trustScore).toBe(9)
-                expect(schemaRes.data.impactScore).toBe(3)
+                expect(schemaRes.data.trustScore).toBe(0.9)
+                expect(schemaRes.data.impactScore).toBe(0.3)
             }
         })
 
