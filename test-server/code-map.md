@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: December 12, 2026
+> Last updated: December 14, 2026
 
 ---
 
@@ -101,6 +101,7 @@ src/
 │   └── tool-constants.ts           # Tool group & shortcut metadata constants
 │
 ├── utils/
+│   ├── annotations.ts                    # Centralized frozen tool annotation presets (all 115 MCP tools)
 │   ├── config-manager.ts                 # Runtime configuration manager (hot-reload, event emitter)
 │   ├── config-manager-baselines.ts       # CLI/env/file provenance baseline tracking
 │   ├── config-manager-helpers.ts         # Briefing key map, bounds, and reload diff helpers
@@ -816,6 +817,7 @@ catch (error) {
 | Server instructions (agent prompt) | `src/constants/server-instructions.ts` | Filter-aware composable segments; `HELP_CONTENT` map + `generateStandardInstructions()` (`essential`, `detailed`, `full`, optional `enabledGroups`)                                                                                                                      |
 | Tool filter logic                  | `src/filtering/tool-filter.ts`         | Filter parser/evaluator functions (`parseToolFilter`, `filterTools`, `getEnabledGroups`, `ALWAYS_ENABLED_TOOLS`) — shortcuts, groups, tool-level whitelist/blacklist + instruction section gating                                                                                                                                             |
 | Tool group icon mapping            | `src/constants/icons.ts`               | Inline SVG data URIs per tool group (used in `tools/list` responses)                                                                                                                                                                                                      |
+| Tool annotation presets            | `src/utils/annotations.ts`             | Centralized frozen annotation presets (`readOnly`, `mutating`, `destructive`, `sensitive`, etc.) for all 115 MCP tools                                                                                                                                                  |
 | Resource annotation presets        | `src/utils/resource-annotations.ts`    | Centralized presets (`HIGH_PRIORITY`, `MEDIUM_PRIORITY`, `LOW_PRIORITY`, `ASSISTANT_FOCUSED`) + helpers (`withPriority`, `withAutoRead`, `withSessionInit`, `withCacheHints`)                                                                                                              |
 | Runtime metrics accumulator        | `src/observability/metrics.ts`         | `MetricsAccumulator` instance on `ServerRuntime.metrics` — per-tool call counts, error counts, total/avg duration, input/output token estimates, latency percentiles (p50/p95/p99); exposes `getSummary()`, `getTokenBreakdown()`, `getSystemMetrics()`, `getUserBreakdown()`, `getLatencySummary()` |
 | Audit logger                       | `src/audit/audit-logger.ts`            | `AuditLogger` (async-buffered JSONL, 50-entry HWM, 100ms auto-flush, 10 MB rotation, 5 archives, configurable arg redaction via `AUDIT_REDACT`, stderr mode via `--audit-log stderr`) with graceful `close()` lifecycle and `recent()` streaming tail-read (64KB window) |

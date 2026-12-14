@@ -111,13 +111,13 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | Tool                   | Description                                                                                                                                                            |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `update_configuration` | Dynamically update the running server configuration (`tool_filter`, briefing depth/toggles, and default workspace/project) without restarting. |
-| `register_project`     | Register a new project in the global registry. This is required before the agent can switch context to this repository.                                                |
-| `update_project`       | Update the details (path, number, or name) of an existing project in the registry.                                                                                     |
+| `register_project`     | Register a new project in the global registry (supports optional `audit_profile?: string[]` of `1..32` lowercase slugs matching `/^[a-z][a-z0-9-]{1,63}$/`, default `["doc-audit"]`). This is required before the agent can switch context to this repository. |
+| `update_project`       | Update the details (path, number, name, or optional `audit_profile?: string[]` of `1..32` lowercase slugs, preserved when omitted) of an existing project in the registry. |
 | `delete_project`       | Remove a project from the global registry.                                                                                                                             |
-| `get_project`          | Get details of a specific registered project.                                                                                                                          |
-| `list_projects`        | List all registered projects.                                                                                                                                          |
+| `get_project`          | Get details of a specific registered project (including optional `audit_profile?: string[]`).                                                                          |
+| `list_projects`        | List all registered projects (including each project's optional `audit_profile?: string[]`).                                                                           |
 | `update_entry`         | Update an existing journal entry (content, type, tags, `anchors` replacement with vector re-indexing, optional `auto_index` default `true` — pass `false` to skip vector re-indexing on tag/metadata-only edits, and metadata fields including `trust_score`, `impact_score`, `significance_type`, `issue_number`, `pr_number`, and `workflow_run_id`; `workspace_id` scopes lookup while `target_workspace_id` with `workspace_id: '*'` migrates workspace). Pass `expected_version` for optimistic locking. Pass `null` to clear a field. |
-| `delete_entry`         | Delete a journal entry (soft delete with timestamp).                                                                                                                   |
+| `delete_entry`         | Delete a journal entry (soft delete by default, or hard delete via `permanent: true`). Supports `workspace_id` for scoping and `expected_version` for optimistic locking. |
 | `restore_entry`        | Restore a soft-deleted journal entry.                                                                                                                                  |
 | `merge_tags`           | Merge one tag into another to consolidate similar tags (e.g., merge "phase-2" into "phase2"). The source tag is deleted after merge.                                   |
 | `rebuild_vector_index` | Rebuild the semantic search vector index from all existing entries (accepts `workspace_id: '*'` and `background: true` for single-flight async host rebuilds).        |
@@ -125,7 +125,7 @@ Entry mutations, vector index management, tag maintenance, and audit log search.
 | `batch_create_entries` | Create multiple journal entries at once (Max 50 per batch). Ideal for data imports or bulk processing.                                                                  |
 | `batch_update_entries` | Update multiple existing journal entries in a single transaction (Max 50 per batch; supports per-item `anchors` replacement with vector re-indexing and optional per-item `auto_index` override default `true`). Pass `expected_version` per entry for optimistic locking. |
 | `batch_delete_entries` | Delete multiple existing journal entries in a single transaction (Max 50 per batch).                                                                                    |
-| `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). |
+| `run_auto_prune`       | Manually trigger the auto-prune background job to soft-delete or hard-delete stale entries based on importance thresholds and configured intervals (`target`: `'personal'` \| `'team'` \| `'both'`). Supports `dry_run` preview mode; concurrent live calls on the same adapter return fail-fast `CONFLICT` (`alreadyInProgress: true`; `dry_run: true` skips the guard). |
 | `optimize_database`    | Run physical SQLite integrity/foreign-key checks, prune dead zero-usage tags, clean stale vectors, compact FTS5 indexes, refresh query planner stats, checkpoint WAL, and conditionally `VACUUM`. |
 | `search_audit_log`     | Search operational telemetry audit logs by tool name, user, date range, status, or category. Returns the most recent matches up to the limit.                          |
 
@@ -198,9 +198,9 @@ Team collaboration with a separate shared database. Requires `TEAM_DB_PATH`.
 
 | Tool                   | Description                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `team_create_entry`    | Create an entry in the team database for sharing with collaborators.                            |
-| `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships, importance score, and persisted `anchors`. |
-| `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (`timestamp`, `importance`, or `blended`) and cursor pagination.        |
+| `team_create_entry`    | Create an entry in the team database for sharing with collaborators (supports `workspace_id`, `author`, `anchors`, `auto_link`, `significance_type`, `auto_context`, `relationships`, `trust_score`, `impact_score`, `session_id`, and `validation_status`). |
+| `team_get_entry_by_id` | Get a specific team entry by ID with full details including relationships, importance score, and persisted `anchors` (optional `session_id` for silent team fallback parity). |
+| `team_get_recent`      | Get recent entries from the team database. Supports `sort_by` (`timestamp`, `importance`, or `blended`), `exclude_tags`, `include_archived`, and cursor pagination.        |
 | `team_list_tags`       | List all tags used in the team database with usage counts (optional `limit` 1–5000, `workspace_id`, `project_number`). |
 
 ### Search

@@ -244,7 +244,7 @@ memory-journal-mcp --transport http --port 3000 --stateless --allowed-io-roots /
 | Mode                      | Progress Notifications | Legacy SSE | Horizontal Scaling |
 | ------------------------- | ---------------------- | ---------- | ------------------ |
 | Stateful (default)        | ✅ Yes                 | ✅ Yes     | ⚠️ Sticky sessions |
-| Stateless (`--stateless`) | ❌ No                  | ❌ No      | ✅ Any instance    |
+| Stateless (`--stateless`) | ✅ Yes (per-request SSE) | ❌ No      | ✅ Any instance    |
 
 #### Maintenance, Auto-Prune & Scheduled Jobs
 
