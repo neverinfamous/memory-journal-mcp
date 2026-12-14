@@ -3,6 +3,7 @@
  */
 
 import { sendProgress, type ProgressContext } from '../../utils/progress-utils.js'
+import { getRequestContext } from '../../utils/request-context.js'
 import type { GroupApiRecord } from './types.js'
 import { JOURNAL_TABLES, getSchemaHelp, listJournalTables } from './schema-help.js'
 
@@ -175,6 +176,33 @@ function buildCoreNamespaceAndMethodBindings(
     }
 }
 
+const MAX_CODEMODE_PROGRESS_REPORTS = 100
+const MAX_CODEMODE_PROGRESS_MESSAGE_CHARS = 500
+const PROGRESS_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/gu
+const codemodeProgressCounts = new WeakMap<ProgressContext, number>()
+
+export function createReportProgressBinding(
+    progressCtx?: ProgressContext | (() => ProgressContext | undefined)
+): (progress: unknown, total?: unknown, message?: unknown) => Promise<void> {
+    return async (progress: unknown, total?: unknown, message?: unknown): Promise<void> => {
+        if (typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0) return
+        const safeTotal =
+            typeof total === 'number' && Number.isFinite(total) && total >= 0 ? total : undefined
+        const safeMessage =
+            typeof message === 'string'
+                ? message.replace(PROGRESS_CONTROL_CHAR_RE, ' ').slice(0, MAX_CODEMODE_PROGRESS_MESSAGE_CHARS)
+                : undefined
+        const resolvedProgress =
+            (typeof progressCtx === 'function' ? progressCtx() : progressCtx) ??
+            getRequestContext()?.progress
+        if (resolvedProgress?.progressToken === undefined) return
+        const count = codemodeProgressCounts.get(resolvedProgress) ?? 0
+        if (count >= MAX_CODEMODE_PROGRESS_REPORTS) return
+        codemodeProgressCounts.set(resolvedProgress, count + 1)
+        await sendProgress(resolvedProgress, progress, safeTotal, safeMessage)
+    }
+}
+
 export function buildSandboxBindingsMap(
     api: SandboxBindingsSource,
     progressCtx?: ProgressContext | (() => ProgressContext | undefined)
@@ -219,10 +247,7 @@ export function buildSandboxBindingsMap(
                 usage: 'Use mj.<group>.help() for group details. Example: mj.core.help()',
             })
         },
-        reportProgress: async (progress: number, total?: number, message?: string): Promise<void> => {
-            const resolvedProgress = typeof progressCtx === 'function' ? progressCtx() : progressCtx
-            await sendProgress(resolvedProgress, progress, total, message)
-        },
+        reportProgress: createReportProgressBinding(progressCtx),
     }
 
     for (const alias of CREATE_ENTRY_ALIAS_NAMES) bindings[alias] = api.core['createEntry']

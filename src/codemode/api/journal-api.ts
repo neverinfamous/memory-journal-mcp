@@ -21,7 +21,7 @@ import {
     buildSandboxSchemasMap,
     wireProjectAndTeamAliasesHelper,
 } from './journal-api-aliases.js'
-import { buildSandboxBindingsMap } from './sandbox-bindings.js'
+import { buildSandboxBindingsMap, createReportProgressBinding } from './sandbox-bindings.js'
 import { wireCrossGroupAliasesHelper } from './cross-group-aliases.js'
 
 const TOOL_SCHEMA_STRING_CACHE = new WeakMap<object, string>()
@@ -240,6 +240,7 @@ export class JournalApi {
                 backup: this.backup,
                 team: this.team,
                 git: this.git,
+                reportProgress: createReportProgressBinding(progressCtx),
             }
         }
         return buildSandboxBindingsMap(this, progressCtx)

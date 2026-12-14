@@ -194,8 +194,19 @@ async function executeTeamCreateEntry(
         })
     }
     teamDb.flushSave()
+    if (context.teamVectorManager !== undefined) {
+        await sendProgress(context.progress, 1, 2, 'Generating embeddings...')
+    }
     const indexStatus = await autoIndexEntry(context.teamVectorManager, teamDb, entry, wsId)
     triggerTeamNotifications(context)
+    await sendProgress(
+        context.progress,
+        2,
+        2,
+        context.teamVectorManager !== undefined
+            ? 'Team entry created successfully'
+            : 'Team entry created (Vector indexing disabled)'
+    )
 
     const warnings: string[] = [
         ...(indexStatus === 'failed'

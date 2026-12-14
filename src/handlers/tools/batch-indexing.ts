@@ -59,7 +59,7 @@ export async function indexBatchEntries(
     const indexStatuses: string[] = []
     const indexErrors: Error[] = []
 
-    if (!autoIndex || !vectorManager) {
+    if (!autoIndex || !vectorManager || entryIds.length === 0) {
         await sendProgress(progress, 2, 2, doneMessage)
         return { indexStatuses, indexErrors }
     }
@@ -74,9 +74,7 @@ export async function indexBatchEntries(
     if (allHydratedAndScoped) {
         const missingIds = targetIds.filter((id) => !entryById.has(id))
         if (missingIds.length > 0 && typeof db.getEntriesByIds === 'function') {
-            for (const [id, entry] of db.getEntriesByIds(missingIds, workspaceId ?? '*')) {
-                entryById.set(id, entry)
-            }
+            for (const [id, entry] of db.getEntriesByIds(missingIds, workspaceId ?? '*')) entryById.set(id, entry)
         }
         for (const id of targetIds) {
             const hydrated = entryById.get(id)
@@ -91,7 +89,7 @@ export async function indexBatchEntries(
             try {
                 await vectorManager.addEntries(resolvedEntries)
                 indexStatuses.push(...resolvedEntries.map(() => 'success' as const))
-                await sendProgress(progress, entryIds.length, entryIds.length, doneMessage)
+                await sendProgress(progress, 2, 2, doneMessage)
                 return { indexStatuses, indexErrors }
             } catch {
                 // Fall back to per-entry indexing so individual failure reporting remains exact.
@@ -99,7 +97,9 @@ export async function indexBatchEntries(
         }
     }
 
-    const reporter = createBatchProgressReporter(progress, entryIds.length, 10)
+    const reporter = createBatchProgressReporter(progress, entryIds.length, 10, {
+        start: 1, end: 2, total: 2, finalMessage: doneMessage,
+    })
     await entryIds.reduce(async (prev, entryId, i) => {
         await prev
         if (shouldIndex === undefined || shouldIndex(entryId)) {

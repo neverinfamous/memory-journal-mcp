@@ -122,6 +122,7 @@ async function executeGetCommitHistory(
                 input.techDebtAudit === true
             if (!historyRequested) {
                 const uncommitted = await fetchUncommittedWorkingTree(cwd, input.path)
+                await sendProgress(context.progress, 1, 1, 'Working-tree state fetched')
                 return { success: true, commits: [], uncommitted }
             }
             const [uncommittedRes, commitsRes] = await Promise.allSettled([
@@ -130,6 +131,7 @@ async function executeGetCommitHistory(
             ])
             if (uncommittedRes.status === 'rejected') throw uncommittedRes.reason
             if (commitsRes.status === 'rejected') throw commitsRes.reason
+            await sendProgress(context.progress, 1, 1, 'Working-tree state and commit history fetched')
             return {
                 success: true,
                 commits: fenceCommitEntries(commitsRes.value),
@@ -138,6 +140,7 @@ async function executeGetCommitHistory(
         }
         await sendProgress(context.progress, 0, 1, 'Fetching commit history...')
         const commits = await fetchCommits(input, cwd)
+        await sendProgress(context.progress, 1, 1, 'Commit history fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
         return formatHandlerError(err)
@@ -153,6 +156,7 @@ async function executeSearchCommits(
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
         await sendProgress(context.progress, 0, 1, `Searching commits for "${input.query}"...`)
         const commits = await fetchCommits(input, cwd)
+        await sendProgress(context.progress, 1, 1, 'Commit search complete')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
         return formatHandlerError(err)
@@ -168,6 +172,7 @@ async function executeGetReleaseInfo(
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching release info...')
         const commits = await fetchCommits({ ref: input.ref, maxCount: 10 }, cwd)
+        await sendProgress(context.progress, 1, 1, 'Release info fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
         return formatHandlerError(err)
@@ -192,6 +197,7 @@ async function executeGetUnreleasedCommits(
             ...(input.maxCount !== undefined ? { maxCount: input.maxCount } : {}),
             ...(input.summary === true ? { summary: true } : {}),
         })
+        await sendProgress(context.progress, 1, 1, 'Unreleased commits fetched')
         return {
             success: true,
             changelog: {
@@ -262,6 +268,7 @@ async function executeAnalyzeCommitPatterns(
             }
         }
 
+        await sendProgress(progress, 2, 2, 'Commit pattern analysis complete')
         return { success: true, analysis }
     } catch (err) {
         return formatHandlerError(err)

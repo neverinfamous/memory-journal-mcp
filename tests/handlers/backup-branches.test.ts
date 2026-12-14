@@ -23,6 +23,7 @@ vi.mock('../../src/utils/progress-utils.js', () => ({
 }))
 
 import { getBackupTools } from '../../src/handlers/tools/backup.js'
+import { sendProgress } from '../../src/utils/progress-utils.js'
 
 // ============================================================================
 // Helpers
@@ -222,12 +223,7 @@ describe('backup tools — branch coverage', () => {
                 unknown
             >
             expect(result['success']).toBe(true)
-            expect(mockNotification).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    method: 'notifications/progress',
-                    params: expect.objectContaining({ progress: 3, total: 3 }),
-                })
-            )
+            expect(sendProgress).toHaveBeenCalledWith(progressCtx, 3, 3, 'Restore complete')
         })
 
         it('should handle progress notification failure gracefully', async () => {

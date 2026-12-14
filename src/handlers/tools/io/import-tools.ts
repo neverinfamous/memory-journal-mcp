@@ -175,11 +175,10 @@ async function executeImportExternal(
     }
     const allowedRoots = context.config?.allowedIoRoots ?? []
 
-    await sendProgress(progress, 0, 3, 'Reading files...')
-    await sendProgress(progress, 1, 3, 'Converting external formats...')
+    await sendProgress(progress, 0, 2, 'Reading and converting files...')
     const { parsedFiles, errors, emptySkipped } = await readAndConvertExternalFiles(input, allowedRoots)
 
-    await sendProgress(progress, 2, 3, 'Importing entries...')
+    await sendProgress(progress, 1, 2, 'Importing entries...')
     const result = await processImportBatch(
         parsedFiles,
         db,
@@ -206,7 +205,7 @@ async function executeImportExternal(
             { result }
         )
     }
-    await sendProgress(progress, 3, 3, 'Import complete')
+    await sendProgress(progress, 2, 2, 'Import complete')
     const out: Record<string, unknown> = {}
     return Object.assign(out, result)
 }
@@ -228,8 +227,7 @@ async function executeImportMarkdown(
     // Security fix: Use explicitly configured roots, without CWD fallback
     const allowedRoots = context.config?.allowedIoRoots ?? []
 
-    await sendProgress(context.progress, 0, 2, 'Reading markdown files...')
-    await sendProgress(context.progress, 1, 2, 'Importing entries...')
+    await sendProgress(context.progress, 0, 1, 'Importing markdown files...')
 
     const result = await importMarkdownEntries(
         input.source_dir,
@@ -257,7 +255,7 @@ async function executeImportMarkdown(
         )
     }
 
-    await sendProgress(context.progress, 2, 2, 'Import complete')
+    await sendProgress(context.progress, 1, 1, 'Import complete')
     return result
 }
 

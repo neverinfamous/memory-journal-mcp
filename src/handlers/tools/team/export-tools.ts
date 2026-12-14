@@ -159,14 +159,13 @@ async function executeTeamExportEntries(
         throw new ValidationError('start_date cannot be after end_date')
     }
 
-    await sendProgress(progress, 0, 3, 'Preparing team export...')
-    await sendProgress(progress, 1, 3, 'Fetching team entries...')
+    await sendProgress(progress, 0, 2, 'Fetching team entries...')
 
     const rawEntries = fetchTeamExportEntries(teamDb, input, wsId, alignedProject)
     // Enforce < 5MB payload ceiling (approximate based on content + overhead)
     const { boundedEntries, truncated } = capTeamExportEntries(rawEntries)
 
-    await sendProgress(progress, 2, 3, 'Formatting export data...')
+    await sendProgress(progress, 1, 2, 'Formatting export data...')
     const authorMap = batchFetchAuthors(
         teamDb,
         boundedEntries.map((e) => e.id)
@@ -178,7 +177,7 @@ async function executeTeamExportEntries(
     const data =
         format === 'markdown' ? formatTeamExportMarkdown(enriched, wsId) : JSON.stringify(enriched)
 
-    await sendProgress(progress, 3, 3, 'Export complete')
+    await sendProgress(progress, 2, 2, 'Export complete')
     return { success: true, format, data, count: enriched.length, truncated }
 }
 

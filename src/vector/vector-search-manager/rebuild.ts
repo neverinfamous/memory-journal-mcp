@@ -248,6 +248,7 @@ interface RebuildLoopContext {
     stats: RebuildStats
     useKeyset: boolean
     lastYieldMs: number
+    lastReportedProgress: number
 }
 
 async function processPageBatchesSequentially(
@@ -285,6 +286,7 @@ async function processPageBatchesSequentially(
             failed: ctx.stats.errorsCount,
         })
         if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
+            ctx.lastReportedProgress = processedTotal
             // eslint-disable-next-line no-await-in-loop -- emit ordered progress notifications after each completed batch
             await sendProgress(
                 ctx.progress,
@@ -322,6 +324,7 @@ async function runRebuildPagesSequentially(
                 failed: ctx.stats.errorsCount,
             })
             if (ctx.progress !== undefined || getRequestContext()?.progress !== undefined) {
+                ctx.lastReportedProgress = processedTotal
                 // eslint-disable-next-line no-await-in-loop -- emit ordered progress notification for fully-skipped page
                 await sendProgress(ctx.progress, processedTotal, ctx.totalEntries, `Indexing... (${String(ctx.stats.indexed)} indexed, ${String(ctx.stats.skipped)} skipped)`)
             }
@@ -360,17 +363,16 @@ async function runRebuildLoop(
     skipExistenceCheck: boolean, wsScope: string, projectNumber: number | undefined,
     progress: ProgressContext | undefined, onProgress: VectorRebuildOptions['onProgress'],
     stats: RebuildStats
-): Promise<void> {
-    await runRebuildPagesSequentially(
-        {
-            manager, dbAdapter, totalEntries, pageSize, batchSize, batchDelayMs, force,
-            skipExistenceCheck, wsScope, projectNumber, progress, onProgress, stats,
-            useKeyset: typeof dbAdapter.getEntriesAfter === 'function',
-            lastYieldMs: performance.now(),
-        },
-        0,
-        undefined
-    )
+): Promise<number> {
+    const loopCtx: RebuildLoopContext = {
+        manager, dbAdapter, totalEntries, pageSize, batchSize, batchDelayMs, force,
+        skipExistenceCheck, wsScope, projectNumber, progress, onProgress, stats,
+        useKeyset: typeof dbAdapter.getEntriesAfter === 'function',
+        lastYieldMs: performance.now(),
+        lastReportedProgress: 0,
+    }
+    await runRebuildPagesSequentially(loopCtx, 0, undefined)
+    return loopCtx.lastReportedProgress
 }
 
 /** Rebuild vector index incrementally without blocking the event loop or database. */
@@ -419,7 +421,7 @@ export async function rebuildIndex(
 
     options?.onProgress?.({ processed: 0, total: totalEntries, indexed: 0, failed: 0 })
     await sendProgress(progress, 0, totalEntries, 'Starting vector index rebuild')
-    await runRebuildLoop(
+    const lastReportedProgress = await runRebuildLoop(
         manager, dbAdapter, totalEntries, pageSize, batchSize, batchDelayMs,
         effectiveForce, skipExistenceCheck, wsScope, projectNumber, progress, options?.onProgress, stats
     )
@@ -431,6 +433,9 @@ export async function rebuildIndex(
             failed: stats.errorsCount,
             firstError: stats.firstError ?? DISPOSED_MANAGER_ERROR,
         }
+    }
+    if (lastReportedProgress < totalEntries) {
+        await sendProgress(progress, totalEntries, totalEntries, 'Vector index rebuild complete')
     }
 
     const cleanupError = cleanupStaleVectorsSafely(dbAdapter)

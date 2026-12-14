@@ -152,30 +152,6 @@ async function rebuildVectorAfterRestore(vectorManager: ToolContext['vectorManag
     }
 }
 
-async function notifyRestoreProgressComplete(
-    progressServer: NonNullable<ToolContext['progress']>['server'] | undefined,
-    progressTokenValue: NonNullable<ToolContext['progress']>['progressToken'] | undefined
-): Promise<void> {
-    if (progressServer === undefined || progressTokenValue === undefined) return
-    try {
-        await progressServer.notification({
-            method: 'notifications/progress' as const,
-            params: {
-                progressToken: progressTokenValue,
-                progress: 3,
-                total: 3,
-                message: 'Restore complete',
-            },
-        })
-    } catch (error) {
-        logger.debug('Failed to send restore progress notification', {
-            module: 'TOOL',
-            operation: 'restore-backup',
-            error,
-        })
-    }
-}
-
 const RestoreBackupSchema = z.object({
     filename: z
         .string()
@@ -240,24 +216,22 @@ async function executeRestoreBackup(
         }
     }
 
-    // Capture progress context values BEFORE any async operations
-    const progressServer = progress?.server
-    const progressTokenValue = progress?.progressToken
+    // Capture progress context BEFORE any async operations (db.restoreFromFile reinitializes DB)
+    const capturedProgress = progress
 
-    await sendProgress(progress, 0, 3, 'Validating backup...')
+    await sendProgress(capturedProgress, 0, 3, 'Validating backup...')
 
     const { preRestoreBackup, result, vectorWarningSuffix } = await runLockedRestore(
         db,
         config,
         vectorManager,
         input.filename,
-        progress
+        capturedProgress
     )
     clearBriefingAssuranceCache()
     clearBriefingInsightsCache()
     clearBriefingVectorNoticeCache()
-    // Send directly using captured primitives (db.restoreFromFile reinitializes DB)
-    await notifyRestoreProgressComplete(progressServer, progressTokenValue)
+    await sendProgress(capturedProgress, 3, 3, 'Restore complete')
 
     const backupLabel = preRestoreBackup?.filename ?? 'pre-restore backup'
     return {
@@ -285,9 +259,9 @@ async function executeBackupJournal(
     try {
         const input = BackupJournalSchema.parse(params ?? {})
         const progress = context.progress
-        await sendProgress(progress, 0, 2, 'Creating backup...')
+        await sendProgress(progress, 0, 1, 'Creating backup...')
         const result = await context.db.exportToFile(input.name)
-        await sendProgress(progress, 2, 2, 'Backup complete')
+        await sendProgress(progress, 1, 1, 'Backup complete')
         return {
             success: true,
             message:

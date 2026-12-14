@@ -152,8 +152,7 @@ async function executeTeamImportMarkdown(
     if ('errorResponse' in authorCtx) {
         return authorCtx.errorResponse
     }
-    await sendProgress(context.progress, 0, 2, 'Reading markdown files...')
-    await sendProgress(context.progress, 1, 2, 'Importing team entries...')
+    await sendProgress(context.progress, 0, 1, 'Importing team markdown files...')
     const result = await importMarkdownEntries(
         input.source_dir,
         teamDb,
@@ -183,7 +182,7 @@ async function executeTeamImportMarkdown(
         )
     }
 
-    await sendProgress(context.progress, 2, 2, 'Team import complete')
+    await sendProgress(context.progress, 1, 1, 'Team import complete')
     if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
         triggerTeamNotifications(context)
     }

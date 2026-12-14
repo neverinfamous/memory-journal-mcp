@@ -7,6 +7,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { sendProgress, createBatchProgressReporter } from '../../src/utils/progress-utils.js'
 import type { ProgressContext } from '../../src/utils/progress-utils.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
 
 /** Create a mock ProgressContext */
 function createMockContext(token?: string | number): {
@@ -96,6 +97,37 @@ describe('sendProgress', () => {
         // Should not throw
         await sendProgress(ctx, 1, 10, 'test')
     })
+
+    it('should ignore non-finite progress, total, or numeric progressToken', async () => {
+        const { ctx, notifications } = createMockContext('tok-finite')
+        await sendProgress(ctx, Number.NaN, 10, 'bad progress')
+        await sendProgress(ctx, Number.POSITIVE_INFINITY, 10, 'bad progress')
+        await sendProgress(ctx, 1, Number.NaN, 'bad total')
+        expect(notifications).toHaveLength(1)
+        expect(notifications[0]).toEqual({
+            progressToken: 'tok-finite',
+            progress: 1,
+            message: 'bad total',
+        })
+
+        const { ctx: nanTokenCtx, notifications: nanNotifs } = createMockContext(Number.NaN)
+        await sendProgress(nanTokenCtx, 1, 2, 'bad token')
+        expect(nanNotifs).toHaveLength(0)
+    })
+
+    it('should fall back to AsyncLocalStorage RequestContext progress when ctx is undefined', async () => {
+        const { ctx, notifications } = createMockContext('als-tok')
+        await requestContextStorage.run({ progress: ctx }, async () => {
+            await sendProgress(undefined, 1, 2, 'from als')
+        })
+        expect(notifications).toHaveLength(1)
+        expect(notifications[0]).toEqual({
+            progressToken: 'als-tok',
+            progress: 1,
+            total: 2,
+            message: 'from als',
+        })
+    })
 })
 
 // ============================================================================
@@ -151,6 +183,47 @@ describe('createBatchProgressReporter', () => {
         // Should not throw
         for (let i = 1; i <= 50; i++) {
             await report(i)
+        }
+    })
+
+    it('should no-op for total <= 0 and sanitize throttle <= 0', async () => {
+        const { ctx, notifications } = createMockContext('batch-edge')
+        const emptyReport = createBatchProgressReporter(ctx, 0, 10)
+        await emptyReport(1, 'ignored')
+        expect(notifications).toHaveLength(0)
+
+        const report = createBatchProgressReporter(ctx, 3, 0)
+        await report(1, 'one')
+        await report(2, 'two')
+        await report(2, 'duplicate')
+        await report(3, 'three')
+        expect(notifications.map((n) => n.progress)).toEqual([1, 2, 3])
+    })
+
+    it('should scale sub-step progress monotonically with constant parent total', async () => {
+        for (const total of [1, 5, 25]) {
+            const { ctx, notifications } = createMockContext(`scale-${String(total)}`)
+            const report = createBatchProgressReporter(ctx, total, 10, {
+                start: 1,
+                end: 2,
+                total: 2,
+                finalMessage: 'Batch done',
+            })
+            for (let i = 1; i <= total; i++) {
+                await report(i, `Item ${String(i)}`)
+            }
+            expect(notifications.length).toBeGreaterThanOrEqual(1)
+            for (let i = 1; i < notifications.length; i++) {
+                expect(notifications[i]!.progress).toBeGreaterThan(notifications[i - 1]!.progress)
+            }
+            for (const n of notifications) {
+                expect(n.total).toBe(2)
+                expect(n.progress).toBeGreaterThan(1)
+                expect(n.progress).toBeLessThanOrEqual(2)
+            }
+            const last = notifications[notifications.length - 1]!
+            expect(last.progress).toBe(2)
+            expect(last.message).toBe('Batch done')
         }
     })
 })

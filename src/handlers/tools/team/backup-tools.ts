@@ -30,7 +30,7 @@ async function executeTeamBackup(
     const input = TeamBackupSchema.parse(params ?? {})
     const progress = context.progress
 
-    await sendProgress(progress, 0, 2, 'Creating team backup...')
+    await sendProgress(progress, 0, 1, 'Creating team backup...')
 
     let result
     try {
@@ -52,7 +52,7 @@ async function executeTeamBackup(
         }
     }
 
-    await sendProgress(progress, 2, 2, 'Team backup complete')
+    await sendProgress(progress, 1, 1, 'Team backup complete')
 
     return {
         success: true,

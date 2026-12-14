@@ -18,6 +18,7 @@ import {
     type PromptDefinition,
 } from '../../registration.js'
 import { getSerializedPayloadJson, injectTokenEstimate } from '../../../observability/token-estimator.js'
+import type { NotificationSender } from '../../../utils/progress-utils.js'
 import { VERSION } from '../../../version.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
@@ -142,7 +143,23 @@ function extractProgressToken(extra: unknown): string | number | undefined {
     const meta = mcpReq['_meta']
     if (!isRecord(meta)) return undefined
     const token = meta['progressToken']
-    return typeof token === 'string' || typeof token === 'number' ? token : undefined
+    if (typeof token === 'string') return token
+    return typeof token === 'number' && Number.isFinite(token) ? token : undefined
+}
+
+function extractProgressSender(server: McpServer, extra: unknown): NotificationSender {
+    if (isRecord(extra)) {
+        const mcpReq = extra['mcpReq']
+        if (isRecord(mcpReq) && typeof mcpReq['notify'] === 'function') {
+            const notifyFn = mcpReq['notify']
+            return {
+                notification: async (n) => {
+                    await Promise.resolve(Reflect.apply(notifyFn, mcpReq, [n]))
+                },
+            }
+        }
+    }
+    return server.server
 }
 
 const CODE_MODE_DELEGATING_TOOLS = new Set<string>([
@@ -234,7 +251,9 @@ async function executeRegisteredTool(
     try {
         const progressToken = extractProgressToken(extra)
         const progressContext =
-            progressToken !== undefined ? { server: server.server, progressToken } : undefined
+            progressToken !== undefined
+                ? { server: extractProgressSender(server, extra), progressToken }
+                : undefined
 
         const currentConfig = configManager.getConfig()
         if (
