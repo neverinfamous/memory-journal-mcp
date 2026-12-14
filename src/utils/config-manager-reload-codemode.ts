@@ -30,7 +30,9 @@ export function applyMutatedProvenance(
         if (mutated.rawToolFilter === true) provenance.toolFilterFromFile = true
         if (mutated.codemodeInternalFullAccess === true) provenance.codemodeFromFile = true
         if (mutated.defaultWorkspaceId === true) provenance.defaultWorkspaceIdFromFile = true
+        else if (mutated.defaultWorkspaceId === false) provenance.defaultWorkspaceIdFromFile = false
         if (mutated.defaultProjectNumber === true) provenance.defaultProjectNumberFromFile = true
+        else if (mutated.defaultProjectNumber === false) provenance.defaultProjectNumberFromFile = false
         for (const key of mutated.briefingKeys ?? []) {
             provenance.briefingKeysFromFile.add(key)
         }

@@ -202,20 +202,21 @@ export function matchesExactName(name: string, list: string[]): boolean {
     return list.includes(name)
 }
 
+function pickSingleProjectNameArg(toolArgs: Record<string, unknown>): string | undefined {
+    for (const k of ['name', 'project_name', 'project', 'repo', 'repo_name'] as const) {
+        const v = toolArgs[k]
+        if (typeof v === 'string') return v
+    }
+    return undefined
+}
+
 export function resolveSingleProjectFromRegistry(
     registry: Record<string, { path: string; project_number?: number | undefined } | undefined> | undefined,
     toolArgs: Record<string, unknown>,
     requestedTool: string
 ): Record<string, unknown> {
     const reg = registry ?? {}
-    const nameArg =
-        typeof toolArgs['name'] === 'string'
-            ? toolArgs['name']
-            : typeof toolArgs['project'] === 'string'
-              ? toolArgs['project']
-              : typeof toolArgs['repo'] === 'string'
-                ? toolArgs['repo']
-                : undefined
+    const nameArg = pickSingleProjectNameArg(toolArgs)
     const numArg =
         parsePositiveProjectNumber(toolArgs['project_number']) ??
         parsePositiveProjectNumber(toolArgs['id'])

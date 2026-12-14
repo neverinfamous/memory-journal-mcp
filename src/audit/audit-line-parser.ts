@@ -290,6 +290,9 @@ const PROJECT_REGISTRY_NAME_KEYS = [
     'project',
     'Project',
     'repo',
+    'repo_name',
+    'repoName',
+    'repository',
 ] as const
 const PROJECT_REGISTRY_HINT_KEYS = [
     'absolute_path',

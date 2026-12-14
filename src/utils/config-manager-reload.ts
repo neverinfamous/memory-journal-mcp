@@ -353,6 +353,14 @@ export function applyReloadedBriefingScope(
         const stripped = isNetwork
             ? stripRemovedNetworkDefaultScope(regOutcome.rawUnfilteredRegistry, regOutcome.nextRegistry, candidateWs, candidateProj)
             : { defaultWorkspaceId: candidateWs, defaultProjectNumber: candidateProj }
+        const effectiveWsFromFile =
+            isNetwork && candidateWs !== undefined && stripped.defaultWorkspaceId === undefined
+                ? false
+                : nextWsFromFile
+        const effectiveProjFromFile =
+            isNetwork && candidateProj !== undefined && stripped.defaultProjectNumber === undefined
+                ? false
+                : nextProjFromFile
         const paired = pairStoredScope(
             stripped.defaultWorkspaceId,
             stripped.defaultProjectNumber,
@@ -371,8 +379,8 @@ export function applyReloadedBriefingScope(
         return {
             changed,
             scopeAccepted: true,
-            defaultWorkspaceIdFromFile: nextWsFromFile,
-            defaultProjectNumberFromFile: nextProjFromFile,
+            defaultWorkspaceIdFromFile: effectiveWsFromFile,
+            defaultProjectNumberFromFile: effectiveProjFromFile,
             nextLastFileDefaultWorkspaceId: nextLastFileWs,
             nextLastFileDefaultProjectNumber: nextLastFileProj,
             nextLastFileProjectRegistryJson: regOutcome.nextRegistryJson,

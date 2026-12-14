@@ -20,7 +20,11 @@ import {
     isForbiddenProjectKey,
     stripRemovedNetworkDefaultScope,
 } from '../../../utils/project-registry-guards.js'
-import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
+import {
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+} from '../../../utils/config-manager-baselines.js'
 import { readProjectRegistryFile } from '../../../utils/registry-config-file.js'
 import { readRegistryObject } from './project-read-tools.js'
 import { filterValidDiskRegistry, omitRegistryEntries } from './project-registry-merge.js'
@@ -259,14 +263,15 @@ function validateNetworkDiskScopePersistence(
     const visibleDiskReg = filterValidDiskRegistry(rawDiskReg, config.allowedIoRoots ?? []) ?? {}
     const hiddenDiskReg = omitRegistryEntries(fullDiskReg, Object.keys(visibleDiskReg))
     assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
+    const wsEntry = readFileDefaultWorkspaceEntry(diskConfig)
     const diskDefaultWs =
-        typeof diskConfig['defaultWorkspaceId'] === 'string'
-            ? diskConfig['defaultWorkspaceId']
-            : typeof diskConfig['workspace'] === 'string'
-              ? diskConfig['workspace']
-              : undefined
-    const diskDefaultProj = parsePositiveProjectNumber(
-        diskConfig['defaultProjectNumber'] ?? diskConfig['defaultProject']
+        typeof wsEntry.value === 'string' &&
+        !isForbiddenProjectKey(wsEntry.value) &&
+        wsEntry.value.trim() !== ''
+            ? wsEntry.value.trim()
+            : undefined
+    const diskDefaultProj = parseFileDefaultProjectNumber(
+        readFileDefaultProjectEntry(diskConfig).value
     )
     const strippedDisk = stripRemovedNetworkDefaultScope(
         fullDiskReg,
@@ -420,10 +425,10 @@ export function handleUpdateConfiguration(
     const nonScopeChanged = args.tool_filter !== undefined || mutatedBriefingKeys.length > 0
     if (scopeChanged) {
         bcChanged = true
-        if (
-            persistScopeToDisk &&
-            (args.workspace_id !== undefined || args.project_number !== undefined)
-        ) {
+        if (!persistScopeToDisk) {
+            mutatedFields.defaultWorkspaceId = false
+            mutatedFields.defaultProjectNumber = false
+        } else if (args.workspace_id !== undefined || args.project_number !== undefined) {
             mutatedFields.defaultWorkspaceId = true
             mutatedFields.defaultProjectNumber = true
         }

@@ -92,6 +92,8 @@ import {
 } from '../../src/utils/workspace-resolver.js'
 import { isDummyToolAllowedByFilter } from '../../src/handlers/tools/dummy-filter-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
+import { GetProjectSchemaMcp } from '../../src/handlers/tools/admin/schemas.js'
+import { resolveSingleProjectFromRegistry } from '../../src/server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import { wrapToolHandlerWithInterceptors } from '../../src/handlers/tools/arg-interceptions.js'
 import { createAuditInterceptor } from '../../src/audit/interceptor.js'
 import { activeProjectRegistry as activeWriteRegistry } from '../../src/utils/write-scope.js'
@@ -3853,8 +3855,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 },
             },
             sharedCfgPath,
-            undefined,
-            { registryAllowedRoots: [sandboxRoot], networkTransport: true }
+            { registryAllowedRoots: [sandboxRoot] }
         )
         netRt.configManager = sharedCm
         const netToolCfg = {
@@ -4097,5 +4098,166 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         )
         expect(getPromptCall.arguments['workspace_id']).toBeUndefined()
         expect(getPromptCall.arguments['project_number']).toBeUndefined()
+    })
+
+    it('Pass 22: preserves out-of-sandbox disk defaults across HTTP hot-reload & combined update_configuration, skips arg-interceptions on prompt calls, preserves repo/project on projectAliasTarget shims, and rejects #fragment on memory://help', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p22-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'tenant-b')
+        const unnumberedRepo = path.join(sandboxRoot, 'unnumbered-ws')
+        const hostSecretDir = path.join(tmpDir, 'p22-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(unnumberedRepo, { recursive: true })
+        fs.mkdirSync(hostSecretDir, { recursive: true })
+
+        // 1. A-1 & A-2: HTTP hot-reload of out-of-sandbox disk defaults & combined update_configuration preserve disk defaultWorkspaceId / "p99" defaultProjectNumber
+        const p22CfgPath = path.join(tmpDir, 'p22-http-reload.json')
+        fs.writeFileSync(
+            p22CfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'tenant-b',
+                defaultProjectNumber: 19,
+                projectRegistry: {
+                    'host-secret': { path: hostSecretDir, project_number: 99 },
+                    'tenant-b': { path: sandboxRepo, project_number: 19 },
+                },
+            }),
+            'utf-8'
+        )
+        const netRt = new ServerRuntime()
+        netRt.networkTransport = true
+        const p22Cm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'tenant-b',
+                    defaultProjectNumber: 19,
+                    projectRegistry: { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+                },
+            },
+            p22CfgPath,
+            { registryAllowedRoots: [sandboxRoot] }
+        )
+        netRt.configManager = p22Cm
+        const p22ToolCfg = {
+            runtime: netRt,
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: {
+                'host-secret': { path: hostSecretDir, project_number: 99 },
+                'tenant-b': { path: sandboxRepo, project_number: 19 },
+            },
+        }
+        try {
+            fs.writeFileSync(
+                p22CfgPath,
+                JSON.stringify({
+                    defaultWorkspaceId: 'host-secret',
+                    defaultProjectNumber: 'p99',
+                    projectRegistry: {
+                        'host-secret': { path: hostSecretDir, project_number: 99 },
+                        'tenant-b': { path: sandboxRepo, project_number: 19 },
+                    },
+                }),
+                'utf-8'
+            )
+            Reflect.apply(Reflect.get(p22Cm, 'reloadFromFile'), p22Cm, [])
+            expect(p22Cm.getConfig().briefingConfig.defaultWorkspaceId).toBeUndefined()
+            expect(p22Cm.getConfig().briefingConfig.defaultProjectNumber).toBeUndefined()
+
+            await handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ briefing_commits: 5 }),
+                p22ToolCfg
+            )
+            const diskAfterBriefing = JSON.parse(fs.readFileSync(p22CfgPath, 'utf-8')) as Record<string, unknown>
+            expect(diskAfterBriefing['defaultWorkspaceId']).toBe('host-secret')
+            expect(diskAfterBriefing['defaultProjectNumber']).toBe('p99')
+
+            await handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ workspace_id: 'tenant-b', briefing_commits: 7 }),
+                p22ToolCfg
+            )
+            expect(p22Cm.getConfig().briefingConfig.defaultWorkspaceId).toBe('tenant-b')
+            expect(p22Cm.getConfig().briefingConfig.commitCount).toBe(7)
+            const diskAfterCombined = JSON.parse(fs.readFileSync(p22CfgPath, 'utf-8')) as Record<string, unknown>
+            expect(diskAfterCombined['briefingCommits']).toBe(7)
+            expect(diskAfterCombined['defaultWorkspaceId']).toBe('host-secret')
+            expect(diskAfterCombined['defaultProjectNumber']).toBe('p99')
+        } finally {
+            p22Cm.close()
+        }
+
+        // 2. D-1: healIncomingToolCallParams skips runArgInterceptionForCall on prompt-dispatch calls (preserving project, repo, validation)
+        const liveBriefing = {
+            ...DEFAULT_BRIEFING_CONFIG,
+            projectRegistry: {
+                'tenant-b': { path: sandboxRepo, project_number: 19 },
+                'unnumbered-ws': { path: unnumberedRepo },
+            },
+        }
+        const optCall = {
+            name: 'optimize-journal',
+            arguments: { project: 'tenant-b' } as Record<string, unknown>,
+        }
+        healIncomingToolCallParams(optCall, { transport: 'http' }, liveBriefing, true)
+        expect(optCall.arguments['project']).toBe('tenant-b')
+        expect(optCall.arguments['workspace_id']).toBeUndefined()
+
+        const loadCall = {
+            name: 'load-briefing',
+            arguments: { repo: 'tenant-b' } as Record<string, unknown>,
+        }
+        healIncomingToolCallParams(loadCall, { transport: 'http' }, liveBriefing, true)
+        expect(loadCall.arguments['repo']).toBe('tenant-b')
+        expect(loadCall.arguments['repo_name']).toBeUndefined()
+
+        const commitCall = {
+            name: 'commit',
+            arguments: { validation: 'full' } as Record<string, unknown>,
+        }
+        healIncomingToolCallParams(commitCall, { transport: 'http' }, liveBriefing, true)
+        expect(commitCall.arguments['validation']).toBe('full')
+        expect(commitCall.arguments['validation_status']).toBeUndefined()
+
+        // 3. D-2: get_project and projectAliasTarget shims preserve { repo } and { project } through healing, schema, lookup, and audit attribution
+        const getProjRepoCall = {
+            name: 'get_project',
+            arguments: { repo: 'tenant-b' } as Record<string, unknown>,
+        }
+        healIncomingToolCallParams(getProjRepoCall, { transport: 'http' }, liveBriefing, true)
+        expect(getProjRepoCall.arguments['repo']).toBe('tenant-b')
+        expect(GetProjectSchemaMcp.parse(getProjRepoCall.arguments).name).toBe('tenant-b')
+
+        const findProjCall = {
+            name: 'find_project',
+            arguments: { project: 'unnumbered-ws' } as Record<string, unknown>,
+        }
+        healIncomingToolCallParams(findProjCall, { transport: 'http' }, liveBriefing, true)
+        expect(findProjCall.arguments['project']).toBe('unnumbered-ws')
+        expect(
+            resolveSingleProjectFromRegistry(liveBriefing.projectRegistry, findProjCall.arguments, 'find_project')[
+                'success'
+            ]
+        ).toBe(true)
+        expect(
+            resolveToolCallAuditScope('find_project', findProjCall.arguments, false, undefined, undefined, netRt)
+        ).toEqual({ workspaceId: 'unnumbered-ws' })
+
+        // 4. D-3: memory://help* rejects #fragment URIs on resources/read matching resources/subscribe
+        await expect(
+            readResource('memory://help#section', db, undefined, null, null, undefined, DEFAULT_BRIEFING_CONFIG, netRt)
+        ).rejects.toThrow(ProtocolError)
+        await expect(
+            readResource(
+                'memory://help/audit/typescript#section',
+                db,
+                undefined,
+                null,
+                null,
+                undefined,
+                DEFAULT_BRIEFING_CONFIG,
+                netRt
+            )
+        ).rejects.toThrow(ProtocolError)
     })
 })

@@ -3,7 +3,7 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { isRecord } from './shared-utils.js'
 import {
-    PROJECT_REGISTRY_METHOD_NAMES,
+    isProjectRegistryMethodName,
     aliasValidationError,
     applyProjectNameAlias,
     normalizeProjectAliases,
@@ -377,7 +377,7 @@ export function coerceNumericStringIds(
             }
             obj[key] = parsed
         } else if (key === 'project_number' || key === 'projectNumber') {
-            if (methodName !== undefined && PROJECT_REGISTRY_METHOD_NAMES.has(methodName)) {
+            if (methodName !== undefined && isProjectRegistryMethodName(methodName)) {
                 return aliasValidationError(
                     `project_number '${strVal}' is not a canonical positive integer`,
                 )
@@ -404,7 +404,7 @@ export function normalizeGenericFieldAliases(
     normalizeValidationStatusAlias(obj)
     return normalizeProjectAliases(
         obj,
-        methodName === undefined || !PROJECT_REGISTRY_METHOD_NAMES.has(methodName)
+        methodName === undefined || !isProjectRegistryMethodName(methodName)
     )
 }
 

@@ -341,7 +341,14 @@ function runArgInterceptionForCall(
     forceBindRegistry = false
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
     const toolName = params.name
-    if (toolName === undefined || toolName === '') return undefined
+    if (
+        toolName === undefined ||
+        toolName === '' ||
+        GET_PROMPT_TOOL_NAMES.has(toolName) ||
+        isPromptDispatchToolName(toolName)
+    ) {
+        return undefined
+    }
 
     const prevRegistryState = captureActiveProjectRegistryState()
     setActiveProjectRegistry(projectRegistry, forceBindRegistry)

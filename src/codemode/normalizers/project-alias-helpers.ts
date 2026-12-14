@@ -9,6 +9,7 @@ import {
     pairStoredScope,
 } from '../../utils/workspace-registry-match.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { methodTokens } from '../method-tokens.js'
 import { resolveEffectiveProjectRegistry } from '../worker/registry-state.js'
 
 export {
@@ -144,6 +145,49 @@ export const PROJECT_REGISTRY_METHOD_NAMES = new Set([
     'register_project', 'registerProject', 'update_project', 'updateProject',
     'delete_project', 'deleteProject',
 ])
+
+const PROJECT_REGISTRY_NS_PREFIXES = new Set(['mj', 'core', 'admin', 'search', 'projects'])
+const PROJECT_REGISTRY_TOKEN_KEYS = new Set([
+    'register_project',
+    'update_project',
+    'delete_project',
+    'get_project',
+    'find_project',
+    'project_get',
+    'projects_get',
+    'projects_get_project',
+    'projects_find',
+    'project_find',
+    'projects',
+    'get_projects',
+    'list_projects',
+    'list_project',
+    'find_projects',
+    'all_projects',
+    'get_all_projects',
+    'list_all_projects',
+    'projects_list',
+    'projects_list_projects',
+    'projects_get_projects',
+    'projects_all',
+])
+const PROJECT_REGISTRY_SHORT_VERBS = new Set(['register', 'update', 'delete', 'get', 'list', 'find', 'all'])
+
+export function isProjectRegistryMethodName(methodName: string): boolean {
+    if (PROJECT_REGISTRY_METHOD_NAMES.has(methodName)) return true
+    const tokens = methodTokens(methodName)
+    const hadProjectsNs =
+        tokens[0] === 'projects' || (tokens[0] === 'mj' && tokens[1] === 'projects')
+    let start = 0
+    while (start < tokens.length - 1 && PROJECT_REGISTRY_NS_PREFIXES.has(tokens[start] ?? '')) {
+        start += 1
+    }
+    const key = tokens.slice(start).join('_')
+    return (
+        PROJECT_REGISTRY_TOKEN_KEYS.has(key) ||
+        (hadProjectsNs && PROJECT_REGISTRY_SHORT_VERBS.has(key))
+    )
+}
 
 function resolveNonBlankWsAlias(obj: Record<string, unknown>): string | undefined {
     for (const key of ['workspaceId', 'workspace'] as const) {

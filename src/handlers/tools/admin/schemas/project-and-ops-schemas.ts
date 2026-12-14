@@ -371,6 +371,8 @@ export const GetProjectSchemaMcp = z.preprocess(
                 typeof Reflect.get(val, 'name') === 'string' &&
                 !Object.hasOwn(val, 'project_name') &&
                 !Object.hasOwn(val, 'project') &&
+                !Object.hasOwn(val, 'repo') &&
+                !Object.hasOwn(val, 'repo_name') &&
                 !Object.hasOwn(val, 'id')
             ) {
                 return val
@@ -381,6 +383,10 @@ export const GetProjectSchemaMcp = z.preprocess(
                     obj['name'] = obj['project_name']
                 } else if ('project' in obj && typeof obj['project'] === 'string') {
                     obj['name'] = obj['project']
+                } else if ('repo' in obj && typeof obj['repo'] === 'string') {
+                    obj['name'] = obj['repo']
+                } else if ('repo_name' in obj && typeof obj['repo_name'] === 'string') {
+                    obj['name'] = obj['repo_name']
                 } else if (
                     'project_number' in obj &&
                     (typeof obj['project_number'] === 'string' ||
@@ -401,7 +407,7 @@ export const GetProjectSchemaMcp = z.preprocess(
                 !PROJECT_KEY_CONTROL_CHAR_RE.test(obj['name'])
             ) {
                 const canonicalNorm = obj['name'].trim().toLowerCase()
-                for (const aliasKey of ['project_name', 'project', 'id'] as const) {
+                for (const aliasKey of ['project_name', 'project', 'repo', 'repo_name', 'id'] as const) {
                     const aliasVal = obj[aliasKey]
                     const isUntaintedAlias =
                         typeof aliasVal === 'number' ||

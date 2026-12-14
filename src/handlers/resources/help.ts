@@ -78,13 +78,18 @@ function filterVisibleHelpTools(
 
 const HELP_GROUP_COLLATOR = new Intl.Collator('en')
 
-// [BOUNDARY] All memory://help* handlers reject query parameters fail-closed before unconfigured/unresolved early returns.
+// [BOUNDARY] All memory://help* handlers reject query parameters and fragments fail-closed before unconfigured/unresolved early returns.
 function assertNoHelpQueryParams(uri: string): void {
-    const qIndex = uri.indexOf('?')
-    if (qIndex !== -1) {
+    if (uri.includes('?')) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Query parameters are not supported on memory://help resources.'
+        )
+    }
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Query parameters and fragments are not supported on memory://help resources.'
         )
     }
 }
