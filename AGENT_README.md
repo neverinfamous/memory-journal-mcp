@@ -175,9 +175,9 @@ memory-journal-mcp/
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
-│   ├── transports/ (12 files)               # stdio, Streamable HTTP, and Legacy SSE transports
+│   ├── transports/ (13 files)               # stdio, Streamable HTTP, and Legacy SSE transports
 │   ├── types/ (9 files)                     # Core journal, relationship, and protocol TypeScript types
-│   ├── utils/ (46 files)                    # Security, error formatting, token estimation, and path helpers
+│   ├── utils/ (47 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
 │   ├── vendor/ (184 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
@@ -208,8 +208,8 @@ memory-journal-mcp/
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
-│   ├── transports/ (6 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (256 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
+│   ├── unit/ (257 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test
