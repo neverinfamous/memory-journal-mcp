@@ -9,10 +9,14 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as crypto from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ProtocolError } from '@modelcontextprotocol/server'
 import { buildServerOptions } from '../../src/cli/server-options-builder.js'
+import { createRegisterProjectFn, createUpdateProjectFn } from '../../src/codemode/api/project-registry-ops.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
+import { readResource } from '../../src/handlers/resources/index.js'
 import { initConfigAndStartupJobs } from '../../src/server/mcp-server/initialization-config.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import {
@@ -578,6 +582,104 @@ describe('Pure 3-Layer ConfigState Reducer Matrix (300-case / 10-invariant oracl
                 configManager.close()
             }
         } finally {
+            db.close()
+        }
+    })
+
+    it('Task 3 F3 & F15: live HTTP post-reload repo-map scrubs restricted slugs via capability predicate and Code Mode registry ops enforce hidden-CLI + legacy-id + diskDefaultsChanged parity', async () => {
+        const cfgPath = path.join(tmpDir, 'task3-http-codemode.json')
+        fs.writeFileSync(
+            cfgPath,
+            JSON.stringify({
+                defaultWorkspaceId: 'alpha',
+                defaultProjectNumber: 10,
+                projectRegistry: {
+                    alpha: { path: sandboxA, project_number: 10 },
+                    'host-legacy': { path: hostDir, id: 77 },
+                },
+            }),
+            'utf-8'
+        )
+        const cm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    allowedIoRoots: [sandboxRoot],
+                    defaultWorkspaceId: 'alpha',
+                    defaultProjectNumber: 10,
+                    projectRegistry: { alpha: { path: sandboxA, project_number: 10 } },
+                },
+            },
+            cfgPath,
+            {
+                registryAllowedRoots: [sandboxRoot],
+                defaultWorkspaceId: 'alpha',
+                defaultProjectNumber: 10,
+                projectRegistry: {
+                    'cli-host': { path: hostDir, project_number: 99 },
+                    alpha: { path: sandboxA, project_number: 10 },
+                },
+            }
+        )
+        const db = new DatabaseAdapter(':memory:')
+        await db.initialize()
+        const runtime = new ServerRuntime()
+        runtime.networkTransport = true
+        runtime.configManager = cm
+        try {
+            // Live HTTP repo-map receives already-filtered briefingConfig.projectRegistry, yet scrubs both CLI and disk restricted slugs
+            await expect(
+                readResource('memory://repo-map/cli-host', db, undefined, undefined, undefined, undefined, cm.getConfig().briefingConfig, runtime)
+            ).rejects.toThrow(ProtocolError)
+            await expect(
+                readResource('memory://repo-map/host-legacy', db, undefined, undefined, undefined, undefined, cm.getConfig().briefingConfig, runtime)
+            ).rejects.toThrow(ProtocolError)
+
+            // Code Mode registerProject blocks hidden CLI (#99) and legacy-id disk (#77) collisions
+            let lastDiskDefaultsChanged: boolean | undefined
+            const regOpts = {
+                getConfigFilePath: () => cfgPath,
+                allowedIoRoots: [sandboxRoot],
+                networkTransport: true,
+                findHiddenNetworkConflict: (name: string, proj?: number): string | undefined => {
+                    const c = cm.findHiddenNetworkScopeConflict(name, proj)
+                    if (c === undefined) return undefined
+                    return c.kind === 'workspace_id' ? 'Hidden CLI name conflict' : `Hidden CLI number ${String(c.projectNumber)}`
+                },
+                onRegistryUpdate: (
+                    nextReg: Record<string, unknown>,
+                    diskCfg?: Record<string, unknown>,
+                    change?: { from: string; to?: string; projectNumber?: number; previousProjectNumber?: number },
+                    diskDefaultsChanged?: boolean
+                ) => {
+                    lastDiskDefaultsChanged = diskDefaultsChanged
+                    cm.recordExternalDiskWrite({
+                        diskConfig: diskCfg,
+                        visibleRegistry: nextReg as Record<string, { path: string; project_number?: number }>,
+                        change,
+                        diskDefaultsChanged: diskDefaultsChanged === true,
+                    })
+                },
+            }
+            const registerFn = createRegisterProjectFn({}, [sandboxRoot], regOpts)
+            const blockedCli = await registerFn('new-proj', sandboxB, 99)
+            expect(blockedCli.success).toBe(false)
+            expect(blockedCli.code).toBe('CONFLICT')
+
+            const blockedLegacy = await registerFn('new-proj', sandboxB, 77)
+            expect(blockedLegacy.success).toBe(false)
+            expect(blockedLegacy.code).toBe('CONFLICT')
+
+            // Code Mode updateProject renaming active default propagates diskDefaultsChanged=true
+            const updateFn = createUpdateProjectFn([sandboxRoot], regOpts)
+            const renamed = await updateFn('alpha', 'alpha-renamed', sandboxA, 10)
+            expect(renamed.success).toBe(true)
+            expect(lastDiskDefaultsChanged).toBe(true)
+            expect(cm.getConfig().briefingConfig.defaultWorkspaceId).toBe('alpha-renamed')
+        } finally {
+            cm.close()
             db.close()
         }
     })

@@ -5037,7 +5037,9 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             }
         )
         p25Cm.seedMissingScopeDefaults({ registryAllowedRoots: [sandboxRoot] })
-        expect(Object.keys(p25Cm.getUnfilteredCliProjectRegistry() ?? {})).toContain('cli-host')
+        expect(p25Cm.hasRestrictedNetworkProjectKey('cli-host')).toBe(true)
+        expect(p25Cm.findHiddenNetworkScopeConflict('cli-host', 99)).toEqual({ kind: 'workspace_id' })
+        expect(p25Cm.getConfig().briefingConfig.projectRegistry?.['cli-host']).toBeUndefined()
         netRt.configManager = p25Cm
         const p25ToolCfg = {
             runtime: netRt,

@@ -53,6 +53,7 @@ export interface RegistryOpsConfig {
     getConfigFilePath?: () => string | undefined
     allowedIoRoots?: string[] | undefined
     networkTransport?: boolean | undefined
+    findHiddenNetworkConflict?: (name: string, projectNumber?: number) => string | undefined
     validateBeforeSave?: (
         nextVisibleRegistry: Record<string, unknown>,
         diskConfig: Record<string, unknown>,
@@ -61,7 +62,8 @@ export interface RegistryOpsConfig {
     onRegistryUpdate?: (
         nextVisibleRegistry: Record<string, unknown>,
         diskConfig?: Record<string, unknown>,
-        change?: RegistryKeyMutationChange
+        change?: RegistryKeyMutationChange,
+        diskDefaultsChanged?: boolean
     ) => void
 }
 
@@ -101,11 +103,15 @@ export function checkHiddenNetworkRegistryConflict(
     const guardHidden = createNullProtoRecord<{ path?: string; project_number?: number }>()
     for (const [k, v] of Object.entries(hiddenRegistry)) {
         if (!isRecord(v)) continue
+        const projNum =
+            typeof v['project_number'] === 'number'
+                ? v['project_number']
+                : typeof v['id'] === 'number'
+                  ? v['id']
+                  : undefined
         guardHidden[k] = {
             ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
-            ...(typeof v['project_number'] === 'number'
-                ? { project_number: v['project_number'] }
-                : {}),
+            ...(projNum !== undefined ? { project_number: projNum } : {}),
         }
     }
     if (
@@ -128,7 +134,8 @@ export function syncDiskTopLevelDefaultsAndValidate(
     fullNextRegistry: Record<string, unknown>,
     change: RegistryKeyMutationChange | undefined,
     networkTransport = false
-): void {
+): boolean {
+    let diskDefaultsChanged = false
     if (change !== undefined) {
         const rawWs = readFileDefaultWorkspaceEntry(config).value
         const curWs = typeof rawWs === 'string' ? rawWs.trim() : undefined
@@ -137,6 +144,7 @@ export function syncDiskTopLevelDefaultsAndValidate(
         const matchesProj =
             change.previousProjectNumber !== undefined && curProj === change.previousProjectNumber
         if (matchesWs || matchesProj) {
+            diskDefaultsChanged = true
             if (change.to !== undefined) {
                 if (matchesWs) {
                     config['defaultWorkspaceId'] = change.to
@@ -188,6 +196,7 @@ export function syncDiskTopLevelDefaultsAndValidate(
         }
         throw err
     }
+    return diskDefaultsChanged
 }
 
 export function toGuardRegistry(

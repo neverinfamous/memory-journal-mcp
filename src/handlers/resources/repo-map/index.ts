@@ -14,6 +14,7 @@ import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo
 import { logger } from '../../../utils/logger.js'
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../../utils/resource-annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
+import { ConfigManager } from '../../../utils/config-manager.js'
 import { isValidProjectPath } from '../../../utils/project-registry-guards.js'
 import {
     type loadProjectRegistryFromConfig,
@@ -274,19 +275,23 @@ function resolveExplicitRepoMapTarget(
             ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
         }
     }
-    if (
-        context.runtime?.networkTransport === true &&
-        parsedNum === undefined &&
-        unfilteredRegistry !== undefined
-    ) {
-        const unfilteredKey = exactRegistryKey(trimmed, unfilteredRegistry)
-        const unfilteredPath =
-            unfilteredKey !== undefined ? unfilteredRegistry[unfilteredKey]?.path : undefined
-        if (
-            typeof unfilteredPath === 'string' &&
-            unfilteredPath !== '' &&
-            !isValidProjectPath(unfilteredPath, context.briefingConfig?.allowedIoRoots ?? [])
-        ) {
+    if (context.runtime?.networkTransport === true && parsedNum === undefined) {
+        const mgr = context.runtime.configManager
+        const isRestricted =
+            context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+            (mgr instanceof ConfigManager && mgr.hasRestrictedNetworkProjectKey(trimmed)) ||
+            (() => {
+                if (unfilteredRegistry === undefined) return false
+                const unfilteredKey = exactRegistryKey(trimmed, unfilteredRegistry)
+                const unfilteredPath =
+                    unfilteredKey !== undefined ? unfilteredRegistry[unfilteredKey]?.path : undefined
+                return (
+                    typeof unfilteredPath === 'string' &&
+                    unfilteredPath !== '' &&
+                    !isValidProjectPath(unfilteredPath, context.briefingConfig?.allowedIoRoots ?? [])
+                )
+            })()
+        if (isRestricted) {
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
                 'Repository path failed path safety validation.'
@@ -301,8 +306,7 @@ function resolveRepoMapTarget(
     context: ResourceContext,
     repo: string | undefined
 ): ResolvedRepoTarget {
-    const unfilteredRegistry =
-        context.rawUnfilteredProjectRegistry ?? context.briefingConfig?.projectRegistry
+    const unfilteredRegistry = context.briefingConfig?.projectRegistry
     const registry = resolveEffectiveProjectRegistry(
         unfilteredRegistry,
         context.runtime,

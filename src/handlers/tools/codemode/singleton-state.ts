@@ -14,10 +14,12 @@ import {
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
 import {
     applyDefaultsChange,
     assertValidProjectedScope,
     syncActiveSessionAfterRegistryChange,
+    syncContextScopeFromConfigManager,
 } from '../admin/project-registry-merge.js'
 import { createContextualSecureDispatcher } from './secure-dispatcher.js'
 import { getCodemodeInvocationState } from './invocation-store.js'
@@ -185,11 +187,20 @@ function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
             ? { allowedIoRoots: context.config.allowedIoRoots }
             : {}),
         networkTransport: isNetwork,
+        findHiddenNetworkConflict: (name, projectNumber): string | undefined => {
+            if (!isNetwork || !(cfgMgr instanceof ConfigManager)) return undefined
+            const conflict = cfgMgr.findHiddenNetworkScopeConflict(name, projectNumber)
+            if (conflict === undefined) return undefined
+            return conflict.kind === 'workspace_id'
+                ? 'Project name conflicts with an existing out-of-sandbox registration.'
+                : `Project number ${String(conflict.projectNumber ?? projectNumber)} is already assigned to an out-of-sandbox registration.`
+        },
         validateBeforeSave: (nextRegistry, diskConfig, change): void => {
             const typed = toProjectRegistryMap(nextRegistry, context)
             assertValidProjectedScope(context, typed, change, diskConfig)
         },
-        onRegistryUpdate: (nextRegistry, diskConfig, change): void => {
+        onRegistryUpdate: (nextRegistry, diskConfig, change, diskDefaultsChanged): void => {
+            clearBriefingAssuranceCache()
             if (context.config === undefined) return
             const typed = toProjectRegistryMap(nextRegistry, context)
             context.config.projectRegistry = typed
@@ -198,22 +209,16 @@ function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
                 context.config.briefingConfig.projectRegistry = typed
                 applyDefaultsChange(context.config.briefingConfig, change)
             }
-            if (cfgMgr instanceof ConfigManager) {
-                const briefingConfig = {
-                    ...cfgMgr.getConfig().briefingConfig,
-                    projectRegistry: typed,
-                }
-                applyDefaultsChange(briefingConfig, change)
-                cfgMgr.updateConfig({ briefingConfig }, false, {
-                    ...(diskConfig !== undefined
-                        ? {
-                              syncedDiskConfig: diskConfig,
-                              syncedDiskProjectRegistry: diskConfig['projectRegistry'],
-                          }
-                        : {}),
-                })
-            }
             syncActiveSessionAfterRegistryChange(context.config.runtime, change)
+            if (cfgMgr instanceof ConfigManager) {
+                cfgMgr.recordExternalDiskWrite({
+                    diskConfig,
+                    visibleRegistry: typed,
+                    change,
+                    diskDefaultsChanged: diskDefaultsChanged === true,
+                })
+                syncContextScopeFromConfigManager(context.config, cfgMgr)
+            }
         },
     }
 }

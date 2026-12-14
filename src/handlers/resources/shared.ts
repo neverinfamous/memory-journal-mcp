@@ -18,6 +18,9 @@ import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
 import type { McpIcon } from '../../types/index.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import { ConfigManager } from '../../utils/config-manager.js'
+import { isValidProjectPath } from '../../utils/project-registry-guards.js'
+import { exactRegistryKey } from '../../utils/write-scope.js'
 import type { BriefingConfig } from './briefing-config.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import {
@@ -271,9 +274,29 @@ export interface ResourceContext {
     filterConfig?: ToolFilterConfig | null | undefined
     github?: GitHubIntegration | null | undefined
     briefingConfig?: BriefingConfig | undefined
-    rawUnfilteredProjectRegistry?: BriefingConfig['projectRegistry'] | undefined
+    isRestrictedNetworkProjectSlug?: ((slug: string) => boolean) | undefined
     runtime?: ServerRuntime | undefined
     resourceCount?: number | undefined
+}
+
+/** Build a zero-egress predicate checking whether a repo slug matches a hidden out-of-sandbox host project. */
+export function buildRestrictedProjectSlugChecker(
+    briefingConfig: BriefingConfig | undefined,
+    runtime: ServerRuntime | undefined
+): ((slug: string) => boolean) | undefined {
+    if (runtime?.networkTransport !== true) return undefined
+    const mgr = runtime.configManager
+    if (mgr instanceof ConfigManager) {
+        return (slug: string): boolean => mgr.hasRestrictedNetworkProjectKey(slug)
+    }
+    const rawReg = briefingConfig?.projectRegistry
+    if (rawReg === undefined) return undefined
+    const roots = briefingConfig?.allowedIoRoots ?? []
+    return (slug: string): boolean => {
+        const key = exactRegistryKey(slug, rawReg)
+        const rawPath = key !== undefined ? rawReg[key]?.path : undefined
+        return typeof rawPath === 'string' && rawPath !== '' && !isValidProjectPath(rawPath, roots)
+    }
 }
 
 /**

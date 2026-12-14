@@ -414,16 +414,21 @@ export function syncContextScopeFromConfigManager(
     }
 }
 
-export function mergeWithCliBaselineRegistry(
-    baseRegistry: Record<string, ProjectRegistryEntry> | undefined,
-    manager: unknown
-): Record<string, ProjectRegistryEntry> {
-    const cliReg =
-        manager instanceof ConfigManager ? manager.getUnfilteredCliProjectRegistry() : undefined
-    if (cliReg !== undefined && baseRegistry !== undefined) {
-        return mergeLiveAndDiskRegistry(cliReg, baseRegistry)
+export function checkManagerHiddenNetworkConflict(
+    manager: unknown,
+    targetName: string | undefined,
+    projectNumber: number | undefined,
+    isNetwork: boolean
+): Record<string, unknown> | undefined {
+    if (!isNetwork || !(manager instanceof ConfigManager)) return undefined
+    const conflict = manager.findHiddenNetworkScopeConflict(targetName, projectNumber)
+    if (conflict === undefined) return undefined
+    if (conflict.kind === 'workspace_id') {
+        return projectConflictError('Project name conflicts with a restricted host project entry.')
     }
-    return cliReg ?? baseRegistry ?? {}
+    return projectConflictError(
+        `Project number ${String(conflict.projectNumber ?? projectNumber)} is already assigned to a restricted host project.`
+    )
 }
 
 export function checkHiddenNetworkConflict(

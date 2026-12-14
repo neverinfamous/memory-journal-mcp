@@ -134,11 +134,6 @@ export class ConfigManager extends EventEmitter {
         return queryHiddenScopeConflict(this.currentSnapshot, workspaceId, projectNumber)
     }
 
-    /** Temporary Task 2 bridge for `project-registry-merge.ts` (removed in Task 3). */
-    public getUnfilteredCliProjectRegistry(): DynamicConfig['briefingConfig']['projectRegistry'] {
-        return this.state.cliEnv.unfilteredProjectRegistry
-    }
-
     /** Fill missing scope defaults from `ServerOptions` for in-memory `ConfigManager` instances. */
     public seedMissingScopeDefaults(defaults: ConfigCliEnvBaseline): void {
         const res = reduceSeedMissingScopeDefaults(this.state, defaults, this.configFilePath !== undefined)
@@ -181,15 +176,6 @@ export class ConfigManager extends EventEmitter {
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
-        if (!persist && options !== undefined && ('syncedDiskProjectRegistry' in options || 'syncedDiskConfig' in options)) {
-            this.recordExternalDiskWrite({
-                diskConfig: options.syncedDiskConfig,
-                visibleRegistry: newConfig.briefingConfig?.projectRegistry ?? {},
-                diskDefaultsChanged: options.syncedDiskDefaultsChanged === true,
-            })
-            return undefined
-        }
-
         if (!persist) this.lastPersistedContent = undefined
         const plan = planRuntimeUpdate(this.state, newConfig, persist, options)
 

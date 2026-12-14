@@ -35,7 +35,6 @@ import {
 import { readRegistryObject } from './project-read-tools.js'
 import {
     filterValidDiskRegistry,
-    mergeWithCliBaselineRegistry,
     omitRegistryEntries,
 } from './project-registry-merge.js'
 
@@ -305,10 +304,20 @@ export function validateNetworkDiskScopePersistence(
     config: ToolHandlerConfig,
     paired: { workspaceId?: string | undefined; projectNumber?: number | null | undefined }
 ): boolean {
-    const cliHiddenBase = mergeWithCliBaselineRegistry(undefined, configManager)
-    const visibleCli = filterValidDiskRegistry(cliHiddenBase, config.allowedIoRoots ?? []) ?? {}
-    const hiddenCli = omitRegistryEntries(cliHiddenBase, Object.keys(visibleCli))
-    assertNoHiddenScopeCollision(hiddenCli, paired.workspaceId, paired.projectNumber)
+    if (configManager instanceof ConfigManager) {
+        const mgrConflict = configManager.findHiddenNetworkScopeConflict(
+            paired.workspaceId,
+            paired.projectNumber
+        )
+        if (mgrConflict !== undefined) {
+            if (mgrConflict.kind === 'workspace_id') {
+                throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
+            }
+            throw new ValidationError(
+                `project_number ${String(mgrConflict.projectNumber ?? paired.projectNumber)} is already assigned to a restricted host project.`
+            )
+        }
+    }
 
     const fromMgr =
         configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
@@ -323,9 +332,8 @@ export function validateNetworkDiskScopePersistence(
     const diskConfig = readProjectRegistryFile(cfgPath).config
     const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
     const structuralDiskReg = filterValidDiskRegistry(rawDiskReg, undefined, true) ?? {}
-    const fullDiskReg = mergeWithCliBaselineRegistry(structuralDiskReg, configManager)
-    const visibleDiskReg = filterValidDiskRegistry(fullDiskReg, config.allowedIoRoots ?? []) ?? {}
-    const hiddenDiskReg = omitRegistryEntries(fullDiskReg, Object.keys(visibleDiskReg))
+    const visibleDiskReg = filterValidDiskRegistry(structuralDiskReg, config.allowedIoRoots ?? []) ?? {}
+    const hiddenDiskReg = omitRegistryEntries(structuralDiskReg, Object.keys(visibleDiskReg))
     assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
     const wsEntry = readFileDefaultWorkspaceEntry(diskConfig)
     const diskDefaultWs =
@@ -337,8 +345,14 @@ export function validateNetworkDiskScopePersistence(
     const diskDefaultProj = parseFileDefaultProjectNumber(
         readFileDefaultProjectEntry(diskConfig).value
     )
+    if (
+        configManager instanceof ConfigManager &&
+        configManager.findHiddenNetworkScopeConflict(diskDefaultWs, diskDefaultProj) !== undefined
+    ) {
+        return false
+    }
     const strippedDisk = stripRemovedNetworkDefaultScope(
-        fullDiskReg,
+        structuralDiskReg,
         visibleDiskReg,
         diskDefaultWs,
         diskDefaultProj
@@ -352,7 +366,7 @@ export function validateNetworkDiskScopePersistence(
     pairStoredScope(
         paired.workspaceId,
         typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
-        activeProjectRegistry(fullDiskReg, false)
+        activeProjectRegistry(structuralDiskReg, false)
     )
     return true
 }

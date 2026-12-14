@@ -33,6 +33,7 @@ import { getInsightResourceDefinitions } from './insights.js'
 import { getStalenessResourceDefinitions } from './staleness.js'
 import { getToolsCatalogResourceDefinitions } from './tools-catalog.js'
 import {
+    buildRestrictedProjectSlugChecker,
     getBaseUri,
     parseAllowedResourceQuery,
     parsePinSessionOption,
@@ -160,7 +161,7 @@ export async function readResource(
         filterConfig,
         github,
         briefingConfig: safeBriefingConfig,
-        rawUnfilteredProjectRegistry: briefingConfig?.projectRegistry,
+        isRestrictedNetworkProjectSlug: buildRestrictedProjectSlugChecker(briefingConfig, runtime),
         runtime,
         resourceCount: resources.length,
     }

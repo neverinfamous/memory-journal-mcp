@@ -171,8 +171,9 @@ function validateAndPersistRegistryMutation(params: {
     const isNetwork = isNetworkRegistryMode(configOpts)
     const fullNextRegistry = { ...hiddenRegistry, ...nextVisibleRegistry }
     config['projectRegistry'] = fullNextRegistry
+    let diskDefaultsChanged: boolean
     try {
-        syncDiskTopLevelDefaultsAndValidate(config, fullNextRegistry, change, isNetwork)
+        diskDefaultsChanged = syncDiskTopLevelDefaultsAndValidate(config, fullNextRegistry, change, isNetwork)
         configOpts?.validateBeforeSave?.(nextVisibleRegistry, config, change)
     } catch (err) {
         const isVal = err instanceof ValidationError
@@ -195,7 +196,7 @@ function validateAndPersistRegistryMutation(params: {
         if (configPath !== undefined) {
             saveRegistryConfig(configPath, config)
         }
-        configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change)
+        configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change, diskDefaultsChanged)
     } catch (err) {
         return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
     }
@@ -245,6 +246,7 @@ export function createRegisterProjectFn(
             effectiveRoots
         )
         const conflict =
+            configOpts?.findHiddenNetworkConflict?.(name, projectNumber) ??
             checkRegistryConflicts(visibleRegistry, name, projectNumber) ??
             checkHiddenNetworkRegistryConflict(hiddenRegistry, name, projectNumber)
         if (conflict !== undefined) {
@@ -309,6 +311,7 @@ export function createUpdateProjectFn(
         }
         const targetName = newName ?? existingKey
         const conflict =
+            configOpts?.findHiddenNetworkConflict?.(targetName, projectNumber) ??
             checkRegistryConflicts(visibleRegistry, targetName, projectNumber, existingKey) ??
             checkHiddenNetworkRegistryConflict(hiddenRegistry, targetName, projectNumber)
         if (conflict !== undefined) {

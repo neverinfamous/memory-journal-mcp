@@ -23,9 +23,9 @@ import {
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
 import { ADMIN_DESTRUCTIVE, ADMIN_IDEMPOTENT, ADMIN_WRITE } from '../../../utils/annotations.js'
 import {
-    assertValidProjectedScope, checkHiddenNetworkConflict, coerceRegistryProjectNumber,
-    filterValidDiskRegistry, invalidProjectNumber, invalidProjectPathSuggestion,
-    mergeLiveAndDiskRegistry, mergeWithCliBaselineRegistry, omitRegistryEntries,
+    assertValidProjectedScope, checkHiddenNetworkConflict, checkManagerHiddenNetworkConflict,
+    coerceRegistryProjectNumber, filterValidDiskRegistry, invalidProjectNumber,
+    invalidProjectPathSuggestion, mergeLiveAndDiskRegistry, omitRegistryEntries,
     syncActiveSessionAfterRegistryChange, syncContextScopeFromConfigManager,
     validateUpdateProjectInputs,
 } from './project-registry-merge.js'
@@ -94,7 +94,6 @@ function saveConfig(
         runtime?.configManager,
         effectiveRegistry,
         change,
-        diskConfig['projectRegistry'],
         diskConfig,
         diskDefaultsChanged
     )
@@ -157,17 +156,11 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
         ? omitRegistryEntries(diskRegistry, Object.keys(visibleDiskRegistry))
         : {}
     const rawLiveRegistry = readLiveProjectRegistry(context)
-    const fullLiveForHidden = isNetwork
-        ? mergeWithCliBaselineRegistry(rawLiveRegistry, context.config?.runtime?.configManager)
-        : rawLiveRegistry
-    const visibleFullLive: RegistryMap = isNetwork
-        ? (filterValidDiskRegistry(fullLiveForHidden, context.config?.allowedIoRoots ?? []) ?? {})
-        : fullLiveForHidden
     const visibleLiveRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawLiveRegistry, context.config?.allowedIoRoots ?? []) ?? {})
         : rawLiveRegistry
     const hiddenLiveRegistry: RegistryMap = isNetwork
-        ? omitRegistryEntries(fullLiveForHidden, Object.keys(visibleFullLive))
+        ? omitRegistryEntries(rawLiveRegistry, Object.keys(visibleLiveRegistry))
         : {}
     return {
         diskConfig,
@@ -217,6 +210,12 @@ function handleRegisterProject(
         }
     }
     const hiddenErr =
+        checkManagerHiddenNetworkConflict(
+            context.config?.runtime?.configManager,
+            cleanName,
+            coercedNum,
+            regs.isNetwork
+        ) ??
         checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenMerged, regs.isNetwork) ??
         checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenDiskRegistry, regs.isNetwork)
     if (hiddenErr !== undefined) return hiddenErr
@@ -279,6 +278,7 @@ function handleUpdateProject(
 
     const { targetName, resolvedName, coercedUpdateNum } = validation
     const hiddenErr =
+        checkManagerHiddenNetworkConflict(context.config?.runtime?.configManager, targetName, coercedUpdateNum, regs.isNetwork) ??
         checkHiddenNetworkConflict(targetName, coercedUpdateNum, regs.hiddenMerged, regs.isNetwork) ??
         checkHiddenNetworkConflict(targetName, coercedUpdateNum, regs.hiddenDiskRegistry, regs.isNetwork)
     if (hiddenErr !== undefined) return hiddenErr

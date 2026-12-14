@@ -202,22 +202,16 @@ export function syncManagerRegistry(
     manager: unknown,
     reg: RegistryMap,
     change: RegistryKeyChange | undefined,
-    diskRegistry?: unknown,
     diskConfig?: Record<string, unknown>,
     diskDefaultsChanged = false
 ): void {
-    const syncOptions =
-        diskRegistry !== undefined || diskConfig !== undefined
-            ? {
-                  ...(diskRegistry !== undefined ? { syncedDiskProjectRegistry: diskRegistry } : {}),
-                  ...(diskConfig !== undefined ? { syncedDiskConfig: diskConfig } : {}),
-                  ...(diskDefaultsChanged ? { syncedDiskDefaultsChanged: true } : {}),
-              }
-            : undefined
     if (manager instanceof ConfigManager) {
-        const briefingConfig = { ...manager.getConfig().briefingConfig, projectRegistry: reg }
-        applyDefaultsChange(briefingConfig, change)
-        manager.updateConfig({ briefingConfig }, false, syncOptions)
+        manager.recordExternalDiskWrite({
+            diskConfig,
+            visibleRegistry: reg,
+            change,
+            diskDefaultsChanged,
+        })
         return
     }
     if (hasUpdateConfig(manager)) {
