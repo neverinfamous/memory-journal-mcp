@@ -15,8 +15,8 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('Payload Contracts: IO', () => {
     let client: Client
-    const testExportDir = './.test-output/e2e/test-exports'
-    const testAggDir = './.test-output/e2e/test-exports-agg'
+    const testExportDir = resolve('.test-output/e2e/test-exports')
+    const testAggDir = resolve('.test-output/e2e/test-exports-agg')
 
     test.beforeAll(async () => {
         client = await createClient()
@@ -133,6 +133,7 @@ test.describe('Payload Contracts: IO', () => {
         const cases: Array<[string, Record<string, unknown>]> = [
             ['export_entries', { workspace_id: '   ' }],
             ['export_entries', { unknown_key_xyz: 123 }],
+            ['export_markdown', { output_dir: './.test-output/e2e/test-exports' }],
             ['export_markdown', { output_dir: testExportDir, workspace_id: '   ' }],
             ['export_markdown', { output_dir: testExportDir, path: './.test-output/e2e/other' }],
             ['export_markdown', { output_dir: testExportDir, unknown_key_xyz: 123 }],
