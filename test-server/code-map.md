@@ -176,6 +176,7 @@ src/
 │       └── server/
 │           ├── index.ts                  # HTTP server factory (stateful/stateless selection)
 │           ├── context-middleware.ts     # Request-context & principal AsyncLocalStorage middleware
+│           ├── event-store.ts            # Per-session FIFO-bounded SSE EventStore for Streamable HTTP resumability
 │           ├── http-oauth-setup.ts       # OAuth 2.1 metadata & middleware bootstrap for HTTP transport
 │           ├── http-transport.ts         # Unified Streamable HTTP / stateless server transport
 │           ├── protocol-handlers.ts      # MCP JSON-RPC stateful/stateless transport dispatch
