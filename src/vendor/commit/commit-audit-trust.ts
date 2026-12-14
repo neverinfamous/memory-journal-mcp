@@ -15,7 +15,7 @@ import {
 
 /** [INVARIANT]: Default commit confidence when no verified audit_runs cover the workspace or probe is unavailable. */
 export const BASELINE_COMMIT_CONFIDENCE = 0.25;
-const SUBPROCESS_TIMEOUT_MS = 5000;
+const SUBPROCESS_TIMEOUT_MS = 15000;
 const SUBPROCESS_MAX_BUFFER_BYTES = 1024 * 1024;
 
 export interface StagedAuditTrustProbeRequest {
@@ -82,7 +82,7 @@ export async function runAuditTrustInProcessProbe(
 }
 
 /**
- * [BOUNDARY]: Bounded 5s `node .../dist/cli/commands/audit-trust.js --stdin-json` subprocess probe
+ * [BOUNDARY]: Bounded 15s `node .../dist/cli/commands/audit-trust.js --stdin-json` subprocess probe
  * used by Bun `commit.ts` (and as a safe fallback if Node in-process loading fails).
  */
 export function runAuditTrustSubprocessProbe(

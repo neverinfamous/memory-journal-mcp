@@ -26,7 +26,7 @@
         "uncommitted-files.ts",
         "uncommitted.ts"
       ],
-      "syncedAt": "2026-12-12T08:26:19.705Z",
+      "syncedAt": "2026-12-14T10:57:21.095Z",
       "syncedFromCommit": "426eeaa19e2d08570a18838fa20be5ef56362612"
     },
     "lib-agent-exec": {
@@ -183,7 +183,7 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-14T08:24:18.577Z",
+      "syncedAt": "2026-12-14T10:57:21.095Z",
       "syncedFromCommit": "78c725d9fcb7fe415b2794851378b405938ecd20"
     },
     "commit": {
@@ -203,8 +203,8 @@
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-13T14:35:07.767Z",
-      "syncedFromCommit": "aae9faa7d1270c757458b1dea7ae5ccf16e474ea"
+      "syncedAt": "2026-12-14T10:57:21.095Z",
+      "syncedFromCommit": "27c88ecda904a83792cd88901b67936b9c7b3d8b"
     }
   }
 }
