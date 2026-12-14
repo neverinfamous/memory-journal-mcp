@@ -11,6 +11,7 @@ import type { ExportableEntry } from '../../../markdown/index.js'
 import { DATE_MIN_SENTINEL, DATE_MAX_SENTINEL } from '../schemas.js'
 import { assertAbsoluteIoPathOnNetworkTransport, wildcardWriteRejection } from './io-shared.js'
 import { getIoImportTools } from './import-tools.js'
+import { OPEN_WORLD_IO_IDEMPOTENT, READ_ONLY } from '../../../utils/annotations.js'
 import {
     ExportEntriesSchema,
     ExportEntriesSchemaMcp,
@@ -196,12 +197,7 @@ export function getIoTools(context: ToolContext): ToolDefinition[] {
             group: 'io',
             inputSchema: ExportEntriesSchemaMcp,
             outputSchema: ExportEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: async (params: unknown) => {
                 try {
                     return await executeExportEntries(params, context)
@@ -222,12 +218,7 @@ export function getIoTools(context: ToolContext): ToolDefinition[] {
             group: 'io',
             inputSchema: ExportMarkdownSchemaMcp,
             outputSchema: ExportMarkdownOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_IDEMPOTENT,
             handler: async (params: unknown) => {
                 try {
                     return await executeExportMarkdown(params, context)

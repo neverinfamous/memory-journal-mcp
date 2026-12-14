@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_WRITE } from '../../../utils/annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
@@ -321,12 +322,7 @@ export function getCreateGitHubIssueTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: CreateGitHubIssueSchemaMcp,
         outputSchema: CreateGitHubIssueWithEntryOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_WRITE,
         handler: async (params: unknown) => {
             try {
                 const input = CreateIssueHandlerInputSchema.parse(params)

@@ -6,6 +6,7 @@ import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { importMarkdownEntries, processImportBatch, convertFile } from '../../../markdown/index.js'
 import type { ParsedFile } from '../../../markdown/index.js'
+import { OPEN_WORLD_IO_WRITE } from '../../../utils/annotations.js'
 import {
     assertAbsoluteIoPathOnNetworkTransport,
     wildcardWriteRejection,
@@ -273,12 +274,7 @@ export function getIoImportTools(context: ToolContext): ToolDefinition[] {
             group: 'io',
             inputSchema: ImportMarkdownSchemaMcp,
             outputSchema: ImportMarkdownOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeImportMarkdown(params, context)
@@ -297,12 +293,7 @@ export function getIoImportTools(context: ToolContext): ToolDefinition[] {
             group: 'io',
             inputSchema: ImportExternalSchemaMcp,
             outputSchema: ImportExternalOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeImportExternal(params, context)

@@ -21,12 +21,6 @@ import { sanitizeRegistryPathsForEgress } from '../admin/project-registry-merge.
 import { getNonEmptyString, type ExecuteCodeInput } from './natural-language-synthesizer.js'
 import { firstNonBlankString } from './json-entry-scope.js'
 
-const MUTATING_TOOL_NAMES = new Set([
-    'create_entry', 'update_entry', 'delete_entry', 'restore_entry',
-    'batch_create_entries', 'batch_update_entries', 'batch_delete_entries',
-    'team_add_member', 'team_update_member_role', 'team_remove_member',
-])
-
 export function notifySubscriptionsIfMutated(
     tool: ToolDefinition,
     argsRecord: Record<string, unknown>,
@@ -44,7 +38,6 @@ export function notifySubscriptionsIfMutated(
     }
     const isMutation =
         tool.annotations?.readOnlyHint === false ||
-        MUTATING_TOOL_NAMES.has(tool.name) ||
         (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
     if (!isMutation) return
 

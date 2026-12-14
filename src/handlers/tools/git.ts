@@ -8,6 +8,7 @@ import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { resolveGitWorkingDirAsync, runCheckEntryStaleness } from './git-staleness.js'
 import { countSemanticCommits, SEMANTIC_COMMIT_SCAN_CAP } from './git-staleness-noise.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
+import { IDEMPOTENT, READ_ONLY } from '../../utils/annotations.js'
 import { StrictProjectNumberSchema } from './schemas.js'
 import {
     CheckEntryStalenessInputSchemaMcp,
@@ -276,12 +277,7 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
         group: 'git',
         inputSchema: CheckEntryStalenessInputSchemaMcp,
         outputSchema: CheckEntryStalenessOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: false,
-        },
+        annotations: IDEMPOTENT,
         handler: (params: unknown) =>
             runCheckEntryStaleness(
                 params,
@@ -310,12 +306,7 @@ function createAnalyzeCommitPatternsTool(context: ToolContext): ToolDefinition {
         group: 'git',
         inputSchema: GitAnalyzePatternsOptionsSchema,
         outputSchema: AnalyzeCommitPatternsOutputSchema,
-        annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: false,
-        },
+        annotations: READ_ONLY,
         handler: (params: unknown) => executeAnalyzeCommitPatterns(params, context),
     }
 }
@@ -329,12 +320,7 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitHistoryOptionsSchemaMcp,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetCommitHistory(params, context),
         },
         {
@@ -344,12 +330,7 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitSearchOptionsSchemaMcp,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeSearchCommits(params, context),
         },
         {
@@ -359,12 +340,7 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitReleaseInfoOptionsSchemaMcp,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetReleaseInfo(params, context),
         },
         {
@@ -374,12 +350,7 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitUnreleasedOptionsSchema,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params?: unknown) => executeGetUnreleasedCommits(params, context),
         },
         createAnalyzeCommitPatternsTool(context),

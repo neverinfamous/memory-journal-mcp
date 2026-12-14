@@ -20,6 +20,7 @@ import {
 } from './project-registry-merge.js'
 export { applyDefaultsChange }
 import { GetProjectSchemaMcp, ListProjectsSchemaMcp, ProjectOutputSchema } from './schemas.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 type RawRegistryEntry = ProjectRegistryEntry & { id?: number; description?: string }
 type RawRegistry = Record<string, RawRegistryEntry>
@@ -413,12 +414,7 @@ export function getProjectReadTools(
             group: 'admin',
             inputSchema: ListProjectsSchemaMcp,
             outputSchema: ProjectOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown): Promise<Record<string, unknown>> => {
                 try {
                     ListProjectsSchemaMcp.parse(params ?? {})
@@ -440,12 +436,7 @@ export function getProjectReadTools(
             group: 'admin',
             inputSchema: GetProjectSchemaMcp,
             outputSchema: ProjectOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown): Promise<Record<string, unknown>> => {
                 try {
                     return Promise.resolve(executeGetProject(params, context, deps))

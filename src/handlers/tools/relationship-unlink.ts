@@ -7,6 +7,7 @@ import { formatHandlerError } from '../../utils/error-helpers.js'
 import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import { resolveWriteWorkspaceId } from './write-workspace.js'
 import { normalizeUnlinkEntriesInput } from './relationship-normalizers.js'
+import { DESTRUCTIVE_IDEMPOTENT } from '../../utils/annotations.js'
 import {
     UnlinkEntriesSchema,
     UnlinkEntriesSchemaMcp,
@@ -129,12 +130,7 @@ export function createUnlinkEntriesToolDefinition(context: ToolContext): ToolDef
         group: 'relationships',
         inputSchema: UnlinkEntriesSchemaMcp,
         outputSchema: UnlinkEntriesOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: true,
-            idempotentHint: true,
-            openWorldHint: false,
-        },
+        annotations: DESTRUCTIVE_IDEMPOTENT,
         handler: (params: unknown) => executeUnlinkEntries(params, context),
     }
 }

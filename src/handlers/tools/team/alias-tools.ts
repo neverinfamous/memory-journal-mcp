@@ -24,6 +24,11 @@ import {
     ConsolidateAuthorsSchemaMcp,
     ConsolidateAuthorsOutputSchema,
 } from './alias-schemas.js'
+import {
+    ADMIN_DESTRUCTIVE,
+    ADMIN_IDEMPOTENT,
+    READ_ONLY_SENSITIVE,
+} from '../../../utils/annotations.js'
 
 // Handlers
 
@@ -220,12 +225,7 @@ function createTeamConsolidateAuthorsTool(context: ToolContext): ToolDefinition 
         group: 'team',
         inputSchema: ConsolidateAuthorsSchemaMcp,
         outputSchema: ConsolidateAuthorsOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: true,
-            idempotentHint: false,
-            openWorldHint: false,
-        },
+        annotations: ADMIN_DESTRUCTIVE,
         handler: handleConsolidateAuthors(context),
         capabilities: { requiresAdminScope: true },
     }
@@ -240,12 +240,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: AddAuthorAliasSchemaMcp,
             outputSchema: AddAuthorAliasOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_IDEMPOTENT,
             handler: handleAddAuthorAlias(context),
             capabilities: { requiresAdminScope: true },
         },
@@ -256,12 +251,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: RemoveAuthorAliasSchemaMcp,
             outputSchema: RemoveAuthorAliasOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE,
             handler: handleRemoveAuthorAlias(context),
             capabilities: { requiresAdminScope: true },
         },
@@ -272,12 +262,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: ListAuthorAliasesSchemaMcp,
             outputSchema: ListAuthorAliasesOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: handleListAuthorAliases(context),
             capabilities: { requiresAdminScope: true },
         },
@@ -288,12 +273,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: ResolveAuthorSchemaMcp,
             outputSchema: ResolveAuthorOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: handleResolveAuthor(context),
             capabilities: { requiresAdminScope: true },
         },

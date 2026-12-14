@@ -227,10 +227,6 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
                 `${tool.name} missing annotations`
             ).toBe(true)
             expect(typeof tool.annotations?.readOnlyHint).toBe('boolean')
-            expect(typeof tool.annotations?.openWorldHint).toBe('boolean')
-        }
-
-        for (const tool of canonicalListed) {
             expect(
                 typeof tool.annotations?.destructiveHint,
                 `${tool.name} missing destructiveHint`
@@ -238,6 +234,11 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
             expect(
                 typeof tool.annotations?.idempotentHint,
                 `${tool.name} missing idempotentHint`
+            ).toBe('boolean')
+            expect(typeof tool.annotations?.openWorldHint).toBe('boolean')
+            expect(
+                typeof (tool.annotations as Record<string, unknown> | undefined)?.['sensitiveHint'],
+                `${tool.name} missing sensitiveHint`
             ).toBe('boolean')
         }
     })

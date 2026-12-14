@@ -28,13 +28,12 @@ import {
     uniqueWorkspaceForProject,
 } from '../../../utils/write-scope.js'
 import {
-    MUTATING_TOOLS,
     attachStdioCloseCleanup,
     formatToolFailure,
     mapResourceReadError,
     normalizeRfc3339,
 } from './resource-read-errors.js'
-export { MUTATING_TOOLS, attachStdioCloseCleanup, formatToolFailure }
+export { attachStdioCloseCleanup, formatToolFailure }
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,

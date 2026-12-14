@@ -23,6 +23,7 @@ import {
     executeTeamRebuildVectorIndex,
     executeTeamSemanticSearch,
 } from './vector-helpers.js'
+import { ADMIN_IDEMPOTENT, IDEMPOTENT, READ_ONLY } from '../../../utils/annotations.js'
 
 export const TeamGetVectorIndexStatsSchemaMcp = z.object({
     workspace_id: z
@@ -125,28 +126,18 @@ export function getTeamVectorTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamSemanticSearchSchemaMcp,
             outputSchema: TeamSemanticSearchOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: async (params: unknown) => executeTeamSemanticSearch(context, params),
         },
         {
             name: 'team_get_vector_index_stats',
-            title: 'Team Vector Index Stats',
+            title: 'Get Team Vector Index Stats',
             description:
                 'Get statistics about the team vector search index (item count, model, dimensions). Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamGetVectorIndexStatsSchemaMcp,
             outputSchema: TeamVectorStatsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeTeamGetVectorIndexStats(teamDb, teamVectorManager, params),
         },
         {
@@ -157,12 +148,7 @@ export function getTeamVectorTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamRebuildVectorIndexSchemaMcp,
             outputSchema: TeamRebuildVectorIndexOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_IDEMPOTENT,
             capabilities: {
                 requiresAdminScope: true,
             },
@@ -176,12 +162,7 @@ export function getTeamVectorTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamAddToVectorIndexSchemaMcp,
             outputSchema: TeamAddToVectorIndexOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: IDEMPOTENT,
             handler: async (params: unknown) => executeTeamAddToVectorIndex(context, params),
         },
     ]

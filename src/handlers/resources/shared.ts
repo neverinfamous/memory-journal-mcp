@@ -277,7 +277,7 @@ export interface ResourceContext {
 }
 
 /**
- * Resource handler result with optional annotations for MCP 2025-11-25
+ * Resource handler result with optional MCP annotations
  */
 export interface ResourceResult {
     data: unknown
@@ -296,7 +296,7 @@ export interface InternalResourceDef {
     title: string
     description: string
     mimeType: string
-    icons?: McpIcon[] // MCP 2025-11-25 icons
+    icons?: McpIcon[] // MCP icons
     annotations?: {
         audience?: ('user' | 'assistant')[]
         priority?: number

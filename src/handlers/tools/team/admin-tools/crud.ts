@@ -23,6 +23,7 @@ import {
     resolveTeamMutationProjectNumber,
 } from './team-pk-scope-helpers.js'
 import { createTeamMergeTagsTool } from './merge-tags-tool.js'
+import { DESTRUCTIVE, WRITE } from '../../../../utils/annotations.js'
 import { healExistingSessionSummaryUpdateContent } from '../../schemas.js'
 import {
      hasNonProjectTeamUpdateFields,
@@ -429,7 +430,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamUpdateEntrySchemaMcp,
             outputSchema: TeamUpdateOutputSchema,
-            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -447,7 +448,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamDeleteEntrySchemaMcp,
             outputSchema: TeamDeleteOutputSchema,
-            annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+            annotations: DESTRUCTIVE,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -464,7 +465,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamRestoreEntrySchemaMcp,
             outputSchema: TeamRestoreOutputSchema,
-            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

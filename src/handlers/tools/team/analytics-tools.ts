@@ -16,6 +16,7 @@ import {
     missingTeamProjectNumberError,
     resolveTeamProjectNumber,
 } from './helpers.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 import {
     TeamGetStatisticsSchema,
     TeamGetStatisticsSchemaMcp,
@@ -206,12 +207,7 @@ export function getTeamAnalyticsTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamGetStatisticsSchemaMcp,
             outputSchema: TeamStatisticsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -223,18 +219,13 @@ export function getTeamAnalyticsTools(context: ToolContext): ToolDefinition[] {
         },
         {
             name: 'team_get_cross_project_insights',
-            title: 'Team Cross-Project Insights',
+            title: 'Get Team Cross-Project Insights',
             description:
                 'Analyze patterns across all GitHub Projects tracked in team entries. Use for architecture planning. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamCrossProjectInsightsSchemaMcp,
             outputSchema: TeamCrossProjectInsightsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -252,12 +243,7 @@ export function getTeamAnalyticsTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamCollaborationMatrixSchemaMcp,
             outputSchema: TeamCollaborationMatrixOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

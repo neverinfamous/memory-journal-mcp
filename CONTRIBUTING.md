@@ -207,6 +207,7 @@ Use our [Feature Request template](./.github/ISSUE_TEMPLATE/feature_request.md).
 - **Check tool responses** — Ensure JSON responses are well-formed
 - **Output schemas** — All tools have Zod output schemas; error responses must pass validation
 - **Dual-schema pattern** — Relaxed schemas for SDK validation, strict schemas inside handlers
+- **Tool annotations** — Use centralized frozen presets in `src/utils/annotations.ts` (all 5 hints: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, `sensitiveHint`), enforced across canonical and fallback tools by `tests/handlers/tool-annotations.test.ts`
 
 ### Architecture Overview
 
@@ -241,7 +242,7 @@ src/
 │   └── subscription-manager.ts # Resource subscription management
 ├── transports/                 # HTTP/SSE transport
 ├── types/                      # TypeScript type definitions
-├── utils/                      # Path guard, ReDoS-safe regex, config resolver, logger, query helpers
+├── utils/                      # Annotation presets, path guard, ReDoS-safe regex, config resolver, logger, query helpers
 ├── vendor/                     # Vendored internal packages
 └── vector/                     # Semantic search (sqlite-vec + transformers)
 

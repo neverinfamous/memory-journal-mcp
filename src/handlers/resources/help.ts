@@ -153,6 +153,7 @@ interface HelpToolDetail {
         destructive: boolean
         idempotent: boolean
         openWorld: boolean
+        sensitive: boolean
     }
     hasOutputSchema: boolean
 }
@@ -191,6 +192,7 @@ function formatGroupToolDetails(
                 destructive: tool.annotations?.destructiveHint ?? false,
                 idempotent: tool.annotations?.idempotentHint ?? false,
                 openWorld: tool.annotations?.openWorldHint ?? false,
+                sensitive: tool.annotations?.sensitiveHint ?? false,
             },
             hasOutputSchema: tool.outputSchema !== undefined,
         }
@@ -336,6 +338,7 @@ interface MinimalToolDef {
         destructiveHint?: boolean
         idempotentHint?: boolean
         openWorldHint?: boolean
+        sensitiveHint?: boolean
     }
 }
 

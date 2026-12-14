@@ -18,6 +18,7 @@ import { executeTeamVisualizeRelationships } from './team/relationship-tools.js'
 import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { createUnlinkEntriesToolDefinition } from './relationship-unlink.js'
+import { IDEMPOTENT, READ_ONLY } from '../../utils/annotations.js'
 import {
     normalizeLinkEntriesInput,
     normalizeVisualizeRelationshipsInput,
@@ -390,12 +391,7 @@ export function getRelationshipTools(context: ToolContext): ToolDefinition[] {
             group: 'relationships',
             inputSchema: LinkEntriesSchemaMcp,
             outputSchema: LinkEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: IDEMPOTENT,
             handler: (params: unknown) => executeLinkEntries(params, context),
         },
         createUnlinkEntriesToolDefinition(context),
@@ -406,12 +402,7 @@ export function getRelationshipTools(context: ToolContext): ToolDefinition[] {
             group: 'relationships',
             inputSchema: VisualizeInputSchemaMcp,
             outputSchema: VisualizationOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     return executeVisualizeRelationships(params, context)

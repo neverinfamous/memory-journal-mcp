@@ -15,6 +15,7 @@ import {
     executeTeamBatchDelete,
     type TeamDbInstance,
 } from './batch-delete-helpers.js'
+import { DESTRUCTIVE, WRITE } from '../../../../utils/annotations.js'
 import {
     TeamBatchCreateEntriesSchema,
     TeamBatchCreateEntriesSchemaMcp,
@@ -147,12 +148,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamBatchCreateEntriesSchemaMcp,
             outputSchema: TeamBatchCreateEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -170,12 +166,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamBatchUpdateEntriesSchemaMcp,
             outputSchema: TeamBatchUpdateEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -193,12 +184,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamBatchDeleteEntriesSchemaMcp,
             outputSchema: TeamBatchDeleteEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: DESTRUCTIVE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

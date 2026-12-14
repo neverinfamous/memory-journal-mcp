@@ -2,7 +2,7 @@
  * Memory Journal MCP Server - Resource Handlers
  *
  * Barrel file composing resource definitions from sub-modules.
- * Exports all MCP resources with annotations following MCP 2025-11-25 spec.
+ * Exports all MCP resources with annotations following the MCP spec.
  */
 
 import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'

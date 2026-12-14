@@ -26,6 +26,7 @@ import {
     resolveUpdateScope,
     type UpdateEntryParsed,
 } from './update-scope-helpers.js'
+import { DESTRUCTIVE, WRITE } from '../../../utils/annotations.js'
 
 export { canonicalTargetWorkspace, projectOwnershipMismatch }
 
@@ -289,12 +290,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: UpdateEntrySchemaMcp,
             outputSchema: UpdateEntryOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeUpdateEntry(params, context)
@@ -311,12 +307,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: DeleteEntrySchemaMcp,
             outputSchema: DeleteEntryOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: DESTRUCTIVE,
             handler: (params: unknown) => {
                 try {
                     return executeDeleteEntry(params, context)

@@ -28,6 +28,7 @@ import { sanitizeAuthor, sanitizeErrorForLogging } from '../../../utils/security
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { mergeMultipleSources, type EntryWithSource } from './helpers.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 import { logger } from '../../../utils/logger.js'
 
 export { CrossTeamSearchSchema, CrossTeamSearchSchemaMcp, CrossTeamSearchOutputSchema }
@@ -420,12 +421,7 @@ export function getCrossTeamTools(context: ToolContext): ToolDefinition[] {
                     return formatHandlerError(error)
                 }
             },
-            annotations: {
-                openWorldHint: false,
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-            },
+            annotations: READ_ONLY,
         },
     ]
 }

@@ -465,6 +465,7 @@ chmod 700 /shared/team-data
 - [x] CI/CD security pipeline (CodeQL, Trivy, TruffleHog PR base SHA scanning, least-privilege workflow permissions, `persist-credentials: false`)
 - [x] Code Mode frozen API surfaces (`Object.freeze` on `mj.*`, console, context, `fs`/`sql`/`path`/shim functions, `ADAPTER_ITEMS`, `JOURNAL_TABLES`)
 - [x] Code Mode pre-warmed worker pool with lifecycle management & forbidden-key config reload guards
+- [x] Complete MCP tool behavioral & privacy annotations (`src/utils/annotations.ts`, `destructiveHint: true` + `sensitiveHint: true` on `mj_execute_code` and SQL execution fallbacks, `sensitiveHint: true` on privileged/admin/backup/audit/IO/FS-fallback tools, verified across all 115 canonical + 220 fallback tools by `tests/handlers/tool-annotations.test.ts`)
 - [x] Comprehensive security documentation
 
 ## 🎯 **Threat Model**

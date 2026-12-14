@@ -31,6 +31,7 @@ import {
     type RequestHandlerMap,
 } from './list-interceptor.js'
 import { attachCallToolInterceptor } from './call-interceptor.js'
+import { toSDK } from '../../../utils/annotations.js'
 import {
     ALREADY_HEALED_ARGS,
     ALREADY_HEALED_REQUESTS,
@@ -39,7 +40,6 @@ import {
     SDK_PREPROCESSED_ARGS,
 } from './healed-args-marker.js'
 import {
-    MUTATING_TOOLS,
     attachStdioCloseCleanup,
     buildServerInstructions,
     createResourceReadHandler,
@@ -113,7 +113,7 @@ function buildToolRegistrationOptions(tool: ToolRegistration): ModernToolConfig 
         }
     }
 
-    if (tool.annotations !== undefined) toolOptions.annotations = tool.annotations
+    if (tool.annotations !== undefined) toolOptions.annotations = toSDK(tool.annotations)
     if (tool.icons !== undefined) toolOptions.icons = [{ src: tool.icons.iconUrl }]
     toolRegistrationOptionsCache.set(tool, toolOptions)
     return toolOptions
@@ -163,7 +163,6 @@ function formatRegisteredToolResponse(
         // [INTENT] Any direct tool that declares `readOnlyHint: false` notifies subscribers;
         // `mj_execute_code` and its SQL/exec fallback shims notify per mutating inner call inside `secure-dispatcher.ts`.
         const isMutation =
-            MUTATING_TOOLS.has(tool.name) ||
             readOnlyHintOf(tool) === false ||
             (tool.name.startsWith('team_') && readOnlyHintOf(tool) !== true)
 

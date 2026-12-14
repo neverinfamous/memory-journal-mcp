@@ -13,6 +13,7 @@ import {
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { z } from 'zod'
+import { ADMIN_IDEMPOTENT } from '../../../utils/annotations.js'
 
 const UpdateConfigurationOutputSchema = z
     .object({
@@ -41,12 +42,7 @@ export function getAdminTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: updateConfigurationSchemaMcp,
             outputSchema: UpdateConfigurationOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_IDEMPOTENT,
             handler: async (params: unknown) => {
                 if (!context.config) {
                     return {

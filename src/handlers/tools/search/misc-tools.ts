@@ -13,6 +13,7 @@ import {
     relaxedNumber,
     StrictWorkspaceIdSchema,
 } from '../schemas.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 function preprocessProjectNumber(val: unknown): unknown {
     if (val === undefined) return undefined
@@ -52,13 +53,6 @@ export const ListDeletedEntriesStrictSchema = z
         projectNumber: z.preprocess(preprocessProjectNumber, z.number().int().positive().optional()),
     })
     .strict()
-
-const READ_ONLY_ANNOTATIONS = {
-    readOnlyHint: true,
-    destructiveHint: false,
-    idempotentHint: true,
-    openWorldHint: false,
-} as const
 
 function executeGetVectorIndexStats(
     vectorManager: ToolContext['vectorManager'],
@@ -152,7 +146,7 @@ export function getMiscSearchTools(context: ToolContext): ToolDefinition[] {
             group: 'search',
             inputSchema: EmptyStrictSchema,
             outputSchema: VectorStatsOutputSchema,
-            annotations: READ_ONLY_ANNOTATIONS,
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetVectorIndexStats(vectorManager, params),
         },
         {
@@ -162,7 +156,7 @@ export function getMiscSearchTools(context: ToolContext): ToolDefinition[] {
             group: 'search',
             inputSchema: ListDeletedEntriesMcpSchema,
             outputSchema: EntriesListOutputSchema,
-            annotations: READ_ONLY_ANNOTATIONS,
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeListDeletedEntries(context, params),
         },
     ]

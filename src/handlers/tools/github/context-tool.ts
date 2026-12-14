@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import type { GitHubIntegration } from '../../../github/github-integration/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_READ } from '../../../utils/annotations.js'
 import { fenceNonCanonicalRefOrKey, sanitizeRemoteUrl } from '../../../utils/security-utils.js'
 import { GitHubContextOutputSchema } from './schemas.js'
 import { sanitizeScopeConfigForNetwork } from '../../../utils/workspace-resolver.js'
@@ -119,12 +120,7 @@ export function createGitHubContextTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: GetGitHubContextInputSchema,
         outputSchema: GitHubContextOutputSchema,
-        annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_READ,
         handler: async (params: unknown) => {
             try {
                 return await executeGitHubContext(params, context)

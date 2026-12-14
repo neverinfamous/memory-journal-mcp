@@ -33,6 +33,7 @@ import {
     ENTRY_TYPES,
     SOURCE_FORMATS,
 } from '../schemas.js'
+import { OPEN_WORLD_IO_IDEMPOTENT, OPEN_WORLD_IO_WRITE } from '../../../utils/annotations.js'
 
 // Schemas
 
@@ -271,18 +272,13 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
     return [
         {
             name: 'team_export_markdown',
-            title: 'Team Export to Markdown',
+            title: 'Team Export to Markdown Files',
             description: 'Export team journal entries as individual frontmattered Markdown files (.md). Includes author field in frontmatter. Files can be re-imported via team_import_markdown.',
             group: 'team',
             capabilities: { requiresAdminScope: true },
             inputSchema: TeamExportMarkdownSchemaMcp,
             outputSchema: TeamExportMarkdownOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_IDEMPOTENT,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_IO_NOT_CONFIGURED }
@@ -303,12 +299,7 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamImportMarkdownSchemaMcp,
             outputSchema: TeamImportMarkdownOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_IO_NOT_CONFIGURED }
@@ -328,12 +319,7 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamImportExternalSchemaMcp,
             outputSchema: TeamImportExternalOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_IO_NOT_CONFIGURED }

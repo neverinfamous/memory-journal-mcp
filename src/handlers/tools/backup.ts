@@ -14,6 +14,12 @@ import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { logger } from '../../utils/logger.js'
 import * as path from 'node:path'
 import { ValidationError } from '../../types/errors.js'
+import {
+    ADMIN_DESTRUCTIVE,
+    ADMIN_DESTRUCTIVE_IDEMPOTENT,
+    ADMIN_WRITE,
+    READ_ONLY_SENSITIVE,
+} from '../../utils/annotations.js'
 import { BACKUP_CONTROL_CHAR_RE } from '../../database/sqlite-adapter/backup-helpers.js'
 import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
 import { clearBriefingInsightsCache } from '../resources/core/briefing/insights-section.js'
@@ -370,12 +376,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: BackupJournalSchemaMcp,
             outputSchema: BackupResultOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_WRITE,
             handler: (params: unknown) => executeBackupJournal(params, context),
         },
         {
@@ -385,12 +386,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: ListBackupsSchemaMcp,
             outputSchema: BackupsListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: (params: unknown) => executeListBackups(params, context),
         },
         {
@@ -401,12 +397,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: RestoreBackupSchemaMcp,
             outputSchema: RestoreResultOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                idempotentHint: false,
-                destructiveHint: true,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE,
             handler: async (params: unknown) => {
                 try {
                     return await executeRestoreBackup(params, context)
@@ -426,12 +417,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: CleanupBackupsSchemaMcp,
             outputSchema: CleanupBackupsOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE_IDEMPOTENT,
             handler: (params: unknown) => executeCleanupBackups(params, context),
         },
     ]

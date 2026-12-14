@@ -16,6 +16,7 @@ import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { encodeCursor } from '../../../database/sqlite-adapter/entries/search/cursor.js'
 import { resolveWorkspaceId, resolveProjectContext } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
+import { READ_ONLY, WRITE } from '../../../utils/annotations.js'
 import {
     TEAM_DB_ERROR_RESPONSE,
     assertCanonicalFallbackToolAllowed,
@@ -327,12 +328,7 @@ function buildTeamEntryTool(context: ToolContext): ToolDefinition {
         group: 'team',
         inputSchema: TeamCreateEntrySchemaMcp,
         outputSchema: TeamCreateOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: false,
-        },
+        annotations: WRITE,
         handler: async (params: unknown) => {
             try {
                 if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -357,12 +353,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamGetEntryByIdSchemaMcp,
             outputSchema: TeamEntryDetailOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -379,12 +370,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamGetRecentSchemaMcp,
             outputSchema: TeamEntriesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -402,12 +388,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamListTagsSchemaMcp,
             outputSchema: TeamTagsListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

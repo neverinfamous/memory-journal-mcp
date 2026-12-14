@@ -23,6 +23,7 @@ import {
     TeamUnlinkEntriesSchemaMcp,
     TeamUnlinkEntriesOutputSchema,
 } from './schemas.js'
+import { DESTRUCTIVE_IDEMPOTENT } from '../../../utils/annotations.js'
 
 type TeamUnlinkInput = z.infer<typeof TeamUnlinkEntriesSchema>
 
@@ -197,12 +198,7 @@ export function createTeamUnlinkEntriesToolDefinition(context: ToolContext): Too
         group: 'team',
         inputSchema: TeamUnlinkEntriesSchemaMcp,
         outputSchema: TeamUnlinkEntriesOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: true,
-            idempotentHint: true,
-            openWorldHint: false,
-        },
+        annotations: DESTRUCTIVE_IDEMPOTENT,
         handler: (params: unknown) => {
             try {
                 if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

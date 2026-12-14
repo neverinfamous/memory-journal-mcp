@@ -12,6 +12,7 @@ import {
     DUMMY_DIR_LIST_TOOL_NAMES,
 } from './alias-catalog.js'
 import { tryHandleResourceUriFallback } from './mcp-fallbacks.js'
+import { READ_ONLY_SENSITIVE } from '../../../../utils/annotations.js'
 
 const FLEXIBLE_PASSTHROUGH_SCHEMA = z.looseObject({ ...ErrorFieldsMixin.shape })
 
@@ -439,7 +440,7 @@ function makeFsFallbackList(
         group,
         inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
         outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-        annotations: { readOnlyHint: true, openWorldHint: false },
+        annotations: READ_ONLY_SENSITIVE,
         handler: async (params: unknown) => fn(params, name, context),
     }))
 }

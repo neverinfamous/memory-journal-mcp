@@ -21,6 +21,7 @@ import {
     readProjectRegistryFile, resolveRegistryConfigPath, writeProjectRegistryFile,
 } from '../../../utils/registry-config-file.js'
 import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
+import { ADMIN_DESTRUCTIVE, ADMIN_IDEMPOTENT, ADMIN_WRITE } from '../../../utils/annotations.js'
 import {
     assertValidProjectedScope, checkHiddenNetworkConflict, coerceRegistryProjectNumber,
     filterValidDiskRegistry, invalidProjectNumber, invalidProjectPathSuggestion,
@@ -386,12 +387,7 @@ export function getProjectTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: RegisterProjectSchemaMcp,
             outputSchema: ProjectOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_IDEMPOTENT,
             handler: (params: unknown) => {
                 try {
                     return Promise.resolve(handleRegisterProject(params, context, allowedRoots))
@@ -407,12 +403,7 @@ export function getProjectTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: UpdateProjectSchemaMcp,
             outputSchema: ProjectOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_WRITE,
             handler: (params: unknown) => {
                 try {
                     return Promise.resolve(handleUpdateProject(params, context, allowedRoots))
@@ -429,12 +420,7 @@ export function getProjectTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: DeleteProjectSchemaMcp,
             outputSchema: ProjectOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE,
             handler: (params: unknown) => {
                 try {
                     return Promise.resolve(handleDeleteProject(params, context))

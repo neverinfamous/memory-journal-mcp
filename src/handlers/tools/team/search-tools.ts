@@ -23,6 +23,7 @@ import {
     TeamListDeletedEntriesSchema,
     TeamListDeletedEntriesSchemaMcp,
 } from './schemas.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 type TeamDbInstance = NonNullable<ToolContext['teamDb']>
 
@@ -218,12 +219,7 @@ export function getTeamSearchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamSearchSchemaMcp,
             outputSchema: TeamEntriesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -241,12 +237,7 @@ export function getTeamSearchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamSearchByDateRangeSchemaMcp,
             outputSchema: TeamEntriesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -263,12 +254,7 @@ export function getTeamSearchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamListDeletedEntriesSchemaMcp,
             outputSchema: TeamEntriesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

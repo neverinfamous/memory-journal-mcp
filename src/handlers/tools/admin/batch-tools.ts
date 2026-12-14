@@ -22,6 +22,7 @@ import {
     BatchDeleteEntriesSchemaMcp,
     BatchDeleteEntriesOutputSchema,
 } from './schemas.js'
+import { DESTRUCTIVE, WRITE } from '../../../utils/annotations.js'
 
 function applyBatchAutoLinks(
     context: ToolContext,
@@ -257,12 +258,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: BatchCreateEntriesSchemaMcp,
             outputSchema: BatchCreateEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeBatchCreateEntries(params, context)
@@ -278,12 +274,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: BatchUpdateEntriesSchemaMcp,
             outputSchema: BatchUpdateEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeBatchUpdateEntries(params, context)
@@ -299,12 +290,7 @@ export function getBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: BatchDeleteEntriesSchemaMcp,
             outputSchema: BatchDeleteEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: DESTRUCTIVE,
             handler: async (params: unknown) => {
                 try {
                     const input = BatchDeleteEntriesSchema.parse(params)

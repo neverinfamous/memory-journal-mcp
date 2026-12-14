@@ -23,6 +23,7 @@ import { isDummyToolAllowedByFilter } from '../../dummy-filter-helpers.js'
 import { registerDynamicMemoryUriRoots } from '../../../../audit/audit-file-helpers.js'
 import { isRecord } from '../../../../utils/type-guards.js'
 import { handlePrompt, handleListPrompts, handleGetPrompt } from './mcp-prompt-fallbacks.js'
+import { READ_ONLY } from '../../../../utils/annotations.js'
 import {
     DUMMY_RESOURCE_TOOL_NAMES,
     DUMMY_PROMPT_TOOL_NAMES,
@@ -435,12 +436,7 @@ function buildFallbackTools(
             group: 'core',
             inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
             outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: makeHandler(name),
         })
     )

@@ -19,6 +19,7 @@ import {
     SearchAuditLogSchemaMcp,
     SearchAuditLogOutputSchema,
 } from './schemas.js'
+import { DESTRUCTIVE, READ_ONLY_SENSITIVE } from '../../../utils/annotations.js'
 
 function auditScopeWarning(
     projectNumber: number | undefined,
@@ -282,12 +283,7 @@ export function getMiscTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: MergeTagsSchemaMcp,
             outputSchema: MergeTagsOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: DESTRUCTIVE,
             handler: (params: unknown) => executeMergeTags(params, context),
         },
         {
@@ -297,12 +293,7 @@ export function getMiscTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: SearchAuditLogSchemaMcp,
             outputSchema: SearchAuditLogOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: (params: unknown) => executeSearchAuditLog(params, context),
         },
     ];

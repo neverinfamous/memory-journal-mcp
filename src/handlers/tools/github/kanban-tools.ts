@@ -22,6 +22,12 @@ import {
     handleMoveKanbanItem,
 } from './kanban-helpers.js'
 import { handleCreateGitHubProject } from './create-project-helper.js'
+import {
+    OPEN_WORLD_DESTRUCTIVE,
+    OPEN_WORLD_IDEMPOTENT,
+    OPEN_WORLD_READ,
+    OPEN_WORLD_WRITE,
+} from '../../../utils/annotations.js'
 
 const GetKanbanBoardInputSchema = z.object({
     ...githubScopeInputFields,
@@ -111,12 +117,7 @@ function buildGetKanbanBoardTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: GetKanbanBoardInputSchema,
         outputSchema: KanbanBoardOutputSchema,
-        annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_READ,
         handler: (params: unknown) => handleGetKanbanBoard(context, params),
     }
 }
@@ -130,12 +131,7 @@ function buildMoveKanbanItemTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: MoveKanbanItemInputSchema,
         outputSchema: MoveKanbanItemOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_IDEMPOTENT,
         handler: (params: unknown) => handleMoveKanbanItem(context, params),
     }
 }
@@ -149,12 +145,7 @@ function buildAddKanbanItemTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: AddKanbanItemInputSchema,
         outputSchema: AddKanbanItemOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_IDEMPOTENT,
         handler: (params: unknown) => handleAddKanbanItem(context, params),
     }
 }
@@ -168,12 +159,7 @@ function buildDeleteKanbanItemTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: DeleteKanbanItemInputSchema,
         outputSchema: DeleteKanbanItemOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_DESTRUCTIVE,
         handler: (params: unknown) => handleDeleteKanbanItem(context, params),
     }
 }
@@ -187,12 +173,7 @@ function buildCreateGitHubProjectTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: CreateGitHubProjectInputSchema,
         outputSchema: CreateGitHubProjectOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_WRITE,
         handler: (params: unknown) => handleCreateGitHubProject(context, params),
     }
 }

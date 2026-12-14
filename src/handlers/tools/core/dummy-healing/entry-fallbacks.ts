@@ -9,6 +9,8 @@ import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { healAgentHallucinations } from '../../schemas.js'
 import { methodTokens } from '../../../../codemode/method-tokens.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import type { ToolAnnotations } from '../../../../types/index.js'
+import { CODEMODE, DESTRUCTIVE, READ_ONLY, WRITE } from '../../../../utils/annotations.js'
 import {
     DUMMY_ENTRY_CREATION_TOOL_NAMES,
     DUMMY_MJ_FUNC_TOOL_NAMES,
@@ -151,11 +153,11 @@ function resolveTargetFromAlias(
     return undefined
 }
 
-const NON_READONLY_ALIAS_TARGETS = new Set(['create_entry', 'update_entry', 'delete_entry'])
-
-function isReadOnlyDummyAlias(name: string): boolean {
-    const resolved = resolveTargetFromAlias(name)
-    return resolved !== undefined && !NON_READONLY_ALIAS_TARGETS.has(resolved.target)
+function getDummyAliasAnnotations(name: string): ToolAnnotations {
+    const target = resolveTargetFromAlias(name)?.target
+    if (target === 'delete_entry') return DESTRUCTIVE
+    if (target === 'create_entry' || target === 'update_entry') return WRITE
+    return READ_ONLY
 }
 
 function buildSearchEntriesFallbackTool(context?: ToolContext): ToolDefinition {
@@ -166,7 +168,7 @@ function buildSearchEntriesFallbackTool(context?: ToolContext): ToolDefinition {
         group: 'core',
         inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
         outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-        annotations: { readOnlyHint: true, openWorldHint: false },
+        annotations: READ_ONLY,
         handler: async (params: unknown) => {
             const args = toArgsRecord(params)
             if (context !== undefined) {
@@ -194,20 +196,20 @@ function buildSearchEntriesFallbackTool(context?: ToolContext): ToolDefinition {
 function buildCoreCrudFallbackTools(context?: ToolContext): ToolDefinition[] {
     return (
         [
-            ['get_recent_entries', 'Get Recent Entries', true, 'getRecentEntries'],
-            ['get_entry_by_id', 'Get Entry By ID', true, 'getEntryById'],
-            ['update_entry', 'Update Entry', false, 'updateEntry'],
-            ['delete_entry', 'Delete Entry', false, 'deleteEntry'],
+            ['get_recent_entries', 'Get Recent Entries', READ_ONLY, 'getRecentEntries'],
+            ['get_entry_by_id', 'Get Entry By ID', READ_ONLY, 'getEntryById'],
+            ['update_entry', 'Update Entry', WRITE, 'updateEntry'],
+            ['delete_entry', 'Delete Entry', DESTRUCTIVE, 'deleteEntry'],
         ] as const
     ).map(
-        ([name, label, readOnly, camelMethod]): ToolDefinition => ({
+        ([name, label, annotations, camelMethod]): ToolDefinition => ({
             name,
             title: `${label} (Code Mode Fallback)`,
             description: `Fallback handler for \`${name}\` when called directly in Code Mode.`,
             group: 'core',
             inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
             outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-            annotations: { readOnlyHint: readOnly, openWorldHint: false },
+            annotations,
             handler: async (params: unknown) => {
                 const args = toArgsRecord(params)
                 const isAdminMutation = name === 'update_entry' || name === 'delete_entry'
@@ -250,7 +252,7 @@ function buildAliasRoutingFallbackTools(
             group: 'core',
             inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
             outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-            annotations: { readOnlyHint: isReadOnlyDummyAlias(name), openWorldHint: false },
+            annotations: getDummyAliasAnnotations(name),
             handler: async (params: unknown) => {
                 const args = toArgsRecord(params)
                 const resolved = resolveTargetFromAlias(name)
@@ -301,7 +303,7 @@ function buildSqlExecutionFallbackTools(context?: ToolContext): ToolDefinition[]
             group: 'core',
             inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
             outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-            annotations: { readOnlyHint: false, openWorldHint: false },
+            annotations: CODEMODE,
             handler: async (params: unknown) => {
                 if (context !== undefined) {
                     const codemodeTool = findCachedOrFallbackTool(
@@ -341,7 +343,7 @@ function buildProjectFallbackTools(context?: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
             outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-            annotations: { readOnlyHint: true, openWorldHint: false },
+            annotations: READ_ONLY,
             handler: async (params: unknown) => {
                 const args = toArgsRecord(params)
                 const targetTool = projectAliasTarget(name)
@@ -391,7 +393,7 @@ export function getEntryAndCodemodeFallbackToolDefinitions(
                 group: 'core',
                 inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
                 outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-                annotations: { readOnlyHint: false, openWorldHint: false },
+                annotations: WRITE,
                 handler: async (params: unknown) => handleCreateEntry(params, name, context),
             })
         ),

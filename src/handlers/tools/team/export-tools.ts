@@ -22,6 +22,7 @@ import {
     TeamExportEntriesSchemaMcp,
     TeamExportOutputSchema,
 } from './schemas.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 type TeamExportEntriesInput = z.infer<typeof TeamExportEntriesSchema>
 type TeamDbInstance = NonNullable<ToolContext['teamDb']>
@@ -195,12 +196,7 @@ export function getTeamExportTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamExportEntriesSchemaMcp,
             outputSchema: TeamExportOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

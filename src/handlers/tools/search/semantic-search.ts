@@ -1,6 +1,7 @@
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { SemanticSearchSchemaMcp, SemanticSearchOutputSchema } from './schemas.js'
 import { executeSemanticSearch } from './semantic-search-helpers.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 export function getSemanticSearchTool(context: ToolContext): ToolDefinition[] {
     return [
@@ -14,12 +15,7 @@ export function getSemanticSearchTool(context: ToolContext): ToolDefinition[] {
             group: 'search',
             inputSchema: SemanticSearchSchemaMcp,
             outputSchema: SemanticSearchOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeSemanticSearch(context, params),
         },
     ]

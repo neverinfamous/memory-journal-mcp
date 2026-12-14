@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_READ } from '../../../utils/annotations.js'
 import {
     fenceNonCanonicalRefOrKey,
     markUntrustedContentInline,
@@ -187,18 +188,13 @@ export function getGitHubInsightsTools(context: ToolContext): ToolDefinition[] {
     return [
         {
             name: 'get_repo_insights',
-            title: 'Repository Insights',
+            title: 'Get Repository Insights',
             description:
                 'Get repository insights: stars, forks, traffic (clones/views), referrers, and popular paths. Use "sections" to control token usage: stars (~50 tokens), traffic (~100), referrers (~100), paths (~100), or all (~350).',
             group: 'github',
             inputSchema: RepoInsightsSchemaMcp,
             outputSchema: RepoInsightsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: async (params: unknown) => executeGetRepoInsights(context, params),
         },
     ]

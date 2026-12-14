@@ -11,19 +11,6 @@ import type { ServerContext, ServerOptions } from '../types.js'
 
 export { mapResourceReadError }
 
-export const MUTATING_TOOLS = new Set([
-    'create_entry',
-    'update_entry',
-    'delete_entry',
-    'restore_entry',
-    'batch_create_entries',
-    'batch_update_entries',
-    'batch_delete_entries',
-    'team_add_member',
-    'team_update_member_role',
-    'team_remove_member',
-])
-
 export function normalizeRfc3339(ts: string): string {
     if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(ts)) {
         return `${ts.replace(' ', 'T')}Z`

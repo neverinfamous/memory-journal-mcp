@@ -13,6 +13,7 @@ import {
     OptimizeDatabaseOutputSchema,
 } from './schemas.js'
 import { runAutoPrune } from '../../../server/auto-prune.js'
+import { ADMIN_DESTRUCTIVE, ADMIN_IDEMPOTENT } from '../../../utils/annotations.js'
 
 
 function resolveLifecyclePruneScope(
@@ -275,12 +276,7 @@ export function getLifecycleTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: RunAutoPruneSchemaMcp,
             outputSchema: RunAutoPruneOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE,
             handler: async (params: unknown) => {
                 try {
                     return await executeRunAutoPrune(params, context)
@@ -296,12 +292,7 @@ export function getLifecycleTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: OptimizeDatabaseSchemaMcp,
             outputSchema: OptimizeDatabaseOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_IDEMPOTENT,
             handler: (params: unknown) => {
                 try {
                     return executeOptimizeDatabase(params, context)

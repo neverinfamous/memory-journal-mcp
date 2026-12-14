@@ -39,6 +39,7 @@ import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
+import { CODEMODE } from '../../../utils/annotations.js'
 import {
     collectAndValidateCodeModeControlFlags,
     isSynthesizedMutatingCode,
@@ -447,12 +448,7 @@ export function getCodeModeTools(context: ToolContext): ToolDefinition[] {
             group: 'codemode',
             inputSchema: ExecuteCodeSchemaMcp,
             outputSchema: undefined,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: CODEMODE,
             handler: async (params: unknown) => executeCodeModeHandler(context, securityManager, params),
         },
     ]

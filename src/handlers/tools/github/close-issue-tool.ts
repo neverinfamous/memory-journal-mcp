@@ -6,6 +6,7 @@ import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_WRITE } from '../../../utils/annotations.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { fenceUntrustedInline } from '../../resources/shared.js'
@@ -275,12 +276,7 @@ export function getCloseGitHubIssueTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: CloseGitHubIssueSchemaMcp,
         outputSchema: CloseGitHubIssueWithEntryOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_WRITE,
         handler: async (params: unknown) => {
             try {
                 const input = CloseIssueHandlerInputSchema.parse(params)

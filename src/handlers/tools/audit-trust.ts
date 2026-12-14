@@ -35,6 +35,7 @@ import {
 import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
 import { formatRegisteredReposHint } from './git-workdir.js'
 import { resolveGitWorkingDirAsync } from './git-workdir-async.js'
+import { READ_ONLY, WRITE } from '../../utils/annotations.js'
 
 function isUsableAuditRepoPath(
     repoPath: string | undefined,
@@ -356,12 +357,7 @@ export function getAuditTrustTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: RecordAuditRunSchemaMcp,
             outputSchema: RecordAuditRunOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: (params: unknown) => executeRecordAuditRun(params, context),
         },
         {
@@ -372,12 +368,7 @@ export function getAuditTrustTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GetAuditTrustSchemaMcp,
             outputSchema: GetAuditTrustOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params?: unknown) => executeGetAuditTrust(params, context),
         },
         {
@@ -388,12 +379,7 @@ export function getAuditTrustTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: ListAuditRunsSchemaMcp,
             outputSchema: ListAuditRunsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params?: unknown) => executeListAuditRuns(params, context),
         },
     ]

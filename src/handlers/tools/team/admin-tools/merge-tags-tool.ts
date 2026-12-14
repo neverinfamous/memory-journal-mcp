@@ -14,6 +14,7 @@ import {
     TeamMergeTagsSchemaMcp,
     TeamMergeTagsOutputSchema,
 } from '../schemas.js'
+import { DESTRUCTIVE } from '../../../../utils/annotations.js'
 
 export function createTeamMergeTagsTool(context: ToolContext): ToolDefinition {
     const { teamDb } = context
@@ -25,7 +26,7 @@ export function createTeamMergeTagsTool(context: ToolContext): ToolDefinition {
         group: 'team',
         inputSchema: TeamMergeTagsSchemaMcp,
         outputSchema: TeamMergeTagsOutputSchema,
-        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+        annotations: DESTRUCTIVE,
         capabilities: { requiresAdminScope: true },
         handler: (params: unknown) => {
             try {
