@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server'
 import { validateResourceSubscription } from '../../src/handlers/resources/index.js'
+import { handleSubscribeRequest } from '../../src/server/mcp-server/tool-registration/resource-read-errors.js'
 import { ResourceNotFoundError, PermissionError } from '../../src/types/errors.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { AuditLogger } from '../../src/audit/index.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
+import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 
 describe('validateResourceSubscription', () => {
     let mockRuntime: ServerRuntime
@@ -104,5 +109,55 @@ describe('validateResourceSubscription', () => {
                 }
             )
         })
+
+        it('throws PermissionError instead of ResourceNotFoundError when scopes are empty (no existence oracle)', () => {
+            runWithAuthContext(
+                { authenticated: true, scopes: [], claims: { sub: 'user1', scopes: [], exp: 9999999999, iat: 1234567890 } },
+                () => {
+                    expect(() => {
+                        validateResourceSubscription('memory://does-not-exist', mockRuntime)
+                    }).toThrow(PermissionError)
+                }
+            )
+        })
+
+        it('throws ResourceNotFoundError for unknown URIs when caller has read scope', () => {
+            runWithAuthContext(
+                { authenticated: true, scopes: ['read'], claims: { sub: 'user1', scopes: ['read'], exp: 9999999999, iat: 1234567890 } },
+                () => {
+                    expect(() => {
+                        validateResourceSubscription('memory://does-not-exist', mockRuntime)
+                    }).toThrow(ResourceNotFoundError)
+                }
+            )
+        })
+    })
+
+    it('fails closed on sessionless HTTP resources/subscribe with InvalidRequest', () => {
+        const configManager = new ConfigManager({
+            rawToolFilter: undefined,
+            toolFilterConfig: null,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        const context = {
+            runtime: mockRuntime,
+            configManager,
+            allowedIoRoots: [],
+            teamDb: null,
+        } as unknown as ServerContext
+        const options = {
+            transport: 'http',
+            dbPath: ':memory:',
+        } as ServerOptions
+        const mockServer = {} as McpServer
+
+        let caught: unknown
+        try {
+            handleSubscribeRequest(mockServer, context, options, 'memory://recent', {})
+        } catch (err: unknown) {
+            caught = err
+        }
+        expect(caught).toBeInstanceOf(ProtocolError)
+        expect((caught as ProtocolError).code).toBe(ProtocolErrorCode.InvalidRequest)
     })
 })

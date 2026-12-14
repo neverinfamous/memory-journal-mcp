@@ -355,8 +355,13 @@ describe('Session Briefing Audit Round 5 Regressions', () => {
         expect(notified).toEqual([
             'memory://briefing',
             'memory://recent',
+            'memory://significant',
+            'memory://graph',
+            'memory://staleness',
+            'memory://insights/digest',
             'memory://team/recent',
             'memory://team/statistics',
+            'memory://insights/team-collaboration',
         ])
     })
 })

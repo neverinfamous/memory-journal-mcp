@@ -2,8 +2,7 @@
  * Builds the frozen sandbox `context` object (session scope, registry payload, result-size limits).
  */
 
-import { globalSubscriptionManager } from '../../../server/subscription-manager.js'
-import { logger } from '../../../utils/logger.js'
+import { notifyMutationSubscribers } from '../../../server/mcp-server/tool-registration/register-tools-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import {
     resolveEffectiveProjectRegistry,
@@ -28,45 +27,17 @@ export function notifySubscriptionsIfMutated(
     sessionContext: ToolContext
 ): void {
     if (!isRecord(result) || result['success'] !== true) return
-    if (
-        argsRecord['dry_run'] === true ||
-        result['simulated'] === true ||
-        result['dryRun'] === true ||
-        result['dry_run'] === true
-    ) {
-        return
-    }
     const isMutation =
         tool.annotations?.readOnlyHint === false ||
         (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
     if (!isMutation) return
 
-    const subMgr = sessionContext.config?.subscriptionManager ?? globalSubscriptionManager
-    const logSubErr = (err: unknown): void => {
-        logger.debug('Subscription notification failed', { error: err })
-    }
-    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
-    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
-
-    const teamWriteSkipped =
-        result['sharedWithTeam'] === false || typeof result['teamSkippedReason'] === 'string'
-    const touchesTeamStore =
-        tool.group === 'team' ||
-        (!teamWriteSkipped &&
-            (argsRecord['share_with_team'] === true ||
-                argsRecord['target'] === 'team' ||
-                argsRecord['target'] === 'both' ||
-                result['sharedWithTeam'] === true ||
-                (typeof result['sharedWithTeamCount'] === 'number' &&
-                    result['sharedWithTeamCount'] > 0) ||
-                (Array.isArray(argsRecord['entries']) &&
-                    argsRecord['entries'].some(
-                        (e) => isRecord(e) && e['share_with_team'] === true
-                    ))))
-    if (touchesTeamStore) {
-        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
-        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
-    }
+    notifyMutationSubscribers(
+        tool.name,
+        argsRecord,
+        result,
+        sessionContext.config?.subscriptionManager
+    )
 }
 
 function applyReservedScopeKeys(

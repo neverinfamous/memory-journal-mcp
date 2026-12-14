@@ -5,8 +5,10 @@ import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
+import { logger } from '../../../utils/logger.js'
 import { mapResourceReadError } from '../../resource-query-registration.js'
 import { resolveActiveBriefingConfig } from './register-tools-helpers.js'
+import type { ToolHandlerConfig } from '../../../types/index.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 
 export { mapResourceReadError }
@@ -78,7 +80,10 @@ export function handleSubscribeRequest(
         (options.transport === 'http' || options.statelessHttp === true) &&
         (sessionId === undefined || sessionId === '')
     ) {
-        return {}
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidRequest,
+            'Resource subscriptions require an active stateful MCP session'
+        )
     }
 
     globalSubscriptionManager.registerServer(transportSessionId, server)
@@ -114,6 +119,70 @@ export function attachStdioCloseCleanup(
         inner.onclose = () => {
             unregister()
             prevOnClose?.()
+        }
+    }
+}
+
+const PERSONAL_MUTATION_URIS = [
+    'memory://briefing',
+    'memory://recent',
+    'memory://significant',
+    'memory://graph',
+    'memory://staleness',
+    'memory://insights/digest',
+] as const
+
+const TEAM_MUTATION_URIS = [
+    'memory://team/recent',
+    'memory://team/statistics',
+    'memory://insights/team-collaboration',
+] as const
+
+/** Notify resource subscribers after a successful state-mutating tool call. */
+export function notifyMutationSubscribers(
+    toolName: string,
+    toolArgs?: unknown,
+    result?: unknown,
+    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
+): void {
+    const argsRecord = isRecord(toolArgs) ? toolArgs : {}
+    const resultRecord = isRecord(result) ? result : {}
+    if (
+        argsRecord['dry_run'] === true ||
+        resultRecord['simulated'] === true ||
+        resultRecord['dryRun'] === true ||
+        resultRecord['dry_run'] === true
+    ) {
+        return
+    }
+
+    const subMgr = subscriptionManager ?? globalSubscriptionManager
+    const logSubErr = (err: unknown): void => {
+        logger.debug('Subscription notification failed', { error: err })
+    }
+    for (const uri of PERSONAL_MUTATION_URIS) {
+        void subMgr.notifyResourceUpdated(uri).catch(logSubErr)
+    }
+
+    const teamWriteSkipped =
+        resultRecord['sharedWithTeam'] === false ||
+        typeof resultRecord['teamSkippedReason'] === 'string'
+    const touchesTeamStore =
+        toolName.startsWith('team_') ||
+        (!teamWriteSkipped &&
+            (argsRecord['share_with_team'] === true ||
+                argsRecord['target'] === 'team' ||
+                argsRecord['target'] === 'both' ||
+                resultRecord['sharedWithTeam'] === true ||
+                (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
+                    resultRecord['sharedWithTeamCount'] > 0) ||
+                (Array.isArray(argsRecord['entries']) &&
+                    argsRecord['entries'].some(
+                        (e) => isRecord(e) && e['share_with_team'] === true
+                    ))))
+    if (touchesTeamStore) {
+        for (const uri of TEAM_MUTATION_URIS) {
+            void subMgr.notifyResourceUpdated(uri).catch(logSubErr)
         }
     }
 }

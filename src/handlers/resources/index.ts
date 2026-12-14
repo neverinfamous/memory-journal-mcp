@@ -447,5 +447,6 @@ export function validateResourceSubscription(
         }
     }
 
+    enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
     throw new ResourceNotFoundError('Resource', uri)
 }

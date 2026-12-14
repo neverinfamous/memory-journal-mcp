@@ -113,12 +113,22 @@ export function registerConfigChangeListener(params: {
             dbScope.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
             dbScope.projectRegistry = nextBriefing.projectRegistry
         }
-        void Promise.resolve(globalSubscriptionManager.notifyResourceUpdated('memory://briefing')).catch((error: unknown) => {
-            logger.debug('Failed to send briefing updated notification to MCP client', {
-                module: 'McpServer',
-                error: error instanceof Error ? error.message : String(error),
-            })
-        })
+        for (const uri of [
+            'memory://briefing',
+            'memory://tools/available',
+            'memory://instructions',
+            'memory://help',
+        ]) {
+            void Promise.resolve(globalSubscriptionManager.notifyResourceUpdated(uri)).catch(
+                (error: unknown) => {
+                    logger.debug('Failed to send config resource updated notification to MCP client', {
+                        module: 'McpServer',
+                        uri,
+                        error: error instanceof Error ? error.message : String(error),
+                    })
+                }
+            )
+        }
         for (const method of ['notifications/tools/list_changed', 'notifications/resources/list_changed']) {
             void Promise.resolve(globalSubscriptionManager.broadcastNotification(method)).catch((error: unknown) => {
                 logger.debug('Failed to send list_changed notifications to MCP client', {

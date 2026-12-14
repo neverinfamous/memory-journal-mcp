@@ -6,9 +6,6 @@
 import { readResource } from '../../../handlers/resources/index.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
-import { globalSubscriptionManager } from '../../subscription-manager.js'
-import { logger } from '../../../utils/logger.js'
-import { isRecord } from '../../../utils/type-guards.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
 import { markResourceReadTelemetryRecorded } from '../../resource-query-registration.js'
 import {
@@ -32,8 +29,9 @@ import {
     formatToolFailure,
     mapResourceReadError,
     normalizeRfc3339,
+    notifyMutationSubscribers,
 } from './resource-read-errors.js'
-export { attachStdioCloseCleanup, formatToolFailure }
+export { attachStdioCloseCleanup, formatToolFailure, notifyMutationSubscribers }
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -44,53 +42,6 @@ export {
     relaxInputSchemaForMcp,
     relaxOutputSchemaForMcp,
 } from './schema-relaxation.js'
-
-/** Notify resource subscribers after a successful state-mutating tool call. */
-export function notifyMutationSubscribers(
-    toolName: string,
-    toolArgs?: unknown,
-    result?: unknown,
-    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
-): void {
-    const argsRecord = isRecord(toolArgs) ? toolArgs : {}
-    const resultRecord = isRecord(result) ? result : {}
-    if (
-        argsRecord['dry_run'] === true ||
-        resultRecord['simulated'] === true ||
-        resultRecord['dryRun'] === true ||
-        resultRecord['dry_run'] === true
-    ) {
-        return
-    }
-
-    const subMgr = subscriptionManager ?? globalSubscriptionManager
-    const logSubErr = (err: unknown): void => {
-        logger.debug('Subscription notification failed', { error: err })
-    }
-    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
-    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
-
-    const teamWriteSkipped =
-        resultRecord['sharedWithTeam'] === false ||
-        typeof resultRecord['teamSkippedReason'] === 'string'
-    const touchesTeamStore =
-        toolName.startsWith('team_') ||
-        (!teamWriteSkipped &&
-            (argsRecord['share_with_team'] === true ||
-                argsRecord['target'] === 'team' ||
-                argsRecord['target'] === 'both' ||
-                resultRecord['sharedWithTeam'] === true ||
-                (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
-                    resultRecord['sharedWithTeamCount'] > 0) ||
-                (Array.isArray(argsRecord['entries']) &&
-                    argsRecord['entries'].some(
-                        (e) => isRecord(e) && e['share_with_team'] === true
-                    ))))
-    if (touchesTeamStore) {
-        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
-        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
-    }
-}
 
 function resolveDefaultBriefingProject(params: {
     canonicalWs: string | undefined

@@ -2,6 +2,39 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { logger } from '../utils/logger.js'
 import { getBaseUri } from '../handlers/resources/uri-and-fencing.js'
 
+const CANONICAL_BASE_URI_ALIASES: ReadonlyMap<string, string> = new Map([
+    ['memory://journal/recent', 'memory://recent'],
+    ['memory://entries/recent', 'memory://recent'],
+    ['memory://journal/briefing', 'memory://briefing'],
+    ['memory://journal/graph', 'memory://graph'],
+    ['memory://journal/repo-map', 'memory://repo-map'],
+    ['memory://status', 'memory://health'],
+    ['memory://server', 'memory://health'],
+    ['memory://tools', 'memory://help'],
+])
+
+const PREFIX_FAMILY_ROOTS: readonly string[] = [
+    'memory://briefing',
+    'memory://graph',
+    'memory://staleness',
+]
+
+const PREFIX_FAMILY_ROOT_SET = new Set(PREFIX_FAMILY_ROOTS)
+
+function canonicalizeBaseUri(uri: string): string {
+    const base = getBaseUri(uri)
+    return CANONICAL_BASE_URI_ALIASES.get(base) ?? base
+}
+
+function findPrefixFamilyRoot(canonicalBase: string): string | undefined {
+    for (const root of PREFIX_FAMILY_ROOTS) {
+        if (canonicalBase.startsWith(`${root}/`)) {
+            return root
+        }
+    }
+    return undefined
+}
+
 /**
  * Manages MCP resource subscriptions globally for the server.
  * Tracks which transport sessions are subscribed to which resource URIs,
@@ -9,6 +42,7 @@ import { getBaseUri } from '../handlers/resources/uri-and-fencing.js'
  */
 export class SubscriptionManager {
     private static readonly MAX_TRACKED_SESSIONS = 1000
+    private static readonly MAX_TRACKED_URIS = 1000
     private static readonly MAX_SUBSCRIPTIONS_PER_SESSION = 100
 
     // Map of Session ID (or 'stdio') -> McpServer instance
@@ -20,8 +54,11 @@ export class SubscriptionManager {
     // Reverse index: Session ID -> Set of subscribed URI strings
     private sessionUris = new Map<string, Set<string>>()
 
-    // Reverse index: normalized base URI -> Set of subscribed full URI strings
+    // Reverse index: canonicalized base URI -> Set of subscribed full URI strings
     private baseUriToSubUris = new Map<string, Set<string>>()
+
+    // Reverse index: prefix family root (e.g. 'memory://briefing') -> Set of subscribed child URI strings
+    private prefixFamilyToSubUris = new Map<string, Set<string>>()
 
     // Microtask-coalesced pending resource notifications
     private pendingNotificationUris = new Set<string>()
@@ -29,22 +66,44 @@ export class SubscriptionManager {
     private flushScheduled = false
 
     private indexSubscribedUri(uri: string): void {
-        const baseUri = getBaseUri(uri)
-        let urisForBase = this.baseUriToSubUris.get(baseUri)
+        const canonicalBase = canonicalizeBaseUri(uri)
+        let urisForBase = this.baseUriToSubUris.get(canonicalBase)
         if (urisForBase === undefined) {
             urisForBase = new Set<string>()
-            this.baseUriToSubUris.set(baseUri, urisForBase)
+            this.baseUriToSubUris.set(canonicalBase, urisForBase)
         }
         urisForBase.add(uri)
+
+        const familyRoot = findPrefixFamilyRoot(canonicalBase)
+        if (familyRoot !== undefined) {
+            let urisForFamily = this.prefixFamilyToSubUris.get(familyRoot)
+            if (urisForFamily === undefined) {
+                urisForFamily = new Set<string>()
+                this.prefixFamilyToSubUris.set(familyRoot, urisForFamily)
+            }
+            urisForFamily.add(uri)
+        }
     }
 
     private unindexSubscribedUri(uri: string): void {
-        const baseUri = getBaseUri(uri)
-        const urisForBase = this.baseUriToSubUris.get(baseUri)
-        if (urisForBase === undefined) return
-        urisForBase.delete(uri)
-        if (urisForBase.size === 0) {
-            this.baseUriToSubUris.delete(baseUri)
+        const canonicalBase = canonicalizeBaseUri(uri)
+        const urisForBase = this.baseUriToSubUris.get(canonicalBase)
+        if (urisForBase !== undefined) {
+            urisForBase.delete(uri)
+            if (urisForBase.size === 0) {
+                this.baseUriToSubUris.delete(canonicalBase)
+            }
+        }
+
+        const familyRoot = findPrefixFamilyRoot(canonicalBase)
+        if (familyRoot !== undefined) {
+            const urisForFamily = this.prefixFamilyToSubUris.get(familyRoot)
+            if (urisForFamily !== undefined) {
+                urisForFamily.delete(uri)
+                if (urisForFamily.size === 0) {
+                    this.prefixFamilyToSubUris.delete(familyRoot)
+                }
+            }
         }
     }
 
@@ -98,7 +157,7 @@ export class SubscriptionManager {
 
         let sessions = this.subscriptions.get(uri)
         if (!sessions) {
-            if (this.subscriptions.size >= SubscriptionManager.MAX_TRACKED_SESSIONS) {
+            if (this.subscriptions.size >= SubscriptionManager.MAX_TRACKED_URIS) {
                 logger.warning('SubscriptionManager reached maximum tracked URI limit', {
                     module: 'SubscriptionManager',
                 })
@@ -179,11 +238,23 @@ export class SubscriptionManager {
         }
     }
 
+    private hasPotentialSubscribers(uri: string): boolean {
+        if (this.subscriptions.size === 0) return false
+        if (this.subscriptions.has(uri)) return true
+        const canonicalBase = canonicalizeBaseUri(uri)
+        if (this.baseUriToSubUris.has(canonicalBase)) return true
+        if (PREFIX_FAMILY_ROOT_SET.has(canonicalBase) && this.prefixFamilyToSubUris.has(canonicalBase)) {
+            return true
+        }
+        const familyRoot = findPrefixFamilyRoot(canonicalBase)
+        return familyRoot !== undefined && this.baseUriToSubUris.has(familyRoot)
+    }
+
     /**
      * Notifies all subscribed clients that a resource has changed (coalesced per microtask).
      */
     public notifyResourceUpdated(uri: string): Promise<void> {
-        if (this.subscriptions.size === 0) return Promise.resolve()
+        if (!this.hasPotentialSubscribers(uri)) return Promise.resolve()
         this.pendingNotificationUris.add(uri)
         return new Promise<void>((resolve, reject) => {
             this.pendingNotificationWaiters.push({ resolve, reject })
@@ -197,9 +268,7 @@ export class SubscriptionManager {
     }
 
     private collectTargetsForUri(uri: string): [string, Set<string>][] {
-        const baseUri = getBaseUri(uri)
-        const isBriefingRoot = baseUri === 'memory://briefing'
-        const isBriefingSection = baseUri.startsWith('memory://briefing/')
+        const canonicalBase = canonicalizeBaseUri(uri)
         const seenUris = new Set<string>()
         const targets: [string, Set<string>][] = []
         const pushIfActive = (subUri: string, sessions: Set<string>): void => {
@@ -207,32 +276,26 @@ export class SubscriptionManager {
             seenUris.add(subUri)
             targets.push([subUri, sessions])
         }
-        const directSessions = this.subscriptions.get(uri)
-        if (directSessions !== undefined) {
-            pushIfActive(uri, directSessions)
-        }
-        const sameBaseUris = this.baseUriToSubUris.get(baseUri)
-        if (sameBaseUris !== undefined) {
-            for (const subUri of sameBaseUris) {
+        const pushBucket = (subUris: Set<string> | undefined): void => {
+            if (subUris === undefined) return
+            for (const subUri of subUris) {
                 const subSessions = this.subscriptions.get(subUri)
                 if (subSessions !== undefined) pushIfActive(subUri, subSessions)
             }
         }
-        if (isBriefingRoot) {
-            for (const [subBase, subUris] of this.baseUriToSubUris.entries()) {
-                if (!subBase.startsWith('memory://briefing/')) continue
-                for (const subUri of subUris) {
-                    const subSessions = this.subscriptions.get(subUri)
-                    if (subSessions !== undefined) pushIfActive(subUri, subSessions)
-                }
-            }
-        } else if (isBriefingSection) {
-            const rootUris = this.baseUriToSubUris.get('memory://briefing')
-            if (rootUris !== undefined) {
-                for (const subUri of rootUris) {
-                    const subSessions = this.subscriptions.get(subUri)
-                    if (subSessions !== undefined) pushIfActive(subUri, subSessions)
-                }
+
+        const directSessions = this.subscriptions.get(uri)
+        if (directSessions !== undefined) {
+            pushIfActive(uri, directSessions)
+        }
+        pushBucket(this.baseUriToSubUris.get(canonicalBase))
+
+        if (PREFIX_FAMILY_ROOT_SET.has(canonicalBase)) {
+            pushBucket(this.prefixFamilyToSubUris.get(canonicalBase))
+        } else {
+            const familyRoot = findPrefixFamilyRoot(canonicalBase)
+            if (familyRoot !== undefined) {
+                pushBucket(this.baseUriToSubUris.get(familyRoot))
             }
         }
         return targets
