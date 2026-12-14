@@ -113,6 +113,13 @@ function hasCustomGitTreeFlags(args: readonly string[], subIdx: number): boolean
 }
 
 const NATIVE_GIT_DIFF_FLAGS: ReadonlySet<string> = new Set(['--cached', '--staged', '--quiet', '--exit-code', '--name-only', '--name-status']);
+// [INVARIANT]: get-git-history-json.ts defaults to --no-merges and has no merges-only or parent-count filter;
+// rewriting `git log --merges` or parent-count flags would silently invert the query semantics.
+const NATIVE_GIT_LOG_FLAGS: ReadonlySet<string> = new Set(['--merges', '--min-parents', '--max-parents', '--no-min-parents', '--no-max-parents']);
+
+function isNativeGitLogFlag(arg: string): boolean {
+  return NATIVE_GIT_LOG_FLAGS.has(arg) || arg.startsWith('--min-parents=') || arg.startsWith('--max-parents=');
+}
 
 function cwdDiffers(targetCwd: string, explicitCwd: string | undefined): boolean {
   if (explicitCwd !== undefined) return true;
@@ -244,6 +251,7 @@ function collectPrewarmHistoryCandidates(cmd: string, args: readonly string[], s
     }
     if (arg.startsWith('-')) {
       if (cmd === 'diff' && NATIVE_GIT_DIFF_FLAGS.has(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
+      if ((cmd === 'log' || cmd === 'shortlog') && isNativeGitLogFlag(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
       if (checkLogL && isGitLogLineRangeFlag(arg)) return { leaveNative: true, candidates: [], pathCount, rangeCount, sawDotDotRange, ddIdx };
       if (isSeparateValueFlag(arg, cmd)) i += 1;
       continue;

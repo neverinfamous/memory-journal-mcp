@@ -23,6 +23,7 @@ export const HISTORY_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
   '--date', '--exclude', '--encoding', '-O', '--output', '--inter-hunk-context',
   '--pathspec-from-file', '--find-object', '--src-prefix', '--dst-prefix',
   '--line-prefix', '--diff-algorithm', '--decorate-refs', '--decorate-refs-exclude',
+  '--min-parents', '--max-parents',
 ]);
 
 const PAIRED_FLAG_NAME_SET: ReadonlySet<string> = new Set(PAIRED_FLAGS.flatMap(rule => rule.names));
@@ -110,6 +111,7 @@ const GIT_LOG_SEPARATE_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
   '--format', '--diff-context', '--diff-filter', '--date', '--exclude', '--encoding',
   '-O', '--output', '--inter-hunk-context', '--pathspec-from-file', '--find-object',
+  '--min-parents', '--max-parents',
 ]);
 const GIT_BLAME_SEPARATE_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-S', '--since', '--contents', '--date', '--ignore-rev', '--ignore-revs-file',

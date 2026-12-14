@@ -76,6 +76,17 @@ interface ShallowBudget {
 
 const SHALLOW_MAX_DIRS = 48;
 
+function hasRepoRootEntry(entries: readonly Dirent[], dir: string, cache?: PathProbeCache): boolean {
+  const isWin = process.platform === 'win32';
+  for (const entry of entries) {
+    const name = isWin ? entry.name.toLowerCase() : entry.name;
+    if (name !== '.git' && name !== '.agents') continue;
+    if (entry.isFile() || entry.isDirectory()) return true;
+    if (statPathKind(path.join(dir, entry.name), cache) !== null) return true;
+  }
+  return false;
+}
+
 function collectChildMatches(rootDir: string, filename: string, allowDirectories: boolean, cache?: PathProbeCache, budget: ShallowBudget = { visited: 0, max: SHALLOW_MAX_DIRS }, allowSynonyms = true): string[] {
   const matches: string[] = [];
   if (budget.visited >= budget.max) return matches;
@@ -85,7 +96,11 @@ function collectChildMatches(rootDir: string, filename: string, allowDirectories
   for (const entry of getCachedSubdirs(entries, true)) {
     if (budget.visited >= budget.max) break;
     budget.visited += 1;
-    matches.push(...getFileCandidates(path.join(rootDir, entry.name), filename, allowDirectories, true, undefined, true, cache, allowSynonyms));
+    const childDir = path.join(rootDir, entry.name);
+    const childEntries = cachedReaddirSync(childDir, cache);
+    // [INVARIANT]: Never descend across a git repository boundary into a sibling repository.
+    if (childEntries === null || hasRepoRootEntry(childEntries, childDir, cache)) continue;
+    matches.push(...getFileCandidates(childDir, filename, allowDirectories, true, childEntries, true, cache, allowSynonyms));
   }
   return matches;
 }
@@ -138,8 +153,9 @@ function matchNestedSubdir(subDir: string, filename: string, allowDirectories: b
 
 function matchSiblingSubtree(siblingModuleDir: string, parentDir: string, filename: string, allowDirectories: boolean, allowSynonyms: boolean, cache?: PathProbeCache, budget?: ShallowBudget): string | null {
   const subDir = path.join(siblingModuleDir, path.basename(parentDir));
-  if (cachedDirentMap(subDir, cache) === null) return null;
-  const subCandidate = uniqueCandidate(getFileCandidates(subDir, filename, allowDirectories, true, undefined, true, cache, allowSynonyms));
+  const subEntries = cachedReaddirSync(subDir, cache);
+  if (subEntries === null || hasRepoRootEntry(subEntries, subDir, cache)) return null;
+  const subCandidate = uniqueCandidate(getFileCandidates(subDir, filename, allowDirectories, true, subEntries, true, cache, allowSynonyms));
   if (subCandidate !== null) return subCandidate;
   return matchNestedSubdir(subDir, filename, allowDirectories, allowSynonyms, cache, budget);
 }
@@ -181,10 +197,13 @@ function matchGreatGrandparent(parentIsRoot: boolean, grandparentIsRoot: boolean
     let shouldCheckSubtree: boolean;
     if (!isGenericStem || cache?.direntMaps.has(siblingModuleDir) === true || cache?.dirents.has(siblingModuleDir) === true) {
       const sibMap = cachedDirentMap(siblingModuleDir, cache);
-      const subEntry = sibMap?.get(parentBaseKey);
+      if (sibMap === null || ((sibMap.has('.git') || sibMap.has('.agents')) && isRepositoryRoot(siblingModuleDir, cache))) continue;
+      const subEntry = sibMap.get(parentBaseKey);
       shouldCheckSubtree = subEntry !== undefined && (subEntry.isDirectory() || subEntry.isSymbolicLink());
     } else {
-      shouldCheckSubtree = statPathKind(subDir, cache) === 'dir';
+      if (statPathKind(subDir, cache) !== 'dir') continue;
+      if (isRepositoryRoot(siblingModuleDir, cache)) continue;
+      shouldCheckSubtree = true;
     }
     const subtreeFound = shouldCheckSubtree ? matchSiblingSubtree(siblingModuleDir, parentDir, filename, allowDirectories, !isGenericStem, cache, ggBudget) : null;
     if (subtreeFound !== null) {
@@ -252,10 +271,10 @@ function pushShallowFile(matches: string[], dir: string, entryName: string, meta
   if (normalizedEntryKey(stem) === meta.targetNoExt) matches.push(path.join(dir, entryName));
 }
 
-function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowDirectories: boolean, matches: string[], budget: ShallowBudget, cache?: PathProbeCache, skipDir?: string, minFileDepth = 0): void {
+function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowDirectories: boolean, matches: string[], budget: ShallowBudget, cache?: PathProbeCache, skipDir?: string, minFileDepth = 0, preReadEntries?: readonly Dirent[]): void {
   if (depth > 2 || matches.length > 1 || budget.visited >= budget.max) return;
   budget.visited += 1;
-  const entries = cachedReaddirSync(dir, cache);
+  const entries = preReadEntries ?? cachedReaddirSync(dir, cache);
   if (entries === null) return;
   const skipNorm = skipDir !== undefined ? (process.platform === 'win32' ? skipDir.toLowerCase() : skipDir) : undefined;
   const list = depth < minFileDepth ? getCachedSubdirs(entries, true) : entries;
@@ -263,15 +282,30 @@ function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowD
     if (matches.length > 1 || budget.visited >= budget.max) return;
     if (depth >= minFileDepth && isIgnoredEntryName(entry.name, true)) continue;
     if (entry.isDirectory()) {
+      if (depth === 2 && !allowDirectories) continue;
       const fullPath = path.join(dir, entry.name);
       if (skipNorm !== undefined && (process.platform === 'win32' ? fullPath.toLowerCase() : fullPath) === skipNorm) {
         continue;
       }
-      if (allowDirectories && (entry.name.toLowerCase() === meta.loweredFile || normalizedEntryKey(entry.name) === meta.normTarget)) {
+      const dirNameMatches = allowDirectories && (entry.name.toLowerCase() === meta.loweredFile || normalizedEntryKey(entry.name) === meta.normTarget);
+      if (depth === 2) {
+        if (!dirNameMatches) continue;
+        budget.visited += 1;
+        if (isRepositoryRoot(fullPath, cache)) continue;
+        matches.push(fullPath);
+        if (matches.length > 1) return;
+        continue;
+      }
+      const childEntries = cachedReaddirSync(fullPath, cache);
+      if (childEntries === null || hasRepoRootEntry(childEntries, fullPath, cache)) {
+        budget.visited += 1;
+        continue;
+      }
+      if (dirNameMatches) {
         matches.push(fullPath);
         if (matches.length > 1) return;
       }
-      if (depth < 2) scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, budget, cache, undefined, minFileDepth);
+      scanShallow(fullPath, depth + 1, meta, allowDirectories, matches, budget, cache, undefined, minFileDepth, childEntries);
       continue;
     }
     if (depth >= minFileDepth && entry.isFile()) pushShallowFile(matches, dir, entry.name, meta);
