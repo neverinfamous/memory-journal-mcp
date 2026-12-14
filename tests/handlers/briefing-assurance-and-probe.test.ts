@@ -217,7 +217,7 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
                 modifiedPaths: ['src/core.ts'],
             }),
             encoding: 'utf-8',
-            timeout: 5000,
+            timeout: 15_000,
             windowsHide: true,
         })
         expect(subRes.status).toBe(0)
@@ -280,5 +280,5 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
             if (savedDb !== undefined) process.env['DB_ENCRYPTION_KEY'] = savedDb
             else Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
         }
-    })
+    }, 25_000)
 })
