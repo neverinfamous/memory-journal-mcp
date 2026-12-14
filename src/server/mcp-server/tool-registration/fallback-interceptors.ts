@@ -61,7 +61,10 @@ export function resolveKnownFallbackAuditName(
     if (/^memory:\/\//i.test(requestedTool)) {
         return requestedTool
     }
-    if (DUMMY_HEALING_TOOL_NAMES.has(requestedTool)) {
+    if (
+        DUMMY_HEALING_TOOL_NAMES.has(requestedTool) ||
+        projectAliasTarget(requestedTool) !== undefined
+    ) {
         return requestedTool
     }
     return undefined

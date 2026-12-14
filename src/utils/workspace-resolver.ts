@@ -144,6 +144,11 @@ interface NetworkSanitizableScope {
     defaultWorkspaceId?: string | undefined
     defaultProjectNumber?: number | undefined
     allowedIoRoots?: readonly string[] | undefined
+    filterConfig?: unknown
+    briefingConfig?: unknown
+    codemodeInternalFullAccess?: unknown
+    agentHealing?: unknown
+    maxToolInputElements?: unknown
 }
 
 const SANITIZED_SCOPE_CACHE = new WeakMap<
@@ -153,6 +158,11 @@ const SANITIZED_SCOPE_CACHE = new WeakMap<
         reg: unknown
         ws: string | undefined
         proj: number | undefined
+        filterConfig: unknown
+        briefingConfig: unknown
+        codemodeFullAccess: unknown
+        agentHealing: unknown
+        maxElements: unknown
         out: NetworkSanitizableScope
     }
 >()
@@ -180,7 +190,12 @@ export function sanitizeScopeConfigForNetwork(
         cached.roots === config.allowedIoRoots &&
         cached.reg === config.projectRegistry &&
         cached.ws === config.defaultWorkspaceId &&
-        cached.proj === config.defaultProjectNumber
+        cached.proj === config.defaultProjectNumber &&
+        cached.filterConfig === config.filterConfig &&
+        cached.briefingConfig === config.briefingConfig &&
+        cached.codemodeFullAccess === config.codemodeInternalFullAccess &&
+        cached.agentHealing === config.agentHealing &&
+        cached.maxElements === config.maxToolInputElements
     ) {
         return cached.out
     }
@@ -212,6 +227,11 @@ export function sanitizeScopeConfigForNetwork(
         reg: config.projectRegistry,
         ws: config.defaultWorkspaceId,
         proj: config.defaultProjectNumber,
+        filterConfig: config.filterConfig,
+        briefingConfig: config.briefingConfig,
+        codemodeFullAccess: config.codemodeInternalFullAccess,
+        agentHealing: config.agentHealing,
+        maxElements: config.maxToolInputElements,
         out,
     })
     return out

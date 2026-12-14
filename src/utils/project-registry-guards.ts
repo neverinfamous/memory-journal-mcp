@@ -298,17 +298,26 @@ export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry
     }
     const roots = [...allowedIoRoots]
     const out = createNullProtoRecord<T>()
+    let keptAll = true
     for (const key in registry) {
-        if (!Object.hasOwn(registry, key) || REGISTRY_PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) {
+        if (!Object.hasOwn(registry, key)) continue
+        if (REGISTRY_PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) {
+            keptAll = false
             continue
         }
         const val = registry[key]
-        if (val === undefined) continue
+        if (val === undefined) {
+            keptAll = false
+            continue
+        }
         const entryPath = typeof val.path === 'string' ? val.path : ''
-        if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) continue
+        if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) {
+            keptAll = false
+            continue
+        }
         out[key] = val
     }
-    return out
+    return keptAll ? registry : out
 }
 
 /**

@@ -88,7 +88,10 @@ import {
     resolveEffectiveProjectRegistry,
     resolveProjectContext,
     resolveWorkspaceFromFilePath,
+    sanitizeScopeConfigForNetwork,
 } from '../../src/utils/workspace-resolver.js'
+import { isDummyToolAllowedByFilter } from '../../src/handlers/tools/dummy-filter-helpers.js'
+import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { wrapToolHandlerWithInterceptors } from '../../src/handlers/tools/arg-interceptions.js'
 import { createAuditInterceptor } from '../../src/audit/interceptor.js'
 import { activeProjectRegistry as activeWriteRegistry } from '../../src/utils/write-scope.js'
@@ -3976,5 +3979,123 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
                 netRt
             )
         ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+    })
+
+    it('Pass 21: invalidates SANITIZED_SCOPE_CACHE across tool_filter/codemodeInternalFullAccess hot-reloads, maps projectAliasTarget scopes, isolates global admin & decoy prompt audit scope, and preserves camelCase direct-prompt args', () => {
+        const sandboxRoot = path.join(tmpDir, 'p21-sandbox')
+        const sandboxRepo = path.join(sandboxRoot, 'tenant-b')
+        const hostSecretDir = path.join(tmpDir, 'p21-host-secret')
+        fs.mkdirSync(sandboxRepo, { recursive: true })
+        fs.mkdirSync(hostSecretDir, { recursive: true })
+
+        // 1. A-1: pre-sanitized registry preserves object identity, and SANITIZED_SCOPE_CACHE invalidates when filterConfig / codemodeInternalFullAccess mutates in-place
+        const netRt = new ServerRuntime()
+        netRt.networkTransport = true
+        const preSanitizedCfg = {
+            runtime: netRt,
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+            filterConfig: parseToolFilter('codemode'),
+            codemodeInternalFullAccess: true,
+        }
+        expect(sanitizeScopeConfigForNetwork(preSanitizedCfg, netRt)).toBe(preSanitizedCfg)
+
+        const mixedCfg = {
+            runtime: netRt,
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: {
+                'host-secret': { path: hostSecretDir, project_number: 99 },
+                'tenant-b': { path: sandboxRepo, project_number: 19 },
+            },
+            filterConfig: parseToolFilter('codemode'),
+            codemodeInternalFullAccess: true,
+        }
+        const snap1 = sanitizeScopeConfigForNetwork(mixedCfg, netRt)
+        expect(snap1.codemodeInternalFullAccess).toBe(true)
+        expect(snap1.filterConfig?.raw).toBe('codemode')
+        mixedCfg.filterConfig = parseToolFilter('readonly')
+        mixedCfg.codemodeInternalFullAccess = false
+        const snap2 = sanitizeScopeConfigForNetwork(mixedCfg, netRt)
+        expect(snap2).not.toBe(snap1)
+        expect(snap2.codemodeInternalFullAccess).toBe(false)
+        expect(snap2.filterConfig?.raw).toBe('readonly')
+
+        // 2. D-1: projectAliasTarget aliases map cleanly in resolveKnownFallbackAuditName, getRequiredScope, and isDummyToolAllowedByFilter
+        for (const alias of ['mj.projects.getProject', 'find_project', 'projects_list_projects']) {
+            expect(resolveKnownFallbackAuditName(alias, undefined)).toBe(alias)
+            expect(getRequiredScope(alias)).toBe('read')
+            expect(isDummyToolAllowedByFilter(alias, parseToolFilter('full'), true)).toBe(true)
+        }
+
+        // 3. D-2: cms-rem-supervisor & project-setup suppress session bleed; optimize-journal & load-briefing ignore/reject decoy workspace_id overrides
+        netRt.dbScopeConfig = {
+            allowedIoRoots: [sandboxRoot],
+            projectRegistry: { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+        }
+        const pinnedReqCtx = {
+            ephemeralSessionProject: { workspaceId: 'tenant-a', projectNumber: 5 },
+        } as never
+        expect(extractAuditScopeFromPromptArgs('cms-rem-supervisor', {}, pinnedReqCtx, netRt)).toEqual({})
+        expect(extractAuditScopeFromPromptArgs('project-setup', {}, pinnedReqCtx, netRt)).toEqual({})
+        expect(
+            extractAuditScopeFromPromptArgs(
+                'optimize-journal',
+                { workspace_id: 'tenant-a' },
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromPromptArgs(
+                'optimize-journal',
+                { workspace_id: 'unnumbered-ws', project: '19' },
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({})
+        expect(
+            extractAuditScopeFromPromptArgs(
+                'load-briefing',
+                { workspace_id: 'tenant-a', projects: 'tenant-b' },
+                pinnedReqCtx,
+                netRt
+            )
+        ).toEqual({ workspaceId: 'tenant-b', projectNumber: 19 })
+
+        // 4. D-3: healIncomingToolCallParams preserves camelCase prompt arguments and skips resolveProjectNumberFromHint on prompt/projectAliasTarget calls
+        const cmsCall = {
+            name: 'cms-rem-supervisor',
+            arguments: { autoRestore: 'false', lookbackHours: '48', repo: 'tenant-b' } as Record<string, unknown>,
+        }
+        healIncomingToolCallParams(
+            cmsCall,
+            { transport: 'http' },
+            {
+                ...DEFAULT_BRIEFING_CONFIG,
+                projectRegistry: { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+            },
+            true
+        )
+        expect(cmsCall.arguments['autoRestore']).toBe('false')
+        expect(cmsCall.arguments['lookbackHours']).toBe('48')
+        expect(cmsCall.arguments['auto_restore']).toBeUndefined()
+        expect(cmsCall.arguments['workspace_id']).toBeUndefined()
+        expect(cmsCall.arguments['project_number']).toBeUndefined()
+
+        const getPromptCall = {
+            name: 'get_prompt',
+            arguments: { name: 'cms-rem-supervisor', repo: 'tenant-b' } as Record<string, unknown>,
+        }
+        healIncomingToolCallParams(
+            getPromptCall,
+            { transport: 'http' },
+            {
+                ...DEFAULT_BRIEFING_CONFIG,
+                projectRegistry: { 'tenant-b': { path: sandboxRepo, project_number: 19 } },
+            },
+            true
+        )
+        expect(getPromptCall.arguments['workspace_id']).toBeUndefined()
+        expect(getPromptCall.arguments['project_number']).toBeUndefined()
     })
 })

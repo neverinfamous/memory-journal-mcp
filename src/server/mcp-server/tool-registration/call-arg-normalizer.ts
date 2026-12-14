@@ -3,9 +3,10 @@ import {
     DUMMY_FILE_VIEW_TOOL_NAMES,
     DUMMY_GET_PROMPT_TOOL_NAMES,
     DUMMY_GREP_SEARCH_TOOL_NAMES,
-    DUMMY_PROMPT_TOOL_NAMES,
     DUMMY_SQL_EXECUTION_TOOL_NAMES,
+    projectAliasTarget,
 } from '../../../handlers/tools/core/dummy-healing.js'
+import { isPromptDispatchToolName } from '../../../audit/audit-prompt-codemode-scope.js'
 import { applyArgInterceptions } from '../../../handlers/tools/arg-interceptions.js'
 import {
     captureActiveProjectRegistryState,
@@ -53,7 +54,6 @@ const EXECUTE_CODE_TOOL_NAMES = new Set([
     ...DUMMY_SQL_EXECUTION_TOOL_NAMES,
 ])
 const GET_PROMPT_TOOL_NAMES = new Set(DUMMY_GET_PROMPT_TOOL_NAMES)
-const PROMPT_TOOL_NAMES = new Set(DUMMY_PROMPT_TOOL_NAMES)
 
 const ALIASED_LIST_PROJECTS_NAMES = new Set([
     'listProjects',
@@ -232,6 +232,15 @@ const PROJECT_REGISTRY_TOOL_NAMES = new Set([
     'delete_project',
 ])
 
+function shouldSkipProjectHintInjection(toolName: string | undefined): boolean {
+    if (toolName === undefined || toolName === '') return false
+    return (
+        PROJECT_REGISTRY_TOOL_NAMES.has(toolName) ||
+        isPromptDispatchToolName(toolName) ||
+        projectAliasTarget(toolName) !== undefined
+    )
+}
+
 function isServerOptions(
     val: ServerOptions | ServerOptions['projectRegistry'] | undefined
 ): val is ServerOptions {
@@ -247,9 +256,6 @@ export function normalizeAndAliasToolCall(
         return
     }
     const toolName = reqParams.name
-    if (toolName !== undefined && PROMPT_TOOL_NAMES.has(toolName)) {
-        return
-    }
     if (toolName !== undefined && GET_PROMPT_TOOL_NAMES.has(toolName)) {
         const raw = reqParams.arguments
         if (raw['promptName'] !== undefined && raw['prompt_name'] === undefined) {
@@ -259,6 +265,9 @@ export function normalizeAndAliasToolCall(
         }
         return
     }
+    if (toolName !== undefined && isPromptDispatchToolName(toolName)) {
+        return
+    }
     const opaqueKeys = resolveOpaqueTopLevelKeys(toolName)
     const normalized = deepCamelToSnake(reqParams.arguments, 0, opaqueKeys)
     if (!isPlainRecord(normalized)) {
@@ -266,7 +275,7 @@ export function normalizeAndAliasToolCall(
     }
     reqParams.arguments = normalized
     applyToolNameAlias(reqParams, normalized)
-    if (!PROJECT_REGISTRY_TOOL_NAMES.has(reqParams.name ?? '')) {
+    if (!shouldSkipProjectHintInjection(reqParams.name)) {
         const registry = isServerOptions(optionsOrRegistry)
             ? optionsOrRegistry.projectRegistry
             : optionsOrRegistry
@@ -404,7 +413,7 @@ export function healIncomingToolCallParams(
     )
     if (errResp !== undefined) return errResp
     if (isPlainRecord(params.arguments)) {
-        if (!PROJECT_REGISTRY_TOOL_NAMES.has(params.name ?? '')) {
+        if (!shouldSkipProjectHintInjection(params.name)) {
             resolveProjectNumberFromHint(params.arguments, liveBriefing.projectRegistry, isNetwork)
         }
         ALREADY_HEALED_ARGS.add(params.arguments)

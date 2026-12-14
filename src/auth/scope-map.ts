@@ -17,6 +17,7 @@ import {
     DUMMY_FILE_VIEW_TOOL_NAMES,
     DUMMY_DIR_LIST_TOOL_NAMES,
     DUMMY_GREP_SEARCH_TOOL_NAMES,
+    projectAliasTarget,
 } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 
 const DUMMY_SQL_EXEC_SET = new Set<string>(DUMMY_SQL_EXECUTION_TOOL_NAMES)
@@ -267,7 +268,10 @@ export function getRequiredScope(toolName: string): StandardScope {
     if (READ_PROMPT_NAMES.has(trimmedName) || READ_PROMPT_NAMES.has(normalizedPrompt)) {
         return SCOPES.READ
     }
-    if (DUMMY_HEALING_TOOL_NAMES.has(trimmedName)) {
+    if (
+        DUMMY_HEALING_TOOL_NAMES.has(trimmedName) ||
+        projectAliasTarget(trimmedName) !== undefined
+    ) {
         return SCOPES.READ
     }
 

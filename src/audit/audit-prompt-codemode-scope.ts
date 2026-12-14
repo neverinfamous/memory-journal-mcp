@@ -110,14 +110,28 @@ function resolveLoadBriefingProjectsCandidate(
     if (typeof merged['projects'] === 'string' && merged['projects'].trim() !== '') {
         return merged['projects']
     }
-    if (typeof merged['target'] === 'string' && merged['target'].trim() !== '') {
-        return merged['target']
-    }
     const hasNestedArgs = isRecord(rawArgs) && isRecord(rawArgs['arguments'])
-    if (!hasNestedArgs && typeof merged['name'] === 'string' && merged['name'].trim() !== '') {
-        const normName = normalizePromptAliasForScope(merged['name'])
-        if (normName !== 'load-briefing' && normName !== 'briefing') {
-            return merged['name']
+    const isGetPromptEnvelope =
+        hasNestedArgs ||
+        (isRecord(rawArgs) &&
+            PROMPT_NAME_ARG_KEYS.some((k) => {
+                const v = rawArgs[k]
+                if (typeof v !== 'string' || v.trim() === '') return false
+                const norm = normalizePromptAliasForScope(v)
+                return norm === 'load-briefing' || norm === 'briefing'
+            }))
+    if (isGetPromptEnvelope) return undefined
+    for (const k of ['project', 'name', 'target', 'repo', 'workspace'] as const) {
+        const val = merged[k]
+        if (typeof val === 'string' && val.trim() !== '') {
+            if (k === 'name') {
+                const normName = normalizePromptAliasForScope(val)
+                if (normName === 'load-briefing' || normName === 'briefing') continue
+            }
+            return val
+        }
+        if (typeof val === 'number' || typeof val === 'boolean') {
+            return String(val)
         }
     }
     return undefined
@@ -229,10 +243,85 @@ function applyAdversarialTargetOrTopicScope(
     return undefined
 }
 
+function extractOptimizeJournalAuditScope(
+    merged: Record<string, unknown>,
+    reg: Record<string, ProjectRegistryEntry> | undefined
+): RawExtractedAuditScope {
+    const rawProject = merged['project']
+    if (
+        rawProject === undefined ||
+        rawProject === null ||
+        (typeof rawProject === 'string' && rawProject.trim() === '')
+    ) {
+        return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    }
+    if (typeof rawProject !== 'string' && typeof rawProject !== 'number') {
+        return CONFLICT_SCOPE
+    }
+    const trimmed = String(rawProject).trim()
+    const decoyWs = extractRawWorkspaceArgClass(merged, false)
+    const decoyProj = extractRawProjectArgClass(merged, false)
+    const matchedKey = exactRegistryKey(trimmed, reg)
+    if (matchedKey !== undefined) {
+        const regNum = reg?.[matchedKey]?.project_number
+        if (
+            (decoyWs.kind !== 'absent' &&
+                (decoyWs.kind !== 'valid' ||
+                    (exactRegistryKey(decoyWs.workspaceId, reg) ?? decoyWs.workspaceId).toLowerCase() !==
+                        matchedKey.toLowerCase())) ||
+            (decoyProj.kind !== 'absent' &&
+                (decoyProj.kind !== 'valid' || (regNum !== undefined && decoyProj.projectNumber !== regNum)))
+        ) {
+            return CONFLICT_SCOPE
+        }
+        return {
+            workspaceId: matchedKey,
+            ...(regNum !== undefined ? { projectNumber: regNum } : {}),
+            explicitWildcardWorkspace: false,
+            suppressSessionFallback: true,
+        }
+    }
+    if (/^#?[+-]?\d+$/.test(trimmed)) {
+        const num = parsePositiveProjectNumber(trimmed)
+        if (num === undefined) return CONFLICT_SCOPE
+        const ws = uniqueWorkspaceForProject(num, reg)
+        if (
+            (decoyWs.kind !== 'absent' &&
+                (decoyWs.kind !== 'valid' ||
+                    (exactRegistryKey(decoyWs.workspaceId, reg) ?? decoyWs.workspaceId).toLowerCase() !==
+                        ws?.toLowerCase())) ||
+            (decoyProj.kind !== 'absent' &&
+                (decoyProj.kind !== 'valid' || decoyProj.projectNumber !== num))
+        ) {
+            return CONFLICT_SCOPE
+        }
+        return {
+            ...(ws !== undefined ? { workspaceId: ws } : {}),
+            projectNumber: num,
+            explicitWildcardWorkspace: false,
+            suppressSessionFallback: true,
+        }
+    }
+    const cls = classifyAuditWorkspaceString(trimmed)
+    if (cls === 'invalid' || cls === 'blank') return CONFLICT_SCOPE
+    if (cls === 'wildcard') return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    if (
+        decoyWs.kind !== 'absent' &&
+        (decoyWs.kind !== 'valid' || decoyWs.workspaceId.toLowerCase() !== cls.workspaceId.toLowerCase())
+    ) {
+        return CONFLICT_SCOPE
+    }
+    return {
+        workspaceId: cls.workspaceId,
+        ...(decoyProj.kind === 'valid' ? { projectNumber: decoyProj.projectNumber } : {}),
+        explicitWildcardWorkspace: false,
+        suppressSessionFallback: true,
+    }
+}
+
 function applyPromptRegistryPairing(
     effectiveName: string,
     reg: Record<string, ProjectRegistryEntry> | undefined,
-    hasNoArgs: boolean,
     state: {
         workspaceId: string | undefined
         projectNumber: number | undefined
@@ -259,13 +348,7 @@ function applyPromptRegistryPairing(
             state.suppress = true
         }
     }
-    if (effectiveName === 'optimize-journal') {
-        if (hasNoArgs) return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
-        if (state.workspaceId === undefined && state.projectNumber !== undefined && !state.suppress) {
-            state.workspaceId = uniqueWorkspaceForProject(state.projectNumber, reg)
-        }
-        state.suppress = true
-    } else if (state.workspaceId === undefined && state.projectNumber !== undefined && !state.suppress) {
+    if (state.workspaceId === undefined && state.projectNumber !== undefined && !state.suppress) {
         const matchedWs = uniqueWorkspaceForProject(state.projectNumber, reg)
         if (matchedWs !== undefined) {
             state.workspaceId = matchedWs
@@ -284,9 +367,26 @@ export function extractRawPromptAuditScope(
 ): RawExtractedAuditScope {
     const canonical = normalizePromptAliasForScope(promptName)
     const effectiveName = canonical === 'briefing' ? 'load-briefing' : canonical
+    if (effectiveName === 'cms-rem-supervisor' || effectiveName === 'project-setup') {
+        return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
+    }
     const merged = mergeOuterAndNestedPromptArgs(rawArgs)
     if (merged === 'conflict') return CONFLICT_SCOPE
     const reg = resolveEffectiveProjectRegistry(undefined, runtime)
+    if (effectiveName === 'optimize-journal') {
+        return extractOptimizeJournalAuditScope(merged, reg)
+    }
+    if (effectiveName === 'load-briefing') {
+        const projectsRaw = resolveLoadBriefingProjectsCandidate(rawArgs, merged)
+        if (projectsRaw !== undefined) {
+            const projectsScope = extractLoadBriefingProjectsScope(projectsRaw, undefined, reg)
+            if (projectsScope !== undefined) return projectsScope
+        }
+        const hasDecoyScope =
+            extractRawWorkspaceArgClass(merged, false).kind !== 'absent' ||
+            extractRawProjectArgClass(merged, false).kind !== 'absent'
+        return { explicitWildcardWorkspace: false, suppressSessionFallback: hasDecoyScope }
+    }
     const wsClass = extractRawWorkspaceArgClass(merged, true)
     const projClass = extractRawProjectArgClass(merged, true)
     const state = {
@@ -299,19 +399,7 @@ export function extractRawPromptAuditScope(
             projClass.kind === 'invalid' ||
             (wsClass.kind === 'valid' && wsClass.overlong === true),
     }
-    if (effectiveName === 'load-briefing' && wsClass.kind === 'absent') {
-        const projectsRaw = resolveLoadBriefingProjectsCandidate(rawArgs, merged)
-        if (projectsRaw !== undefined) {
-            const projectsScope = extractLoadBriefingProjectsScope(projectsRaw, state.projectNumber, reg)
-            if (projectsScope !== undefined) return projectsScope
-        }
-    }
-    const pairOut = applyPromptRegistryPairing(
-        effectiveName,
-        reg,
-        wsClass.kind === 'absent' && projClass.kind === 'absent',
-        state
-    )
+    const pairOut = applyPromptRegistryPairing(effectiveName, reg, state)
     if (pairOut !== undefined) return pairOut
     const advConflict = applyAdversarialTargetOrTopicScope(effectiveName, merged, reg, state)
     if (advConflict !== undefined) return advConflict
