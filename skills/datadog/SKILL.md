@@ -1,9 +1,9 @@
 ---
 name: datadog
 metadata:
-  version: "3.1.0"
+  version: "3.2.0"
   tags: "agent-skill"
-compatibility: "pup CLI (v3.0.1+ recommended), Node.js 22+ for npx @datadog/pup, Docker"
+compatibility: "pup CLI (v3.2.3+ recommended), Node.js 22+ for npx @datadog/pup, Docker"
 description: |
   Datadog monitoring, dashboards, APM, logs, RUM, SLOs, Audit Trail, downtimes, Agent integration configs, and `pup` CLI workflows, including the Datadog dashboards and OpenMetrics integration shipped with memory-journal-mcp. Use when working with Datadog resources, `DD_API_KEY`, `pup`, Datadog app URLs, or Datadog container integrations. Do NOT trigger for generic observability/tracing without Datadog explicitly mentioned (use opentelemetry instead).
 references:
@@ -50,15 +50,15 @@ Run `pup --version` and `pup <command> --help` before assuming subcommand syntax
 | Search error logs | `pup logs search --query "status:error" --from 1h` |
 | List / diff monitors | `pup monitors list` / `pup monitors diff <id> monitor.json` |
 | Schedule downtime | `pup downtime create --file downtime.json` |
-| Live dashboard URL (`v2.x`) | `pup dashboards url <id> --from now-1h --to now --live true` |
+| Live dashboard URL (`v2.x+`) | `pup dashboards url <id> --from now-1h --to now --live true` |
 | Slow traces (`@duration` in ns: `500ms = 500000000`) | `pup traces search --query "service:<svc> @duration:>500000000" --from 1h` |
 | Query metrics | `pup metrics query --query "avg:system.cpu.user{*}"` |
 | Audit logs & auth status | `pup audit-logs search --query "@action:deleted" --from 24h` / `pup auth status` |
 
-- **Core Flags**: `-o json`, `--jq "<expr>"`, `--org <name>`, `--read-only` (blocks create/update/delete), `--no-agent`, `--trust-site`, and `-y` / `--yes`.
+- **Core Flags**: `-o json`, `--jq "<expr>"`, `--org <name>`, `--read-only` (blocks create/update/delete), `--no-agent`, `--trust-site`, and `-y` / `--yes` (`v3.2.0+` adds `--enable-pii-redaction` / `PUP_ENABLE_PII_REDACTION` / `DD_ENABLE_PII_REDACTION=true` / `enable_pii_redaction: true` in `config.yaml` to redact PII/secrets via `flare-redact` before `--jq` and output formatting).
 - **Auth Lifecycle**: `pup auth login [--site <site>] [--org <name>]`, `pup auth status`, `pup auth refresh`, `pup auth test` (tokens last ~1h; `401` triggers refresh, `403` means a missing scope such as `--extra-scopes`).
 - **Cost Cloud Configs**: Always use `pup costs datadog <aws|azure|gcp>-config ...` (`cost` is an alias of `costs`; omitting `datadog` is invalid).
-- **Distribution & `v2.7–v3.0.1` Changes**: `pup` ships via npm (`npx @datadog/pup`, requires **Node.js 22+**) alongside WASI and browser WASM artifacts. Recent releases add shared `--output markdown` (`v2.7.3`), `--read-only` blocking `clone` and unauthenticated local discovery (`v2.7.4`), `usage monthly-resources` (`v2.7.5`), and v2 AWS integration API (`v3.0.0`). **`v3.0.0` breaks `pup notebooks`**: legacy cell JSON payloads and `--markdown` flags are rejected (`update` is metadata-only, appending moved to `pup notebooks append`, and content commands use Markdown `--file` + `--output markdown`).
+- **Distribution & `v2.7–v3.2.3` Changes**: `pup` ships via npm (`npx @datadog/pup`, requires **Node.js 22+**) alongside WASI and browser WASM artifacts. `v2.7.x`–`v3.0.0` added shared `--output markdown`, `--read-only` blocking `clone`, unauthenticated local discovery, `usage monthly-resources`, v2 AWS integration API, and a **breaking `pup notebooks` rewrite** (legacy cell JSON payloads and `--markdown` flags rejected; `update` is metadata-only, appending moved to `pup notebooks append`, content commands use Markdown `--file` + `--output markdown`). `v3.0.2`–`v3.2.3` added opt-in `--enable-pii-redaction` (`v3.2.0`), `pup notebooks open`/`editor` (`v3.2.2`), `pup inference benchmarks` (`v3.1.0`), stable RUM session timeseries (`v3.0.4`), Profiling API (`v3.2.2`), Live Debugger line probes (`v3.2.1`), IDP multi-hop includes & `kind_counts` (`v3.2.2`–`v3.2.3`), `has_more_results` parity (`v3.2.2`), action connection/app-key-registration (`v3.0.3`), dynamic zsh completions (`v3.1.0`), and updated default OAuth scopes.
 
 ## 2. Dashboard Management
 
@@ -73,7 +73,7 @@ pup dashboards get <id> --read-only -o json --jq '{title, description, widgets, 
 ### Upload Pattern & `$scope` Safety
 
 ```bash
-pup dashboards diff <id> dashboard.json      # Preview diff (v2.x)
+pup dashboards diff <id> dashboard.json      # Preview diff (v2.x+)
 pup dashboards update <id> --file dashboard.json -y
 ```
 
