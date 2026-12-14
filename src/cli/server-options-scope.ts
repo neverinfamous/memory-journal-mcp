@@ -231,7 +231,7 @@ export function resolveStartupProjectRegistry(
         if (filteredPre !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(filteredPre)
         return {
             projectRegistry: filteredPre,
-            cliEnvProjectRegistry: filteredPre,
+            cliEnvProjectRegistry: rawPre,
             unfilteredProjectRegistry: rawPre,
         }
     }
@@ -259,7 +259,6 @@ export function resolveStartupProjectRegistry(
         return validateProjectRegistryObject(resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'))
     }, undefined)
     const projectRegistry = filterHttp(rawProjectRegistry)
-    const filteredCliEnv = filterHttp(hasCliOrEnvReg ? cliEnvRegistry : rawProjectRegistry)
     if (projectRegistry !== undefined) {
         envUpdates['PROJECT_REGISTRY'] = JSON.stringify(projectRegistry)
     } else if (isHttp && rawProjectRegistry !== undefined) {
@@ -267,7 +266,7 @@ export function resolveStartupProjectRegistry(
     }
     return {
         projectRegistry,
-        cliEnvProjectRegistry: filteredCliEnv,
+        cliEnvProjectRegistry: hasCliOrEnvReg ? cliEnvRegistry : undefined,
         unfilteredProjectRegistry: rawProjectRegistry,
     }
 }

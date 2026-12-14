@@ -7,7 +7,7 @@ import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
     readFileDefaultWorkspaceEntry,
-} from '../../../utils/config-manager-baselines.js'
+} from '../../../utils/config-manager-helpers.js'
 import {
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,

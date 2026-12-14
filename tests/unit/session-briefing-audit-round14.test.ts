@@ -26,7 +26,7 @@ import {
     type BriefingConfig,
 } from '../../src/handlers/resources/briefing-config.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
-import { resolveReloadedCodemode } from '../../src/utils/config-manager-reload-codemode.js'
+import { resolveReloadedCodemode } from '../../src/utils/config-manager-helpers.js'
 
 describe('Session Briefing Audit — Round 14', () => {
     let tmpDir: string

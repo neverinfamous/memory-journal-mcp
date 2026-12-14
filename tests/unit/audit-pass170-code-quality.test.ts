@@ -22,7 +22,7 @@ import { resolveProjectContextWithRegistry } from '../../src/utils/workspace-res
 import {
     resolveReloadedCodemode,
     resolveReloadedToolFilter,
-} from '../../src/utils/config-manager-reload-codemode.js'
+} from '../../src/utils/config-manager-helpers.js'
 import { logger } from '../../src/utils/logger.js'
 import { isModelCachedOnDiskAsync } from '../../src/vector/vector-search-manager/model-cache.js'
 import { skillsResource } from '../../src/handlers/resources/core/utilities-skills.js'

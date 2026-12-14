@@ -17,7 +17,7 @@ import { resolveMcpCreateWorkspaceScope } from '../../src/server/mcp-server/tool
 import { syncLiveHandlerConfig } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
 import { registerConfigChangeListener } from '../../src/server/mcp-server/server-lifecycle-helpers.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
-import { resolveReloadedCodemode } from '../../src/utils/config-manager-reload.js'
+import { resolveReloadedCodemode } from '../../src/utils/config-manager-helpers.js'
 import { WorkerSandboxPool } from '../../src/codemode/worker-sandbox-pool.js'
 import { normalizeGenericFieldAliases } from '../../src/codemode/normalizers/generic-field-aliases.js'
 import { applyBatchAndMutationInterceptions } from '../../src/codemode/normalizers/batch-mutation-interceptions.js'

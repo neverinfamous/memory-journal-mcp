@@ -5,6 +5,7 @@
 
 import type { BriefingConfig } from '../handlers/resources/briefing-config.js'
 import {
+    areProjectRegistriesEqual,
     BRIEFING_CONFIG_KEY_MAP,
     buildDefaultBriefingBaseline,
     parseBriefingConfigValue,
@@ -241,7 +242,10 @@ function resolveInitialCliInputs(
             ? explicitCliEnvBaseline.projectRegistry
             : disk.unfilteredProjectRegistry !== undefined
               ? initialConfig.briefingConfig.projectRegistry !== undefined &&
-                initialConfig.briefingConfig.projectRegistry !== disk.unfilteredProjectRegistry
+                !areProjectRegistriesEqual(
+                    initialConfig.briefingConfig.projectRegistry,
+                    disk.unfilteredProjectRegistry
+                )
                   ? initialConfig.briefingConfig.projectRegistry
                   : undefined
               : initialConfig.briefingConfig.projectRegistry

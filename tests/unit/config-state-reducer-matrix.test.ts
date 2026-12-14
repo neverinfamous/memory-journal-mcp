@@ -9,7 +9,12 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as crypto from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { buildServerOptions } from '../../src/cli/server-options-builder.js'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
+import { initConfigAndStartupJobs } from '../../src/server/mcp-server/initialization-config.js'
+import { ConfigResolver } from '../../src/utils/config-resolver.js'
+import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import {
     createInitialConfigState,
     parseStructuralDiskRegistry,
@@ -516,5 +521,64 @@ describe('Pure 3-Layer ConfigState Reducer Matrix (300-case / 10-invariant oracl
         })
         expect(deriveEffectiveConfig(reloaded.nextState).dynamicConfig.briefingConfig.defaultWorkspaceId).toBe('beta')
         expect(deriveEffectiveConfig(reloaded.nextState).dynamicConfig.briefingConfig.defaultProjectNumber).toBe(11)
+    })
+
+    it('F10 end-to-end HTTP boot: buildServerOptions -> initConfigAndStartupJobs preserves unfiltered CLI host projects inside ConfigManager while keeping ServerOptions filtered', async () => {
+        const cliCmd = {
+            name: () => 'serve',
+            getOptionValueSource: (k: string) =>
+                k === 'transport' || k === 'allowedIoRoots' || k === 'projectRegistry' || k === 'db'
+                    ? 'cli'
+                    : undefined,
+        }
+        const cliOpts = {
+            transport: 'http',
+            allowedIoRoots: [sandboxRoot],
+            db: ':memory:',
+            projectRegistry: JSON.stringify({
+                'cli-host': { path: hostDir, project_number: 99 },
+                alpha: { path: sandboxA, project_number: 10 },
+            }),
+            dumpConfig: true,
+        }
+        const resolver = new ConfigResolver(cliCmd, cliOpts, undefined, {
+            skipConfigFile: true,
+            skipEnvFiles: true,
+        })
+        const errors: string[] = []
+        const built = buildServerOptions(resolver, cliOpts, cliCmd, errors)
+        expect(errors).toEqual([])
+        // ServerOptions & briefingConfig remain strictly network-filtered (zero host path egress)
+        expect(Object.keys(built.serverOptions.projectRegistry ?? {})).toEqual(['alpha'])
+        expect(built.serverOptions.briefingConfig?.projectRegistry?.['cli-host']).toBeUndefined()
+
+        const db = new DatabaseAdapter(':memory:')
+        await db.initialize()
+        const runtime = new ServerRuntime()
+        runtime.networkTransport = true
+        try {
+            const { configManager, effectiveOptions } = await initConfigAndStartupJobs({
+                options: built.serverOptions,
+                db,
+                runtime,
+                allowedIoRoots: [sandboxRoot],
+            })
+            try {
+                expect(Object.keys(effectiveOptions.projectRegistry ?? {})).toEqual(['alpha'])
+                expect(configManager.getConfig().briefingConfig.projectRegistry?.['cli-host']).toBeUndefined()
+                expect(configManager.hasRestrictedNetworkProjectKey('cli-host')).toBe(true)
+                expect(configManager.findHiddenNetworkScopeConflict('cli-host', 99)).toEqual({
+                    kind: 'workspace_id',
+                })
+                expect(configManager.findHiddenNetworkScopeConflict(undefined, 99)).toEqual({
+                    kind: 'project_number',
+                    projectNumber: 99,
+                })
+            } finally {
+                configManager.close()
+            }
+        } finally {
+            db.close()
+        }
     })
 })

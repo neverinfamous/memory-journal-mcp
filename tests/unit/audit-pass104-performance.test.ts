@@ -13,7 +13,7 @@ import { applyGithubAndBackupInterceptions } from '../../src/codemode/normalizer
 import { validateSandboxCode } from '../../src/codemode/security.js'
 import { DEFAULT_SECURITY_CONFIG } from '../../src/codemode/types.js'
 import { isFilterEffectivelyReadOnly, parseToolFilter } from '../../src/filtering/tool-filter.js'
-import { applyReloadedBriefingScope } from '../../src/utils/config-manager-reload.js'
+import { applyReloadedBriefingScope } from '../../src/utils/config-manager-helpers.js'
 import { requestContextStorage, type RequestContext } from '../../src/utils/request-context.js'
 import { clearActiveSessionProject } from '../../src/utils/workspace-resolver-session.js'
 import { callTool } from '../../src/handlers/tools/index.js'

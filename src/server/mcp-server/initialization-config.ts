@@ -25,7 +25,6 @@ function buildStartupCliEnvBaseline(
     rawToolFilter: string | undefined,
     validDefaultWs: string | undefined,
     validDefaultProj: number | undefined,
-    filteredOptRegistry: ServerOptions['projectRegistry'],
     registryAllowedRoots: readonly string[] | undefined
 ): ServerOptions['cliEnvBaseline'] {
     const isNetwork = registryAllowedRoots !== undefined
@@ -53,7 +52,9 @@ function buildStartupCliEnvBaseline(
             ...options.cliEnvBaseline,
             defaultWorkspaceId: strippedBase.defaultWorkspaceId,
             defaultProjectNumber: strippedBase.defaultProjectNumber,
-            ...(filteredBaseReg !== undefined ? { projectRegistry: filteredBaseReg } : {}),
+            ...(options.cliEnvBaseline.projectRegistry !== undefined
+                ? { projectRegistry: options.cliEnvBaseline.projectRegistry }
+                : {}),
             ...(options.briefingOverrides !== undefined &&
             options.cliEnvBaseline.briefingOverrides === undefined
                 ? { briefingOverrides: options.briefingOverrides }
@@ -68,7 +69,7 @@ function buildStartupCliEnvBaseline(
             ...(validDefaultProj !== undefined
                 ? { defaultProjectNumber: validDefaultProj }
                 : {}),
-            ...(filteredOptRegistry !== undefined ? { projectRegistry: filteredOptRegistry } : {}),
+            ...(options.projectRegistry !== undefined ? { projectRegistry: options.projectRegistry } : {}),
             ...(options.briefingOverrides !== undefined
                 ? { briefingOverrides: options.briefingOverrides }
                 : {}),
@@ -121,7 +122,6 @@ function createServerConfigManager(
         rawToolFilter,
         validDefaultWs,
         strippedOpt.defaultProjectNumber,
-        filteredOptRegistry,
         registryAllowedRoots
     )
 

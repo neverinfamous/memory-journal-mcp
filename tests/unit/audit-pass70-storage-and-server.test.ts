@@ -13,7 +13,7 @@ import { readNestedQuerySearch } from '../../src/codemode/worker/nested-exec-pay
 import { passMetadataFilters } from '../../src/handlers/tools/search/team-search-helpers.js'
 import { visualizeAction } from '../../src/cli/commands/visualize.js'
 import { listBoundedDirectoryEntries } from '../../src/handlers/tools/core/dummy-healing/fs-view-helpers.js'
-import { readBriefingConfigEntry as readFromBaselines } from '../../src/utils/config-manager-baselines.js'
+import { readBriefingConfigEntry as readFromBaselines } from '../../src/utils/config-manager-layers.js'
 import { readBriefingConfigEntry as readFromHelpers } from '../../src/utils/config-manager-helpers.js'
 import * as auditQueryHelpers from '../../src/audit/audit-query-helpers.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'

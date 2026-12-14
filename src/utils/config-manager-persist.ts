@@ -16,17 +16,14 @@ import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
     readFileDefaultWorkspaceEntry,
-    type BriefingConfigurableKey,
     type DynamicConfig,
-} from './config-manager-helpers.js'
+} from './config-manager-types.js'
+import type {
+    PersistProvenanceFlags,
+    ProtectedNetworkDiskScopeInfo,
+} from './config-manager-update-reducer.js'
 
-export interface PersistProvenanceFlags {
-    toolFilter: boolean
-    codemode: boolean
-    defaultWorkspaceId: boolean
-    defaultProjectNumber: boolean
-    briefingKeys: ReadonlySet<BriefingConfigurableKey>
-}
+export type { PersistProvenanceFlags, ProtectedNetworkDiskScopeInfo }
 
 function extractRawDiskRegistryForGuard(
     rawRegistry: unknown
@@ -43,12 +40,6 @@ function extractRawDiskRegistryForGuard(
         }
     }
     return out
-}
-
-export interface ProtectedNetworkDiskScopeInfo {
-    protected: boolean
-    diskWs: string | undefined
-    diskProj: number | undefined
 }
 
 /**

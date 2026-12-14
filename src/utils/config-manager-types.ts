@@ -267,6 +267,54 @@ export function buildDefaultBriefingBaseline(): BriefingBaselineMap {
     }
 }
 
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function resolveStructuralEntryNum(entry: StructuralRegistryEntry): number | undefined {
+    if (typeof entry.project_number === 'number') return entry.project_number
+    return typeof entry.id === 'number' ? entry.id : undefined
+}
+
+function areStringArraysEqual(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+    if (a === b) return true
+    if (a === undefined || b === undefined) return false
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false
+    }
+    return true
+}
+
+/**
+ * Deterministic structural comparison over own non-prototype keys (`path`, `project_number ?? id`,
+ * `description`, `audit_profile`) without `JSON.stringify` allocation or key-order sensitivity.
+ */
+export function areProjectRegistriesEqual(
+    a: Readonly<Record<string, StructuralRegistryEntry>> | undefined,
+    b: Readonly<Record<string, StructuralRegistryEntry>> | undefined
+): boolean {
+    if (a === b) return true
+    if (a === undefined || b === undefined) return false
+    let aCount = 0
+    for (const k in a) {
+        if (!Object.hasOwn(a, k) || PROTO_KEYS.has(k)) continue
+        aCount++
+        if (!Object.hasOwn(b, k)) return false
+        const va = a[k]
+        const vb = b[k]
+        if (va === vb) continue
+        if (va === undefined || vb === undefined) return false
+        if (va.path !== vb.path) return false
+        if (resolveStructuralEntryNum(va) !== resolveStructuralEntryNum(vb)) return false
+        if (va.description !== vb.description) return false
+        if (!areStringArraysEqual(va.audit_profile, vb.audit_profile)) return false
+    }
+    let bCount = 0
+    for (const k in b) {
+        if (Object.hasOwn(b, k) && !PROTO_KEYS.has(k)) bCount++
+    }
+    return aCount === bCount
+}
+
 export function sanitizeValidWorkspaceString(raw: unknown): string | undefined {
     if (typeof raw !== 'string') return undefined
     const trimmed = raw.trim()
