@@ -221,6 +221,15 @@ function reconcileReloadedScopeSources(
             nextWs = matchesCliProj ? { kind: 'baseline' } : { kind: 'cleared' }
         }
     }
+    if (projActivelyChanged && effProjState === 'absent' && effWsState === 'valid' && nextWs.kind === 'disk' && strippedWs !== undefined) {
+        const matchesCliWs =
+            state.cliEnv.unfilteredScope.workspaceId?.trim().toLowerCase() === strippedWs.toLowerCase()
+        nextProj = matchesCliWs ? { kind: 'baseline' } : { kind: 'cleared' }
+    }
+    if (wsActivelyChanged && effWsState === 'absent' && effProjState === 'valid' && nextProj.kind === 'disk' && strippedProj !== undefined) {
+        const matchesCliProj = state.cliEnv.unfilteredScope.projectNumber === strippedProj
+        nextWs = matchesCliProj ? { kind: 'baseline' } : { kind: 'cleared' }
+    }
     if (effWsState === 'absent' && effProjState === 'absent') {
         if (nextWs.kind === 'cleared') nextWs = { kind: 'baseline' }
         if (nextProj.kind === 'cleared') nextProj = { kind: 'baseline' }

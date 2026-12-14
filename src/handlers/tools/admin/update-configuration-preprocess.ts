@@ -259,7 +259,14 @@ export function unwrapAndNormalizeConfigLayers(rawObj: Record<string, unknown>):
 
     const merged: Record<string, unknown> = { ...normalizedNested }
     for (const [k, v] of Object.entries(normalizedTop)) {
-        if (v !== undefined) merged[k] = v
+        if (v !== undefined) {
+            Object.defineProperty(merged, k, {
+                value: v,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            })
+        }
     }
     return merged
 }

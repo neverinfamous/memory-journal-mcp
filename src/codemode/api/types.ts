@@ -171,11 +171,15 @@ export function syncDiskTopLevelDefaultsAndValidate(
     for (const [k, v] of Object.entries(fullNextRegistry)) {
         if (PROTO_KEYS.has(k) || isForbiddenProjectKey(k) || !isRecord(v)) continue
         const auditProfile = parseAuditProfileArray(v['audit_profile'])
+        const projNum =
+            typeof v['project_number'] === 'number'
+                ? v['project_number']
+                : typeof v['id'] === 'number'
+                  ? v['id']
+                  : undefined
         typedFull[k] = {
             path: typeof v['path'] === 'string' ? v['path'] : '',
-            ...(typeof v['project_number'] === 'number'
-                ? { project_number: v['project_number'] }
-                : {}),
+            ...(projNum !== undefined ? { project_number: projNum } : {}),
             ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
         }
     }
@@ -205,11 +209,15 @@ export function toGuardRegistry(
     const out = createNullProtoRecord<{ path?: string; project_number?: number }>()
     for (const [k, v] of Object.entries(registry)) {
         if (isRecord(v)) {
+            const projNum =
+                typeof v['project_number'] === 'number'
+                    ? v['project_number']
+                    : typeof v['id'] === 'number'
+                      ? v['id']
+                      : undefined
             out[k] = {
                 ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
-                ...(typeof v['project_number'] === 'number'
-                    ? { project_number: v['project_number'] }
-                    : {}),
+                ...(projNum !== undefined ? { project_number: projNum } : {}),
             }
         }
     }

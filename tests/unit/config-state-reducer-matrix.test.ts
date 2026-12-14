@@ -12,9 +12,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ProtocolError } from '@modelcontextprotocol/server'
 import { buildServerOptions } from '../../src/cli/server-options-builder.js'
 import { createRegisterProjectFn, createUpdateProjectFn } from '../../src/codemode/api/project-registry-ops.js'
+import { toGuardRegistry } from '../../src/codemode/api/types.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
 import { readResource } from '../../src/handlers/resources/index.js'
+import { updateConfigurationSchema } from '../../src/handlers/tools/admin/update_configuration.js'
 import { initConfigAndStartupJobs } from '../../src/server/mcp-server/initialization-config.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
@@ -682,5 +684,35 @@ describe('Pure 3-Layer ConfigState Reducer Matrix (300-case / 10-invariant oracl
             cm.close()
             db.close()
         }
+    })
+
+    it('Pass 1/2 confirmation fixes (A1-1, A1-2, A2-1, CODEMODE_REG-1): roots-only baseline, single-field disk delete isolation, __proto__ strict rejection, and legacy id guard', () => {
+        // A1-1: roots-only `{ registryAllowedRoots }` preserves programmatic rawToolFilter / scope
+        const rootsOnly = createInitialConfigState(
+            baseDynamic({ rawToolFilter: 'codemode', briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, defaultWorkspaceId: 'alpha' } }),
+            { briefingEntries: 4 },
+            { registryAllowedRoots: [sandboxRoot] }
+        )
+        expect(rootsOnly.cliEnv.rawToolFilter).toBe('codemode')
+        expect(rootsOnly.cliEnv.unfilteredScope.workspaceId).toBe('alpha')
+
+        // A1-2: deleting only defaultProjectNumber on disk while defaultWorkspaceId stays on disk does NOT bleed CLI defaultProjectNumber
+        const withCliAndDisk = createInitialConfigState(
+            baseDynamic({ briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, defaultWorkspaceId: 'beta', defaultProjectNumber: 11 } }),
+            { defaultWorkspaceId: 'beta', defaultProjectNumber: 11 },
+            { defaultWorkspaceId: 'alpha', defaultProjectNumber: 10 }
+        )
+        const switchedToDisk = reduceFileReload(withCliAndDisk, { defaultWorkspaceId: 'gamma', defaultProjectNumber: 22 }).nextState
+        const deletedProjOnly = reduceFileReload(switchedToDisk, { defaultWorkspaceId: 'gamma' }).nextState
+        expect(deriveEffectiveConfig(deletedProjOnly).dynamicConfig.briefingConfig.defaultWorkspaceId).toBe('gamma')
+        expect(deriveEffectiveConfig(deletedProjOnly).dynamicConfig.briefingConfig.defaultProjectNumber).toBeUndefined()
+
+        // A2-1: top-level own __proto__ alongside nested config stays an own key and fails Zod .strict()
+        const protoPayload = JSON.parse('{"config":{"briefing_entries":4},"__proto__":{"polluted":true}}') as unknown
+        expect(() => updateConfigurationSchema.parse(protoPayload)).toThrow()
+
+        // CODEMODE_REG-1: toGuardRegistry honors legacy id on visible disk entries
+        const guard = toGuardRegistry({ legacy: { path: sandboxA, id: 42 } })
+        expect(guard['legacy']?.project_number).toBe(42)
     })
 })

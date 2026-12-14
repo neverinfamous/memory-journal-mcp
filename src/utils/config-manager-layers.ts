@@ -227,43 +227,45 @@ function resolveInitialCliInputs(
     cliWs: string | undefined
     cliProj: number | undefined
 } {
-    const toolFilterFromFile =
-        explicitCliEnvBaseline !== undefined
-            ? explicitCliEnvBaseline.rawToolFilter === undefined && initialConfig.rawToolFilter !== undefined
-            : disk.toolFilter !== undefined && initialConfig.rawToolFilter === disk.toolFilter
-    const cliRawToolFilter =
-        explicitCliEnvBaseline !== undefined
-            ? explicitCliEnvBaseline.rawToolFilter
-            : toolFilterFromFile
-              ? undefined
-              : initialConfig.rawToolFilter
-    const cliUnfilteredReg: Record<string, StructuralRegistryEntry> | undefined =
-        explicitCliEnvBaseline !== undefined
-            ? explicitCliEnvBaseline.projectRegistry
-            : disk.unfilteredProjectRegistry !== undefined
-              ? initialConfig.briefingConfig.projectRegistry !== undefined &&
-                !areProjectRegistriesEqual(
-                    initialConfig.briefingConfig.projectRegistry,
-                    disk.unfilteredProjectRegistry
-                )
-                  ? initialConfig.briefingConfig.projectRegistry
-                  : undefined
-              : initialConfig.briefingConfig.projectRegistry
-    const cliWs =
-        explicitCliEnvBaseline !== undefined
-            ? sanitizeValidWorkspaceString(explicitCliEnvBaseline.defaultWorkspaceId)
-            : disk.rawScope.workspaceId !== undefined &&
-                initialConfig.briefingConfig.defaultWorkspaceId?.trim().toLowerCase() ===
-                    disk.rawScope.workspaceId.toLowerCase()
-              ? undefined
-              : sanitizeValidWorkspaceString(initialConfig.briefingConfig.defaultWorkspaceId)
-    const cliProj =
-        explicitCliEnvBaseline !== undefined
-            ? explicitCliEnvBaseline.defaultProjectNumber
-            : disk.rawScope.projectNumber !== undefined &&
-                initialConfig.briefingConfig.defaultProjectNumber === disk.rawScope.projectNumber
-              ? undefined
-              : initialConfig.briefingConfig.defaultProjectNumber
+    const hasExplicitCliFields =
+        explicitCliEnvBaseline !== undefined &&
+        (Object.hasOwn(explicitCliEnvBaseline, 'rawToolFilter') ||
+            Object.hasOwn(explicitCliEnvBaseline, 'defaultWorkspaceId') ||
+            Object.hasOwn(explicitCliEnvBaseline, 'defaultProjectNumber') ||
+            Object.hasOwn(explicitCliEnvBaseline, 'projectRegistry') ||
+            Object.hasOwn(explicitCliEnvBaseline, 'briefingOverrides'))
+    const toolFilterFromFile = hasExplicitCliFields
+        ? explicitCliEnvBaseline.rawToolFilter === undefined && initialConfig.rawToolFilter !== undefined
+        : disk.toolFilter !== undefined && initialConfig.rawToolFilter === disk.toolFilter
+    const cliRawToolFilter = hasExplicitCliFields
+        ? explicitCliEnvBaseline.rawToolFilter
+        : toolFilterFromFile
+          ? undefined
+          : initialConfig.rawToolFilter
+    const cliUnfilteredReg: Record<string, StructuralRegistryEntry> | undefined = hasExplicitCliFields
+        ? explicitCliEnvBaseline.projectRegistry
+        : disk.unfilteredProjectRegistry !== undefined
+          ? initialConfig.briefingConfig.projectRegistry !== undefined &&
+            !areProjectRegistriesEqual(
+                initialConfig.briefingConfig.projectRegistry,
+                disk.unfilteredProjectRegistry
+            )
+              ? initialConfig.briefingConfig.projectRegistry
+              : undefined
+          : initialConfig.briefingConfig.projectRegistry
+    const cliWs = hasExplicitCliFields
+        ? sanitizeValidWorkspaceString(explicitCliEnvBaseline.defaultWorkspaceId)
+        : disk.rawScope.workspaceId !== undefined &&
+            initialConfig.briefingConfig.defaultWorkspaceId?.trim().toLowerCase() ===
+                disk.rawScope.workspaceId.toLowerCase()
+          ? undefined
+          : sanitizeValidWorkspaceString(initialConfig.briefingConfig.defaultWorkspaceId)
+    const cliProj = hasExplicitCliFields
+        ? explicitCliEnvBaseline.defaultProjectNumber
+        : disk.rawScope.projectNumber !== undefined &&
+            initialConfig.briefingConfig.defaultProjectNumber === disk.rawScope.projectNumber
+          ? undefined
+          : initialConfig.briefingConfig.defaultProjectNumber
     return { toolFilterFromFile, cliRawToolFilter, cliUnfilteredReg, cliWs, cliProj }
 }
 
