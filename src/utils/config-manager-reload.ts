@@ -327,6 +327,51 @@ function resolveReloadedScopeCandidates(
     }
 }
 
+function preStripNetworkReloadFileInputs(
+    rawFileInputs: ReturnType<typeof extractFileScopeInputs>,
+    isNetwork: boolean,
+    rawUnfilteredRegistry: BriefingConfig['projectRegistry'] | undefined,
+    nextRegistry: BriefingConfig['projectRegistry'] | undefined,
+    lastFile: LastFileScopeAndFilterValues | undefined
+): {
+    effectiveFileInputs: ReturnType<typeof extractFileScopeInputs>
+    rawLastWs: string | undefined
+    rawLastProj: number | undefined
+} {
+    const rawLastWs =
+        rawFileInputs.wsState === 'valid'
+            ? rawFileInputs.trimmedWs
+            : rawFileInputs.wsState === 'invalid'
+              ? lastFile?.defaultWorkspaceId
+              : undefined
+    const rawLastProj =
+        rawFileInputs.projState === 'valid'
+            ? rawFileInputs.parsedProjNum
+            : rawFileInputs.projState === 'invalid'
+              ? lastFile?.defaultProjectNumber
+              : undefined
+    if (!isNetwork) return { effectiveFileInputs: rawFileInputs, rawLastWs, rawLastProj }
+    const preStripped = stripRemovedNetworkDefaultScope(
+        rawUnfilteredRegistry,
+        nextRegistry,
+        rawFileInputs.wsState === 'valid' ? rawFileInputs.trimmedWs : undefined,
+        rawFileInputs.projState === 'valid' ? rawFileInputs.parsedProjNum : undefined
+    )
+    return {
+        rawLastWs,
+        rawLastProj,
+        effectiveFileInputs: {
+            ...rawFileInputs,
+            ...(rawFileInputs.wsState === 'valid' && preStripped.defaultWorkspaceId === undefined
+                ? { wsState: 'absent' as const, trimmedWs: '' }
+                : {}),
+            ...(rawFileInputs.projState === 'valid' && preStripped.defaultProjectNumber === undefined
+                ? { projState: 'absent' as const, parsedProjNum: undefined }
+                : {}),
+        },
+    }
+}
+
 /**
  * Reload `defaultWorkspaceId`, `defaultProjectNumber`, and `projectRegistry` without
  * cross-workspace CLI/file bleed or clobbering CLI/env/in-memory overrides when file keys are unchanged.
@@ -343,13 +388,20 @@ export function applyReloadedBriefingScope(
     const projFromFile = provenance?.defaultProjectNumberFromFile ?? true
     const regOutcome = parseReloadedProjectRegistry(parsed, bc, cliEnvBaseline, lastFile)
     let changed = regOutcome.changed
-    const { candidateWs, candidateProj, nextWsFromFile, nextProjFromFile, nextLastFileWs, nextLastFileProj } =
+    const isNetwork = cliEnvBaseline.registryAllowedRoots !== undefined
+    const { effectiveFileInputs, rawLastWs, rawLastProj } = preStripNetworkReloadFileInputs(
+        extractFileScopeInputs(parsed),
+        isNetwork,
+        regOutcome.rawUnfilteredRegistry,
+        regOutcome.nextRegistry,
+        lastFile
+    )
+    const { candidateWs, candidateProj, nextWsFromFile, nextProjFromFile } =
         resolveReloadedScopeCandidates(
-            extractFileScopeInputs(parsed), bc, cliEnvBaseline, wsFromFile, projFromFile, regOutcome.changed, lastFile
+            effectiveFileInputs, bc, cliEnvBaseline, wsFromFile, projFromFile, regOutcome.changed, lastFile
         )
 
     try {
-        const isNetwork = cliEnvBaseline.registryAllowedRoots !== undefined
         const stripped = isNetwork
             ? stripRemovedNetworkDefaultScope(regOutcome.rawUnfilteredRegistry, regOutcome.nextRegistry, candidateWs, candidateProj)
             : { defaultWorkspaceId: candidateWs, defaultProjectNumber: candidateProj }
@@ -381,8 +433,8 @@ export function applyReloadedBriefingScope(
             scopeAccepted: true,
             defaultWorkspaceIdFromFile: effectiveWsFromFile,
             defaultProjectNumberFromFile: effectiveProjFromFile,
-            nextLastFileDefaultWorkspaceId: nextLastFileWs,
-            nextLastFileDefaultProjectNumber: nextLastFileProj,
+            nextLastFileDefaultWorkspaceId: rawLastWs,
+            nextLastFileDefaultProjectNumber: rawLastProj,
             nextLastFileProjectRegistryJson: regOutcome.nextRegistryJson,
             nextProjectRegistryFromFile: regOutcome.nextRegistryFromFile,
         }

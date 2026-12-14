@@ -8,6 +8,12 @@ import {
     normalizePromptAliasForScope,
     TEAM_PROMPT_NAMES,
 } from '../auth/scope-map.js'
+import {
+    DUMMY_FILE_VIEW_TOOL_NAMES,
+    DUMMY_RESOURCE_TOOL_NAMES,
+    DUMMY_URI_CANDIDATE_KEYS,
+} from '../handlers/tools/core/dummy-healing/alias-catalog.js'
+import { getRequestContext } from '../utils/request-context.js'
 import { isRecord } from '../utils/type-guards.js'
 import { iterAuditUriEntries } from './audit-batch-scope.js'
 import type { AuditCategory, AuditEntry, AuditSearchFilters } from './types.js'
@@ -215,15 +221,49 @@ export function extractEntryToResourceRewriteTarget(
     return undefined
 }
 
+const FILE_VIEW_TOOL_SET = new Set<string>(DUMMY_FILE_VIEW_TOOL_NAMES)
+const RESOURCE_TOOL_SET = new Set<string>([...DUMMY_RESOURCE_TOOL_NAMES, 'mjReadResource'])
+
+function extractPrimaryResourceFallbackUri(args: Record<string, unknown>): string | undefined {
+    for (const key of DUMMY_URI_CANDIDATE_KEYS) {
+        const rawVal = args[key]
+        if (typeof rawVal !== 'string') continue
+        const trimmed = rawVal.trim()
+        if (trimmed === '') continue
+        if (
+            (key === 'ServerName' || key === 'server_name') &&
+            (trimmed === 'memory-journal-mcp' || trimmed === 'memory-journal')
+        ) {
+            continue
+        }
+        return trimmed
+    }
+    return undefined
+}
+
 /** Extract a sensitive resource URI or team/admin prompt target from tool arguments, if present. */
 export function extractSensitiveTargetFromArgs(toolName: string, args: unknown): string | undefined {
     if (isPromptDispatchToolName(toolName)) {
         const targetPrompt = resolvePromptDispatchTargetName(toolName, args)
         return isSensitivePromptName(targetPrompt) ? targetPrompt : undefined
     }
-    if (/^memory:\/\//i.test(toolName)) {
-        const hit = checkUriKeyTarget(toolName)
-        if (hit !== undefined) return hit
+    if (toolName === 'get_entry_by_id') {
+        const rewriteUri = extractEntryToResourceRewriteTarget(
+            toolName,
+            args,
+            getRequestContext()?.agentHealing !== false
+        )
+        return rewriteUri !== undefined ? checkUriKeyTarget(rewriteUri) : undefined
+    }
+    if (FILE_VIEW_TOOL_SET.has(toolName)) {
+        const memUri = isRecord(args) ? extractMemoryUriFromFileViewArgs(args) : undefined
+        return memUri !== undefined ? checkUriKeyTarget(memUri) : undefined
+    }
+    if (RESOURCE_TOOL_SET.has(toolName) || /^memory:\/\//i.test(toolName)) {
+        const primaryArgUri = isRecord(args) ? extractPrimaryResourceFallbackUri(args) : undefined
+        const effectiveUri =
+            primaryArgUri ?? (/^memory:\/\//i.test(toolName) ? toolName : undefined)
+        return effectiveUri !== undefined ? checkUriKeyTarget(effectiveUri) : undefined
     }
     if (!isRecord(args)) return undefined
     for (const { baseKey, val } of iterAuditUriEntries(args)) {
@@ -262,7 +302,8 @@ function mayBeSensitiveResourceUri(raw: string): boolean {
 /** Whether a resource URI, team/admin prompt, or capability flags require unconditional audit logging. */
 export function isSensitiveAuditTarget(
     uriOrName: string,
-    capabilities?: { requiresTeamScope?: boolean; requiresAuditScope?: boolean; requiresAdminScope?: boolean }
+    capabilities?: { requiresTeamScope?: boolean; requiresAuditScope?: boolean; requiresAdminScope?: boolean },
+    operationType?: 'resource' | 'prompt'
 ): boolean {
     if (
         capabilities?.requiresTeamScope === true ||
@@ -271,12 +312,33 @@ export function isSensitiveAuditTarget(
     ) {
         return true
     }
+    if (operationType === 'prompt') return isSensitivePromptName(uriOrName)
+    if (operationType === 'resource') {
+        if (!mayBeSensitiveResourceUri(uriOrName)) return false
+        return isNormalizedSensitiveUri(normalizeAuditResourceUri(uriOrName))
+    }
     if (!mayBeSensitiveResourceUri(uriOrName)) return isSensitivePromptName(uriOrName)
     const normalized = normalizeAuditResourceUri(uriOrName)
     return isNormalizedSensitiveUri(normalized) || isSensitivePromptName(uriOrName)
 }
 
 /** Derive the audit category for an audited resource or prompt operation. */
-export function resolveResourceAuditCategory(uriOrName: string): AuditCategory {
+export function resolveResourceAuditCategory(
+    uriOrName: string,
+    operationType?: 'resource' | 'prompt'
+): AuditCategory {
+    if (operationType === 'prompt') {
+        const trimmed = uriOrName.trim()
+        const aliased = normalizePromptAliasForScope(trimmed)
+        if (ADMIN_PROMPT_NAMES.has(trimmed) || ADMIN_PROMPT_NAMES.has(aliased)) return 'admin'
+        if (TEAM_PROMPT_NAMES.has(trimmed) || TEAM_PROMPT_NAMES.has(aliased)) return 'team'
+        return 'read'
+    }
+    if (operationType === 'resource') {
+        const normalized = normalizeAuditResourceUri(uriOrName)
+        if (/^memory:\/\/(?:audit|metrics\/users)(?:\/|$|\?|#)/i.test(normalized)) return 'audit'
+        if (/^memory:\/\/(?:team|insights\/team-collaboration)(?:\/|$|\?|#)/i.test(normalized)) return 'team'
+        return 'read'
+    }
     return resolveSensitiveCategoryFromNormalized(normalizeAuditResourceUri(uriOrName), uriOrName)
 }

@@ -1,6 +1,10 @@
 import * as fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { logger } from './logger.js'
+import {
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from './project-registry-guards.js'
 import { parseToolFilter } from '../filtering/tool-filter.js'
 import {
     applySeedMissingScopeDefaults,
@@ -90,11 +94,24 @@ export class ConfigManager extends EventEmitter {
             cliEnvBaseline,
             explicitBriefingOverrides
         )
+        const roots = cliEnvBaseline?.registryAllowedRoots
+        const strippedCliScope =
+            roots !== undefined && baselines.cliEnvBaseline.projectRegistry !== undefined
+                ? stripRemovedNetworkDefaultScope(
+                      baselines.cliEnvBaseline.projectRegistry,
+                      filterRegistryForNetworkTransport(baselines.cliEnvBaseline.projectRegistry, true, roots),
+                      baselines.cliEnvBaseline.defaultWorkspaceId,
+                      baselines.cliEnvBaseline.defaultProjectNumber
+                  )
+                : {
+                      defaultWorkspaceId: baselines.cliEnvBaseline.defaultWorkspaceId,
+                      defaultProjectNumber: baselines.cliEnvBaseline.defaultProjectNumber,
+                  }
         this.cliEnvBaseline = {
             ...baselines.cliEnvBaseline,
-            ...(cliEnvBaseline?.registryAllowedRoots !== undefined
-                ? { registryAllowedRoots: cliEnvBaseline.registryAllowedRoots }
-                : {}),
+            defaultWorkspaceId: strippedCliScope.defaultWorkspaceId,
+            defaultProjectNumber: strippedCliScope.defaultProjectNumber,
+            ...(roots !== undefined ? { registryAllowedRoots: roots } : {}),
         }
         this.toolFilterFromFile = baselines.toolFilterFromFile
         this.codemodeBaseline = baselines.codemodeBaseline

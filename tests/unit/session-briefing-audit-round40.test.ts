@@ -4988,4 +4988,180 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         expect(() => validateResourceSubscription('memory://team/recent', dRt, null)).toThrow(ProtocolError)
         expect(() => validateResourceSubscription('memory://team/recent', dRt)).not.toThrow()
     })
+
+    it('Pass 25: preserves unfiltered CLI baseline & non-file CLI scope on reload, allows deleting in-sandbox CLI entries, blocks secondary filter targets & decoy URI spoofing, and isolates prompt vs resource auditOperation categories', async () => {
+        const sandboxRoot = path.join(tmpDir, 'p25-sandbox')
+        const sandboxA = path.join(sandboxRoot, 'sandbox-a')
+        const sandboxB = path.join(sandboxRoot, 'sandbox-b')
+        const cliHostDir = path.join(tmpDir, 'p25-cli-host')
+        for (const d of [sandboxA, sandboxB, cliHostDir]) fs.mkdirSync(d, { recursive: true })
+
+        // 1. A-P2 #1..#7: seedMissingScopeDefaults preserves unfiltered CLI registry; non-persisted scope clears *FromFile; reload to out-of-sandbox host scope preserves CLI --workspace; deleted in-sandbox CLI entry can be re-registered; legacy `id` protected
+        const p25CfgPath = path.join(tmpDir, 'p25-net-cfg.json')
+        fs.writeFileSync(
+            p25CfgPath,
+            JSON.stringify({
+                projectRegistry: {
+                    'host-legacy': { path: cliHostDir, id: 77 },
+                    'sandbox-a': { path: sandboxA, project_number: 10 },
+                    'sandbox-b': { path: sandboxB, project_number: 11 },
+                },
+            }),
+            'utf-8'
+        )
+        const netRt = new ServerRuntime()
+        netRt.networkTransport = true
+        const p25Cm = new ConfigManager(
+            {
+                rawToolFilter: undefined,
+                toolFilterConfig: null,
+                briefingConfig: {
+                    ...DEFAULT_BRIEFING_CONFIG,
+                    defaultWorkspaceId: 'sandbox-a',
+                    defaultProjectNumber: 10,
+                    projectRegistry: {
+                        'sandbox-a': { path: sandboxA, project_number: 10 },
+                        'sandbox-b': { path: sandboxB, project_number: 11 },
+                    },
+                },
+            },
+            p25CfgPath,
+            {
+                registryAllowedRoots: [sandboxRoot],
+                defaultWorkspaceId: 'sandbox-a',
+                defaultProjectNumber: 10,
+                projectRegistry: {
+                    'cli-host': { path: cliHostDir, project_number: 99 },
+                    'sandbox-a': { path: sandboxA, project_number: 10 },
+                },
+            }
+        )
+        p25Cm.seedMissingScopeDefaults({ registryAllowedRoots: [sandboxRoot] })
+        expect(Object.keys(p25Cm.getUnfilteredCliProjectRegistry() ?? {})).toContain('cli-host')
+        netRt.configManager = p25Cm
+        const p25ToolCfg = {
+            runtime: netRt,
+            allowedIoRoots: [sandboxRoot],
+            defaultWorkspaceId: 'sandbox-a' as string | undefined,
+            defaultProjectNumber: 10 as number | undefined,
+            projectRegistry: {
+                'sandbox-a': { path: sandboxA, project_number: 10 },
+                'sandbox-b': { path: sandboxB, project_number: 11 },
+            },
+            briefingConfig: p25Cm.getConfig().briefingConfig,
+        }
+        try {
+            // Legacy `id: 77` on out-of-sandbox disk entry blocks collision
+            expect(() =>
+                handleUpdateConfiguration(
+                    updateConfigurationSchema.parse({ project_number: 77 }),
+                    p25ToolCfg
+                )
+            ).toThrow()
+
+            // Host writes out-of-sandbox default to disk -> reloadFromFile preserves CLI --workspace `sandbox-a` (wsFromFile = false)
+            fs.writeFileSync(
+                p25CfgPath,
+                JSON.stringify({
+                    defaultWorkspaceId: 'cli-host',
+                    defaultProjectNumber: 99,
+                    projectRegistry: {
+                        'host-legacy': { path: cliHostDir, id: 77 },
+                        'sandbox-a': { path: sandboxA, project_number: 10 },
+                        'sandbox-b': { path: sandboxB, project_number: 11 },
+                    },
+                }),
+                'utf-8'
+            )
+            Reflect.apply(Reflect.get(p25Cm, 'reloadFromFile'), p25Cm, [])
+            expect(p25Cm.getConfig().briefingConfig.defaultWorkspaceId).toBe('sandbox-a')
+
+            // Scope-only non-persisted switch to `sandbox-b` survives subsequent persisted non-scope update
+            await handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ workspace_id: 'sandbox-b' }),
+                p25ToolCfg
+            )
+            await handleUpdateConfiguration(
+                updateConfigurationSchema.parse({ briefing_commits: 4 }),
+                p25ToolCfg
+            )
+            expect(p25Cm.getConfig().briefingConfig.defaultWorkspaceId).toBe('sandbox-b')
+
+            // Deleting in-sandbox CLI project `sandbox-a` does NOT lock it into hiddenLiveRegistry
+            const projTools = getProjectTools({ db, config: p25ToolCfg })
+            const delRes = (await projTools.find((t) => t.name === 'delete_project')?.handler({
+                name: 'sandbox-a',
+            })) as Record<string, unknown>
+            expect(delRes['success']).toBe(true)
+            const reRegRes = (await projTools.find((t) => t.name === 'register_project')?.handler({
+                name: 'sandbox-a',
+                absolute_path: sandboxA,
+                project_number: 10,
+            })) as Record<string, unknown>
+            expect(reRegRes['success']).toBe(true)
+        } finally {
+            p25Cm.close()
+        }
+
+        // 2. D-P2 #1..#8: Secondary tool filter block on get_entry_by_id -> read_resource, primary-only URI sensitive extraction, and prompt vs resource auditOperation category isolation
+        const allTools = getTools(db, null, undefined, undefined, { runtime: netRt })
+        const getEntryDef = allTools.find((t) => t.name === 'get_entry_by_id')
+        const blockedRewrite = enforcePreHealingToolGuards(
+            'get_entry_by_id',
+            getEntryDef,
+            { filterConfig: parseToolFilter('full,-read_resource') },
+            { uri: 'memory://briefing' }
+        )
+        expect(blockedRewrite.blocked).toBe(true)
+
+        await runWithAuthContext(
+            { authenticated: true, scopes: ['read'], claims: { sub: 'r3', scopes: ['read'] } },
+            async () => {
+                const getPromptDef = allTools.find((t) => t.name === 'get_prompt')
+                const rbacNoMaint = enforcePreHealingToolGuards(
+                    'get_prompt',
+                    getPromptDef,
+                    undefined,
+                    { name: 'cms-rem-supervisor' }
+                )
+                expect(rbacNoMaint.blocked).toBe(true)
+                await expect(rbacNoMaint.result).rejects.toThrow(PermissionError)
+            }
+        )
+
+        expect(
+            extractSensitiveTargetFromArgs('get_entry_by_id', {
+                uri: 'memory://briefing/real-ws',
+                path: 'memory://audit',
+            })
+        ).toBeUndefined()
+        expect(
+            extractSensitiveTargetFromArgs('read_resource', {
+                uri: 'memory://briefing/real-ws',
+                path: 'memory://team/recent',
+            })
+        ).toBeUndefined()
+        expect(
+            extractSensitiveTargetFromArgs('view_file', {
+                path: 'memory://briefing/real-ws',
+                target_file: 'memory://audit',
+            })
+        ).toBeUndefined()
+
+        const p25AuditPath = path.join(tmpDir, 'p25-op-audit.jsonl')
+        const p25Logger = new AuditLogger({
+            enabled: true,
+            logPath: p25AuditPath,
+            redact: false,
+            auditReads: false,
+            maxSizeBytes: 0,
+        })
+        try {
+            await auditOperation(p25Logger, 'prompt', 'audit/recent', () => 'ok')
+            await auditOperation(p25Logger, 'resource', 'cms-rem-supervisor', () => 'ok')
+        } finally {
+            await p25Logger.close()
+        }
+        expect(fs.existsSync(p25AuditPath)).toBe(false)
+    })
 })

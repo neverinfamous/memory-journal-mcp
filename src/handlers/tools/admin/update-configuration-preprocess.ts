@@ -14,7 +14,10 @@ import {
     isForbiddenProjectKey,
     stripRemovedNetworkDefaultScope,
 } from '../../../utils/project-registry-guards.js'
-import { readProjectRegistryFile } from '../../../utils/registry-config-file.js'
+import {
+    readProjectRegistryFile,
+    resolveRegistryConfigPath,
+} from '../../../utils/registry-config-file.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import {
@@ -307,8 +310,15 @@ export function validateNetworkDiskScopePersistence(
     const hiddenCli = omitRegistryEntries(cliHiddenBase, Object.keys(visibleCli))
     assertNoHiddenScopeCollision(hiddenCli, paired.workspaceId, paired.projectNumber)
 
-    const cfgPath =
+    const fromMgr =
         configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
+    const hasEnvCfg = (process.env['MEMORY_JOURNAL_CONFIG']?.trim() ?? '') !== ''
+    const cfgPath =
+        fromMgr !== undefined && fromMgr.trim() !== ''
+            ? fromMgr
+            : hasEnvCfg
+              ? resolveRegistryConfigPath(undefined)
+              : undefined
     if (cfgPath === undefined || cfgPath.trim() === '') return false
     const diskConfig = readProjectRegistryFile(cfgPath).config
     const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])

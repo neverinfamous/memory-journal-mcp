@@ -307,12 +307,13 @@ export interface AuditOperationOptions {
 
 function resolveAuditOperationCategory(
     target: string,
+    operationType: 'resource' | 'prompt',
     capabilities?: AuditOperationOptions['capabilities']
 ): AuditCategory {
     if (capabilities?.requiresAdminScope === true) return 'admin'
     if (capabilities?.requiresAuditScope === true) return 'audit'
     if (capabilities?.requiresTeamScope === true) return 'team'
-    return resolveResourceAuditCategory(target)
+    return resolveResourceAuditCategory(target, operationType)
 }
 
 function resolveAuditOperationScope(
@@ -402,7 +403,7 @@ export async function auditOperation<T>(
     const isSensitiveResource =
         options?.forceAudit === true ||
         options?.capabilities?.requiresAdminScope === true ||
-        isSensitiveAuditTarget(target, options?.capabilities)
+        isSensitiveAuditTarget(target, options?.capabilities, operationType)
     if (
         !auditLogger ||
         !auditLogger.config.enabled ||
@@ -419,7 +420,7 @@ export async function auditOperation<T>(
     const effectiveScope = resolveAuditOperationScope(target, operationType, reqCtx, options)
     const workspaceId = effectiveScope.workspaceId
     const projectNumber = effectiveScope.projectNumber
-    const category = resolveAuditOperationCategory(target, options?.capabilities)
+    const category = resolveAuditOperationCategory(target, operationType, options?.capabilities)
 
     const requestId = generateRequestId()
     const start = performance.now()

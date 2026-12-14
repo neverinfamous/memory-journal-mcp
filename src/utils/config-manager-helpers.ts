@@ -356,7 +356,6 @@ function sanitizeExistingNetworkBriefing(
             cliEnvBaseline.defaultWorkspaceId,
             cliEnvBaseline.defaultProjectNumber
         )
-        cliEnvBaseline.projectRegistry = filteredBase
         cliEnvBaseline.defaultWorkspaceId = strippedBase.defaultWorkspaceId
         cliEnvBaseline.defaultProjectNumber = strippedBase.defaultProjectNumber
     }
@@ -424,7 +423,7 @@ export function applySeedMissingScopeDefaults(
     }
     if (setRegistry) {
         bc.projectRegistry = effectiveRegistry
-        cliEnvBaseline.projectRegistry ??= effectiveRegistry
+        cliEnvBaseline.projectRegistry ??= defaults.projectRegistry
     }
     return bc
 }

@@ -46,8 +46,8 @@ import type { UpdateProjectSchemaMcp } from './schemas.js'
 export function applyDefaultsChange(
     target: { defaultWorkspaceId?: string | undefined; defaultProjectNumber?: number | undefined },
     change: RegistryKeyChange | undefined
-): void {
-    if (change === undefined) return
+): boolean {
+    if (change === undefined) return false
     const rec = target as Record<string, unknown>
     const rawWs = readFileDefaultWorkspaceEntry(rec).value
     const effectiveWs = typeof rawWs === 'string' ? rawWs : undefined
@@ -55,7 +55,7 @@ export function applyDefaultsChange(
     const matchesWs = effectiveWs?.trim().toLowerCase() === change.from.toLowerCase()
     const matchesProj =
         change.previousProjectNumber !== undefined && effectiveProj === change.previousProjectNumber
-    if (!matchesWs && !matchesProj) return
+    if (!matchesWs && !matchesProj) return false
     if (change.to !== undefined) {
         if (matchesWs) {
             target.defaultWorkspaceId = change.to
@@ -76,6 +76,7 @@ export function applyDefaultsChange(
         delete target.defaultProjectNumber
         Reflect.deleteProperty(rec, 'defaultProject')
     }
+    return true
 }
 
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -374,18 +375,42 @@ export function validateUpdateProjectInputs(
         : { targetName: targetRes.targetName, resolvedName }
 }
 
-/** Mirror live `ConfigManager` default scope back onto `ToolHandlerConfig` after external disk sync. */
+/** Mirror live `ConfigManager` default scope back onto `ToolHandlerConfig` and active session after external disk sync. */
 export function syncContextScopeFromConfigManager(
     targetConfig: NonNullable<ToolContext['config']>,
     manager: unknown
 ): void {
     if (!(manager instanceof ConfigManager)) return
+    const prevWs = targetConfig.defaultWorkspaceId
+    const prevProj = targetConfig.defaultProjectNumber
     const syncedBc = manager.getConfig().briefingConfig
     targetConfig.defaultWorkspaceId = syncedBc.defaultWorkspaceId
     targetConfig.defaultProjectNumber = syncedBc.defaultProjectNumber
     if (targetConfig.briefingConfig !== undefined) {
         targetConfig.briefingConfig.defaultWorkspaceId = syncedBc.defaultWorkspaceId
         targetConfig.briefingConfig.defaultProjectNumber = syncedBc.defaultProjectNumber
+    }
+    const activeSession = getActiveSessionProject(targetConfig.runtime)
+    if (syncedBc.defaultWorkspaceId === undefined && syncedBc.defaultProjectNumber === undefined) {
+        const matchedPrevWs =
+            prevWs !== undefined && activeSession.workspaceId?.toLowerCase() === prevWs.toLowerCase()
+        const matchedPrevProj =
+            activeSession.workspaceId === undefined && prevProj !== undefined && activeSession.projectNumber === prevProj
+        if (matchedPrevWs || matchedPrevProj) {
+            clearActiveSessionProject(targetConfig.runtime)
+        }
+        return
+    }
+    if (
+        syncedBc.defaultWorkspaceId !== undefined &&
+        activeSession.workspaceId?.toLowerCase() === syncedBc.defaultWorkspaceId.toLowerCase() &&
+        activeSession.projectNumber !== (syncedBc.defaultProjectNumber ?? null)
+    ) {
+        setActiveSessionProject(
+            syncedBc.defaultWorkspaceId,
+            syncedBc.defaultProjectNumber ?? null,
+            targetConfig.runtime
+        )
     }
 }
 

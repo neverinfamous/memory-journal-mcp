@@ -19,40 +19,18 @@ import {
     extractRawWorkspaceArgClass,
 } from './audit-batch-scope.js'
 import {
-    CONFLICT_SCOPE,
-    extractExecuteCodeAuditScope,
-    isExecuteCodeAuditToolName,
+    CONFLICT_SCOPE, extractExecuteCodeAuditScope, isExecuteCodeAuditToolName,
     type RawExtractedAuditScope,
 } from './audit-codemode-scope.js'
-export {
-    CONFLICT_SCOPE,
-    extractExecuteCodeAuditScope,
-    isExecuteCodeAuditToolName,
-    type RawExtractedAuditScope,
-}
+export { CONFLICT_SCOPE, extractExecuteCodeAuditScope, isExecuteCodeAuditToolName, type RawExtractedAuditScope }
 
 const GET_PROMPT_TOOL_SET = new Set<string>(DUMMY_GET_PROMPT_TOOL_NAMES)
-const DIRECT_PROMPT_TOOL_SET = new Set<string>([
-    ...DUMMY_PROMPT_TOOL_NAMES,
-    ...ALL_KNOWN_PROMPT_NAMES,
-])
+const DIRECT_PROMPT_TOOL_SET = new Set<string>([...DUMMY_PROMPT_TOOL_NAMES, ...ALL_KNOWN_PROMPT_NAMES])
 const COLLIDING_CRUD_TOOL_NAMES = new Set<string>([
-    'create_entry',
-    'createEntry',
-    'mj_create_entry',
-    'mjCreateEntry',
-    'update_entry',
-    'updateEntry',
-    'mj_update_entry',
-    'mjUpdateEntry',
+    'create_entry', 'createEntry', 'mj_create_entry', 'mjCreateEntry',
+    'update_entry', 'updateEntry', 'mj_update_entry', 'mjUpdateEntry',
 ])
-export const PROMPT_NAME_ARG_KEYS = [
-    'name',
-    'Name',
-    'prompt',
-    'prompt_name',
-    'promptName',
-] as const
+export const PROMPT_NAME_ARG_KEYS = ['name', 'Name', 'prompt', 'prompt_name', 'promptName'] as const
 
 export function promoteGetPromptArgAliases(raw: Record<string, unknown>): Record<string, unknown> {
     const promoteName = raw['Name'] !== undefined && raw['name'] === undefined
@@ -92,6 +70,7 @@ export function resolvePromptDispatchTargetName(toolName: string, args: unknown)
             const raw = args[k]
             if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
         }
+        if (Object.keys(args).length > 0) return toolName
     }
     return 'load-briefing'
 }
@@ -106,8 +85,8 @@ export function isGetPromptToolName(toolName: string): boolean {
 
 function hasPromptScopeDecoyKeys(obj: Record<string, unknown>): boolean {
     if (
-        extractRawWorkspaceArgClass(obj, false).kind !== 'absent' ||
-        extractRawProjectArgClass(obj, false).kind !== 'absent'
+        extractRawWorkspaceArgClass(obj, true).kind !== 'absent' ||
+        extractRawProjectArgClass(obj, true).kind !== 'absent'
     ) {
         return true
     }
@@ -142,6 +121,26 @@ function resolvePromptExecutionArgs(
     return rawArgs
 }
 
+/** Pick the first non-blank direct `load-briefing` fallback project candidate (`project`, `name`, `target`, `repo`, `workspace`). */
+export function pickLoadBriefingDirectFallbackProject(
+    effectiveArgs: Record<string, unknown>
+): string | undefined {
+    for (const k of ['project', 'name', 'target', 'repo', 'workspace'] as const) {
+        const val = effectiveArgs[k]
+        if (typeof val === 'string' && val.trim() !== '') {
+            if (k === 'name') {
+                const normName = normalizePromptAliasForScope(val)
+                if (normName === 'load-briefing' || normName === 'briefing') continue
+            }
+            return val
+        }
+        if (typeof val === 'number' || typeof val === 'boolean') {
+            return String(val)
+        }
+    }
+    return undefined
+}
+
 function resolveLoadBriefingProjectsCandidate(
     effectiveArgs: Record<string, unknown>,
     mode: PromptAuditDispatchMode
@@ -162,20 +161,10 @@ function resolveLoadBriefingProjectsCandidate(
     if (mode !== 'direct_prompt_tool') {
         return { candidate: undefined, hadBlankExplicitProjects: false }
     }
-    for (const k of ['project', 'name', 'target', 'repo', 'workspace'] as const) {
-        const val = effectiveArgs[k]
-        if (typeof val === 'string' && val.trim() !== '') {
-            if (k === 'name') {
-                const normName = normalizePromptAliasForScope(val)
-                if (normName === 'load-briefing' || normName === 'briefing') continue
-            }
-            return { candidate: val, hadBlankExplicitProjects: false }
-        }
-        if (typeof val === 'number' || typeof val === 'boolean') {
-            return { candidate: String(val), hadBlankExplicitProjects: false }
-        }
+    return {
+        candidate: pickLoadBriefingDirectFallbackProject(effectiveArgs),
+        hadBlankExplicitProjects: false,
     }
-    return { candidate: undefined, hadBlankExplicitProjects: false }
 }
 function extractLoadBriefingProjectsScope(
     projectsRaw: string,
@@ -300,8 +289,8 @@ function extractOptimizeJournalAuditScope(
         return CONFLICT_SCOPE
     }
     const trimmed = String(rawProject).trim()
-    const decoyWs = extractRawWorkspaceArgClass(merged, false)
-    const decoyProj = extractRawProjectArgClass(merged, false)
+    const decoyWs = extractRawWorkspaceArgClass(merged, true)
+    const decoyProj = extractRawProjectArgClass(merged, true)
     const matchedKey = exactRegistryKey(trimmed, reg)
     if (matchedKey !== undefined) {
         const regNum = reg?.[matchedKey]?.project_number
@@ -427,8 +416,8 @@ export function extractRawPromptAuditScope(
         }
         const hasDecoyScope =
             hadBlankExplicitProjects ||
-            extractRawWorkspaceArgClass(merged, false).kind !== 'absent' ||
-            extractRawProjectArgClass(merged, false).kind !== 'absent' ||
+            extractRawWorkspaceArgClass(merged, true).kind !== 'absent' ||
+            extractRawProjectArgClass(merged, true).kind !== 'absent' ||
             (mode !== 'direct_prompt_tool' &&
                 (merged['project'] !== undefined ||
                     merged['target'] !== undefined ||

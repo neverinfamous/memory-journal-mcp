@@ -61,9 +61,7 @@ function saveConfig(
     change?: RegistryKeyChange,
     inMemoryRegistry?: RegistryMap
 ): void {
-    if (change !== undefined) {
-        applyDefaultsChange(diskConfig, change)
-    }
+    const diskDefaultsChanged = change !== undefined ? applyDefaultsChange(diskConfig, change) : false
     const inMemoryAllowedRoots = isEffectiveNetworkTransport(context?.config?.runtime)
         ? (context?.config?.allowedIoRoots ?? [])
         : undefined
@@ -96,7 +94,8 @@ function saveConfig(
         effectiveRegistry,
         change,
         diskConfig['projectRegistry'],
-        diskConfig
+        diskConfig,
+        diskDefaultsChanged
     )
     syncContextScopeFromConfigManager(context.config, runtime?.configManager)
 }
@@ -151,7 +150,7 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
     const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const diskRegistry: RegistryMap = filterValidDiskRegistry(rawDiskReg, undefined, isNetwork) ?? {}
     const visibleDiskRegistry: RegistryMap = isNetwork
-        ? (filterValidDiskRegistry(rawDiskReg, context.config?.allowedIoRoots ?? []) ?? {})
+        ? (filterValidDiskRegistry(diskRegistry, context.config?.allowedIoRoots ?? []) ?? {})
         : diskRegistry
     const hiddenDiskRegistry: RegistryMap = isNetwork
         ? omitRegistryEntries(diskRegistry, Object.keys(visibleDiskRegistry))
@@ -160,11 +159,14 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
     const fullLiveForHidden = isNetwork
         ? mergeWithCliBaselineRegistry(rawLiveRegistry, context.config?.runtime?.configManager)
         : rawLiveRegistry
+    const visibleFullLive: RegistryMap = isNetwork
+        ? (filterValidDiskRegistry(fullLiveForHidden, context.config?.allowedIoRoots ?? []) ?? {})
+        : fullLiveForHidden
     const visibleLiveRegistry: RegistryMap = isNetwork
         ? (filterValidDiskRegistry(rawLiveRegistry, context.config?.allowedIoRoots ?? []) ?? {})
         : rawLiveRegistry
     const hiddenLiveRegistry: RegistryMap = isNetwork
-        ? omitRegistryEntries(fullLiveForHidden, Object.keys(visibleLiveRegistry))
+        ? omitRegistryEntries(fullLiveForHidden, Object.keys(visibleFullLive))
         : {}
     return {
         diskConfig,

@@ -16,6 +16,7 @@ import {
 } from './call-arg-normalizer.js'
 import { ALREADY_HEALED_REQUESTS, PRE_CHECKED_TOOL_REQUESTS } from './healed-args-marker.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
+import { findBlockedSecondaryToolTarget } from '../../../handlers/tools/call-guards.js'
 import {
     assertToolFilterAllowsCall,
     isAutonomousShimBlockedByFilter,
@@ -120,6 +121,14 @@ function checkRegisteredToolFilterBlock(
         config.codemodeInternalFullAccess === true
     )
     if (disabled !== undefined) return formatTokenEstimatedError(disabled, true)
+    const secondaryBlocked = findBlockedSecondaryToolTarget(
+        checkName,
+        accessTargets,
+        filterCfg,
+        healingEnabled,
+        config.codemodeInternalFullAccess === true
+    )
+    if (secondaryBlocked !== undefined) return formatTokenEstimatedError(secondaryBlocked, true)
     if (accessTargets === undefined) return undefined
     const promptTargetName = accessTargets.find((t) => t.targetType === 'prompt')?.targetName
     if (
@@ -352,9 +361,9 @@ async function executeInterceptedToolCall(
 ): Promise<unknown> {
     try {
         const params = hasToolCallRequestShape(request) ? request.params : undefined
+        const liveBriefing = resolveAndSyncLiveBriefing(context, options, customToolHandlerConfig, syncedState)
         const healingEnabled =
             options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false
-        const liveBriefing = resolveAndSyncLiveBriefing(context, options, customToolHandlerConfig, syncedState)
 
         // [INVARIANT] `checkCallElementLimit` (DoS cap) runs before `enforcePreHealToolBlocks` so
         // oversized payloads on blocked tools fail immediately with VALIDATION_ERROR (without logDenial).

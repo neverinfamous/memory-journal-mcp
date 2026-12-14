@@ -84,12 +84,16 @@ function getCachedGuardPromptDefs(): PromptDefinition[] {
     return cachedGuardPromptDefs
 }
 
+function isEffectiveHealingEnabled(config?: ToolHandlerConfig): boolean {
+    return config?.agentHealing !== false && getRequestContext()?.agentHealing !== false
+}
+
 export function applyToolHealingArgs(
     name: string,
     args: Record<string, unknown>,
     config?: ToolHandlerConfig
 ): { args: Record<string, unknown> } | { error: Record<string, unknown> } {
-    if (config?.agentHealing === false || ALREADY_HEALED_ARGS.has(args)) return { args }
+    if (!isEffectiveHealingEnabled(config) || ALREADY_HEALED_ARGS.has(args)) return { args }
     if (GET_PROMPT_DIRECT_SET.has(name)) {
         return { args: promoteGetPromptArgAliases(args) }
     }
@@ -151,34 +155,69 @@ export function getEntryToResourceRewriteUri(
     config?: ToolHandlerConfig
 ): string | undefined {
     if (!mapToUse.has('read_resource')) return undefined
-    return extractEntryToResourceRewriteTarget(name, args, config?.agentHealing !== false)
+    return extractEntryToResourceRewriteTarget(name, args, isEffectiveHealingEnabled(config))
+}
+
+export function findBlockedSecondaryToolTarget(
+    primaryToolName: string,
+    accessTargets: ReturnType<typeof resolvePromptOrResourceAccessTargets>,
+    filterConfig: NonNullable<ToolHandlerConfig['filterConfig']>,
+    healingEnabled: boolean,
+    codemodeInternalFullAccess: boolean
+): Record<string, unknown> | undefined {
+    if (accessTargets === undefined) return undefined
+    for (const target of accessTargets) {
+        if (target.targetType !== 'tool' || target.targetName === primaryToolName) continue
+        const disabled = assertToolFilterAllowsCall(
+            target.targetName,
+            true,
+            filterConfig,
+            healingEnabled,
+            codemodeInternalFullAccess
+        )
+        if (disabled !== undefined) return disabled
+        if (isAutonomousShimBlockedByFilter(target.targetName, undefined, filterConfig, codemodeInternalFullAccess)) {
+            return {
+                success: false,
+                error: `Tool '${target.targetName}' is disabled by the active --tool-filter configuration.`,
+                code: 'TOOL_DISABLED',
+                category: 'authorization',
+                suggestion: 'Update the active tool filter or use an enabled tool.',
+                recoverable: false,
+            }
+        }
+    }
+    return undefined
 }
 
 function checkPreHealingFilterBlock(
     name: string,
     preTool: ToolDefinition,
     accessTargets: ReturnType<typeof resolvePromptOrResourceAccessTargets>,
-    config: ToolHandlerConfig
+    config: ToolHandlerConfig,
+    healingEnabled: boolean
 ): Record<string, unknown> | undefined {
     if (!config.filterConfig) return undefined
+    const codemodeFull = config.codemodeInternalFullAccess === true
     const preDisabled = assertToolFilterAllowsCall(
         name,
         preTool.annotations.readOnlyHint,
         config.filterConfig,
-        config.agentHealing,
-        config.codemodeInternalFullAccess === true
+        healingEnabled,
+        codemodeFull
     )
     if (preDisabled !== undefined) return preDisabled
+    const secondaryBlocked = findBlockedSecondaryToolTarget(
+        name,
+        accessTargets,
+        config.filterConfig,
+        healingEnabled,
+        codemodeFull
+    )
+    if (secondaryBlocked !== undefined) return secondaryBlocked
     if (accessTargets === undefined) return undefined
     const promptTargetName = accessTargets.find((t) => t.targetType === 'prompt')?.targetName
-    if (
-        !isAutonomousShimBlockedByFilter(
-            name,
-            promptTargetName,
-            config.filterConfig,
-            config.codemodeInternalFullAccess === true
-        )
-    ) {
+    if (!isAutonomousShimBlockedByFilter(name, promptTargetName, config.filterConfig, codemodeFull)) {
         return undefined
     }
     return {
@@ -220,19 +259,19 @@ export function enforcePreHealingToolGuards(
     args?: Record<string, unknown>
 ): { blocked: boolean; result?: unknown } {
     if (preTool === undefined) return { blocked: false }
+    const healingEnabled = isEffectiveHealingEnabled(config)
     if (args !== undefined) {
         const preChecked = PRE_CHECKED_TOOL_ARGS.get(args)
         if (
             preChecked?.toolName === name &&
             preChecked.filterConfig === config?.filterConfig &&
-            preChecked.agentHealing === (config?.agentHealing !== false) &&
+            preChecked.agentHealing === healingEnabled &&
             preChecked.codemodeInternalFullAccess === (config?.codemodeInternalFullAccess === true) &&
             preChecked.authCtx === getAuthContext()
         ) {
             return { blocked: false }
         }
     }
-    const healingEnabled = config?.agentHealing !== false
     const accessTargets = resolvePromptOrResourceAccessTargets(
         name,
         args ?? {},
@@ -241,22 +280,26 @@ export function enforcePreHealingToolGuards(
         healingEnabled
     )
     if (config !== undefined) {
-        const filterBlocked = checkPreHealingFilterBlock(name, preTool, accessTargets, config)
+        const filterBlocked = checkPreHealingFilterBlock(
+            name,
+            preTool,
+            accessTargets,
+            config,
+            healingEnabled
+        )
         if (filterBlocked !== undefined) return { blocked: true, result: filterBlocked }
     }
-    if (config?.runtime?.maintenanceManager !== undefined) {
-        try {
-            enforcePreHealingAccessBoundaries(
-                name,
-                preTool,
-                accessTargets,
-                config.runtime.auditLogger
-            )
-        } catch (error) {
-            return {
-                blocked: true,
-                result: Promise.reject(error instanceof Error ? error : new Error(String(error))),
-            }
+    try {
+        enforcePreHealingAccessBoundaries(
+            name,
+            preTool,
+            accessTargets,
+            config?.runtime?.auditLogger ?? null
+        )
+    } catch (error) {
+        return {
+            blocked: true,
+            result: Promise.reject(error instanceof Error ? error : new Error(String(error))),
         }
     }
     return { blocked: false }

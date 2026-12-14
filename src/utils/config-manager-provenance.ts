@@ -258,6 +258,10 @@ export function finalizePostUpdateProvenance(params: {
         syncPersistedLastFileValues(nextConfig, provenance, lastFileBriefingValues, lastFileNonBriefing)
         return nextConfig
     }
+    if (!persist && options?.preserveInMemoryScope === true) {
+        provenance.defaultWorkspaceIdFromFile = false
+        provenance.defaultProjectNumberFromFile = false
+    }
     if (
         !persist &&
         options !== undefined &&

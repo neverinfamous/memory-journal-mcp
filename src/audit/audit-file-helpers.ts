@@ -11,6 +11,7 @@ import type { AuditEntry, AuditSearchFilters } from './types.js'
 import { isGetPromptToolName } from './audit-prompt-codemode-scope.js'
 import {
     compileAuditSearchFilters,
+    extractEntryToResourceRewriteTarget,
     matchesAuditFilters,
     type CompiledAuditSearchFilters,
 } from './audit-filter-helpers.js'
@@ -380,6 +381,9 @@ function resolveTargetMemoryUri(
     sensitiveTarget: string | undefined,
     isNamedProj: boolean
 ): string | undefined {
+    if (toolName === 'get_entry_by_id') {
+        return extractEntryToResourceRewriteTarget(toolName, args)
+    }
     const allowBareBriefing = !isNamedProj && resourceFallbackToolNames.has(toolName)
     const rawArgUri =
         !isNamedProj && (canTargetResource || sensitiveTarget !== undefined)

@@ -2,7 +2,10 @@ import type { ToolContext } from '../../../../types/index.js'
 import { AuthorizationError, PermissionError, ValidationError } from '../../../../types/errors.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { createNullProtoRecord, isRecord } from '../../../../utils/type-guards.js'
-import { PROMPT_NAME_ARG_KEYS } from '../../../../audit/audit-prompt-codemode-scope.js'
+import {
+    pickLoadBriefingDirectFallbackProject,
+    PROMPT_NAME_ARG_KEYS,
+} from '../../../../audit/audit-prompt-codemode-scope.js'
 import { normalizePromptAliasForScope } from '../../../../auth/scope-map.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
 import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
@@ -54,13 +57,7 @@ export async function handlePrompt(
 
     if (canonicalPromptName === 'load-briefing' || canonicalPromptName === 'briefing') {
         if (stringArgs['projects'] === undefined || stringArgs['projects'] === '') {
-            stringArgs['projects'] =
-                stringArgs['project'] ??
-                stringArgs['name'] ??
-                stringArgs['target'] ??
-                stringArgs['repo'] ??
-                stringArgs['workspace'] ??
-                ''
+            stringArgs['projects'] = pickLoadBriefingDirectFallbackProject(stringArgs) ?? ''
         }
     }
 

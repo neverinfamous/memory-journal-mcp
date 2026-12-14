@@ -137,7 +137,12 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
         })
     }
     if (typeof val['project_number'] === 'number') entry.project_number = val['project_number']
-    if (typeof val['id'] === 'number') entry.id = val['id']
+    if (typeof val['id'] === 'number') {
+        entry.id = val['id']
+        if (entry.project_number === undefined && Number.isSafeInteger(val['id']) && val['id'] > 0) {
+            entry.project_number = val['id']
+        }
+    }
     if (typeof val['description'] === 'string') entry.description = val['description']
     const profile = parseAuditProfileArray(val['audit_profile'])
     if (profile !== undefined) entry.audit_profile = profile
@@ -197,14 +202,15 @@ export function syncManagerRegistry(
     reg: RegistryMap,
     change: RegistryKeyChange | undefined,
     diskRegistry?: unknown,
-    diskConfig?: Record<string, unknown>
+    diskConfig?: Record<string, unknown>,
+    diskDefaultsChanged = false
 ): void {
     const syncOptions =
         diskRegistry !== undefined || diskConfig !== undefined
             ? {
                   ...(diskRegistry !== undefined ? { syncedDiskProjectRegistry: diskRegistry } : {}),
                   ...(diskConfig !== undefined ? { syncedDiskConfig: diskConfig } : {}),
-                  ...(change !== undefined ? { syncedDiskDefaultsChanged: true } : {}),
+                  ...(diskDefaultsChanged ? { syncedDiskDefaultsChanged: true } : {}),
               }
             : undefined
     if (manager instanceof ConfigManager) {
@@ -254,13 +260,12 @@ function resolveLiveRegistry(
     const canReadDisk = isNetwork ? hasExplicitFile : hasExplicitFile || !isTestEnv
     if (live === undefined) {
         if (!canReadDisk) return {}
-        return filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), inMemoryRoots) ?? {}
+        const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
+        return filterValidDiskRegistry(dedupedDisk, inMemoryRoots) ?? {}
     }
     if (!canReadDisk) return live
-    const disk = filterValidDiskRegistry(
-        readRegistryObject(loadDiskConfig()['projectRegistry']),
-        inMemoryRoots
-    )
+    const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
+    const disk = filterValidDiskRegistry(dedupedDisk, inMemoryRoots)
     return disk !== undefined ? mergeLiveAndDiskRegistry(live, disk) : live
 }
 
