@@ -11,6 +11,8 @@ import {
 export { extractCommitForwardArgs, normalizeCliArgv }
 const optionGroups = new WeakMap<Option, string>()
 const commandAiInstructions = new WeakMap<Command, string>()
+const commandActiveArgv = new WeakMap<Command, readonly string[]>()
+const errorHelpInProgress = new WeakSet<Command>()
 
 interface CommandHelpJson {
     name: string
@@ -136,7 +138,11 @@ function formatTextHelp(cmd: Command, helper: Help): string {
 function formatProgramHelp(cmd: Command, helper: Help): string {
     let root: Command = cmd
     while (root.parent !== null) root = root.parent
-    const isJsonHelp = resolveJsonHelpFlag(process.argv, root)
+    if (errorHelpInProgress.has(root)) {
+        return formatTextHelp(cmd, helper)
+    }
+    const activeArgv = commandActiveArgv.get(root) ?? process.argv
+    const isJsonHelp = resolveJsonHelpFlag(activeArgv, root)
     if (isJsonHelp) {
         return (
             JSON.stringify({
@@ -232,7 +238,14 @@ export function withValidation<T>(
                     process.stderr.write(`  - ${path}${formatCliError(e.message)}\n`);
                 });
                 process.stderr.write('\n');
-                command.help({ error: true });
+                let root: Command = command;
+                while (root.parent !== null) root = root.parent;
+                errorHelpInProgress.add(root);
+                try {
+                    command.help({ error: true });
+                } finally {
+                    errorHelpInProgress.delete(root);
+                }
             } else {
                 throw err;
             }
@@ -251,12 +264,13 @@ export function createProgram(): Command {
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
                 const redacted = formatCliError(str)
+                const activeArgv = commandActiveArgv.get(program) ?? process.argv
                 void import('../utils/issue-logger.js')
                     .then(({ logAgentIssue }) => {
                         logAgentIssue({
                             source: 'CLI',
                             action: 'commander-parsing',
-                            input: process.argv.slice(2),
+                            input: activeArgv.slice(2),
                             error: redacted.trim()
                         });
                     })
@@ -273,6 +287,30 @@ export function createProgram(): Command {
     program.configureHelp({
         formatHelp: formatProgramHelp,
     })
+
+    const origParseAsync = program.parseAsync.bind(program)
+    program.parseAsync = async (argv?: readonly string[], parseOptions?: Parameters<Command['parseAsync']>[1]) => {
+        if (argv !== undefined) {
+            commandActiveArgv.set(program, argv)
+        }
+        try {
+            return await origParseAsync(argv, parseOptions)
+        } finally {
+            commandActiveArgv.delete(program)
+        }
+    }
+
+    const origParse = program.parse.bind(program)
+    program.parse = (argv?: readonly string[], parseOptions?: Parameters<Command['parse']>[1]) => {
+        if (argv !== undefined) {
+            commandActiveArgv.set(program, argv)
+        }
+        try {
+            return origParse(argv, parseOptions)
+        } finally {
+            commandActiveArgv.delete(program)
+        }
+    }
 
     return program
 }

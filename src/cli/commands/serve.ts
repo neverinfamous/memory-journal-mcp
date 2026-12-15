@@ -2,7 +2,7 @@ import type { Command } from 'commander'
 import { logger } from '../../utils/logger.js'
 import { isPlaceholderAuthToken } from '../../utils/security-utils.js'
 import { ConfigResolver } from '../../utils/config-resolver.js'
-import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { formatCliError } from './cli-output.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { type z } from 'zod'
 import { serverOptionsSchema } from '../schemas.js'
@@ -47,7 +47,7 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
         }
     }
 
-    const { serverOptions, transport, db, teamDb, host } = buildServerOptions(
+    const { serverOptions, dumpConfigPayload, transport, db, teamDb, host } = buildServerOptions(
         resolver,
         options,
         command,
@@ -56,12 +56,12 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
 
     if (configErrors.length > 0) {
         process.stderr.write('Startup Configuration Errors:\n')
-        configErrors.forEach((err) => process.stderr.write(` - ${sanitizeErrorForLogging(err)}\n`))
+        configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
         process.exit(1)
     }
 
     if (options.dumpConfig === true) {
-        dumpConfigAndExit(serverOptions)
+        dumpConfigAndExit(dumpConfigPayload)
     }
 
     logger.info('Starting Memory Journal MCP Server', {

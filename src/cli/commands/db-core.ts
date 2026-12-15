@@ -2,7 +2,7 @@ import { DatabaseAdapterFactory } from '../../database/adapter-factory.js'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ServerOptions } from '../../server/mcp-server/types.js'
 import { type CliCommandLike, ConfigResolver } from '../../utils/config-resolver.js'
-import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
+import { formatCliError } from './cli-output.js'
 import { buildServerOptions } from '../server-options-builder.js'
 
 /** Sentinel error carrying an exit code so DB-backed CLI actions run `finally { db.close() }` before exiting. */
@@ -23,7 +23,7 @@ export function resolveCliServerOptions(
     },
     command: CliCommandLike,
     opts?: { throwOnExit?: boolean | undefined }
-): { serverOptions: ServerOptions; teamDb: string | undefined } {
+): { serverOptions: ServerOptions; dumpConfigPayload: Record<string, unknown>; teamDb: string | undefined } {
     const failExit = (code: number): never => {
         if (opts?.throwOnExit === true) {
             throw new CliExitError(code)
@@ -39,20 +39,19 @@ export function resolveCliServerOptions(
     try {
         resolver = new ConfigResolver(command, options, configPath)
     } catch (err) {
-        const rawErr = err instanceof Error ? err.message : String(err)
-        configErrors.push(sanitizeErrorForLogging(rawErr))
-        resolver = new ConfigResolver(command, {}, undefined)
+        configErrors.push(formatCliError(err))
+        resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
     }
 
-    const { serverOptions, teamDb } = buildServerOptions(resolver, options, command, configErrors)
+    const { serverOptions, dumpConfigPayload, teamDb } = buildServerOptions(resolver, options, command, configErrors)
 
     if (configErrors.length > 0) {
         process.stderr.write('Startup Configuration Errors:\n')
-        configErrors.forEach((err) => process.stderr.write(` - ${sanitizeErrorForLogging(err)}\n`))
+        configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
         failExit(1)
     }
 
-    return { serverOptions, teamDb }
+    return { serverOptions, dumpConfigPayload, teamDb }
 }
 
 export async function getCliCommandDb(
@@ -63,7 +62,7 @@ export async function getCliCommandDb(
     command: CliCommandLike,
     opts?: {
         throwOnExit?: boolean | undefined
-        preResolved?: { serverOptions: ServerOptions; teamDb: string | undefined } | undefined
+        preResolved?: { serverOptions: ServerOptions; dumpConfigPayload?: Record<string, unknown>; teamDb: string | undefined } | undefined
     }
 ): Promise<{ db: IDatabaseAdapter; serverOptions: ServerOptions }> {
     const failExit = (code: number): never => {
@@ -73,12 +72,12 @@ export async function getCliCommandDb(
         process.exit(code)
     }
 
-    const { serverOptions, teamDb } = opts?.preResolved ?? resolveCliServerOptions(options, command, opts)
+    const { serverOptions, dumpConfigPayload, teamDb } = opts?.preResolved ?? resolveCliServerOptions(options, command, opts)
 
     // [INVARIANT] `--dump-config` is answered before any database is opened.
     if (options['dumpConfig'] === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
-        dumpConfigAndExit(serverOptions, { exit: failExit })
+        dumpConfigAndExit(dumpConfigPayload ?? serverOptions, { exit: failExit })
     }
 
     const explicitTeamDbSource =

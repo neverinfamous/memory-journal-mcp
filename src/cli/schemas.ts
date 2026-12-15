@@ -62,7 +62,7 @@ export const safeCoerceUnitInterval = z.preprocess(
 )
 
 export const safeCoerceValidationStatus = z.preprocess((val) => {
-    if (val === undefined || val === null || val === '') return undefined
+    if (val === undefined || val === null) return undefined
     if (typeof val === 'boolean') {
         return val ? 'passed' : 'failed'
     }
@@ -282,9 +282,11 @@ export const baseEntryOptionsSchema = z.object({
     project: safeCoerceDefaultProject,
     projectNumber: safeCoerceDefaultProject,
     project_number: safeCoerceDefaultProject,
+    trust: safeCoerceUnitInterval,
     trustScore: safeCoerceUnitInterval,
     trust_score: safeCoerceUnitInterval,
     confidence: safeCoerceUnitInterval,
+    impact: safeCoerceUnitInterval,
     impactScore: safeCoerceUnitInterval,
     impact_score: safeCoerceUnitInterval,
     validationStatus: safeCoerceValidationStatus,
@@ -293,9 +295,11 @@ export const baseEntryOptionsSchema = z.object({
     workspace: z.string().optional(),
     workspaceId: z.string().optional(),
     workspace_id: z.string().optional(),
+    session: z.string().optional(),
     sessionId: z.string().optional(),
     session_id: z.string().optional(),
     relatedTo: z.string().optional(),
+    rel: z.string().optional(),
     relationships: z.string().optional(),
     relFile: z.string().optional(),
     autoContext: z.string().optional(),

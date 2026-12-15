@@ -19,7 +19,7 @@ import { validateProjectRegistryObject } from '../server-options-parsers.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { dumpConfigAndExit } from '../dump-config.js'
-import { formatCliError } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 import {
     assertValidCliProjectedFileScope,
     loadAndValidateProjectRegistry,
@@ -38,24 +38,24 @@ function isJsonOutput(options: Record<string, unknown>, command: Command): boole
 
 function handleProjectDumpConfig(options: Record<string, unknown>, command: Command): void {
     if (options['dumpConfig'] !== true) return
-    const { serverOptions, configErrors } = withIsolatedProjectConfigEnv(options, (cliConfigPath) => {
+    const { dumpConfigPayload, configErrors } = withIsolatedProjectConfigEnv(options, (cliConfigPath) => {
         let resolver: ConfigResolver
         const errors: string[] = []
         try {
             resolver = new ConfigResolver(command, options, cliConfigPath)
         } catch (err) {
             errors.push(err instanceof Error ? err.message : String(err))
-            resolver = new ConfigResolver(command, {}, undefined)
+            resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
         }
-        const { serverOptions: built } = buildServerOptions(resolver, options, command, errors)
-        return { serverOptions: built, configErrors: errors }
+        const { dumpConfigPayload: built } = buildServerOptions(resolver, options, command, errors)
+        return { dumpConfigPayload: built, configErrors: errors }
     })
     if (configErrors.length > 0) {
         process.stderr.write('Startup Configuration Errors:\n')
         configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
         process.exit(1)
     }
-    dumpConfigAndExit(serverOptions)
+    dumpConfigAndExit(dumpConfigPayload)
 }
 
 function loadConfig(options?: Record<string, unknown>): Record<string, unknown> {
@@ -108,7 +108,9 @@ export function projectListAction(options: Record<string, unknown>, command: Com
             const projPath = typeof data['path'] === 'string' ? data['path'] : ''
             const projNum =
                 typeof data['project_number'] === 'number' ? data['project_number'] : 'None'
-            process.stdout.write(`${name}: ${projPath} (Project Number: ${String(projNum)})\n`)
+            process.stdout.write(
+                `${stripAnsiAndControlChars(name)}: ${stripAnsiAndControlChars(projPath)} (Project Number: ${String(projNum)})\n`
+            )
         }
     })
 }
@@ -173,7 +175,7 @@ function validateAndRegisterProjectEntry(
 
     const absPath = path.resolve(process.cwd(), rawPath)
     if (!isValidProjectPath(absPath)) {
-        process.stderr.write(`Invalid or unsafe project path: '${absPath}'.\n`)
+        process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
         process.exit(1)
     }
 
@@ -181,7 +183,7 @@ function validateAndRegisterProjectEntry(
     const registry = loadAndValidateProjectRegistry(config)
     const keyConflict = findCaseInsensitiveKeyConflict(registry, name)
     if (keyConflict !== undefined) {
-        process.stderr.write(`Project '${keyConflict}' already exists (conflicts with '${name}').\n`)
+        process.stderr.write(`Project '${formatCliError(keyConflict)}' already exists (conflicts with '${formatCliError(name)}').\n`)
         process.exit(1)
     }
 
@@ -191,7 +193,7 @@ function validateAndRegisterProjectEntry(
         const numConflict = findProjectNumberConflict(registry, projNum, [name])
         if (numConflict !== undefined) {
             process.stderr.write(
-                `Project number ${String(projNum)} is already assigned to project '${numConflict}'.\n`
+                `Project number ${String(projNum)} is already assigned to project '${formatCliError(numConflict)}'.\n`
             )
             process.exit(1)
         }
@@ -275,7 +277,9 @@ export async function projectCreateAction(
     const { absPath, serverOptions, effectiveProjNum } = registered
     const isJson = isJsonOutput(options, command)
     if (!isJson) {
-        process.stdout.write(`Project '${name}' successfully registered at ${absPath}.\n`)
+        process.stdout.write(
+            `Project '${stripAnsiAndControlChars(name)}' successfully registered at ${stripAnsiAndControlChars(absPath)}.\n`
+        )
     }
 
     if (options['skipInit'] === true || effectiveProjNum === undefined) {
@@ -312,7 +316,7 @@ function applyProjectUpdateFields(
         }
         const absPath = path.resolve(process.cwd(), rawPath)
         if (!isValidProjectPath(absPath)) {
-            process.stderr.write(`Invalid or unsafe project path: '${absPath}'.\n`)
+            process.stderr.write(`Invalid or unsafe project path: '${formatCliError(absPath)}'.\n`)
             process.exit(1)
         }
         project.path = absPath
@@ -322,7 +326,7 @@ function applyProjectUpdateFields(
     const rawRename = options['rename']
     if (
         rawRename !== undefined &&
-        (typeof rawRename !== 'string' || isForbiddenProjectKey(rawRename))
+        (typeof rawRename !== 'string' || !isValidExplicitProjectName(rawRename.trim()))
     ) {
         process.stderr.write('--rename requires a valid non-empty project name.\n')
         process.exit(1)
@@ -331,13 +335,13 @@ function applyProjectUpdateFields(
     if (targetName !== name) {
         // [INVARIANT] Renaming must never silently overwrite another registered project.
         if (Object.hasOwn(registry, targetName)) {
-            process.stderr.write(`Project '${targetName}' already exists; refusing to overwrite it.\n`)
+            process.stderr.write(`Project '${formatCliError(targetName)}' already exists; refusing to overwrite it.\n`)
             process.exit(1)
         }
         const renameConflict = findCaseInsensitiveKeyConflict(registry, targetName, name)
         if (renameConflict !== undefined) {
             process.stderr.write(
-                `Project '${renameConflict}' already exists (conflicts with '${targetName}'); refusing to overwrite.\n`
+                `Project '${formatCliError(renameConflict)}' already exists (conflicts with '${formatCliError(targetName)}'); refusing to overwrite.\n`
             )
             process.exit(1)
         }
@@ -349,7 +353,7 @@ function applyProjectUpdateFields(
         const numConflict = findProjectNumberConflict(registry, nextNum, [name, targetName])
         if (numConflict !== undefined) {
             process.stderr.write(
-                `Project number ${String(nextNum)} is already assigned to project '${numConflict}'.\n`
+                `Project number ${String(nextNum)} is already assigned to project '${formatCliError(numConflict)}'.\n`
             )
             process.exit(1)
         }
@@ -419,7 +423,7 @@ export function projectUpdateAction(name: string, options: Record<string, unknow
                 }) + '\n'
             )
         } else {
-            process.stdout.write(`Project '${targetName}' successfully updated.\n`)
+            process.stdout.write(`Project '${stripAnsiAndControlChars(targetName)}' successfully updated.\n`)
         }
     })
 }
@@ -450,7 +454,7 @@ export function projectDeleteAction(name: string, options: Record<string, unknow
         if (isJsonOutput(options, command)) {
             process.stdout.write(JSON.stringify({ status: 'success', action: 'delete', name }) + '\n')
         } else {
-            process.stdout.write(`Project '${name}' successfully deleted.\n`)
+            process.stdout.write(`Project '${stripAnsiAndControlChars(name)}' successfully deleted.\n`)
         }
     })
 }

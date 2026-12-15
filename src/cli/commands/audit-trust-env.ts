@@ -142,16 +142,96 @@ export function parseEnvProjectRegistry(): Record<string, unknown> | undefined {
     }
 }
 
-export async function readBoundedStdin(): Promise<string> {
-    const chunks: Buffer[] = []
-    let total = 0
-    for await (const chunk of process.stdin) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf-8')
-        total += buf.length
-        if (total > MAX_STDIN_JSON_BYTES) {
-            throw new Error('stdin JSON payload exceeds 256KB cap')
+export interface ReadBoundedStdinOptions {
+    stream?: NodeJS.ReadableStream | undefined
+    idleTimeoutMs?: number | undefined
+    totalTimeoutMs?: number | undefined
+    maxBytes?: number | undefined
+}
+
+const DEFAULT_STDIN_IDLE_TIMEOUT_MS = 10_000
+const DEFAULT_STDIN_TOTAL_TIMEOUT_MS = 30_000
+
+export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<string> {
+    const stream: NodeJS.ReadableStream = options?.stream ?? process.stdin
+    const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_STDIN_IDLE_TIMEOUT_MS
+    const totalTimeoutMs = options?.totalTimeoutMs ?? DEFAULT_STDIN_TOTAL_TIMEOUT_MS
+    const maxBytes = options?.maxBytes ?? MAX_STDIN_JSON_BYTES
+
+    return new Promise<string>((resolve, reject) => {
+        const chunks: Buffer[] = []
+        let total = 0
+        let settled = false
+        let idleTimer: ReturnType<typeof setTimeout> | undefined
+        let totalTimer: ReturnType<typeof setTimeout> | undefined
+
+        const cleanup = (): void => {
+            if (idleTimer !== undefined) {
+                clearTimeout(idleTimer)
+                idleTimer = undefined
+            }
+            if (totalTimer !== undefined) {
+                clearTimeout(totalTimer)
+                totalTimer = undefined
+            }
+            stream.removeListener('data', onData)
+            stream.removeListener('end', onEnd)
+            stream.removeListener('error', onError)
         }
-        chunks.push(buf)
-    }
-    return Buffer.concat(chunks).toString('utf-8')
+
+        const fail = (err: Error): void => {
+            if (settled) return
+            settled = true
+            cleanup()
+            if ('destroy' in stream && typeof stream.destroy === 'function') {
+                const destroyFn: unknown = Reflect.get(stream, 'destroy')
+                if (typeof destroyFn === 'function') {
+                    Reflect.apply(destroyFn, stream, [])
+                }
+            }
+            reject(err)
+        }
+
+        const resetIdleTimer = (): void => {
+            if (idleTimer !== undefined) clearTimeout(idleTimer)
+            idleTimer = setTimeout(() => {
+                fail(new Error('stdin JSON read timed out (idle)'))
+            }, idleTimeoutMs)
+            idleTimer.unref()
+        }
+
+        const onData = (chunk: Buffer | string): void => {
+            if (settled) return
+            resetIdleTimer()
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf-8')
+            total += buf.length
+            if (total > maxBytes) {
+                fail(new Error('stdin JSON payload exceeds 256KB cap'))
+                return
+            }
+            chunks.push(buf)
+        }
+
+        const onEnd = (): void => {
+            if (settled) return
+            settled = true
+            cleanup()
+            const text = Buffer.concat(chunks).toString('utf-8').replace(/^\uFEFF/, '')
+            resolve(text)
+        }
+
+        const onError = (err: unknown): void => {
+            fail(err instanceof Error ? err : new Error(String(err)))
+        }
+
+        totalTimer = setTimeout(() => {
+            fail(new Error('stdin JSON read timed out (overall)'))
+        }, totalTimeoutMs)
+        totalTimer.unref()
+        resetIdleTimer()
+
+        stream.on('data', onData)
+        stream.on('end', onEnd)
+        stream.on('error', onError)
+    })
 }

@@ -149,7 +149,9 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
         writeCliResult(
             result,
             options.json,
-            result.success ? 'Markdown export finished.' : 'Markdown export failed.'
+            result.success
+                ? `Markdown export finished (${String(result.exported_count)} entries).`
+                : `Markdown export failed (${String((result.errors ?? []).length)} errors).`
         )
         if (!result.success) {
             process.exitCode = 1
@@ -358,7 +360,9 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
         writeCliResult(
             result,
             options.json,
-            result.success ? 'Markdown import finished.' : 'Markdown import failed.'
+            result.success
+                ? `Markdown import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
+                : `Markdown import failed (${String(result.errors.length)} errors).`
         )
         if (!result.success) {
             process.exitCode = 1
@@ -431,7 +435,9 @@ export async function importExternalAction(options: z.infer<typeof importExterna
         writeCliResult(
             result,
             options.json,
-            result.success ? 'External import finished.' : 'External import failed.'
+            result.success
+                ? `External import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
+                : `External import failed (${String(result.errors.length)} errors).`
         )
         if (!result.success) {
             process.exitCode = 1

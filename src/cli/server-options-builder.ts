@@ -60,10 +60,10 @@ function resolveOptionalPathOption(
  * [INTENT] `briefingCopilot` historically read `BRIEFING_COPILOT_REVIEWS`; accept the key-aligned
  * `BRIEFING_COPILOT` too. The legacy name wins when both are non-blank (no behavior change).
  */
-function resolveCopilotEnvKey(): string {
-    const legacy = process.env['BRIEFING_COPILOT_REVIEWS']
+function resolveCopilotEnvKey(env: NodeJS.ProcessEnv): string {
+    const legacy = env['BRIEFING_COPILOT_REVIEWS']
     if (legacy !== undefined && legacy.trim() !== '') return 'BRIEFING_COPILOT_REVIEWS'
-    const aligned = process.env['BRIEFING_COPILOT']
+    const aligned = env['BRIEFING_COPILOT']
     return aligned !== undefined && aligned.trim() !== '' ? 'BRIEFING_COPILOT' : 'BRIEFING_COPILOT_REVIEWS'
 }
 
@@ -75,7 +75,7 @@ function resolveBriefingPrCount(resolver: ConfigResolver): number {
     if (resolver.isCliProvided('briefingPrCount')) {
         return resolver.resolveInt('briefingPrCount', undefined, 0, MAX_BRIEFING_COUNT) ?? 0
     }
-    const envVal = process.env['BRIEFING_PR_COUNT']
+    const envVal = (resolver.env ?? process.env)['BRIEFING_PR_COUNT']
     if (envVal !== undefined && envVal.trim() !== '') {
         return resolver.resolveInt('briefingPrCount', 'BRIEFING_PR_COUNT', 0, MAX_BRIEFING_COUNT) ?? 0
     }
@@ -113,7 +113,7 @@ function buildBriefingConfigOptions(
         workflowCount: catchConfig(() => resolver.resolveInt('briefingWorkflows', 'BRIEFING_WORKFLOW_COUNT', 0, MAX_BRIEFING_COUNT) ?? 0, 0),
         workflowStatusBreakdown: catchConfig(() => resolver.resolveBool('briefingWorkflowStatus', 'BRIEFING_WORKFLOW_STATUS') ?? false, false),
         copilotReviews: catchConfig(
-            () => resolver.resolveBool('briefingCopilot', resolveCopilotEnvKey()) ?? false,
+            () => resolver.resolveBool('briefingCopilot', resolveCopilotEnvKey(resolver.env ?? process.env)) ?? false,
             false
         ),
         graphPivots: catchConfig(() => resolver.resolveBool('briefingGraph', 'BRIEFING_GRAPH') ?? true, true),
@@ -144,12 +144,14 @@ function resolveEnvironmentOverrides(
 ): {
     envUpdates: Record<string, string>
     logLevel: ReturnType<typeof parseLogLevelOption> | undefined
+    codemodeMaxResultSize: number | undefined
+    authScopes: string | undefined
 } {
     const envUpdates: Record<string, string> = {}
     const rejectBlankMaxResult =
         resolver.isCliProvided('codemodeMaxResultSize') ||
         (resolver.hasConfigFileKey('codemodeMaxResultSize') &&
-            (process.env['CODE_MODE_MAX_RESULT_SIZE']?.trim() ?? '') === '')
+            ((resolver.env ?? process.env)['CODE_MODE_MAX_RESULT_SIZE']?.trim() ?? '') === '')
     const codemodeMaxResultSize = catchConfig(() => {
         const raw = resolver.resolveStringOrNumber(
             'codemodeMaxResultSize',
@@ -183,7 +185,7 @@ function resolveEnvironmentOverrides(
     const rejectBlankAuthScopes =
         resolver.isCliProvided('authScopes') ||
         (resolver.hasConfigFileKey('authScopes') &&
-            (process.env['MCP_AUTH_SCOPES']?.trim() ?? '') === '')
+            ((resolver.env ?? process.env)['MCP_AUTH_SCOPES']?.trim() ?? '') === '')
     const authScopes = catchConfig(() => {
         const val = resolver.resolveString('authScopes', 'MCP_AUTH_SCOPES')
         if (val === undefined) return undefined
@@ -201,7 +203,12 @@ function resolveEnvironmentOverrides(
         () => parseLogLevelOption(resolver.resolve('logLevel', 'LOG_LEVEL')),
         undefined
     )
-    return { envUpdates, logLevel }
+    return {
+        envUpdates,
+        logLevel,
+        codemodeMaxResultSize,
+        authScopes: authScopes?.trim(),
+    }
 }
 
 function parseAuditLogPathOption(val: unknown): string {
@@ -228,7 +235,7 @@ function buildAuditConfigOption(resolver: ConfigResolver, catchConfig: CatchConf
         logPath: auditLogPath,
         redact: catchConfig(() => resolver.resolveBool('auditRedact', 'AUDIT_REDACT') ?? true, true),
         auditReads: catchConfig(() => resolver.resolveBool('auditReads', 'AUDIT_READS') ?? false, false),
-        maxSizeBytes: catchConfig(() => resolver.resolveInt('auditLogMaxSize', 'AUDIT_LOG_MAX_SIZE', 1024) ?? 10485760, 10485760),
+        maxSizeBytes: catchConfig(() => resolver.resolveInt('auditLogMaxSize', 'AUDIT_LOG_MAX_SIZE', 1024, 1024 * 1024 * 1024) ?? 10485760, 10485760),
     }
 }
 
@@ -238,7 +245,7 @@ function resolveRawWithWhitespaceEnvGuard(
     envKey: string
 ): unknown {
     if (!resolver.isCliProvided(key)) {
-        const rawEnv = process.env[envKey]
+        const rawEnv = (resolver.env ?? process.env)[envKey]
         if (rawEnv !== undefined && rawEnv !== '' && rawEnv.trim() === '') {
             return rawEnv
         }
@@ -252,7 +259,7 @@ function hasExplicitCliOrConfigWithoutEnv(
     envKey: string
 ): boolean {
     if (resolver.isCliProvided(key)) return true
-    const rawEnv = process.env[envKey]
+    const rawEnv = (resolver.env ?? process.env)[envKey]
     if (rawEnv !== undefined && rawEnv !== '') return true
     return resolver.hasConfigFileKey(key)
 }
@@ -377,10 +384,12 @@ function resolveServerOptionsCore(
     host: string | undefined
     envUpdates: Record<string, string>
     logLevel: ReturnType<typeof parseLogLevelOption> | undefined
+    codemodeMaxResultSize: number | undefined
+    authScopes: string | undefined
 } {
     const host = resolveServerHostOption(activeResolver, catchConfig)
     const { db, testDb, teamDb, testTeamDb } = resolveDatabasePaths(activeResolver, catchConfig)
-    const { envUpdates, logLevel } = resolveEnvironmentOverrides(activeResolver, catchConfig)
+    const { envUpdates, logLevel, codemodeMaxResultSize, authScopes } = resolveEnvironmentOverrides(activeResolver, catchConfig)
     const instructionLevel = resolveInstructionLevelOption(activeResolver, catchConfig)
     const pathListGroup = buildPathListOptionsGroup(activeResolver, catchConfig)
     const httpAllowedRoots = isNetworkTransport ? (pathListGroup.allowedIoRoots ?? []) : undefined
@@ -414,7 +423,7 @@ function resolveServerOptionsCore(
         instructionLevel, projectRegistry, defaultWorkspaceId, defaultProjectNumber,
         toolFilter, pathListGroup, briefingConfig, briefingOverrides, cliEnvBaseline,
     })
-    return { serverOptions, db, teamDb, host, envUpdates, logLevel }
+    return { serverOptions, db, teamDb, host, envUpdates, logLevel, codemodeMaxResultSize, authScopes }
 }
 
 export function buildServerOptions(
@@ -422,9 +431,12 @@ export function buildServerOptions(
     options: Record<string, unknown> & { team?: boolean | undefined },
     command: CliCommandLike,
     configErrors: string[],
-    buildOptions?: { preValidatedProjectRegistry?: ServerOptions['projectRegistry'] }
+    buildOptions?: { preValidatedProjectRegistry?: ServerOptions['projectRegistry']; applyEnvUpdates?: boolean }
 ): {
     serverOptions: ServerOptions
+    dumpConfigPayload: Record<string, unknown>
+    envUpdates: Record<string, string>
+    logLevel: ReturnType<typeof parseLogLevelOption> | undefined
     transport: string
     db: string | undefined
     teamDb?: string | undefined
@@ -445,15 +457,24 @@ export function buildServerOptions(
     const activeResolver =
         isNetworkTransport && !resolver.isExplicitConfig ? resolver.cloneWithoutConfigFile() : resolver
 
-    const { serverOptions, db, teamDb, host, envUpdates, logLevel } = resolveServerOptionsCore(
-        activeResolver, command, catchConfig, transport, statelessHttp, isNetworkTransport, buildOptions
-    )
+    const { serverOptions, db, teamDb, host, envUpdates, logLevel, codemodeMaxResultSize, authScopes } =
+        resolveServerOptionsCore(
+            activeResolver, command, catchConfig, transport, statelessHttp, isNetworkTransport, buildOptions
+        )
 
-    if (options['dumpConfig'] !== true && configErrors.length === 0) {
+    const dumpConfigPayload: Record<string, unknown> = {
+        ...serverOptions,
+        ...(logLevel !== undefined ? { logLevel } : {}),
+        ...(codemodeMaxResultSize !== undefined ? { codemodeMaxResultSize } : {}),
+        ...(authScopes !== undefined ? { authScopes } : {}),
+    }
+
+    if (buildOptions?.applyEnvUpdates !== false && options['dumpConfig'] !== true && configErrors.length === 0) {
+        const targetEnv = resolver.env ?? process.env
         for (const [envKey, envVal] of Object.entries(envUpdates)) {
-            process.env[envKey] = envVal
+            targetEnv[envKey] = envVal
         }
         if (logLevel !== undefined) logger.setLevel(logLevel)
     }
-    return { serverOptions, transport, db, teamDb, host }
+    return { serverOptions, dumpConfigPayload, envUpdates, logLevel, transport, db, teamDb, host }
 }

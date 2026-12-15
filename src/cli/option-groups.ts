@@ -119,7 +119,7 @@ export function addOAuthOptions(command: Command): Command {
             .option('--oauth-jwks-uri <uri>', 'OAuth JWKS URI (env: OAUTH_JWKS_URI)')
             .option(
                 '--oauth-clock-tolerance <seconds>',
-                'OAuth clock tolerance in seconds (default: 60) (env: OAUTH_CLOCK_TOLERANCE)',
+                'OAuth clock tolerance in seconds (env: OAUTH_CLOCK_TOLERANCE)',
                 '60'
             )
             .option(
@@ -150,7 +150,7 @@ export function addAuditOptions(command: Command): Command {
             )
             .option(
                 '--audit-log-max-size <bytes>',
-                'Maximum audit log file size in bytes before rotation (default: 10485760 / 10MB, env: AUDIT_LOG_MAX_SIZE)',
+                'Maximum audit log file size in bytes before rotation (10MB) (env: AUDIT_LOG_MAX_SIZE)',
                 String(DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES)
             )
     })
@@ -196,7 +196,7 @@ export function addPruningOptions(command: Command): Command {
             )
             .option(
                 '--prune-importance-threshold <n>',
-                'Importance score threshold for pruning (env: PRUNE_IMPORTANCE_THRESHOLD, default: 0.15)',
+                'Importance score threshold for pruning (env: PRUNE_IMPORTANCE_THRESHOLD)',
                 '0.15'
             )
             .option(

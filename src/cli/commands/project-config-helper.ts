@@ -111,7 +111,7 @@ export function withIsolatedProjectConfigEnv<T>(
         if (!fs.existsSync(explicitConfig)) {
             tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-proj-cfg-'))
             targetConfigPath = path.join(tempDir, 'memory-journal.config.json')
-            fs.writeFileSync(targetConfigPath, '{}', 'utf-8')
+            fs.writeFileSync(targetConfigPath, '{}', { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
         }
         process.env['MEMORY_JOURNAL_CONFIG'] = targetConfigPath
         return fn(targetConfigPath)

@@ -69,7 +69,7 @@ function validateExecScope(
     return { execWorkspaceId, explicitDefaultProject }
 }
 
-function prepareExecServerOptions(options: ExecOptions, command: Command): PreparedExecConfig {
+function prepareExecServerOptions(options: ExecOptions, command: Command): PreparedExecConfig | undefined {
     let resolver: ConfigResolver
     const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
     const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
@@ -78,9 +78,9 @@ function prepareExecServerOptions(options: ExecOptions, command: Command): Prepa
         resolver = new ConfigResolver(command, options, configPath)
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
-        resolver = new ConfigResolver(command, {}, undefined)
+        resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
     }
-    const { serverOptions } = buildServerOptions(resolver, options, command, configErrors)
+    const { serverOptions, dumpConfigPayload } = buildServerOptions(resolver, options, command, configErrors)
     const { execWorkspaceId, explicitDefaultProject } = validateExecScope(
         options,
         command,
@@ -93,7 +93,7 @@ function prepareExecServerOptions(options: ExecOptions, command: Command): Prepa
         process.exit(1)
     }
     if (options.dumpConfig === true) {
-        dumpConfigAndExit(serverOptions)
+        dumpConfigAndExit(dumpConfigPayload)
     }
     // Override config-sourced test databases for exec unless explicitly passed on the CLI
     if (options.testDb === undefined) serverOptions.testDbPath = undefined
@@ -202,10 +202,9 @@ async function cleanupExecResources(context: ServerContext): Promise<boolean> {
 }
 
 export async function execAction(scriptPath: string, options: ExecOptions, command: Command): Promise<void> {
-    const { serverOptions, execWorkspaceId, explicitDefaultProject } = prepareExecServerOptions(
-        options,
-        command
-    )
+    const prepared = prepareExecServerOptions(options, command)
+    if (prepared === undefined || options.dumpConfig === true) return
+    const { serverOptions, execWorkspaceId, explicitDefaultProject } = prepared
     const scriptContent = readExecScriptOrExit(scriptPath)
     const context = await initializeDependencies(serverOptions)
 
@@ -250,7 +249,11 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
         if (typeof result === 'object' && result !== null && 'success' in result && result.success === false) {
             exitCode = 1
         }
-        writeCliResult(result, options.json, exitCode === 0 ? 'Execution completed.' : 'Execution failed.')
+        const execSummary =
+            exitCode === 0
+                ? 'Execution completed (status: success).'
+                : 'Execution failed (status: error).'
+        writeCliResult(result, options.json, execSummary)
     } catch (error) {
         process.stderr.write(`Execution failed: ${formatCliError(error)}\n`)
         exitCode = 1

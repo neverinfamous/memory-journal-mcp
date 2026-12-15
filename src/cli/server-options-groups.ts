@@ -58,7 +58,7 @@ function resolvePrimaryDatabasePath(
     if (resolver.isCliProvided(aliasKey)) {
         return resolveValidatedDatabaseKey(resolver, catchConfig, aliasKey, undefined, defaultPath)
     }
-    const rawEnv = process.env[envKey]
+    const rawEnv = (resolver.env ?? process.env)[envKey]
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return resolveValidatedDatabaseKey(resolver, catchConfig, primaryKey, envKey, defaultPath)
     }
@@ -84,7 +84,7 @@ function resolveOptionalDatabasePath(
     if (resolver.isCliProvided(cliKey)) {
         return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey)
     }
-    const rawEnv = process.env[envKey]
+    const rawEnv = (resolver.env ?? process.env)[envKey]
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return resolveValidatedDatabaseKey(resolver, catchConfig, cliKey, envKey)
     }
@@ -129,7 +129,7 @@ export function resolveAuthTokenOption(resolver: ConfigResolver): string | undef
             return cliVal
         }
     }
-    const rawEnv = process.env['MCP_AUTH_TOKEN']
+    const rawEnv = (resolver.env ?? process.env)['MCP_AUTH_TOKEN']
     if (rawEnv !== undefined && rawEnv !== '') {
         if (rawEnv.trim() === '') {
             throw new Error('FATAL: Authentication token cannot be whitespace-only.')
@@ -199,7 +199,7 @@ export function buildOAuthOptionsGroup(resolver: ConfigResolver, catchConfig: Ca
         oauthIssuer: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthIssuer', 'OAUTH_ISSUER'), undefined),
         oauthAudience: catchConfig(() => resolveNonBlankStringOption(resolver, 'oauthAudience', 'OAUTH_AUDIENCE'), undefined),
         oauthJwksUri: catchConfig(() => resolveOAuthJwksUriOption(resolver), undefined),
-        oauthClockTolerance: catchConfig(() => resolver.resolveInt('oauthClockTolerance', 'OAUTH_CLOCK_TOLERANCE', 0) ?? 60, 60),
+        oauthClockTolerance: catchConfig(() => resolver.resolveInt('oauthClockTolerance', 'OAUTH_CLOCK_TOLERANCE', 0, 3600) ?? 60, 60),
         allowPlaintextLoopbackOAuth: catchConfig(() => resolver.resolveBool('oauthAllowPlaintextLoopback', 'OAUTH_ALLOW_PLAINTEXT_LOOPBACK') ?? false, false),
         trustProxy: catchConfig(() => resolver.resolveBool('trustProxy', 'TRUST_PROXY') ?? false, false),
         publicOrigin: catchConfig(() => resolveNonBlankStringOption(resolver, 'publicOrigin', 'PUBLIC_ORIGIN'), undefined),
@@ -236,7 +236,7 @@ export function collectCliEnvBriefingOverrides(
     for (const { target, cliKeys, envKeys } of BRIEFING_CLI_ENV_SOURCES) {
         const fromCli = cliKeys.some((k) => resolver.isCliProvided(k))
         const fromEnv = envKeys.some((k) => {
-            const raw = process.env[k]
+            const raw = (resolver.env ?? process.env)[k]
             return raw !== undefined && raw.trim() !== ''
         })
         if (!fromCli && !fromEnv) continue
@@ -289,7 +289,7 @@ export function resolvePruneImportanceThresholdOption(
     const rejectBlank =
         resolver.isCliProvided('pruneImportanceThreshold') ||
         (resolver.hasConfigFileKey('pruneImportanceThreshold') &&
-            (process.env['PRUNE_IMPORTANCE_THRESHOLD']?.trim() ?? '') === '')
+            ((resolver.env ?? process.env)['PRUNE_IMPORTANCE_THRESHOLD']?.trim() ?? '') === '')
     return catchConfig(
         () =>
             parseImportanceThresholdOption(
@@ -309,7 +309,7 @@ export function resolveMetricsExportOption(
     const rejectBlank =
         resolver.isCliProvided('metricsExport') ||
         (resolver.hasConfigFileKey('metricsExport') &&
-            (process.env['METRICS_EXPORT']?.trim() ?? '') === '')
+            ((resolver.env ?? process.env)['METRICS_EXPORT']?.trim() ?? '') === '')
     return catchConfig<'prometheus' | undefined>(() => {
         const raw = resolver.resolveString('metricsExport', 'METRICS_EXPORT')
         if (raw === undefined) return undefined
@@ -366,9 +366,9 @@ export function buildLifecycleOptionsGroup(resolver: ConfigResolver, catchConfig
     metricsPort: number | undefined
 } {
     return {
-        archiveOlderThanDays: catchConfig(() => resolver.resolveNumber('archiveOlderThanDays', 'ARCHIVE_OLDER_THAN_DAYS', 0) ?? 0, 0),
-        pruneOlderThanDays: catchConfig(() => resolver.resolveNumber('pruneOlderThanDays', 'PRUNE_OLDER_THAN_DAYS', 0) ?? 0, 0),
-        hardDeleteOlderThanDays: catchConfig(() => resolver.resolveNumber('hardDeleteOlderThanDays', 'HARD_DELETE_OLDER_THAN_DAYS', 0) ?? 0, 0),
+        archiveOlderThanDays: catchConfig(() => resolver.resolveInt('archiveOlderThanDays', 'ARCHIVE_OLDER_THAN_DAYS', 0, 36_500) ?? 0, 0),
+        pruneOlderThanDays: catchConfig(() => resolver.resolveInt('pruneOlderThanDays', 'PRUNE_OLDER_THAN_DAYS', 0, 36_500) ?? 0, 0),
+        hardDeleteOlderThanDays: catchConfig(() => resolver.resolveInt('hardDeleteOlderThanDays', 'HARD_DELETE_OLDER_THAN_DAYS', 0, 36_500) ?? 0, 0),
         pruneImportanceThreshold: resolvePruneImportanceThresholdOption(resolver, catchConfig),
         pruneDryRun: catchConfig(() => resolver.resolveBool('pruneDryRun', 'PRUNE_DRY_RUN') ?? false, false),
         pruneExcludeTags: catchConfig(() => resolver.resolveStringArray('pruneExcludeTags', 'PRUNE_EXCLUDE_TAGS'), undefined),
@@ -394,7 +394,7 @@ export function collectCliEnvServerBaseline(
     const commandName = command.name()
     const allowWorkspaceAsDefault = commandName === 'serve' || commandName === 'memory-journal-mcp'
     const hasNonBlankEnv = (key: string): boolean => {
-        const v = process.env[key]
+        const v = (resolver.env ?? process.env)[key]
         return v !== undefined && v.trim() !== ''
     }
     const toolFilterFromCliOrEnv =

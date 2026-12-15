@@ -252,10 +252,10 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
 
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false
-    const { serverOptions, teamDb } = resolveCliServerOptions(options, command)
+    const { serverOptions, dumpConfigPayload, teamDb } = resolveCliServerOptions(options, command)
     if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
-        dumpConfigAndExit(serverOptions)
+        dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
     }
     let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
     let exitCode = 0

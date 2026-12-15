@@ -126,6 +126,18 @@ export function applyCliEntryFlagAliases(
     if (options.significance_type !== undefined && options.significanceType === undefined) {
         options.significanceType = options.significance_type
     }
+    if (options.trust !== undefined && options.trustScore === undefined) {
+        options.trustScore = options.trust
+    }
+    if (options.impact !== undefined && options.impactScore === undefined) {
+        options.impactScore = options.impact
+    }
+    if (options.session !== undefined && options.sessionId === undefined) {
+        options.sessionId = options.session
+    }
+    if (options.rel !== undefined && options.relationships === undefined) {
+        options.relationships = options.rel
+    }
 
     if (options.content === undefined && options.file === undefined && restArgs.length > 0) {
         const rawParts: unknown[] = []

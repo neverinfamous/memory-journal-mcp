@@ -297,16 +297,16 @@ export async function auditAction(options: z.infer<typeof auditSchema>, command:
             resolver = new ConfigResolver(command, options, configPath)
         } catch (err) {
             configErrors.push(err instanceof Error ? err.message : String(err))
-            resolver = new ConfigResolver(command, {}, undefined)
+            resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
         }
-        const { serverOptions } = buildServerOptions(resolver, options, command, configErrors)
+        const { serverOptions, dumpConfigPayload } = buildServerOptions(resolver, options, command, configErrors)
         if (configErrors.length > 0) {
             process.stderr.write('Startup Configuration Errors:\n')
             configErrors.forEach((err) => process.stderr.write(` - ${formatCliError(err)}\n`))
             process.exit(1)
         }
         if (options.dumpConfig === true) {
-            dumpConfigAndExit(serverOptions)
+            dumpConfigAndExit(dumpConfigPayload)
         }
 
         if (options.tool?.trim() === '') {
@@ -395,7 +395,7 @@ export async function rebuildIndexAction(options: z.infer<typeof rebuildIndexSch
         })
         vectorManager = createdVectorManager
 
-        if (options.json !== true) {
+        if (options.json === false) {
             process.stderr.write('Rebuilding vector index...\n')
         }
         const result = await createdVectorManager.rebuildIndex(undefined, {

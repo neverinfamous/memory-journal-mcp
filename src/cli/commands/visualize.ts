@@ -3,6 +3,7 @@ import { type z } from 'zod'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { visualizeOptionsSchema } from '../schemas.js'
 import {
+    assertSafeCliOutputFile,
     getCliCommandDb as getDb,
     resolveCliReadScope,
     writeSafeCliOutputFile,
@@ -84,6 +85,14 @@ function renderMermaid(graph: RelationshipGraph): string {
 }
 
 export async function visualizeAction(options: z.infer<typeof visualizeSchema>, command: Command): Promise<void> {
+    if (options.dumpConfig !== true && options.out !== undefined) {
+        try {
+            await assertSafeCliOutputFile(options.out, '--out')
+        } catch (e) {
+            process.stderr.write(`Visualize failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
+    }
     const { db, serverOptions } = await getDb(options, command)
     let failed = false
     try {

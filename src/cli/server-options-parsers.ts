@@ -143,13 +143,14 @@ export function validateProjectRegistryObject(
     }
 }
 
-/** Validate and normalise PROJECT_REGISTRY; also mirrors the validated value into process.env. */
+/** Validate and normalise PROJECT_REGISTRY; also mirrors the validated value into env. */
 export function parseProjectRegistryOption(
-    raw: unknown
+    raw: unknown,
+    env: NodeJS.ProcessEnv = process.env
 ): Record<string, ProjectRegistryEntry> | undefined {
     const validated = validateProjectRegistryObject(raw)
     if (validated !== undefined) {
-        process.env['PROJECT_REGISTRY'] = JSON.stringify(validated)
+        env['PROJECT_REGISTRY'] = JSON.stringify(validated)
     }
     return validated
 }
@@ -170,14 +171,26 @@ export function parseAdditionalTeamDbsOption(
     try {
         const safeParsed: unknown =
             typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
+        if (typeof safeParsed === 'object' && safeParsed !== null && !Array.isArray(safeParsed)) {
+            for (const rawKey of Object.keys(safeParsed)) {
+                if (isForbiddenProjectKey(rawKey) || rawKey.trim() === '') {
+                    throw new Error(`Invalid additional team DB label: '${rawKey}'.`)
+                }
+            }
+        }
         const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(safeParsed)
+        const out: Record<string, string> = {}
+        Object.setPrototypeOf(out, null)
         for (const [label, dbPath] of Object.entries(validated)) {
+            if (isForbiddenProjectKey(label) || label.trim() === '') {
+                throw new Error(`Invalid additional team DB label: '${label}'.`)
+            }
             if (!path.isAbsolute(dbPath)) throw new Error(`Additional team DB path must be absolute: ${dbPath}`)
             const resolvedPath = path.resolve(dbPath)
             assertAdditionalTeamDbIsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath))
-            validated[label] = resolvedPath
+            out[label] = resolvedPath
         }
-        return validated
+        return out
     } catch (e) {
         throw new Error(`Failed to parse ADDITIONAL_TEAM_DBS: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
     }
@@ -354,7 +367,7 @@ export function resolveTransportOption(resolver: ConfigResolver, catchConfig: Ca
     return catchConfig((): 'stdio' | 'http' => {
         if (resolver.isCliProvided('http') && resolver.resolveBool('http') === true) return 'http'
         if (resolver.isCliProvided('stdio') && resolver.resolveBool('stdio') === true) return 'stdio'
-        const envTransport = process.env['TRANSPORT']?.trim()
+        const envTransport = (resolver.env ?? process.env)['TRANSPORT']?.trim()
         const raw = resolver.isCliProvided('transport')
             ? resolver.resolveString('transport')
             : envTransport !== undefined && envTransport !== ''

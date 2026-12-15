@@ -248,7 +248,20 @@ memory-journal-mcp --transport http --port 3000 --stateless --allowed-io-roots /
 
 #### Maintenance, Auto-Prune & Scheduled Jobs
 
-Startup auto-prune enforces two-stage data lifecycle hygiene automatically on boot (`0` = disabled), and one-shot `admin` CLI subcommands handle database maintenance (`backup`, `restore`, `vacuum`, `prune`, `rebuild-index`) without running a background scheduler inside the MCP server.
+Startup auto-prune enforces two-stage data lifecycle hygiene automatically on boot (`0` = disabled), and one-shot `admin` CLI subcommands handle database maintenance (`backup`, `restore`, `vacuum`, `prune`, `audit`, `rebuild-index`, `repo-map`) without running a background scheduler inside the MCP server.
+
+| CLI Command | Purpose |
+| :--- | :--- |
+| `serve` | Start the MCP server (`stdio` or `http` transport) |
+| `project` | Manage projects in the global registry (`list`, `create`, `update`, `delete`) |
+| `exec <file>` | Execute a Code Mode script locally without starting a server |
+| `admin` | Database utilities (`backup`, `restore`, `vacuum`, `prune`, `audit`, `rebuild-index`, `repo-map`) |
+| `entry` | Create or update journal entries (`create`, `update`) |
+| `search` / `session` | Search journal entries or recent session summaries |
+| `io` | Export/import entries (`export-json`, `export-markdown`, `import-markdown`, `import-external`) |
+| `visualize` | Generate Mermaid relationship graph |
+| `analytics` | Database statistics and cross-project insights (`stats`, `insights`) |
+| `commit` | Stage files, enforce commit safety/trailers, and optionally record a journal entry |
 
 > [!NOTE]
 > For recurring automation across IDE sessions, use client-driven **[Nightly CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`, plus optional host-side `CMS-11` friction triage) or OS-level scheduling (`cron`, Windows Task Scheduler) invoking `memory-journal-mcp admin <command>` or `mj_execute_code` tools directly.

@@ -165,7 +165,7 @@ memory-journal-mcp/
 ├── src/                                     # Memory Journal MCP Server TypeScript source
 │   ├── audit/ (14 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
-│   ├── cli/ (40 files)                      # CLI option parsing, config loading, and admin subcommands
+│   ├── cli/ (40 files)                      # CLI option parsing, config loading, and subcommands (serve, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
 │   ├── codemode/ (95 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
 │   ├── database/ (115 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters

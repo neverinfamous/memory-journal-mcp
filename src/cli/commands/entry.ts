@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { AuthorizationError, ValidationError } from '../../types/errors.js'
 import type { CliCommandLike } from '../../utils/config-resolver.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { CliExitError } from './db-core.js'
+import { CliExitError, resolveCliServerOptions } from './db-core.js'
 import { resolveEntryAnchors } from '../../handlers/tools/core/entry-anchors.js'
 import { linkRequestedRelationships } from '../../handlers/tools/relationship-linking.js'
 import { formatCliError } from './cli-output.js'
@@ -207,10 +207,18 @@ async function runCreateEntry(
     let exitCode: number | undefined
 
     try {
-        const loaded = await getDb(options, command, { throwOnExit: inProcess })
+        const preResolved = resolveCliServerOptions(options, command, { throwOnExit: inProcess })
+        if (options.dumpConfig === true) {
+            const { dumpConfigAndExit } = await import('../dump-config.js')
+            dumpConfigAndExit(
+                preResolved.dumpConfigPayload,
+                inProcess ? { exit: () => { throw new CliExitError(0) } } : undefined
+            )
+        }
+        const { content, payload } = await loadCliEntryContentAndPayload(options, preResolved.serverOptions)
+        const loaded = await getDb(options, command, { throwOnExit: inProcess, preResolved })
         db = loaded.db
         const { config } = loaded
-        const { content, payload } = await loadCliEntryContentAndPayload(options, config)
         const { resolvedWs, resolvedAuthor } = await resolveCliCreateScopeAndAuthor(options, payload, db, config)
         const resolvedAnchors = await resolveEntryAnchors(
             payload.anchors,

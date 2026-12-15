@@ -26,7 +26,7 @@ function resolveRawDefaultProjectCandidate(resolver: ConfigResolver): {
     if (resolver.isCliProvided('defaultProjectNumber')) {
         return { raw: resolver.resolveStringOrNumber('defaultProjectNumber'), rejectBlank: true }
     }
-    const rawEnv = process.env['DEFAULT_PROJECT_NUMBER']
+    const rawEnv = (resolver.env ?? process.env)['DEFAULT_PROJECT_NUMBER']
     if (rawEnv !== undefined && rawEnv.trim() !== '') {
         return {
             raw: resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER'),
@@ -99,7 +99,7 @@ function resolveWorkspaceFromCliEnvConfig(
         const cliDefWs = validateWorkspaceCandidate(resolver.resolve('defaultWorkspaceId'), 'defaultWorkspaceId', true)
         if (cliDefWs !== undefined) return cliDefWs
     }
-    const rawEnv = process.env['DEFAULT_WORKSPACE_ID']
+    const rawEnv = (resolver.env ?? process.env)['DEFAULT_WORKSPACE_ID']
     if (rawEnv !== undefined && rawEnv !== '') {
         return validateWorkspaceCandidate(rawEnv, 'DEFAULT_WORKSPACE_ID', true)
     }
@@ -186,7 +186,7 @@ export function resolveConfiguredDefaultScope(
             ? 0
             : wsFromCli
               ? 3
-              : (process.env['DEFAULT_WORKSPACE_ID']?.trim() ?? '') !== ''
+              : ((resolver.env ?? process.env)['DEFAULT_WORKSPACE_ID']?.trim() ?? '') !== ''
                 ? 2
                 : 1
     const projRank =
@@ -194,7 +194,7 @@ export function resolveConfiguredDefaultScope(
             ? 0
             : projFromCli
               ? 3
-              : (process.env['DEFAULT_PROJECT_NUMBER']?.trim() ?? '') !== ''
+              : ((resolver.env ?? process.env)['DEFAULT_PROJECT_NUMBER']?.trim() ?? '') !== ''
                 ? 2
                 : 1
     const unconflictedWs = resolveUnconflictedDefaultWorkspace(
@@ -224,7 +224,7 @@ export function resolveStartupProjectRegistry(
         filterRegistryForNetworkTransport(reg, isHttp, httpAllowedRoots)
     const hasCliOrEnvReg =
         resolver.isCliProvided('projectRegistry') ||
-        (process.env['PROJECT_REGISTRY']?.trim() ?? '') !== ''
+        ((resolver.env ?? process.env)['PROJECT_REGISTRY']?.trim() ?? '') !== ''
     if (buildOptions?.preValidatedProjectRegistry !== undefined) {
         const rawPre = buildOptions.preValidatedProjectRegistry
         const filteredPre = filterHttp(rawPre)
@@ -284,11 +284,11 @@ export function resolveServerHostOption(
                 return trimmed
             }
         }
-        const rawMcpHost = process.env['MCP_HOST']
+        const rawMcpHost = (resolver.env ?? process.env)['MCP_HOST']
         if (rawMcpHost !== undefined && rawMcpHost.trim() !== '') {
             return rawMcpHost.trim()
         }
-        const rawHostEnv = process.env['HOST']
+        const rawHostEnv = (resolver.env ?? process.env)['HOST']
         if (rawHostEnv !== undefined && rawHostEnv.trim() !== '') {
             return rawHostEnv.trim()
         }
@@ -319,7 +319,7 @@ export function resolveToolFilterOption(
                 return trimmed
             }
         }
-        const rawEnv = process.env['MEMORY_JOURNAL_MCP_TOOL_FILTER']
+        const rawEnv = (resolver.env ?? process.env)['MEMORY_JOURNAL_MCP_TOOL_FILTER']
         if (rawEnv !== undefined && rawEnv !== '') {
             const trimmed = rawEnv.trim()
             if (trimmed === '') {
@@ -348,7 +348,7 @@ export function resolveOAuthJwksUriOption(resolver: ConfigResolver): string | un
             return trimmed
         }
     }
-    const rawEnv = process.env['OAUTH_JWKS_URI']
+    const rawEnv = (resolver.env ?? process.env)['OAUTH_JWKS_URI']
     if (rawEnv !== undefined && rawEnv !== '') {
         const trimmed = rawEnv.trim()
         if (trimmed === '') {
@@ -410,7 +410,7 @@ export function resolveCorsOriginsOption(resolver: ConfigResolver): string[] | u
         const cliVal = resolver.resolve('corsOrigin')
         if (cliVal !== undefined) return parseCorsOriginsValue(cliVal, '--cors-origin', false)
     }
-    const rawCorsEnv = process.env['CORS_ORIGIN']
+    const rawCorsEnv = (resolver.env ?? process.env)['CORS_ORIGIN']
     if (rawCorsEnv !== undefined && rawCorsEnv !== '') {
         return parseCorsOriginsValue(rawCorsEnv, 'CORS_ORIGIN', false)
     }
@@ -420,7 +420,7 @@ export function resolveCorsOriginsOption(resolver: ConfigResolver): string[] | u
             return parseCorsOriginsValue(cfgVal, 'corsOrigin in configuration file', true)
         }
     }
-    const rawAmbientEnv = process.env['MCP_CORS_ORIGIN']
+    const rawAmbientEnv = (resolver.env ?? process.env)['MCP_CORS_ORIGIN']
     if (rawAmbientEnv !== undefined && rawAmbientEnv !== '') {
         return parseCorsOriginsValue(rawAmbientEnv, 'MCP_CORS_ORIGIN', false)
     }

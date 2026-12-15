@@ -17,17 +17,19 @@ export class ConfigResolver {
     private configFileOptions: Record<string, unknown> = {}
     public loadedConfigPath?: string
     public readonly isExplicitConfig: boolean
+    public readonly env: NodeJS.ProcessEnv
 
     constructor(
         private command: CliCommandLike,
         private cliOptions: Record<string, unknown>,
         configPathOverride?: string,
-        options?: { skipConfigFile?: boolean; skipEnvFiles?: boolean }
+        options?: { skipConfigFile?: boolean; skipEnvFiles?: boolean; env?: NodeJS.ProcessEnv }
     ) {
+        this.env = options?.env ?? process.env
         if (options?.skipEnvFiles !== true) {
             this.loadEnvFiles()
         }
-        const envOverride = process.env['MEMORY_JOURNAL_CONFIG']
+        const envOverride = this.env['MEMORY_JOURNAL_CONFIG']
         this.isExplicitConfig =
             options?.skipConfigFile !== true &&
             ((configPathOverride !== undefined && configPathOverride.trim() !== '') ||
@@ -41,6 +43,7 @@ export class ConfigResolver {
         return new ConfigResolver(this.command, this.cliOptions, undefined, {
             skipConfigFile: true,
             skipEnvFiles: true,
+            env: this.env,
         })
     }
 
@@ -82,9 +85,9 @@ export class ConfigResolver {
                     continue
                 }
                 // Highest-priority source wins (OS env > repo .env > repo secrets.env > global user config dir).
-                if (!Object.hasOwn(process.env, key)) {
+                if (!Object.hasOwn(this.env, key)) {
                     // Strip surrounding quotes
-                    process.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')
+                    this.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')
                 }
             }
         }
@@ -95,7 +98,7 @@ export class ConfigResolver {
             throw new ConfigurationError('Invalid blank configuration file path.')
         }
         const envOverride =
-            configPathOverride === undefined ? process.env['MEMORY_JOURNAL_CONFIG'] : undefined
+            configPathOverride === undefined ? this.env['MEMORY_JOURNAL_CONFIG'] : undefined
         if (envOverride !== undefined && envOverride !== '' && envOverride.trim() === '') {
             throw new ConfigurationError('Invalid blank configuration file path.')
         }
@@ -203,7 +206,7 @@ export class ConfigResolver {
             value = this.cliOptions[cliKey]
             source = 'cli'
         } else {
-            const rawEnvVal = envKey !== undefined && envKey !== '' ? process.env[envKey] : undefined
+            const rawEnvVal = envKey !== undefined && envKey !== '' ? this.env[envKey] : undefined
             // 2. Env Var (ignore whitespace-only values so blank env vars do not mask lower layers)
             if (rawEnvVal !== undefined && rawEnvVal.trim() !== '') {
                 value = rawEnvVal

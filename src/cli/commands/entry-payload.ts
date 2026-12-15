@@ -6,6 +6,7 @@ import type {
     ToolHandlerConfig,
 } from '../../types/index.js'
 import type { CliCommandLike } from '../../utils/config-resolver.js'
+import type { ServerOptions } from '../../server/mcp-server/types.js'
 import { resolveProjectContext } from '../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
@@ -55,7 +56,14 @@ export interface EntryPayload {
 export async function getDb(
     options: BaseEntryOptionsSchema,
     command: CliCommandLike,
-    opts?: { throwOnExit?: boolean }
+    opts?: {
+        throwOnExit?: boolean
+        preResolved?: {
+            serverOptions: ServerOptions
+            dumpConfigPayload?: Record<string, unknown>
+            teamDb: string | undefined
+        }
+    }
 ): Promise<{ db: IDatabaseAdapter; config: ToolHandlerConfig }> {
     const { db, serverOptions } = await getCliCommandDb(options, command, opts)
     return { db, config: serverOptions }
@@ -364,6 +372,16 @@ function normalizeEntryAnchor(rawPath: string, rawType?: unknown): { anchor_path
     return { anchor_path: normalizedPath, anchor_type: customType ?? (normalizedPath.includes('#') ? 'symbol' : 'file') }
 }
 
+function extractAnchorPathFromObject(rec: Record<string, unknown>): string | undefined {
+    for (const k of ANCHOR_PATH_KEYS) {
+        const v = rec[k]
+        if (typeof v === 'string' && v.trim().length > 0) {
+            return v
+        }
+    }
+    return undefined
+}
+
 function parseMetadataAnchors(
     raw: unknown
 ): { anchor_path: string; anchor_type: string }[] | undefined {
@@ -379,28 +397,22 @@ function parseMetadataAnchors(
                 throw new ValidationError('Invalid metadata.anchors entry: anchor path cannot be blank.')
             }
             parsed.push(normalizeEntryAnchor(item))
-        } else if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
-            const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
-            if (!parsedRec.success) {
-                throw new ValidationError('Invalid metadata.anchors entry: malformed anchor object.')
-            }
-            const rec = parsedRec.data
-            let pathRaw: string | undefined
-            for (const k of ANCHOR_PATH_KEYS) {
-                const v = rec[k]
-                if (typeof v === 'string' && v.trim().length > 0) {
-                    pathRaw = v
-                    break
-                }
-            }
-            if (pathRaw === undefined) {
-                throw new ValidationError('Invalid metadata.anchors entry: missing non-empty anchor path.')
-            }
-            const typeRaw = rec['anchor_type'] ?? rec['anchorType'] ?? rec['type']
-            parsed.push(normalizeEntryAnchor(pathRaw, typeRaw))
-        } else {
+            continue
+        }
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) {
             throw new ValidationError('Invalid metadata.anchors entry: expected string or object.')
         }
+        const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
+        if (!parsedRec.success) {
+            throw new ValidationError('Invalid metadata.anchors entry: malformed anchor object.')
+        }
+        const rec = parsedRec.data
+        const pathRaw = extractAnchorPathFromObject(rec)
+        if (pathRaw === undefined) {
+            throw new ValidationError('Invalid metadata.anchors entry: missing non-empty anchor path.')
+        }
+        const typeRaw = rec['anchor_type'] ?? rec['anchorType'] ?? rec['type']
+        parsed.push(normalizeEntryAnchor(pathRaw, typeRaw))
     }
     return parsed.length > 0 ? parsed : undefined
 }
