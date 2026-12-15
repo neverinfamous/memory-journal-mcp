@@ -7,7 +7,6 @@
  */
 
 import * as fs from 'node:fs'
-import * as os from 'node:os'
 import * as path from 'node:path'
 import { z } from 'zod'
 import { fileURLToPath } from 'node:url'
@@ -18,16 +17,23 @@ import {
     buildGitAncestrySnapshotAsync,
     evaluateGitAuditTrust,
 } from '../../handlers/tools/audit-trust-scoring.js'
-import { readSafeRegularConfigTextSync } from '../../utils/config-file-safety.js'
 import { logger } from '../../utils/logger.js'
 import {
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
-import { readCachedConfigObject, resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
+import { readCachedConfigObject } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
 import { defaultDbPath } from '../default-paths.js'
+import {
+    discoverDefaultConfigPath,
+    parseEnvProjectRegistry,
+    readBoundedStdin,
+    withScopedSqlCipherEnv,
+} from './audit-trust-env.js'
+
+export { withScopedSqlCipherEnv } from './audit-trust-env.js'
 
 export interface StagedAuditTrustRequest {
     cwd: string
@@ -43,104 +49,6 @@ export interface StagedAuditTrustResult {
     baselineScore: number
     criticalBlocker: boolean
     mode: 'git' | 'fast_baseline' | 'fallback'
-}
-
-const MAX_STDIN_JSON_BYTES = 262_144
-const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
-
-function isEncryptedSqliteFile(dbPath: string): boolean {
-    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
-    let fd: number
-    try {
-        fd = fs.openSync(dbPath, flags)
-    } catch {
-        return false
-    }
-    try {
-        if (!fs.fstatSync(fd).isFile()) {
-            return false
-        }
-        const header = Buffer.alloc(16)
-        const bytesRead = fs.readSync(fd, header, 0, 16, 0)
-        return bytesRead === 16 && !header.equals(SQLITE_PLAIN_HEADER)
-    } catch {
-        return false
-    } finally {
-        try {
-            fs.closeSync(fd)
-        } catch {
-            // Best-effort descriptor cleanup
-        }
-    }
-}
-
-function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | undefined {
-    for (const filePath of candidates) {
-        let loaded: ReturnType<typeof readSafeRegularConfigTextSync>
-        try {
-            loaded = readSafeRegularConfigTextSync(filePath)
-        } catch {
-            continue
-        }
-        if (loaded === undefined) continue
-        const content = loaded.content.replace(/^\uFEFF/, '')
-        for (const line of content.split('\n')) {
-            const trimmed = line.trim()
-            if (trimmed === '' || trimmed.startsWith('#')) continue
-            const eqIdx = trimmed.indexOf('=')
-            if (eqIdx <= 0) continue
-            const key = trimmed.slice(0, eqIdx).trim()
-            if (key !== 'MJ_DB_ENCRYPTION_KEY' && key !== 'DB_ENCRYPTION_KEY') {
-                continue
-            }
-            const rawVal = trimmed.slice(eqIdx + 1).trim().replace(/^(["'])(.*)\1$/, '$2')
-            if (rawVal !== '') return rawVal
-        }
-    }
-    return undefined
-}
-
-/**
- * [BOUNDARY] When `dbPath` has an encrypted SQLCipher header and neither `MJ_DB_ENCRYPTION_KEY`
- * nor `DB_ENCRYPTION_KEY` is present in `process.env`, temporarily loads the cipher key from
- * `cwd`, `dirname(dbPath)/..`, or `~/.gemini/config` `.env`/`secrets.env` and restores `process.env`
- * on `finally`. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
- */
-export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void {
-    const existingMj = process.env['MJ_DB_ENCRYPTION_KEY']?.trim()
-    const existingDb = process.env['DB_ENCRYPTION_KEY']?.trim()
-    if ((existingMj !== undefined && existingMj !== '') || (existingDb !== undefined && existingDb !== '')) {
-        return () => undefined
-    }
-    if (!isEncryptedSqliteFile(dbPath)) {
-        return () => undefined
-    }
-    const dbDir = path.dirname(path.resolve(dbPath))
-    const dbParentDir = path.dirname(dbDir)
-    const home = os.homedir()
-    const found = readCipherKeyFromEnvFiles([
-        path.resolve(cwd, '.env'),
-        path.resolve(cwd, 'secrets.env'),
-        path.resolve(dbDir, 'secrets.env'),
-        path.resolve(dbDir, '.env'),
-        path.resolve(dbParentDir, 'secrets.env'),
-        path.resolve(dbParentDir, '.env'),
-        path.resolve(home, '.gemini', 'config', 'secrets.env'),
-        path.resolve(home, '.gemini', 'config', '.env'),
-    ])
-    if (found === undefined) {
-        return () => undefined
-    }
-    const hadMjKey = Object.hasOwn(process.env, 'MJ_DB_ENCRYPTION_KEY')
-    const prevMjVal = process.env['MJ_DB_ENCRYPTION_KEY']
-    process.env['MJ_DB_ENCRYPTION_KEY'] = found
-    return () => {
-        if (hadMjKey) {
-            process.env['MJ_DB_ENCRYPTION_KEY'] = prevMjVal
-        } else {
-            Reflect.deleteProperty(process.env, 'MJ_DB_ENCRYPTION_KEY')
-        }
-    }
 }
 
 function fallbackResult(): StagedAuditTrustResult {
@@ -168,36 +76,6 @@ function safeNormalizeRelPaths(paths: readonly string[] | undefined): string[] {
         }
     }
     return out
-}
-
-export function discoverDefaultConfigPath(cwd: string): string {
-    const envCfg = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
-    if (envCfg !== undefined && envCfg !== '') return path.resolve(envCfg)
-    const home = os.homedir()
-    const candidates = [
-        path.join(cwd, 'memory-journal.config.yaml'),
-        path.join(cwd, 'memory-journal.config.yml'),
-        path.join(cwd, 'memory-journal.config.json'),
-        path.join(home, '.gemini', 'config', 'memory-journal.config.json'),
-        path.join(home, '.gemini', 'config', 'memory-journal.config.yaml'),
-        path.join(home, '.memory-journal', 'config.json'),
-    ]
-    for (const cand of candidates) {
-        const stat = fs.lstatSync(cand, { throwIfNoEntry: false })
-        if (stat !== undefined && !stat.isSymbolicLink() && stat.isFile()) return cand
-    }
-    return resolveRegistryConfigPath()
-}
-
-export function parseEnvProjectRegistry(): Record<string, unknown> | undefined {
-    const raw = process.env['PROJECT_REGISTRY']?.trim()
-    if (raw === undefined || raw === '' || raw.length > 5 * 1024 * 1024) return undefined
-    try {
-        const parsed: unknown = JSON.parse(raw)
-        return isRecord(parsed) ? parsed : undefined
-    } catch {
-        return undefined
-    }
 }
 
 interface NormalizedAuditRegistryEntry {
@@ -389,20 +267,6 @@ export async function resolveStagedAuditTrustInProcess(
     } finally {
         logger.setLevel(prevLevel)
     }
-}
-
-export async function readBoundedStdin(): Promise<string> {
-    const chunks: Buffer[] = []
-    let total = 0
-    for await (const chunk of process.stdin) {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf-8')
-        total += buf.length
-        if (total > MAX_STDIN_JSON_BYTES) {
-            throw new Error('stdin JSON payload exceeds 256KB cap')
-        }
-        chunks.push(buf)
-    }
-    return Buffer.concat(chunks).toString('utf-8')
 }
 
 const STDIN_AUDIT_TRUST_REQUEST_SCHEMA = z

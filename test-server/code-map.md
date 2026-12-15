@@ -39,7 +39,7 @@ src/
 │   ├── server-options-groups.ts          # Grouped briefing/auth/team server option resolvers
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
-│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
+│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-record.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
 ├── index.ts                              # Barrel re-export for library consumers
 ├── version.ts                            # Version SSoT — reads package.json, exports VERSION
 │
@@ -125,6 +125,7 @@ src/
 │   ├── operator-path-safety.ts           # Leaf symlink-escape checks shared by repo-map & utilities-skills
 │   ├── path-safety-async.ts              # Async symlink/containment path safety helpers
 │   ├── progress-utils.ts                 # MCP progress notification helpers (ProgressContext)
+│   ├── audit-profile-guards.ts           # Audit matcher & profile validation, equality & cache-key helpers
 │   ├── project-registry-guards.ts        # Project registry path & key security validation
 │   ├── query-helpers.ts                  # coerceLimit(), buildLimitClause(), DEFAULT_QUERY_LIMIT
 │   ├── registry-config-file.ts           # Registry config file load/persist helpers
@@ -406,6 +407,7 @@ src/
     │   ├── audit-trust-paths.ts          # Big Four / domain audit constants, monotonic outcome guards & POSIX path validators
     │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input/output schemas & alias normalizers
     │   ├── audit-trust-scoring.ts        # Git-anchored & DB-only audit trust scoring engine (0.25 baseline + 0.55 Big Four + 0.20 audit_profile)
+    │   ├── audit-trust-ancestry-index.ts # Commit-history ancestry index & path-touch cache helpers for audit summaries
     │   ├── audit-trust-summary.ts        # Per-kind audit freshness & coverage summary builders
     │   ├── git-commit-helpers.ts         # Commit history formatting, trailer & range helpers
     │   ├── git-staleness.ts              # Anchor staleness resolution & evaluation helpers
@@ -444,7 +446,7 @@ src/
     │   ├── admin/                        # Admin tool group
     │   │   ├── index.ts                  # Barrel — composes all admin tools
     │   │   ├── schemas.ts                # Admin schema barrel
-    │   │   ├── schemas/                  # Split admin Zod schemas (batch-preprocessors.ts, crud-batch-schemas.ts, project-and-ops-schemas.ts)
+    │   │   ├── schemas/                  # Split admin Zod schemas (batch-preprocessors.ts, crud-batch-schemas.ts, project-and-ops-schemas.ts, project-schemas.ts)
     │   │   ├── core-tools.ts             # Core admin tools (update_entry, delete_entry, restore_entry)
     │   │   ├── restore-entry-tool.ts     # Entry restore tool & schema
     │   │   ├── update-scope-helpers.ts   # Scope resolution & cross-workspace move helpers

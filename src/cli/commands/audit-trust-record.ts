@@ -35,7 +35,7 @@ import {
     parseEnvProjectRegistry,
     readBoundedStdin,
     withScopedSqlCipherEnv,
-} from './audit-trust.js'
+} from './audit-trust-env.js'
 
 function buildCleanRegistry(
     rawReg: Record<string, unknown> | undefined
