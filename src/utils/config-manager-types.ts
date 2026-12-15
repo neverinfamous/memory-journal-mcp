@@ -286,7 +286,7 @@ function areStringArraysEqual(a: readonly string[] | undefined, b: readonly stri
 
 /**
  * Deterministic structural comparison over own non-prototype keys (`path`, `project_number ?? id`,
- * `description`, `audit_profile`) without `JSON.stringify` allocation or key-order sensitivity.
+ * `description`, `audit_profile`, `audit_matchers`) without `JSON.stringify` allocation or key-order sensitivity.
  */
 export function areProjectRegistriesEqual(
     a: Readonly<Record<string, StructuralRegistryEntry>> | undefined,

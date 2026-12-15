@@ -78,7 +78,7 @@ export function validateProjectRegistryObject(
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
         const safeParsed: unknown =
-            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw)) // Deep clean
+            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {

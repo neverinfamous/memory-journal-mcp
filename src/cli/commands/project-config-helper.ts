@@ -84,7 +84,7 @@ export function resolveProjectConfigPath(options?: Record<string, unknown>): str
 
 /**
  * Isolate an explicit `--config` path from ambient env vars, `.env` defaults,
- * and fallback config discovery (`~/.gemini/config`, `.memory-journal/config.json`).
+ * and fallback config discovery (user config directories, `.memory-journal/config.json`).
  */
 export function withIsolatedProjectConfigEnv<T>(
     options: Record<string, unknown>,

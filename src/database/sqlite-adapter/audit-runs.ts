@@ -276,6 +276,7 @@ export class AuditRunsManager {
         const nativeDb = this.db.getNativeDb?.()
         if (nativeDb === undefined) return []
         try {
+            // [INVARIANT] `top_ids AS MATERIALIZED` + `CROSS JOIN` + explicit outer `ORDER BY` prevents SQLite CTE flattening/ordering drift.
             const rows = nativeDb
                 .prepare<[string, number], Record<string, unknown>>(
                     `WITH top_ids AS MATERIALIZED (

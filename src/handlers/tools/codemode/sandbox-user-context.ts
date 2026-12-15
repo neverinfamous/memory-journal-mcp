@@ -1,5 +1,5 @@
 /**
- * Builds the frozen sandbox `context` object (session scope, registry payload, result-size limits).
+ * Builds the sandbox `context` object (session scope, registry payload, result-size limits).
  */
 
 import { notifyMutationSubscribers } from '../../../server/mcp-server/tool-registration/register-tools-helpers.js'
@@ -80,7 +80,7 @@ function resolveMaxResultSize(
 }
 
 /**
- * Builds the frozen sandbox `context` record, resolves `max_result_size`, and pins
+ * Builds the sandbox `context` record, resolves `max_result_size`, and pins
  * reserved `__mj_*` scope keys from the validated top-level request context.
  */
 export function buildSandboxUserContext(

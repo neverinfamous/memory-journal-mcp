@@ -3,7 +3,8 @@
  *
  * Dynamic help resources generated from live tool definitions.
  * - `memory://help` — Root help listing all tool groups
- * - `memory://help/{group}` — Per-group help with tool details
+ * - `memory://help/{group}` — Per-group help with tool details (including `gotchas`, `templates`, `audit`)
+ * - `memory://help/audit/{lang}` — Language-specific adversarial audit gates
  *
  * Content is generated at runtime from getTools(), so it automatically
  * stays in sync when tools are added or modified.

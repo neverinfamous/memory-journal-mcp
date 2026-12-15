@@ -33,7 +33,7 @@ export function enforceCliTeamRbac(
 
 /**
  * Enforce Team RBAC on `--team` CLI read commands (`search`, `session`, `analytics`, `visualize`).
- * Rejects wildcard `'*'` or unresolved `projectNumber` unless the caller holds `'admin'` team RBAC role.
+ * Rejects unresolved `projectNumber` on non-wildcard workspaces unconditionally, and rejects wildcard `'*'` without `projectNumber` unless the caller holds `'admin'` team RBAC role.
  */
 export function enforceCliTeamReadScope(
     db: IDatabaseAdapter,

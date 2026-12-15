@@ -132,7 +132,9 @@ export function missingTeamProjectNumberError(
 
 /**
  * Derive the project number for a team tool call. A registered workspace keeps its
- * registry project. Otherwise use the explicit number, then the configured default.
+ * registry project; wildcard `'*'`, explicit `'default'`, and unregistered named workspaces
+ * never inherit `defaultProjectNumber` (only an omitted workspace resolving to `'default'`
+ * falls back to an unowned `defaultProjectNumber`).
  */
 export function resolveTeamProjectNumber(
     context: ToolContext,

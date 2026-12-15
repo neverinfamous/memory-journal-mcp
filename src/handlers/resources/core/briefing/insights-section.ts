@@ -24,7 +24,7 @@ export interface BriefingInsights {
     relationshipDensity?: number
 }
 
-/** Cached live digest by DB instance and `(dbPath, workspaceId)`, with bounded expiry */
+/** Cached live digest by DB instance and `(lane, dbPath, workspaceId)`, with bounded expiry */
 let liveDigestCache = new WeakMap<
     object,
     Map<string, { snapshot: DigestSnapshot; expiresAt: number }>

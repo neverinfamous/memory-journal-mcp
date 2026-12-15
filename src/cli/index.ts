@@ -25,7 +25,6 @@ const program = createProgram()
 program
     .option('--json', 'Output help as structured JSON (agent-native)')
 
-// Setup default 'serve' command
 const serveCmd = program
     .command('serve [args...]', { isDefault: true })
     .description('Start the Memory Journal MCP Server')
@@ -60,7 +59,6 @@ addAgentInstructions(program,
 
 registerProjectCommands(program)
 
-// Setup 'exec' command
 const execCmd = program
     .command('exec <file>')
     .description('Execute a Code Mode script locally without starting a server')
@@ -84,7 +82,6 @@ execCmd.action(withValidation(() => import('./schemas.js').then((m) => m.execOpt
 registerAdminCommands(program)
 registerEntryCommands(program)
 
-// Setup 'search' command
 const searchCmd = program
     .command('search [query]')
     .description('Search journal entries')
@@ -108,7 +105,6 @@ addAgentInstructions(searchCmd,
 )
 searchCmd.action(withValidation(() => import('./schemas.js').then((m) => m.searchOptionsSchema), lazyAction(async () => (await import('./commands/search.js')).searchAction)))
 
-// Setup 'io' command group
 const ioCmd = program
     .command('io')
     .description('Import and export tools')
@@ -156,7 +152,6 @@ addWorkspaceScopeOptions(importExternalCmd)
 addOutputOptions(importExternalCmd)
 importExternalCmd.action(withValidation(() => import('./schemas.js').then((m) => m.ioImportExternalOptionsSchema), lazyAction(async () => (await import('./commands/io.js')).importExternalAction)))
 
-// Setup 'visualize' command
 const visualizeCmd = program
     .command('visualize')
     .description('Generate Mermaid relationship graph')
@@ -176,7 +171,6 @@ addAgentInstructions(visualizeCmd,
 )
 visualizeCmd.action(withValidation(() => import('./schemas.js').then((m) => m.visualizeOptionsSchema), lazyAction(async () => (await import('./commands/visualize.js')).visualizeAction)))
 
-// Setup 'analytics' command group
 const analyticsCmd = program
     .command('analytics')
     .description('Database analytics and insights')
@@ -206,7 +200,6 @@ addDatabaseOptions(analyticsInsightsCmd)
 addWorkspaceScopeOptions(analyticsInsightsCmd)
 analyticsInsightsCmd.action(withValidation(() => import('./schemas.js').then((m) => m.analyticsOptionsSchema), lazyAction(async () => (await import('./commands/analytics.js')).analyticsInsightsAction)))
 
-// Setup alias for 'session' to 'search'
 const sessionCmd = program
     .command('session [args...]')
     .description('Search for session summaries (Alias for search "session summary")')

@@ -224,7 +224,7 @@ async function executeImportMarkdown(
         throw new ValidationError('project_number must be a positive integer')
     }
 
-    // Security fix: Use explicitly configured roots, without CWD fallback
+    // [BOUNDARY] Enforce explicitly configured allowedIoRoots with no process.cwd() fallback.
     const allowedRoots = context.config?.allowedIoRoots ?? []
 
     await sendProgress(context.progress, 0, 1, 'Importing markdown files...')

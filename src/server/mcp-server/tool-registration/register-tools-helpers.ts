@@ -221,7 +221,9 @@ function scopeBriefingConfigForNetwork(
  * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is supplied
  * (ephemeral, per-read resource/prompt resolution). Tool calls pass `undefined` so session
  * state is never written onto the shared `customToolHandlerConfig`.
- * Explicit configured `defaultProjectNumber` wins over the registry-derived project.
+ * `registryProject` takes precedence when `canonicalConfigWs` is unset
+ * (`registryProject ?? applicableDefaultProj`), and `pairStoredScope` validates compatibility
+ * when `canonicalConfigWs` is set.
  */
 export function resolveActiveBriefingConfig(
     briefingConfig: typeof DEFAULT_BRIEFING_CONFIG,

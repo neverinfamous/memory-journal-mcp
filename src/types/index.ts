@@ -2,7 +2,7 @@
  * Memory Journal MCP Server - Type Definitions
  *
  * Barrel file re-exporting all types from sub-modules, plus types
- * that depend on external imports (SqliteAdapter, VectorSearchManager, etc.).
+ * that depend on external imports (IDatabaseAdapter, VectorSearchManager, etc.).
  */
 
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'

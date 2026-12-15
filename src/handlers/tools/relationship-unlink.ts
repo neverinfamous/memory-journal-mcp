@@ -1,5 +1,5 @@
 /**
- * Extracted `unlink_entries` handler and tool definition for the `relationships` tool group.
+ * `unlink_entries` handler and tool definition for the `relationships` tool group.
  */
 
 import type { ToolDefinition, ToolContext } from '../../types/index.js'

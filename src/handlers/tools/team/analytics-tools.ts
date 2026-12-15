@@ -29,7 +29,6 @@ import {
     TeamCollaborationMatrixOutputSchema,
 } from './schemas.js'
 
-// Named constants (magic value extraction)
 const INACTIVE_THRESHOLD_DAYS = 7
 
 // Tool Definitions

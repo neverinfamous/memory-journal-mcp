@@ -258,7 +258,6 @@ async function executeSearchAuditLog(
             ...(validatedWs !== undefined ? { workspace_id: validatedWs } : {}),
             ...(normalizedDateRange !== undefined ? { date_range: normalizedDateRange } : {}),
         }
-        // Map to the internal type AuditSearchFilters
         const results = (await context.config.runtime.auditLogger.search(effectiveFilters)).map(
             sanitizeAuditEntryForEgress
         )

@@ -408,8 +408,7 @@ export async function exportEntriesToMarkdown(
     const CHUNK_SIZE = 50
     for (let index = 0; index < validEntries.length; index += CHUNK_SIZE) {
         const chunk = validEntries.slice(index, index + CHUNK_SIZE)
-        // [INVARIANT] Re-verify directory pin sequentially before/after each write chunk.
-        // eslint-disable-next-line no-await-in-loop -- re-verify directory pin sequentially around each write chunk
+        // eslint-disable-next-line no-await-in-loop -- [INVARIANT] Re-verify directory pin sequentially before/after each write chunk.
         skipped += await exportVerifiedChunk(
             chunk,
             resolvedOutputDir,

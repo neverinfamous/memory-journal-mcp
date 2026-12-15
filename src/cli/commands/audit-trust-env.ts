@@ -72,7 +72,7 @@ function readCipherKeyFromEnvFiles(candidates: readonly string[]): string | unde
 /**
  * [BOUNDARY] When `dbPath` has an encrypted SQLCipher header and neither `MJ_DB_ENCRYPTION_KEY`
  * nor `DB_ENCRYPTION_KEY` is present in `process.env`, temporarily loads the cipher key from
- * `cwd`, `dirname(dbPath)/..`, or `~/.gemini/config` `.env`/`secrets.env` and restores `process.env`
+ * `cwd`, `dirname(dbPath)/..`, or the user config directory `.env`/`secrets.env` and restores `process.env`
  * on `finally`. Plaintext SQLite files (`"SQLite format 3\0"`) are never touched.
  */
 export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void {

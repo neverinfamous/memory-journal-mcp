@@ -386,7 +386,7 @@ function applyExternalScopeChange(
     }
 }
 
-/** Pure reducer for external `project-tools` / Code Mode `config.json` registry writes (`F1`, `F13`). */
+/** Pure reducer for external `project-tools` / Code Mode `config.json` registry writes. */
 export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDiskWriteParams): ConfigState {
     const prevBc = deriveEffectiveConfig(state).dynamicConfig.briefingConfig
     const nextDiskReg =
@@ -420,7 +420,7 @@ export function reduceExternalDiskWrite(state: ConfigState, params: ExternalDisk
             active: { ...state.active, scope: nextActiveScope },
         }).dynamicConfig.briefingConfig
         // [INVARIANT] Advance diskLayer.rawScope only on self-caused defaults change or exact match with
-        // effective memory so unreloaded external disk edits still trigger reloadFromFile() (`F13`).
+        // effective memory so unreloaded external disk edits still trigger reloadFromFile().
         nextDiskRawScope = {
             workspaceId:
                 params.diskDefaultsChanged === true || diskWs === afterBc.defaultWorkspaceId

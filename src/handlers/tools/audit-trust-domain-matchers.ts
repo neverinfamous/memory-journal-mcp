@@ -1,3 +1,7 @@
+/**
+ * [INTENT] File/directory prefix coverage, domain-specific touch matchers, and weight helpers
+ * for audit-driven trust scoring.
+ */
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { AncestryCommitRecord, GitAncestrySnapshot } from './audit-trust-git.js'
 import {
@@ -10,11 +14,6 @@ import {
     type CoreKindStatsAccumulator,
     type PrecomputedSuppScore,
 } from './audit-trust-summary.js'
-
-/**
- * [INTENT] File/directory prefix coverage, domain-specific touch matchers, and weight helpers
- * for audit-driven trust scoring. Extracted from `audit-trust-scoring.ts` to keep modules <= 450 lines.
- */
 
 export function resolveEffectiveAuditProfile(configured?: readonly string[]): string[] {
     const filtered: string[] = []

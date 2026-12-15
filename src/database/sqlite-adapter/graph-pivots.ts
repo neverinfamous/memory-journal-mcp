@@ -49,7 +49,7 @@ export interface ActiveThreadRow {
     entryType: string
     content: string
     recentLinks: number
-    /** True when at least one live same-workspace non-`commit-narrative` entry evolves from this hub. */
+    /** True when at least one live, non-archived, same-workspace non-narrative/summary/unmatched-maintenance entry links via `evolves_from` or `resolved`. */
     superseded?: boolean
 }
 

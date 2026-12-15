@@ -20,7 +20,7 @@ import { BRIEFING_NOISE_TAGS_CTE_SQL, notInTagCteSql } from './graph-pivots-sign
 /** Recency horizon (days) for unresolved `project_decision` conflict detection in session briefings. */
 export const DECISION_CONFLICT_WINDOW_DAYS = 14
 
-/** Bucket sizes keeping 3x-referenced `IN (...)` binds safely `<= 456` parameters (`< 500`). */
+/** Bucket sizes keeping 2x-referenced `IN (...)` binds safely `<= 304` parameters (`< 500`, third exclusion uses `json_each(?)`). */
 const IMPACT_IN_PARAM_BUCKETS = [1, 2, 4, 8, 16, 32, 64, 150] as const
 
 export interface DecisionConflictPair {

@@ -141,7 +141,7 @@ export class SubscriptionManager {
      */
     public subscribe(uri: string, sessionId?: string): boolean {
         if (sessionId === undefined || sessionId === '') {
-            sessionId = 'stdio' // Fallback for stateless transports or stdio
+            sessionId = 'stdio' // Fallback for stdio transport (stateless HTTP rejects subscriptions)
         }
 
         let urisForSession = this.sessionUris.get(sessionId)

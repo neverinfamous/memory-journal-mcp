@@ -81,7 +81,7 @@ export class ConfigResolver {
                     })
                     continue
                 }
-                // Highest-priority source wins (OS env > repo .env > repo secrets.env > global ~/.gemini/config/*).
+                // Highest-priority source wins (OS env > repo .env > repo secrets.env > global user config dir).
                 if (!Object.hasOwn(process.env, key)) {
                     // Strip surrounding quotes
                     process.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')

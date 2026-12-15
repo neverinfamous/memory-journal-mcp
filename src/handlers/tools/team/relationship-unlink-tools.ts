@@ -1,5 +1,5 @@
 /**
- * Extracted `team_unlink_entries` handler and tool definition for Team Relationship Tools.
+ * `team_unlink_entries` handler and tool definition for Team Relationship Tools.
  */
 
 import type { z } from 'zod'

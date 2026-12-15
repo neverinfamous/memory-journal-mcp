@@ -13,7 +13,6 @@ import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 
-// Re-export shared types
 export { getBaseUri } from './shared.js'
 export type { ResourceContext, ResourceResult, InternalResourceDef } from './shared.js'
 
@@ -169,13 +168,10 @@ export async function readResource(
     // Strip query parameters for matching, but pass full URI to handler
     const baseUri = getBaseUri(uri)
 
-    // Check for exact match first (using base URI without query params)
     const exactMatch = exactMap.get(baseUri)
     if (exactMatch) {
-        // Authorization Hook: Enforce scope if auth context exists
         enforceAccessBoundary(baseUri, 'resource', exactMatch.capabilities, runtime?.auditLogger)
 
-        // Pass full URI (with query params) to handler so it can parse them
         const result = await Promise.resolve(exactMatch.handler(uri, context))
         if (isResourceResult(result)) {
             return {
@@ -187,10 +183,8 @@ export async function readResource(
         return { data: result }
     }
 
-    // Check for template matches (also use base URI)
     const templateMatch = templates.find((resource) => getTemplateRegex(resource.uri).test(baseUri))
     if (templateMatch !== undefined) {
-        // Authorization Hook: Enforce scope if auth context exists
         enforceAccessBoundary(
             baseUri,
             'resource',
@@ -257,7 +251,6 @@ function generateResourceAliases(resources: InternalResourceDef[]): InternalReso
                 ...canonical,
                 uri: aliasUri,
                 name: aliasName,
-                // Delegate to canonical handler with caller's URI so bare aliases resolve context without forcing `/default`
                 handler: (uri, context) => canonical.handler(uri, context),
             })
         }
@@ -431,7 +424,6 @@ export function validateResourceSubscription(
         return
     }
 
-    // Check for template matches
     for (const resource of templates) {
         const match = getTemplateRegex(resource.uri).exec(baseUri)
         if (match !== null) {

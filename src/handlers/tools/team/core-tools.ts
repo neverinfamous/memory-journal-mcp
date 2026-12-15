@@ -161,7 +161,6 @@ async function executeTeamCreateEntry(
     }
     const { wsId, projectNumber, author } = scope
 
-    // Optional progress for long operations
     await sendProgress(context.progress, 0, 2, 'Creating team entry...')
     const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
         resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),

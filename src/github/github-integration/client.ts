@@ -198,7 +198,7 @@ export class GitHubClient {
         }
 
         if (sizeBytes > this.MAX_ENTRY_BYTES) {
-            return // Skip caching items that are too large
+            return
         }
 
         const existing = this.apiCache.get(normalizedKey)

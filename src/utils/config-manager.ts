@@ -149,7 +149,7 @@ export class ConfigManager extends EventEmitter {
 
     /**
      * Coordinate an external `config.json` project-registry write (`project-tools` / Code Mode)
-     * without swallowing concurrent unreloaded external edits (`F13`).
+     * without swallowing concurrent unreloaded external edits.
      */
     public recordExternalDiskWrite(params: {
         diskConfig?: Record<string, unknown> | undefined
@@ -350,7 +350,7 @@ export class ConfigManager extends EventEmitter {
         }
     }
 
-    /** Reload configuration from `configFilePath`; preserved as public contract for watcher & test hooks (`F11`). */
+    /** Reload configuration from `configFilePath`; preserved as public contract for watcher & test hooks. */
     public reloadFromFile(): 'skipped' | 'processed' {
         try {
             const readResult = this.readRawConfigWithContent()

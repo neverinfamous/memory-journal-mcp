@@ -42,7 +42,7 @@ const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /**
  * [INVARIANT] Structural disk-registry parser: promotes positive-int legacy `id -> project_number`,
- * preserves `description` and validated `audit_profile`, enforces case-folded key & number
+ * preserves `description` and validated `audit_profile`/`audit_matchers`, enforces case-folded key & number
  * uniqueness, and never calls `fs.lstatSync` on out-of-sandbox host paths.
  */
 export function parseStructuralDiskRegistry(

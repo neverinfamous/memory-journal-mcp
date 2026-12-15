@@ -1,5 +1,5 @@
 export function applyStandardFixes4(file, fixedContent) {
-  // Fix legacy hallucinated note in admin tests (add to standardDir loop)
+  // Fix legacy hallucinated note in admin tests
   fixedContent = fixedContent.replace(/> \*\*Note:\*\* `?registerProject`? is an Admin method but is intentionally exposed exclusively via Code Mode API[^\r\n]*\r?\n(?:> [^\r\n]*\r?\n)*/g, '');
 
   if (file === 'test-workspace-isolation.md') {
