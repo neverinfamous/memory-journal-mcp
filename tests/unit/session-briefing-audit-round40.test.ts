@@ -1869,11 +1869,10 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             outcome_weight: 0,
         })
 
-        // 2. D-1: preserves blank ?project_number= path session fallback, trims path repo, and suppresses session fallback on invalid/blank workspace_id across auditOperation & resolveToolCallAuditScope
+        // 2. D-1: suppresses session fallback on blank/invalid ?project_number= and invalid/blank workspace_id, and trims path repo across auditOperation & resolveToolCallAuditScope
         const reqCtx = { ephemeralSessionProject: { workspaceId: 'Repo-A', projectNumber: 5 } } as never
         expect(extractAuditScopeFromUri('memory://briefing/repo-a?project_number=', reqCtx)).toEqual({
             workspaceId: 'repo-a',
-            projectNumber: 5,
         })
         expect(extractAuditScopeFromUri('memory://briefing/%20repo-a%20', reqCtx)).toEqual({
             workspaceId: 'repo-a',

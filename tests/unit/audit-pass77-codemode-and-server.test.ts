@@ -178,7 +178,6 @@ describe('Pass 77 Audit — Code Mode, Server Config, Proxies & Prompts', () => 
         expect(extractAuditScopeFromUri('memory://briefing/default?workspace_id=%2A', reqCtx)).toEqual({})
         expect(extractAuditScopeFromUri('memory://briefing/repo-a?project_number=', reqCtx)).toEqual({
             workspaceId: 'repo-a',
-            projectNumber: 5,
         })
         expect(extractAuditScopeFromUri('memory://projects/5/timeline?project_number=0', reqCtx)).toEqual({})
         expect(extractAuditScopeFromUri('memory://briefing/repo-a?project_number=0', reqCtx)).toEqual({

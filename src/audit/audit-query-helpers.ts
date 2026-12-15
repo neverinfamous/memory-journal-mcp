@@ -255,7 +255,6 @@ export interface UriAuditScopeDetails {
     explicitInvalidProject: boolean
     explicitInvalidWorkspace?: boolean
     explicitBlankWorkspace?: boolean
-    explicitBlankProject?: boolean
     explicitZeroProject?: boolean
     rawProjectParam?: string
 }
@@ -302,7 +301,6 @@ function resolveUriProjectParamScope(
 ): {
     projectNumber: number | undefined
     explicitInvalidProject: boolean
-    explicitBlankProject: boolean
     explicitZeroProject: boolean
     rawProjectParam: string | undefined
 } {
@@ -315,7 +313,6 @@ function resolveUriProjectParamScope(
         return {
             projectNumber: undefined,
             explicitInvalidProject: true,
-            explicitBlankProject: false,
             explicitZeroProject: false,
             rawProjectParam: projParams[0],
         }
@@ -324,7 +321,6 @@ function resolveUriProjectParamScope(
     const trimmedProj = projParam?.trim()
     let projectNumber: number | undefined
     let explicitInvalidProject = pathSlot.kind === 'invalid'
-    let explicitBlankProject = false
     let explicitZeroProject = false
     let rawProjectParam: string | undefined
     if (trimmedProj === '0') {
@@ -338,11 +334,11 @@ function resolveUriProjectParamScope(
             rawProjectParam = projParam
         }
     } else if (projParam !== null) {
-        explicitBlankProject = true
+        explicitInvalidProject = true
         rawProjectParam = projParam
     }
     if (projectNumber === undefined && !explicitInvalidProject) projectNumber = pathProject
-    return { projectNumber, explicitInvalidProject, explicitBlankProject, explicitZeroProject, rawProjectParam }
+    return { projectNumber, explicitInvalidProject, explicitZeroProject, rawProjectParam }
 }
 
 /** Extract optional workspace_id / project_number query params or URI path scope from a memory:// URI. */
@@ -356,7 +352,6 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
     let explicitInvalidProject = false
     let explicitInvalidWorkspace = false
     let explicitBlankWorkspace = false
-    let explicitBlankProject = false
     let explicitZeroProject = false
     let rawProjectParam: string | undefined
 
@@ -393,7 +388,6 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         const proj = resolveUriProjectParamScope(parsed, resourceHost, hasConflictingWsParam)
         projectNumber = proj.projectNumber
         explicitInvalidProject = proj.explicitInvalidProject
-        explicitBlankProject = proj.explicitBlankProject
         explicitZeroProject = proj.explicitZeroProject
         rawProjectParam = proj.rawProjectParam
     } catch {
@@ -409,7 +403,6 @@ export function extractAuditScopeFromUriDetails(uri: string): UriAuditScopeDetai
         explicitInvalidProject,
         ...(explicitInvalidWorkspace ? { explicitInvalidWorkspace } : {}),
         ...(explicitBlankWorkspace ? { explicitBlankWorkspace } : {}),
-        ...(explicitBlankProject ? { explicitBlankProject } : {}),
         ...(explicitZeroProject ? { explicitZeroProject } : {}),
         ...(rawProjectParam !== undefined ? { rawProjectParam } : {}),
     }

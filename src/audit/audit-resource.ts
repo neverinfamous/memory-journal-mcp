@@ -53,10 +53,7 @@ export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof
             'Invalid workspace_id query parameter: must be a non-empty valid workspace identifier (max 255 characters).'
         )
     }
-    if (
-        (details.explicitInvalidProject && details.explicitZeroProject !== true) ||
-        details.explicitBlankProject === true
-    ) {
+    if (details.explicitInvalidProject && details.explicitZeroProject !== true) {
         throw new ValidationError(
             `Invalid project_number query parameter '${sanitizeDisplayIdentifier(details.rawProjectParam ?? '', 64)}': expected canonical non-negative integer.`
         )

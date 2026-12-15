@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { extractAuditScopeFromUriDetails, hasUriScopeFallbackSuppression } from '../../src/audit/audit-query-helpers.js'
 import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/index.js'
@@ -94,6 +95,13 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         } finally {
             manager.close()
         }
+    })
+
+    it('F5-unified: blank ?project_number= sets explicitInvalidProject=true and suppresses pathProject and session fallback', () => {
+        const details = extractAuditScopeFromUriDetails('memory://projects/5/timeline?project_number=')
+        expect(details.explicitInvalidProject).toBe(true)
+        expect(details.scope.projectNumber).toBeUndefined()
+        expect(hasUriScopeFallbackSuppression(details)).toBe(true)
     })
 
     it('F6: resolveToolCallAuditScope respects agentHealing=false for get_entry_by_id uri args', () => {
