@@ -322,7 +322,7 @@ return { processed, unassignedCount: unassigned.length, unassigned };
 \`\`\`
 
 ### 2. Inspect Full Relationship Graph Structure for a Project Domain
-(Prefer \`memory://graph/{repo}\` for compact recent neighborhoods and \`getStatistics({ project_breakdown: true, workspace_id: '*' }).relationshipComplexity.density\` for global linked ratio; \`visualizeRelationships\` walks the top \`limit\` entries — pass \`format: 'edges'\` | \`'mermaid'\` | \`'both'\`, never \`'json'\`.)
+(Prefer reading \`memory://graph/{repo}\` first for the compact Markdown recent neighborhood and \`getStatistics({ project_breakdown: true, workspace_id: '*' }).relationshipComplexity.density\` for global linked ratio; \`visualizeRelationships\` walks the top \`limit\` entries — pass \`format: 'edges'\` | \`'mermaid'\` | \`'both'\`, never \`'json'\`.)
 \`\`\`javascript
 const graph = await mj.relationships.visualizeRelationships({
   workspace_id: '*',
