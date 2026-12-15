@@ -143,7 +143,11 @@ export class AuditRunsManager {
             )
             .get(entryId, workspaceId)
         if (owned === undefined) {
-            throw new ResourceNotFoundError('JournalEntry', String(entryId))
+            throw new ResourceNotFoundError(
+                'JournalEntry',
+                String(entryId),
+                'Pass an active entry_id belonging to this workspace_id, or omit entry_id when recording a cross-repo audit whose milestone lives in another workspace.'
+            )
         }
     }
 

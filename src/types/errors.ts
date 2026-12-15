@@ -163,14 +163,18 @@ export class ConflictError extends MemoryJournalMcpError {
  * Resource not found error
  */
 export class ResourceNotFoundError extends MemoryJournalMcpError {
-    constructor(resourceType: string, identifier: string) {
+    constructor(resourceType: string, identifier: string, suggestion?: string) {
+        const explicitSuggestion =
+            suggestion !== undefined && suggestion.trim() !== '' ? suggestion.trim() : undefined
         super(
             `${resourceType} not found: ${identifier}`,
             'RESOURCE_NOT_FOUND',
             'resource',
             {
-                suggestion: `Verify the ${resourceType.toLowerCase()} identifier and try again`,
-                hasExplicitSuggestion: false,
+                suggestion:
+                    explicitSuggestion ??
+                    `Verify the ${resourceType.toLowerCase()} identifier and try again`,
+                hasExplicitSuggestion: explicitSuggestion !== undefined,
                 recoverable: false,
                 details: { resourceType, identifier },
             }

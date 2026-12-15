@@ -128,7 +128,9 @@ export const RecordAuditRunSchemaMcp = z
         fixedCounts: FindingCountsMcpSchema.optional().describe('Alias for fixed_counts.'),
         entry_id: relaxedNumber()
             .optional()
-            .describe('Optional same-workspace active project_decision journal entry ID documenting this run.'),
+            .describe(
+                'Optional active journal entry ID in the same workspace_id documenting this run (omit for cross-repo milestones logged in another workspace).'
+            ),
         entryId: relaxedNumber().optional().describe('Alias for entry_id.'),
         audited_at: z
             .string()

@@ -276,6 +276,8 @@ describe('Prompt Handlers', () => {
             expect(supText).toContain('intentional duplicate or test deletions')
             expect(supText).toContain('omit `query` and filter by `tags`')
             expect(supText).toContain('DIRTY-TREE CONDITIONAL SINGLE-PASS VALIDATION GATE')
+            expect(supText).toContain('mj.git.getAuditTrust({})')
+            expect(supText).not.toContain('trust_score: 1.0')
         })
     })
 })

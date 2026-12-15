@@ -113,7 +113,8 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
             })
         ).toThrow(ResourceNotFoundError)
 
-        expect(() =>
+        let foreignErr: unknown
+        try {
             db.recordAuditRun({
                 workspaceId: 'memory-journal-mcp',
                 auditKind: 'security',
@@ -124,7 +125,11 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
                 outcome: 'converged',
                 entryId: foreignEntry.id,
             })
-        ).toThrow(ResourceNotFoundError)
+        } catch (err) {
+            foreignErr = err
+        }
+        expect(foreignErr).toBeInstanceOf(ResourceNotFoundError)
+        expect((foreignErr as ResourceNotFoundError).suggestion).toContain('omit entry_id')
 
         expect(() =>
             db.recordAuditRun({
