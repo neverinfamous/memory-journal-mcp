@@ -6,6 +6,7 @@ import { QueryError, ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry, ToolContext, ToolDefinition } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { findProjectNumberConflict, isValidProjectPath } from '../../utils/project-registry-guards.js'
+import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import {
     findCanonicalRegistryKey,
@@ -31,6 +32,7 @@ import {
     evaluateDbOnlyAuditTrust,
     evaluateGitAuditTrust,
     verifyGitCommitShaAsync,
+    type AuditKindEvaluation,
 } from './audit-trust-scoring.js'
 import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
 import { formatRegisteredReposHint } from './git-workdir.js'
@@ -68,8 +70,23 @@ function serializeAuditRunRecord(run: AuditRunRecord): Record<string, unknown> {
         open_counts: { ...run.openCounts },
         fixed_counts: run.fixedCounts !== null ? { ...run.fixedCounts } : null,
         entry_id: run.entryId,
+        model: run.model !== null ? fenceNonCanonicalRefOrKey(run.model, true) : null,
         audited_at: run.auditedAt,
     }
+}
+
+function serializeByAuditKindMap(
+    byAuditKind: Record<string, AuditKindEvaluation>
+): Record<string, AuditKindEvaluation> {
+    const out = createNullProtoRecord<AuditKindEvaluation>()
+    for (const [kind, row] of Object.entries(byAuditKind)) {
+        out[kind] = {
+            ...row,
+            latest_model:
+                row.latest_model !== null ? fenceNonCanonicalRefOrKey(row.latest_model, true) : null,
+        }
+    }
+    return out
 }
 
 async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean> {
@@ -145,6 +162,7 @@ async function executeRecordAuditRun(
             openCounts: validated.openCounts,
             ...(validated.fixedCounts !== undefined ? { fixedCounts: validated.fixedCounts } : {}),
             ...(validated.entryId !== undefined ? { entryId: validated.entryId } : {}),
+            ...(validated.model !== undefined ? { model: validated.model } : {}),
             ...(validated.auditedAt !== undefined ? { auditedAt: validated.auditedAt } : {}),
         })
         clearBriefingAssuranceCache()
@@ -268,6 +286,9 @@ async function executeGetAuditTrust(
                       ...(regEntry?.audit_profile !== undefined
                           ? { configuredProfile: regEntry.audit_profile }
                           : {}),
+                      ...(regEntry?.audit_matchers !== undefined
+                          ? { auditMatchers: regEntry.audit_matchers }
+                          : {}),
                       ...(queryPaths !== undefined ? { queryPaths, includeFileScores: true } : {}),
                   })
                 : evaluateDbOnlyAuditTrust(runs, regEntry?.audit_profile)
@@ -288,7 +309,7 @@ async function executeGetAuditTrust(
             evaluated_files_count: evaluation.evaluatedFilesCount,
             drifted_files_count: evaluation.driftedFilesCount,
             drifted_files: evaluation.driftedFiles.map((f) => fenceNonCanonicalRefOrKey(f)),
-            by_audit_kind: evaluation.byAuditKind,
+            by_audit_kind: serializeByAuditKindMap(evaluation.byAuditKind),
             ...(evaluation.fileScores !== undefined
                 ? {
                       file_scores: evaluation.fileScores.map((fs) => ({
@@ -330,6 +351,7 @@ function executeListAuditRuns(
             ...(parsed.audit_kind !== undefined ? { auditKind: parsed.audit_kind } : {}),
             ...(parsed.tier !== undefined ? { tier: parsed.tier } : {}),
             ...(parsed.outcome !== undefined ? { outcome: parsed.outcome } : {}),
+            ...(parsed.model !== undefined ? { model: parsed.model } : {}),
             limit,
             offset,
         }) ?? { runs: [], total: 0 }

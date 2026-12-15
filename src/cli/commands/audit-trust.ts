@@ -20,7 +20,10 @@ import {
 } from '../../handlers/tools/audit-trust-scoring.js'
 import { readSafeRegularConfigTextSync } from '../../utils/config-file-safety.js'
 import { logger } from '../../utils/logger.js'
-import { parseAuditProfileArray } from '../../utils/project-registry-guards.js'
+import {
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
+} from '../../utils/project-registry-guards.js'
 import { readCachedConfigObject, resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 import { findBestMatchingPathEntry, findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
@@ -167,7 +170,7 @@ function safeNormalizeRelPaths(paths: readonly string[] | undefined): string[] {
     return out
 }
 
-function discoverDefaultConfigPath(cwd: string): string {
+export function discoverDefaultConfigPath(cwd: string): string {
     const envCfg = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
     if (envCfg !== undefined && envCfg !== '') return path.resolve(envCfg)
     const home = os.homedir()
@@ -186,7 +189,7 @@ function discoverDefaultConfigPath(cwd: string): string {
     return resolveRegistryConfigPath()
 }
 
-function parseEnvProjectRegistry(): Record<string, unknown> | undefined {
+export function parseEnvProjectRegistry(): Record<string, unknown> | undefined {
     const raw = process.env['PROJECT_REGISTRY']?.trim()
     if (raw === undefined || raw === '' || raw.length > 5 * 1024 * 1024) return undefined
     try {
@@ -201,69 +204,84 @@ interface NormalizedAuditRegistryEntry {
     path?: string
     project_number?: number
     audit_profile?: string[]
+    audit_matchers?: Record<string, string[]>
 }
+
+const EMPTY_PROBE_WORKSPACE = {
+    workspaceId: null,
+    auditProfile: undefined,
+    auditMatchers: undefined,
+} as const
 
 function resolveProbeWorkspaceFromRegistry(
     request: StagedAuditTrustRequest,
     rawReg: Record<string, unknown> | undefined
-): { workspaceId: string | null; auditProfile: string[] | undefined } {
+): {
+    workspaceId: string | null
+    auditProfile: string[] | undefined
+    auditMatchers: Record<string, string[]> | undefined
+} {
     const trimmedWorkspaceId = request.workspaceId?.trim()
-    let workspaceId =
+    const workspaceId =
         trimmedWorkspaceId !== undefined && trimmedWorkspaceId !== '' ? trimmedWorkspaceId : null
     if (
         request.projectNumber !== undefined &&
         (!Number.isSafeInteger(request.projectNumber) || request.projectNumber <= 0)
     ) {
-        return { workspaceId: null, auditProfile: undefined }
+        return EMPTY_PROBE_WORKSPACE
     }
-    if (rawReg === undefined) return { workspaceId, auditProfile: undefined }
+    if (rawReg === undefined) return { workspaceId, auditProfile: undefined, auditMatchers: undefined }
 
     const cleanReg = createNullProtoRecord<NormalizedAuditRegistryEntry>()
     for (const [k, v] of Object.entries(rawReg)) {
         if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
         const prof = parseAuditProfileArray(v['audit_profile'])
+        const matchers = parseAuditMatchersRecord(v['audit_matchers'])
         cleanReg[k] = {
             ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
             ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
             ...(prof !== undefined ? { audit_profile: prof } : {}),
+            ...(matchers !== undefined ? { audit_matchers: matchers } : {}),
         }
     }
+    const fromKey = (
+        id: string
+    ): {
+        workspaceId: string
+        auditProfile: string[] | undefined
+        auditMatchers: Record<string, string[]> | undefined
+    } => ({
+        workspaceId: id,
+        auditProfile: cleanReg[id]?.audit_profile,
+        auditMatchers: cleanReg[id]?.audit_matchers,
+    })
     if (workspaceId !== null) {
         const canon = findCanonicalRegistryKey(workspaceId, cleanReg)
-        if (canon !== undefined) {
-            if (
-                request.projectNumber !== undefined &&
-                cleanReg[canon]?.project_number !== undefined &&
-                cleanReg[canon].project_number !== request.projectNumber
-            ) {
-                return { workspaceId: null, auditProfile: undefined }
-            }
-            return { workspaceId: canon, auditProfile: cleanReg[canon]?.audit_profile }
+        if (canon === undefined) return { workspaceId, auditProfile: undefined, auditMatchers: undefined }
+        if (
+            request.projectNumber !== undefined &&
+            cleanReg[canon]?.project_number !== undefined &&
+            cleanReg[canon].project_number !== request.projectNumber
+        ) {
+            return EMPTY_PROBE_WORKSPACE
         }
-        return { workspaceId, auditProfile: undefined }
+        return fromKey(canon)
     }
     if (request.projectNumber !== undefined) {
-        const matches: string[] = []
-        for (const [k, entry] of Object.entries(cleanReg)) {
-            if (entry.project_number === request.projectNumber) matches.push(k)
-        }
-        if (matches.length !== 1) return { workspaceId: null, auditProfile: undefined }
-        const matchedId = matches[0]
-        if (matchedId === undefined) return { workspaceId: null, auditProfile: undefined }
-        return { workspaceId: matchedId, auditProfile: cleanReg[matchedId]?.audit_profile }
+        const matches = Object.entries(cleanReg)
+            .filter(([, entry]) => entry.project_number === request.projectNumber)
+            .map(([k]) => k)
+        return matches.length === 1 && matches[0] !== undefined ? fromKey(matches[0]) : EMPTY_PROBE_WORKSPACE
     }
     const matched = findBestMatchingPathEntry(request.cwd, cleanReg)
-    if (matched !== undefined) {
-        workspaceId = matched.workspaceId
-        return { workspaceId, auditProfile: cleanReg[matched.workspaceId]?.audit_profile }
-    }
-    return { workspaceId: null, auditProfile: undefined }
+    return matched !== undefined ? fromKey(matched.workspaceId) : EMPTY_PROBE_WORKSPACE
 }
 
 function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     dbPath: string | null
     workspaceId: string | null
     auditProfile: string[] | undefined
+    auditMatchers: Record<string, string[]> | undefined
 } {
     const hasExplicitConfig =
         request.configPath !== undefined && request.configPath.trim() !== ''
@@ -275,7 +293,7 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
         configObj = readCachedConfigObject(resolvedConfigFile)
     } catch {
         if (hasExplicitConfig) {
-            return { dbPath: null, workspaceId: null, auditProfile: undefined }
+            return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
         }
         configObj = undefined
     }
@@ -309,8 +327,8 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
     const rawReg =
         (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
         (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
-    const { workspaceId, auditProfile } = resolveProbeWorkspaceFromRegistry(request, rawReg)
-    return { dbPath, workspaceId, auditProfile }
+    const { workspaceId, auditProfile, auditMatchers } = resolveProbeWorkspaceFromRegistry(request, rawReg)
+    return { dbPath, workspaceId, auditProfile, auditMatchers }
 }
 
 export async function resolveStagedAuditTrustInProcess(
@@ -320,7 +338,7 @@ export async function resolveStagedAuditTrustInProcess(
     logger.setLevel('error')
     try {
         const cwd = path.resolve(request.cwd)
-        const { dbPath, workspaceId, auditProfile } = resolveProbeDbAndWorkspace({ ...request, cwd })
+        const { dbPath, workspaceId, auditProfile, auditMatchers } = resolveProbeDbAndWorkspace({ ...request, cwd })
         if (dbPath === null || workspaceId === null || workspaceId === '' || workspaceId === '*') {
             return fallbackResult()
         }
@@ -350,6 +368,7 @@ export async function resolveStagedAuditTrustInProcess(
                     runs,
                     snapshot,
                     ...(auditProfile !== undefined ? { configuredProfile: auditProfile } : {}),
+                    ...(auditMatchers !== undefined ? { auditMatchers } : {}),
                     ...(stagedPaths.length > 0 ? { queryPaths: stagedPaths } : {}),
                     ...(modifiedPaths.length > 0 ? { pendingModifiedPaths: modifiedPaths } : {}),
                 })
@@ -372,7 +391,7 @@ export async function resolveStagedAuditTrustInProcess(
     }
 }
 
-async function readBoundedStdin(): Promise<string> {
+export async function readBoundedStdin(): Promise<string> {
     const chunks: Buffer[] = []
     let total = 0
     for await (const chunk of process.stdin) {
@@ -421,20 +440,29 @@ async function runStdinJsonCli(): Promise<void> {
     }
 }
 
-function isDirectCliEntrypoint(): boolean {
+function directCliMode(): 'probe' | 'record' | null {
     const argv1 = process.argv[1]
-    if (argv1 === undefined || !process.argv.includes('--stdin-json')) return false
+    if (argv1 === undefined) return null
+    const isRecordMode = process.argv.includes('--record-stdin-json')
+    const isProbeMode = process.argv.includes('--stdin-json')
+    if (!isRecordMode && !isProbeMode) return null
     try {
         const selfPath = path.resolve(fileURLToPath(import.meta.url))
         const targetPath = path.resolve(argv1)
-        return process.platform === 'win32'
-            ? selfPath.toLowerCase() === targetPath.toLowerCase()
-            : selfPath === targetPath
+        const same =
+            process.platform === 'win32'
+                ? selfPath.toLowerCase() === targetPath.toLowerCase()
+                : selfPath === targetPath
+        if (!same) return null
+        return isRecordMode ? 'record' : 'probe'
     } catch {
-        return false
+        return null
     }
 }
 
-if (isDirectCliEntrypoint()) {
+const cliMode = directCliMode()
+if (cliMode === 'probe') {
     void runStdinJsonCli()
+} else if (cliMode === 'record') {
+    void import('./audit-trust-record.js').then((m) => m.runRecordStdinJsonCli())
 }

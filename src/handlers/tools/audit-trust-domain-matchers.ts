@@ -142,12 +142,19 @@ export function isDomainRelevantTouch(
     auditKind: string,
     scopePaths: readonly string[],
     filePath: string,
-    nonSemanticCommit: boolean
+    nonSemanticCommit: boolean,
+    customMatchers?: Readonly<Record<string, readonly string[]>>
 ): boolean {
+    if (auditKind !== 'doc-audit' && nonSemanticCommit) return false
+    if (customMatchers !== undefined && Object.hasOwn(customMatchers, auditKind)) {
+        const prefixes = customMatchers[auditKind]
+        if (prefixes !== undefined) {
+            return prefixes.some((prefix) => scopePathCoversFile(prefix, filePath))
+        }
+    }
     if (auditKind === 'doc-audit') {
         return DOMAIN_PATH_MATCHERS['doc-audit']?.(filePath) ?? filePath.endsWith('.md')
     }
-    if (nonSemanticCommit) return false
     const matcher = Object.hasOwn(DOMAIN_PATH_MATCHERS, auditKind)
         ? DOMAIN_PATH_MATCHERS[auditKind]
         : undefined

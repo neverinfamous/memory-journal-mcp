@@ -2,9 +2,12 @@ import type { ToolDefinition, ToolContext, ProjectRegistryEntry } from '../../..
 import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import {
+    MAX_AUDIT_MATCHER_KEYS,
+    MAX_AUDIT_MATCHER_PREFIXES,
     MAX_AUDIT_PROFILE_ITEMS,
     PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
+    parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
@@ -113,6 +116,23 @@ export function validateOptionalAuditProfile(
     return { profile: parsed }
 }
 
+export function validateOptionalAuditMatchers(
+    raw: Readonly<Record<string, readonly string[]>> | null | undefined
+): { matchers?: Record<string, string[]>; clear?: boolean; error?: Record<string, unknown> } {
+    if (raw === undefined) return {}
+    if (raw === null) return { clear: true }
+    const parsed = parseAuditMatchersRecord(raw)
+    if (parsed === undefined) {
+        return {
+            error: projectValidationError(
+                `Invalid audit_matchers: expected 1..${String(MAX_AUDIT_MATCHER_KEYS)} non-core audit slugs mapped to 1..${String(MAX_AUDIT_MATCHER_PREFIXES)} repo-relative POSIX path prefixes.`,
+                'Pass non-core audit_profile slugs mapped to relative POSIX paths (no wildcards, "..", or Big Four slugs).'
+            ),
+        }
+    }
+    return { matchers: parsed }
+}
+
 function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     if (!isRecord(val)) return undefined
     const entry: RawRegistryEntry = {
@@ -126,7 +146,8 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
             k === 'project_number' ||
             k === 'id' ||
             k === 'description' ||
-            k === 'audit_profile'
+            k === 'audit_profile' ||
+            k === 'audit_matchers'
         ) {
             continue
         }
@@ -147,6 +168,8 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     if (typeof val['description'] === 'string') entry.description = val['description']
     const profile = parseAuditProfileArray(val['audit_profile'])
     if (profile !== undefined) entry.audit_profile = profile
+    const matchers = parseAuditMatchersRecord(val['audit_matchers'])
+    if (matchers !== undefined) entry.audit_matchers = matchers
     return entry
 }
 

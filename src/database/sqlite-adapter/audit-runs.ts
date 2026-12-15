@@ -21,7 +21,28 @@ import { runImmediateWriteTx } from './row-helpers.js'
 import { isMissingTableError } from './schema-errors.js'
 
 const AUDIT_RUN_COLUMNS =
-    'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, audited_at'
+    'id, workspace_id, project_number, audit_kind, tier, scope_paths_json, head_sha, pass_count, outcome, open_critical, open_high, open_moderate, open_low, fixed_counts_json, entry_id, model, audited_at'
+
+const MAX_AUDIT_MODEL_LENGTH = 128
+const AUDIT_MODEL_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u
+
+function normalizeOptionalAuditModel(raw: string | null | undefined): string | null {
+    if (raw === undefined || raw === null) return null
+    if (typeof raw !== 'string') {
+        throw new ValidationError('model must be a string when provided.')
+    }
+    if (AUDIT_MODEL_CONTROL_RE.test(raw)) {
+        throw new ValidationError('model must not contain control characters or line separators.')
+    }
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+        throw new ValidationError('model cannot be empty or whitespace when provided.')
+    }
+    if (trimmed.length > MAX_AUDIT_MODEL_LENGTH) {
+        throw new ValidationError(`model exceeds maximum length of ${String(MAX_AUDIT_MODEL_LENGTH)} characters.`)
+    }
+    return trimmed
+}
 
 const AUDIT_RUN_COLUMNS_A = AUDIT_RUN_COLUMNS.split(', ')
     .map((c) => `a.${c}`)
@@ -110,6 +131,10 @@ function mapRowToAuditRun(row: Record<string, unknown>): AuditRunRecord {
             typeof row['entry_id'] === 'number' && Number.isSafeInteger(row['entry_id'])
                 ? row['entry_id']
                 : null,
+        model:
+            typeof row['model'] === 'string' && row['model'].trim() !== ''
+                ? row['model']
+                : null,
         auditedAt: String(row['audited_at']),
     }
 }
@@ -171,6 +196,7 @@ export class AuditRunsManager {
                 : new Date().toISOString()
         const projectNumber = parseOptionalPositiveInt(input.projectNumber, 'project_number')
         const entryId = parseOptionalPositiveInt(input.entryId, 'entry_id')
+        const model = normalizeOptionalAuditModel(input.model)
 
         try {
             const row = runImmediateWriteTx(nativeDb, () => {
@@ -183,9 +209,9 @@ export class AuditRunsManager {
                             workspace_id, project_number, audit_kind, tier, scope_paths_json,
                             head_sha, pass_count, outcome,
                             open_critical, open_high, open_moderate, open_low,
-                            fixed_counts_json, entry_id, audited_at
+                            fixed_counts_json, entry_id, model, audited_at
                          )
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                          RETURNING ${AUDIT_RUN_COLUMNS}`
                     )
                     .get(
@@ -203,6 +229,7 @@ export class AuditRunsManager {
                         openCounts.low,
                         fixedJson,
                         entryId,
+                        model,
                         auditedAt
                     )
             })
@@ -324,6 +351,10 @@ export class AuditRunsManager {
         if (options?.outcome !== undefined) {
             conds.push('outcome = ?')
             params.push(options.outcome)
+        }
+        if (options?.model !== undefined && options.model.trim() !== '') {
+            conds.push('model = ?')
+            params.push(options.model.trim())
         }
         const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
 

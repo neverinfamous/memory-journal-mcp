@@ -11,11 +11,14 @@ import type { ConfigResolver } from '../utils/config-resolver.js'
 import type { CatchConfig } from './server-options-groups.js'
 import {
     AUDIT_PROFILE_SLUG_RE,
+    MAX_AUDIT_MATCHER_KEYS,
+    MAX_AUDIT_MATCHER_PREFIXES,
     MAX_AUDIT_PROFILE_ITEMS,
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
+    parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
@@ -56,6 +59,12 @@ const PROJECT_REGISTRY_SCHEMA = z.record(
                 .min(1)
                 .max(MAX_AUDIT_PROFILE_ITEMS)
                 .optional(),
+            audit_matchers: z
+                .record(
+                    z.string().regex(AUDIT_PROFILE_SLUG_RE),
+                    z.array(z.string().min(1).max(512)).min(1).max(MAX_AUDIT_MATCHER_PREFIXES)
+                )
+                .optional(),
         })
         .strict()
 )
@@ -89,6 +98,15 @@ export function validateProjectRegistryObject(
                     )
                 }
                 entry.audit_profile = normalizedProfile
+            }
+            if (entry.audit_matchers !== undefined) {
+                const normalizedMatchers = parseAuditMatchersRecord(entry.audit_matchers)
+                if (normalizedMatchers === undefined) {
+                    throw new Error(
+                        `Invalid audit_matchers for project '${key}': expected 1..${String(MAX_AUDIT_MATCHER_KEYS)} non-core audit slugs mapped to 1..${String(MAX_AUDIT_MATCHER_PREFIXES)} repo-relative POSIX path prefixes`
+                    )
+                }
+                entry.audit_matchers = normalizedMatchers
             }
             if (entry.project_number !== undefined) {
                 if (parsePositiveProjectNumber(entry.project_number) === undefined) {

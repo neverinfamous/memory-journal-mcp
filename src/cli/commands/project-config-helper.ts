@@ -8,7 +8,11 @@ import {
     readFileDefaultProjectEntry,
     readFileDefaultWorkspaceEntry,
 } from '../../utils/config-manager-helpers.js'
-import { isForbiddenProjectKey, parseAuditProfileArray } from '../../utils/project-registry-guards.js'
+import {
+    isForbiddenProjectKey,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
+} from '../../utils/project-registry-guards.js'
 import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { isRecord } from '../../utils/type-guards.js'
@@ -20,6 +24,7 @@ export interface StoredProjectEntry {
     path: string
     project_number?: number
     audit_profile?: string[]
+    audit_matchers?: Record<string, string[]>
 }
 
 /** Parse a strictly positive integer CLI `--number` flag or exit with status 1. */
@@ -46,6 +51,11 @@ export function extractStoredProjectRegistry(raw: unknown): Record<string, Store
             const profile = parseAuditProfileArray(v['audit_profile'])
             if (profile === undefined) continue
             entry.audit_profile = profile
+        }
+        if (v['audit_matchers'] !== undefined) {
+            const matchers = parseAuditMatchersRecord(v['audit_matchers'])
+            if (matchers === undefined) continue
+            entry.audit_matchers = matchers
         }
         out[k] = entry
     }

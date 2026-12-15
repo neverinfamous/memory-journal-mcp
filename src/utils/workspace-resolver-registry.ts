@@ -8,6 +8,7 @@ import {
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     isValidProjectPath,
+    parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from './project-registry-guards.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
@@ -78,6 +79,12 @@ function isValidLoadedRegistryEntry(
     ) {
         return false
     }
+    if (
+        val['audit_matchers'] !== undefined &&
+        parseAuditMatchersRecord(val['audit_matchers']) === undefined
+    ) {
+        return false
+    }
     return true
 }
 
@@ -104,9 +111,15 @@ function sanitizeLoadedProjectRegistry(
             if (entryNum !== undefined && seenProjectNumbers.has(entryNum)) continue
             const normalizedProfile =
                 v.audit_profile !== undefined ? parseAuditProfileArray(v.audit_profile) : undefined
+            const normalizedMatchers =
+                v.audit_matchers !== undefined ? parseAuditMatchersRecord(v.audit_matchers) : undefined
             clean[k] =
-                normalizedProfile !== undefined
-                    ? { ...v, audit_profile: normalizedProfile }
+                normalizedProfile !== undefined || normalizedMatchers !== undefined
+                    ? {
+                          ...v,
+                          ...(normalizedProfile !== undefined ? { audit_profile: normalizedProfile } : {}),
+                          ...(normalizedMatchers !== undefined ? { audit_matchers: normalizedMatchers } : {}),
+                      }
                     : v
             seenLowerKeys.add(lowerKey)
             if (entryNum !== undefined) seenProjectNumbers.add(entryNum)

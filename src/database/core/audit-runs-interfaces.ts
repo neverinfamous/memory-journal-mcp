@@ -22,6 +22,7 @@ export interface AuditRunRecord {
     openCounts: AuditFindingCounts
     fixedCounts: AuditFindingCounts | null
     entryId: number | null
+    model: string | null
     auditedAt: string
 }
 
@@ -37,6 +38,7 @@ export interface RecordAuditRunInput {
     openCounts?: Partial<AuditFindingCounts> | undefined
     fixedCounts?: Partial<AuditFindingCounts> | null | undefined
     entryId?: number | null | undefined
+    model?: string | null | undefined
     auditedAt?: string | undefined
 }
 
@@ -46,6 +48,7 @@ export interface ListAuditRunsOptions {
     auditKind?: string | undefined
     tier?: AuditRunTier | undefined
     outcome?: AuditRunOutcome | undefined
+    model?: string | undefined
     limit?: number | undefined
     offset?: number | undefined
 }

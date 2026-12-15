@@ -29,6 +29,7 @@ import {
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
     mergeLiveAndDiskRegistry,
+    parseAuditMatchersRecord,
     parseAuditProfileArray,
     stripRemovedNetworkDefaultScope,
 } from './project-registry-guards.js'
@@ -70,12 +71,14 @@ export function parseStructuralDiskRegistry(
         const projNum = typeof rawProj === 'number' ? rawProj : typeof rawId === 'number' ? rawId : undefined
         if (projNum !== undefined && seenNums.has(projNum)) continue
         const auditProfile = parseAuditProfileArray(val['audit_profile'])
+        const auditMatchers = parseAuditMatchersRecord(val['audit_matchers'])
         out[key] = {
             path: typeof val['path'] === 'string' ? val['path'] : '',
             ...(projNum !== undefined ? { project_number: projNum } : {}),
             ...(typeof rawId === 'number' ? { id: rawId } : {}),
             ...(typeof val['description'] === 'string' ? { description: val['description'] } : {}),
             ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
+            ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
         seenLowerKeys.add(lowerKey)
         if (projNum !== undefined) seenNums.add(projNum)

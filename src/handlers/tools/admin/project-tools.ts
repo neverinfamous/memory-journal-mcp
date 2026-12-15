@@ -7,8 +7,8 @@ import {
 import {
     applyDefaultsChange, getProjectReadTools, hasExplicitRegistryConfigFile, projectConflictError,
     projectInvalidNameError, projectInvalidPathError, projectNotFoundError, projectValidationError,
-    readLiveProjectRegistry, readRegistryObject, syncManagerRegistry, validateOptionalAuditProfile,
-    type RegistryKeyChange, type RegistryMap,
+    readLiveProjectRegistry, readRegistryObject, syncManagerRegistry, validateOptionalAuditMatchers,
+    validateOptionalAuditProfile, type RegistryKeyChange, type RegistryMap,
 } from './project-read-tools.js'
 import {
     findCaseInsensitiveKeyConflict, findProjectNumberConflict, isForbiddenProjectKey, isValidProjectPath,
@@ -105,10 +105,11 @@ function buildRegisteredProjectMutation(params: {
     absolutePath: string
     coercedNum: number | undefined
     auditProfile: string[] | undefined
+    auditMatchers: Record<string, string[]> | undefined
     diskRegistry: RegistryMap
     mergedRegistry: RegistryMap
 }): { projectRef: ProjectRegistryEntry; keyChange: RegistryKeyChange | undefined } {
-    const { cleanName, absolutePath, coercedNum, auditProfile, diskRegistry, mergedRegistry } = params
+    const { cleanName, absolutePath, coercedNum, auditProfile, auditMatchers, diskRegistry, mergedRegistry } = params
     const existing = Object.hasOwn(mergedRegistry, cleanName)
         ? mergedRegistry[cleanName]
         : Object.hasOwn(diskRegistry, cleanName)
@@ -131,6 +132,7 @@ function buildRegisteredProjectMutation(params: {
         path: absolutePath,
         ...(coercedNum !== undefined ? { project_number: coercedNum } : {}),
         ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
+        ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
     }
     return { projectRef, keyChange }
 }
@@ -190,6 +192,8 @@ function handleRegisterProject(
     if (isForbiddenProjectKey(parsed.name)) return projectInvalidNameError(parsed.name)
     const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
     if (profileCheck.error !== undefined) return profileCheck.error
+    const matchersCheck = validateOptionalAuditMatchers(parsed.audit_matchers)
+    if (matchersCheck.error !== undefined) return matchersCheck.error
     const effectiveRoots = resolveEffectiveProjectToolRoots(context, allowedRoots)
     if (!isValidProjectPath(parsed.absolute_path, effectiveRoots)) {
         return projectInvalidPathError(parsed.absolute_path, invalidProjectPathSuggestion(effectiveRoots))
@@ -225,6 +229,7 @@ function handleRegisterProject(
         absolutePath: parsed.absolute_path,
         coercedNum,
         auditProfile: profileCheck.profile,
+        auditMatchers: matchersCheck.matchers,
         diskRegistry: regs.visibleDiskRegistry,
         mergedRegistry: regs.visibleMerged,
     })
@@ -251,6 +256,30 @@ function handleRegisterProject(
     }
 }
 
+function buildUpdatedProjectEntry(
+    existing: ProjectRegistryEntry | undefined,
+    absolutePath: string | undefined,
+    coercedUpdateNum: number | undefined,
+    auditProfile: string[] | undefined,
+    matchersCheck: { matchers?: Record<string, string[]>; clear?: boolean }
+): ProjectRegistryEntry {
+    const baseEntry = existing ?? { path: '' }
+    const { audit_matchers: existingMatchers, ...baseWithoutMatchers } = baseEntry
+    return {
+        ...baseWithoutMatchers,
+        ...(absolutePath !== undefined ? { path: absolutePath } : {}),
+        ...(coercedUpdateNum !== undefined ? { project_number: coercedUpdateNum } : {}),
+        ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
+        ...(matchersCheck.clear === true
+            ? {}
+            : matchersCheck.matchers !== undefined
+              ? { audit_matchers: matchersCheck.matchers }
+              : existingMatchers !== undefined
+                ? { audit_matchers: existingMatchers }
+                : {}),
+    }
+}
+
 function handleUpdateProject(
     params: unknown,
     context: ToolContext,
@@ -261,6 +290,8 @@ function handleUpdateProject(
 
     const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
     if (profileCheck.error !== undefined) return profileCheck.error
+    const matchersCheck = validateOptionalAuditMatchers(parsed.audit_matchers)
+    if (matchersCheck.error !== undefined) return matchersCheck.error
     const effectiveRoots = resolveEffectiveProjectToolRoots(context, allowedRoots)
     const validation = validateUpdateProjectInputs(
         parsed,
@@ -284,12 +315,13 @@ function handleUpdateProject(
     if (hiddenErr !== undefined) return hiddenErr
 
     const previousProjNum = regs.visibleMerged[resolvedName]?.project_number
-    const project: ProjectRegistryEntry = {
-        ...(regs.visibleMerged[resolvedName] ?? { path: '' }),
-        ...(parsed.absolute_path !== undefined ? { path: parsed.absolute_path } : {}),
-        ...(coercedUpdateNum !== undefined ? { project_number: coercedUpdateNum } : {}),
-        ...(profileCheck.profile !== undefined ? { audit_profile: profileCheck.profile } : {}),
-    }
+    const project = buildUpdatedProjectEntry(
+        regs.visibleMerged[resolvedName],
+        parsed.absolute_path,
+        coercedUpdateNum,
+        profileCheck.profile,
+        matchersCheck
+    )
 
     const removedUpdateKeys = [resolvedName, targetName]
     const removedUpdateNums = [previousProjNum, coercedUpdateNum]

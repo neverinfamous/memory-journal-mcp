@@ -12,6 +12,7 @@ import {
 import { BIG_FOUR_CORE_AUDITS } from '../../../tools/audit-trust-schemas.js'
 import type { BriefingConfig } from '../../shared.js'
 import { logger } from '../../../../utils/logger.js'
+import { serializeAuditMatchersCacheKey } from '../../../../utils/project-registry-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
 import {
     findCanonicalRegistryKey,
@@ -111,20 +112,27 @@ export function clearBriefingAssuranceCache(): void {
     assuranceInflightByDb = new WeakMap<object, Map<string, Promise<BriefingAuditAssurance>>>()
 }
 
-function resolveConfiguredAuditProfile(
+function resolveConfiguredAuditSettings(
     workspaceId: string,
     config?: BriefingConfig,
     registryOverride?: BriefingConfig['projectRegistry'],
     networkTransport?: boolean
-): readonly string[] | undefined {
+): {
+    configuredProfile: readonly string[] | undefined
+    auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
+} {
     const reg = resolveEffectiveProjectRegistry(
         registryOverride ?? config?.projectRegistry,
         networkTransport === true ? { networkTransport: true } : undefined,
         config?.allowedIoRoots
     )
-    if (reg === undefined) return undefined
+    if (reg === undefined) return { configuredProfile: undefined, auditMatchers: undefined }
     const canonical = findCanonicalRegistryKey(workspaceId, reg)
-    return canonical !== undefined ? reg[canonical]?.audit_profile : undefined
+    if (canonical === undefined) return { configuredProfile: undefined, auditMatchers: undefined }
+    return {
+        configuredProfile: reg[canonical]?.audit_profile,
+        auditMatchers: reg[canonical]?.audit_matchers,
+    }
 }
 
 async function computeBriefingAuditAssuranceAsync(
@@ -132,7 +140,8 @@ async function computeBriefingAuditAssuranceAsync(
     ws: string,
     effectiveRoot: string | null,
     configuredProfile: readonly string[] | undefined,
-    effectiveProfile: readonly string[]
+    effectiveProfile: readonly string[],
+    auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
 ): Promise<BriefingAuditAssurance> {
     const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
     const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
@@ -156,6 +165,7 @@ async function computeBriefingAuditAssuranceAsync(
                   runs,
                   snapshot,
                   ...(configuredProfile !== undefined ? { configuredProfile } : {}),
+                  ...(auditMatchers !== undefined ? { auditMatchers } : {}),
               })
             : evaluateDbOnlyAuditTrust(runs, configuredProfile)
 
@@ -196,6 +206,7 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
     latestRunId: number
     configuredProfile: readonly string[] | undefined
     effectiveProfile: readonly string[]
+    auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
     repoRoot: string | null | undefined
     headHashHint: string | undefined
     networkTransport: boolean | undefined
@@ -211,7 +222,8 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
             : (params.headHashHint ?? '')
     const lane = getRequestContext()?.useTestDb === true ? 'test' : 'primary'
     const dbPathKey = params.db.getDbPath?.() ?? ''
-    const cacheKey = `${lane}\0${dbPathKey}\0${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${headToken}`
+    const matchersKey = serializeAuditMatchersCacheKey(params.auditMatchers)
+    const cacheKey = `${lane}\0${dbPathKey}\0${normalizeRootKey(effectiveRoot)}\0${params.ws}\0${String(params.latestRunId)}\0${params.effectiveProfile.join(',')}\0${matchersKey}\0${headToken}`
     const cached = getCachedAssurance(params.db, cacheKey)
     if (cached !== undefined) {
         params.signalStarted()
@@ -229,7 +241,8 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         params.ws,
         effectiveRoot,
         params.configuredProfile,
-        params.effectiveProfile
+        params.effectiveProfile,
+        params.auditMatchers
     )
         .then((res) => setCachedAssurance(params.db, cacheKey, res))
         .finally(() => {
@@ -262,7 +275,7 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     try {
         // [INVARIANT] O(1) synchronous SQLite fast-path BEFORE any registry/FS/git probe when 0 audit runs exist.
         const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
-        const configuredProfile = resolveConfiguredAuditProfile(
+        const { configuredProfile, auditMatchers } = resolveConfiguredAuditSettings(
             ws,
             params.config,
             params.registry,
@@ -287,6 +300,7 @@ export async function loadBriefingAuditAssuranceAsync(params: {
             latestRunId,
             configuredProfile,
             effectiveProfile,
+            auditMatchers,
             repoRoot: params.repoRoot,
             headHashHint: params.headHashHint,
             networkTransport: params.networkTransport,

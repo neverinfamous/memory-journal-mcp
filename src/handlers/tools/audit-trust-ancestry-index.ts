@@ -1,0 +1,83 @@
+import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
+import type { AncestryCommitRecord } from './audit-trust-git.js'
+
+/**
+ * [INTENT] Precomputed Git ancestry index and accumulator interfaces shared by
+ * `audit-trust-scoring.ts`, `audit-trust-domain-matchers.ts`, and `audit-trust-summary.ts`.
+ */
+
+export interface AncestryIndex {
+    readonly commitIdxBySha: Map<string, number>
+    readonly shortShaIdxCache: Map<string, number>
+    readonly touchedFiles: Set<string>
+    readonly commitFileMaps: Map<string, string | undefined>[]
+    readonly earliestTruncatedIdx: number
+}
+
+export interface CoreKindStatsAccumulator {
+    sumFreshness: number
+    sumEarned: number
+    maxCommits: number
+    crit: boolean
+    matchedFiles: number
+    primaryCandIdx: number
+    primaryRun: AuditRunRecord | undefined
+    primaryCritCandIdx: number
+    primaryCritRun: AuditRunRecord | undefined
+}
+
+export function resolveCommitIndex(
+    commitIdxBySha: ReadonlyMap<string, number>,
+    shortShaIdxCache: Map<string, number>,
+    commits: readonly AncestryCommitRecord[],
+    runSha: string
+): number {
+    const lower = runSha.toLowerCase()
+    if (lower.length === 40) {
+        return commitIdxBySha.get(lower) ?? -1
+    }
+    const cached = shortShaIdxCache.get(lower)
+    if (cached !== undefined) return cached
+    const idx = commits.findIndex((c) => c.sha.startsWith(lower))
+    shortShaIdxCache.set(lower, idx)
+    return idx
+}
+
+export function buildAncestryIndex(
+    commits: readonly AncestryCommitRecord[],
+    runs: readonly AuditRunRecord[]
+): AncestryIndex {
+    const commitIdxBySha = new Map<string, number>()
+    for (let i = 0; i < commits.length; i++) {
+        const c = commits[i]
+        if (c !== undefined && !commitIdxBySha.has(c.sha)) {
+            commitIdxBySha.set(c.sha, i)
+        }
+    }
+    const shortShaIdxCache = new Map<string, number>()
+    let maxRunIdx = -1
+    for (const r of runs) {
+        const idx = resolveCommitIndex(commitIdxBySha, shortShaIdxCache, commits, r.headSha)
+        if (idx > maxRunIdx) maxRunIdx = idx
+    }
+    const touchedFiles = new Set<string>()
+    const commitFileMaps: Map<string, string | undefined>[] = []
+    let earliestTruncatedIdx = Number.POSITIVE_INFINITY
+    for (let i = 0; i < maxRunIdx; i++) {
+        const commit = commits[i]
+        const fileMap = new Map<string, string | undefined>()
+        if (commit !== undefined) {
+            if (commit.isFilesTruncated && earliestTruncatedIdx === Number.POSITIVE_INFINITY) {
+                earliestTruncatedIdx = i
+            }
+            for (const f of commit.files) {
+                if (!fileMap.has(f.file)) {
+                    fileMap.set(f.file, f.oldFile)
+                }
+                touchedFiles.add(f.file)
+            }
+        }
+        commitFileMaps.push(fileMap)
+    }
+    return { commitIdxBySha, shortShaIdxCache, touchedFiles, commitFileMaps, earliestTruncatedIdx }
+}

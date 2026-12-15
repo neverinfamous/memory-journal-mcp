@@ -1,0 +1,252 @@
+/**
+ * Lightweight standalone `--record-stdin-json` recorder for `dist/cli/commands/audit-trust.js`.
+ *
+ * [BOUNDARY] Zero ONNX, Commander, or MCP SDK imports so Bun/external CLI bridges can persist
+ * validated `audit_runs` rows into encrypted SQLCipher or plaintext SQLite databases in `< 100ms`
+ * with 100% validation parity against MCP `executeRecordAuditRun`.
+ */
+
+import * as fs from 'node:fs'
+import * as fsPromises from 'node:fs/promises'
+import * as path from 'node:path'
+import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
+import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
+import {
+    parseRecordAuditRunInput,
+    type ValidatedRecordAuditRun,
+} from '../../handlers/tools/audit-trust-schemas.js'
+import { verifyGitCommitShaAsync } from '../../handlers/tools/audit-trust-git.js'
+import { ValidationError } from '../../types/errors.js'
+import type { ProjectRegistryEntry } from '../../types/index.js'
+import { formatHandlerError } from '../../utils/error-helpers.js'
+import { logger } from '../../utils/logger.js'
+import {
+    findProjectNumberConflict,
+    isValidProjectPath,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
+} from '../../utils/project-registry-guards.js'
+import { readCachedConfigObject } from '../../utils/registry-config-file.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
+import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
+import { defaultDbPath } from '../default-paths.js'
+import {
+    discoverDefaultConfigPath,
+    parseEnvProjectRegistry,
+    readBoundedStdin,
+    withScopedSqlCipherEnv,
+} from './audit-trust.js'
+
+function buildCleanRegistry(
+    rawReg: Record<string, unknown> | undefined
+): Record<string, ProjectRegistryEntry> | undefined {
+    if (rawReg === undefined) return undefined
+    const clean = createNullProtoRecord<ProjectRegistryEntry>()
+    for (const [k, v] of Object.entries(rawReg)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype' || !isRecord(v)) continue
+        const prof = parseAuditProfileArray(v['audit_profile'])
+        const matchers = parseAuditMatchersRecord(v['audit_matchers'])
+        clean[k] = {
+            path: typeof v['path'] === 'string' ? v['path'] : '',
+            ...(typeof v['project_number'] === 'number' ? { project_number: v['project_number'] } : {}),
+            ...(prof !== undefined ? { audit_profile: prof } : {}),
+            ...(matchers !== undefined ? { audit_matchers: matchers } : {}),
+        }
+    }
+    return clean
+}
+
+function resolveRecordDbAndRegistry(
+    cwd: string,
+    configPath?: string
+): { dbPath: string; registry: Record<string, ProjectRegistryEntry> | undefined } {
+    const hasExplicitConfig = configPath !== undefined && configPath.trim() !== ''
+    const resolvedConfigFile = hasExplicitConfig
+        ? path.resolve(configPath.trim())
+        : discoverDefaultConfigPath(cwd)
+    let configObj: Record<string, unknown> | undefined
+    try {
+        configObj = readCachedConfigObject(resolvedConfigFile)
+    } catch (err: unknown) {
+        if (hasExplicitConfig) {
+            throw new ValidationError(
+                `Failed to read config file '${resolvedConfigFile}': ${err instanceof Error ? err.message : String(err)}`
+            )
+        }
+        configObj = undefined
+    }
+    const envDb = process.env['DB_PATH']?.trim()
+    const rawCfgDb =
+        (typeof configObj?.['db'] === 'string' && configObj['db'].trim() !== ''
+            ? configObj['db'].trim()
+            : undefined) ??
+        (typeof configObj?.['database'] === 'string' && configObj['database'].trim() !== ''
+            ? configObj['database'].trim()
+            : undefined) ??
+        (typeof configObj?.['dbPath'] === 'string' && configObj['dbPath'].trim() !== ''
+            ? configObj['dbPath'].trim()
+            : undefined)
+    const resolveCfgDb = (p: string): string =>
+        path.isAbsolute(p) ? p : path.resolve(path.dirname(resolvedConfigFile), p)
+    const candidateDb = hasExplicitConfig
+        ? rawCfgDb !== undefined
+            ? resolveCfgDb(rawCfgDb)
+            : envDb !== undefined && envDb !== ''
+              ? path.resolve(cwd, envDb)
+              : path.resolve(cwd, defaultDbPath)
+        : envDb !== undefined && envDb !== ''
+          ? path.resolve(cwd, envDb)
+          : rawCfgDb !== undefined
+            ? resolveCfgDb(rawCfgDb)
+            : path.resolve(cwd, defaultDbPath)
+    const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
+    if (dbStat === undefined || dbStat.isSymbolicLink() || !dbStat.isFile()) {
+        throw new ValidationError(`Database file not found or unsafe: '${candidateDb}'.`)
+    }
+    const rawReg =
+        (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??
+        (isRecord(configObj?.['projectRegistry']) ? configObj['projectRegistry'] : undefined)
+    return { dbPath: candidateDb, registry: buildCleanRegistry(rawReg) }
+}
+
+async function hasLocalGitDirAsync(dirPath: string | undefined): Promise<boolean> {
+    if (dirPath === undefined || dirPath.trim() === '') return false
+    return fsPromises.access(path.join(dirPath, '.git')).then(
+        () => true,
+        () => false
+    )
+}
+
+async function resolveVerifiedRegistryTargetAsync(
+    validated: ValidatedRecordAuditRun,
+    registry: Record<string, ProjectRegistryEntry> | undefined
+): Promise<{ canonicalKey: string; headSha: string }> {
+    const canonicalKey =
+        registry !== undefined ? findCanonicalRegistryKey(validated.workspaceId, registry) : undefined
+    const regEntry =
+        canonicalKey !== undefined && registry !== undefined ? registry[canonicalKey] : undefined
+    if (canonicalKey === undefined || regEntry === undefined) {
+        throw new ValidationError(
+            `Workspace '${validated.workspaceId}' is not registered in projectRegistry.`
+        )
+    }
+    if (regEntry.project_number !== undefined && regEntry.project_number !== validated.projectNumber) {
+        throw new ValidationError(
+            `project_number ${String(validated.projectNumber)} does not match registered project ${String(regEntry.project_number)} for workspace '${canonicalKey}'.`
+        )
+    }
+    const conflictOwner =
+        registry !== undefined
+            ? findProjectNumberConflict(registry, validated.projectNumber, [canonicalKey])
+            : undefined
+    if (conflictOwner !== undefined) {
+        throw new ValidationError(
+            `project_number ${String(validated.projectNumber)} belongs to workspace '${conflictOwner}', not '${canonicalKey}'.`
+        )
+    }
+    let headSha = validated.headSha
+    if (isValidProjectPath(regEntry.path) && (await hasLocalGitDirAsync(regEntry.path))) {
+        headSha = await verifyGitCommitShaAsync(regEntry.path, validated.headSha)
+    }
+    return { canonicalKey, headSha }
+}
+
+function serializeCliAuditRunRecord(created: AuditRunRecord): Record<string, unknown> {
+    return {
+        id: created.id,
+        workspace_id: created.workspaceId,
+        project_number: created.projectNumber,
+        audit_kind: created.auditKind,
+        tier: created.tier,
+        scope_paths: created.scopePaths,
+        head_sha: created.headSha,
+        pass_count: created.passCount,
+        outcome: created.outcome,
+        open_counts: { ...created.openCounts },
+        fixed_counts: created.fixedCounts !== null ? { ...created.fixedCounts } : null,
+        entry_id: created.entryId,
+        model: created.model,
+        audited_at: created.auditedAt,
+    }
+}
+
+export async function recordAuditRunFromPayload(
+    rawPayload: unknown
+): Promise<Record<string, unknown>> {
+    const prevLevel = logger.getLevel()
+    logger.setLevel('error')
+    try {
+        if (!isRecord(rawPayload)) {
+            throw new ValidationError('record-stdin-json requires a JSON object payload.')
+        }
+        const rawCwd = rawPayload['cwd']
+        const cwd =
+            typeof rawCwd === 'string' && rawCwd.trim() !== ''
+                ? path.resolve(rawCwd.trim())
+                : process.cwd()
+        const rawCfg = rawPayload['config_path'] ?? rawPayload['configPath']
+        const configPath = typeof rawCfg === 'string' && rawCfg.trim() !== '' ? rawCfg.trim() : undefined
+
+        const runInputObj: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(rawPayload)) {
+            if (k === 'cwd' || k === 'config_path' || k === 'configPath') continue
+            runInputObj[k] = v
+        }
+
+        const { dbPath, registry } = resolveRecordDbAndRegistry(cwd, configPath)
+        const validated = parseRecordAuditRunInput(runInputObj, registry)
+        const { canonicalKey, headSha } = await resolveVerifiedRegistryTargetAsync(validated, registry)
+
+        const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, cwd)
+        try {
+            const db = new DatabaseAdapter(dbPath)
+            try {
+                try {
+                    await db.initialize()
+                } finally {
+                    restoreCipherEnv()
+                }
+                const created = db.recordAuditRun({
+                    workspaceId: canonicalKey,
+                    projectNumber: validated.projectNumber,
+                    auditKind: validated.auditKind,
+                    tier: validated.tier,
+                    scopePaths: validated.scopePaths,
+                    headSha,
+                    passCount: validated.passCount,
+                    outcome: validated.outcome,
+                    openCounts: validated.openCounts,
+                    ...(validated.fixedCounts !== undefined ? { fixedCounts: validated.fixedCounts } : {}),
+                    ...(validated.entryId !== undefined ? { entryId: validated.entryId } : {}),
+                    ...(validated.model !== undefined ? { model: validated.model } : {}),
+                    ...(validated.auditedAt !== undefined ? { auditedAt: validated.auditedAt } : {}),
+                })
+                db.flushSave()
+                return { success: true, run: serializeCliAuditRunRecord(created) }
+            } finally {
+                db.close()
+            }
+        } finally {
+            restoreCipherEnv()
+        }
+    } catch (err: unknown) {
+        return { ...formatHandlerError(err) }
+    } finally {
+        logger.setLevel(prevLevel)
+    }
+}
+
+export async function runRecordStdinJsonCli(): Promise<void> {
+    try {
+        const raw = await readBoundedStdin()
+        const parsedJson: unknown = JSON.parse(raw)
+        const result = await recordAuditRunFromPayload(parsedJson)
+        process.stdout.write(`${JSON.stringify(result)}\n`)
+        if (result['success'] !== true) {
+            process.exitCode = 1
+        }
+    } catch (err: unknown) {
+        process.stdout.write(`${JSON.stringify(formatHandlerError(err))}\n`)
+        process.exitCode = 1
+    }
+}

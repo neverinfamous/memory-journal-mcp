@@ -42,6 +42,18 @@ export {
 }
 
 const GIT_SHA_HEX_RE = /^[0-9a-f]{7,40}$/i
+const AUDIT_MODEL_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u
+const MAX_AUDIT_MODEL_LEN = 128
+
+const StrictAuditModelSchema = z
+    .string()
+    .max(MAX_AUDIT_MODEL_LEN)
+    .refine((v) => !AUDIT_MODEL_CONTROL_RE.test(v), {
+        error: 'model must not contain control characters or line separators.',
+    })
+    .refine((v) => v.trim().length >= 1, {
+        error: 'model cannot be empty or whitespace.',
+    })
 
 const coercedPosInt = z.preprocess(
     (v) => (typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v),
@@ -132,6 +144,13 @@ export const RecordAuditRunSchemaMcp = z
                 'Optional active journal entry ID in the same workspace_id documenting this run (omit for cross-repo milestones logged in another workspace).'
             ),
         entryId: relaxedNumber().optional().describe('Alias for entry_id.'),
+        model: z
+            .string()
+            .max(MAX_AUDIT_MODEL_LEN)
+            .optional()
+            .describe('Optional provenance model identifier using "<model>" or "<model> (<effort>)" (e.g. "gemini-4-carbon (medium)").'),
+        model_id: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
+        modelId: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
         audited_at: z
             .string()
             .max(64)
@@ -160,6 +179,7 @@ const RecordAuditRunStrictObjectSchema = z
         open_counts: FindingCountsStrictSchema.optional(),
         fixed_counts: FindingCountsStrictSchema.optional(),
         entry_id: coercedPosInt.optional(),
+        model: StrictAuditModelSchema.optional(),
         audited_at: z
             .string()
             .max(64)
@@ -182,6 +202,7 @@ export interface ValidatedRecordAuditRun {
     openCounts: AuditFindingCounts
     fixedCounts?: AuditFindingCounts
     entryId?: number
+    model?: string
     auditedAt?: string
 }
 
@@ -230,9 +251,14 @@ export function parseRecordAuditRunInput(
     promoteAliasField(params, out, 'open_counts', 'openCounts', undefined, omitted)
     promoteAliasField(params, out, 'fixed_counts', 'fixedCounts', undefined, omitted)
     promoteAliasField(params, out, 'entry_id', 'entryId', eqStr, omitted)
+    promoteAliasField(params, out, 'model', 'model_id', eqStr, omitted)
+    promoteAliasField(params, out, 'model', 'modelId', eqStr, omitted)
     promoteAliasField(params, out, 'audited_at', 'auditedAt', undefined, omitted)
     if (typeof out['head_sha'] === 'string') out['head_sha'] = out['head_sha'].trim()
     if (typeof out['audit_kind'] === 'string') out['audit_kind'] = out['audit_kind'].trim()
+    if (typeof out['model'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['model'])) {
+        out['model'] = out['model'].trim()
+    }
 
     const parsed = RecordAuditRunStrictObjectSchema.parse(omitPromotedAliasKeys(out, omitted))
     const wsTrimmed = parsed.workspace_id.trim()
@@ -258,6 +284,7 @@ export function parseRecordAuditRunInput(
         openCounts,
         ...(parsed.fixed_counts !== undefined ? { fixedCounts: toFullCounts(parsed.fixed_counts) } : {}),
         ...(parsed.entry_id !== undefined ? { entryId: parsed.entry_id } : {}),
+        ...(parsed.model !== undefined ? { model: parsed.model.trim() } : {}),
         ...(parsed.audited_at !== undefined ? { auditedAt: new Date(parsed.audited_at).toISOString() } : {}),
     }
 }
@@ -306,6 +333,9 @@ export const ListAuditRunsSchemaMcp = z
             .enum(['converged', 'passed', 'findings_open'])
             .optional()
             .describe("Optional outcome filter ('converged' | 'passed' | 'findings_open')."),
+        model: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Optional exact model provenance filter.'),
+        model_id: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
+        modelId: z.string().max(MAX_AUDIT_MODEL_LEN).optional().describe('Alias for model.'),
         limit: relaxedNumber().optional().describe('Maximum runs to return (1..500, default: 50).'),
         offset: relaxedNumber().optional().describe('Pagination offset (>= 0, default: 0).'),
     })
@@ -322,6 +352,7 @@ export const ListAuditRunsStrictSchema = z
         }).optional(),
         tier: z.enum(['core', 'supplementary', 'domain']).optional(),
         outcome: z.enum(['converged', 'passed', 'findings_open']).optional(),
+        model: StrictAuditModelSchema.optional(),
         limit: coercedPosInt.refine((n) => n <= 500, {
             error: 'limit must be between 1 and 500.',
         }).optional(),
@@ -347,8 +378,13 @@ export function normalizeAuditReadAliases(
     promoteAliasField(raw, out, 'project_number', 'projectNumber', (a, b) => String(a).trim() === String(b).trim(), omitted)
     promoteAliasField(raw, out, 'audit_kind', 'auditKind', undefined, omitted)
     promoteAliasField(raw, out, 'audit_kind', 'kind', undefined, omitted)
+    promoteAliasField(raw, out, 'model', 'model_id', (a, b) => String(a).trim() === String(b).trim(), omitted)
+    promoteAliasField(raw, out, 'model', 'modelId', (a, b) => String(a).trim() === String(b).trim(), omitted)
     if (typeof out['audit_kind'] === 'string' && out['audit_kind'].trim() !== '') {
         out['audit_kind'] = out['audit_kind'].trim()
+    }
+    if (typeof out['model'] === 'string' && !AUDIT_MODEL_CONTROL_RE.test(out['model']) && out['model'].trim() !== '') {
+        out['model'] = out['model'].trim()
     }
     return omitPromotedAliasKeys(out, omitted)
 }
@@ -368,6 +404,7 @@ export const AuditRunOutputRecordSchema = z.object({
         .object({ critical: z.number(), high: z.number(), moderate: z.number(), low: z.number() })
         .nullable(),
     entry_id: z.number().nullable(),
+    model: z.string().nullable(),
     audited_at: z.string(),
 })
 

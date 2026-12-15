@@ -113,7 +113,8 @@ function evaluateSupplementaryRun(
     run: AuditRunRecord,
     snapshot: GitAncestrySnapshot,
     pendingModifiedPaths: readonly string[],
-    index?: AncestryIndex
+    index?: AncestryIndex,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
 ): { commitsSince: number; freshness: number; criticalBlocker: boolean } {
     if (run.openCounts.critical > 0) return { commitsSince: 0, freshness: 0, criticalBlocker: true }
     const runIdx = lookupRunIdx(snapshot, run.headSha, index)
@@ -122,7 +123,7 @@ function evaluateSupplementaryRun(
         return { commitsSince: 4, freshness: 0, criticalBlocker: false }
     }
     let domainTouches = pendingModifiedPaths.some((p) =>
-        isDomainRelevantTouch(run.auditKind, run.scopePaths, p, false)
+        isDomainRelevantTouch(run.auditKind, run.scopePaths, p, false, auditMatchers)
     )
         ? 1
         : 0
@@ -133,9 +134,9 @@ function evaluateSupplementaryRun(
         if (
             commit.files.some(
                 (f) =>
-                    isDomainRelevantTouch(run.auditKind, run.scopePaths, f.file, commit.nonSemantic) ||
+                    isDomainRelevantTouch(run.auditKind, run.scopePaths, f.file, commit.nonSemantic, auditMatchers) ||
                     (f.oldFile !== undefined &&
-                        isDomainRelevantTouch(run.auditKind, run.scopePaths, f.oldFile, commit.nonSemantic))
+                        isDomainRelevantTouch(run.auditKind, run.scopePaths, f.oldFile, commit.nonSemantic, auditMatchers))
             )
         ) {
             domainTouches++
@@ -168,14 +169,15 @@ function precomputeSupplementaryScores(
     byKind: ReadonlyMap<string, AuditRunRecord[]>,
     snapshot: GitAncestrySnapshot,
     pendingModifiedPaths: readonly string[],
-    index: AncestryIndex
+    index: AncestryIndex,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
 ): PrecomputedSuppScore[] {
     const suppWeight = SUPPLEMENTARY_TOTAL_WEIGHT / profile.length
     return profile.map((slug) => {
         const rawCandidates = byKind.get(slug) ?? []
         const candidates = rawCandidates.map((run) => {
             const { outcomeWeight, criticalBlocker: outCrit } = computeOutcomeWeight(run)
-            const evalRes = evaluateSupplementaryRun(run, snapshot, pendingModifiedPaths, index)
+            const evalRes = evaluateSupplementaryRun(run, snapshot, pendingModifiedPaths, index, auditMatchers)
             const crit = outCrit || evalRes.criticalBlocker
             return {
                 run,
@@ -336,6 +338,7 @@ export function evaluateGitAuditTrust(options: {
     runs: readonly AuditRunRecord[]
     snapshot: GitAncestrySnapshot
     configuredProfile?: readonly string[]
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
     queryPaths?: readonly string[]
     pendingModifiedPaths?: readonly string[]
     includeFileScores?: boolean
@@ -345,7 +348,14 @@ export function evaluateGitAuditTrust(options: {
     const pendingList = options.pendingModifiedPaths ?? []
     const pendingSet = new Set(pendingList)
     const index = buildAncestryIndex(options.snapshot.commits, options.runs)
-    const suppScores = precomputeSupplementaryScores(profile, byKind, options.snapshot, pendingList, index)
+    const suppScores = precomputeSupplementaryScores(
+        profile,
+        byKind,
+        options.snapshot,
+        pendingList,
+        index,
+        options.auditMatchers
+    )
     const targetFiles = resolveTargetFiles(options.snapshot, options.queryPaths)
     const coreStats = createKindStatsMap(BIG_FOUR_CORE_AUDITS)
     const suppStats = createKindStatsMap(profile)

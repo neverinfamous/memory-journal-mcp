@@ -15,6 +15,7 @@ import {
     findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
+    parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
@@ -171,6 +172,7 @@ export function syncDiskTopLevelDefaultsAndValidate(
     for (const [k, v] of Object.entries(fullNextRegistry)) {
         if (PROTO_KEYS.has(k) || isForbiddenProjectKey(k) || !isRecord(v)) continue
         const auditProfile = parseAuditProfileArray(v['audit_profile'])
+        const auditMatchers = parseAuditMatchersRecord(v['audit_matchers'])
         const projNum =
             typeof v['project_number'] === 'number'
                 ? v['project_number']
@@ -181,6 +183,7 @@ export function syncDiskTopLevelDefaultsAndValidate(
             path: typeof v['path'] === 'string' ? v['path'] : '',
             ...(projNum !== undefined ? { project_number: projNum } : {}),
             ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
+            ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
     }
     const rawDiskWs = readFileDefaultWorkspaceEntry(config).value

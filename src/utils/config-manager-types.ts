@@ -10,7 +10,7 @@ import {
     type BriefingConfig,
 } from '../handlers/resources/briefing-config.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
+import { areAuditMatchersEqual, isForbiddenProjectKey } from './project-registry-guards.js'
 import { parsePositiveProjectNumber } from './safe-positive-int.js'
 import { MAX_WORKSPACE_ID_LENGTH, PROJECT_KEY_CONTROL_CHAR_RE } from './workspace-registry-paths.js'
 
@@ -307,6 +307,7 @@ export function areProjectRegistriesEqual(
         if (resolveStructuralEntryNum(va) !== resolveStructuralEntryNum(vb)) return false
         if (va.description !== vb.description) return false
         if (!areStringArraysEqual(va.audit_profile, vb.audit_profile)) return false
+        if (!areAuditMatchersEqual(va.audit_matchers, vb.audit_matchers)) return false
     }
     let bCount = 0
     for (const k in b) {
