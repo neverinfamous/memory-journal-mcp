@@ -135,3 +135,23 @@ export function walkInvertedFileTouches(
     }
     return { trackedPath, semanticTouches }
 }
+
+const SCOPE_PATHS_INDEX_CACHE = new WeakMap<
+    readonly string[],
+    { hasWildcard: boolean; scopeSet: ReadonlySet<string> }
+>()
+
+export function matchesScopePaths(scopePaths: readonly string[], filePath: string): boolean {
+    let cached = SCOPE_PATHS_INDEX_CACHE.get(scopePaths)
+    if (cached === undefined) {
+        cached = { hasWildcard: scopePaths.includes('*'), scopeSet: new Set(scopePaths) }
+        SCOPE_PATHS_INDEX_CACHE.set(scopePaths, cached)
+    }
+    if (cached.hasWildcard || cached.scopeSet.has(filePath)) return true
+    let idx = filePath.indexOf('/')
+    while (idx !== -1) {
+        if (cached.scopeSet.has(filePath.slice(0, idx))) return true
+        idx = filePath.indexOf('/', idx + 1)
+    }
+    return false
+}

@@ -14,7 +14,7 @@ import {
     type CoreKindStatsAccumulator,
     type PrecomputedSuppScore,
 } from './audit-trust-summary.js'
-import { walkInvertedFileTouches } from './audit-trust-ancestry-index.js'
+import { matchesScopePaths, walkInvertedFileTouches } from './audit-trust-ancestry-index.js'
 
 export function resolveEffectiveAuditProfile(configured?: readonly string[]): string[] {
     const filtered: string[] = []
@@ -68,7 +68,7 @@ export function scopePathCoversFile(scopePath: string, filePath: string): boolea
 }
 
 export function runCoversFilePath(run: Pick<AuditRunRecord, 'scopePaths'>, filePath: string): boolean {
-    return run.scopePaths.some((sp) => scopePathCoversFile(sp, filePath))
+    return matchesScopePaths(run.scopePaths, filePath)
 }
 
 export function resolveTargetFiles(
