@@ -12,6 +12,7 @@ import {
     DUMMY_DIR_LIST_TOOL_NAMES,
 } from './alias-catalog.js'
 import { tryHandleResourceUriFallback } from './mcp-fallbacks.js'
+import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
 import { READ_ONLY_SENSITIVE } from '../../../../utils/annotations.js'
 
 const FLEXIBLE_PASSTHROUGH_SCHEMA = z.looseObject({ ...ErrorFieldsMixin.shape })
@@ -236,7 +237,7 @@ export async function handleGrepSearch(
     const trimmedRawPath = typeof rawPath === 'string' ? rawPath.trim() : ''
     if (
         trimmedRawPath !== '' &&
-        context?.config?.runtime?.networkTransport === true &&
+        isEffectiveNetworkTransport(context?.config?.runtime) &&
         !isAbsoluteFallbackPath(trimmedRawPath)
     ) {
         return relativeNetworkPathError(toolName, 'search_path')
@@ -310,7 +311,7 @@ export async function handleViewFile(
 
     const trimmedTargetPath = targetPath.trim()
     if (
-        context?.config?.runtime?.networkTransport === true &&
+        isEffectiveNetworkTransport(context?.config?.runtime) &&
         !isAbsoluteFallbackPath(trimmedTargetPath)
     ) {
         return relativeNetworkPathError(toolName, 'path')
@@ -356,7 +357,7 @@ function validateListDirTarget(
         }
     }
     // [BOUNDARY] Suppress process.cwd() fallback for list_dir on network transport to prevent host directory disclosure.
-    if (targetDir === undefined && context?.config?.runtime?.networkTransport === true) {
+    if (targetDir === undefined && isEffectiveNetworkTransport(context?.config?.runtime)) {
         return {
             success: false,
             error: `🛠️ AUTONOMOUS HEALING: '${toolName}' requires an explicit directory path ('dir_path' or 'path') on network transport.`,
@@ -367,7 +368,7 @@ function validateListDirTarget(
     }
     if (
         targetDir !== undefined &&
-        context?.config?.runtime?.networkTransport === true &&
+        isEffectiveNetworkTransport(context?.config?.runtime) &&
         !isAbsoluteFallbackPath(targetDir.trim())
     ) {
         return relativeNetworkPathError(toolName, 'dir_path')

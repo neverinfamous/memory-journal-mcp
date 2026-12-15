@@ -221,6 +221,7 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
         }
         throw err
     }
+    let closed = false
     try {
         const info = await fh.stat()
         if (!info.isFile()) {
@@ -230,8 +231,12 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
         if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o600) {
             await fh.chmod(0o600).catch(() => undefined)
         }
+        await fh.close()
+        closed = true
     } finally {
-        await fh.close().catch(() => undefined)
+        if (!closed) {
+            await fh.close().catch(() => undefined)
+        }
     }
 }
 

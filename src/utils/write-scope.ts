@@ -3,8 +3,7 @@ import {
     isNetworkTransportRuntime,
     loadProjectRegistryFromConfig,
 } from './workspace-resolver.js'
-import { isValidProjectPath } from './project-registry-guards.js'
-import { createNullProtoRecord } from './type-guards.js'
+import { computeFilteredRegistryEntries } from './project-registry-guards.js'
 import { getRequestContext } from './request-context.js'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import {
@@ -53,7 +52,6 @@ const WRITE_SCOPE_FILTER_CACHE = new WeakMap<
         expiresAt: number
         rootsKey: string
         keptAll: boolean
-        removedKeys: ReadonlySet<string>
         frozenOut?: ProjectRegistry
     }
 >()
@@ -73,49 +71,12 @@ function filterProjectRegistryEntries(
             if (cached.frozenOut !== undefined) return cached.frozenOut
         }
     }
-    const roots = [...allowedIoRoots]
-    const clean = createNullProtoRecord<ProjectRegistry[string]>()
-    const removedKeys = new Set<string>()
-    let keptAll = true
-    for (const k in registry) {
-        if (!Object.hasOwn(registry, k)) continue
-        if (
-            k === '__proto__' ||
-            k === 'constructor' ||
-            k === 'prototype' ||
-            isForbiddenProjectKey(k)
-        ) {
-            keptAll = false
-            removedKeys.add(k)
-            continue
-        }
-        const val = registry[k]
-        if (val === undefined) {
-            keptAll = false
-            removedKeys.add(k)
-            continue
-        }
-        const rawPath: unknown = 'path' in val ? val.path : undefined
-        const entryPath = typeof rawPath === 'string' ? rawPath : ''
-        if (rawPath !== undefined && typeof rawPath !== 'string') {
-            keptAll = false
-            removedKeys.add(k)
-            continue
-        }
-        if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) {
-            keptAll = false
-            removedKeys.add(k)
-            continue
-        }
-        clean[k] = val
-    }
-    const frozenOut = keptAll ? undefined : Object.freeze(clean)
+    const { keptAll, frozenOut } = computeFilteredRegistryEntries(registry, allowedIoRoots)
     if (isFrozenInput) {
         WRITE_SCOPE_FILTER_CACHE.set(registry, {
             expiresAt: now + WRITE_SCOPE_FILTER_TTL_MS,
             rootsKey,
             keptAll,
-            removedKeys,
             ...(frozenOut !== undefined ? { frozenOut } : {}),
         })
     }

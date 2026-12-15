@@ -165,6 +165,9 @@ async function executeTeamImportMarkdown(
         allowedRoots
     )
 
+    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
+        triggerTeamNotifications(context)
+    }
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
@@ -177,9 +180,6 @@ async function executeTeamImportMarkdown(
     }
 
     await sendProgress(context.progress, 1, 1, 'Team import complete')
-    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
-        triggerTeamNotifications(context)
-    }
     return result
 }
 
@@ -241,6 +241,9 @@ async function executeTeamImportExternal(
         result.errors.push(...errors)
     }
 
+    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
+        triggerTeamNotifications(context)
+    }
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
@@ -253,9 +256,6 @@ async function executeTeamImportExternal(
     }
 
     await sendProgress(progress, 3, 3, 'Team import complete')
-    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
-        triggerTeamNotifications(context)
-    }
     return result
 }
 

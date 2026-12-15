@@ -10,7 +10,7 @@ import { formatHandlerError } from '../../utils/error-helpers.js'
 import { ValidationError, ResourceNotFoundError } from '../../types/errors.js'
 import {
     findCanonicalRegistryKey,
-    isNetworkTransportRuntime,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
     resolveWorkspaceId,
 } from '../../utils/workspace-resolver.js'
@@ -402,7 +402,7 @@ export async function runCheckEntryStaleness(
 ): Promise<unknown> {
     try {
         const parsed = CheckEntryStalenessParseSchema.parse(params ?? {})
-        const isNetwork = isNetworkTransportRuntime(context.config?.runtime)
+        const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
         const registry = resolveEffectiveProjectRegistry(
             context.config?.projectRegistry,
             context.config?.runtime,

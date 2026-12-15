@@ -6,6 +6,7 @@ import { assertSafeDirectoryPath, PathTraversalError } from '../../utils/securit
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
@@ -90,7 +91,7 @@ export function assertAbsoluteGitTargetsOnNetworkTransport(
     registry: ToolHandlerConfig['projectRegistry'],
     config?: ToolHandlerConfig
 ): void {
-    if (config?.runtime?.networkTransport !== true) return
+    if (!isEffectiveNetworkTransport(config?.runtime)) return
     if (input.cwd !== undefined) {
         const trimmedCwd = input.cwd.trim()
         if (trimmedCwd !== '') {
@@ -199,7 +200,7 @@ export function assertAbsoluteGitPathOnNetworkTransport(
     fieldName: string,
     config?: ToolHandlerConfig
 ): void {
-    if (config?.runtime?.networkTransport === true && !isCrossPlatformAbsolutePath(candidate)) {
+    if (isEffectiveNetworkTransport(config?.runtime) && !isCrossPlatformAbsolutePath(candidate)) {
         throw new ValidationError(
             `Relative ${fieldName} '${candidate}' is not allowed on network transport; pass a registered workspace name or an absolute allowed directory path.`
         )
@@ -269,7 +270,7 @@ export function resolveFallbackGitCwd(
             return defaultEntry.path
         }
         if (
-            config?.runtime?.networkTransport !== true &&
+            !isEffectiveNetworkTransport(config?.runtime) &&
             hasGitAncestor(currentCwd) &&
             (registry === undefined || path.basename(currentCwd).toLowerCase() === defaultWs.toLowerCase())
         ) {
@@ -280,7 +281,7 @@ export function resolveFallbackGitCwd(
         )
     }
     // [BOUNDARY] Suppress process.cwd() fallback on network transport to prevent host-CWD repo leakage.
-    if (config?.runtime?.networkTransport === true) {
+    if (isEffectiveNetworkTransport(config?.runtime)) {
         throw new ValidationError(
             `No git repository target was resolved on network transport. ${formatRegisteredReposHint(registry)} Pass repo, workspace_id, project_number, or an allowed cwd.`
         )
@@ -445,7 +446,7 @@ export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHan
         config?.allowedIoRoots
     )
     assertAbsoluteGitTargetsOnNetworkTransport(input, registry, config)
-    assertNoConflictingGitTargets(input, registry, config?.runtime?.networkTransport === true)
+    assertNoConflictingGitTargets(input, registry, isEffectiveNetworkTransport(config?.runtime))
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()
     // [INVARIANT] Sentinel workspaces ('default', '*') never name a repository; fall through to project_number.

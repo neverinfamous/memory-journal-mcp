@@ -6,6 +6,7 @@ import {
     ValidationError,
 } from '../../types/errors.js'
 import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { logger } from '../../utils/logger.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import type {
@@ -75,7 +76,11 @@ function parseScopePathsJson(raw: unknown): string[] {
         const parsed: unknown = JSON.parse(raw)
         if (!Array.isArray(parsed)) return []
         return parsed.filter((item): item is string => typeof item === 'string' && item !== '')
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to parse audit_runs.scope_paths_json; returning empty list', {
+            module: 'AuditRuns',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return []
     }
 }
@@ -91,7 +96,11 @@ function parseFixedCountsJson(raw: unknown): AuditFindingCounts | null {
             moderate: normalizeFindingCount(parsed['moderate']),
             low: normalizeFindingCount(parsed['low']),
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to parse audit_runs.fixed_counts_json; returning null', {
+            module: 'AuditRuns',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return null
     }
 }

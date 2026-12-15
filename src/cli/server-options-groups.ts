@@ -380,6 +380,13 @@ export function buildLifecycleOptionsGroup(resolver: ConfigResolver, catchConfig
     }
 }
 
+export function resolveAuditLogEnvKey(env: NodeJS.ProcessEnv): string {
+    const primary = env['AUDIT_LOG_PATH']
+    if (primary !== undefined && primary.trim() !== '') return 'AUDIT_LOG_PATH'
+    const fallback = env['MEMORY_JOURNAL_AUDIT_LOG']
+    return fallback !== undefined && fallback.trim() !== '' ? 'MEMORY_JOURNAL_AUDIT_LOG' : 'AUDIT_LOG_PATH'
+}
+
 export function collectCliEnvServerBaseline(
     resolver: ConfigResolver,
     command: CliCommandLike,

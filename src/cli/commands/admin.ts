@@ -114,6 +114,11 @@ function resolveCliPruneScope(
     }
     const requestedWs = options.workspace?.trim()
     const requestedProject = options.defaultProject
+    if (options.allWorkspaces === true && requestedWs !== '*') {
+        throw new Error(
+            "Conflicting flags: --all-workspaces in prune requires explicit '--workspace *' confirmation."
+        )
+    }
     if (requestedWs === '*') {
         if (options.allWorkspaces !== true) {
             throw new Error(

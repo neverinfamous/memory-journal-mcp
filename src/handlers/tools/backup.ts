@@ -308,7 +308,14 @@ function executeCleanupBackups(
         const hasFailed = result.failed !== undefined && result.failed.length > 0
         const allFailed = result.deleted.length === 0 && hasFailed
 
+        const allFailedError = allFailed
+            ? formatHandlerError(
+                  new Error(`Failed to delete ${String(result.failed?.length ?? 0)} old backup(s).`)
+              )
+            : undefined
+
         return {
+            ...(allFailedError ?? {}),
             success: !allFailed,
             deleted: result.deleted,
             ...(hasFailed ? { failed: result.failed } : {}),
@@ -317,11 +324,6 @@ function executeCleanupBackups(
             ...(hasFailed
                 ? {
                       warning: `Failed to delete ${String(result.failed?.length ?? 0)} backup file(s).`,
-                  }
-                : {}),
-            ...(allFailed
-                ? {
-                      error: `Failed to delete ${String(result.failed?.length ?? 0)} old backup(s).`,
                   }
                 : {}),
             message:

@@ -251,7 +251,7 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
         const val = liveRegistry[key]
         if (val === undefined) continue
         merged[key] = val
-        seenLowerKeys.add(key.toLowerCase())
+        seenLowerKeys.add(key.trim().toLowerCase())
         const num = resolveMergedEntryNumber(val)
         if (num !== undefined) seenProjectNumbers.add(num)
     }
@@ -260,11 +260,12 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
         if (!Object.hasOwn(diskRegistry, key) || REGISTRY_PROTO_KEYS.has(key)) continue
         const val = diskRegistry[key]
         if (val === undefined) continue
-        if (seenLowerKeys.has(key.toLowerCase())) continue
+        const normKey = key.trim().toLowerCase()
+        if (seenLowerKeys.has(normKey)) continue
         const num = resolveMergedEntryNumber(val)
         if (num !== undefined && seenProjectNumbers.has(num)) continue
         merged[key] = val
-        seenLowerKeys.add(key.toLowerCase())
+        seenLowerKeys.add(normKey)
         if (num !== undefined) seenProjectNumbers.add(num)
     }
 
@@ -278,10 +279,44 @@ const networkRegistryFilterCache = new WeakMap<
         expiresAt: number
         rootsKey: string
         keptAll: boolean
-        removedKeys: ReadonlySet<string>
         frozenOut?: Record<string, ProjectRegistryEntry>
     }
 >()
+
+/** Compute a null-prototype frozen copy of `registry` excluding invalid keys/paths outside `allowedIoRoots`. */
+export function computeFilteredRegistryEntries<T extends object>(
+    registry: Record<string, T>,
+    allowedIoRoots: readonly string[]
+): { keptAll: boolean; frozenOut?: Record<string, T> } {
+    const roots = [...allowedIoRoots]
+    const out = createNullProtoRecord<T>()
+    let keptAll = true
+    for (const key in registry) {
+        if (!Object.hasOwn(registry, key)) continue
+        if (REGISTRY_PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) {
+            keptAll = false
+            continue
+        }
+        const val = registry[key]
+        if (val === undefined) {
+            keptAll = false
+            continue
+        }
+        const rawPath: unknown = 'path' in val ? val.path : undefined
+        if (rawPath !== undefined && typeof rawPath !== 'string') {
+            keptAll = false
+            continue
+        }
+        const entryPath = typeof rawPath === 'string' ? rawPath : ''
+        if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) {
+            keptAll = false
+            continue
+        }
+        out[key] = val
+    }
+    const frozenOut = keptAll ? undefined : Object.freeze(out)
+    return frozenOut !== undefined ? { keptAll, frozenOut } : { keptAll }
+}
 
 /** Filter `projectRegistry` entries against `allowedIoRoots` whenever `networkTransport === true` and `allowedIoRoots` is configured. */
 export function filterRegistryForNetworkTransport(
@@ -306,44 +341,12 @@ export function filterRegistryForNetworkTransport(
             }
         }
     }
-    const roots = [...allowedIoRoots]
-    const out = createNullProtoRecord<ProjectRegistryEntry>()
-    const removedKeys = new Set<string>()
-    let keptAll = true
-    for (const key in registry) {
-        if (!Object.hasOwn(registry, key)) continue
-        if (REGISTRY_PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) {
-            keptAll = false
-            removedKeys.add(key)
-            continue
-        }
-        const val = registry[key]
-        if (val === undefined) {
-            keptAll = false
-            removedKeys.add(key)
-            continue
-        }
-        const rawPath: unknown = 'path' in val ? val.path : undefined
-        if (rawPath !== undefined && typeof rawPath !== 'string') {
-            keptAll = false
-            removedKeys.add(key)
-            continue
-        }
-        const entryPath = typeof rawPath === 'string' ? rawPath : ''
-        if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) {
-            keptAll = false
-            removedKeys.add(key)
-            continue
-        }
-        out[key] = val
-    }
-    const frozenOut = keptAll ? undefined : Object.freeze(out)
+    const { keptAll, frozenOut } = computeFilteredRegistryEntries(registry, allowedIoRoots)
     if (isFrozenInput) {
         networkRegistryFilterCache.set(registry, {
             expiresAt: now + NETWORK_REGISTRY_FILTER_TTL_MS,
             rootsKey,
             keptAll,
-            removedKeys,
             ...(frozenOut !== undefined ? { frozenOut } : {}),
         })
     }

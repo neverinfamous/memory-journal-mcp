@@ -210,11 +210,11 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
 
     let exitCode = 0
     let shuttingDown = false
-    const onSignal = (): void => {
+    const onSignal = (signal: NodeJS.Signals): void => {
         if (shuttingDown) return
         shuttingDown = true
         void cleanupExecResources(context).then((teardownFailed) => {
-            process.exit(teardownFailed ? 1 : 0)
+            process.exit(teardownFailed ? 1 : signal === 'SIGINT' ? 130 : 143)
         })
     }
     process.on('SIGINT', onSignal)

@@ -213,20 +213,20 @@ export function parseFileDefaultProjectNumber(raw: unknown): number | undefined 
 }
 
 export function readFileDefaultWorkspaceEntry(file: Record<string, unknown>): { present: boolean; value: unknown } {
-    if ('defaultWorkspaceId' in file && file['defaultWorkspaceId'] !== undefined && file['defaultWorkspaceId'] !== null) {
+    if (Object.hasOwn(file, 'defaultWorkspaceId') && file['defaultWorkspaceId'] !== undefined && file['defaultWorkspaceId'] !== null) {
         return { present: true, value: file['defaultWorkspaceId'] }
     }
-    if ('workspace' in file && file['workspace'] !== undefined && file['workspace'] !== null) {
+    if (Object.hasOwn(file, 'workspace') && file['workspace'] !== undefined && file['workspace'] !== null) {
         return { present: true, value: file['workspace'] }
     }
     return { present: false, value: undefined }
 }
 
 export function readFileDefaultProjectEntry(file: Record<string, unknown>): { present: boolean; value: unknown } {
-    if ('defaultProjectNumber' in file && file['defaultProjectNumber'] !== undefined && file['defaultProjectNumber'] !== null) {
+    if (Object.hasOwn(file, 'defaultProjectNumber') && file['defaultProjectNumber'] !== undefined && file['defaultProjectNumber'] !== null) {
         return { present: true, value: file['defaultProjectNumber'] }
     }
-    if ('defaultProject' in file && file['defaultProject'] !== undefined && file['defaultProject'] !== null) {
+    if (Object.hasOwn(file, 'defaultProject') && file['defaultProject'] !== undefined && file['defaultProject'] !== null) {
         return { present: true, value: file['defaultProject'] }
     }
     return { present: false, value: undefined }

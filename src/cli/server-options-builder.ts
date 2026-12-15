@@ -19,6 +19,7 @@ import {
     buildOAuthOptionsGroup,
     collectCliEnvBriefingOverrides,
     collectCliEnvServerBaseline,
+    resolveAuditLogEnvKey,
     resolveDatabasePaths,
     resolveInstructionLevelOption,
     resolveMaxToolInputElementsOption,
@@ -223,10 +224,9 @@ function parseAuditLogPathOption(val: unknown): string {
 }
 
 function buildAuditConfigOption(resolver: ConfigResolver, catchConfig: CatchConfig): AuditConfig | undefined {
+    const auditLogEnvKey = resolveAuditLogEnvKey(resolver.env ?? process.env)
     const auditLogPath = catchConfig(
-        () =>
-            resolver.resolve<string>('auditLog', 'AUDIT_LOG_PATH', parseAuditLogPathOption) ??
-            resolver.resolve<string>('auditLog', 'MEMORY_JOURNAL_AUDIT_LOG', parseAuditLogPathOption),
+        () => resolver.resolve<string>('auditLog', auditLogEnvKey, parseAuditLogPathOption),
         undefined
     )
     if (!auditLogPath) return undefined

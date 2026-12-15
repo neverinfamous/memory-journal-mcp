@@ -57,7 +57,10 @@ function estimateSerializedBytes(value: unknown, budget: number): number {
             continue
         }
         seen ??= new WeakSet()
-        if (seen.has(curr)) return 1024
+        if (seen.has(curr)) {
+            total += 8
+            continue
+        }
         seen.add(curr)
         if (isUnknownArr(curr)) {
             total += 2 + curr.length

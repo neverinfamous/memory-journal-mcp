@@ -6,6 +6,8 @@ import { getAllToolNames } from '../../../filtering/tool-filter.js'
 import { ICON_HEALTH } from '../../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import { logger } from '../../../utils/logger.js'
+import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import type { VectorRebuildProgress } from '../../../vector/vector-search-manager/types.js'
 import { isTeamFilterAllowed } from '../../tools/search/team-search-helpers.js'
 import { canReadTeamEntriesRbac } from '../../tools/team/rbac.js'
@@ -76,7 +78,11 @@ function collectVectorHealth(vectorManager: ResourceContext['vectorManager']): {
                 ? { rebuildProgress: stats.rebuildProgress }
                 : {}),
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to collect vector health stats; returning degraded status', {
+            module: 'HealthResource',
+            error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
+        })
         return {
             available: false,
             itemCount: 0,
@@ -103,7 +109,11 @@ function collectMetricsSummary(runtime: ResourceContext['runtime']): {
             totalOutputTokens: s.totalOutputTokens,
             upSince: s.upSince,
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to collect metrics summary; returning null', {
+            module: 'HealthResource',
+            error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
+        })
         return null
     }
 }

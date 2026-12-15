@@ -1,4 +1,4 @@
-import type { ToolDefinition, ToolContext } from '../../../types/index.js'
+import { ENTRY_TYPES, type ToolDefinition, type ToolContext, type EntryType } from '../../../types/index.js'
 import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
@@ -31,6 +31,56 @@ interface ExportQueryArgs {
     entry_types?: string[] | undefined
 }
 
+function toSingleEntryType(types: readonly string[]): EntryType | undefined {
+    if (types.length !== 1) return undefined
+    const candidate = types[0]
+    return ENTRY_TYPES.find((t) => t === candidate)
+}
+
+function fetchEntriesByTypeFilter(
+    db: ToolContext['db'],
+    input: ExportQueryArgs,
+    wsId: string,
+    projectNumber: number | undefined,
+    limit: number
+): ReturnType<ToolContext['db']['searchByDateRange']>['entries'] {
+    const types = input.entry_types ?? []
+    const startDate = input.start_date ?? DATE_MIN_SENTINEL
+    const endDate = input.end_date ?? DATE_MAX_SENTINEL
+    const singleType = toSingleEntryType(types)
+    if (singleType !== undefined) {
+        const rows = db.searchByDateRange(startDate, endDate, {
+            entryType: singleType,
+            tags: input.tags,
+            limit,
+            workspaceId: wsId,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+        }).entries
+        return rows.filter((e) => e.entryType === singleType)
+    }
+    const allowedTypes = new Set(types)
+    const matched: ReturnType<ToolContext['db']['searchByDateRange']>['entries'] = []
+    const pageLimit = Math.min(500, Math.max(limit * 2, 100))
+    let cursor: string | undefined
+    while (matched.length < limit) {
+        const page = db.searchByDateRange(startDate, endDate, {
+            tags: input.tags,
+            limit: pageLimit,
+            workspaceId: wsId,
+            ...(cursor !== undefined ? { cursor } : {}),
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+        })
+        for (const entry of page.entries) {
+            if (!allowedTypes.has(entry.entryType)) continue
+            matched.push(entry)
+            if (matched.length >= limit) break
+        }
+        if (!page.nextCursor || page.nextCursor === cursor || page.entries.length === 0) break
+        cursor = page.nextCursor
+    }
+    return matched.slice(0, limit)
+}
+
 function fetchEntriesForExport(
     db: ToolContext['db'],
     input: ExportQueryArgs,
@@ -38,48 +88,28 @@ function fetchEntriesForExport(
     projectNumber: number | undefined
 ): ReturnType<ToolContext['db']['searchByDateRange']>['entries'] {
     const limit = input.limit ?? 100
-    // When entry_types filter is active, over-fetch so post-filtering doesn't silently return too few results.
-    const hasTypeFilter = input.entry_types !== undefined && input.entry_types.length > 0
-    const fetchLimit = hasTypeFilter ? Math.max(500, limit * 2) : limit
-    let entries
-
-    if (input.start_date || input.end_date) {
-        if (
-            input.start_date !== undefined &&
-            input.end_date !== undefined &&
-            input.start_date > input.end_date
-        ) {
-            throw new ValidationError('start_date cannot be after end_date')
-        }
-        entries = db.searchByDateRange(
+    if (input.start_date !== undefined && input.end_date !== undefined && input.start_date > input.end_date) {
+        throw new ValidationError('start_date cannot be after end_date')
+    }
+    if (input.entry_types !== undefined && input.entry_types.length > 0) {
+        return fetchEntriesByTypeFilter(db, input, wsId, projectNumber, limit)
+    }
+    if (input.start_date || input.end_date || (input.tags && input.tags.length > 0)) {
+        return db.searchByDateRange(
             input.start_date ?? DATE_MIN_SENTINEL,
             input.end_date ?? DATE_MAX_SENTINEL,
             {
                 tags: input.tags,
-                limit: fetchLimit,
+                limit,
                 workspaceId: wsId,
                 ...(projectNumber !== undefined ? { projectNumber } : {}),
             }
         ).entries
-    } else if ((input.tags && input.tags.length > 0) || hasTypeFilter) {
-        entries = db.searchByDateRange(DATE_MIN_SENTINEL, DATE_MAX_SENTINEL, {
-            tags: input.tags,
-            limit: fetchLimit,
-            workspaceId: wsId,
-            ...(projectNumber !== undefined ? { projectNumber } : {}),
-        }).entries
-    } else {
-        entries = (projectNumber !== undefined
-            ? db.getRecentEntries(fetchLimit, undefined, undefined, undefined, undefined, wsId, projectNumber)
-            : db.getRecentEntries(fetchLimit, undefined, undefined, undefined, undefined, wsId)
-        ).entries
     }
-
-    if (hasTypeFilter) {
-        const allowedTypes = new Set(input.entry_types)
-        return entries.filter((e) => allowedTypes.has(e.entryType)).slice(0, limit)
-    }
-    return entries
+    return (projectNumber !== undefined
+        ? db.getRecentEntries(limit, undefined, undefined, undefined, undefined, wsId, projectNumber)
+        : db.getRecentEntries(limit, undefined, undefined, undefined, undefined, wsId)
+    ).entries
 }
 
 function boundExportPayloadSize<T extends { content: string }>(

@@ -384,7 +384,15 @@ export async function handleCrossTeamSearch(
         ...(errors.length > 0 ? { errors } : {}),
         ...(matchStrategy !== undefined ? { matchStrategy } : {}),
         ...(suggestions.length > 0 ? { suggestions } : {}),
-        ...(everySearchFailed ? { error: 'Every team database query failed', code: 'DATABASE_ERROR' } : {}),
+        ...(everySearchFailed
+            ? {
+                  error: 'Every team database query failed',
+                  code: 'DATABASE_ERROR',
+                  category: 'database',
+                  suggestion: 'Verify team database paths and SQLite connectivity.',
+                  recoverable: true,
+              }
+            : {}),
     }
 }
 

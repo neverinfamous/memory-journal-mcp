@@ -18,6 +18,7 @@ const NESTED_NORMALIZED_MODE_FLAGS: readonly [string, string][] = [
     ['readonly', 'readonly'],
     ['dryrun', 'dry_run'],
     ['usetestdb', 'use_test_db'],
+    ['autoversion', 'auto_version'],
 ]
 
 function nestedOptValuesDiffer(a: unknown, b: unknown): boolean {
@@ -229,6 +230,15 @@ function snapshotUntrustedArg(arg: unknown): {
             remainingBytes: MAX_SNAPSHOT_BYTES,
         })
         if (special.handled) return { safeArg: special.unboxed, argRec: undefined }
+    }
+    if (Array.isArray(arg)) {
+        const snapArr = snapshotUntrustedValue(
+            arg,
+            0,
+            { remaining: MAX_SNAPSHOT_NODES, remainingBytes: MAX_SNAPSHOT_BYTES },
+            new WeakSet()
+        )
+        return { safeArg: snapArr, argRec: undefined }
     }
     if (!isPlainRecord(arg)) return { safeArg: arg, argRec: undefined }
     const snap = snapshotPlainRecord(

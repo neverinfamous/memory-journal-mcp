@@ -3,6 +3,7 @@
  */
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
+import { createNullProtoRecord } from '../../../utils/type-guards.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { classifyUseTestDbKey, isUseTestDbKey } from '../../../utils/use-test-db-key.js'
 import { markFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
@@ -95,8 +96,9 @@ function extractTestDbOverride(toolParams: unknown):
     if (!hasMatchedKey) {
         return { cleanToolParams: toolParams, callUseTestDb: false }
     }
-    const cloned: Record<string, unknown> = {}
+    const cloned = createNullProtoRecord()
     for (const key in toolParams) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
         if (Object.hasOwn(toolParams, key) && !isUseTestDbKey(key)) cloned[key] = toolParams[key]
     }
     const validatedMax = getValidatedToolInputMax(toolParams)

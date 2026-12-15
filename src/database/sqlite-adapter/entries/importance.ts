@@ -401,9 +401,7 @@ export function getEntriesByIdsWithImportance(
     const scopeId = effectiveWorkspace(workspaceId)
     const validIds = Array.from(entriesMap.keys())
     let concreteWs: string | undefined = scopeId !== '*' ? scopeId : undefined
-    if (concreteWs === undefined && scopeId !== '*') {
-        // unreachable, kept for clarity
-    } else if (workspaceId === undefined) {
+    if (workspaceId === undefined) {
         const firstEntry = entriesMap.values().next().value
         const firstWs = firstEntry?.workspaceId
         if (firstWs !== undefined && firstWs !== '') {

@@ -11,6 +11,7 @@ import { assertSafeDirectoryPathAsync, PathTraversalError } from '../../utils/se
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
@@ -85,7 +86,11 @@ async function assertConsistentGitScopeAsync(
     const owners = Object.entries(registry)
         .filter(([, entry]) => entry.project_number === pNum)
         .map(([key]) => key)
-    if (trimmedRawTarget.toLowerCase() === 'default' && owners.length > 0) {
+    if (
+        trimmedRawTarget.toLowerCase() === 'default' &&
+        owners.length > 0 &&
+        !owners.some((o) => o.toLowerCase() === 'default')
+    ) {
         throw new ValidationError(
             `project_number ${String(pNum)} belongs to workspace '${owners[0] ?? ''}', not 'default'.`
         )
@@ -295,7 +300,7 @@ async function resolveFallbackGitCwdAsync(
             return defaultEntry.path
         }
         if (
-            config?.runtime?.networkTransport !== true &&
+            !isEffectiveNetworkTransport(config?.runtime) &&
             (await hasGitAncestorAsync(currentCwd)) &&
             (registry === undefined || path.basename(currentCwd).toLowerCase() === defaultWs.toLowerCase())
         ) {
@@ -306,7 +311,7 @@ async function resolveFallbackGitCwdAsync(
         )
     }
     // [BOUNDARY] Suppress process.cwd() fallback on network transport to prevent host-CWD repo leakage.
-    if (config?.runtime?.networkTransport === true) {
+    if (isEffectiveNetworkTransport(config?.runtime)) {
         throw new ValidationError(
             `No git repository target was resolved on network transport. ${formatRegisteredReposHint(registry)} Pass repo, workspace_id, project_number, or an allowed cwd.`
         )
@@ -392,7 +397,7 @@ export async function resolveGitWorkingDirAsync(
         config?.allowedIoRoots
     )
     assertAbsoluteGitTargetsOnNetworkTransport(input, registry, config)
-    await assertNoConflictingGitTargetsAsync(input, registry, config?.runtime?.networkTransport === true)
+    await assertNoConflictingGitTargetsAsync(input, registry, isEffectiveNetworkTransport(config?.runtime))
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()
     const target =
