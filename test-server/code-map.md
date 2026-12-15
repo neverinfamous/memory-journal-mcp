@@ -231,8 +231,8 @@ src/
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   ├── vector-and-admin-interfaces.ts # Vector, insight, graph & backup interface contracts
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-037)
-│   │   ├── 001-init.ts ... 037-add-audit-runs-entry-id-index.ts
+│   ├── migrations/                       # Versioned database migrations (001-038)
+│   │   ├── 001-init.ts ... 038-add-audit-runs-model.ts
 │   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry

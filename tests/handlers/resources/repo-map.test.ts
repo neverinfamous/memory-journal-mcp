@@ -1737,6 +1737,12 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             await expect(
                 repoMapAction({ repo: 'demo-repo', path: '../outside', anchors: true }, new Command())
             ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'foo/../bar', anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', workspace: 'foo/../bar', anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
             expect(getDbSpy).not.toHaveBeenCalled()
         } finally {
             exitSpy.mockRestore()

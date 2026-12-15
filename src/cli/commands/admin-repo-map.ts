@@ -22,6 +22,7 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     resolveOwnedDefaultProjectNumber,
     sameWorkspaceScope,
@@ -146,12 +147,22 @@ function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
     if (wsArg === '') throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
     const rawRequested = options.repo ?? options.workspace
     const requested = repoArg ?? wsArg
-    if (requested === '*' || (requested !== undefined && rawRequested !== undefined && isForbiddenProjectKey(rawRequested))) {
-        throw new Error(
-            requested === '*'
-                ? "Wildcard '*' is not supported for admin repo-map. Pass a concrete repository name."
-                : `Invalid repository name '${requested}' for admin repo-map.`
-        )
+    for (const [label, rawVal, trimmedVal] of [
+        ['repository name', options.repo, repoArg],
+        ['workspace identifier', options.workspace, wsArg],
+    ] as const) {
+        if (
+            trimmedVal === '*' ||
+            (trimmedVal !== undefined &&
+                rawVal !== undefined &&
+                (isForbiddenProjectKey(rawVal) || hasInvalidRepoPathSegments(rawVal)))
+        ) {
+            throw new Error(
+                trimmedVal === '*'
+                    ? "Wildcard '*' is not supported for admin repo-map. Pass a concrete repository name."
+                    : `Invalid ${label} '${trimmedVal}' for admin repo-map.`
+            )
+        }
     }
     return { repoArg, wsArg, rawRequested, requested }
 }
