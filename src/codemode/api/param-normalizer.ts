@@ -77,10 +77,13 @@ const VALID_ENTRY_FIELDS = new Set([
 
 /**
  * Handle common agent hallucination where they omit 'content' and pass arbitrary fields:
- * the extra fields are folded into a markdown `content` string (mutates `obj`).
+ * the extra fields are folded into a markdown `content` string without mutating `obj`.
  */
-function synthesizeMissingEntryContent(methodName: string, obj: Record<string, unknown>): void {
-    if (!ENTRY_CREATE_METHODS.has(methodName) || obj['content'] !== undefined) return
+function synthesizeMissingEntryContent(
+    methodName: string,
+    obj: Record<string, unknown>
+): Record<string, unknown> {
+    if (!ENTRY_CREATE_METHODS.has(methodName) || obj['content'] !== undefined) return obj
 
     let content = ''
     for (const [key, value] of Object.entries(obj)) {
@@ -96,9 +99,7 @@ function synthesizeMissingEntryContent(methodName: string, obj: Record<string, u
         content += `**${key}**\n${strValue}\n\n`
     }
     const trimmed = content.trim()
-    if (trimmed !== '') {
-        obj['content'] = trimmed
-    }
+    return trimmed !== '' ? { ...obj, content: trimmed } : obj
 }
 
 /** Map a single primitive argument onto its positional parameter name. */
@@ -146,8 +147,7 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         // Object arg — pass through and convert camelCase to snake_case
         if (isRecord(arg)) {
             const obj = convertKeysToSnakeCase(arg, methodName)
-            synthesizeMissingEntryContent(methodName, obj)
-            return obj
+            return synthesizeMissingEntryContent(methodName, obj)
         }
 
         // Primitive arg (string, number, boolean) — use positional mapping

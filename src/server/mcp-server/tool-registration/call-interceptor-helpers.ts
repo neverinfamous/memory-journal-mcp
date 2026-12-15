@@ -233,6 +233,9 @@ export function resolveSingleProjectFromRegistry(
             : undefined
     if (canonName !== undefined && Object.hasOwn(reg, canonName) && reg[canonName] !== undefined) {
         const info = reg[canonName]
+        if (numArg !== undefined && info.project_number !== undefined && numArg !== info.project_number) {
+            return { success: false, error: `Project '${canonName}' has project_number ${String(info.project_number)}, not ${String(numArg)}.`, code: 'VALIDATION_ERROR', category: 'validation', recoverable: true }
+        }
         return {
             success: true,
             project: {

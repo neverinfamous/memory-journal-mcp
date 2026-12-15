@@ -291,6 +291,7 @@ async function collectCandidates(
                 })
                 continue
             }
+            existing.keys.add(`${auditKind}\0${verifiedSha}`)
             candidates.push({
                 entryId: item.entry.id,
                 workspaceId: item.ws,
@@ -326,7 +327,11 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
     const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, process.cwd())
     const adapter = new DatabaseAdapter(dbPath)
     try {
-        await adapter.initialize()
+        try {
+            await adapter.initialize()
+        } finally {
+            restoreCipherEnv()
+        }
         const { candidates, skipped } = await collectCandidates(adapter, repoPaths, options)
         const insertedIds: number[] = []
         if (options.apply) {
@@ -370,7 +375,6 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
         }
     } finally {
         adapter.close()
-        restoreCipherEnv()
     }
 }
 

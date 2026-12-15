@@ -1,4 +1,4 @@
-import type { ToolHandlerConfig } from '../../../types/index.js'
+import type { ProjectRegistryEntry, ToolHandlerConfig } from '../../../types/index.js'
 import { parsePositiveProjectNumber } from '../../../utils/safe-positive-int.js'
 import {
     isNetworkTransportRuntime,
@@ -98,6 +98,30 @@ function resolveBatchCreateItemScope(
     }
 }
 
+function resolveBatchDefaultScope(
+    rawRootWs: string | undefined,
+    rootProj: number | undefined,
+    registry: Record<string, ProjectRegistryEntry> | undefined,
+    effectiveConfig: ToolHandlerConfig
+): { workspaceId: string | undefined; projectNumber: number | null | undefined } | null {
+    try {
+        const resolved = resolveProjectContext(
+            {
+                ...(rawRootWs !== undefined ? { workspace_id: rawRootWs } : {}),
+                ...(rootProj !== undefined ? { project_number: rootProj } : {}),
+            },
+            effectiveConfig
+        )
+        const paired = pairStoredScope(resolved.workspaceId, rootProj ?? resolved.projectNumber, registry)
+        return {
+            workspaceId: paired.workspaceId,
+            projectNumber: paired.projectNumber,
+        }
+    } catch {
+        return null
+    }
+}
+
 function resolveBatchCreateScope(
     toolArgs: Record<string, unknown>,
     entries: unknown[],
@@ -145,33 +169,11 @@ function resolveBatchCreateScope(
     for (const entry of entries) {
         if (!isRecord(entry)) continue
         if (entry['workspace_id'] === undefined && entry['project_number'] === undefined) {
-            if (cachedDefaultScope === undefined) {
-                try {
-                    const resolved = resolveProjectContext(
-                        {
-                            ...(rawRootWs !== undefined ? { workspace_id: rawRootWs } : {}),
-                            ...(rootProj !== undefined ? { project_number: rootProj } : {}),
-                        },
-                        effectiveConfig
-                    )
-                    const paired = pairStoredScope(
-                        resolved.workspaceId,
-                        rootProj ?? resolved.projectNumber,
-                        registry
-                    )
-                    cachedDefaultScope = {
-                        workspaceId: paired.workspaceId,
-                        projectNumber: paired.projectNumber,
-                    }
-                } catch {
-                    cachedDefaultScope = null
-                }
-            }
-            const scope = cachedDefaultScope
-            if (scope !== null) {
-                entry['workspace_id'] = scope.workspaceId
-                if (entry['project_number'] === undefined && scope.projectNumber !== undefined && scope.projectNumber !== null) {
-                    entry['project_number'] = scope.projectNumber
+            cachedDefaultScope ??= resolveBatchDefaultScope(rawRootWs, rootProj, registry, effectiveConfig)
+            if (cachedDefaultScope !== null) {
+                entry['workspace_id'] = cachedDefaultScope.workspaceId
+                if (cachedDefaultScope.projectNumber !== undefined && cachedDefaultScope.projectNumber !== null) {
+                    entry['project_number'] = cachedDefaultScope.projectNumber
                 }
             }
             continue

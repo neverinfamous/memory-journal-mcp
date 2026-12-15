@@ -1,14 +1,14 @@
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
 const ANSI_CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
 const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
 const ANSI_ESC_RE = /\x1b[@-Z\\-_]/g
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
 const CONTROL_CHARS_PRESERVE_NL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
 const CONTROL_CHARS_ALL_RE = /[\x00-\x1f\x7f-\x9f]/g
 
 /** Strip ANSI escape sequences and C0/C1 control characters from untrusted CLI text. */

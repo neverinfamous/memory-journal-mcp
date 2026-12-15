@@ -161,6 +161,8 @@ async function writeExportFile(
             return { error: 'Refusing to overwrite non-regular file during export' }
         }
         await handle.writeFile(fileContent, 'utf-8')
+        await handle.close()
+        handle = undefined
         return 'written'
     } catch (err: unknown) {
         const code = filesystemErrorCode(err)

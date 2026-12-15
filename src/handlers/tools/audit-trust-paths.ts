@@ -4,6 +4,7 @@ import type {
     AuditRunTier,
 } from '../../database/core/audit-runs-interfaces.js'
 import { ValidationError } from '../../types/errors.js'
+import { createNullProtoRecord } from '../../utils/type-guards.js'
 
 export const BIG_FOUR_CORE_AUDITS = [
     'code-quality',
@@ -143,6 +144,11 @@ export function promoteAliasField(
         out[snake] = b
         if (omittedKeys !== undefined) omittedKeys.add(camel)
         else Reflect.deleteProperty(out, camel)
+        return
+    }
+    if (Object.hasOwn(raw, camel) && b === undefined) {
+        if (omittedKeys !== undefined) omittedKeys.add(camel)
+        else Reflect.deleteProperty(out, camel)
     }
 }
 
@@ -151,7 +157,7 @@ export function omitPromotedAliasKeys(
     omittedKeys: ReadonlySet<string>
 ): Record<string, unknown> {
     if (omittedKeys.size === 0) return source
-    const clean: Record<string, unknown> = {}
+    const clean = createNullProtoRecord()
     for (const [k, v] of Object.entries(source)) {
         if (!omittedKeys.has(k)) clean[k] = v
     }

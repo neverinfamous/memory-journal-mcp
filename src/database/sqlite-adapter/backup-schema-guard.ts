@@ -277,6 +277,8 @@ export async function copyRegularFileNoFollow(sourcePath: string, destPath: stri
         )
         const buf = Buffer.allocUnsafe(65_536)
         await copyHandleChunks(srcFh, destFh, buf)
+        await destFh.close()
+        destFh = undefined
     } catch (err) {
         if (destFh !== undefined) {
             await destFh.close().catch(() => undefined)

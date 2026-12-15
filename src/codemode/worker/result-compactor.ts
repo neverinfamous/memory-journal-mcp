@@ -190,9 +190,7 @@ export function compactOversizedResult(
             }
             return typeof prim === 'bigint' ? prim.toString() : prim
         }
-        return Array.isArray(val)
-            ? compactOversizedArray(val, limitBytes, depth, seen, budget)
-            : compactOversizedObject(val, limitBytes, depth, seen, budget)
+        return compactOversizedObject(val, limitBytes, depth, seen, budget)
     } finally {
         seen.delete(val)
     }

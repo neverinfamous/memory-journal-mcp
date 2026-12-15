@@ -66,26 +66,6 @@ export function notInTagCteSql(alias: string, cteName: string): string {
 }
 
 /**
- * [INVARIANT] Shared case-insensitive tag exclusion predicate (`tagName` must be a compile-time lowercase literal).
- */
-function notTaggedSql(alias: string, tagName: string): string {
-    return `NOT EXISTS (
-                    SELECT 1 FROM entry_tags et
-                    CROSS JOIN tags t ON t.id = et.tag_id
-                    WHERE et.entry_id = ${alias}.id AND LOWER(t.name) = '${tagName}'
-                )`
-}
-
-/**
- * [INVARIANT] Shared `session-summary` exclusion predicate used by the stale-anchor summary and
- * active-threads hub filter so older session recaps (already represented by the `Summary:` row)
- * never crowd out decision/implementation hubs while still counting as peers.
- */
-export function notSessionSummarySql(alias: string): string {
-    return notTaggedSql(alias, 'session-summary')
-}
-
-/**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.
  * Automated `commit-narrative` entries, routine `maintenance` logs, and `session-summary` recaps

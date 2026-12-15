@@ -10,6 +10,7 @@ import { ConfigManager } from '../../../utils/config-manager.js'
 import {
     filterRegistryForNetworkTransport,
     isForbiddenProjectKey,
+    parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
@@ -159,12 +160,18 @@ function toProjectRegistryMap(
         if (isForbiddenProjectKey(key)) continue
         if (!isRecord(val)) continue
         const auditProfile = parseAuditProfileArray(val['audit_profile'])
+        const auditMatchers = parseAuditMatchersRecord(val['audit_matchers'])
+        const projNum =
+            typeof val['project_number'] === 'number'
+                ? val['project_number']
+                : typeof val['id'] === 'number'
+                  ? val['id']
+                  : undefined
         const entry: ProjectRegistryEntry = {
             path: typeof val['path'] === 'string' ? val['path'] : '',
-            ...(typeof val['project_number'] === 'number'
-                ? { project_number: val['project_number'] }
-                : {}),
+            ...(projNum !== undefined ? { project_number: projNum } : {}),
             ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
+            ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
         rawMap[key] = Object.freeze(entry)
     }

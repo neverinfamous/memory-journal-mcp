@@ -170,6 +170,42 @@ function serializeCliAuditRunRecord(created: AuditRunRecord): Record<string, unk
     }
 }
 
+function resolveRecordPayloadLocation(rawPayload: Record<string, unknown>): {
+    cwd: string
+    configPath: string | undefined
+} {
+    let cwd = process.cwd()
+    if (Object.hasOwn(rawPayload, 'cwd') && rawPayload['cwd'] !== undefined) {
+        const rawCwd = rawPayload['cwd']
+        if (typeof rawCwd !== 'string' || rawCwd.trim() === '') {
+            throw new ValidationError('record-stdin-json requires a non-empty string cwd when provided.')
+        }
+        cwd = path.resolve(rawCwd.trim())
+    }
+    const hasSnakeCfg = Object.hasOwn(rawPayload, 'config_path') && rawPayload['config_path'] !== undefined
+    const hasCamelCfg = Object.hasOwn(rawPayload, 'configPath') && rawPayload['configPath'] !== undefined
+    let snakeCfg: string | undefined
+    if (hasSnakeCfg) {
+        const v = rawPayload['config_path']
+        if (typeof v !== 'string' || v.trim() === '') {
+            throw new ValidationError('record-stdin-json requires a non-empty string config_path when provided.')
+        }
+        snakeCfg = v.trim()
+    }
+    let camelCfg: string | undefined
+    if (hasCamelCfg) {
+        const v = rawPayload['configPath']
+        if (typeof v !== 'string' || v.trim() === '') {
+            throw new ValidationError('record-stdin-json requires a non-empty string configPath when provided.')
+        }
+        camelCfg = v.trim()
+    }
+    if (snakeCfg !== undefined && camelCfg !== undefined && snakeCfg !== camelCfg) {
+        throw new ValidationError("Conflicting values provided for 'config_path' and 'configPath'.")
+    }
+    return { cwd, configPath: snakeCfg ?? camelCfg }
+}
+
 export async function recordAuditRunFromPayload(
     rawPayload: unknown
 ): Promise<Record<string, unknown>> {
@@ -179,15 +215,9 @@ export async function recordAuditRunFromPayload(
         if (!isRecord(rawPayload)) {
             throw new ValidationError('record-stdin-json requires a JSON object payload.')
         }
-        const rawCwd = rawPayload['cwd']
-        const cwd =
-            typeof rawCwd === 'string' && rawCwd.trim() !== ''
-                ? path.resolve(rawCwd.trim())
-                : process.cwd()
-        const rawCfg = rawPayload['config_path'] ?? rawPayload['configPath']
-        const configPath = typeof rawCfg === 'string' && rawCfg.trim() !== '' ? rawCfg.trim() : undefined
+        const { cwd, configPath } = resolveRecordPayloadLocation(rawPayload)
 
-        const runInputObj: Record<string, unknown> = {}
+        const runInputObj = createNullProtoRecord()
         for (const [k, v] of Object.entries(rawPayload)) {
             if (k === 'cwd' || k === 'config_path' || k === 'configPath') continue
             runInputObj[k] = v

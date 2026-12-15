@@ -112,7 +112,7 @@ const DOMAIN_PATH_MATCHERS: Record<string, (p: string) => boolean> = {
         p === 'src/handlers/resources/graph-neighborhood.ts' ||
         p.startsWith('src/database/sqlite-adapter/graph-pivots') ||
         p === 'src/database/sqlite-adapter/audit-runs.ts' ||
-        p === 'src/cli/commands/audit-trust.ts' ||
+        p.startsWith('src/cli/commands/audit-trust') ||
         p === 'src/handlers/prompts/load-briefing.ts' ||
         p.startsWith('src/utils/config-manager') ||
         p.startsWith('src/handlers/tools/admin/update_configuration') ||

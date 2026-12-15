@@ -113,6 +113,37 @@ function withInjectedGithubContext(context: ToolContext, injectedGithub: NonNull
     return derived
 }
 
+const DERIVED_NETWORK_CONTEXTS = new WeakMap<
+    ToolContext,
+    WeakMap<NonNullable<ToolContext['config']>, ToolContext>
+>()
+
+function withSanitizedNetworkConfig(
+    rawContext: ToolContext,
+    cleanCfg: NonNullable<ToolContext['config']> | undefined
+): ToolContext {
+    if (cleanCfg === undefined || cleanCfg === rawContext.config) return rawContext
+    let byCfg = DERIVED_NETWORK_CONTEXTS.get(rawContext)
+    if (byCfg === undefined) {
+        byCfg = new WeakMap<NonNullable<ToolContext['config']>, ToolContext>()
+        DERIVED_NETWORK_CONTEXTS.set(rawContext, byCfg)
+    }
+    let derived = byCfg.get(cleanCfg)
+    if (derived === undefined) {
+        const descriptors = Object.getOwnPropertyDescriptors(rawContext)
+        descriptors.config = { value: cleanCfg, enumerable: true, writable: true, configurable: true }
+        const baseTarget: ToolContext = {
+            db: rawContext.db,
+            vectorManager: rawContext.vectorManager,
+            ...(rawContext.github !== undefined ? { github: rawContext.github } : {}),
+            config: cleanCfg,
+        }
+        derived = Object.defineProperties(baseTarget, descriptors)
+        byCfg.set(cleanCfg, derived)
+    }
+    return derived
+}
+
 async function injectRepoGithub(
     context: ToolContext,
     repo: string | undefined,
@@ -415,10 +446,7 @@ export async function resolveCodeModeSessionContext(
     | { errorResponse: Record<string, unknown> }
 > {
     const cleanCfg = sanitizeScopeConfigForNetwork(rawContext.config, rawContext.config?.runtime)
-    const context: ToolContext =
-        cleanCfg !== rawContext.config && cleanCfg !== undefined
-            ? { ...rawContext, config: cleanCfg }
-            : rawContext
+    const context = withSanitizedNetworkConfig(rawContext, cleanCfg)
     const effectiveRegistry = resolveEffectiveProjectRegistry(
         context.config?.projectRegistry,
         context.config?.runtime,
