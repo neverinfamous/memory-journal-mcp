@@ -135,8 +135,6 @@ async function executeTeamBatchUpdate(
     }
 }
 
-// Tool Definitions
-
 export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
     const { teamDb } = context
 

@@ -105,8 +105,6 @@ export function resetCrossTeamCacheForTests(): void {
     closeCrossTeamAdapters()
 }
 
-// Handler
-
 type CrossTeamSearchArgs = z.infer<typeof CrossTeamSearchSchema>
 
 function resolveCrossTeamTargetLabels(
@@ -389,8 +387,6 @@ export async function handleCrossTeamSearch(
         ...(everySearchFailed ? { error: 'Every team database query failed', code: 'DATABASE_ERROR' } : {}),
     }
 }
-
-// Tool Definition
 
 export function getCrossTeamTools(context: ToolContext): ToolDefinition[] {
 
