@@ -136,6 +136,7 @@ const DOMAIN_PATH_MATCHERS: Record<string, (p: string) => boolean> = {
         p.startsWith('src/observability/') ||
         p.startsWith('src/utils/logger') ||
         p.startsWith('src/handlers/resources/core/health'),
+    'cli-audit': (p) => p === 'src/cli.ts' || p.startsWith('src/cli/'),
 }
 
 export function isDomainRelevantTouch(

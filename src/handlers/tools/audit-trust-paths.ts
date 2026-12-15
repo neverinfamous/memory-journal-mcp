@@ -21,6 +21,7 @@ export const KNOWN_DOMAIN_AUDIT_SET: ReadonlySet<string> = new Set([
     'prompt-resource-audit',
     'dynamic-audit',
     'observability-audit',
+    'cli-audit',
 ])
 
 export const DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE = ['doc-audit'] as const

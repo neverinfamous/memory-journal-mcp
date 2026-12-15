@@ -19,6 +19,7 @@ import {
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
 import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
 import { isDomainRelevantTouch } from '../../src/handlers/tools/audit-trust-domain-matchers.js'
+import { inferAndValidateTier } from '../../src/handlers/tools/audit-trust-paths.js'
 import { parseStructuralDiskRegistry } from '../../src/utils/config-manager-layers.js'
 import { areProjectRegistriesEqual } from '../../src/utils/config-manager-types.js'
 import { parseAuditMatchersRecord } from '../../src/utils/project-registry-guards.js'
@@ -363,5 +364,23 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
         expect(cliRecordRes['success']).toBe(true)
         const recRun = cliRecordRes['run'] as { model?: string } | undefined
         expect(recRun?.model).toBe('gpt-5.4 (xhigh)')
+    })
+
+    it('classifies cli-audit as a built-in domain audit scoped to src/cli.ts and src/cli/ with audit_matchers override support', () => {
+        expect(inferAndValidateTier('cli-audit')).toBe('domain')
+        expect(isDomainRelevantTouch('cli-audit', ['*'], 'src/cli.ts', false)).toBe(true)
+        expect(isDomainRelevantTouch('cli-audit', ['*'], 'src/cli/commands/serve.ts', false)).toBe(true)
+        expect(isDomainRelevantTouch('cli-audit', ['*'], 'src/utils/logger.ts', false)).toBe(false)
+        expect(isDomainRelevantTouch('cli-audit', ['*'], 'src/cli/commands/serve.ts', true)).toBe(false)
+        expect(
+            isDomainRelevantTouch('cli-audit', ['*'], 'bin/tool.ts', false, {
+                'cli-audit': ['bin'],
+            })
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('cli-audit', ['*'], 'src/cli.ts', false, {
+                'cli-audit': ['bin'],
+            })
+        ).toBe(false)
     })
 })
