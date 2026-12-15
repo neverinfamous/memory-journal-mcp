@@ -271,11 +271,6 @@ export function applyStandardFixes5(file, fixedContent) {
       '| `search_audit_log`  | Query recent log (`limit: 5`, `tool_name`, `category`/`status`, scoped `workspace_id`/`project_number`) | `limit: 1001` / `0` (`VALIDATION_ERROR`), blank `workspace_id: "   "` (`VALIDATION_ERROR`), reversed/invalid `date_range` (`VALIDATION_ERROR`), mismatched `project_number` (`VALIDATION_ERROR`) | Should succeed (defaults: `limit: 100`)                                  | `limit: "abc"` / `project_number: "abc"` / `unknown_key_xyz: 123` (`VALIDATION_ERROR`)                |',
       '| `optimize_database` | `target: "personal", vacuum: "auto", freelist_threshold: 0.1, dry_run: true` | `freelist_threshold: 1.5` / `-0.1` (`VALIDATION_ERROR`), `target: "team"` without Team DB (`CONFIGURATION_ERROR` via Vitest when `teamDatabase.configured === true`) | Should succeed (`target: "personal"`, `vacuum: "auto"`, `dry_run: false`) | `vacuum: "invalid"` / `freelist_threshold: "abc"` / `unknown_key_xyz: 123` (`VALIDATION_ERROR`)       |',
       '',
-      '### Specific Domain Checks',
-      '',
-      '- **Same-Tag Merging (`merge_tags`)**: Ensure `merge_tags` rejects both exact (`x` -> `x`) and case-insensitive (`x` -> `X`) same-tag inputs with `{ success: false, code: "VALIDATION_ERROR" }`.',
-      '- **Unavailable Vector (`add_to_vector_index`)**: Triggering `add_to_vector_index` without an initialized vector db gracefully rejects with `{ success: false, code: "CONFIGURATION_ERROR" }` (verified live when uninitialized or via `tests/handlers/vector-tool-handlers.test.ts` and `tests/handlers/targeted-gap-closure-2.test.ts`).',
-      '',
       '## 2. Integrity & Boundary Testing',
       '',
       '| Test                                 | Action                                                                                                           | Verification                                                                                                                          |',
@@ -291,7 +286,6 @@ export function applyStandardFixes5(file, fixedContent) {
       '- `get_project` returns registered projects cleanly by `name` or `project_number`, returns `RESOURCE_NOT_FOUND` for non-existent projects, and rejects empty `{}`, forbidden/control-char names, mismatched/invalid `project_number`, non-string `name`, and `.strict()` unknown keys with `VALIDATION_ERROR` without `-32602` leakage.',
       '- `search_audit_log` succeeds with defaults (`{}`) and filtered queries, and rejects out-of-range/non-numeric `limit`, invalid/reversed `date_range`, blank `workspace_id`, mismatched `project_number`, and `.strict()` unknown keys with `VALIDATION_ERROR`.',
       '- `optimize_database` executes `dry_run: true` and default `{}` cleanly against the isolated test DB (`integrityOk: true`, `foreignKeysOk: true`, `S1–S17` and baseline tags intact), rejects invalid `freelist_threshold`/`vacuum`/unknown keys (`VALIDATION_ERROR`), and returns `CONFIGURATION_ERROR` for `target: "team"` when Team DB is unconfigured (`tests/database/maintenance-operations.test.ts`).',
-      '- `merge_tags` rejects same-tag (exact and case-insensitive) merges (`VALIDATION_ERROR`), and `add_to_vector_index` falls back safely (`CONFIGURATION_ERROR`) without MCP crashes when vector search is uninitialized.',
     ].join('\n');
     fixedContent = fixedContent.replace(/## 1\. Zod Boundary & Type Mismatch Matrix[\s\S]*$/, adminPart4Body);
   }

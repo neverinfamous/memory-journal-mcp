@@ -250,7 +250,7 @@ describe('Pass 94 Adversarial Performance Regressions', () => {
     })
 
     it('AP1-AP4: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass97 with updated gates', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-13-audit-pass178')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const def = getPerformanceAuditPromptDefinition()
         expect(def.description).toContain('adversarial')
     })

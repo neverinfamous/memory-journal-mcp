@@ -135,7 +135,7 @@ export const RecordAuditRunSchemaMcp = z
         ),
         openCounts: FindingCountsMcpSchema.optional().describe('Alias for open_counts.'),
         fixed_counts: FindingCountsMcpSchema.optional().describe(
-            'Optional telemetry counts of findings remediated during the run (never penalized).'
+            'Optional telemetry counts of findings remediated during the run ({ critical, high, moderate, low }; never penalized).'
         ),
         fixedCounts: FindingCountsMcpSchema.optional().describe('Alias for fixed_counts.'),
         entry_id: relaxedNumber()
@@ -299,7 +299,7 @@ export const GetAuditTrustSchemaMcp = z
             .array(z.string().max(512))
             .max(MAX_QUERY_PATHS)
             .optional()
-            .describe('Optional repo-relative POSIX file or directory paths to evaluate (omit for full repository).'),
+            .describe('Optional repo-relative POSIX file or directory paths to evaluate (use paths, not scope_paths; omit for full repository; use list_audit_runs to filter by audit_kind or view run history).'),
     })
     .strict()
 

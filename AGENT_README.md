@@ -106,7 +106,7 @@ Review it thoroughly before proceeding. Read `memory://repo-map` / `memory://rep
 | `DB_PATH` / `TEAM_DB_PATH` | SQLite database paths for personal and shared team journals |
 | `DB_ENCRYPTION_KEY` | SQLCipher at-rest encryption key (alias: `MJ_DB_ENCRYPTION_KEY`) |
 | `DEFAULT_WORKSPACE_ID` | Default tenant workspace ID (default: `default`) |
-| `PROJECT_REGISTRY` | JSON map of repo names to local paths, optional GitHub project numbers, and optional `audit_profile` slugs |
+| `PROJECT_REGISTRY` | JSON map of repo names to local paths, optional GitHub project numbers, optional `audit_profile` slugs, and optional `audit_matchers` path-prefix overrides |
 | `ALLOWED_IO_ROOTS` | Comma-separated allowed filesystem roots (fail-closed in stdio; mandatory when `--transport http` is used) |
 | `MEMORY_JOURNAL_MCP_TOOL_FILTER` | Control tool exposure (`full`, `codemode` [`mj_execute_code` + `update_configuration`], `starter`, `essential`, `core`, `readonly`, `-github`; CLI: `--tool-filter`, `memory-journal.config.{yaml,yml,json}` key: `"toolFilter"`. `TOOL_FILTER` is not read by the filter parser. Set `MEMORY_JOURNAL_MCP_TOOL_FILTER`, `--tool-filter`, or config key `toolFilter`.) |
 | `CODEMODE_INTERNAL_FULL_ACCESS` | Allow Code Mode (`mj.*`) to bypass tool filters internally across all tool namespaces (`true`/`false`, default: `false`, CLI: `--codemode-internal-full-access`) |

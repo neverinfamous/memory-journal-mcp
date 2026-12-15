@@ -22,7 +22,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-13-audit-pass178'
+export const AUDIT_PROMPT_REVISION = '2026-12-15-audit-pass179'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -149,7 +149,7 @@ ${priorAuditSection}`
 }
 
 export function buildClosedLoopProposalGuidance(promptName: string): string {
-    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on blind spots, false-positive traps, or diagnostic friction from this run and include a **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or \`None needed\` when clean) for \`${promptName}\` or \`memory://help/audit/{lang}\` (100% repo-neutral failure classes only — NEVER append repo-specific symbol names, internal filenames, fix histories, machine-local paths, or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). **Shift-Left Graduation First**: whenever a defect class can be enforced mechanically (ESLint/Ruff/\`PSScriptAnalyzer\`/\`golangci-lint\`/\`govulncheck\`/\`cargo clippy\`/\`cargo-deny\`, lifecycle/\`PreToolUse\` hook, schema/type check, or unit invariant test), graduate it into mechanical enforcement and prune redundant prose instead of lengthening the prompt. Emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness-specific invariants to \`AGENTS.md\` or the invoking starter prompt.`
+    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Log blind spots, false-positive traps, or tooling friction and include a **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or \`None needed\`) for \`${promptName}\` or \`memory://help/audit/{lang}\` (100% repo-neutral failure classes only — NEVER append repo-specific symbol names, internal filenames, fix histories, machine-local paths, or host tool names; bump \`AUDIT_PROMPT_REVISION\` and prompt tests when applied). **Shift-Left Graduation First**: when enforceable mechanically (ESLint/Ruff/\`PSScriptAnalyzer\`/\`golangci-lint\`/\`govulncheck\`/\`cargo clippy\`/\`cargo-deny\`, \`PreToolUse\` hook, schema/type check, or invariant test), graduate it and prune prose instead of lengthening the prompt. Emit **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness invariants to \`AGENTS.md\` or the starter prompt.`
 }
 
 export function buildClosedLoopApplySentence(): string {
@@ -160,5 +160,5 @@ export function buildAuditCommitAndRunStep(
     stepNumber: number,
     auditKind: 'code-quality' | 'performance' | 'security'
 ): string {
-    return `${String(stepNumber)}. Commit via the target repo's commit helper when one exists (omitting manual \`--confidence\` when validation passes). Do not add an audit plan file to the repository. When a registered \`(workspace_id, project_number)\` pair exists, record \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\`, \`open_counts\`, \`fixed_counts\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If you don't make changes, do not commit.`
+    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). Do not add an audit plan file to the repository. On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`0\` open for \`passed\`/\`converged\`], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
 }

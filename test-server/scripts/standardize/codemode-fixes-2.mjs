@@ -130,11 +130,23 @@ export function applyCodemodeFixes2(file, fixedContent) {
     fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
     fixedContent = fixedContent.replace(
       /\/\/ Test code:\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n {2}name: 'test-codemode-project',\r?\n {2}absolute_path: '\/tmp\/test-codemode-project'\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,
-      "// Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):\n// 1. Register project\nconst register = await mj.admin.registerProject({\n  name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project',\n  project_number: 99991\n})\nconst pNum = register.project?.name"
+      "// Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):\n// 1. Register project with audit_profile + audit_matchers\nconst register = await mj.admin.registerProject({\n  name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project',\n  project_number: 99991,\n  audit_profile: ['doc-audit'],\n  audit_matchers: { 'doc-audit': ['docs/'] }\n})\nconst pNum = register.project?.name"
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ 3\. Update project\r?\nlet updateP = null\r?\nif \(pNum\) \{\r?\n {2}updateP = await mj\.admin\.updateProject\(\{\r?\n {4}name: pNum,\r?\n {4}absolute_path: '\/tmp\/test-codemode-project-v2'\r?\n {2}\}\)\r?\n\}/,
+      "// 3. Update project (including clearing audit_matchers: null and checking Big Four / traversal rejection)\nlet updateP = null\nlet invalidMatcher = null\nif (pNum) {\n  updateP = await mj.admin.updateProject({\n    name: pNum,\n    absolute_path: '/tmp/test-codemode-project-v2',\n    audit_matchers: null\n  })\n  invalidMatcher = await mj.admin.updateProject({\n    name: pNum,\n    audit_matchers: { 'code-quality': ['src/'], 'doc-audit': ['../etc'] }\n  })\n}"
     );
     fixedContent = fixedContent.replace(
       / {2}hasProjectNumber: !!pNum,/,
       "  hasProjectNumber: register.project?.project_number === 99991,"
+    );
+    fixedContent = fixedContent.replace(
+      / {2}getSuccess: getP\?\.success,\r?\n {2}updateSuccess: updateP\?\.success,\r?\n {2}listCount: Object\.keys\(listP\.projects \?\? \{\}\)\.length > 0,\r?\n {2}deleteSuccess: deleteP\?\.success/,
+      "  getSuccess: getP?.success,\n  hasMatchersOnGet: Array.isArray(getP?.project?.audit_matchers?.['doc-audit']),\n  updateSuccess: updateP?.success,\n  clearedMatchers: updateP?.project?.audit_matchers === undefined,\n  invalidMatcherRejected: invalidMatcher?.success === false && invalidMatcher?.code === 'VALIDATION_ERROR',\n  listCount: Object.keys(listP.projects ?? {}).length > 0,\n  deleteSuccess: deleteP?.success"
+    );
+    fixedContent = fixedContent.replace(
+      /\| `getSuccess`[ \t]*\| `true`[ \t]*\|\r?\n\| `updateSuccess`[ \t]*\| `true`[ \t]*\|\r?\n\| `listCount`[ \t]*\| `true`[ \t]*\|\r?\n\| `deleteSuccess`[ \t]*\| `true`[ \t]*\|/,
+      "| `getSuccess`             | `true`   |\n| `hasMatchersOnGet`       | `true`   |\n| `updateSuccess`          | `true`   |\n| `clearedMatchers`        | `true`   |\n| `invalidMatcherRejected` | `true`   |\n| `listCount`              | `true`   |\n| `deleteSuccess`          | `true`   |"
     );
   }
   if (file === 'test-cm-team-admin-core.md') {
@@ -235,7 +247,23 @@ export function applyCodemodeFixes2(file, fixedContent) {
     fixedContent = fixedContent
       .replace(/\*\*Scope:\*\* (?:6|9) git [^\n]+/, '**Scope:** 9 git history, staleness, and audit-trust tools executed exclusively through `mj_execute_code`.')
       .replace(/All 6 git tools function correctly/g, 'All 9 git tools function correctly')
-      .replace(/across all 6 tools\./g, 'across all 9 tools.');
+      .replace(/across all 6 tools\./g, 'across all 9 tools.')
+      .replace(
+        /\| Record audit run\s*\|[^\n]+/,
+        '| Record audit run      | Fetch `headSha = (await mj.git.getCommitHistory({ maxCount: 1 })).commits[0].commit`, then `mj.git.recordAuditRun({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: headSha, pass_count: 2, outcome: "converged", model: "Gemini 4 Neon (Medium)" })` | Persists verified `audit_runs` row (`id`, canonical 40-char `head_sha`, `tier: "core"`, `scope_paths: ["*"]`, `model: "Gemini 4 Neon (Medium)"`) in isolated `use_test_db: true` SQLite DB |'
+      )
+      .replace(
+        /\| Get audit trust\s*\|[^\n]+/,
+        '| Get audit trust       | `mj.git.getAuditTrust({ workspace_id: "memory-journal-mcp", project_number: 5, paths: ["package.json"] })` | Computes deterministic SHA-ancestry trust score (`trust_score`, `baseline_score: 0.25`, `by_audit_kind.*.latest_model`, `file_scores`) |'
+      )
+      .replace(
+        /\| List audit runs\s*\|[^\n]+/,
+        '| List audit runs       | `mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", model: "Gemini 4 Neon (Medium)", limit: 5 })` | Lists recorded audit runs matching `model` sorted `audited_at DESC, id DESC` (`runs`, `total`) |'
+      )
+      .replace(
+        /- \*\*String & git safety guards:\*\* [^\n]+/,
+        '- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); `recordAuditRun` / `listAuditRuns` reject invalid `model` (control chars, blank/whitespace, `> 128` chars); `recordAuditRun` / `getAuditTrust` reject unresolvable `head_sha` and unsafe `scope_paths`/`paths` (`../etc`, `//server/share`, `file:ads`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.'
+      );
   }
   if (file === 'test-cm-team-vector-errors-part-2.md') {
     fixedContent = fixedContent.replace(

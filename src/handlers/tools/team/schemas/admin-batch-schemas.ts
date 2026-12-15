@@ -191,7 +191,7 @@ export const TeamUpdateEntrySchemaMcp = z.preprocess(
             trust_score: relaxedNumber()
                 .optional()
                 .describe(
-                    'Heuristic score (0.0-1.0) indicating confidence (0.3-0.5 for unverified, 0.9+ for verified).'
+                    'Audit-driven trust score (0.0-1.0) grounded in get_audit_trust (0.25 unaudited baseline, 0.0 on failed validation/open Critical, 0.85-1.0 for converged Big Four + audit_profile).'
                 ),
             validation_status: z
                 .string()

@@ -188,7 +188,7 @@ export const CreateEntrySchemaMcp = z.preprocess(
         workflow_name: z.string().optional(),
         workflow_status: z.string().optional(),
         impact_score: relaxedNumber().optional().describe('Heuristic score (0.0-1.0) indicating blast radius (0.9+ for core architecture, 0.1 for simple docs).'),
-        trust_score: relaxedNumber().optional().describe('Heuristic score (0.0-1.0) indicating confidence (0.3-0.5 for unverified, 0.9+ for verified).'),
+        trust_score: relaxedNumber().optional().describe('Audit-driven trust score (0.0-1.0) grounded in get_audit_trust (0.25 unaudited baseline, 0.0 on failed validation/open Critical, 0.85-1.0 for converged Big Four + audit_profile).'),
         validation_status: z.string().optional().describe('Current validation status of the entry (passed, none, failed).'),
         anchors: z.array(z.object({
             anchor_path: z.string(),
