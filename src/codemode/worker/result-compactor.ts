@@ -391,6 +391,14 @@ export function serializeAndEnforceEgress(
         }
         if (typeof rootValue === 'string') {
             if (rootValue.length * 6 + 2 <= egressLimit) return
+            if (rootValue.length + 2 > egressLimit) {
+                handleEgressSerializationFailure(
+                    new Error(`EgressLimitExceeded:${String(rootValue.length + 2)}`),
+                    result,
+                    egressLimit
+                )
+                return
+            }
             const byteLength = Buffer.byteLength(JSON.stringify(rootValue), 'utf8')
             if (byteLength > egressLimit) {
                 handleEgressSerializationFailure(

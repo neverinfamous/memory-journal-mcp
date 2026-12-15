@@ -3,7 +3,7 @@ import type { CreateEntryInput } from '../../core/interfaces.js'
 import type { EntriesSharedContext } from './shared.js'
 import { ValidationError } from '../../../types/errors.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
-import { isNetworkTransportRuntime } from '../../../utils/workspace-resolver.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
 import { stripRemovedNetworkDefaultScope } from '../../../utils/project-registry-guards.js'
 import { resolveProjectContextWithRegistry } from '../../../utils/workspace-resolver-pure.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
@@ -91,7 +91,7 @@ function resolveInsertScope(
     const trimmedWorkspace = input.workspaceId?.trim()
     const omittedWorkspace = trimmedWorkspace === undefined || trimmedWorkspace.length === 0
     const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry, context.config)
-    const isNetwork = isNetworkTransportRuntime(context.config?.runtime)
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
     const effectiveCfg =
         isNetwork && context.config !== undefined
             ? (() => {

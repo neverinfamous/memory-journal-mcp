@@ -163,6 +163,7 @@ interface NetworkSanitizableScope {
 const SANITIZED_SCOPE_CACHE = new WeakMap<
     object,
     {
+        expiresAt: number
         roots: readonly string[] | undefined
         reg: unknown
         ws: string | undefined
@@ -175,6 +176,7 @@ const SANITIZED_SCOPE_CACHE = new WeakMap<
         out: NetworkSanitizableScope
     }
 >()
+const SANITIZED_SCOPE_TTL_MS = 1000
 
 /**
  * Filter `projectRegistry` against `allowedIoRoots` and strip paired out-of-sandbox
@@ -193,20 +195,27 @@ export function sanitizeScopeConfigForNetwork(
     runtime?: unknown
 ): NetworkSanitizableScope | undefined {
     if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
-    const cached = SANITIZED_SCOPE_CACHE.get(config)
-    if (
-        cached !== undefined &&
-        cached.roots === config.allowedIoRoots &&
-        cached.reg === config.projectRegistry &&
-        cached.ws === config.defaultWorkspaceId &&
-        cached.proj === config.defaultProjectNumber &&
-        cached.filterConfig === config.filterConfig &&
-        cached.briefingConfig === config.briefingConfig &&
-        cached.codemodeFullAccess === config.codemodeInternalFullAccess &&
-        cached.agentHealing === config.agentHealing &&
-        cached.maxElements === config.maxToolInputElements
-    ) {
-        return cached.out
+    const isCacheable =
+        (config.projectRegistry === undefined || Object.isFrozen(config.projectRegistry)) &&
+        (config.allowedIoRoots === undefined || Object.isFrozen(config.allowedIoRoots))
+    const now = Date.now()
+    if (isCacheable) {
+        const cached = SANITIZED_SCOPE_CACHE.get(config)
+        if (
+            cached !== undefined &&
+            now < cached.expiresAt &&
+            cached.roots === config.allowedIoRoots &&
+            cached.reg === config.projectRegistry &&
+            cached.ws === config.defaultWorkspaceId &&
+            cached.proj === config.defaultProjectNumber &&
+            cached.filterConfig === config.filterConfig &&
+            cached.briefingConfig === config.briefingConfig &&
+            cached.codemodeFullAccess === config.codemodeInternalFullAccess &&
+            cached.agentHealing === config.agentHealing &&
+            cached.maxElements === config.maxToolInputElements
+        ) {
+            return cached.out
+        }
     }
     const effectiveRegistry = filterRegistryForNetworkTransport(
         config.projectRegistry,
@@ -231,18 +240,21 @@ export function sanitizeScopeConfigForNetwork(
               defaultWorkspaceId: stripped.defaultWorkspaceId,
               defaultProjectNumber: stripped.defaultProjectNumber,
           }
-    SANITIZED_SCOPE_CACHE.set(config, {
-        roots: config.allowedIoRoots,
-        reg: config.projectRegistry,
-        ws: config.defaultWorkspaceId,
-        proj: config.defaultProjectNumber,
-        filterConfig: config.filterConfig,
-        briefingConfig: config.briefingConfig,
-        codemodeFullAccess: config.codemodeInternalFullAccess,
-        agentHealing: config.agentHealing,
-        maxElements: config.maxToolInputElements,
-        out,
-    })
+    if (isCacheable) {
+        SANITIZED_SCOPE_CACHE.set(config, {
+            expiresAt: now + SANITIZED_SCOPE_TTL_MS,
+            roots: config.allowedIoRoots,
+            reg: config.projectRegistry,
+            ws: config.defaultWorkspaceId,
+            proj: config.defaultProjectNumber,
+            filterConfig: config.filterConfig,
+            briefingConfig: config.briefingConfig,
+            codemodeFullAccess: config.codemodeInternalFullAccess,
+            agentHealing: config.agentHealing,
+            maxElements: config.maxToolInputElements,
+            out,
+        })
+    }
     return out
 }
 

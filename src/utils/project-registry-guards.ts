@@ -295,21 +295,16 @@ export function filterRegistryForNetworkTransport(
     const rootsKey = allowedIoRoots.join('\0')
     const now = Date.now()
     const isFrozenInput = Object.isFrozen(registry)
-    const cached = networkRegistryFilterCache.get(registry)
-    if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
-        if (cached.keptAll) {
-            return registry
+    if (isFrozenInput) {
+        const cached = networkRegistryFilterCache.get(registry)
+        if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
+            if (cached.keptAll) {
+                return registry
+            }
+            if (cached.frozenOut !== undefined) {
+                return cached.frozenOut
+            }
         }
-        if (isFrozenInput && cached.frozenOut !== undefined) {
-            return cached.frozenOut
-        }
-        const fastOut = createNullProtoRecord<ProjectRegistryEntry>()
-        for (const key in registry) {
-            if (!Object.hasOwn(registry, key) || cached.removedKeys.has(key)) continue
-            const val = registry[key]
-            if (val !== undefined) fastOut[key] = val
-        }
-        return Object.freeze(fastOut)
     }
     const roots = [...allowedIoRoots]
     const out = createNullProtoRecord<ProjectRegistryEntry>()
@@ -328,7 +323,13 @@ export function filterRegistryForNetworkTransport(
             removedKeys.add(key)
             continue
         }
-        const entryPath = typeof val.path === 'string' ? val.path : ''
+        const rawPath: unknown = 'path' in val ? val.path : undefined
+        if (rawPath !== undefined && typeof rawPath !== 'string') {
+            keptAll = false
+            removedKeys.add(key)
+            continue
+        }
+        const entryPath = typeof rawPath === 'string' ? rawPath : ''
         if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) {
             keptAll = false
             removedKeys.add(key)
@@ -337,13 +338,15 @@ export function filterRegistryForNetworkTransport(
         out[key] = val
     }
     const frozenOut = keptAll ? undefined : Object.freeze(out)
-    networkRegistryFilterCache.set(registry, {
-        expiresAt: now + NETWORK_REGISTRY_FILTER_TTL_MS,
-        rootsKey,
-        keptAll,
-        removedKeys,
-        ...(isFrozenInput && frozenOut !== undefined ? { frozenOut } : {}),
-    })
+    if (isFrozenInput) {
+        networkRegistryFilterCache.set(registry, {
+            expiresAt: now + NETWORK_REGISTRY_FILTER_TTL_MS,
+            rootsKey,
+            keptAll,
+            removedKeys,
+            ...(frozenOut !== undefined ? { frozenOut } : {}),
+        })
+    }
     return keptAll ? registry : frozenOut
 }
 

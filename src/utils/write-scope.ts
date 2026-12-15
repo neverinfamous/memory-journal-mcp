@@ -66,17 +66,12 @@ function filterProjectRegistryEntries(
     const rootsKey = allowedIoRoots.join('\0')
     const now = Date.now()
     const isFrozenInput = Object.isFrozen(registry)
-    const cached = WRITE_SCOPE_FILTER_CACHE.get(registry)
-    if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
-        if (cached.keptAll) return registry
-        if (isFrozenInput && cached.frozenOut !== undefined) return cached.frozenOut
-        const fastOut = createNullProtoRecord<ProjectRegistry[string]>()
-        for (const k in registry) {
-            if (!Object.hasOwn(registry, k) || cached.removedKeys.has(k)) continue
-            const val = registry[k]
-            if (val !== undefined) fastOut[k] = val
+    if (isFrozenInput) {
+        const cached = WRITE_SCOPE_FILTER_CACHE.get(registry)
+        if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
+            if (cached.keptAll) return registry
+            if (cached.frozenOut !== undefined) return cached.frozenOut
         }
-        return Object.freeze(fastOut)
     }
     const roots = [...allowedIoRoots]
     const clean = createNullProtoRecord<ProjectRegistry[string]>()
@@ -115,13 +110,15 @@ function filterProjectRegistryEntries(
         clean[k] = val
     }
     const frozenOut = keptAll ? undefined : Object.freeze(clean)
-    WRITE_SCOPE_FILTER_CACHE.set(registry, {
-        expiresAt: now + WRITE_SCOPE_FILTER_TTL_MS,
-        rootsKey,
-        keptAll,
-        removedKeys,
-        ...(isFrozenInput && frozenOut !== undefined ? { frozenOut } : {}),
-    })
+    if (isFrozenInput) {
+        WRITE_SCOPE_FILTER_CACHE.set(registry, {
+            expiresAt: now + WRITE_SCOPE_FILTER_TTL_MS,
+            rootsKey,
+            keptAll,
+            removedKeys,
+            ...(frozenOut !== undefined ? { frozenOut } : {}),
+        })
+    }
     return keptAll ? registry : frozenOut
 }
 

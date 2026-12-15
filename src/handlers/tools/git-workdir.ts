@@ -66,7 +66,8 @@ export function formatRegisteredReposHint(registry: ToolHandlerConfig['projectRe
 function findMatchedRegistryKey(
     registry: NonNullable<ToolHandlerConfig['projectRegistry']>,
     target: string,
-    allowBareExistingDir = false
+    allowBareExistingDir = false,
+    networkTransport = false
 ): string | undefined {
     const byKey =
         findCanonicalRegistryKey(target, registry) ??
@@ -74,6 +75,7 @@ function findMatchedRegistryKey(
     if (byKey !== undefined) return byKey
     const trimmed = target.trim()
     if (trimmed === '..') return undefined
+    if (networkTransport && !isCrossPlatformAbsolutePath(trimmed)) return undefined
     const allowCwdMatch = isPathLikeGitTarget(target)
         ? fs.existsSync(target)
         : allowBareExistingDir && fs.existsSync(target)
@@ -81,6 +83,37 @@ function findMatchedRegistryKey(
     return Object.entries(registry).find(
         ([, entry]) => Boolean(entry.path) && cwdMatchesRegistryPath(entry.path, target)
     )?.[0]
+}
+
+export function assertAbsoluteGitTargetsOnNetworkTransport(
+    input: GitWorkingDirInput,
+    registry: ToolHandlerConfig['projectRegistry'],
+    config?: ToolHandlerConfig
+): void {
+    if (config?.runtime?.networkTransport !== true) return
+    if (input.cwd !== undefined) {
+        const trimmedCwd = input.cwd.trim()
+        if (trimmedCwd !== '') {
+            assertAbsoluteGitPathOnNetworkTransport(trimmedCwd, 'cwd', config)
+        }
+    }
+    const fields: [string, string | undefined][] = [
+        ['repo', input.repo],
+        ['repo_name', input.repo_name],
+        ['workspace_id', input.workspace_id],
+        ['workspaceId', input.workspaceId],
+    ]
+    for (const [fieldName, raw] of fields) {
+        if (typeof raw !== 'string') continue
+        const trimmed = raw.trim()
+        if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
+        const matched =
+            registry !== undefined &&
+            (findCanonicalRegistryKey(trimmed, registry) !== undefined || Object.hasOwn(registry, trimmed))
+        if (!matched && isPathLikeGitTarget(trimmed)) {
+            assertAbsoluteGitPathOnNetworkTransport(trimmed, fieldName, config)
+        }
+    }
 }
 
 export function assertConsistentGitScope(
@@ -282,11 +315,12 @@ export function getSanitizedGitEnv(): NodeJS.ProcessEnv {
 
 function normalizeGitTargetIdentity(
     raw: string,
-    registry: ToolHandlerConfig['projectRegistry']
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
 ): string {
     const trimmed = raw.trim()
     if (registry !== undefined) {
-        const matched = findMatchedRegistryKey(registry, trimmed)
+        const matched = findMatchedRegistryKey(registry, trimmed, false, networkTransport)
         if (matched !== undefined) return matched.toLowerCase()
     }
     const slug = trimmed.split(/[/\\]/).filter(Boolean).pop() ?? trimmed
@@ -299,15 +333,16 @@ function normalizeGitTargetIdentity(
 
 export function assertNoConflictingGitTargets(
     input: GitWorkingDirInput,
-    registry: ToolHandlerConfig['projectRegistry']
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
 ): void {
     const repoVal = input.repo?.trim()
     const repoNameVal = input.repo_name?.trim()
     if (
         repoVal !== undefined &&
         repoNameVal !== undefined &&
-        normalizeGitTargetIdentity(repoVal, registry) !==
-            normalizeGitTargetIdentity(repoNameVal, registry)
+        normalizeGitTargetIdentity(repoVal, registry, networkTransport) !==
+            normalizeGitTargetIdentity(repoNameVal, registry, networkTransport)
     ) {
         throw new ValidationError("Conflicting values provided for 'repo' and 'repo_name'.")
     }
@@ -326,7 +361,7 @@ export function assertNoConflictingGitTargets(
         if (typeof rawTarget !== 'string') continue
         const trimmed = rawTarget.trim()
         if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
-        const normalized = normalizeGitTargetIdentity(trimmed, registry)
+        const normalized = normalizeGitTargetIdentity(trimmed, registry, networkTransport)
         if (firstIdentity === undefined) {
             firstIdentity = normalized
         } else if (normalized !== firstIdentity) {
@@ -409,7 +444,8 @@ export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHan
         config?.runtime,
         config?.allowedIoRoots
     )
-    assertNoConflictingGitTargets(input, registry)
+    assertAbsoluteGitTargetsOnNetworkTransport(input, registry, config)
+    assertNoConflictingGitTargets(input, registry, config?.runtime?.networkTransport === true)
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()
     // [INVARIANT] Sentinel workspaces ('default', '*') never name a repository; fall through to project_number.

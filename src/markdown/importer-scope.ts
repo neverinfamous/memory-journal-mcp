@@ -16,6 +16,7 @@ import {
 } from '../handlers/tools/schemas/constants-and-primitives.js'
 import {
     findCanonicalRegistryKey,
+    sanitizeScopeConfigForNetwork,
 } from '../utils/workspace-resolver.js'
 import { resolveProjectContextWithRegistry } from '../utils/workspace-resolver-pure.js'
 import { effectiveWorkspace } from '../database/workspace-scope.js'
@@ -131,9 +132,10 @@ export function resolveImportedFileContext(
         ...(effectiveInputWs !== undefined ? { workspace_id: effectiveInputWs } : {}),
         ...(rawProjectNumber !== undefined ? { project_number: rawProjectNumber } : {}),
     }
+    const scopedConfig = sanitizeScopeConfigForNetwork(options.config, options.config?.runtime)
     const resolved = resolveProjectContextWithRegistry(
         resolutionInput,
-        options.config,
+        scopedConfig,
         effectiveRegistry
     )
     const paired = pairStoredScope(resolved.workspaceId, resolved.projectNumber, effectiveRegistry)

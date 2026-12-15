@@ -216,10 +216,13 @@ function estimateCollectionByteBounds(
         }
     }
     if (utilTypes.isRegExp(val)) {
+        const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget)
+        if (expando.abort !== undefined) return expando.abort
         const src: unknown = regExpSourceDesc?.get?.call(val)
         seen.delete(val)
+        const baseLower = typeof src === 'string' ? Buffer.byteLength(src, 'utf-8') + 2 : 2
         return {
-            lowerBytes: typeof src === 'string' ? Buffer.byteLength(src, 'utf-8') + 2 : 2,
+            lowerBytes: baseLower + expando.lowerBytes,
             exactBytes: null,
         }
     }

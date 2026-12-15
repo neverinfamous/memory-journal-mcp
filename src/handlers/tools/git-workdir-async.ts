@@ -16,9 +16,11 @@ import {
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
 import {
     assertAbsoluteGitPathOnNetworkTransport,
+    assertAbsoluteGitTargetsOnNetworkTransport,
     assertNonBlankGitTargetFields,
     buildAllowedGitRoots,
     formatRegisteredReposHint,
+    isCrossPlatformAbsolutePath,
     isPathLikeGitTarget,
     parseGitProjectNumber,
     type GitWorkingDirInput,
@@ -46,7 +48,8 @@ async function hasGitAncestorAsync(dir: string): Promise<boolean> {
 async function findMatchedRegistryKeyAsync(
     registry: NonNullable<ToolHandlerConfig['projectRegistry']>,
     target: string,
-    allowBareExistingDir = false
+    allowBareExistingDir = false,
+    networkTransport = false
 ): Promise<string | undefined> {
     const byKey =
         findCanonicalRegistryKey(target, registry) ??
@@ -54,6 +57,7 @@ async function findMatchedRegistryKeyAsync(
     if (byKey !== undefined) return byKey
     const trimmed = target.trim()
     if (trimmed === '..') return undefined
+    if (networkTransport && !isCrossPlatformAbsolutePath(trimmed)) return undefined
     const allowCwdMatch = (isPathLikeGitTarget(target) || allowBareExistingDir)
         ? await pathExistsAsync(target)
         : false
@@ -321,11 +325,12 @@ async function resolveFallbackGitCwdAsync(
 
 async function normalizeGitTargetIdentityAsync(
     raw: string,
-    registry: ToolHandlerConfig['projectRegistry']
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
 ): Promise<string> {
     const trimmed = raw.trim()
     if (registry !== undefined) {
-        const matched = await findMatchedRegistryKeyAsync(registry, trimmed)
+        const matched = await findMatchedRegistryKeyAsync(registry, trimmed, false, networkTransport)
         if (matched !== undefined) return matched.toLowerCase()
     }
     const slug = trimmed.split(/[/\\]/).filter(Boolean).pop() ?? trimmed
@@ -338,15 +343,16 @@ async function normalizeGitTargetIdentityAsync(
 
 async function assertNoConflictingGitTargetsAsync(
     input: GitWorkingDirInput,
-    registry: ToolHandlerConfig['projectRegistry']
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
 ): Promise<void> {
     const repoVal = input.repo?.trim()
     const repoNameVal = input.repo_name?.trim()
     if (
         repoVal !== undefined &&
         repoNameVal !== undefined &&
-        (await normalizeGitTargetIdentityAsync(repoVal, registry)) !==
-            (await normalizeGitTargetIdentityAsync(repoNameVal, registry))
+        (await normalizeGitTargetIdentityAsync(repoVal, registry, networkTransport)) !==
+            (await normalizeGitTargetIdentityAsync(repoNameVal, registry, networkTransport))
     ) {
         throw new ValidationError("Conflicting values provided for 'repo' and 'repo_name'.")
     }
@@ -366,7 +372,7 @@ async function assertNoConflictingGitTargetsAsync(
         const trimmed = rawTarget.trim()
         if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
         // eslint-disable-next-line no-await-in-loop -- sequential validation of at most 4 alias strings
-        const normalized = await normalizeGitTargetIdentityAsync(trimmed, registry)
+        const normalized = await normalizeGitTargetIdentityAsync(trimmed, registry, networkTransport)
         if (firstIdentity === undefined) {
             firstIdentity = normalized
         } else if (normalized !== firstIdentity) {
@@ -385,7 +391,8 @@ export async function resolveGitWorkingDirAsync(
         config?.runtime,
         config?.allowedIoRoots
     )
-    await assertNoConflictingGitTargetsAsync(input, registry)
+    assertAbsoluteGitTargetsOnNetworkTransport(input, registry, config)
+    await assertNoConflictingGitTargetsAsync(input, registry, config?.runtime?.networkTransport === true)
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()
     const target =
