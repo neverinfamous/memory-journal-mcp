@@ -193,9 +193,13 @@ function estimateCollectionByteBounds(
             seen.delete(val)
             return { lowerBytes: 0, exactBytes: null, overElements: true }
         }
+        const rawBytes = Buffer.byteLength(prim, 'utf-8')
+        if (rawBytes + 2 > limitBytes) {
+            seen.delete(val)
+            return { lowerBytes: rawBytes + 2, exactBytes: null }
+        }
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, undefined, prim.length)
         if (expando.abort !== undefined) return expando.abort
-        const rawBytes = Buffer.byteLength(prim, 'utf-8')
         const totalLower = rawBytes + 2 + expando.lowerBytes
         seen.delete(val)
         return {
@@ -364,10 +368,15 @@ export function estimateSerializedByteBounds(
             seen.delete(val)
             return { lowerBytes: 0, exactBytes: null, overElements: true }
         }
+        const baseLower = Math.max(2, bufferBytes)
+        if (baseLower > limitBytes) {
+            seen.delete(val)
+            return { lowerBytes: baseLower, exactBytes: null }
+        }
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, undefined, typedLen)
         if (expando.abort !== undefined) return expando.abort
         seen.delete(val)
-        const totalLower = Math.max(2, bufferBytes) + expando.lowerBytes
+        const totalLower = baseLower + expando.lowerBytes
         return {
             lowerBytes: totalLower,
             exactBytes:

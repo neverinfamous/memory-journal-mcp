@@ -9,6 +9,7 @@ import { queryNeighborSummariesForEntries } from '../../src/database/sqlite-adap
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
 import { buildSandboxUserContext } from '../../src/handlers/tools/codemode/sandbox-user-context.js'
+import { activeProjectRegistry } from '../../src/utils/write-scope.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import type { ToolContext } from '../../src/types/index.js'
 
@@ -78,6 +79,20 @@ describe('Pass 181 Performance Audit Invariants', () => {
                 const nonAdmin2 = buildSandboxUserContext({ code: 'return 2' }, mixedCtx, 1, 1, 'alpha')
                 expect(nonAdmin1.projectRegistry?.['alpha']?.path).toBe('<registered>')
                 expect(nonAdmin1.projectRegistry).toBe(nonAdmin2.projectRegistry)
+
+                // P3-C1: activeProjectRegistry caches filtered frozen registry on networkTransport
+                const wsScope1 = activeProjectRegistry(mixedReg, {
+                    runtime: { networkTransport: true },
+                    allowedIoRoots: [tmpDir],
+                })
+                const wsScope2 = activeProjectRegistry(mixedReg, {
+                    runtime: { networkTransport: true },
+                    allowedIoRoots: [tmpDir],
+                })
+                expect(wsScope1?.['alpha']).toBeDefined()
+                expect(wsScope1?.['blocked']).toBeUndefined()
+                expect(Object.isFrozen(wsScope1)).toBe(true)
+                expect(wsScope1).toBe(wsScope2)
             } finally {
                 fs.rmSync(outsideDir, { recursive: true, force: true })
             }
