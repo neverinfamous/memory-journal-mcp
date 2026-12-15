@@ -34,8 +34,6 @@ import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { fenceKanbanStatus } from '../tools/github/fencing-helpers.js'
 
-// Resource API Limits
-
 /** Max open issues to fetch for resource views (token efficiency) */
 const RESOURCE_ISSUE_LIMIT = 5
 /** Max open PRs to fetch for resource views (token efficiency) */

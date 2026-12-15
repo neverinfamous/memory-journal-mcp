@@ -253,7 +253,6 @@ export const adminPruneOptionsSchema = pruningOptionsSchema
     .extend(workspaceOptionsSchema.shape)
     .extend(outputOptionsSchema.shape)
     .extend({
-        // Specific overrides from prune command
         archiveOlderThanDays: safeCoerceNonNegativeInt.pipe(z.number().max(36_500).optional()),
         pruneOlderThanDays: safeCoerceNonNegativeInt.pipe(z.number().max(36_500).optional()),
         hardDeleteOlderThanDays: safeCoerceNonNegativeInt.pipe(z.number().max(36_500).optional()),

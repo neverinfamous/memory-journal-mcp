@@ -37,7 +37,6 @@ export async function serveAction(options: z.infer<typeof serveSchema>, command:
         // Validation error is recorded once by buildServerOptions via parseLogLevelOption.
     }
 
-    // Validate against default placeholder secrets
     const sensitiveEnvVars = ['GITHUB_TOKEN', 'MCP_AUTH_TOKEN', 'OAUTH_ISSUER', 'OAUTH_JWKS_URI']
     for (const envVar of sensitiveEnvVars) {
         const envValue = process.env[envVar]

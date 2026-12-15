@@ -248,7 +248,6 @@ export function createProgram(): Command {
         .description('Project context management for AI-assisted development')
         .version(VERSION)
         .configureOutput({
-            // Ensure error messages strictly go to stderr to maintain stdout discipline
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
                 const redacted = formatCliError(str)

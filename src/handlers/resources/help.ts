@@ -111,7 +111,6 @@ async function handleHelpRootResource(
         const existing = groups.get(tool.group)
         if (existing) {
             existing.names.push(tool.name)
-            // A group is read-only only if ALL its tools are read-only
             if (!tool.annotations?.readOnlyHint) existing.readOnly = false
         } else {
             groups.set(tool.group, {

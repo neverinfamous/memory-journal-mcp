@@ -25,8 +25,6 @@ export {
     type TeamContext,
 } from './team-and-graph-context.js'
 
-// Journal Context
-
 /** Content preview length for briefing entry summaries */
 const PREVIEW_LENGTH = 120
 
