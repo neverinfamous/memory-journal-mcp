@@ -119,7 +119,5 @@ export function serializeAuditMatchersCacheKey(
         .filter((k) => !MATCHER_PROTO_KEYS.has(k))
         .sort()
     if (keys.length === 0) return ''
-    return keys
-        .map((k) => `${k}=${(matchers[k] ?? []).join('|')}`)
-        .join(';')
+    return JSON.stringify(keys.map((k) => [k, matchers[k] ?? []]))
 }

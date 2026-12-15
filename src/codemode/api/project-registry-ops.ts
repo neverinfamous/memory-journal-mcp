@@ -253,7 +253,14 @@ export function createRegisterProjectFn(
         if (conflict !== undefined) {
             return registryFail(conflict, 'CONFLICT', 'conflict', true)
         }
-        const entry: Record<string, unknown> = { path: resolveCanonicalDirPath(absolutePath) }
+        const existingEntry =
+            Object.hasOwn(visibleRegistry, name) && isRecord(visibleRegistry[name])
+                ? visibleRegistry[name]
+                : undefined
+        const entry: Record<string, unknown> = {
+            ...(existingEntry ?? {}),
+            path: resolveCanonicalDirPath(absolutePath),
+        }
         if (projectNumber !== undefined) entry['project_number'] = projectNumber
         const nextVisibleRegistry = { ...visibleRegistry, [name]: entry }
         const persistErr = validateAndPersistRegistryMutation({
