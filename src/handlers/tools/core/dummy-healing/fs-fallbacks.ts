@@ -29,7 +29,7 @@ function normalizeStrippedArgs(params: unknown): Record<string, unknown> {
     const raw = isRecord(params) ? params : {}
     const rawArgs: Record<string, unknown> = { ...raw }
     for (const [k, v] of Object.entries(raw)) {
-        const stripped = k.replace(/^_+/, '')
+        const stripped = k.startsWith('_') && !k.startsWith('__') ? k.slice(1) : k
         if (stripped.length > 0 && rawArgs[stripped] === undefined) rawArgs[stripped] = v
     }
     return rawArgs

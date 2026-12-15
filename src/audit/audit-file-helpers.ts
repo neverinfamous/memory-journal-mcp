@@ -379,10 +379,11 @@ function resolveTargetMemoryUri(
     args: unknown,
     canTargetResource: boolean,
     sensitiveTarget: string | undefined,
-    isNamedProj: boolean
+    isNamedProj: boolean,
+    agentHealing: boolean
 ): string | undefined {
     if (toolName === 'get_entry_by_id') {
-        return extractEntryToResourceRewriteTarget(toolName, args)
+        return extractEntryToResourceRewriteTarget(toolName, args, agentHealing)
     }
     const allowBareBriefing = !isNamedProj && resourceFallbackToolNames.has(toolName)
     const rawArgUri =
@@ -412,7 +413,14 @@ export function resolveToolCallAuditScope(
         return extractAuditScopeFromPromptArgs(resolvePromptDispatchTargetName(toolName, args), args, reqCtx, runtime, mode)
     }
     const isNamedProj = isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
-    const uriTarget = resolveTargetMemoryUri(toolName, args, canTargetResource, sensitiveTarget, isNamedProj)
+    const uriTarget = resolveTargetMemoryUri(
+        toolName,
+        args,
+        canTargetResource,
+        sensitiveTarget,
+        isNamedProj,
+        reqCtx?.agentHealing !== false
+    )
     if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime, false, toolName)
     const uriDetails = extractAuditScopeFromUriDetails(uriTarget)
     const uriScope = uriDetails.scope

@@ -13,6 +13,8 @@ import {
     tryPromptAndResourceFallbacks,
 } from './call-interceptor-helpers.js'
 import { isAutonomousShimBlockedByFilter } from '../../../handlers/tools/dummy-filter-helpers.js'
+import { findBlockedSecondaryToolTarget } from '../../../handlers/tools/call-guards.js'
+import type { FallbackAccessTarget } from './fallback-interceptors.js'
 import type { PromptDefinition } from '../../registration.js'
 import { logAgentIssue } from '../../../utils/issue-logger.js'
 import type { ServerContext, ServerOptions } from '../types.js'
@@ -103,13 +105,21 @@ function buildToolNotFoundErrorPayload(
 function resolveBlockedShimResponse(
     requestedTool: string,
     promptTargetName: string | undefined,
+    accessTargets: FallbackAccessTarget[] | undefined,
     context: ServerContext
 ): unknown {
     const liveConfig = context.configManager.getConfig()
     const activeFilter = liveConfig.toolFilterConfig
+    if (activeFilter === null || activeFilter === undefined) return undefined
+    const secondaryBlocked = findBlockedSecondaryToolTarget(
+        requestedTool,
+        accessTargets,
+        activeFilter,
+        true,
+        liveConfig.codemodeInternalFullAccess === true
+    )
+    if (secondaryBlocked !== undefined) return formatTokenEstimatedError(secondaryBlocked, true)
     if (
-        activeFilter === null ||
-        activeFilter === undefined ||
         !isAutonomousShimBlockedByFilter(
             requestedTool,
             promptTargetName,
@@ -157,7 +167,12 @@ export async function handleUnknownTool(
             )
             const promptTargetName =
                 matchingPrompt?.name ?? accessTargets?.find((t) => t.targetType === 'prompt')?.targetName
-            const blockedResponse = resolveBlockedShimResponse(requestedTool, promptTargetName, context)
+            const blockedResponse = resolveBlockedShimResponse(
+                requestedTool,
+                promptTargetName,
+                accessTargets,
+                context
+            )
             if (blockedResponse !== undefined) return blockedResponse
             const fallbackResponse = await runFallbackWithInterceptors(
                 auditTargetName,

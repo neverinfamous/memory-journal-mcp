@@ -219,23 +219,27 @@ export class ConfigManager extends EventEmitter {
                 }
             )
             if (persistError !== undefined) {
+                const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
                 this.state = plan.fallbackInMemoryState
-                this.currentSnapshot = deriveEffectiveConfig(this.state)
+                this.currentSnapshot = nextSnapshot
                 this.emit('changed', this.currentSnapshot.dynamicConfig)
                 return persistError
             }
-            this.state =
+            const nextState =
                 protectedDiskScope !== undefined
                     ? planRuntimeUpdate(this.state, newConfig, persist, options, protectedDiskScope)
                           .optimisticPersistedState
                     : plan.optimisticPersistedState
-            this.currentSnapshot = deriveEffectiveConfig(this.state)
+            const nextSnapshot = deriveEffectiveConfig(nextState)
+            this.state = nextState
+            this.currentSnapshot = nextSnapshot
             this.emit('changed', this.currentSnapshot.dynamicConfig)
             return undefined
         }
 
+        const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
         this.state = plan.fallbackInMemoryState
-        this.currentSnapshot = deriveEffectiveConfig(this.state)
+        this.currentSnapshot = nextSnapshot
         this.emit('changed', this.currentSnapshot.dynamicConfig)
         return undefined
     }

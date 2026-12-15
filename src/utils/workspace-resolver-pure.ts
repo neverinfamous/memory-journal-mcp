@@ -301,10 +301,11 @@ function getCachedCwdMatch(
 
 function createRegisteredCwdLookup(
     registry: RegistryMap,
-    runtime: WorkspaceResolverPureConfig['runtime']
+    runtime: WorkspaceResolverPureConfig['runtime'],
+    suppressCwd = false
 ): () => ResolvedContext | undefined {
     // [BOUNDARY] Over HTTP/stateless transports `process.cwd()` belongs to the host server, not the caller.
-    if (runtime?.networkTransport === true) {
+    if (suppressCwd || runtime?.networkTransport === true) {
         return (): undefined => undefined
     }
     let computed = false
@@ -329,7 +330,8 @@ function createRegisteredCwdLookup(
 export function resolveProjectContextWithRegistry(
     input: ResolutionInput,
     config?: WorkspaceResolverPureConfig,
-    fallbackRegistry?: Record<string, RegistryEntry>
+    fallbackRegistry?: Record<string, RegistryEntry>,
+    suppressCwd = false
 ): ResolvedContext {
     const registry = config?.projectRegistry ?? fallbackRegistry
     const rawWorkspaceId = input.workspace_id
@@ -358,7 +360,7 @@ export function resolveProjectContextWithRegistry(
             ? undefined
             : trimmedWorkspaceId
 
-    const getRegisteredCwd = createRegisteredCwdLookup(registry, config?.runtime)
+    const getRegisteredCwd = createRegisteredCwdLookup(registry, config?.runtime, suppressCwd)
 
     if (sanitizedWorkspaceId !== undefined) {
         return (

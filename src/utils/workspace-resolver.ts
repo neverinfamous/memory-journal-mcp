@@ -274,7 +274,8 @@ export function resolveProjectContext(
     return resolveProjectContextWithRegistry(
         input,
         scopedConfig,
-        isNetwork ? undefined : effectiveRegistry
+        isNetwork ? undefined : effectiveRegistry,
+        isNetwork
     )
 }
 
