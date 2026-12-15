@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { extractMemoryUriFromFileViewArgs, extractSensitiveTargetFromArgs } from '../../src/audit/audit-filter-helpers.js'
 import { extractAuditScopeFromUriDetails, hasUriScopeFallbackSuppression } from '../../src/audit/audit-query-helpers.js'
 import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/index.js'
 import { handleViewFile } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
+import { resolvePromptOrResourceAccessTargets } from '../../src/server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import { handleUnknownTool } from '../../src/server/mcp-server/tool-registration/call-unknown-fallback.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
@@ -117,5 +119,35 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
         )
         expect(scope.workspaceId).toBe('memory-journal-mcp')
         expect(scope.projectNumber).toBe(5)
+    })
+
+    it('F1-D2: extractMemoryUriFromFileViewArgs matches handleViewFile primary string precedence and blocks decoy memory:// bypass', () => {
+        const decoyArgs = { path: '/allowed/root/secret.txt', file: 'memory://briefing' }
+        expect(extractMemoryUriFromFileViewArgs(decoyArgs)).toBeUndefined()
+        expect(
+            extractSensitiveTargetFromArgs('view_file', {
+                path: '/allowed/root/secret.txt',
+                file: 'memory://audit',
+            })
+        ).toBeUndefined()
+        expect(
+            resolvePromptOrResourceAccessTargets('view_file', decoyArgs, undefined, [], true)
+        ).toBeUndefined()
+
+        expect(
+            extractMemoryUriFromFileViewArgs({ path: '   ', file: 'memory://briefing' })
+        ).toBeUndefined()
+        expect(
+            extractMemoryUriFromFileViewArgs({
+                path: null,
+                _path: 'memory://briefing',
+                file: '/allowed/root/secret.txt',
+            })
+        ).toBeUndefined()
+
+        expect(extractMemoryUriFromFileViewArgs({ _path: 'memory://briefing' })).toBe(
+            'memory://briefing'
+        )
+        expect(extractMemoryUriFromFileViewArgs({ path: 'memory://audit' })).toBe('memory://audit')
     })
 })

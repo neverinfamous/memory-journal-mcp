@@ -186,12 +186,18 @@ const FILE_VIEW_URI_KEYS = [
     'absolute_path', 'AbsolutePath', 'file', 'File', 'filename', 'file_name', 'fileName',
 ] as const
 
-/** Extract a `memory://` resource URI from file-view fallback tool arguments (including `_`-prefixed keys). */
+/** Extract a `memory://` resource URI from file-view fallback tool arguments (matching `handleViewFile`'s primary string precedence). */
 export function extractMemoryUriFromFileViewArgs(toolArgs: Record<string, unknown>): string | undefined {
     for (const key of FILE_VIEW_URI_KEYS) {
-        const direct = toolArgs[key] ?? toolArgs[`_${key}`]
-        if (typeof direct === 'string' && /^memory:\/\//i.test(direct.trim())) {
-            return direct.trim()
+        const direct =
+            Object.hasOwn(toolArgs, key) && toolArgs[key] !== undefined
+                ? toolArgs[key]
+                : Object.hasOwn(toolArgs, `_${key}`)
+                  ? toolArgs[`_${key}`]
+                  : undefined
+        if (typeof direct === 'string') {
+            const trimmed = direct.trim()
+            return /^memory:\/\//i.test(trimmed) ? trimmed : undefined
         }
     }
     return undefined
