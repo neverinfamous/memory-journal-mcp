@@ -14,7 +14,11 @@ import {
     type CoreKindStatsAccumulator,
     type PrecomputedSuppScore,
 } from './audit-trust-summary.js'
-import { matchesScopePaths, walkInvertedFileTouches } from './audit-trust-ancestry-index.js'
+import {
+    matchesScopePaths,
+    scopePathsHasWildcard,
+    walkInvertedFileTouches,
+} from './audit-trust-ancestry-index.js'
 
 export function resolveEffectiveAuditProfile(configured?: readonly string[]): string[] {
     const filtered: string[] = []
@@ -180,7 +184,7 @@ export function isDomainRelevantTouch(
     if (customMatchers !== undefined && Object.hasOwn(customMatchers, auditKind)) {
         const prefixes = customMatchers[auditKind]
         if (prefixes !== undefined) {
-            return prefixes.some((prefix) => scopePathCoversFile(prefix, filePath))
+            return matchesScopePaths(prefixes, filePath)
         }
     }
     if (auditKind === 'doc-audit') {
@@ -190,7 +194,7 @@ export function isDomainRelevantTouch(
         ? DOMAIN_PATH_MATCHERS[auditKind]
         : undefined
     if (matcher !== undefined) return matcher(filePath)
-    return scopePaths.some((sp) => scopePathCoversFile(sp, filePath))
+    return matchesScopePaths(scopePaths, filePath)
 }
 
 export function lookupRunIdx(
@@ -275,7 +279,7 @@ export function runCoversCriticalTargetForFile(
     pendingModifiedSet: ReadonlySet<string>,
     index?: AncestryIndex
 ): boolean {
-    if (run.scopePaths.includes('*')) return true
+    if (scopePathsHasWildcard(run.scopePaths)) return true
     const runIdx = lookupRunIdx(snapshot, run.headSha, index)
     if (runIdx < 0) return runCoversFilePath(run, filePath)
     const preTruncated = index !== undefined && index.earliestTruncatedIdx < runIdx
@@ -351,10 +355,10 @@ export function isCriticalRunSuperseded(
     newerClearRuns: readonly Pick<AuditRunRecord, 'scopePaths'>[]
 ): boolean {
     if (newerClearRuns.length === 0) return false
-    if (newerClearRuns.some((nr) => nr.scopePaths.includes('*'))) return true
-    if (critRun.scopePaths.includes('*')) return false
+    if (newerClearRuns.some((nr) => scopePathsHasWildcard(nr.scopePaths))) return true
+    if (scopePathsHasWildcard(critRun.scopePaths)) return false
     return critRun.scopePaths.every((sp) =>
-        newerClearRuns.some((nr) => nr.scopePaths.some((nsp) => scopePathCoversFile(nsp, sp)))
+        newerClearRuns.some((nr) => matchesScopePaths(nr.scopePaths, sp))
     )
 }
 

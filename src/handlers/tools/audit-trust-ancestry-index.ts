@@ -136,17 +136,28 @@ export function walkInvertedFileTouches(
     return { trackedPath, semanticTouches }
 }
 
-const SCOPE_PATHS_INDEX_CACHE = new WeakMap<
-    readonly string[],
-    { hasWildcard: boolean; scopeSet: ReadonlySet<string> }
->()
+interface ScopePathsIndex {
+    hasWildcard: boolean
+    scopeSet: ReadonlySet<string>
+}
 
-export function matchesScopePaths(scopePaths: readonly string[], filePath: string): boolean {
+const SCOPE_PATHS_INDEX_CACHE = new WeakMap<readonly string[], ScopePathsIndex>()
+
+function getScopePathsIndex(scopePaths: readonly string[]): ScopePathsIndex {
     let cached = SCOPE_PATHS_INDEX_CACHE.get(scopePaths)
     if (cached === undefined) {
         cached = { hasWildcard: scopePaths.includes('*'), scopeSet: new Set(scopePaths) }
         SCOPE_PATHS_INDEX_CACHE.set(scopePaths, cached)
     }
+    return cached
+}
+
+export function scopePathsHasWildcard(scopePaths: readonly string[]): boolean {
+    return getScopePathsIndex(scopePaths).hasWildcard
+}
+
+export function matchesScopePaths(scopePaths: readonly string[], filePath: string): boolean {
+    const cached = getScopePathsIndex(scopePaths)
     if (cached.hasWildcard || cached.scopeSet.has(filePath)) return true
     let idx = filePath.indexOf('/')
     while (idx !== -1) {
