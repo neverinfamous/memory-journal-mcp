@@ -5,11 +5,19 @@
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { AncestryCommitRecord } from './audit-trust-git.js'
 
+export interface FileCommitTouch {
+    readonly commitIdx: number
+    readonly nonSemantic: boolean
+    readonly oldFile: string | undefined
+}
+
 export interface AncestryIndex {
     readonly commitIdxBySha: Map<string, number>
     readonly shortShaIdxCache: Map<string, number>
     readonly touchedFiles: Set<string>
     readonly commitFileMaps: Map<string, string | undefined>[]
+    readonly fileTouches: Map<string, FileCommitTouch[]>
+    readonly renamedFiles: Set<string>
     readonly earliestTruncatedIdx: number
 }
 
@@ -61,22 +69,69 @@ export function buildAncestryIndex(
     }
     const touchedFiles = new Set<string>()
     const commitFileMaps: Map<string, string | undefined>[] = []
+    const fileTouches = new Map<string, FileCommitTouch[]>()
+    const renamedFiles = new Set<string>()
     let earliestTruncatedIdx = Number.POSITIVE_INFINITY
     for (let i = 0; i < maxRunIdx; i++) {
         const commit = commits[i]
         const fileMap = new Map<string, string | undefined>()
-        if (commit !== undefined) {
-            if (commit.isFilesTruncated && earliestTruncatedIdx === Number.POSITIVE_INFINITY) {
-                earliestTruncatedIdx = i
+        commitFileMaps.push(fileMap)
+        if (commit === undefined) continue
+        if (commit.isFilesTruncated && earliestTruncatedIdx === Number.POSITIVE_INFINITY) {
+            earliestTruncatedIdx = i
+        }
+        for (const f of commit.files) {
+            touchedFiles.add(f.file)
+            if (fileMap.has(f.file)) continue
+            fileMap.set(f.file, f.oldFile)
+            const touch: FileCommitTouch = {
+                commitIdx: i,
+                nonSemantic: commit.nonSemantic,
+                oldFile: f.oldFile,
             }
-            for (const f of commit.files) {
-                if (!fileMap.has(f.file)) {
-                    fileMap.set(f.file, f.oldFile)
-                }
-                touchedFiles.add(f.file)
+            const list = fileTouches.get(f.file)
+            if (list !== undefined) list.push(touch)
+            else fileTouches.set(f.file, [touch])
+            if (f.oldFile !== undefined && f.oldFile !== '') {
+                renamedFiles.add(f.file)
             }
         }
-        commitFileMaps.push(fileMap)
     }
-    return { commitIdxBySha, shortShaIdxCache, touchedFiles, commitFileMaps, earliestTruncatedIdx }
+    return {
+        commitIdxBySha,
+        shortShaIdxCache,
+        touchedFiles,
+        commitFileMaps,
+        fileTouches,
+        renamedFiles,
+        earliestTruncatedIdx,
+    }
+}
+
+export function walkInvertedFileTouches(
+    filePath: string,
+    runIdx: number,
+    index: AncestryIndex,
+    initialSemanticTouches = 0
+): { trackedPath: string; semanticTouches: number } {
+    let trackedPath = filePath
+    let semanticTouches = initialSemanticTouches
+    let curIdx = 0
+    while (curIdx < runIdx) {
+        const touches = index.fileTouches.get(trackedPath)
+        if (touches === undefined) break
+        let renamed = false
+        for (const t of touches) {
+            if (t.commitIdx < curIdx || t.commitIdx >= runIdx) continue
+            if (!t.nonSemantic && !trackedPath.endsWith('.md')) semanticTouches++
+            if (t.oldFile !== undefined && t.oldFile !== '') {
+                trackedPath = t.oldFile
+                curIdx = t.commitIdx + 1
+                renamed = true
+                break
+            }
+        }
+        if (!renamed) break
+    }
+    return { trackedPath, semanticTouches }
 }

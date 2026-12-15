@@ -14,6 +14,7 @@ import {
     type CoreKindStatsAccumulator,
     type PrecomputedSuppScore,
 } from './audit-trust-summary.js'
+import { walkInvertedFileTouches } from './audit-trust-ancestry-index.js'
 
 export function resolveEffectiveAuditProfile(configured?: readonly string[]): string[] {
     const filtered: string[] = []
@@ -78,24 +79,45 @@ export function resolveTargetFiles(
         return Array.from(snapshot.headTreeFiles).sort()
     }
     const matched = new Set<string>()
+    const prefixSet = new Set<string>()
     for (const qp of queryPaths) {
         if (qp === '*') {
             for (const tf of snapshot.headTreeFiles) matched.add(tf)
-            continue
-        }
-        if (snapshot.headTreeFiles.has(qp)) {
+        } else if (snapshot.headTreeFiles.has(qp)) {
             matched.add(qp)
-            continue
+        } else {
+            prefixSet.add(qp)
         }
-        const dirPrefix = `${qp}/`
-        let hitInHead = false
+    }
+    if (prefixSet.size === 1) {
+        const [single] = prefixSet
+        if (single !== undefined) {
+            const dirPrefix = `${single}/`
+            let hit = false
+            for (const tf of snapshot.headTreeFiles) {
+                if (tf.startsWith(dirPrefix)) {
+                    matched.add(tf)
+                    hit = true
+                }
+            }
+            if (!hit) matched.add(single)
+        }
+    } else if (prefixSet.size > 1) {
+        const hitPrefixes = new Set<string>()
         for (const tf of snapshot.headTreeFiles) {
-            if (tf.startsWith(dirPrefix)) {
-                matched.add(tf)
-                hitInHead = true
+            let idx = tf.indexOf('/')
+            while (idx !== -1) {
+                const seg = tf.slice(0, idx)
+                if (prefixSet.has(seg)) {
+                    matched.add(tf)
+                    hitPrefixes.add(seg)
+                }
+                idx = tf.indexOf('/', idx + 1)
             }
         }
-        if (!hitInHead) matched.add(qp)
+        for (const qp of prefixSet) {
+            if (!hitPrefixes.has(qp)) matched.add(qp)
+        }
     }
     return Array.from(matched).sort()
 }
@@ -221,6 +243,10 @@ export function walkTrackedPathAndTouches(
     let semanticTouches = pendingModifiedSet.has(filePath) && !filePath.endsWith('.md') ? 1 : 0
     if (index !== undefined && !index.touchedFiles.has(filePath)) {
         return { trackedPath, semanticTouches, truncated: false }
+    }
+    if (index !== undefined && index.earliestTruncatedIdx >= runIdx) {
+        const walked = walkInvertedFileTouches(filePath, runIdx, index, semanticTouches)
+        return { trackedPath: walked.trackedPath, semanticTouches: walked.semanticTouches, truncated: false }
     }
     for (let i = 0; i < runIdx; i++) {
         const commit = snapshot.commits[i]
@@ -373,13 +399,9 @@ export function fileExistedAtCoveringRun(
 ): boolean {
     const runIdx = lookupRunIdx(snapshot, run.headSha, index)
     if (runIdx < 0 || index.earliestTruncatedIdx < runIdx) return false
-    let tracked = filePath
-    if (index.touchedFiles.has(filePath)) {
-        for (let i = 0; i < runIdx; i++) {
-            const oldFile = index.commitFileMaps[i]?.get(tracked)
-            if (oldFile !== undefined && oldFile !== '') tracked = oldFile
-        }
-    }
+    const tracked = index.renamedFiles.has(filePath)
+        ? walkInvertedFileTouches(filePath, runIdx, index).trackedPath
+        : filePath
     if (!runCoversFilePath(run, tracked)) return false
     return getRunTree(snapshot, run, runIdx)?.has(tracked) === true
 }

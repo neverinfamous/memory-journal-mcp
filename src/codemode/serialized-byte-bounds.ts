@@ -166,12 +166,20 @@ function estimateErrorByteBounds(
         const s: unknown = Reflect.get(val, field)
         if (typeof s === 'string') errLower += Buffer.byteLength(s, 'utf-8') + field.length + 4
     }
+    if (errLower > limitBytes) {
+        seen.delete(val)
+        return { lowerBytes: errLower, exactBytes: null }
+    }
     for (const extraField of ['cause', 'errors'] as const) {
         const extra: unknown = Reflect.get(val, extraField)
         if (extra !== undefined) {
             const sub = estimateSerializedByteBounds(extra, limitBytes, seen, depth + 1, elementBudget)
             if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
             errLower += sub.lowerBytes
+            if (errLower > limitBytes) {
+                seen.delete(val)
+                return { lowerBytes: errLower, exactBytes: null }
+            }
         }
     }
     const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, ERROR_HANDLED_KEYS)
@@ -333,6 +341,9 @@ export function estimateSerializedByteBounds(
     }
     if (val === null || val === undefined) return { lowerBytes: 4, exactBytes: 4 }
     if (typeof val === 'string') {
+        if (val.length + 2 > limitBytes) {
+            return { lowerBytes: val.length + 2, exactBytes: null }
+        }
         const rawBytes = utf8ByteLengthFast(val)
         return { lowerBytes: rawBytes + 2, exactBytes: rawBytes > limitBytes ? null : rawBytes * 6 + 2 }
     }
@@ -404,6 +415,7 @@ export function checkSerializedByteLimit(
 ): string | null {
     try {
         if (typeof val === 'string') {
+            if (val.length > limitBytes) return errorMsg
             return Buffer.byteLength(val, 'utf-8') > limitBytes ? errorMsg : null
         }
         if (
