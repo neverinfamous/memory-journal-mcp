@@ -129,8 +129,6 @@ export const TeamImportExternalSchemaMcp = z.object({
 
 const TeamImportExternalOutputSchema = TeamImportMarkdownOutputSchema
 
-// Tool Definitions
-
 async function executeTeamImportMarkdown(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,

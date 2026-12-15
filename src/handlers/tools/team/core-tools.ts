@@ -224,8 +224,6 @@ async function executeTeamCreateEntry(
     }
 }
 
-// Tool Definitions
-
 function executeTeamGetRecent(
     context: ToolContext,
     teamDb: NonNullable<ToolContext['teamDb']>,

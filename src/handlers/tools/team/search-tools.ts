@@ -167,8 +167,6 @@ function executeTeamSearchByDateRange(
     }
 }
 
-// Tool Definitions
-
 function executeTeamListDeletedEntries(
     context: ToolContext,
     teamDb: NonNullable<ToolContext['teamDb']>,

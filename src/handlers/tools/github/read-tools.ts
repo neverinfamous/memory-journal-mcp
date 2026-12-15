@@ -162,8 +162,6 @@ const GetGitHubPrInputSchema = z.object({
     truncate_body: z.preprocess(coerceIntString, z.number().int().min(0).max(100000)).optional().default(800),
 }).strict()
 
-// Tool Definitions
-
 async function executeGetGitHubIssues(context: ToolContext, params: unknown): Promise<unknown> {
     try {
         const input = GetGitHubListInputSchema.parse(params)

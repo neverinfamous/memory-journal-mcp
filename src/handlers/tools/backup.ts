@@ -87,8 +87,6 @@ const CleanupBackupsOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// Tool Definitions
-
 async function runLockedRestore(
     db: ToolContext['db'],
     config: ToolContext['config'],

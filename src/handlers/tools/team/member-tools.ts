@@ -50,8 +50,6 @@ function sanitizeMemberRecord<
     }
 }
 
-// Tool Definitions
-
 const UNSUPPORTED_MEMBER_RESPONSE = {
     success: false,
     error: 'Database adapter does not support team membership',

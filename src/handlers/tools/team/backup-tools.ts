@@ -20,8 +20,6 @@ import {
 import * as path from 'node:path'
 import { ADMIN_WRITE, READ_ONLY_SENSITIVE } from '../../../utils/annotations.js'
 
-// Tool Definitions
-
 async function executeTeamBackup(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,

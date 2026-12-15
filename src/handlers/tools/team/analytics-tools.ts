@@ -31,8 +31,6 @@ import {
 
 const INACTIVE_THRESHOLD_DAYS = 7
 
-// Tool Definitions
-
 function executeTeamGetStatistics(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,

@@ -21,8 +21,6 @@ function truncateCopilotCommentBody(body: string): string {
         : body
 }
 
-// Tool Definitions
-
 const GetCopilotReviewsInputSchema = z.object({
     ...githubScopeInputFields,
     pr_number: relaxedNumber().describe('Pull request number'),

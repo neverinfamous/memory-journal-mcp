@@ -172,7 +172,6 @@ const filteredToolsCache = new WeakMap<
         result: ToolRegistration[]
     }
 >()
-/** Typed empty map for safe fallback */
 const EMPTY_TOOL_MAP = new Map<string, ToolDefinition>()
 let cachedContextRefs: CachedToolContextRefs | null = null
 
