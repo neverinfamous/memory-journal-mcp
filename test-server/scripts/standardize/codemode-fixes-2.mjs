@@ -129,7 +129,7 @@ export function applyCodemodeFixes2(file, fixedContent) {
   if (file === 'test-cm-admin-projects.md') {
     fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
     fixedContent = fixedContent.replace(
-      /\/\/ Test code:\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n {2}name: 'test-codemode-project',\r?\n {2}absolute_path: '\/tmp\/test-codemode-project'\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,
+      /\/\/ Test code \(if ALLOWED_IO_ROOTS excludes \/tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root\):\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n {2}name: 'test-codemode-project',\r?\n {2}absolute_path: '\/tmp\/test-codemode-project',\r?\n {2}project_number: 99991\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,
       "// Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):\n// 1. Register project with audit_profile + audit_matchers\nconst register = await mj.admin.registerProject({\n  name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project',\n  project_number: 99991,\n  audit_profile: ['doc-audit'],\n  audit_matchers: { 'doc-audit': ['docs/'] }\n})\nconst pNum = register.project?.name"
     );
     fixedContent = fixedContent.replace(

@@ -29,11 +29,13 @@ Test project CRUD operations via Code Mode.
 
 ```javascript
 // Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):
-// 1. Register project
+// 1. Register project with audit_profile + audit_matchers
 const register = await mj.admin.registerProject({
   name: 'test-codemode-project',
   absolute_path: '/tmp/test-codemode-project',
-  project_number: 99991
+  project_number: 99991,
+  audit_profile: ['doc-audit'],
+  audit_matchers: { 'doc-audit': ['docs/'] }
 })
 const pNum = register.project?.name
 
