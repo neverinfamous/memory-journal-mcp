@@ -324,31 +324,29 @@ export function wrapToolHandlerWithInterceptors(
             config?.runtime,
             config?.allowedIoRoots
         )
-    const invokeWithRegistry = (args: unknown, effReg: ToolHandlerConfig['projectRegistry']): Promise<unknown> =>
+    const innerHandler = (args: unknown): Promise<unknown> =>
         Promise.resolve(handler(args)).then((res) => {
-            injectProjectNames(res, effReg)
+            injectProjectNames(res, getRequestContext()?.projectRegistry ?? resolveReg())
             return res
         })
     const metricsInstance = config?.runtime?.metrics
+    const metricsWrapped =
+        metricsInstance !== undefined
+            ? wrapWithMetrics(
+                  toolName,
+                  (args: Record<string, unknown>) => innerHandler(args),
+                  metricsInstance
+              )
+            : innerHandler
     const interceptor = config?.runtime?.auditInterceptor ?? null
+    const runIntercepted = (args: Record<string, unknown>): Promise<unknown> =>
+        interceptor !== null && interceptor !== undefined
+            ? interceptor.around(toolName, args, () => metricsWrapped(args))
+            : metricsWrapped(args)
 
     return async (params: unknown): Promise<unknown> => {
         const isNet = isEffectiveNetworkTransport(config?.runtime)
         const effReg = resolveReg()
-        const innerHandler = (args: unknown): Promise<unknown> => invokeWithRegistry(args, effReg)
-        const metricsWrapped =
-            metricsInstance !== undefined
-                ? wrapWithMetrics(
-                      toolName,
-                      (args: Record<string, unknown>) => innerHandler(args),
-                      metricsInstance
-                  )
-                : innerHandler
-        const runIntercepted = (args: Record<string, unknown>): Promise<unknown> =>
-            interceptor !== null && interceptor !== undefined
-                ? interceptor.around(toolName, args, () => metricsWrapped(args))
-                : metricsWrapped(args)
-
         if (!isRecord(params)) {
             return await runWithOptionalContext(false, effReg, isNet, () =>
                 invokeNonRecordIntercepted(toolName, params, innerHandler, config)

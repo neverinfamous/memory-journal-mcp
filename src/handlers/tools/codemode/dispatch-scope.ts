@@ -36,6 +36,7 @@ export interface DispatchParamContext {
     sessionId?: string | undefined
     rpcPinnedProject?: boolean | undefined
     deferSideEffects?: boolean | undefined
+    effectiveRegistry?: NonNullable<ToolContext['config']>['projectRegistry']
 }
 
 export function isDefaultWorkspaceName(value: unknown): boolean {
@@ -373,11 +374,9 @@ export async function normalizeDispatchParams(
     const finalParams = deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
     if (!isRecord(finalParams)) return { params: finalParams }
 
-    const reg = resolveEffectiveProjectRegistry(
-        sessionContext.config?.projectRegistry,
-        sessionContext.config?.runtime,
-        sessionContext.config?.allowedIoRoots
-    )
+    const cfg = sessionContext.config
+    const reg =
+        ctx.effectiveRegistry ?? resolveEffectiveProjectRegistry(cfg?.projectRegistry, cfg?.runtime, cfg?.allowedIoRoots)
     const isFreshFromNormalizer = consumeFreshNormalizedRecord(toolParams)
     const paramsObj =
         finalParams === toolParams && !isFreshFromNormalizer ? { ...finalParams } : finalParams

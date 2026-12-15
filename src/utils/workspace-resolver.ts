@@ -63,8 +63,15 @@ function isProjectRegistryEntryLike(val: unknown): val is ProjectRegistryEntry {
     )
 }
 
+const FROZEN_REGISTRY_RECORD_CACHE = new WeakMap<object, Record<string, ProjectRegistryEntry>>()
+
 function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEntry> | undefined {
     if (!isRecord(val)) return undefined
+    const isFrozen = Object.isFrozen(val)
+    if (isFrozen) {
+        const cached = FROZEN_REGISTRY_RECORD_CACHE.get(val)
+        if (cached !== undefined) return cached
+    }
     const out: Record<string, ProjectRegistryEntry> = {}
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
@@ -74,7 +81,9 @@ function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEn
             out[k] = entry
         }
     }
-    return Object.freeze(out)
+    const frozen = Object.freeze(out)
+    if (isFrozen) FROZEN_REGISTRY_RECORD_CACHE.set(val, frozen)
+    return frozen
 }
 
 function readFallbackLiveRegistry(runtime?: unknown): {

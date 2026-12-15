@@ -302,6 +302,7 @@ async function executeDispatcherCall(
             // [INVARIANT] Defer DB probes/side effects to `postRbacCheck()` so they execute only
             // after `validateRpcOverrideBounds` and `enforceTeamToolRbac` authorize the caller.
             deferSideEffects: true,
+            effectiveRegistry: reg,
         })
         if ('errorResult' in normalized) return normalized.errorResult
         const boundsErr = validateRpcOverrideBounds(tool, normalized.params, rpcOverrides, reg)

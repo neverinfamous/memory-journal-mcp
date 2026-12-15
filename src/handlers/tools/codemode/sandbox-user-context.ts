@@ -16,7 +16,10 @@ import {
 } from '../../../codemode/shared-context-parsers.js'
 import type { ProjectRegistryEntry, ToolContext, ToolDefinition } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
-import { sanitizeRegistryPathsForEgress } from '../admin/project-registry-merge.js'
+import {
+    sanitizeRegistryPathsForEgress,
+    shouldRedactNetworkProjectPaths,
+} from '../admin/project-registry-merge.js'
 import { getNonEmptyString, type ExecuteCodeInput } from './natural-language-synthesizer.js'
 import { firstNonBlankString } from './json-entry-scope.js'
 
@@ -88,8 +91,8 @@ function getCachedEgressSanitizedRegistry(
     rawEffReg: Record<string, ProjectRegistryEntry>,
     runtime: NonNullable<ToolContext['config']>['runtime']
 ): Record<string, ProjectRegistryEntry> {
-    if (runtime?.networkTransport !== true) {
-        return sanitizeRegistryPathsForEgress(rawEffReg, runtime)
+    if (!shouldRedactNetworkProjectPaths(runtime)) {
+        return rawEffReg
     }
     if (Object.isFrozen(rawEffReg)) {
         const cached = EGRESS_SANITIZED_REGISTRY_CACHE.get(rawEffReg)

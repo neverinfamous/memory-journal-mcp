@@ -432,9 +432,10 @@ export function scoreSuppSlotsForFile(
     pendingSet: ReadonlySet<string>,
     index: AncestryIndex,
     suppStats: ReadonlyMap<string, CoreKindStatsAccumulator>
-): { suppEarned: number; critical: boolean } {
+): { suppEarned: number; critical: boolean; matchedCoveringRun: boolean } {
     let suppEarned = 0
     let critical = false
+    let matchedCoveringRun = false
     for (const s of suppScores) {
         const stats = suppStats.get(s.slug)
         const activeCrit = findActiveCriticalCandidateForFile(
@@ -446,6 +447,7 @@ export function scoreSuppSlotsForFile(
         )
         if (activeCrit !== undefined) {
             critical = true
+            matchedCoveringRun = true
             recordKindStatMatch(stats, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
             continue
         }
@@ -453,10 +455,11 @@ export function scoreSuppSlotsForFile(
             const cand = s.candidates[ci]
             if (cand === undefined || cand.run.openCounts.critical > 0) continue
             if (!fileExistedAtCoveringRun(filePath, cand.run, snapshot, index)) continue
+            matchedCoveringRun = true
             suppEarned += cand.earned
             recordKindStatMatch(stats, ci, cand.run, cand.freshness, cand.earned, cand.commitsSince, false)
             break
         }
     }
-    return { suppEarned, critical }
+    return { suppEarned, critical, matchedCoveringRun }
 }

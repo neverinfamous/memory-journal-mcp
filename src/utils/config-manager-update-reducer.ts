@@ -345,7 +345,7 @@ function updateCliTombstones(
         for (const k of Object.keys(visibleCli)) {
             if (k.trim().toLowerCase() === fromLower) {
                 omittedKeys.add(fromLower)
-                const num = visibleCli[k]?.project_number ?? visibleCli[k]?.id
+                const num = visibleCli[k]?.project_number ?? state.cliEnv.unfilteredProjectRegistry[k]?.id
                 if (typeof num === 'number') omittedNums.add(num)
             }
         }

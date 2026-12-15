@@ -208,6 +208,7 @@ function scoreSingleFile(
     let critical = suppRes.critical
     let coreEarned = 0
     let drifted = false
+    let matchedCoveringRun = suppRes.matchedCoveringRun
     for (const kind of BIG_FOUR_CORE_AUDITS) {
         const stats = coreStats.get(kind)
         const candidates = byKind.get(kind) ?? []
@@ -220,6 +221,7 @@ function scoreSingleFile(
         )
         if (activeCrit !== undefined) {
             critical = true
+            matchedCoveringRun = true
             recordKindStatMatch(stats, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
             continue
         }
@@ -228,6 +230,7 @@ function scoreSingleFile(
             if (run === undefined || run.openCounts.critical > 0) continue
             const ev = evaluateCoreRunForFile(run, filePath, snapshot, pendingSet, index)
             if (!ev.matched) continue
+            matchedCoveringRun = true
             const { outcomeWeight, criticalBlocker } = outcomeWeightByRun.get(run) ?? computeOutcomeWeight(run)
             const earned = CORE_AUDIT_EACH_WEIGHT * outcomeWeight * ev.freshness
             const isCrit = ev.criticalBlocker || criticalBlocker
@@ -239,8 +242,10 @@ function scoreSingleFile(
         }
     }
     const suppEarned = suppRes.suppEarned
-    const existed = allRuns.some((r) => fileExistedAtCoveringRun(filePath, r, snapshot, index))
-    if (!existed && allRuns.length > 0 && !filePath.endsWith('.md')) drifted = true
+    if (!drifted && !matchedCoveringRun && allRuns.length > 0 && !filePath.endsWith('.md')) {
+        const existed = allRuns.some((r) => fileExistedAtCoveringRun(filePath, r, snapshot, index))
+        if (!existed) drifted = true
+    }
     const total = critical ? 0 : Math.min(1, BASELINE_TRUST_SCORE + coreEarned + suppEarned)
     return { coreEarned, suppEarned, total, critical, drifted }
 }

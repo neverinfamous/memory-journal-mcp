@@ -274,26 +274,36 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
 const NETWORK_REGISTRY_FILTER_TTL_MS = 1000
 const networkRegistryFilterCache = new WeakMap<
     object,
-    { expiresAt: number; rootsKey: string; keptAll: boolean; removedKeys: ReadonlySet<string> }
+    {
+        expiresAt: number
+        rootsKey: string
+        keptAll: boolean
+        removedKeys: ReadonlySet<string>
+        frozenOut?: Record<string, ProjectRegistryEntry>
+    }
 >()
 
 /** Filter `projectRegistry` entries against `allowedIoRoots` whenever `networkTransport === true` and `allowedIoRoots` is configured. */
-export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry>(
-    registry: Record<string, T> | undefined,
+export function filterRegistryForNetworkTransport(
+    registry: Record<string, ProjectRegistryEntry> | undefined,
     networkTransport: boolean | undefined,
     allowedIoRoots: readonly string[] | undefined
-): Record<string, T> | undefined {
+): Record<string, ProjectRegistryEntry> | undefined {
     if (registry === undefined || networkTransport !== true || allowedIoRoots === undefined) {
         return registry
     }
     const rootsKey = allowedIoRoots.join('\0')
     const now = Date.now()
+    const isFrozenInput = Object.isFrozen(registry)
     const cached = networkRegistryFilterCache.get(registry)
     if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
         if (cached.keptAll) {
             return registry
         }
-        const fastOut = createNullProtoRecord<T>()
+        if (isFrozenInput && cached.frozenOut !== undefined) {
+            return cached.frozenOut
+        }
+        const fastOut = createNullProtoRecord<ProjectRegistryEntry>()
         for (const key in registry) {
             if (!Object.hasOwn(registry, key) || cached.removedKeys.has(key)) continue
             const val = registry[key]
@@ -302,7 +312,7 @@ export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry
         return Object.freeze(fastOut)
     }
     const roots = [...allowedIoRoots]
-    const out = createNullProtoRecord<T>()
+    const out = createNullProtoRecord<ProjectRegistryEntry>()
     const removedKeys = new Set<string>()
     let keptAll = true
     for (const key in registry) {
@@ -326,13 +336,15 @@ export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry
         }
         out[key] = val
     }
+    const frozenOut = keptAll ? undefined : Object.freeze(out)
     networkRegistryFilterCache.set(registry, {
         expiresAt: now + NETWORK_REGISTRY_FILTER_TTL_MS,
         rootsKey,
         keptAll,
         removedKeys,
+        ...(isFrozenInput && frozenOut !== undefined ? { frozenOut } : {}),
     })
-    return keptAll ? registry : Object.freeze(out)
+    return keptAll ? registry : frozenOut
 }
 
 /**

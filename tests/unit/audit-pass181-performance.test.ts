@@ -9,6 +9,7 @@ import { queryNeighborSummariesForEntries } from '../../src/database/sqlite-adap
 import { ConfigManager } from '../../src/utils/config-manager.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/briefing-config.js'
 import { buildSandboxUserContext } from '../../src/handlers/tools/codemode/sandbox-user-context.js'
+import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import type { ToolContext } from '../../src/types/index.js'
 
 describe('Pass 181 Performance Audit Invariants', () => {
@@ -50,6 +51,36 @@ describe('Pass 181 Performance Audit Invariants', () => {
             expect(first.projectRegistry).toBeDefined()
             expect(Object.isFrozen(first.projectRegistry)).toBe(true)
             expect(first.projectRegistry).toBe(second.projectRegistry)
+
+            // P2-B1 & P2-C1: admin caller must not poison non-admin redaction cache, and filtered registries preserve identity
+            const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), `mj-p181-out-${crypto.randomUUID()}-`))
+            try {
+                const mixedReg = Object.freeze({
+                    alpha: { path: tmpDir, project_number: 1 },
+                    blocked: { path: outsideDir, project_number: 2 },
+                })
+                const mixedCtx: ToolContext = {
+                    db: {} as ToolContext['db'],
+                    config: {
+                        projectRegistry: mixedReg,
+                        allowedIoRoots: [tmpDir],
+                        runtime: { networkTransport: true },
+                    },
+                }
+                const adminCtx = runWithAuthContext(
+                    { authenticated: true, claims: { sub: 'admin-1', scopes: ['admin'] }, scopes: ['admin'] },
+                    () => buildSandboxUserContext({ code: 'return 1' }, mixedCtx, 1, 1, 'alpha')
+                )
+                expect(adminCtx.projectRegistry?.['alpha']?.path).toBe(tmpDir)
+                expect(adminCtx.projectRegistry?.['blocked']).toBeUndefined()
+
+                const nonAdmin1 = buildSandboxUserContext({ code: 'return 1' }, mixedCtx, 1, 1, 'alpha')
+                const nonAdmin2 = buildSandboxUserContext({ code: 'return 2' }, mixedCtx, 1, 1, 'alpha')
+                expect(nonAdmin1.projectRegistry?.['alpha']?.path).toBe('<registered>')
+                expect(nonAdmin1.projectRegistry).toBe(nonAdmin2.projectRegistry)
+            } finally {
+                fs.rmSync(outsideDir, { recursive: true, force: true })
+            }
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true })
         }
