@@ -144,13 +144,11 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
     if (args.length === 1) {
         const arg = args[0]
 
-        // Object arg — pass through and convert camelCase to snake_case
         if (isRecord(arg)) {
             const obj = convertKeysToSnakeCase(arg, methodName)
             return synthesizeMissingEntryContent(methodName, obj)
         }
 
-        // Primitive arg (string, number, boolean) — use positional mapping
         if (typeof arg === 'string' || typeof arg === 'number' || typeof arg === 'boolean') {
             return mapPrimitiveArg(methodName, arg)
         }
@@ -177,7 +175,6 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         return result
     }
 
-    // Array mapping — map positional args to named params
     const result: Record<string, unknown> = {}
 
     for (let i = 0; i < paramMapping.length && i < args.length; i++) {
@@ -187,7 +184,6 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         }
     }
 
-    // Merge trailing options object
     if (args.length > paramMapping.length) {
         const lastArg = args[args.length - 1]
         if (isRecord(lastArg)) {

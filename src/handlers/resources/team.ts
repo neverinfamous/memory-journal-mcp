@@ -207,7 +207,6 @@ function handleTeamStatisticsResource(uri: string, context: ResourceContext): Re
         projectNumber
     )
 
-    // Author breakdown
     let authors: { author: string; count: number }[] = []
     let authorStatsWarning: string | undefined
     try {

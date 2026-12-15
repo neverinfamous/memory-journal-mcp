@@ -169,6 +169,7 @@ function validateAndPersistRegistryMutation(params: {
 }): RegistryOpResult | undefined {
     const { configPath, config, hiddenRegistry, nextVisibleRegistry, configOpts, change } = params
     const isNetwork = isNetworkRegistryMode(configOpts)
+    // [INVARIANT] Preserve hidden out-of-sandbox entries when persisting network-mode registry mutations.
     const fullNextRegistry = { ...hiddenRegistry, ...nextVisibleRegistry }
     config['projectRegistry'] = fullNextRegistry
     let diskDefaultsChanged: boolean

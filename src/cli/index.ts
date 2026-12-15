@@ -230,7 +230,6 @@ sessionCmd.action(withValidation(() => import('./schemas.js').then((m) => m.sear
     await searchAction(query, rest, command);
 }))
 
-// Setup 'commit' command delegating directly to the vendored commit wrapper
 let normalizedArgv: string[] = process.argv
 program
     .command('commit [args...]')

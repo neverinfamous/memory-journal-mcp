@@ -98,7 +98,6 @@ async function executeGetGitHubIssue(context: ToolContext, params: unknown): Pro
         )
         safeIssue.body = ensureBlockFenced(body)
 
-        // Collect comments fetched concurrently when requested
         let comments: { author: string; body: string; createdAt: string }[] | undefined
         if (commentsPromise !== undefined) {
             const commentsResult = await commentsPromise

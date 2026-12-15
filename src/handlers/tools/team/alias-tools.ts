@@ -71,7 +71,6 @@ function handleAddAuthorAlias(context: ToolContext) {
             const { alias, canonical_author, project_number, workspace_id } = AddAuthorAliasSchema.parse(params)
             const workspaceId = scopedWriteWorkspace(workspace_id, project_number, context)
 
-            // Check if the alias is actually an existing canonical member
             const existingMember = teamDb.getTeamMember(alias)
             if (existingMember !== null) {
                 throw new ValidationError(

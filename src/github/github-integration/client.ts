@@ -210,7 +210,6 @@ export class GitHubClient {
         this.apiCache.set(normalizedKey, { data, timestamp: Date.now(), sizeBytes })
         this.totalCacheBytes += sizeBytes
 
-        // Prevent unbounded memory growth (Max 1000 items OR Max 50MB)
         while (this.apiCache.size > 1000 || this.totalCacheBytes > this.MAX_CACHE_BYTES) {
             const oldestKey = this.apiCache.keys().next().value
             if (oldestKey !== undefined) {

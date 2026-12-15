@@ -39,11 +39,9 @@ function validateLinkTargets(
     input: LinkEntriesInput,
     wsId: string
 ): Record<string, unknown> | undefined {
-    // Guard: self-referential links are not meaningful
     if (input.from_entry_id === input.to_entry_id) {
         return { ...formatHandlerError(new ValidationError('Cannot link an entry to itself')), success: false }
     }
-    // Guard: both entries must exist and not be soft-deleted.
     let fromEntry: ReturnType<ToolContext['db']['getEntryById']>
     let toEntry: ReturnType<ToolContext['db']['getEntryById']>
     if (typeof db.getEntriesByIds === 'function') {

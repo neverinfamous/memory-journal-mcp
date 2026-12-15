@@ -142,6 +142,7 @@ function handleHealthResource(uri: string, context: ResourceContext): ResourceRe
     const isAdmin =
         auth?.authenticated === true &&
         (hasScope(grantedScopes, SCOPES.ADMIN) || hasScope(grantedScopes, SCOPES.FULL))
+    // [BOUNDARY] Collapse host DB/backup paths to basenames for non-admin callers on network transports to prevent filesystem layout disclosure.
     const collapseNetworkPaths = context.runtime?.networkTransport === true && !isAdmin
     const dbHealth = sanitizeHealthStatusPaths(context.db.getHealthStatus(), collapseNetworkPaths)
     const vectorIndex = collectVectorHealth(context.vectorManager)

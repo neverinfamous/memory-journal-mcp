@@ -261,6 +261,7 @@ export function enforcePreHealingToolGuards(
     if (preTool === undefined) return { blocked: false }
     const healingEnabled = isEffectiveHealingEnabled(config)
     if (args !== undefined) {
+        // [INVARIANT] Skip pre-healing guards only when tool name, filter config, healing flag, full-access mode, and auth context all match the snapshot.
         const preChecked = PRE_CHECKED_TOOL_ARGS.get(args)
         if (
             preChecked?.toolName === name &&
@@ -297,6 +298,7 @@ export function enforcePreHealingToolGuards(
             config?.runtime?.auditLogger ?? null
         )
     } catch (error) {
+        // [BOUNDARY] Return rejected promise so capability/auth errors surface as protocol rejections rather than `{ success: false }` payloads.
         return {
             blocked: true,
             result: Promise.reject(error instanceof Error ? error : new Error(String(error))),

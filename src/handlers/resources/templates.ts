@@ -440,7 +440,6 @@ export function getTemplateResourceDefinitions(): InternalResourceDef[] {
             annotations: withCacheHints(0, 'none', { ...MEDIUM_PRIORITY, audience: ['assistant'] }),
             handler: handleCommitsByPrResource,
         },
-        // Kanban board resources (GitHub Projects v2)
         ...getKanbanTemplateDefinitions(),
     ]
 }

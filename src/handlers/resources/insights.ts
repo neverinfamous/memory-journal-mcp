@@ -142,7 +142,6 @@ export const teamCollaborationResource: InternalResourceDef = {
             )
         }
 
-        // Compute collaboration matrix live from team DB
         try {
             const matrix = context.teamDb.getTeamCollaborationMatrix({
                 period: 'month',

@@ -112,7 +112,6 @@ function fetchTeamExportEntries(
             { entryType: entry_type, tags, limit: fetchLimit, workspaceId: wsId, ...projectFilter }
         ).entries
     } else if (hasTypeFilter || hasTagFilter) {
-        // Use wide date range to scan the full database
         entries = teamDb.searchByDateRange(DATE_MIN_SENTINEL, DATE_MAX_SENTINEL, {
             entryType: entry_type,
             tags,

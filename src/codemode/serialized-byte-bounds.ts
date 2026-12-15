@@ -337,6 +337,7 @@ export function estimateSerializedByteBounds(
     if (depth > MAX_ESTIMATE_DEPTH) {
         return { lowerBytes: limitBytes + 1, exactBytes: null, overDepth: true }
     }
+    // [INVARIANT] Active-ancestor tracking (deleted on return) counts DAG-shared refs on every path so exponential expansion cannot bypass limitBytes.
     if (seen.has(val)) return { lowerBytes: 0, exactBytes: null, circular: true }
     seen.add(val)
 

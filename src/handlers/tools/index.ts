@@ -80,8 +80,6 @@ export {
     injectProjectNames,
 }
 
-// Public API
-
 function mapToolToRegistration(t: ToolDefinition): ToolRegistration {
     const reg: ToolRegistration = {
         name: t.name,
