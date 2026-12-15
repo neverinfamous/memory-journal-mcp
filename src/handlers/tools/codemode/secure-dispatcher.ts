@@ -419,6 +419,13 @@ function applyAutoVersion(
     return paramsObj
 }
 
+const REGISTRY_MUTATING_ADMIN_TOOLS = new Set([
+    'register_project',
+    'update_project',
+    'delete_project',
+    'update_configuration',
+])
+
 async function invokeToolWithGuards(
     tool: ToolDefinition,
     finalParams: unknown,
@@ -426,6 +433,7 @@ async function invokeToolWithGuards(
     effReg: ReturnType<typeof resolveEffectiveProjectRegistry>
 ): Promise<unknown> {
     const runtime = sessionContext.config?.runtime
+    const preRegRef = sessionContext.config?.projectRegistry
 
     const argsRecord = isRecord(finalParams) ? finalParams : {}
     const rawInvoke = (a: Record<string, unknown>): Promise<unknown> => Promise.resolve(tool.handler(a))
@@ -436,7 +444,15 @@ async function invokeToolWithGuards(
             ? await auditInterceptor.around(tool.name, argsRecord, () => metricsWrapped(argsRecord))
             : await metricsWrapped(argsRecord)
 
-    injectProjectNames(result, effReg)
+    const postReg =
+        sessionContext.config?.projectRegistry !== preRegRef || REGISTRY_MUTATING_ADMIN_TOOLS.has(tool.name)
+            ? resolveEffectiveProjectRegistry(
+                  sessionContext.config?.projectRegistry,
+                  runtime,
+                  sessionContext.config?.allowedIoRoots
+              )
+            : effReg
+    injectProjectNames(result, postReg)
     notifySubscriptionsIfMutated(tool, argsRecord, result, sessionContext)
     return result
 }

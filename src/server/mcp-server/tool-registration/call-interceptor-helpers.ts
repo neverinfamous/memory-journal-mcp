@@ -219,6 +219,7 @@ let argumentSensitiveBlockedToolSet: ReadonlySet<string> | undefined
 
 export function isArgumentSensitiveBlockedTool(name: string): boolean {
     argumentSensitiveBlockedToolSet ??= new Set<string>([
+        'get_entry_by_id',
         'read_resource',
         'get_prompt',
         ...DUMMY_RESOURCE_TOOL_NAMES,

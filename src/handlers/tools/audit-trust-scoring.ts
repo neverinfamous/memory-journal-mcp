@@ -221,7 +221,6 @@ function scoreSingleFile(
         )
         if (activeCrit !== undefined) {
             critical = true
-            matchedCoveringRun = true
             recordKindStatMatch(stats, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
             continue
         }

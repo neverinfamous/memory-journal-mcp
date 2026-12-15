@@ -147,7 +147,7 @@ export function formatVmErrorResult(
 const MAX_COMPILED_SCRIPTS = 64
 const compiledScriptCache = new Map<string, vm.Script>()
 const BARE_IDENT_GLOBAL_RE = /[A-Za-z_$][A-Za-z0-9_$]*/g
-const DYNAMIC_GLOBAL_EVAL_RE = /\b(?:eval|Function|globalThis|self|window|Reflect)\b/
+export const DYNAMIC_GLOBAL_EVAL_RE = /\b(?:eval|Function|globalThis|self|window|Reflect)\b|\bthis\s*\[/
 
 function computeBareIdentSet(code: string): ReadonlySet<string> | null {
     if (DYNAMIC_GLOBAL_EVAL_RE.test(code)) return null
