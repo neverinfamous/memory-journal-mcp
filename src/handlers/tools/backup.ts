@@ -25,8 +25,6 @@ import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-se
 import { clearBriefingInsightsCache } from '../resources/core/briefing/insights-section.js'
 import { clearBriefingVectorNoticeCache } from '../resources/core/briefing/vector-notice.js'
 
-// Output Schemas
-
 const BackupResultOutputSchema = z
     .object({
         success: z.boolean(),

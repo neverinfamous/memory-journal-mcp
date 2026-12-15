@@ -405,9 +405,6 @@ export async function callTool(
     return injectTokenEstimate(result)
 }
 
-/**
- * Compose all tool definitions from group modules
- */
 function getAllToolDefinitions(context: ToolContext): ToolDefinition[] {
     const primaryTools = [
         ...getCoreTools(context),

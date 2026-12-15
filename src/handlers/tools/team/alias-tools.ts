@@ -30,8 +30,6 @@ import {
     READ_ONLY_SENSITIVE,
 } from '../../../utils/annotations.js'
 
-// Handlers
-
 function scopedWorkspace(
     workspaceId: string | undefined,
     projectNumber: number | undefined,
@@ -212,8 +210,6 @@ function handleConsolidateAuthors(context: ToolContext) {
         }
     }
 }
-
-// Tool Registration
 
 function createTeamConsolidateAuthorsTool(context: ToolContext): ToolDefinition {
     return {

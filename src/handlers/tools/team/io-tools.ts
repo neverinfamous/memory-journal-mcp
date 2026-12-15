@@ -35,8 +35,6 @@ import {
 } from '../schemas.js'
 import { OPEN_WORLD_IO_IDEMPOTENT, OPEN_WORLD_IO_WRITE } from '../../../utils/annotations.js'
 
-// Schemas
-
 export const TeamExportMarkdownSchemaMcp = z.object({
     output_dir: z.string().optional().describe('Target directory for .md files'),
     start_date: z.string().optional().describe('Start date filter (YYYY-MM-DD)'),
@@ -94,8 +92,6 @@ const TeamImportMarkdownOutputSchema = z
         dry_run: z.boolean().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// Team Import External Schemas
 
 const TeamImportExternalSchema = z
     .object({
