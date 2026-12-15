@@ -207,13 +207,20 @@ async function executeAuditedTool<T>(
     const scope = getRequiredScope(toolName)
     const isReadScope = scope === 'read'
     const reqCtx = getRequestContext()
-    const isNamedProj = isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
     const isEntryRewrite = extractEntryToResourceRewriteTarget(toolName, args, reqCtx?.agentHealing !== false) !== undefined
-    const canTargetSensitiveResourceOrPrompt =
-        !isNamedProj &&
-        (DUMMY_FS_TOOL_SET.has(toolName) || isEntryRewrite ||
-            (isReadScope &&
-                (/^memory:\/\//i.test(toolName) || toolName === 'read_resource' || toolName === 'get_prompt' || getToolGroup(toolName) === undefined)))
+    const isPotentialSensitiveRead =
+        DUMMY_FS_TOOL_SET.has(toolName) ||
+        isEntryRewrite ||
+        (isReadScope &&
+            (/^memory:\/\//i.test(toolName) ||
+                toolName === 'read_resource' ||
+                toolName === 'get_prompt' ||
+                getToolGroup(toolName) === undefined))
+    const isNamedProj =
+        isPotentialSensitiveRead || ALWAYS_AUDITED_SCOPES.has(scope) || auditReads
+            ? isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
+            : false
+    const canTargetSensitiveResourceOrPrompt = !isNamedProj && isPotentialSensitiveRead
     const sensitiveTarget = canTargetSensitiveResourceOrPrompt ? extractSensitiveTargetFromArgs(toolName, args) : undefined
 
     // Read-scoped tools are only audited when --audit-reads is enabled or targeting a sensitive URI/prompt

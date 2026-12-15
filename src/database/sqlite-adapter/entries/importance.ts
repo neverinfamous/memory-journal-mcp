@@ -292,8 +292,18 @@ export function attachImportanceScoresToEntries(
 
     const { db } = context
     const scopeId = workspaceId !== undefined ? effectiveWorkspace(workspaceId) : 'scoped'
+    const firstWs = entries[0]?.workspaceId
+    const concreteWs =
+        workspaceId !== undefined && scopeId !== '*'
+            ? scopeId
+            : scopeId !== '*' &&
+                firstWs !== undefined &&
+                firstWs !== '' &&
+                entries.every((e) => e.workspaceId === firstWs)
+              ? firstWs
+              : undefined
     const validIds = entries.map((e) => e.id)
-    const relData = loadImportanceStats(db, validIds, scopeId !== '*')
+    const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
     const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
 
@@ -357,7 +367,8 @@ export function getImportanceScoresByIds(
     const relData = loadImportanceStats(
         db,
         scalarRows.map((r) => r.id),
-        scopeId !== '*'
+        scopeId !== '*',
+        scopeId !== '*' ? scopeId : undefined
     )
     const nowMs = Date.now()
     const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
@@ -389,7 +400,24 @@ export function getEntriesByIdsWithImportance(
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const validIds = Array.from(entriesMap.keys())
-    const relData = loadImportanceStats(db, validIds, scopeId !== '*')
+    let concreteWs: string | undefined = scopeId !== '*' ? scopeId : undefined
+    if (concreteWs === undefined && scopeId !== '*') {
+        // unreachable, kept for clarity
+    } else if (workspaceId === undefined) {
+        const firstEntry = entriesMap.values().next().value
+        const firstWs = firstEntry?.workspaceId
+        if (firstWs !== undefined && firstWs !== '') {
+            let allSame = true
+            for (const e of entriesMap.values()) {
+                if (e.workspaceId !== firstWs) {
+                    allSame = false
+                    break
+                }
+            }
+            if (allSame) concreteWs = firstWs
+        }
+    }
+    const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
     const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
 

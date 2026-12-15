@@ -67,6 +67,7 @@ export interface PrecomputedSuppCandidate {
 export interface PrecomputedSuppScore {
     slug: string
     weight: number
+    runs: readonly AuditRunRecord[]
     candidates: readonly PrecomputedSuppCandidate[]
 }
 

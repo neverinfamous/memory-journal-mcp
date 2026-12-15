@@ -125,24 +125,32 @@ function getRelationshipCounts(
         totalRelationships += row.count
     }
 
+    const mDateFilter = dateFilter.replace(/\b(workspace_id|project_number|timestamp)\b/g, 'm.$1')
+    const linkedFromJoin =
+        dateParams.length > 0
+            ? 'FROM memory_journal m CROSS JOIN relationships r ON r.from_entry_id = m.id CROSS JOIN memory_journal p ON p.id = r.to_entry_id'
+            : 'FROM relationships r JOIN memory_journal m ON r.from_entry_id = m.id JOIN memory_journal p ON p.id = r.to_entry_id'
+    const linkedToJoin =
+        dateParams.length > 0
+            ? 'FROM memory_journal m CROSS JOIN relationships r ON r.to_entry_id = m.id CROSS JOIN memory_journal p ON p.id = r.from_entry_id'
+            : 'FROM relationships r JOIN memory_journal m ON r.to_entry_id = m.id JOIN memory_journal p ON p.id = r.from_entry_id'
     const linkedEntriesRow = db
         .prepare<unknown[], { count: number }>(
-            `SELECT COUNT(*) as count FROM memory_journal m
-             WHERE m.deleted_at IS NULL${dateFilter}
-               AND (
-                   EXISTS (
-                       SELECT 1 FROM relationships r
-                       CROSS JOIN memory_journal p ON p.id = r.to_entry_id
-                       WHERE r.from_entry_id = m.id AND r.from_entry_id != r.to_entry_id AND p.deleted_at IS NULL${peerScopeClause}
-                   )
-                   OR EXISTS (
-                       SELECT 1 FROM relationships r
-                       CROSS JOIN memory_journal p ON p.id = r.from_entry_id
-                       WHERE r.to_entry_id = m.id AND r.from_entry_id != r.to_entry_id AND p.deleted_at IS NULL${peerScopeClause}
-                   )
-               )`
+            `SELECT COUNT(*) as count FROM (
+                SELECT r.from_entry_id AS id
+                ${linkedFromJoin}
+                WHERE m.deleted_at IS NULL${mDateFilter}
+                  AND r.from_entry_id != r.to_entry_id
+                  AND p.deleted_at IS NULL${peerScopeClause}
+                UNION
+                SELECT r.to_entry_id AS id
+                ${linkedToJoin}
+                WHERE m.deleted_at IS NULL${mDateFilter}
+                  AND r.from_entry_id != r.to_entry_id
+                  AND p.deleted_at IS NULL${peerScopeClause}
+            )`
         )
-        .get(...dateParams)
+        .get(...dateParams, ...dateParams)
 
     return {
         totalRelationships,

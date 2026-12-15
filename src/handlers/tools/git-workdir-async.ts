@@ -13,9 +13,9 @@ import {
     findCanonicalRegistryKey,
     resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
+import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
 import {
     assertAbsoluteGitPathOnNetworkTransport,
-    assertNoConflictingGitTargets,
     assertNonBlankGitTargetFields,
     buildAllowedGitRoots,
     formatRegisteredReposHint,
@@ -319,6 +319,62 @@ async function resolveFallbackGitCwdAsync(
     )
 }
 
+async function normalizeGitTargetIdentityAsync(
+    raw: string,
+    registry: ToolHandlerConfig['projectRegistry']
+): Promise<string> {
+    const trimmed = raw.trim()
+    if (registry !== undefined) {
+        const matched = await findMatchedRegistryKeyAsync(registry, trimmed)
+        if (matched !== undefined) return matched.toLowerCase()
+    }
+    const slug = trimmed.split(/[/\\]/).filter(Boolean).pop() ?? trimmed
+    if (registry !== undefined) {
+        const slugMatched = findCanonicalRegistryKey(slug, registry)
+        if (slugMatched !== undefined) return slugMatched.toLowerCase()
+    }
+    return slug
+}
+
+async function assertNoConflictingGitTargetsAsync(
+    input: GitWorkingDirInput,
+    registry: ToolHandlerConfig['projectRegistry']
+): Promise<void> {
+    const repoVal = input.repo?.trim()
+    const repoNameVal = input.repo_name?.trim()
+    if (
+        repoVal !== undefined &&
+        repoNameVal !== undefined &&
+        (await normalizeGitTargetIdentityAsync(repoVal, registry)) !==
+            (await normalizeGitTargetIdentityAsync(repoNameVal, registry))
+    ) {
+        throw new ValidationError("Conflicting values provided for 'repo' and 'repo_name'.")
+    }
+    const wsVal = input.workspace_id?.trim()
+    const wsAliasVal = input.workspaceId?.trim()
+    if (
+        wsVal !== undefined &&
+        wsAliasVal !== undefined &&
+        !(wsVal === '*' && wsAliasVal === '*') &&
+        (wsVal === '*' || wsAliasVal === '*' || !sameWorkspaceScope(wsVal, wsAliasVal, registry))
+    ) {
+        throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
+    }
+    let firstIdentity: string | undefined
+    for (const rawTarget of [input.repo, input.repo_name, input.workspace_id, input.workspaceId]) {
+        if (typeof rawTarget !== 'string') continue
+        const trimmed = rawTarget.trim()
+        if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
+        // eslint-disable-next-line no-await-in-loop -- sequential validation of at most 4 alias strings
+        const normalized = await normalizeGitTargetIdentityAsync(trimmed, registry)
+        if (firstIdentity === undefined) {
+            firstIdentity = normalized
+        } else if (normalized !== firstIdentity) {
+            throw new ValidationError('Conflicting repository/workspace target aliases were provided.')
+        }
+    }
+}
+
 export async function resolveGitWorkingDirAsync(
     input: GitWorkingDirInput,
     config?: ToolHandlerConfig
@@ -329,7 +385,7 @@ export async function resolveGitWorkingDirAsync(
         config?.runtime,
         config?.allowedIoRoots
     )
-    assertNoConflictingGitTargets(input, registry)
+    await assertNoConflictingGitTargetsAsync(input, registry)
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()
     const target =

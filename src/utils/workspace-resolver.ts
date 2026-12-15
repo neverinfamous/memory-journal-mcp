@@ -74,7 +74,7 @@ function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEn
             out[k] = entry
         }
     }
-    return out
+    return Object.freeze(out)
 }
 
 function readFallbackLiveRegistry(runtime?: unknown): {

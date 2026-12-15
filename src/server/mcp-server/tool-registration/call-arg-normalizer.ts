@@ -410,6 +410,7 @@ export function healIncomingToolCallParams(
         if (errResp !== undefined) return errResp
     }
     normalizeAndAliasToolCall(params, liveBriefing.projectRegistry, isNetwork)
+    const argsAfterNormalize = params.arguments
     const errResp = runArgInterceptionForCall(
         params,
         params.arguments,
@@ -418,7 +419,7 @@ export function healIncomingToolCallParams(
     )
     if (errResp !== undefined) return errResp
     if (isPlainRecord(params.arguments)) {
-        if (!shouldSkipProjectHintInjection(params.name)) {
+        if (params.arguments !== argsAfterNormalize && !shouldSkipProjectHintInjection(params.name)) {
             resolveProjectNumberFromHint(params.arguments, liveBriefing.projectRegistry, isNetwork)
         }
         ALREADY_HEALED_ARGS.add(params.arguments)

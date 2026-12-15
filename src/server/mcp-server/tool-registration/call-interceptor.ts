@@ -3,6 +3,7 @@ import {
     exceedsMaxToolInputElements,
     formatTokenEstimatedError,
     hasToolCallRequestShape,
+    isArgumentSensitiveBlockedTool,
     resolvePromptOrResourceAccessTargets,
     toThrownValidationResponse,
     toValidationFailureResponse,
@@ -388,11 +389,13 @@ async function executeInterceptedToolCall(
             const healError = healIncomingToolCallParams(params, options, liveBriefing, isNetwork)
             if (healError !== undefined) return healError
             if (typeof extra === 'object' && extra !== null) ALREADY_HEALED_REQUESTS.add(extra)
-            const postBlocked = enforceBlockedRegisteredTool(
-                params.name, params.arguments, healingEnabled, prompts, allTools, allToolNames,
-                context, customToolHandlerConfig, readOnlyHints
-            )
-            if (postBlocked !== undefined) return postBlocked
+            if (params.name !== preHealName || (preHealName !== undefined && isArgumentSensitiveBlockedTool(preHealName))) {
+                const postBlocked = enforceBlockedRegisteredTool(
+                    params.name, params.arguments, healingEnabled, prompts, allTools, allToolNames,
+                    context, customToolHandlerConfig, readOnlyHints
+                )
+                if (postBlocked !== undefined) return postBlocked
+            }
         }
 
         applyCreateWorkspaceScope(params, customToolHandlerConfig, liveBriefing, context.runtime)

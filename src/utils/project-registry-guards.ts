@@ -271,6 +271,12 @@ export function mergeLiveAndDiskRegistry<T extends ProjectRegistryEntry>(
     return merged
 }
 
+const NETWORK_REGISTRY_FILTER_TTL_MS = 1000
+const networkRegistryFilterCache = new WeakMap<
+    object,
+    { expiresAt: number; rootsKey: string; keptAll: boolean; removedKeys: ReadonlySet<string> }
+>()
+
 /** Filter `projectRegistry` entries against `allowedIoRoots` whenever `networkTransport === true` and `allowedIoRoots` is configured. */
 export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry>(
     registry: Record<string, T> | undefined,
@@ -280,28 +286,53 @@ export function filterRegistryForNetworkTransport<T extends ProjectRegistryEntry
     if (registry === undefined || networkTransport !== true || allowedIoRoots === undefined) {
         return registry
     }
+    const rootsKey = allowedIoRoots.join('\0')
+    const now = Date.now()
+    const cached = networkRegistryFilterCache.get(registry)
+    if (cached?.rootsKey === rootsKey && now < cached.expiresAt) {
+        if (cached.keptAll) {
+            return registry
+        }
+        const fastOut = createNullProtoRecord<T>()
+        for (const key in registry) {
+            if (!Object.hasOwn(registry, key) || cached.removedKeys.has(key)) continue
+            const val = registry[key]
+            if (val !== undefined) fastOut[key] = val
+        }
+        return Object.freeze(fastOut)
+    }
     const roots = [...allowedIoRoots]
     const out = createNullProtoRecord<T>()
+    const removedKeys = new Set<string>()
     let keptAll = true
     for (const key in registry) {
         if (!Object.hasOwn(registry, key)) continue
         if (REGISTRY_PROTO_KEYS.has(key) || isForbiddenProjectKey(key)) {
             keptAll = false
+            removedKeys.add(key)
             continue
         }
         const val = registry[key]
         if (val === undefined) {
             keptAll = false
+            removedKeys.add(key)
             continue
         }
         const entryPath = typeof val.path === 'string' ? val.path : ''
         if (entryPath !== '' && !isValidProjectPath(entryPath, roots)) {
             keptAll = false
+            removedKeys.add(key)
             continue
         }
         out[key] = val
     }
-    return keptAll ? registry : out
+    networkRegistryFilterCache.set(registry, {
+        expiresAt: now + NETWORK_REGISTRY_FILTER_TTL_MS,
+        rootsKey,
+        keptAll,
+        removedKeys,
+    })
+    return keptAll ? registry : Object.freeze(out)
 }
 
 /**

@@ -219,9 +219,13 @@ export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot
     const roots = state.cliEnv.registryAllowedRoots
     const isNetwork = roots !== undefined
     const unfilteredMergedRegistry = mergeRegistryLayers(state, isNetwork)
-    const visibleProjectRegistry = isNetwork
+    const rawVisibleRegistry = isNetwork
         ? filterRegistryForNetworkTransport(unfilteredMergedRegistry, true, roots)
         : unfilteredMergedRegistry
+    const visibleProjectRegistry =
+        rawVisibleRegistry !== undefined && !Object.isFrozen(rawVisibleRegistry)
+            ? Object.freeze(rawVisibleRegistry)
+            : rawVisibleRegistry
     const hiddenNetworkRegistry = buildHiddenRegistry(unfilteredMergedRegistry, visibleProjectRegistry, isNetwork)
 
     const rawToolFilter = resolveScalarSource(

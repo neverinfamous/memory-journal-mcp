@@ -6,7 +6,22 @@ import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { isMissingTableError } from './schema-errors.js'
 
-function runWithOptionalTagSchema<T>(execute: (includeTagCte: boolean) => T): T {
+function hasCommitNarrativeTag(db: Database): boolean {
+    try {
+        const row = db
+            .prepare<[], { id: number }>("SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative' LIMIT 1")
+            .get()
+        return row !== undefined
+    } catch (error) {
+        if (isMissingTableError(error)) return false
+        throw error
+    }
+}
+
+function runWithOptionalTagSchema<T>(db: Database, execute: (includeTagCte: boolean) => T): T {
+    if (!hasCommitNarrativeTag(db)) {
+        return execute(false)
+    }
     try {
         return execute(true)
     } catch (error) {
@@ -137,7 +152,7 @@ export function queryEntriesSharingAnchors(
         ...(scope.hasProj ? [projectNumber] : []),
         limit,
     ]
-    const rows = runWithOptionalTagSchema((includeTagCte) =>
+    const rows = runWithOptionalTagSchema(db, (includeTagCte) =>
         db
             .prepare<
                 unknown[],
@@ -231,7 +246,7 @@ export function queryEntriesSharingAnchorsBatch(
         ...(scope.hasProj ? [projectNumber] : []),
         limit,
     ]
-    const rows = runWithOptionalTagSchema((includeTagCte) =>
+    const rows = runWithOptionalTagSchema(db, (includeTagCte) =>
         db
             .prepare<
                 unknown[],

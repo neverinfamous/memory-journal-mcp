@@ -21,15 +21,28 @@ export interface NeighborSummaryOptions {
     isTeamStore?: boolean | undefined
 }
 
-interface RawNeighborRow {
+interface RawNeighborEdgeRow {
+    rel_id: number
     anchor_id: number
     peer_id: number
     direction: 'outgoing' | 'incoming'
     relationship_type: string
+}
+
+interface HydratedPeerRow {
+    id: number
     entry_type: string
     preview: string
     timestamp: string
     author?: string | null
+}
+
+const REL_PRIORITY: Readonly<Record<string, number>> = {
+    blocked_by: 0,
+    caused: 1,
+    resolved: 2,
+    implements: 3,
+    evolves_from: 4,
 }
 
 function buildNeighborUnionSql(
@@ -60,75 +73,92 @@ function buildNeighborUnionSql(
                   AND mf.workspace_id = a.workspace_id${peerProjClauseIn}${inArch}`
 }
 
-function buildNeighborSummarySql(
+function buildNeighborEdgesSql(
     placeholders: string,
     flags: {
-        isTeamStore: boolean
         scopedWs: boolean
         scopedProject: boolean
         excludeArchived: boolean
-    },
-    includeTagCte = true
+    }
 ): string {
     const anchorWsClause = flags.scopedWs ? ' AND workspace_id = ?' : ''
     const anchorProjClause = flags.scopedProject ? ' AND project_number = ?' : ''
     const peerProjClauseOut = flags.scopedProject ? ' AND mt.project_number = ?' : ''
     const peerProjClauseIn = flags.scopedProject ? ' AND mf.project_number = ?' : ''
-    const authorCol = flags.isTeamStore ? ', p.author AS author' : ''
     const outArch = flags.excludeArchived ? ' AND mt.is_archived = 0' : ''
     const inArch = flags.excludeArchived ? ' AND mf.is_archived = 0' : ''
-    const cnCte = includeTagCte
-        ? `cn_tag AS MATERIALIZED (
-            SELECT id AS tag_id FROM tags WHERE LOWER(name) = 'commit-narrative'
-        ),`
-        : ''
-    const narrativeOrder = includeTagCte
-        ? `EXISTS (
-                        SELECT 1 FROM cn_tag ct
-                        CROSS JOIN entry_tags et ON et.entry_id = peer_id AND et.tag_id = ct.tag_id
-                    ) ASC,`
-        : ''
 
-    // [INVARIANT] Defer entry_type, 512-byte content preview, timestamp, and author hydration
-    // until after ROW_NUMBER() + WHERE rn <= ? caps hub edges to avoid copying wide strings into 3 temp B-trees.
     return `
-        WITH ${cnCte}
-        valid_anchors AS MATERIALIZED (
+        WITH valid_anchors AS MATERIALIZED (
             SELECT id, workspace_id
             FROM memory_journal
             WHERE id IN (${placeholders})
               AND deleted_at IS NULL${anchorWsClause}${anchorProjClause}
-        ),
-        ranked AS (
-            SELECT
-                anchor_id, peer_id, direction, relationship_type,
-                ROW_NUMBER() OVER (
-                    PARTITION BY anchor_id
-                    ORDER BY CASE relationship_type
-                        WHEN 'blocked_by' THEN 0
-                        WHEN 'caused' THEN 1
-                        WHEN 'resolved' THEN 2
-                        WHEN 'implements' THEN 3
-                        WHEN 'evolves_from' THEN 4
-                        ELSE 5
-                    END ASC,
-                    ${narrativeOrder}
-                    rel_id DESC
-                ) AS rn
-            FROM (${buildNeighborUnionSql(peerProjClauseOut, peerProjClauseIn, outArch, inArch)}
-            )
-        ),
-        top_neighbors AS MATERIALIZED (
-            SELECT anchor_id, peer_id, direction, relationship_type, rn
-            FROM ranked
-            WHERE rn <= ?
         )
-        SELECT top.anchor_id, top.peer_id, top.direction, top.relationship_type,
-               p.entry_type, substr(p.content, 1, 512) AS preview, p.timestamp${authorCol}
-        FROM top_neighbors top
-        CROSS JOIN memory_journal p ON p.id = top.peer_id
-        ORDER BY top.anchor_id ASC, top.rn ASC
+        ${buildNeighborUnionSql(peerProjClauseOut, peerProjClauseIn, outArch, inArch)}
     `
+}
+
+function loadCommitNarrativePeerIds(db: Database, peerIds: readonly number[]): Set<number> {
+    const cnPeers = new Set<number>()
+    if (peerIds.length === 0) return cnPeers
+    let cnTagId: number | undefined
+    try {
+        const row = db
+            .prepare<[], { id: number }>("SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative' LIMIT 1")
+            .get()
+        cnTagId = row?.id
+    } catch (error) {
+        if (!isMissingTableError(error)) throw error
+        return cnPeers
+    }
+    if (cnTagId === undefined) return cnPeers
+    try {
+        for (const { placeholders, params } of bucketInParams(peerIds, SCOPED_IN_PARAM_BUCKETS)) {
+            const tagRows = db
+                .prepare<unknown[], { entry_id: number }>(
+                    `SELECT entry_id FROM entry_tags WHERE tag_id = ? AND entry_id IN (${placeholders})`
+                )
+                .all(cnTagId, ...params)
+            for (const r of tagRows) cnPeers.add(r.entry_id)
+        }
+    } catch (error) {
+        if (!isMissingTableError(error)) throw error
+    }
+    return cnPeers
+}
+
+function compareNeighborEdges(
+    a: RawNeighborEdgeRow,
+    b: RawNeighborEdgeRow,
+    cnPeers: ReadonlySet<number>
+): number {
+    const prioDiff = (REL_PRIORITY[a.relationship_type] ?? 5) - (REL_PRIORITY[b.relationship_type] ?? 5)
+    if (prioDiff !== 0) return prioDiff
+    const cnDiff = (cnPeers.has(a.peer_id) ? 1 : 0) - (cnPeers.has(b.peer_id) ? 1 : 0)
+    if (cnDiff !== 0) return cnDiff
+    return b.rel_id - a.rel_id
+}
+
+function hydrateNeighborPeers(
+    db: Database,
+    peerIds: readonly number[],
+    isTeamStore: boolean
+): Map<number, HydratedPeerRow> {
+    const peerMap = new Map<number, HydratedPeerRow>()
+    if (peerIds.length === 0) return peerMap
+    const authorCol = isTeamStore ? ', author' : ''
+    for (const { placeholders, params } of bucketInParams(peerIds, SCOPED_IN_PARAM_BUCKETS)) {
+        const rows = db
+            .prepare<unknown[], HydratedPeerRow>(
+                `SELECT id, entry_type, substr(content, 1, 512) AS preview, timestamp${authorCol} FROM memory_journal WHERE id IN (${placeholders})`
+            )
+            .all(...params)
+        for (const r of rows) {
+            peerMap.set(r.id, r)
+        }
+    }
+    return peerMap
 }
 
 /**
@@ -174,39 +204,54 @@ export function queryNeighborSummariesForEntries(
         ? [opts.projectNumber, opts.projectNumber]
         : []
 
+    // [INVARIANT] Fetch lightweight edge rows first, rank/cap top-K per anchor in JS,
+    // and hydrate wide peer columns (entry_type, 512-byte preview, timestamp, author) only for survivors.
+    const edgesByAnchor = new Map<number, RawNeighborEdgeRow[]>()
+    const allPeerIds = new Set<number>()
     for (const { placeholders, params } of bucketInParams(uniqueIds, SCOPED_IN_PARAM_BUCKETS)) {
-        const flags = {
-            isTeamStore,
-            scopedWs,
-            scopedProject,
-            excludeArchived,
+        const edgeRows = db
+            .prepare<unknown[], RawNeighborEdgeRow>(
+                buildNeighborEdgesSql(placeholders, { scopedWs, scopedProject, excludeArchived })
+            )
+            .all(...params, ...anchorScopeParams, ...branchProjParams)
+        for (const row of edgeRows) {
+            allPeerIds.add(row.peer_id)
+            const list = edgesByAnchor.get(row.anchor_id)
+            if (list !== undefined) list.push(row)
+            else edgesByAnchor.set(row.anchor_id, [row])
         }
-        const queryArgs = [...params, ...anchorScopeParams, ...branchProjParams, maxPerEntry]
-        let rows: RawNeighborRow[]
-        try {
-            rows = db
-                .prepare<unknown[], RawNeighborRow>(buildNeighborSummarySql(placeholders, flags, true))
-                .all(...queryArgs)
-        } catch (error) {
-            if (!isMissingTableError(error)) throw error
-            rows = db
-                .prepare<unknown[], RawNeighborRow>(buildNeighborSummarySql(placeholders, flags, false))
-                .all(...queryArgs)
-        }
+    }
+    if (edgesByAnchor.size === 0) return result
 
-        for (const row of rows) {
-            const list = result.get(row.anchor_id) ?? []
-            list.push({
-                id: row.peer_id,
-                direction: row.direction,
-                relationshipType: row.relationship_type,
-                entryType: row.entry_type,
-                preview: row.preview,
-                timestamp: row.timestamp,
-                ...(isTeamStore && row.author !== undefined ? { author: row.author } : {}),
-            })
-            result.set(row.anchor_id, list)
+    const cnPeers = loadCommitNarrativePeerIds(db, Array.from(allPeerIds))
+    const survivingPeerIds = new Set<number>()
+    const topByAnchor = new Map<number, RawNeighborEdgeRow[]>()
+    for (const [anchorId, edges] of edgesByAnchor) {
+        if (edges.length > 1) {
+            edges.sort((a, b) => compareNeighborEdges(a, b, cnPeers))
         }
+        const capped = edges.length > maxPerEntry ? edges.slice(0, maxPerEntry) : edges
+        topByAnchor.set(anchorId, capped)
+        for (const edge of capped) survivingPeerIds.add(edge.peer_id)
+    }
+
+    const peerMap = hydrateNeighborPeers(db, Array.from(survivingPeerIds), isTeamStore)
+    for (const [anchorId, capped] of topByAnchor) {
+        const summaries: NeighborSummary[] = []
+        for (const edge of capped) {
+            const peer = peerMap.get(edge.peer_id)
+            if (peer === undefined) continue
+            summaries.push({
+                id: edge.peer_id,
+                direction: edge.direction,
+                relationshipType: edge.relationship_type,
+                entryType: peer.entry_type,
+                preview: peer.preview,
+                timestamp: peer.timestamp,
+                ...(isTeamStore && peer.author !== undefined ? { author: peer.author } : {}),
+            })
+        }
+        if (summaries.length > 0) result.set(anchorId, summaries)
     }
 
     return result

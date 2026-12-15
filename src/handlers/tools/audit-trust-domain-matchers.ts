@@ -79,9 +79,18 @@ export function resolveTargetFiles(
     }
     const matched = new Set<string>()
     for (const qp of queryPaths) {
+        if (qp === '*') {
+            for (const tf of snapshot.headTreeFiles) matched.add(tf)
+            continue
+        }
+        if (snapshot.headTreeFiles.has(qp)) {
+            matched.add(qp)
+            continue
+        }
+        const dirPrefix = `${qp}/`
         let hitInHead = false
         for (const tf of snapshot.headTreeFiles) {
-            if (scopePathCoversFile(qp, tf)) {
+            if (tf.startsWith(dirPrefix)) {
                 matched.add(tf)
                 hitInHead = true
             }
@@ -428,9 +437,8 @@ export function scoreSuppSlotsForFile(
     let critical = false
     for (const s of suppScores) {
         const stats = suppStats.get(s.slug)
-        const rawRuns = s.candidates.map((c) => c.run)
         const activeCrit = findActiveCriticalCandidateForFile(
-            rawRuns,
+            s.runs,
             filePath,
             snapshot,
             pendingSet,

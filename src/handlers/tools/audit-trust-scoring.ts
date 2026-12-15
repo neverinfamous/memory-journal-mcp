@@ -188,7 +188,7 @@ function precomputeSupplementaryScores(
                 criticalBlocker: crit,
             }
         })
-        return { slug, weight: suppWeight, candidates }
+        return { slug, weight: suppWeight, runs: rawCandidates, candidates }
     })
 }
 

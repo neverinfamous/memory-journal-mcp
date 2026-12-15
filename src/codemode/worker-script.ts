@@ -142,6 +142,7 @@ function createVmExecutionContext(options: VmExecutionContextOptions): vm.Contex
             ...(healingEnabled !== undefined ? { healingEnabled } : {}),
             ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
             ...(options.bareGlobalCode !== undefined ? { bareGlobalCode: options.bareGlobalCode } : {}),
+            ...(options.bareIdentSet !== undefined ? { bareIdentSet: options.bareIdentSet } : {}),
         },
         sandbox
     )
@@ -267,6 +268,7 @@ async function executeCode(
             activeTimers,
             ...(executionLifecycle !== undefined ? { executionLifecycle } : {}),
             bareGlobalCode: code,
+            bareIdentSet: rawCached.bareIdentSet,
         })
         const rawExecution: unknown = rawCached.script.runInContext(context, { timeout: vmTimeoutMs })
         const result: unknown = await Promise.resolve(rawExecution)

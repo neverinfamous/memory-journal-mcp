@@ -48,6 +48,7 @@ export interface VmExecutionContextOptions {
     executionLifecycle?: ExecutionLifecycleState
     nestedDepth?: number
     bareGlobalCode?: string
+    bareIdentSet?: ReadonlySet<string> | null
 }
 
 const nestedRpcOverridesStorage = new AsyncLocalStorage<ScopedRpcOverrides>()

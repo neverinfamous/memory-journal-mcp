@@ -204,8 +204,30 @@ export function isSuccessObject(res: unknown): boolean {
     return isPlainRecord(res) && res['success'] === true
 }
 
-export function matchesExactName(name: string, list: string[]): boolean {
-    return list.includes(name)
+const EXACT_NAME_SET_CACHE = new WeakMap<readonly string[], ReadonlySet<string>>()
+
+export function matchesExactName(name: string, list: readonly string[]): boolean {
+    let set = EXACT_NAME_SET_CACHE.get(list)
+    if (set === undefined) {
+        set = new Set(list)
+        EXACT_NAME_SET_CACHE.set(list, set)
+    }
+    return set.has(name)
+}
+
+let argumentSensitiveBlockedToolSet: ReadonlySet<string> | undefined
+
+export function isArgumentSensitiveBlockedTool(name: string): boolean {
+    argumentSensitiveBlockedToolSet ??= new Set<string>([
+        'read_resource',
+        'get_prompt',
+        ...DUMMY_RESOURCE_TOOL_NAMES,
+        ...DUMMY_LIST_RESOURCE_TOOL_NAMES,
+        ...DUMMY_LIST_PROMPT_TOOL_NAMES,
+        ...DUMMY_GET_PROMPT_TOOL_NAMES,
+        ...DUMMY_FILE_VIEW_TOOL_NAMES,
+    ])
+    return argumentSensitiveBlockedToolSet.has(name) || /^memory:\/\//i.test(name)
 }
 
 function pickSingleProjectNameArg(toolArgs: Record<string, unknown>): string | undefined {

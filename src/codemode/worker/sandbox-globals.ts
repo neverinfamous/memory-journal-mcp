@@ -35,6 +35,7 @@ export interface BuildSandboxGlobalsOptions {
     healingEnabled?: boolean | undefined
     executionLifecycle?: ExecutionLifecycleState
     readonly bareGlobalCode?: string
+    readonly bareIdentSet?: ReadonlySet<string> | null
 }
 
 function createSafeTimerHelpers(
@@ -141,8 +142,12 @@ function getTeamGlobalMethods(lazyNames: readonly unknown[]): readonly string[] 
 }
 
 function buildBareLookupPredicate(
-    bareGlobalCode: string | undefined
+    bareGlobalCode: string | undefined,
+    cachedIdentSet?: ReadonlySet<string> | null
 ): ((name: string) => boolean) | undefined {
+    if (cachedIdentSet !== undefined) {
+        return cachedIdentSet === null ? undefined : (name: string): boolean => cachedIdentSet.has(name)
+    }
     if (bareGlobalCode === undefined || DYNAMIC_GLOBAL_EVAL_RE.test(bareGlobalCode)) {
         return undefined
     }
@@ -379,7 +384,7 @@ export function buildSandboxGlobals(
         )
         return Object.freeze(sandbox)
     }
-    const bareFilter = buildBareLookupPredicate(options.bareGlobalCode)
+    const bareFilter = buildBareLookupPredicate(options.bareGlobalCode, options.bareIdentSet)
     buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn, bareFilter, sandbox)
     Object.assign(sandbox, createChildProcessShims(), helpGlobal)
     assignSandboxAliases(

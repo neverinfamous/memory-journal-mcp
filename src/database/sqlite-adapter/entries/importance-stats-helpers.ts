@@ -14,14 +14,24 @@ function loadRelStatsChunk(
     marks: string,
     bucket: number[],
     relData: Map<number, ImportanceStats>,
-    scopedPeerWorkspace: boolean
+    scopedPeerWorkspace: boolean,
+    concreteWorkspaceId?: string
 ): void {
-    const fromJoin = scopedPeerWorkspace
-        ? 'CROSS JOIN memory_journal self_e ON self_e.id = r.from_entry_id CROSS JOIN memory_journal peer ON peer.id = r.to_entry_id AND peer.deleted_at IS NULL AND peer.workspace_id = self_e.workspace_id AND r.from_entry_id != r.to_entry_id'
-        : 'CROSS JOIN memory_journal peer ON peer.id = r.to_entry_id AND peer.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id'
-    const toJoin = scopedPeerWorkspace
-        ? 'CROSS JOIN memory_journal self_e ON self_e.id = r.to_entry_id CROSS JOIN memory_journal peer ON peer.id = r.from_entry_id AND peer.deleted_at IS NULL AND peer.workspace_id = self_e.workspace_id AND r.from_entry_id != r.to_entry_id'
-        : 'CROSS JOIN memory_journal peer ON peer.id = r.from_entry_id AND peer.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id'
+    const useConcreteWs =
+        scopedPeerWorkspace &&
+        concreteWorkspaceId !== undefined &&
+        concreteWorkspaceId !== '' &&
+        concreteWorkspaceId !== '*'
+    const fromJoin = useConcreteWs
+        ? 'CROSS JOIN memory_journal peer ON peer.id = r.to_entry_id AND peer.deleted_at IS NULL AND peer.workspace_id = ? AND r.from_entry_id != r.to_entry_id'
+        : scopedPeerWorkspace
+          ? 'CROSS JOIN memory_journal self_e ON self_e.id = r.from_entry_id CROSS JOIN memory_journal peer ON peer.id = r.to_entry_id AND peer.deleted_at IS NULL AND peer.workspace_id = self_e.workspace_id AND r.from_entry_id != r.to_entry_id'
+          : 'CROSS JOIN memory_journal peer ON peer.id = r.to_entry_id AND peer.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id'
+    const toJoin = useConcreteWs
+        ? 'CROSS JOIN memory_journal peer ON peer.id = r.from_entry_id AND peer.deleted_at IS NULL AND peer.workspace_id = ? AND r.from_entry_id != r.to_entry_id'
+        : scopedPeerWorkspace
+          ? 'CROSS JOIN memory_journal self_e ON self_e.id = r.to_entry_id CROSS JOIN memory_journal peer ON peer.id = r.from_entry_id AND peer.deleted_at IS NULL AND peer.workspace_id = self_e.workspace_id AND r.from_entry_id != r.to_entry_id'
+          : 'CROSS JOIN memory_journal peer ON peer.id = r.from_entry_id AND peer.deleted_at IS NULL AND r.from_entry_id != r.to_entry_id'
     const sql = `
         SELECT entry_id,
                COUNT(*) AS rel_count,
@@ -39,9 +49,12 @@ function loadRelStatsChunk(
         )
         GROUP BY entry_id
     `
+    const queryParams: unknown[] = useConcreteWs
+        ? [concreteWorkspaceId, ...bucket, concreteWorkspaceId, ...bucket]
+        : [...bucket, ...bucket]
     const rows = db
         .prepare<unknown[], { entry_id: number; rel_count: number; causal_count: number }>(sql)
-        .all(...bucket, ...bucket)
+        .all(...queryParams)
     for (const row of rows) {
         const d = relData.get(row.entry_id)
         if (d) {
@@ -81,14 +94,15 @@ function loadAnchorStatsChunk(
 export function loadImportanceStats(
     db: EntriesSharedContext['db'],
     validIds: number[],
-    scopedPeerWorkspace = true
+    scopedPeerWorkspace = true,
+    concreteWorkspaceId?: string
 ): Map<number, ImportanceStats> {
     const relData = new Map<number, ImportanceStats>()
     for (const id of validIds) {
         relData.set(id, { relCount: 0, causalCount: 0, worstStatusRank: 3 })
     }
     for (const { placeholders, params } of bucketInParams(validIds, DUAL_IN_PARAM_BUCKETS)) {
-        loadRelStatsChunk(db, placeholders, params, relData, scopedPeerWorkspace)
+        loadRelStatsChunk(db, placeholders, params, relData, scopedPeerWorkspace, concreteWorkspaceId)
     }
     for (const { placeholders, params } of bucketInParams(validIds)) {
         loadAnchorStatsChunk(db, placeholders, params, relData)

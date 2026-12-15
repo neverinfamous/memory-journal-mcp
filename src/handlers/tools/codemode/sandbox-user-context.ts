@@ -79,6 +79,28 @@ function resolveMaxResultSize(
     return directSize ?? kbSize
 }
 
+const EGRESS_SANITIZED_REGISTRY_CACHE = new WeakMap<
+    object,
+    Record<string, ProjectRegistryEntry>
+>()
+
+function getCachedEgressSanitizedRegistry(
+    rawEffReg: Record<string, ProjectRegistryEntry>,
+    runtime: NonNullable<ToolContext['config']>['runtime']
+): Record<string, ProjectRegistryEntry> {
+    if (runtime?.networkTransport !== true) {
+        return sanitizeRegistryPathsForEgress(rawEffReg, runtime)
+    }
+    if (Object.isFrozen(rawEffReg)) {
+        const cached = EGRESS_SANITIZED_REGISTRY_CACHE.get(rawEffReg)
+        if (cached !== undefined) return cached
+        const sanitized = Object.freeze(sanitizeRegistryPathsForEgress(rawEffReg, runtime))
+        EGRESS_SANITIZED_REGISTRY_CACHE.set(rawEffReg, sanitized)
+        return sanitized
+    }
+    return sanitizeRegistryPathsForEgress(rawEffReg, runtime)
+}
+
 /**
  * Builds the sandbox `context` record, resolves `max_result_size`, and pins
  * reserved `__mj_*` scope keys from the validated top-level request context.
@@ -114,7 +136,7 @@ export function buildSandboxUserContext(
     )
     const reg =
         rawEffReg !== undefined
-            ? sanitizeRegistryPathsForEgress(rawEffReg, safeCfg?.runtime)
+            ? getCachedEgressSanitizedRegistry(rawEffReg, safeCfg?.runtime)
             : undefined
 
     const resolvedProjectNumber =

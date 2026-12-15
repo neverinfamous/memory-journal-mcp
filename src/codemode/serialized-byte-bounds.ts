@@ -135,11 +135,12 @@ function estimateExpandoOwnKeys(
 ): ExpandoBoundsResult {
     const acc = { lowerBytes: 0, hasKeys: false }
     if (skipArrayIndicesBelow !== undefined) {
-        const keys = Object.keys(val)
-        for (let i = keys.length - 1; i >= 0; i--) {
-            const k = keys[i]
-            if (k === undefined) continue
-            if (CANONICAL_INDEX_RE.test(k) && Number(k) < skipArrayIndicesBelow) break
+        for (const k in val) {
+            if (!Object.hasOwn(val, k)) continue
+            const c0 = k.charCodeAt(0)
+            if (c0 >= 48 && c0 <= 57 && CANONICAL_INDEX_RE.test(k) && Number(k) < skipArrayIndicesBelow) {
+                continue
+            }
             const abort = estimateSingleExpandoKey(val, k, limitBytes, seen, depth, elementBudget, acc)
             if (abort !== null) return { lowerBytes: acc.lowerBytes, hasKeys: acc.hasKeys, abort }
         }

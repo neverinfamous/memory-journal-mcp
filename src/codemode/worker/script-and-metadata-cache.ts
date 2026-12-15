@@ -146,9 +146,17 @@ export function formatVmErrorResult(
 
 const MAX_COMPILED_SCRIPTS = 64
 const compiledScriptCache = new Map<string, vm.Script>()
+const BARE_IDENT_GLOBAL_RE = /[A-Za-z_$][A-Za-z0-9_$]*/g
+const DYNAMIC_GLOBAL_EVAL_RE = /\b(?:eval|Function|globalThis|self|window|Reflect)\b/
+
+function computeBareIdentSet(code: string): ReadonlySet<string> | null {
+    if (DYNAMIC_GLOBAL_EVAL_RE.test(code)) return null
+    const matches = code.match(BARE_IDENT_GLOBAL_RE)
+    return matches !== null ? new Set(matches) : new Set<string>()
+}
 
 export type RawSandboxCacheEntry =
-    | { ok: true; script: vm.Script }
+    | { ok: true; script: vm.Script; bareIdentSet: ReadonlySet<string> | null }
     | { ok: false; error: string }
 
 const rawSandboxCache = new Map<string, RawSandboxCacheEntry>()
@@ -190,6 +198,7 @@ export function resolveCompiledSandboxEntry(
                   script: getOrCompileVmScript(
                       `"use strict";\n(async () => {\n${prepared.transformed}\n})()`
                   ),
+                  bareIdentSet: computeBareIdentSet(code),
               }
     setCachedRawSandboxScript(code, entry)
     return entry

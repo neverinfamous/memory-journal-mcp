@@ -230,7 +230,8 @@ async function executeNormalizedDispatcherTool(
     normalizedParams: unknown,
     options: Pick<SecureDispatcherOptions, 'sessionContext' | 'autoVersion' | 'dryRun' | 'onMutatingDispatch'>,
     rpcOverrides: ReturnType<typeof getRpcExecutionOverrides>,
-    isSimulation: boolean | undefined
+    isSimulation: boolean | undefined,
+    effReg: ReturnType<typeof resolveEffectiveProjectRegistry>
 ): Promise<unknown> {
     const isReadOnly = tool.annotations?.readOnlyHint === true
     const forceDryRun = options.dryRun || rpcOverrides?.dryRun === true
@@ -238,7 +239,7 @@ async function executeNormalizedDispatcherTool(
     const isSim = !isReadOnly && (forceDryRun || isSimulation === true)
     const finalParams = isSim
         ? normalizedParams
-        : applyAutoVersion(tool, normalizedParams, effectiveAutoVersion, options.sessionContext)
+        : applyAutoVersion(tool, normalizedParams, effectiveAutoVersion, options.sessionContext, effReg)
     if (!isReadOnly && forceDryRun) {
         return {
             success: true,
@@ -251,7 +252,7 @@ async function executeNormalizedDispatcherTool(
         return { success: true, simulated: true, params: finalParams }
     }
     if (!isReadOnly) options.onMutatingDispatch?.()
-    return invokeToolWithGuards(tool, finalParams, options.sessionContext)
+    return invokeToolWithGuards(tool, finalParams, options.sessionContext, effReg)
 }
 
 async function executeDispatcherCall(
@@ -318,7 +319,7 @@ async function executeDispatcherCall(
             if (postErr !== undefined) return postErr
         }
 
-        return executeNormalizedDispatcherTool(tool, normalized.params, options, rpcOverrides, isSimulation)
+        return executeNormalizedDispatcherTool(tool, normalized.params, options, rpcOverrides, isSimulation, reg)
     }
 
     const maintenanceManager = sessionContext.config?.runtime?.maintenanceManager
@@ -394,7 +395,8 @@ function applyAutoVersion(
     tool: ToolDefinition,
     finalParams: unknown,
     autoVersion: boolean,
-    sessionContext: ToolContext
+    sessionContext: ToolContext,
+    effReg: ReturnType<typeof resolveEffectiveProjectRegistry>
 ): unknown {
     if (!(autoVersion && VERSION_AWARE_TOOL_NAMES.has(tool.name) && isRecord(finalParams))) return finalParams
     const paramsObj = { ...finalParams }
@@ -406,14 +408,7 @@ function applyAutoVersion(
         let lookupWorkspace =
             typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : undefined
         if (lookupWorkspace === undefined && typeof paramsObj['project_number'] === 'number') {
-            lookupWorkspace = uniqueWorkspaceForProject(
-                paramsObj['project_number'],
-                resolveEffectiveProjectRegistry(
-                    sessionContext.config?.projectRegistry,
-                    sessionContext.config?.runtime,
-                    sessionContext.config?.allowedIoRoots
-                )
-            )
+            lookupWorkspace = uniqueWorkspaceForProject(paramsObj['project_number'], effReg)
         }
         const existingEntry = targetDb?.getEntryById(entryId, lookupWorkspace)
         if (existingEntry !== null && existingEntry !== undefined && 'version' in existingEntry) {
@@ -426,7 +421,8 @@ function applyAutoVersion(
 async function invokeToolWithGuards(
     tool: ToolDefinition,
     finalParams: unknown,
-    sessionContext: ToolContext
+    sessionContext: ToolContext,
+    effReg: ReturnType<typeof resolveEffectiveProjectRegistry>
 ): Promise<unknown> {
     const runtime = sessionContext.config?.runtime
 
@@ -439,14 +435,7 @@ async function invokeToolWithGuards(
             ? await auditInterceptor.around(tool.name, argsRecord, () => metricsWrapped(argsRecord))
             : await metricsWrapped(argsRecord)
 
-    injectProjectNames(
-        result,
-        resolveEffectiveProjectRegistry(
-            sessionContext.config?.projectRegistry,
-            sessionContext.config?.runtime,
-            sessionContext.config?.allowedIoRoots
-        )
-    )
+    injectProjectNames(result, effReg)
     notifySubscriptionsIfMutated(tool, argsRecord, result, sessionContext)
     return result
 }

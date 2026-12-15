@@ -218,12 +218,12 @@ export function buildAnchoredEntriesForPathsSql(scoped: boolean): string {
                  SELECT ea.entry_id, ea.anchor_path
                  FROM paths
                  CROSS JOIN entry_anchors ea ON ea.anchor_path = paths.p
-                 UNION
+                 UNION ALL
                  SELECT ea.entry_id, ea.anchor_path
                  FROM paths
                  CROSS JOIN entry_anchors ea
                    ON ea.anchor_path >= paths.p || '#' AND ea.anchor_path < paths.p || '$'
-                 UNION
+                 UNION ALL
                  SELECT ea.entry_id, ea.anchor_path
                  FROM paths
                  CROSS JOIN entry_anchors ea

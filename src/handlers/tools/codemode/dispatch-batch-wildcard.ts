@@ -79,12 +79,17 @@ export function buildPostRbacSideEffects(opts: {
         workspaceId: string | undefined,
         projectId: number | string | undefined
     ) => Promise<void>
-}): () => Promise<Record<string, unknown> | undefined> {
+}): (() => Promise<Record<string, unknown> | undefined>) | undefined {
     const {
         tool, paramsObj, hasCrossWorkspaceTarget, batchArrayKey, parentWorkspaceId, batchCtx,
         sessionContext, workspaceId, projectId, explicitProject, rpcPinnedProject,
         isDefaultWorkspaceName, acceptsGithubUrls, autoPopulateGithubUrls,
     } = opts
+    const needsWildcardUpdateCheck = tool.name === 'update_entry' && hasCrossWorkspaceTarget
+    const needsBatchWildcardCheck = batchArrayKey !== undefined && batchCtx !== undefined
+    if (!needsWildcardUpdateCheck && !needsBatchWildcardCheck && !acceptsGithubUrls) {
+        return undefined
+    }
     return async (): Promise<Record<string, unknown> | undefined> => {
         const sourceErr = verifyWildcardUpdateSourceProject(
             tool, paramsObj, hasCrossWorkspaceTarget, sessionContext, workspaceId, projectId,

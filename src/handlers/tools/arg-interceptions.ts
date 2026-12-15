@@ -188,18 +188,20 @@ export function injectProjectNames(
     depth = 0,
     seen?: WeakSet<object>
 ): void {
-    if (registry === undefined || obj === undefined || obj === null || typeof obj !== 'object') {
+    if (obj === undefined || obj === null || typeof obj !== 'object') {
         return
     }
     if (depth === 0 && projectNamesInjected.has(obj)) {
         return
     }
-    const reverseMap = getReverseProjectMap(registry)
-    if (reverseMap.size > 0) {
-        const state: InjectProjectNamesState = { mutated: false, seen }
-        injectProjectNamesRecursive(obj, reverseMap, depth, state)
-        if (state.mutated) {
-            invalidateSerializedPayload(obj)
+    if (registry !== undefined) {
+        const reverseMap = getReverseProjectMap(registry)
+        if (reverseMap.size > 0) {
+            const state: InjectProjectNamesState = { mutated: false, seen }
+            injectProjectNamesRecursive(obj, reverseMap, depth, state)
+            if (state.mutated) {
+                invalidateSerializedPayload(obj)
+            }
         }
     }
     if (depth === 0) {
@@ -322,29 +324,31 @@ export function wrapToolHandlerWithInterceptors(
             config?.runtime,
             config?.allowedIoRoots
         )
-    const innerHandler = (args: unknown): Promise<unknown> =>
+    const invokeWithRegistry = (args: unknown, effReg: ToolHandlerConfig['projectRegistry']): Promise<unknown> =>
         Promise.resolve(handler(args)).then((res) => {
-            injectProjectNames(res, resolveReg())
+            injectProjectNames(res, effReg)
             return res
         })
     const metricsInstance = config?.runtime?.metrics
-    const metricsWrapped =
-        metricsInstance !== undefined
-            ? wrapWithMetrics(
-                  toolName,
-                  (args: Record<string, unknown>) => innerHandler(args),
-                  metricsInstance
-              )
-            : innerHandler
     const interceptor = config?.runtime?.auditInterceptor ?? null
-    const runIntercepted = (args: Record<string, unknown>): Promise<unknown> =>
-        interceptor !== null && interceptor !== undefined
-            ? interceptor.around(toolName, args, () => metricsWrapped(args))
-            : metricsWrapped(args)
 
     return async (params: unknown): Promise<unknown> => {
         const isNet = isEffectiveNetworkTransport(config?.runtime)
         const effReg = resolveReg()
+        const innerHandler = (args: unknown): Promise<unknown> => invokeWithRegistry(args, effReg)
+        const metricsWrapped =
+            metricsInstance !== undefined
+                ? wrapWithMetrics(
+                      toolName,
+                      (args: Record<string, unknown>) => innerHandler(args),
+                      metricsInstance
+                  )
+                : innerHandler
+        const runIntercepted = (args: Record<string, unknown>): Promise<unknown> =>
+            interceptor !== null && interceptor !== undefined
+                ? interceptor.around(toolName, args, () => metricsWrapped(args))
+                : metricsWrapped(args)
+
         if (!isRecord(params)) {
             return await runWithOptionalContext(false, effReg, isNet, () =>
                 invokeNonRecordIntercepted(toolName, params, innerHandler, config)

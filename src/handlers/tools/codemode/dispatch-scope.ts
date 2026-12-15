@@ -438,7 +438,9 @@ export async function normalizeDispatchParams(
             checkSchemaAcceptsKey(tool.inputSchema, 'pr_url'),
         autoPopulateGithubUrls,
     })
-    if (ctx.deferSideEffects === true) return { params: paramsObj, postRbacCheck }
-    const postErr = await postRbacCheck()
+    if (ctx.deferSideEffects === true) {
+        return { params: paramsObj, ...(postRbacCheck !== undefined ? { postRbacCheck } : {}) }
+    }
+    const postErr = postRbacCheck !== undefined ? await postRbacCheck() : undefined
     return postErr !== undefined ? { errorResult: postErr } : { params: paramsObj }
 }
