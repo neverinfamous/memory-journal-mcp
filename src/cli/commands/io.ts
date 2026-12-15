@@ -14,7 +14,7 @@ import {
     getCliCommandDb as getDb,
     writeSafeCliOutputFile,
 } from './db-helper.js'
-import { formatCliError, writeCliResult } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars, writeCliResult } from './cli-output.js'
 import { exportEntriesToMarkdown, importMarkdownEntries, processImportBatch } from '../../markdown/index.js'
 import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
 import {
@@ -92,7 +92,7 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
         writeCliResult(
             { filename, path: destPath, sizeBytes, count: entries.length },
             options.json,
-            `Exported ${String(entries.length)} entries to ${destPath}.`
+            `Exported ${String(entries.length)} entries to ${stripAnsiAndControlChars(destPath, { preserveNewlines: false })}.`
         )
     } catch (e) {
         process.stderr.write(`JSON export failed: ${formatCliError(e)}\n`)

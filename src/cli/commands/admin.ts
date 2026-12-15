@@ -20,7 +20,7 @@ import {
 import { AuditLogger } from '../../audit/audit-logger.js'
 import type { AuditEntry } from '../../audit/types.js'
 import { DEFAULT_AUDIT_LOG_MAX_SIZE_BYTES } from '../../audit/types.js'
-import { formatCliError, writeCliResult } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars, writeCliResult } from './cli-output.js'
 
 export const backupSchema = adminBackupOptionsSchema
 export const restoreSchema = adminRestoreOptionsSchema
@@ -43,7 +43,7 @@ export async function backupAction(options: z.infer<typeof backupSchema>, comman
         if (options.json === true) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
-            process.stdout.write(`Backup successful: ${result.path} (${String(result.sizeBytes)} bytes)\n`)
+            process.stdout.write(`Backup successful: ${stripAnsiAndControlChars(result.path, { preserveNewlines: false })} (${String(result.sizeBytes)} bytes)\n`)
         }
     } catch (e) {
         process.stderr.write(`Backup failed: ${formatCliError(e)}\n`)
@@ -68,7 +68,7 @@ export async function restoreAction(file: string, options: z.infer<typeof restor
         if (options.json === true) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
-            process.stdout.write(`Restore successful from ${result.restoredFrom}. Previous entries: ${String(result.previousEntryCount)}, New entries: ${String(result.newEntryCount)}\n`)
+            process.stdout.write(`Restore successful from ${stripAnsiAndControlChars(result.restoredFrom, { preserveNewlines: false })}. Previous entries: ${String(result.previousEntryCount)}, New entries: ${String(result.newEntryCount)}\n`)
         }
     } catch (e) {
         process.stderr.write(`Restore failed: ${formatCliError(e)}\n`)
@@ -189,7 +189,7 @@ function printCliPruneResult(
     process.stdout.write(`  Soft Deleted: ${String(result.prunedCount)}\n`)
     process.stdout.write(`  Hard Deleted: ${String(result.hardDeletedCount)}\n`)
     if (result.backupFile) {
-        process.stdout.write(`  Safety backup created: ${result.backupFile}\n`)
+        process.stdout.write(`  Safety backup created: ${stripAnsiAndControlChars(result.backupFile, { preserveNewlines: false })}\n`)
     }
     if (result.aborted === true) {
         process.stderr.write('  Safety backup failed. No rows were changed.\n')
