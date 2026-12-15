@@ -46,7 +46,7 @@ function resolveDefaultCliRepoTarget(
         rawExplicitDefaultWs !== undefined &&
         explicitDefaultWs !== undefined &&
         explicitDefaultWs !== '' &&
-        isForbiddenProjectKey(rawExplicitDefaultWs)
+        (isForbiddenProjectKey(rawExplicitDefaultWs) || hasInvalidRepoPathSegments(rawExplicitDefaultWs))
     ) {
         throw new Error(`Invalid default workspace '${explicitDefaultWs}' for admin repo-map.`)
     }
@@ -64,7 +64,7 @@ function resolveDefaultCliRepoTarget(
 
     const defaultWs =
         explicitDefaultWs !== undefined && explicitDefaultWs !== '' ? explicitDefaultWs : 'default'
-    if (defaultWs === '*' || isForbiddenProjectKey(defaultWs)) {
+    if (defaultWs === '*' || isForbiddenProjectKey(defaultWs) || hasInvalidRepoPathSegments(defaultWs)) {
         throw new Error(`Invalid default workspace '${defaultWs}' for admin repo-map.`)
     }
     const matchedDefault = exactRegistryKey(defaultWs, registry)
@@ -242,14 +242,14 @@ function validateCliRepoMapBounds(options: RepoMapCliOptions): {
         subpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
     }
     const depth = options.depth ?? DEFAULT_REPO_MAP_DEPTH
-    if (depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
+    if (!Number.isSafeInteger(depth) || depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
         process.stderr.write(
             `Repo map failed: Invalid --depth '${String(depth)}'. Expected integer between ${String(MIN_REPO_MAP_DEPTH)} and ${String(MAX_REPO_MAP_DEPTH)}.\n`
         )
         process.exit(1)
     }
     const maxEntries = options.maxEntries ?? DEFAULT_REPO_MAP_MAX_ENTRIES
-    if (maxEntries < MIN_REPO_MAP_MAX_ENTRIES || maxEntries > MAX_REPO_MAP_MAX_ENTRIES) {
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < MIN_REPO_MAP_MAX_ENTRIES || maxEntries > MAX_REPO_MAP_MAX_ENTRIES) {
         process.stderr.write(
             `Repo map failed: Invalid --max-entries '${String(maxEntries)}'. Expected integer between ${String(MIN_REPO_MAP_MAX_ENTRIES)} and ${String(MAX_REPO_MAP_MAX_ENTRIES)}.\n`
         )

@@ -1743,6 +1743,21 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             await expect(
                 repoMapAction({ repo: 'demo-repo', workspace: 'foo/../bar', anchors: true }, new Command())
             ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', depth: Number.NaN, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', depth: 2.5, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', maxEntries: Number.NaN, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', maxEntries: 10.5, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            expect(() =>
+                resolveCliRepoTarget({}, { defaultWorkspaceId: 'foo/../bar', projectRegistry: {} })
+            ).toThrow(/Invalid default workspace/)
             expect(getDbSpy).not.toHaveBeenCalled()
         } finally {
             exitSpy.mockRestore()
