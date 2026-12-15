@@ -123,7 +123,7 @@ function formatPromptEntries(
                 e: JournalEntry
             ): { id: number; type: string; timestamp: string; content: string } => ({
                 id: e.id,
-                type: e.entryType,
+                type: sliceUntrustedInline(e.entryType, 64),
                 timestamp: e.timestamp,
                 content: sliceUntrustedInline(e.content, 250, '...'),
             })

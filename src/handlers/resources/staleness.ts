@@ -261,6 +261,48 @@ function countRecentWeekEntries(
     return total
 }
 
+function buildProjectStalenessPayload(
+    projectNumber: number,
+    resolvedWorkspace: string,
+    db: ResourceContext['db']
+): ResourceResult {
+    const searchResult = db.searchEntries('', {
+        projectNumber,
+        workspaceId: resolvedWorkspace,
+        limit: 5,
+        sortBy: 'timestamp',
+        skipImportanceAttachment: true,
+    })
+    const facets = db.getSearchFacets('', {
+        projectNumber,
+        workspaceId: resolvedWorkspace,
+    })
+    const tagsBreakdown = createNullProtoRecord<number>()
+    for (const tag of facets.tags) tagsBreakdown[fenceNonCanonicalRefOrKey(tag.name)] = tag.count
+    const typeBreakdown = createNullProtoRecord<number>()
+    for (const type of facets.entryTypes) {
+        typeBreakdown[fenceNonCanonicalRefOrKey(type.name)] = type.count
+    }
+
+    const newEntriesLast7Days = countRecentWeekEntries(db, projectNumber, resolvedWorkspace)
+    const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
+    return {
+        data: withResourceTokenMeta({
+            project_number: projectNumber,
+            status,
+            last_5_entries: searchResult.entries.map((e) => ({
+                id: e.id,
+                timestamp: e.timestamp,
+                type: fenceNonCanonicalRefOrKey(e.entryType),
+                preview: sliceUntrustedInline(extractPreview(e.content, 100), 101),
+            })),
+            tag_breakdown: tagsBreakdown,
+            type_breakdown: typeBreakdown,
+            weekly_trend: { new_entries_last_7_days: newEntriesLast7Days },
+        }),
+    }
+}
+
 function handleProjectStalenessResource(uri: string, context: ResourceContext): ResourceResult {
     parseAllowedResourceQuery(uri, EMPTY_STALENESS_QUERY_KEYS, 'memory://staleness/{project_number}')
     try {
@@ -299,44 +341,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
             }
         }
 
-        const searchResult = context.db.searchEntries('', {
-            projectNumber,
-            workspaceId: resolvedWorkspace,
-            limit: 5,
-            sortBy: 'timestamp',
-            skipImportanceAttachment: true,
-        })
-        const facets = context.db.getSearchFacets('', {
-            projectNumber,
-            workspaceId: resolvedWorkspace,
-        })
-        const tagsBreakdown = createNullProtoRecord<number>()
-        for (const tag of facets.tags) tagsBreakdown[fenceNonCanonicalRefOrKey(tag.name)] = tag.count
-        const typeBreakdown = createNullProtoRecord<number>()
-        for (const type of facets.entryTypes) {
-            typeBreakdown[fenceNonCanonicalRefOrKey(type.name)] = type.count
-        }
-
-        const newEntriesLast7Days = countRecentWeekEntries(
-            context.db,
-            projectNumber,
-            resolvedWorkspace
-        )
-        const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
-        const responseData = {
-            project_number: projectNumber,
-            status,
-            last_5_entries: searchResult.entries.map((e) => ({
-                id: e.id,
-                timestamp: e.timestamp,
-                type: fenceNonCanonicalRefOrKey(e.entryType),
-                preview: sliceUntrustedInline(extractPreview(e.content, 100), 101),
-            })),
-            tag_breakdown: tagsBreakdown,
-            type_breakdown: typeBreakdown,
-            weekly_trend: { new_entries_last_7_days: newEntriesLast7Days },
-        }
-        return { data: withResourceTokenMeta(responseData) }
+        return buildProjectStalenessPayload(projectNumber, resolvedWorkspace, context.db)
     } catch (error) {
         if (error instanceof ProtocolError) throw error
         throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)

@@ -86,13 +86,13 @@ export function handleSubscribeRequest(
         )
     }
 
-    globalSubscriptionManager.registerServer(transportSessionId, server)
     if (!globalSubscriptionManager.subscribe(uri, transportSessionId)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidRequest,
             'Resource subscription limit reached'
         )
     }
+    globalSubscriptionManager.registerServer(transportSessionId, server)
     return {}
 }
 

@@ -112,7 +112,7 @@ function buildGoalTrackerPrompt(): InternalPromptDef {
 
             const mappedEntries = entries.map((e) => ({
                 id: e.id,
-                type: e.entryType,
+                type: sliceUntrustedInline(e.entryType, 64),
                 timestamp: e.timestamp,
                 content: sliceUntrustedInline(extractPreview(e.content, 250), 251),
             }))

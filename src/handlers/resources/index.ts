@@ -168,31 +168,13 @@ export async function readResource(
     // Strip query parameters for matching, but pass full URI to handler
     const baseUri = getBaseUri(uri)
 
-    const exactMatch = exactMap.get(baseUri)
-    if (exactMatch) {
-        enforceAccessBoundary(baseUri, 'resource', exactMatch.capabilities, runtime?.auditLogger)
+    const matched =
+        exactMap.get(baseUri) ??
+        templates.find((resource) => getTemplateRegex(resource.uri).test(baseUri))
+    if (matched !== undefined) {
+        enforceAccessBoundary(baseUri, 'resource', matched.capabilities, runtime?.auditLogger)
 
-        const result = await Promise.resolve(exactMatch.handler(uri, context))
-        if (isResourceResult(result)) {
-            return {
-                data: result.data,
-                ...(result.mimeType !== undefined ? { mimeType: result.mimeType } : {}),
-                annotations: result.annotations,
-            }
-        }
-        return { data: result }
-    }
-
-    const templateMatch = templates.find((resource) => getTemplateRegex(resource.uri).test(baseUri))
-    if (templateMatch !== undefined) {
-        enforceAccessBoundary(
-            baseUri,
-            'resource',
-            templateMatch.capabilities,
-            runtime?.auditLogger
-        )
-
-        const result = await Promise.resolve(templateMatch.handler(uri, context))
+        const result = await Promise.resolve(matched.handler(uri, context))
         if (isResourceResult(result)) {
             return {
                 data: result.data,

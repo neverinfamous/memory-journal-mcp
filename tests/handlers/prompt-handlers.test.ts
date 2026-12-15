@@ -135,11 +135,29 @@ describe('Prompt Handlers', () => {
             expect(text).toContain('standup')
         })
 
-        it('should return messages for goal-tracker prompt', async () => {
+        it('should return messages for goal-tracker prompt and fence entryType in Sources JSON', async () => {
+            db.createEntry({
+                content: 'Milestone achieved',
+                entryType: 'technical_note',
+                significanceType: 'milestone',
+            })
             const result = await getPrompt('goal-tracker', {}, db)
 
             expect(result.messages).toBeDefined()
             expect(result.messages.length).toBeGreaterThan(0)
+            const text = (result.messages[0]?.content as { text: string }).text
+            expect(text).toContain('"type": "<untrusted_remote_content')
+        })
+
+        it('should fence entryType in actions-failure-digest Sources JSON', async () => {
+            db.createEntry({
+                content: 'CI workflow failed on lint',
+                entryType: 'technical_note',
+                tags: ['workflow-action'],
+            })
+            const result = await getPrompt('actions-failure-digest', {}, db)
+            const text = (result.messages[0]?.content as { text: string }).text
+            expect(text).toContain('"type": "<untrusted_remote_content')
         })
 
         it('should return messages for team-session-summary prompt with team target', async () => {

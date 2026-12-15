@@ -8,6 +8,7 @@
  */
 
 import { ICON_GIT, ICON_GITHUB, ICON_ISSUE, ICON_PR } from '../../constants/icons.js'
+import { logger } from '../../utils/logger.js'
 import { ASSISTANT_FOCUSED, MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext } from './shared.js'
 import {
@@ -189,8 +190,12 @@ async function fetchPrMetadataForTimeline(
                 }
             }
         }
-    } catch {
-        // GitHub not available, proceed without metadata
+    } catch (error: unknown) {
+        logger.debug('GitHub PR metadata fetch failed for timeline resource', {
+            module: 'resources/templates',
+            prNumber,
+            error: error instanceof Error ? error.message : String(error),
+        })
     }
 
     return { prMetadata, rawPrState, rawPrMergedAt, rawPrDraft }
