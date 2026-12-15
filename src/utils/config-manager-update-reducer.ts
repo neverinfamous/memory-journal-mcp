@@ -281,7 +281,11 @@ export function planRuntimeUpdate(
                 ? patch.briefingConfig.projectRegistry
                 : state.runtime.runtimeVisibleRegistry,
         toolFilterConfigOverride:
-            'toolFilterConfig' in patch ? patch.toolFilterConfig : state.runtime.toolFilterConfigOverride,
+            'toolFilterConfig' in patch
+                ? patch.toolFilterConfig
+                : 'rawToolFilter' in patch
+                  ? null
+                  : state.runtime.toolFilterConfigOverride,
     }
     return {
         optimisticPersistedState: {

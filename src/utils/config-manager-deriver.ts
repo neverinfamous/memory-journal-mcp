@@ -236,7 +236,7 @@ export function deriveEffectiveConfig(state: ConfigState): DerivedConfigSnapshot
               state.runtime.toolFilterConfigOverride?.raw === trimmedFilter
                 ? state.runtime.toolFilterConfigOverride
                 : parseToolFilter(trimmedFilter)
-            : null
+            : state.runtime.toolFilterConfigOverride
 
     const codemodeInternalFullAccess = resolveScalarSource(
         state.active.codemode,

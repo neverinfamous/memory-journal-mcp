@@ -102,13 +102,14 @@ src/
 │
 ├── utils/
 │   ├── annotations.ts                    # Centralized frozen tool annotation presets (all 115 MCP tools)
-│   ├── config-manager.ts                 # Runtime configuration manager (hot-reload, event emitter)
-│   ├── config-manager-baselines.ts       # CLI/env/file provenance baseline tracking
-│   ├── config-manager-helpers.ts         # Briefing key map, bounds, and reload diff helpers
-│   ├── config-manager-persist.ts         # Atomic config.json persistence & provenance sync
-│   ├── config-manager-provenance.ts      # Transactional file/CLI/env provenance snapshot & rollback helpers
-│   ├── config-manager-reload.ts          # Transactional config-file scope & registry hot-reload helpers
-│   ├── config-manager-reload-codemode.ts # Transactional codemodeInternalFullAccess hot-reload & revocation helpers
+│   ├── config-manager.ts                 # Runtime configuration manager (hot-reload, event emitter, capability queries)
+│   ├── config-manager-deriver.ts         # Pure memoized ConfigState selector & zero-egress hidden-registry queries
+│   ├── config-manager-helpers.ts         # Public type/parser facade & reload compatibility adapters
+│   ├── config-manager-layers.ts          # Immutable 3-layer ConfigState builder & structural disk-registry parser
+│   ├── config-manager-persist.ts         # Atomic config.json persistence & protected host scope inspection
+│   ├── config-manager-reducer.ts         # Pure file hot-reload state-transition reducer
+│   ├── config-manager-types.ts           # Shared 3-layer types, BRIEFING_CONFIG_KEY_MAP, and primitive parsers
+│   ├── config-manager-update-reducer.ts  # Pure runtime update, external disk-write, and startup seeding reducers
 │   ├── config-file-safety.ts             # O_NOFOLLOW 5 MB regular-file config reader
 │   ├── config-resolver.ts                # CLI/env/config-file resolution with type coercion
 │   ├── dotenv-allowlist.ts               # Fail-closed allowlist for .env / secrets.env keys

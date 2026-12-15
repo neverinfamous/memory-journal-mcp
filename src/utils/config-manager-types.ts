@@ -16,7 +16,7 @@ import { MAX_WORKSPACE_ID_LENGTH, PROJECT_KEY_CONTROL_CHAR_RE } from './workspac
 
 export interface DynamicConfig {
     rawToolFilter: string | undefined
-    toolFilterConfig: ToolFilterConfig | null
+    toolFilterConfig?: ToolFilterConfig | null | undefined
     briefingConfig: BriefingConfig
     codemodeInternalFullAccess?: boolean | undefined
 }

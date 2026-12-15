@@ -8,6 +8,11 @@ import { EventEmitter } from 'node:events'
 import type { ProjectRegistryEntry } from '../types/index.js'
 import { logger } from './logger.js'
 import {
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from './project-registry-guards.js'
+import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
+import {
     createInitialConfigState,
     type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
@@ -176,6 +181,30 @@ export class ConfigManager extends EventEmitter {
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
+        if ('briefingConfig' in newConfig && newConfig.briefingConfig !== undefined) {
+            const roots = this.state.cliEnv.registryAllowedRoots
+            const isNetwork = roots !== undefined
+            const bc = newConfig.briefingConfig
+            const filteredReg = isNetwork
+                ? filterRegistryForNetworkTransport(bc.projectRegistry, true, roots)
+                : bc.projectRegistry
+            const stripped = isNetwork
+                ? stripRemovedNetworkDefaultScope(
+                      bc.projectRegistry,
+                      filteredReg,
+                      bc.defaultWorkspaceId,
+                      bc.defaultProjectNumber
+                  )
+                : {
+                      defaultWorkspaceId: bc.defaultWorkspaceId,
+                      defaultProjectNumber: bc.defaultProjectNumber,
+                  }
+            pairStoredScope(
+                stripped.defaultWorkspaceId,
+                stripped.defaultProjectNumber,
+                activeProjectRegistry(filteredReg, isNetwork)
+            )
+        }
         if (!persist) this.lastPersistedContent = undefined
         const plan = planRuntimeUpdate(this.state, newConfig, persist, options)
 
