@@ -162,7 +162,6 @@ export class ConfigResolver {
                 })
                 return
             } catch (error) {
-                // If override was provided and fails, throw
                 if (effectiveOverride) {
                     throw new ConfigurationError(`Failed to load config file ${filePath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error instanceof Error ? error : undefined })
                 }
