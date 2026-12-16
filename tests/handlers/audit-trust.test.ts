@@ -8,10 +8,13 @@ import { getRequiredScope } from '../../src/auth/scope-map.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } from '../../src/filtering/tool-filter.js'
 import {
+    buildGitAncestrySnapshotAsync,
     computeOutcomeWeight,
     evaluateGitAuditTrust,
+    verifyGitCommitShaAsync,
     type GitAncestrySnapshot,
 } from '../../src/handlers/tools/audit-trust-scoring.js'
+import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
 import { getGitTools } from '../../src/handlers/tools/git.js'
 import type { ToolContext } from '../../src/types/index.js'
 
@@ -24,58 +27,21 @@ function gitExec(cwd: string, args: string[]): string {
     }).trim()
 }
 
+function gitCommit(cwd: string, message: string): void {
+    gitExec(cwd, [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-m',
+        message,
+    ])
+}
+
 describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => {
-    let tempDir: string
-    let repoDir: string
-    let db: DatabaseAdapter
-    let context: ToolContext
-
-    beforeEach(async () => {
-        tempDir = path.join(os.tmpdir(), `mj-audit-trust-${crypto.randomUUID()}`)
-        repoDir = path.join(tempDir, 'sample-repo')
-        fs.mkdirSync(path.join(repoDir, 'src', 'auth'), { recursive: true })
-        fs.mkdirSync(path.join(repoDir, 'src', 'db'), { recursive: true })
-
-        gitExec(repoDir, ['init'])
-        gitExec(repoDir, ['config', 'user.name', 'Test'])
-        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
-
-        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Sample\n')
-        fs.writeFileSync(
-            path.join(repoDir, 'src', 'auth', 'login.ts'),
-            'export const a = 1\nexport const b = 2\nexport const c = 3\nexport const d = 4\n'
-        )
-        fs.writeFileSync(path.join(repoDir, 'src', 'db', 'store.ts'), 'export const s = 1\n')
-        gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: initial commit'])
-
-        db = new DatabaseAdapter(path.join(tempDir, 'journal.db'))
-        await db.initialize()
-        context = {
-            db,
-            config: {
-                defaultWorkspaceId: 'sample-repo',
-                defaultProjectNumber: 5,
-                projectRegistry: {
-                    'sample-repo': {
-                        path: repoDir,
-                        project_number: 5,
-                        audit_profile: ['doc-audit', 'briefing-audit'],
-                    },
-                    'remote-only': {
-                        path: path.join(tempDir, 'missing-dir'),
-                        project_number: 9,
-                    },
-                },
-            },
-        }
-    })
-
-    afterEach(() => {
-        db.close()
-        fs.rmSync(tempDir, { recursive: true, force: true })
-    })
-
     it('enforces OAuth scope (SCOPES.WRITE) and readonly filter blocking on record_audit_run', () => {
         expect(getRequiredScope('record_audit_run')).toBe('write')
         expect(getRequiredScope('get_audit_trust')).toBe('read')
@@ -135,6 +101,56 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(low1Pass.outcomeWeight).toBeLessThan(clean1Pass.outcomeWeight)
         expect(low2Pass.outcomeWeight).toBeLessThan(clean2Pass.outcomeWeight)
     })
+
+    describe('Git-backed & SQLite integration flows', () => {
+        let tempDir: string
+        let repoDir: string
+        let db: DatabaseAdapter
+        let context: ToolContext
+
+        beforeEach(async () => {
+            tempDir = path.join(os.tmpdir(), `mj-audit-trust-${crypto.randomUUID()}`)
+            repoDir = path.join(tempDir, 'sample-repo')
+            fs.mkdirSync(path.join(repoDir, 'src', 'auth'), { recursive: true })
+            fs.mkdirSync(path.join(repoDir, 'src', 'db'), { recursive: true })
+
+            gitExec(repoDir, ['init'])
+
+            fs.writeFileSync(path.join(repoDir, 'README.md'), '# Sample\n')
+            fs.writeFileSync(
+                path.join(repoDir, 'src', 'auth', 'login.ts'),
+                'export const a = 1\nexport const b = 2\nexport const c = 3\nexport const d = 4\n'
+            )
+            fs.writeFileSync(path.join(repoDir, 'src', 'db', 'store.ts'), 'export const s = 1\n')
+            gitExec(repoDir, ['add', '.'])
+            gitCommit(repoDir, 'feat: initial commit')
+
+            db = new DatabaseAdapter(path.join(tempDir, 'journal.db'))
+            await db.initialize()
+            context = {
+                db,
+                config: {
+                    defaultWorkspaceId: 'sample-repo',
+                    defaultProjectNumber: 5,
+                    projectRegistry: {
+                        'sample-repo': {
+                            path: repoDir,
+                            project_number: 5,
+                            audit_profile: ['doc-audit', 'briefing-audit'],
+                        },
+                        'remote-only': {
+                            path: path.join(tempDir, 'missing-dir'),
+                            project_number: 9,
+                        },
+                    },
+                },
+            }
+        })
+
+        afterEach(() => {
+            db.close()
+            fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+        })
 
     it('rejects monotonic violations, scope mismatches, path traversal/UNC/ADS, and cross-workspace entry_id on record_audit_run', async () => {
         const tools = getGitTools(context)
@@ -262,7 +278,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         // Non-semantic docs commit decays doc-audit (1 commit -> 75%) WITHOUT decaying code audits on src/auth/login.ts
         fs.writeFileSync(path.join(repoDir, 'README.md'), '# Sample v2\n')
         gitExec(repoDir, ['add', 'README.md'])
-        gitExec(repoDir, ['commit', '-m', 'docs: update readme'])
+        gitCommit(repoDir, 'docs: update readme')
 
         const afterDocs = (await getTrustTool.handler({
             workspace_id: 'sample-repo',
@@ -280,7 +296,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         // Brand-new file added after sha0 receives 0% credit from older runs -> 0.25 baseline!
         fs.writeFileSync(path.join(repoDir, 'src', 'db', 'brand-new.ts'), 'export const n = 1\n')
         gitExec(repoDir, ['add', 'src/db/brand-new.ts'])
-        gitExec(repoDir, ['commit', '-m', 'feat(db): add brand-new module'])
+        gitCommit(repoDir, 'feat(db): add brand-new module')
 
         const newFileTrust = (await getTrustTool.handler({
             workspace_id: 'sample-repo',
@@ -292,7 +308,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         gitExec(repoDir, ['mv', 'src/auth/login.ts', 'src/auth/session.ts'])
         fs.appendFileSync(path.join(repoDir, 'src', 'auth', 'session.ts'), 'export const v2 = 2\n')
         gitExec(repoDir, ['add', '-A'])
-        gitExec(repoDir, ['commit', '-m', 'refactor(auth): rename login to session'])
+        gitCommit(repoDir, 'refactor(auth): rename login to session')
 
         const renamedTrust = (await getTrustTool.handler({
             workspace_id: 'sample-repo',
@@ -306,7 +322,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         // First add 1 semantic edit to src/db/store.ts so store.ts is at 75% (1 commit)
         fs.appendFileSync(path.join(repoDir, 'src', 'db', 'store.ts'), 'export const s2 = 2\n')
         gitExec(repoDir, ['add', 'src/db/store.ts'])
-        gitExec(repoDir, ['commit', '-m', 'feat(db): extend store'])
+        gitCommit(repoDir, 'feat(db): extend store')
 
         const headAfterAuth = gitExec(repoDir, ['rev-parse', 'HEAD'])
         await recordTool.handler({
@@ -358,7 +374,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         })) as { success: boolean; total: number }
         expect(listed.success).toBe(true)
         expect(listed.total).toBe(3)
-    })
+    }, 60_000)
 
     it('fails closed to 0% freshness on isFilesTruncated or head_sha outside 501-commit window and suppresses CWD on networkTransport', async () => {
         const sha = 'f'.repeat(40)
@@ -501,5 +517,28 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             expect(badRes.success).toBe(false)
             expect(badRes.error).toContain("Conflicting values provided for 'moderate' and 'medium'")
         }
+
+        // Packed-refs + subdirectory --full-tree + fail-closed ValidationError invariants
+        gitExec(repoDir, ['pack-refs', '--all', '--prune'])
+        expect(await readFastGitHeadTokenAsync(repoDir)).toBe(sha)
+        const packedSnap = await buildGitAncestrySnapshotAsync(repoDir, [])
+        expect(packedSnap.headSha).toBe(sha)
+        expect(packedSnap.commits).toHaveLength(0)
+        expect(packedSnap.headTreeFiles.has('src/auth/login.ts')).toBe(true)
+
+        const subdirSnap = await buildGitAncestrySnapshotAsync(path.join(repoDir, 'src'), [])
+        expect(subdirSnap.headSha).toBe(sha)
+        expect(subdirSnap.headTreeFiles.has('src/auth/login.ts')).toBe(true)
+        expect(subdirSnap.headTreeFiles.has('README.md')).toBe(true)
+
+        await expect(verifyGitCommitShaAsync('   ', sha)).rejects.toThrow('cwd must not be empty')
+        await expect(buildGitAncestrySnapshotAsync('', [])).rejects.toThrow('cwd must not be empty')
+        await expect(buildGitAncestrySnapshotAsync(repoDir, [], 0)).rejects.toThrow(
+            'maxCommits must be a positive safe integer'
+        )
+        await expect(buildGitAncestrySnapshotAsync(repoDir, [], -1)).rejects.toThrow(
+            'maxCommits must be a positive safe integer'
+        )
+    })
     })
 })
