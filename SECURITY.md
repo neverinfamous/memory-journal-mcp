@@ -513,7 +513,7 @@ chmod 700 /shared/team-data
 | `Latest Release`    | :white_check_mark: | Current major release series receiving active security updates.       |
 | `Older Releases`    | :x:                | Legacy releases; please upgrade to `Latest Release`.                  |
 | Node.js             | 24.x+ (current LTS)| Minimum Node 24+. Current Node.js LTS recommended for isolation features. |
-| MCP Protocol        | 2025-11-25 / 2025-03-26 (backward-compatible with 2024-11-05) | Full compatibility with the official Model Context Protocol.          |
+| MCP Protocol        | 2026-07-28 / 2025-11-25 / 2025-03-26 (backward-compatible with 2024-11-05) | Full compatibility with the official Model Context Protocol.          |
 | Docker Base         | current Node.js Alpine LTS | Alpine-based images receive regular vulnerability patches.    |
 
 ## 🚨 **Reporting Security Issues**

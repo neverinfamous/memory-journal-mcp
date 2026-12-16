@@ -142,8 +142,10 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 ENTRYPOINT ["node", "dist/cli.js"]
 
 # OCI & MCP Registry Labels
+ARG VERSION=0.0.0-dev
 LABEL org.opencontainers.image.title="Memory Journal MCP Server"
 LABEL org.opencontainers.image.description="Memory Journal MCP Server - Project context management for AI-assisted development"
+LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/neverinfamous/memory-journal-mcp"
 LABEL org.opencontainers.image.documentation="https://github.com/neverinfamous/memory-journal-mcp/wiki"
 LABEL org.opencontainers.image.vendor="Adamic.tech"
