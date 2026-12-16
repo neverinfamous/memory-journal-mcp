@@ -1,6 +1,6 @@
 /**
- * Pure parsers/validators for structured server options (project registry, additional team DBs,
- * allowed IO roots). Each throws a descriptive Error on invalid input.
+ * Parsers, validators, and precedence helpers for structured server options (project registry,
+ * additional team DBs, allowed IO roots). Each throws a descriptive Error on invalid input.
  */
 
 import * as path from 'node:path'

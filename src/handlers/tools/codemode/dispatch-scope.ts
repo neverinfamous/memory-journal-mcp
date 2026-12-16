@@ -141,10 +141,11 @@ const SESSION_INHERITANCE_EXCLUDED_TOOLS = new Set([
 
 // [INVARIANT] Do not auto-inject top-level Code Mode `session_id` into tools where
 // `session_id` acts as a narrow query filter (`search_entries`, `team_search`,
-// `cross_team_search`, `check_entry_staleness`, `record_audit_run`, `get_audit_trust`,
-// `list_audit_runs`) or overwrites historical entry ownership (`update_entry`,
-// `team_update_entry`). Explicit inner `session_id` values remain honored, and
-// request-context telemetry still carries `sessionId`.
+// `cross_team_search`, `check_entry_staleness`) or overwrites historical entry
+// ownership (`update_entry`, `team_update_entry`), or as a defensive exclusion on
+// audit-trust tools (`record_audit_run` write tool, `get_audit_trust`, `list_audit_runs`,
+// whose schemas do not accept `session_id`). Explicit inner `session_id` values remain
+// honored, and request-context telemetry still carries `sessionId`.
 const SKIP_AUTO_SESSION_ID_TOOLS = new Set<string>([
     'search_entries',
     'team_search',

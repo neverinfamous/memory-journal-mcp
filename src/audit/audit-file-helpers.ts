@@ -1,5 +1,6 @@
 /**
- * Symlink-safe filesystem, backward-seek, and rotation helpers for `audit-logger.ts`.
+ * Symlink-safe filesystem, backward-seek, and rotation helpers for `audit-logger.ts`,
+ * plus tool-call audit scope resolution (`resolveToolCallAuditScope`) for `interceptor.ts`.
  */
 
 import { constants as fsConstants } from 'node:fs'

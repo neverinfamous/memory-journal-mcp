@@ -40,8 +40,6 @@ import {
 
 export { resolveMcpCreateWorkspaceScope }
 
-// Helpers for the call-tool interceptor (payload formatting, validation responses, name matching).
-
 export const ALL_KNOWN_GROUP_TOOLS = new Set(Object.values(TOOL_GROUPS).flat())
 
 export interface ToolCallParams {
@@ -191,7 +189,6 @@ export function parseZodErrorsFromMessage(rawText: string, prefixToRemove?: stri
             }
         }
     } catch (parseError) {
-        // Fallback to raw message if parsing fails
         logger.debug('Could not parse Zod error details from message; using raw message', {
             module: 'McpServer',
             error: parseError instanceof Error ? parseError.message : String(parseError),

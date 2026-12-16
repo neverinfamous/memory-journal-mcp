@@ -88,7 +88,7 @@ describe('CLI Audit Regressions & Static Invariants', () => {
         const bigStream = new PassThrough()
         const bigPromise = readBoundedStdin({ stream: bigStream, maxBytes: 16, idleTimeoutMs: 500, totalTimeoutMs: 1000 })
         bigStream.write('0123456789abcdef0')
-        await expect(bigPromise).rejects.toThrow('256KB cap')
+        await expect(bigPromise).rejects.toThrow('16-byte cap')
 
         const idleStream = new PassThrough()
         await expect(

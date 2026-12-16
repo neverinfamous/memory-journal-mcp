@@ -205,7 +205,7 @@ export function queryNeighborSummariesForEntries(
         : []
 
     // [INVARIANT] Fetch lightweight edge rows first, rank/cap top-K per anchor in JS,
-    // and hydrate wide peer columns (entry_type, 512-byte preview, timestamp, author) only for survivors.
+    // and hydrate wide peer columns (entry_type, 512-char preview, timestamp, author) only for survivors.
     const edgesByAnchor = new Map<number, RawNeighborEdgeRow[]>()
     const allPeerIds = new Set<number>()
     for (const { placeholders, params } of bucketInParams(uniqueIds, SCOPED_IN_PARAM_BUCKETS)) {

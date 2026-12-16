@@ -45,7 +45,9 @@ async function tryAutonomousUnknownToolFallback(
             currentConfig.briefingConfig,
             allowedIoRoots,
             undefined,
-            options.transport === 'http' || runtime.networkTransport
+            options.transport === 'http' ||
+                options.statelessHttp === true ||
+                runtime.networkTransport
         )
     )
     const toolContext: ToolContext = {

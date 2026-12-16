@@ -65,13 +65,13 @@ export function notInTagCteSql(alias: string, cteName: string): string {
                 )`
 }
 
+const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
 /**
  * [INVARIANT] Single shared high-signal predicate over alias `m` (`memory_journal`) used by both the
  * stale-anchor summary and the dirty-path pivot so the two briefing signals cannot drift apart.
  * Automated `commit-narrative` entries, routine `maintenance` logs, and `session-summary` recaps
  * (auto-anchored via `auto_context.commits` and already surfaced in `Summary:`) are excluded as noise.
  */
-const HIGH_SIGNAL_ENTRY_SQL = `(m.entry_type = 'project_decision' OR m.significance_type IS NOT NULL OR COALESCE(m.impact_score, 0) >= 0.7)`
 const HIGH_SIGNAL_BRIEFING_ENTRY_SQL = `m.entry_type != 'maintenance'
                    AND ${HIGH_SIGNAL_ENTRY_SQL}
                    AND ${notInTagCteSql('m', 'noise_tags')}`

@@ -83,7 +83,7 @@ export function parseAuditMatchersRecord(raw: unknown): Record<string, string[]>
 
 const MATCHER_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-/** Order-insensitive structural equality for `ProjectRegistryEntry.audit_matchers`. */
+/** Key-order-insensitive structural equality (prefix arrays compared positionally) for `ProjectRegistryEntry.audit_matchers`. */
 export function areAuditMatchersEqual(
     a: Readonly<Record<string, readonly string[]>> | undefined,
     b: Readonly<Record<string, readonly string[]>> | undefined

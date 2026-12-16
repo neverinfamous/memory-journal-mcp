@@ -427,11 +427,8 @@ async function handleAuditResourceRead(
     }
 }
 
-// Resource Factory
-
 /**
  * Returns the InternalResourceDef for memory://audit.
- * The AuditLogger instance is bound at creation time.
  *
  * @param getLogger - A function that returns the current AuditLogger instance (or null).
  *                    Using a getter function avoids capturing a null reference at registration

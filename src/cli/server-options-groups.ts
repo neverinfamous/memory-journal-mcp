@@ -110,9 +110,9 @@ export function resolveDatabasePaths(
 }
 
 /**
- * Resolves `authToken` while preserving whitespace-only `MCP_AUTH_TOKEN` values
- * and rejecting explicit empty CLI `--auth-token ""` so downstream HTTP/metrics
- * startup checks fail closed rather than falling back to unauthenticated mode.
+ * Resolves `authToken`, throwing directly on whitespace-only CLI/env/config tokens,
+ * empty CLI `--auth-token ""`, and placeholder tokens while treating exact `""` in
+ * env/config as unset so downstream HTTP/metrics startup checks fail closed.
  */
 export function resolveAuthTokenOption(resolver: ConfigResolver): string | undefined {
     if (resolver.isCliProvided('authToken')) {

@@ -1,6 +1,6 @@
 /**
- * [INTENT] Pure memoized `deriveEffectiveConfig(state)` selector, structural
- * `areProjectRegistriesEqual` comparator, and zero-egress restricted-registry
+ * [INTENT] Pure `deriveEffectiveConfig(state)` selector (computes fresh snapshots per call),
+ * re-exported `areProjectRegistriesEqual` comparator, and zero-egress restricted-registry
  * capability queries for `ConfigManager`.
  */
 

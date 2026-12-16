@@ -167,7 +167,7 @@ export {
     type ImportBatchAuthorCache,
 }
 
-/** Fetch all referenced entries by ID once and apply workspace visibility matching crud-read. */
+/** Fetch all referenced entries by ID unscoped (`'*'`) once and defer workspace visibility filtering to `resolvePrefetchedEntry`. */
 export function prefetchImportedEntriesById(
     db: IDatabaseAdapter,
     parsedFiles: readonly ParsedFile[]

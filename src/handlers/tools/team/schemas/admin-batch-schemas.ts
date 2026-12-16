@@ -252,7 +252,7 @@ export const TeamDeleteEntrySchemaMcp = z.preprocess(
             expected_version: relaxedNumber()
                 .optional()
                 .describe(
-                    'REQUIRED for safe deletion to prevent optimistic concurrency gaps. Get this from get_entry_by_id.'
+                    'REQUIRED for safe deletion to prevent optimistic concurrency gaps. Get this from team_get_entry_by_id.'
                 ),
         })
         .strict()

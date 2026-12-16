@@ -206,7 +206,8 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf-8')
             total += buf.length
             if (total > maxBytes) {
-                fail(new Error('stdin JSON payload exceeds 256KB cap'))
+                const capLabel = maxBytes === 256 * 1024 ? '256KB' : `${String(maxBytes)}-byte`
+                fail(new Error(`stdin JSON payload exceeds ${capLabel} cap`))
                 return
             }
             chunks.push(buf)

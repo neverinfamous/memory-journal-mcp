@@ -112,9 +112,7 @@ export function getResources(): object[] {
     return cachedPublicResources
 }
 
-/**
- * Check if a result is a ResourceResult with annotations
- */
+/** Check if a result is a ResourceResult wrapper object (`data !== undefined`). */
 function isResourceResult(result: unknown): result is ResourceResult {
     return isRecord(result) && result['data'] !== undefined
 }

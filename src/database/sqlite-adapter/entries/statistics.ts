@@ -417,7 +417,6 @@ function buildProjectBreakdown(
     return projRows.map((r) => {
         let name: string | undefined = registryNameByProject.get(r.project_number)
 
-        // 2. Fallback to URL parsing if not found in config
         if (!name) {
             const url =
                 r.sample_issue_url !== null && r.sample_issue_url !== ''
