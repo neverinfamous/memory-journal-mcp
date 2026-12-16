@@ -78,7 +78,33 @@ async function loadCliEntryContentAndPayload(
     return { content, metadata, payload }
 }
 
-const LINK_WARNING_RE = /-> #(\d+) was not created: ([\s\S]+)$/
+function parseLinkWarning(msg: string): { targetId: number; error: string } | null {
+    const marker = '-> #'
+    const suffix = ' was not created: '
+    let searchFrom = 0
+    while (searchFrom < msg.length) {
+        const markerIdx = msg.indexOf(marker, searchFrom)
+        if (markerIdx === -1) return null
+        const digitsStart = markerIdx + marker.length
+        let digitsEnd = digitsStart
+        while (digitsEnd < msg.length) {
+            const code = msg.charCodeAt(digitsEnd)
+            if (code < 48 || code > 57) break
+            digitsEnd++
+        }
+        if (digitsEnd > digitsStart && msg.startsWith(suffix, digitsEnd)) {
+            const errorStart = digitsEnd + suffix.length
+            if (errorStart < msg.length) {
+                return {
+                    targetId: Number(msg.slice(digitsStart, digitsEnd)),
+                    error: msg.slice(errorStart),
+                }
+            }
+        }
+        searchFrom = digitsStart
+    }
+    return null
+}
 
 export function linkCliEntryRelationships(
     db: IDatabaseAdapter,
@@ -103,13 +129,10 @@ export function linkCliEntryRelationships(
         projectNumber
     )
     return warnings.map((msg, idx) => {
-        const match = LINK_WARNING_RE.exec(msg)
+        const parsed = parseLinkWarning(msg)
         return {
-            target_id:
-                match?.[1] !== undefined
-                    ? Number(match[1])
-                    : (linkRequests[idx]?.targetId ?? 0),
-            error: match?.[2] ?? msg,
+            target_id: parsed !== null ? parsed.targetId : (linkRequests[idx]?.targetId ?? 0),
+            error: parsed !== null ? parsed.error : msg,
         }
     })
 }

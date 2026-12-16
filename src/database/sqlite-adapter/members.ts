@@ -262,8 +262,7 @@ export class MembersManager {
         if (
             dv !== null &&
             nativeDb !== undefined &&
-            this.rbacActiveCache !== null &&
-            this.rbacActiveCache.db === nativeDb &&
+            this.rbacActiveCache?.db === nativeDb &&
             this.rbacActiveCache.dataVersion === dv
         ) {
             return this.rbacActiveCache.active

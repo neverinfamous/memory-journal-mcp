@@ -162,12 +162,12 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
     const cached = cachedRulesMap.get(rulesPath)
     if (cached && Date.now() - cached.timestamp < RULES_CACHE_TTL_MS) {
         const stat = await fs.promises.stat(rulesPath).catch(() => null)
-        if (stat !== null && stat.mtimeMs === cached.mtimeMs) {
+        if (stat?.mtimeMs === cached.mtimeMs) {
             cachedRulesMap.delete(rulesPath)
             cachedRulesMap.set(rulesPath, cached)
             return {
                 data: cached.content,
-                annotations: { lastModified: new Date(stat.mtimeMs).toISOString() },
+                annotations: { lastModified: new Date(cached.mtimeMs).toISOString() },
             }
         }
     }

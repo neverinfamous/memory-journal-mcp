@@ -56,25 +56,53 @@ function selectPathModule(rawPath: string): typeof path {
     return WIN_DRIVE_PATH_RE.test(rawPath) ? path.win32 : path
 }
 
+function trimTrailingPathSeparators(value: string): string {
+    let end = value.length
+    while (end > 0) {
+        const ch = value.charCodeAt(end - 1)
+        if (ch !== 47 && ch !== 92) break
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
+function trimTrailingSlashes(value: string): string {
+    let end = value.length
+    while (end > 0 && value.charCodeAt(end - 1) === 47) {
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
+function trimTrailingDotsAndWhitespace(value: string): string {
+    let end = value.length
+    while (end > 0) {
+        const ch = value.charAt(end - 1)
+        if (ch !== '.' && ch.trim() !== '') break
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
 function isSystemOrRootDirectory(
     rawInput: string,
     resolvedPath: string,
     pathMod: typeof path
 ): boolean {
-    const parsedRoot = pathMod.parse(resolvedPath).root.replace(/[\\/]+$/, '').toLowerCase()
-    const resolvedFolded = resolvedPath.replace(/[\\/]+$/, '').toLowerCase()
+    const parsedRoot = trimTrailingPathSeparators(pathMod.parse(resolvedPath).root).toLowerCase()
+    const resolvedFolded = trimTrailingPathSeparators(resolvedPath).toLowerCase()
     if (resolvedFolded === '' || resolvedFolded === parsedRoot) {
         return true
     }
 
-    const forwardResolved = resolvedPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    const forwardRaw = path.posix.normalize(rawInput.replace(/\\/g, '/')).replace(/\/+$/, '').toLowerCase()
+    const forwardResolved = trimTrailingSlashes(resolvedPath.replace(/\\/g, '/')).toLowerCase()
+    const forwardRaw = trimTrailingSlashes(path.posix.normalize(rawInput.replace(/\\/g, '/'))).toLowerCase()
     const driveStripped = forwardResolved.replace(/^[a-z]:/, '')
 
     for (const candidate of [forwardResolved, forwardRaw, driveStripped]) {
         const trimmedSegs = candidate
             .split('/')
-            .map((s, i) => (i === 0 && /^[a-z]:$/.test(s) ? s : s.replace(/[.\s]+$/, '')))
+            .map((s, i) => (i === 0 && /^[a-z]:$/.test(s) ? s : trimTrailingDotsAndWhitespace(s)))
             .join('/')
         for (const variant of trimmedSegs !== candidate ? [candidate, trimmedSegs] : [candidate]) {
             if (variant === '' || SYSTEM_DIR_EXACT.has(variant)) {

@@ -199,8 +199,35 @@ export function isWithinAllowedRoots(targetPath: string, allowedRoots: string[])
     return allowedRoots.some((root) => pathIsInsideRoot(root, targetPath))
 }
 
+const WIN_RESERVED_DEVICE_BASE_RE =
+    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])$/i
+
 export const WIN_RESERVED_DEVICE_RE =
-    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?\s*$/i
+    /^(?:CON|PRN|AUX|NUL|COM[1-9\u00b9\u00b2\u00b3]|LPT[1-9\u00b9\u00b2\u00b3])\s*(?:\..*)?$/i
+
+export function isWinReservedDeviceName(segment: string): boolean {
+    const dotIdx = segment.indexOf('.')
+    const base = (dotIdx === -1 ? segment : segment.slice(0, dotIdx)).trimEnd()
+    return WIN_RESERVED_DEVICE_BASE_RE.test(base)
+}
+
+function trimTrailingDotsAndSpaces(value: string): string {
+    let end = value.length
+    while (end > 0) {
+        const ch = value.charCodeAt(end - 1)
+        if (ch !== 46 && ch !== 32) break
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
+function trimTrailingSlashes(value: string): string {
+    let end = value.length
+    while (end > 0 && value.charCodeAt(end - 1) === 47) {
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
 export const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
 
 export function hasUnsafeAdsColon(dirPath: string): boolean {
@@ -228,7 +255,7 @@ export function hasUnsafeRawPathSegments(targetPath: string, checkDots: boolean)
             continue
         }
         if (i === 0 && /^[A-Za-z]:$/.test(seg)) continue
-        if (WIN_RESERVED_DEVICE_RE.test(seg) || /\s$/.test(seg)) return true
+        if (isWinReservedDeviceName(seg) || /\s$/.test(seg)) return true
     }
     return false
 }
@@ -242,7 +269,7 @@ export function stripWinTrailingDotsAndSpaces(targetPath: string): string {
                 return part
             }
             if (idx === 0 && /^[A-Za-z]:$/.test(part)) return part
-            return part.replace(/[. ]+$/, '')
+            return trimTrailingDotsAndSpaces(part)
         })
         .join('')
 }
@@ -257,7 +284,7 @@ export function hasWinReservedDeviceSegment(targetPath: string): boolean {
         const seg = segments[i]
         if (seg === undefined || seg === '' || seg === '.' || seg === '..') continue
         if (i === 0 && /^[A-Za-z]:$/.test(seg)) continue
-        if (WIN_RESERVED_DEVICE_RE.test(seg)) return true
+        if (isWinReservedDeviceName(seg)) return true
     }
     return false
 }
@@ -267,7 +294,7 @@ const UNC_OR_WIN_DEVICE_PREFIX_RE = /^[\\/]{2}/
 function extractUncShareRoot(rawPath: string): { hostShare: string; segments: string[] } | null {
     const normalized = rawPath.trimStart().replace(/\\/g, '/')
     if (!normalized.startsWith('//')) return null
-    const rest = normalized.slice(2).replace(/\/+$/, '')
+    const rest = trimTrailingSlashes(normalized.slice(2))
     const parts = rest.split('/')
     const host = parts[0] ?? ''
     const share = parts[1] ?? ''
