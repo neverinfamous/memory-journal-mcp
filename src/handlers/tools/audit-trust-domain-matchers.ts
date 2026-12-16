@@ -201,8 +201,15 @@ const DOMAIN_PATH_MATCHERS: Record<string, (p: string) => boolean> = {
         p.startsWith('test-server/'),
     'observability-audit': (p) =>
         p.startsWith('src/observability/') ||
+        p.startsWith('src/audit/') ||
         p.startsWith('src/utils/logger') ||
-        p.startsWith('src/handlers/resources/core/health'),
+        p === 'src/utils/mcp-logger.ts' ||
+        p === 'src/utils/issue-logger.ts' ||
+        p.startsWith('src/handlers/resources/core/health') ||
+        p === 'src/handlers/resources/core/metrics-resource.ts' ||
+        p === 'src/handlers/resources/insights.ts' ||
+        p.startsWith('examples/observability/') ||
+        p.startsWith('test-server/infrastructure/'),
     'cli-audit': (p) => p === 'src/cli.ts' || p.startsWith('src/cli/'),
 }
 

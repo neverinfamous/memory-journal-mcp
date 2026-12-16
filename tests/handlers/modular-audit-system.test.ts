@@ -64,7 +64,7 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
 
     afterEach(() => {
         db.close()
-        fs.rmSync(tempDir, { recursive: true, force: true })
+        fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
     it('Migration 038 is idempotent, passes backup-schema-guard, and preserves EXPLAIN QUERY PLAN with model filter', async () => {
@@ -143,6 +143,26 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
         expect(parseAuditMatchersRecord({ 'cf-security-audit': ['*'] })).toBeUndefined()
         expect(parseAuditMatchersRecord({ 'cf-security-audit': ['../escape'] })).toBeUndefined()
         expect(parseAuditMatchersRecord({})).toBeUndefined()
+        expect(isDomainRelevantTouch('observability-audit', ['*'], 'src/audit/audit-logger.ts', false)).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'observability-audit',
+                ['*'],
+                'examples/observability/docker-compose.monitoring.yml',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'observability-audit',
+                ['*'],
+                'test-server/infrastructure/docker-compose.yml',
+                false
+            )
+        ).toBe(true)
+        expect(isDomainRelevantTouch('observability-audit', ['*'], 'src/handlers/tools/core/tools.ts', false)).toBe(
+            false
+        )
 
         const validated = validateProjectRegistryObject({
             'cf-worker-repo': {
