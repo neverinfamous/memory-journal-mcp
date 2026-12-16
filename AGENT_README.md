@@ -171,7 +171,7 @@ memory-journal-mcp/
 │   ├── database/ (115 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (295 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (297 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
@@ -202,14 +202,14 @@ memory-journal-mcp/
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
-│   ├── handlers/ (89 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (91 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (266 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (267 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

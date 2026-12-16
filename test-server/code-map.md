@@ -745,6 +745,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | ------ | ----------- |
 | `actions-failure-digest` | CI/CD failure analysis with root cause identification |
 | `adversarial-audit-code-quality` | Multi-pass adversarial code quality audit across TypeScript/JS, Python, PowerShe... |
+| `adversarial-audit-comments` | Multi-pass adversarial comment, docstring, AOC tag, suppression-rationale, and s... |
 | `adversarial-audit-performance` | Multi-pass adversarial performance audit across TypeScript/JS, Python, PowerShel... |
 | `adversarial-audit-security` | Multi-pass adversarial security audit across TypeScript/JS, Python, PowerShell, ... |
 | `adversarial-audit-seo` | Adversarial SEO audit (technical, semantic HTML, ARIA, structured data, Core Web... |
@@ -759,6 +760,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `goal-tracker` | Milestone and achievement tracking |
 | `issue-commander` | Issue triage, milestone sprinting, and roadmap kickoff with HITL checkpoints. Op... |
 | `load-briefing` | Load one or more project briefings to initialize your session context. Pass proj... |
+| `onboard-audit` | Admin-scoped workflow to classify and onboard core, domain, or custom supplement... |
 | `optimize-journal` | Guided database pruning, graph verification, episodic-to-semantic compaction, an... |
 | `pr-commander` | Pull request summary, review prep, and dependency updates with validation gates.... |
 | `pr-retrospective` | Conduct a retrospective analysis on a completed pull request |

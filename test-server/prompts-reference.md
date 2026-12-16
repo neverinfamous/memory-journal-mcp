@@ -169,6 +169,15 @@ These prompts execute deep, parallelized audits using subagents.
   - `workspace_id` (optional) - Target workspace ID for prior audit context.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
 
+### `adversarial-audit-comments`
+**Description**: Multi-language comment, docstring, AOC tag, suppression-rationale, and stale-documentation audit (`typescript`, `python`, `powershell`, `go`, `rust`, paired with `memory://help/audit/{lang}`) recording `audit_kind: 'comments'` with zero runtime logic changes.
+- **Arguments**:
+  - `target` (optional) - The directory or file to audit.
+  - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; default: `auto`).
+  - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
+  - `workspace_id` (optional) - Target workspace ID for prior audit context.
+  - `project_number` (optional) - Target GitHub project number for prior audit context.
+
 ### `adversarial-audit-security`
 **Description**: Multi-language deep security audit (`typescript`, `python`, `powershell`, `go`, `rust`, paired with `memory://help/audit/{lang}`) with Shift-Left Audit-to-Prevention Graduation and repo-neutral detector portability.
 - **Arguments**:
@@ -216,6 +225,13 @@ These prompts execute deep, parallelized audits using subagents.
 ## 6. Optimizer & Cognitive Management System (CMS) Prompts
 
 These prompts focus on maintaining system health, consolidating memory (`CMS-02`), and supervising autonomous passes (`CMS-04`).
+
+### `onboard-audit` *(Admin)*
+**Description**: Admin-scoped workflow (`requiresAdminScope: true`) to classify and onboard core, built-in domain, or custom supplementary audit kinds into `projectRegistry` (`get_project` → merge → `update_project` → `get_audit_trust`) and `record_audit_run`.
+- **Arguments**:
+  - `audit_kind` (optional) - Candidate lowercase audit slug (`^[a-z][a-z0-9-]{1,63}$`).
+  - `workspace_id` (optional) - Exact registered `workspace_id` in `projectRegistry`.
+  - `project_number` (optional) - GitHub/registry project number pair-validated with `workspace_id`.
 
 ### `optimize-journal`
 **Description**: Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow (`CMS-02` NREM Consolidation).
