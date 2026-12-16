@@ -60,10 +60,8 @@ export function registerMcpProtocolRoutes(
     /* codeql[js/missing-rate-limiting] */ app.post('/sse', handlePost)
     /* codeql[js/missing-rate-limiting] */ app.post('/messages', handlePost)
 
-    /* codeql[js/missing-rate-limiting] */ app.delete(
-        '/mcp',
-        createDeleteHandler(state, verifySessionOwner)
-    )
+    const handleDelete = createDeleteHandler(state, verifySessionOwner)
+    /* codeql[js/missing-rate-limiting] */ app.delete('/mcp', handleDelete)
 
     return async () => {
         clearInterval(sweepTimer)
