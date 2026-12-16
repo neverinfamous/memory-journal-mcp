@@ -227,6 +227,14 @@ describe('Prompt Handlers', () => {
         })
 
         it('should support unattended full-depth mode in optimize-journal without interactive stop prompts', async () => {
+            const defaultOptRes = await getPrompt('optimize-journal', {}, db)
+            const defaultOptText = defaultOptRes.messages[0]?.content.text ?? ''
+            expect(defaultOptText).toContain('**Requested Mode**: `full`')
+            expect(defaultOptText).toContain('FULL-DEPTH EXECUTION PROTOCOL')
+            expect(defaultOptText).not.toContain('UNATTENDED FULL-DEPTH EXECUTION PROTOCOL')
+            expect(defaultOptText).toContain('Interactive Closed-Loop HITL')
+            expect(defaultOptText).toContain('for (let _page = 0; _page < 200; _page++)')
+
             const quickRes = await getPrompt('optimize-journal', { mode: 'quick' }, db)
             const quickText = quickRes.messages[0]?.content.text ?? ''
             expect(quickText).toContain('INTERACTIVE HANDOVER FOR COMPREHENSIVE MULTI-AGENT DOMAIN AUDIT')

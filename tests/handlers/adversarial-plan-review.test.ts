@@ -52,51 +52,56 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).not.toContain('generalPurpose')
     })
 
-    it('renders standard depth (and omitted depth) with full shift-left gates, rubric, re-score, and HITL gate', async () => {
-        for (const args of [{ topic: 'query-planner' }, { topic: 'query-planner', depth: 'standard' }]) {
-            const res = await getPrompt('adversarial-plan-review', args, db)
-            const text = res.messages[0]?.content.text ?? ''
-
-            expect(text).toContain('**Depth**: standard')
-            expect(text).toContain('Max weighted score: 55 (11 total weight × 5 max)')
-            expect(text).toContain('Codebase Grounding')
-            expect(text).toContain('Trust/Data Boundaries & Invariants')
-            expect(text).toContain('Verification Strategy')
-            expect(text).toContain('Structural parsing over fragile regexes')
-            expect(text).toContain('Schema-to-handler & multi-surface parity')
-            expect(text).toContain('pre-index collision deduplication')
-            expect(text).toContain('Ingress defense ordering')
-            expect(text).toContain('readonly/filter blocklists, auth/scope override maps')
-            expect(text).toContain('EXPLAIN QUERY PLAN')
-            expect(text).toContain('N+1 & async I/O')
-            expect(text).toContain('>= 470')
-            expect(text).toContain('500')
-            expect(text).toContain('Comment, JSDoc & AOC hygiene')
-            expect(text).toContain('[INTENT]')
-            expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
-            expect(text).toContain('Severity & Blocking Criteria')
-            expect(text).toContain('any scored dimension `< 4`')
-            expect(text).toContain('Agent B must re-score each dimension')
-            expect(text).toContain('Do not edit project files, write plan files inside the repository, or commit until the user explicitly approves the plan.')
-            expect(text).toContain('AP1')
-            expect(text).toContain('None needed')
-        }
-    })
-
-    it('renders deep depth with deep review extensions and read-only subagent verification guidance', async () => {
+    it('renders standard depth with full shift-left gates, rubric, re-score, and HITL gate', async () => {
         const res = await getPrompt(
             'adversarial-plan-review',
-            { topic: 'multi-tenant-sync', depth: 'deep' },
+            { topic: 'query-planner', depth: 'standard' },
             db
         )
         const text = res.messages[0]?.content.text ?? ''
 
-        expect(text).toContain('**Depth**: deep')
+        expect(text).toContain('**Depth**: standard')
+        expect(text).toContain('Max weighted score: 55 (11 total weight × 5 max)')
+        expect(text).toContain('Codebase Grounding')
+        expect(text).toContain('Trust/Data Boundaries & Invariants')
+        expect(text).toContain('Verification Strategy')
+        expect(text).toContain('Structural parsing over fragile regexes')
+        expect(text).toContain('Schema-to-handler & multi-surface parity')
+        expect(text).toContain('pre-index collision deduplication')
+        expect(text).toContain('Ingress defense ordering')
+        expect(text).toContain('readonly/filter blocklists, auth/scope override maps')
+        expect(text).toContain('EXPLAIN QUERY PLAN')
+        expect(text).toContain('N+1 & async I/O')
+        expect(text).toContain('>= 470')
+        expect(text).toContain('500')
         expect(text).toContain('Comment, JSDoc & AOC hygiene')
+        expect(text).toContain('[INTENT]')
         expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
-        expect(text).toContain('Deep review extensions:')
-        expect(text).toContain('generalPurpose')
-        expect(text).toContain('Subagent & Verification Protocol')
+        expect(text).toContain('Severity & Blocking Criteria')
+        expect(text).toContain('any scored dimension `< 4`')
+        expect(text).toContain('Agent B must re-score each dimension')
+        expect(text).toContain('Do not edit project files, write plan files inside the repository, or commit until the user explicitly approves the plan.')
+        expect(text).toContain('AP1')
+        expect(text).toContain('None needed')
+        expect(text).not.toContain('Deep review extensions:')
+    })
+
+    it('renders deep depth (and omitted depth by default) with deep review extensions and read-only subagent verification guidance', async () => {
+        for (const args of [
+            { topic: 'multi-tenant-sync' },
+            { topic: 'multi-tenant-sync', depth: 'deep' },
+        ]) {
+            const res = await getPrompt('adversarial-plan-review', args, db)
+            const text = res.messages[0]?.content.text ?? ''
+
+            expect(text).toContain('**Depth**: deep')
+            expect(text).toContain('Max weighted score: 55 (11 total weight × 5 max)')
+            expect(text).toContain('Comment, JSDoc & AOC hygiene')
+            expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
+            expect(text).toContain('Deep review extensions:')
+            expect(text).toContain('generalPurpose')
+            expect(text).toContain('Subagent & Verification Protocol')
+        }
     })
 
     it('emits fallback-workspace warning when prior plans come from fallback scope and omits it for explicit registered scope', () => {

@@ -238,7 +238,7 @@ function handlePlanReviewPrompt(
         runtime
     )
     const topic = sanitizePromptTarget(parsed.topic ?? '{topic}')
-    const depth: ReviewDepth = parsed.depth ?? 'standard'
+    const depth: ReviewDepth = parsed.depth ?? 'deep'
     const useCopilot = parsed.copilot === 'true'
 
     const priorContextSection = buildPlanReviewPriorContextSection(

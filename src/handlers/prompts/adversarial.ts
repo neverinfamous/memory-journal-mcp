@@ -11,6 +11,7 @@ import type { InternalPromptDef } from './index.js'
 import { buildSubagentProtocolGuidance } from './adversarial-helpers.js'
 import {
     buildAuditPromptDefinition,
+    buildClosedLoopApplySentence,
     buildSharedAuditPreamble,
     buildStandardAuditClosing,
 } from './adversarial-audit-factory.js'
@@ -22,21 +23,21 @@ import { getSecurityAuditPromptDefinition } from './adversarial-security.js'
 
 const seoAudit = buildAuditPromptDefinition({
     name: 'adversarial-audit-seo',
-    description: 'Adversarial SEO audit (technical, semantic HTML, ARIA, structured data, Core Web Vitals) Optional parameters: target, copilot, workspace_id, project_number',
+    description: 'Deep multi-pass closed-loop adversarial SEO audit (technical, crawlability/indexability, semantic HTML, ARIA, structured data, Core Web Vitals, GEO, self-improving AP*/SP*). Optional parameters: target, copilot, workspace_id, project_number',
     supportsLanguage: false,
     tag: 'seo-audit',
     heading: 'Prior SEO audits',
-    copilotCommand: (t) => `gh copilot -- -p "Perform an SEO and Core Web Vitals audit on ${t}." --allow-all`,
+    copilotCommand: (t) => `gh copilot -- -p "Perform an exhaustive SEO and Core Web Vitals audit on ${t}." --allow-all`,
     body: ({ target, copilotInstruction, priorAuditSection }) => `# Adversarial SEO Audit
 ${buildSharedAuditPreamble(target, 'file or module')}
 
-1. Perform a multi-pass audit. For a large site, spawn read-only subagents. In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\`; on any other host use that host's read-only subagent tool.
+1. Perform a **deep multi-pass SEO audit** (converge after 2 consecutive clean passes, max 3 passes total). For a large site, partition parallel read-only subagents by route/subsystem. In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\`; on any other host use that host's read-only subagent tool.
 ${buildSubagentProtocolGuidance('general')}
-   - Technical SEO (meta tags, Open Graph, canonicals, viewport).
-   - Semantic HTML and accessibility (ARIA, alt text, structural hierarchy).
-   - Core Web Vitals implications (DOM size, layout shifts, LCP elements).
-   - Structured data (JSON-LD) and E-E-A-T signals.
-${buildStandardAuditClosing(copilotInstruction, priorAuditSection)}`,
+   - **Technical SEO & Crawlability/Indexability**: Meta tags, Open Graph/Twitter cards, canonicals, viewport, hreflang, \`robots.txt\`, XML sitemaps, HTTP status/redirect chains, and duplicate/thin routes.
+   - **Semantic HTML & Accessibility (a11y)**: Landmark/heading hierarchy, ARIA roles/labels, alt text, keyboard focus order, and form labels.
+   - **Core Web Vitals (LCP, CLS, INP)**: Render-blocking assets, image sizing/preload/lazy-loading, DOM depth/size, layout shifts, and main-thread/hydration bottlenecks.
+   - **Structured Data (JSON-LD), E-E-A-T & GEO**: Schema.org validity and parity with visible content, author/provenance E-E-A-T signals, and AI-search/GEO extractability.
+${buildStandardAuditClosing(copilotInstruction, priorAuditSection, 'adversarial-audit-seo')}`,
 })
 
 const skillAudit = buildAuditPromptDefinition({
@@ -91,10 +92,10 @@ This prompt supplements \`adversarial-audit-skill\`: that prompt researches and 
 5. **Validation & Lifecycle**: Register the skill in the target's skill manifest when one exists, run the target's own skill validator or linter (line limit, YAML frontmatter, negative triggers, link resolution) sequentially, then run an independent read-only subagent review with \`adversarial-audit-skill\`. In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\`; on any other host use that host's read-only subagent tool. Discover the validator and manifest in the repository; do not invent paths.
 ${buildSubagentProtocolGuidance('general')}
 6. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
-7. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SK1\`–\`SKn\`)**: Include a brief **Self-Improvement Proposals** note (or \`None needed\`) capturing any portable refinements to \`adversarial-build-skill\` / \`adversarial-audit-skill\` or the target's skill validator surfaced during authoring.
+7. **Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SK1\`–\`SKn\`)**: Include a brief **Self-Improvement Proposals** table (or \`None needed\`) capturing any portable refinements to \`adversarial-build-skill\` / \`adversarial-audit-skill\` or the target's skill validator surfaced during authoring (bump \`AUDIT_PROMPT_REVISION\` and prompt-coverage tests when applied).
 8. **Presentation**: Present the proposed skill (or the findings table for a refined skill) with the frontmatter, trigger-eval set, validator results, and \`AP*\`/\`SK*\` notes in the chat.
-9. HITL Approval: Await approval before creating or editing skill files. Do not add an audit plan file to the repository.
-10. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.
+9. **HITL Approval**: Await approval before creating or editing skill files or applying approved \`AP*\`/\`SK*\` self-improvements. Do not add an audit plan file to the repository.
+10. **Post-Approval Verification & Commit**: Apply approved skill changes and ${buildClosedLoopApplySentence()} Then commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.
 **Rule**: If you don't make changes, do not commit.
 
 ${priorAuditSection}`,

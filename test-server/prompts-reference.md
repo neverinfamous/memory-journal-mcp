@@ -154,7 +154,7 @@ These prompts execute deep, parallelized audits using subagents.
 **Description**: Comprehensive architectural review with multi-language Shift-Left Design Gates (schema, SQLite, security, watch-list boundaries).
 - **Arguments**:
   - `topic` (optional) - The topic or feature to review.
-  - `depth` (optional) - Review depth profile (`light` | `standard` | `deep`, default: `standard`).
+  - `depth` (optional) - Review depth profile (`light` | `standard` | `deep`, default: `deep`).
   - `language` (optional) - Language profile (`auto` | `typescript` | `python` | `powershell` | `go` | `rust` | `polyglot`; aliases: `ts`/`js`, `py`, `ps1`/`pwsh`, `golang`, `rs`; default: `auto`).
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
   - `workspace_id` (optional) - Target workspace ID for prior review context.
@@ -197,7 +197,7 @@ These prompts execute deep, parallelized audits using subagents.
   - `project_number` (optional) - Target GitHub project number for prior audit context.
 
 ### `adversarial-audit-seo`
-**Description**: Deep SEO audit.
+**Description**: Deep multi-pass closed-loop SEO audit (technical, crawlability/indexability, semantic HTML, ARIA, Core Web Vitals, JSON-LD/E-E-A-T/GEO, self-improving `AP*`/`SP*`).
 - **Arguments**:
   - `target` (optional) - The directory or file to audit.
   - `copilot` (optional) - Opt-in to external GitHub Copilot CLI validation (`true` | `false`, default: `false`).
@@ -237,10 +237,10 @@ These prompts focus on maintaining system health, consolidating memory (`CMS-02`
 **Description**: Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow (`CMS-02` NREM Consolidation).
 - **Arguments**:
   - `lookback` (optional): Number of recent entries to inspect for unverified status (default: `10`)
-  - `limit` (optional): Entry processing cap (`0` = unlimited across all history; default: `500`, or `0` when `mode: 'full'` / `autoRun: 'true'`)
+  - `limit` (optional): Entry processing cap (`0` = unlimited across all history; default: `0` in `full` / `autoRun` mode, or `500` in `quick` / `targeted`)
   - `project` (optional): Target project name or number (omit to optimize all projects globally)
   - `autoRun` (optional): Boolean (`true` | `false`), bypasses interactive handover and executes all phases including Multi-Agent Domain Audit automatically (default: `false`)
-  - `mode` (optional): `'quick'` | `'targeted'` | `'full'` (default: `'quick'`; `'full'` activates unattended full-depth mode)
+  - `mode` (optional): `'quick'` | `'targeted'` | `'full'` (default: `'full'`; `'full'` runs full-depth curation across all history, pair with `autoRun: 'true'` for unattended file edits)
   - `targetDimension` (optional): `'unassigned'` | `'relationships'` | `'scores'` | `'tags'` | `'legacy-commits'` | `'all'` (default: `'all'`)
 
 ### `cms-rem-supervisor`

@@ -162,7 +162,7 @@ export const PLAN_REVIEW_ARGUMENTS = [
     { name: 'topic', description: 'Topic or feature to review', required: false },
     {
         name: 'depth',
-        description: "Review depth profile ('light' | 'standard' | 'deep', default: 'standard')",
+        description: "Review depth profile ('light' | 'standard' | 'deep', default: 'deep')",
         required: false,
     },
     LANGUAGE_ARGUMENT_DOC,

@@ -58,7 +58,7 @@ export const optimizeJournalArgsSchema = z.object({
     ),
     mode: z.preprocess(
         (val) => (typeof val === 'string' ? val.toLowerCase() : val),
-        z.enum(['quick', 'targeted', 'full']).optional().default('quick')
+        z.enum(['quick', 'targeted', 'full']).optional().default('full')
     ),
     targetDimension: z.preprocess(
         (val) => (typeof val === 'string' ? val.toLowerCase() : val),
@@ -121,13 +121,16 @@ function resolveOptimizeTargetScope(
     return { workspaceId: trimmedTarget }
 }
 
-function buildExecutionBanner(isAutonomousFull: boolean): string {
+function buildExecutionBanner(isAutonomousFull: boolean, autoRun: boolean): string {
     if (isAutonomousFull) {
-        return `> [!IMPORTANT]
-> **UNATTENDED FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
-> \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ALL projects (\`workspace_id: '*'\`) and ALL historical entries without stopping.
-> - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
+        const hitlLine = autoRun
+            ? `> - **DO NOT** pause to ask the user for confirmation, approval, or thoroughness preferences.
 > - **Data-Plane First & Post-Run Closed-Loop Self-Improvement**: Mutate SQLite and Vector Index via MCP tools only and skip builds/tests during database curation. After completing curation, actively reflect on friction, edge cases, redundant steps, or better checks from this run and proactively refine BOTH this \`optimize-journal\` prompt AND its executing client automation/sidecar prompt (plus schemas, instructions, or docs) cleanly on unlocked repos using a targeted single-pass validation gate (skipping builds/tests when only data or markdown docs changed).`
+            : `> - **Full-Depth Curation & Interactive Closed-Loop HITL**: Execute all database curation phases (Option A, Option B, AND Option C) continuously at full depth (\`limit: 0\`) using soft-deletion/archival as a safe first pass. After completing curation, actively reflect on friction, edge cases, redundant steps, or better checks from this run and present **Prompt & Automation Self-Improvement Proposals (\`AP1\`–\`APn\` / \`SP1\`–\`SPn\`)** for \`optimize-journal\`, its executing automation/sidecar prompt, and companion docs — awaiting explicit user approval before editing repository files (re-run targeted validation and rebuild/restart the MCP server if prompt handlers change).`
+        return `> [!IMPORTANT]
+> **${autoRun ? 'UNATTENDED ' : ''}FULL-DEPTH EXECUTION PROTOCOL (\`CMS-02\` NREM CONSOLIDATION — MANDATORY)**:
+> \`mode: 'full'\` or \`autoRun: true\` is active. You MUST **execute all phases (Option A, Option B, AND Option C / Comprehensive Multi-Agent Domain Audit, Episodic-to-Semantic Compaction, Tag Consolidation & Graph Defrag)** continuously across ALL projects (\`workspace_id: '*'\`) and ALL historical entries without stopping.
+${hitlLine}`
     }
     return `> [!IMPORTANT]
 > **AUTOMATED INITIAL EXECUTION PROTOCOL (MANDATORY)**:
@@ -175,10 +178,10 @@ function buildMandatoryReportSection(isAutonomousFull: boolean): string {
 Include the reference table of configurable prompt parameters (\`mode\`, \`targetDimension\`, \`project\`, \`limit\`, \`lookback\`, \`autoRun\`) formatted with single-line markdown table rows:
 | Parameter | Type / Values | Default | Purpose |
 | :--- | :--- | :---: | :--- |
-| \`mode\` | \`'quick'\` \\| \`'targeted'\` \\| \`'full'\` | \`'quick'\` | Controls overall execution depth (\`'full'\` runs all tiers non-interactively). |
+| \`mode\` | \`'quick'\` \\| \`'targeted'\` \\| \`'full'\` | \`'full'\` | Controls overall execution depth (\`'full'\` runs all tiers across all history; pass \`autoRun: true\` for unattended file edits). |
 | \`targetDimension\` | \`'unassigned'\` \\| \`'relationships'\` \\| \`'scores'\` \\| \`'tags'\` \\| \`'legacy-commits'\` \\| \`'all'\` | \`'all'\` | Narrows optimization to specific quality defects. |
 | \`project\` | Project name or number (e.g., \`'my-project'\` or \`123\`) | \`undefined\` (all) | Restricts analysis/pruning to a single project domain. |
-| \`limit\` | Number (\`0\` = unlimited, or \`1 – 50000\`) | \`500\` (\`0\` in \`full\`/\`autoRun\`) | Processing cap for entry auditing (\`0\` scans all history). |
+| \`limit\` | Number (\`0\` = unlimited, or \`1 – 50000\`) | \`0\` in \`full\`/\`autoRun\` (\`500\` in \`quick\`/\`targeted\`) | Processing cap for entry auditing (\`0\` scans all history). |
 | \`lookback\` | Number (\`1 – 2000\`) | \`10\` | Recent unverified entry lookback window. |
 | \`autoRun\` | Boolean (\`true\` \\| \`false\`) | \`false\` | Enables unattended maximum-depth execution without stopping. |`
 
@@ -266,7 +269,7 @@ function parseOptimizePromptArgs(rawArgs: Record<string, string>): {
     const autoRunRes = optimizeJournalArgsSchema.shape.autoRun.safeParse(rawArgs['autoRun'])
     const autoRun = autoRunRes.success ? autoRunRes.data : false
     const modeRes = optimizeJournalArgsSchema.shape.mode.safeParse(rawArgs['mode'])
-    const mode = modeRes.success ? modeRes.data : 'quick'
+    const mode = modeRes.success ? modeRes.data : 'full'
     const dimRes = optimizeJournalArgsSchema.shape.targetDimension.safeParse(
         rawArgs['targetDimension']
     )
@@ -310,7 +313,7 @@ function buildOptimizePromptResponse(params: {
         params.entryLimit === 0 ? '0 (Unlimited / All Time)' : String(params.entryLimit)
     const limitText = ` | **Entry Limit**: \`${limitDisplay}\``
     const autoRunText = params.autoRun ? ` | **Auto-Run**: \`true\`` : ''
-    const executionBanner = buildExecutionBanner(params.isAutonomousFull)
+    const executionBanner = buildExecutionBanner(params.isAutonomousFull, params.autoRun)
     const optionCHeading = params.isAutonomousFull
         ? '### Option C: Comprehensive Multi-Agent Domain Audit, Episodic Compaction & Noise Pruning (Executed Automatically in Full/AutoRun Mode)'
         : '### Comprehensive Multi-Agent Domain Audit & Noise Pruning (Presented to User for Choice)'
@@ -371,7 +374,7 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
         {
             name: 'optimize-journal',
             description:
-                "Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow. Optional arguments: `lookback` (Number of recent entries, default: 10), `limit` (Entry processing cap; pass `0` for unlimited across all history, default: 500 or 0 in full/autoRun mode), `project` (Target project name or number, optional), `autoRun` (boolean, default: false), `mode` ('quick' | 'targeted' | 'full', default: 'quick'), `targetDimension` ('unassigned' | 'relationships' | 'scores' | 'tags' | 'legacy-commits' | 'all', default: 'all').",
+                "Guided database pruning, graph verification, episodic-to-semantic compaction, and multi-agent audit workflow. Optional arguments: `lookback` (Number of recent entries, default: 10), `limit` (Entry processing cap; pass `0` for unlimited across all history, default: 0 in full/autoRun mode or 500 in quick/targeted), `project` (Target project name or number, optional), `autoRun` (boolean, default: false), `mode` ('quick' | 'targeted' | 'full', default: 'full'), `targetDimension` ('unassigned' | 'relationships' | 'scores' | 'tags' | 'legacy-commits' | 'all', default: 'all').",
             icons: [ICON_PROMPT],
             capabilities: { requiresAdminScope: true },
             arguments: [
@@ -382,7 +385,7 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                 },
                 {
                     name: 'limit',
-                    description: 'Entry processing cap (0 = unlimited across all time, default: 500 or 0 in full/autoRun mode)',
+                    description: 'Entry processing cap (0 = unlimited across all time, default: 0 in full/autoRun mode or 500 in quick/targeted)',
                     required: false,
                 },
                 {
@@ -397,7 +400,7 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                 },
                 {
                     name: 'mode',
-                    description: "Execution depth: 'quick' | 'targeted' | 'full' (default: 'quick')",
+                    description: "Execution depth: 'quick' | 'targeted' | 'full' (default: 'full')",
                     required: false,
                 },
                 {

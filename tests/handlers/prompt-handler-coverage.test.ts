@@ -93,6 +93,22 @@ describe('Prompt Handlers - Coverage', () => {
                 expect(defaultText).toContain('**Optional (Skip by default)**')
                 expect(defaultText).toContain("opt-in (`copilot: 'true'`)")
                 expect(defaultText).toContain('gh copilot -- -p')
+                // Every adversarial audit/review prompt must be closed-loop (propose + apply).
+                expect(defaultText).toContain('Closed-Loop Self-Improvement')
+                expect(defaultText).toContain('AP1')
+                expect(defaultText).toContain('AUDIT_PROMPT_REVISION')
+
+                if (name === 'adversarial-plan-review') {
+                    expect(defaultText).toContain('**Depth**: deep')
+                }
+                if (name === 'adversarial-audit-seo') {
+                    expect(defaultText).toContain('deep multi-pass SEO audit')
+                    expect(defaultText).toContain('At wrap-up, apply any user-approved')
+                    expect(defaultText).not.toContain('memory://help/audit/{lang}')
+                }
+                if (name === 'adversarial-build-skill') {
+                    expect(defaultText).toContain('At wrap-up, apply any user-approved')
+                }
 
                 const enabledRes = await getPrompt(name, { copilot: 'true' }, db)
                 const enabledText = enabledRes.messages[0]?.content.text ?? ''
