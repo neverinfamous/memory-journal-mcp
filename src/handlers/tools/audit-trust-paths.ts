@@ -4,6 +4,7 @@ import type {
     AuditRunTier,
 } from '../../database/core/audit-runs-interfaces.js'
 import { ValidationError } from '../../types/errors.js'
+import { parseCanonicalNonNegativeInt } from '../../utils/safe-positive-int.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 
 export const BIG_FOUR_CORE_AUDITS = [
@@ -122,6 +123,7 @@ export function normalizeQueryPathsList(rawPaths: readonly string[] | undefined)
     return deduped
 }
 
+// [BOUNDARY] Own-property alias promotion; throws ValidationError on conflicting values and fails closed on non-serializable inputs.
 export function promoteAliasField(
     raw: Record<string, unknown>,
     out: Record<string, unknown>,
@@ -130,10 +132,23 @@ export function promoteAliasField(
     sameFn?: (a: unknown, b: unknown) => boolean,
     omittedKeys?: Set<string>
 ): void {
-    const a = out[snake] !== undefined ? out[snake] : raw[snake]
-    const b = raw[camel]
+    const a = Object.hasOwn(out, snake) && out[snake] !== undefined
+        ? out[snake]
+        : Object.hasOwn(raw, snake)
+          ? raw[snake]
+          : undefined
+    const b = Object.hasOwn(raw, camel) ? raw[camel] : undefined
     if (a !== undefined && b !== undefined) {
-        const equal = sameFn !== undefined ? sameFn(a, b) : JSON.stringify(a) === JSON.stringify(b)
+        let equal: boolean
+        if (sameFn !== undefined) {
+            equal = sameFn(a, b)
+        } else {
+            try {
+                equal = JSON.stringify(a) === JSON.stringify(b)
+            } catch {
+                equal = false
+            }
+        }
         if (!equal) {
             throw new ValidationError(`Conflicting values provided for '${snake}' and '${camel}'.`)
         }
@@ -163,6 +178,31 @@ export function omitPromotedAliasKeys(
         if (!omittedKeys.has(k)) clean[k] = v
     }
     return clean
+}
+
+function toCanonicalNonNegCount(val: unknown): number | undefined {
+    if (typeof val === 'number') {
+        return Number.isSafeInteger(val) && val >= 0 ? val : undefined
+    }
+    if (typeof val === 'string') {
+        return parseCanonicalNonNegativeInt(val)
+    }
+    return undefined
+}
+
+function sameNonNegCount(a: unknown, b: unknown): boolean {
+    const pa = toCanonicalNonNegCount(a)
+    const pb = toCanonicalNonNegCount(b)
+    return pa !== undefined && pb !== undefined && pa === pb
+}
+
+// [INTENT] Promote 'medium' -> 'moderate' in finding counts while failing closed on conflicting or non-integer values.
+export function normalizeFindingCountsAliases(raw: Record<string, unknown>): Record<string, unknown> {
+    if (!Object.hasOwn(raw, 'medium')) return raw
+    const out: Record<string, unknown> = { ...raw }
+    const omitted = new Set<string>()
+    promoteAliasField(raw, out, 'moderate', 'medium', sameNonNegCount, omitted)
+    return omitPromotedAliasKeys(out, omitted)
 }
 
 export function inferAndValidateTier(auditKind: string, explicitTier?: AuditRunTier): AuditRunTier {

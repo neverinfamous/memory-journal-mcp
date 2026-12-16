@@ -425,4 +425,81 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(dbOnlyRes.git_available).toBe(false)
         expect(dbOnlyRes.trust_score).toBe(0.25)
     })
+
+    it('promotes open_counts.medium and fixed_counts.medium to moderate while failing closed on conflicts', async () => {
+        const tools = getGitTools(context)
+        const recordTool = tools.find((t) => t.name === 'record_audit_run')!
+        const sha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+        const okMedium = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'doc-audit',
+            head_sha: sha,
+            pass_count: 1,
+            outcome: 'findings_open',
+            open_counts: { critical: 0, high: 0, medium: 2, low: 0 },
+            fixed_counts: { critical: 0, high: 1, medium: 4, low: 3 },
+        })) as {
+            success: boolean
+            run?: { open_counts: { moderate: number }; fixed_counts: { moderate: number } }
+        }
+        expect(okMedium.success).toBe(true)
+        expect(okMedium.run?.open_counts.moderate).toBe(2)
+        expect(okMedium.run?.fixed_counts.moderate).toBe(4)
+
+        const okCamelEqual = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'briefing-audit',
+            head_sha: sha,
+            pass_count: 2,
+            outcome: 'converged',
+            openCounts: { critical: 0, high: 0, moderate: 0, medium: 0, low: 0 },
+            fixedCounts: { critical: 0, high: 0, medium: 3, low: 0 },
+        })) as {
+            success: boolean
+            run?: { open_counts: { moderate: number }; fixed_counts: { moderate: number } }
+        }
+        expect(okCamelEqual.success).toBe(true)
+        expect(okCamelEqual.run?.open_counts.moderate).toBe(0)
+        expect(okCamelEqual.run?.fixed_counts.moderate).toBe(3)
+
+        const conflictRes = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'doc-audit',
+            head_sha: sha,
+            pass_count: 1,
+            outcome: 'findings_open',
+            open_counts: { critical: 0, high: 0, moderate: 1, medium: 2, low: 0 },
+        })) as { success: boolean; error?: string }
+        expect(conflictRes.success).toBe(false)
+        expect(conflictRes.error).toContain("Conflicting values provided for 'moderate' and 'medium'")
+
+        const negRes = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'doc-audit',
+            head_sha: sha,
+            pass_count: 1,
+            outcome: 'findings_open',
+            open_counts: { medium: -1 },
+        })) as { success: boolean }
+        expect(negRes.success).toBe(false)
+
+        for (const badAlias of [[1], Object.create(null) as unknown, { toString: () => '1' }]) {
+            const badRes = (await recordTool.handler({
+                workspace_id: 'sample-repo',
+                project_number: 5,
+                audit_kind: 'doc-audit',
+                head_sha: sha,
+                pass_count: 1,
+                outcome: 'findings_open',
+                open_counts: { moderate: 1, medium: badAlias },
+            })) as { success: boolean; error?: string }
+            expect(badRes.success).toBe(false)
+            expect(badRes.error).toContain("Conflicting values provided for 'moderate' and 'medium'")
+        }
+    })
 })

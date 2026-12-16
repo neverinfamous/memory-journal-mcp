@@ -20,6 +20,7 @@ import {
     assertMonotonicOutcomeCounts,
     inferAndValidateTier,
     normalizeAuditRepoPath,
+    normalizeFindingCountsAliases,
     normalizeQueryPathsList,
     normalizeScopePathsList,
     omitPromotedAliasKeys,
@@ -37,6 +38,7 @@ export {
     MAX_QUERY_PATHS,
     MAX_SCOPE_PATHS,
     normalizeAuditRepoPath,
+    normalizeFindingCountsAliases,
     normalizeQueryPathsList,
     normalizeScopePathsList,
 }
@@ -44,6 +46,18 @@ export {
 const GIT_SHA_HEX_RE = /^[0-9a-f]{7,40}$/i
 const AUDIT_MODEL_CONTROL_RE = /[\p{Cc}\u2028\u2029]/u
 const MAX_AUDIT_MODEL_LEN = 128
+
+const eqScalar = (a: unknown, b: unknown): boolean =>
+    (typeof a === 'string' || typeof a === 'number') &&
+    (typeof b === 'string' || typeof b === 'number') &&
+    String(a).trim() === String(b).trim()
+
+const eqModel = (a: unknown, b: unknown): boolean =>
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    !AUDIT_MODEL_CONTROL_RE.test(a) &&
+    !AUDIT_MODEL_CONTROL_RE.test(b) &&
+    a.trim() === b.trim()
 
 const StrictAuditModelSchema = z
     .string()
@@ -70,6 +84,7 @@ const FindingCountsMcpSchema = z
         critical: relaxedNumber().optional().describe('Critical finding count (>= 0)'),
         high: relaxedNumber().optional().describe('High finding count (>= 0)'),
         moderate: relaxedNumber().optional().describe('Moderate finding count (>= 0)'),
+        medium: relaxedNumber().optional().describe('Alias for moderate.'),
         low: relaxedNumber().optional().describe('Low finding count (>= 0)'),
     })
     .strict()
@@ -224,7 +239,6 @@ export function parseRecordAuditRunInput(
     }
     const out: Record<string, unknown> = { ...params }
     const omitted = new Set<string>()
-    const eqStr = (a: unknown, b: unknown): boolean => String(a).trim() === String(b).trim()
     const eqSha = (a: unknown, b: unknown): boolean =>
         typeof a === 'string' && typeof b === 'string'
             ? a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -238,7 +252,7 @@ export function parseRecordAuditRunInput(
             typeof a === 'string' && typeof b === 'string' ? sameWorkspaceScope(a, b, registry) : a === b,
         omitted
     )
-    promoteAliasField(params, out, 'project_number', 'projectNumber', eqStr, omitted)
+    promoteAliasField(params, out, 'project_number', 'projectNumber', eqScalar, omitted)
     promoteAliasField(params, out, 'audit_kind', 'auditKind', undefined, omitted)
     promoteAliasField(params, out, 'audit_kind', 'kind', undefined, omitted)
     promoteAliasField(params, out, 'scope_paths', 'scopePaths', undefined, omitted)
@@ -246,13 +260,19 @@ export function parseRecordAuditRunInput(
     promoteAliasField(params, out, 'head_sha', 'headSha', eqSha, omitted)
     promoteAliasField(params, out, 'head_sha', 'sha', eqSha, omitted)
     promoteAliasField(params, out, 'head_sha', 'commit', eqSha, omitted)
-    promoteAliasField(params, out, 'pass_count', 'passCount', eqStr, omitted)
-    promoteAliasField(params, out, 'pass_count', 'passes', eqStr, omitted)
+    promoteAliasField(params, out, 'pass_count', 'passCount', eqScalar, omitted)
+    promoteAliasField(params, out, 'pass_count', 'passes', eqScalar, omitted)
     promoteAliasField(params, out, 'open_counts', 'openCounts', undefined, omitted)
     promoteAliasField(params, out, 'fixed_counts', 'fixedCounts', undefined, omitted)
-    promoteAliasField(params, out, 'entry_id', 'entryId', eqStr, omitted)
-    promoteAliasField(params, out, 'model', 'model_id', eqStr, omitted)
-    promoteAliasField(params, out, 'model', 'modelId', eqStr, omitted)
+    if (isRecord(out['open_counts'])) {
+        out['open_counts'] = normalizeFindingCountsAliases(out['open_counts'])
+    }
+    if (isRecord(out['fixed_counts'])) {
+        out['fixed_counts'] = normalizeFindingCountsAliases(out['fixed_counts'])
+    }
+    promoteAliasField(params, out, 'entry_id', 'entryId', eqScalar, omitted)
+    promoteAliasField(params, out, 'model', 'model_id', eqModel, omitted)
+    promoteAliasField(params, out, 'model', 'modelId', eqModel, omitted)
     promoteAliasField(params, out, 'audited_at', 'auditedAt', undefined, omitted)
     if (typeof out['head_sha'] === 'string') out['head_sha'] = out['head_sha'].trim()
     if (typeof out['audit_kind'] === 'string') out['audit_kind'] = out['audit_kind'].trim()
@@ -375,11 +395,11 @@ export function normalizeAuditReadAliases(
     promoteAliasField(raw, out, 'workspace_id', 'workspaceId', sameWs, omitted)
     promoteAliasField(raw, out, 'workspace_id', 'repo', sameWs, omitted)
     promoteAliasField(raw, out, 'workspace_id', 'repo_name', sameWs, omitted)
-    promoteAliasField(raw, out, 'project_number', 'projectNumber', (a, b) => String(a).trim() === String(b).trim(), omitted)
+    promoteAliasField(raw, out, 'project_number', 'projectNumber', eqScalar, omitted)
     promoteAliasField(raw, out, 'audit_kind', 'auditKind', undefined, omitted)
     promoteAliasField(raw, out, 'audit_kind', 'kind', undefined, omitted)
-    promoteAliasField(raw, out, 'model', 'model_id', (a, b) => String(a).trim() === String(b).trim(), omitted)
-    promoteAliasField(raw, out, 'model', 'modelId', (a, b) => String(a).trim() === String(b).trim(), omitted)
+    promoteAliasField(raw, out, 'model', 'model_id', eqModel, omitted)
+    promoteAliasField(raw, out, 'model', 'modelId', eqModel, omitted)
     if (typeof out['audit_kind'] === 'string' && out['audit_kind'].trim() !== '') {
         out['audit_kind'] = out['audit_kind'].trim()
     }
