@@ -382,7 +382,7 @@ Trigger either workflow on demand or via scheduled background agents in **Cursor
 /mcp:memory-journal-mcp:cms-rem-supervisor lookbackHours="24" autoRestore="true"
 ```
 
-**[Complete Automations, Hooks & Cross-Client Scheduling Guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
+**[Complete Automations, Hooks & Cross-Client Scheduling Guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** · **[Copyable Starter Templates (`examples/automations/`) →](./examples/automations/README.md)**
 
 ---
 
@@ -841,7 +841,7 @@ pnpm run test:e2e  # End-to-end HTTP/SSE transport tests
 - **[Session Briefings Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** - Adaptive briefing anatomy, 14-day graph pivots, stale-anchor lifecycle, and zero-waste tuning
 - **[Repo Maps Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** - Live file trees, single-pass git recency, SQLite entry-anchor rollups, curated/header labels, and code-map discovery
 - **[Audit-Driven Trust Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Audit-Driven-Trust)** - Dynamic `0.00–1.00` assurance scoring (`audit_runs`), `501`-commit Git SHA-ancestry decay, `audit_profile` configuration, and auto-computed commit `--confidence`
-- **[Examples & Deployment Templates](./examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak OAuth 2.1, and YAML config
+- **[Examples & Deployment Templates](./examples/README.md)** - Prometheus/Grafana/Loki/Datadog stack, Keycloak OAuth 2.1, YAML config, and portable CMS automation/hook templates (`examples/automations/`)
 - **[Automations Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** - Nightly CMS consolidation (`CMS-02`), REM self-healing supervisor (`CMS-04`), optional Experience-Plane friction triage (`CMS-11`), and cross-client scheduling
 - **[Deployment Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Deployment)** - CI/CD pipeline, environments, and version bump checklist
 - **[Docker Hub](https://hub.docker.com/r/writenotenow/memory-journal-mcp)** - Container images

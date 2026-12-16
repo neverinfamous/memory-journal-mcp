@@ -1,0 +1,82 @@
+/**
+ * Repo Map — Git-Aware `.gitignore` Path Filter
+ *
+ * [INTENT] Pre-fetches Git-visible relative file paths and ancestor directory prefixes via
+ * `git ls-files -z --cached --others --exclude-standard` when a repository root has `.git`,
+ * allowing `async-scanner.ts` to prune `.gitignore`d runtime/build trees in O(1) without
+ * bypassing symlink, secret-filename, or containment guards.
+ *
+ * [BOUNDARY] Spawns `git` via `execFile` (no shell) with `getSanitizedGitEnv()`, a bounded
+ * 3-second timeout, and a 4 MiB buffer cap. Returns `null` on non-git directories or any
+ * subprocess error so `async-scanner.ts` falls back cleanly to `fs.promises.readdir`.
+ */
+
+import { execFile } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { promisify } from 'node:util'
+
+import { getSanitizedGitEnv } from '../../tools/git-workdir.js'
+
+const execFileAsync = promisify(execFile)
+
+const GIT_LS_FILES_TIMEOUT_MS = 3_000
+const GIT_LS_FILES_MAX_BUFFER = 4 * 1024 * 1024
+
+export interface GitAllowedPathSet {
+    readonly files: ReadonlySet<string>
+    readonly dirs: ReadonlySet<string>
+}
+
+/**
+ * Parse NUL-delimited `git ls-files -z` output into visible file paths and ancestor directories.
+ */
+export function parseGitAllowedPathsOutput(raw: string): GitAllowedPathSet {
+    const files = new Set<string>()
+    const dirs = new Set<string>()
+    for (const rawEntry of raw.split('\0')) {
+        if (rawEntry.length === 0) continue
+        const normalized = rawEntry.replace(/\\/g, '/')
+        if (normalized.startsWith('/') || normalized.includes('..')) continue
+        files.add(normalized)
+        let slashIdx = normalized.indexOf('/')
+        while (slashIdx !== -1) {
+            dirs.add(normalized.slice(0, slashIdx))
+            slashIdx = normalized.indexOf('/', slashIdx + 1)
+        }
+    }
+    return { files, dirs }
+}
+
+/**
+ * Load Git-visible paths (respecting `.gitignore` and `.git/info/exclude`) for `repoRoot`.
+ * Returns `null` when `repoRoot` is not a Git repository or `git ls-files` fails.
+ */
+export async function loadGitAllowedPathsAsync(
+    repoRoot: string,
+    relSubpath: string
+): Promise<GitAllowedPathSet | null> {
+    if (repoRoot.length === 0) return null
+    try {
+        await fs.promises.lstat(path.join(repoRoot, '.git'))
+    } catch {
+        return null
+    }
+    const args = ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
+    if (relSubpath.length > 0) {
+        args.push('--', relSubpath)
+    }
+    try {
+        const { stdout } = await execFileAsync('git', args, {
+            cwd: repoRoot,
+            env: getSanitizedGitEnv(),
+            windowsHide: true,
+            timeout: GIT_LS_FILES_TIMEOUT_MS,
+            maxBuffer: GIT_LS_FILES_MAX_BUFFER,
+            encoding: 'utf8',
+        })
+        return parseGitAllowedPathsOutput(stdout)
+    } catch {
+        return null
+    }
+}

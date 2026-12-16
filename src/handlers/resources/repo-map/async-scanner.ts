@@ -10,6 +10,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 
 import { sanitizeDisplayIdentifier } from '../fencing-helpers.js'
+import { loadGitAllowedPathsAsync, type GitAllowedPathSet } from './git-files.js'
 import {
     hasRestrictedSegments,
     IGNORED_DIR_NAMES,
@@ -163,7 +164,8 @@ function tallyScannedDirEntries(
     relPrefix: string,
     dirPath: string,
     queue: PendingCountDir[],
-    budget: WalkBudget
+    budget: WalkBudget,
+    gitAllowed: GitAllowedPathSet | null
 ): { delta: number; exhausted: boolean } {
     let delta = 0
     for (const entry of entries) {
@@ -175,11 +177,13 @@ function tallyScannedDirEntries(
         if (entry.isSymbolicLink()) continue
         const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
         if (entry.isDirectory()) {
+            if (gitAllowed !== null && !gitAllowed.dirs.has(relPath)) continue
             if (!IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) && !isIgnoredRelPath(relPath)) {
                 queue.push({ dirPath: path.join(dirPath, entry.name), relPrefix: relPath })
             }
         } else if (
             entry.isFile() &&
+            (gitAllowed === null || gitAllowed.files.has(relPath)) &&
             !isOsJunkFileName(entry.name) &&
             !isSecretFileName(entry.name)
         ) {
@@ -191,7 +195,8 @@ function tallyScannedDirEntries(
 
 async function drainCountDirBatchAsync(
     queue: PendingCountDir[],
-    budget: WalkBudget
+    budget: WalkBudget,
+    gitAllowed: GitAllowedPathSet | null
 ): Promise<number> {
     let offset = 0
     let totalCount = 0
@@ -216,7 +221,8 @@ async function drainCountDirBatchAsync(
                 res.item.relPrefix,
                 res.item.dirPath,
                 queue,
-                budget
+                budget,
+                gitAllowed
             )
             totalCount += tallied.delta
             if (tallied.exhausted) return totalCount
@@ -232,13 +238,14 @@ async function drainCountDirBatchAsync(
 function countFilesRecursiveAsync(
     dirPath: string,
     relPrefix: string,
-    budget: WalkBudget
+    budget: WalkBudget,
+    gitAllowed: GitAllowedPathSet | null
 ): Promise<number> {
     if (budget.visited >= MAX_WALK_ENTRIES) {
         budget.truncated = true
         return Promise.resolve(0)
     }
-    return drainCountDirBatchAsync([{ dirPath, relPrefix }], budget)
+    return drainCountDirBatchAsync([{ dirPath, relPrefix }], budget, gitAllowed)
 }
 
 interface PendingWalkChildTask {
@@ -252,7 +259,8 @@ async function runWalkChildBatchAsync(
     tasks: PendingWalkChildTask[],
     nextDepth: number,
     maxDepth: number,
-    budget: WalkBudget
+    budget: WalkBudget,
+    gitAllowed: GitAllowedPathSet | null
 ): Promise<number> {
     let total = 0
     for (let offset = 0; offset < tasks.length; offset += SUBDIR_SCAN_CONCURRENCY) {
@@ -270,13 +278,19 @@ async function runWalkChildBatchAsync(
                         task.relPath,
                         nextDepth,
                         maxDepth,
-                        budget
+                        budget,
+                        gitAllowed
                     )
                     task.node.fileCount = sub.fileCount
                     task.node.children = sub.nodes
                     return sub.fileCount
                 }
-                const fileCount = await countFilesRecursiveAsync(task.childPath, task.relPath, budget)
+                const fileCount = await countFilesRecursiveAsync(
+                    task.childPath,
+                    task.relPath,
+                    budget,
+                    gitAllowed
+                )
                 task.node.fileCount = fileCount
                 return fileCount
             })
@@ -291,7 +305,8 @@ async function walkDirectoryLevelAsync(
     relPrefix: string,
     currentDepth: number,
     maxDepth: number,
-    budget: WalkBudget
+    budget: WalkBudget,
+    gitAllowed: GitAllowedPathSet | null
 ): Promise<{ nodes: RepoMapNode[]; fileCount: number }> {
     let entries: fs.Dirent[]
     try {
@@ -318,6 +333,7 @@ async function walkDirectoryLevelAsync(
         if (entry.isSymbolicLink()) continue
         const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
         if (entry.isDirectory()) {
+            if (gitAllowed !== null && !gitAllowed.dirs.has(relPath)) continue
             if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) {
                 continue
             }
@@ -339,6 +355,7 @@ async function walkDirectoryLevelAsync(
             })
         } else if (
             entry.isFile() &&
+            (gitAllowed === null || gitAllowed.files.has(relPath)) &&
             !isOsJunkFileName(entry.name) &&
             !isSecretFileName(entry.name)
         ) {
@@ -356,7 +373,7 @@ async function walkDirectoryLevelAsync(
     }
     const dirFileCount =
         dirTasks.length > 0
-            ? await runWalkChildBatchAsync(dirTasks, currentDepth + 1, maxDepth, budget)
+            ? await runWalkChildBatchAsync(dirTasks, currentDepth + 1, maxDepth, budget, gitAllowed)
             : 0
     return { nodes, fileCount: regularFileCount + dirFileCount }
 }
@@ -387,8 +404,17 @@ export async function scanRepositoryTreeAsync(
     ) {
         return { nodes: [], totalFiles: 0, walkTruncated: true }
     }
+    const gitRoot = canonicalRoot ?? (relSubpath === '' ? targetDir : '')
+    const gitAllowed = await loadGitAllowedPathsAsync(gitRoot, relSubpath)
     const budget: WalkBudget = { visited: 0, truncated: false }
-    const result = await walkDirectoryLevelAsync(targetDir, relSubpath, 1, maxDepth, budget)
+    const result = await walkDirectoryLevelAsync(
+        targetDir,
+        relSubpath,
+        1,
+        maxDepth,
+        budget,
+        gitAllowed
+    )
     return {
         nodes: result.nodes,
         totalFiles: result.fileCount,

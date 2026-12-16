@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -26,6 +27,7 @@ import {
 } from '../../../src/handlers/resources/repo-map/labels.js'
 import { buildPromptsMarkdownTable, buildResourcesMarkdownTable } from '../../../scripts/update-code-map.js'
 import { getOrCreateInflightGitRecency } from '../../../src/handlers/resources/repo-map/cache.js'
+import { parseGitAllowedPathsOutput } from '../../../src/handlers/resources/repo-map/git-files.js'
 import * as gitRecencyModule from '../../../src/handlers/resources/repo-map/git-recency.js'
 import { parseGitRecencyOutput } from '../../../src/handlers/resources/repo-map/git-recency.js'
 import {
@@ -1784,6 +1786,50 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             ).toEqual({ workspaceId: 'default' })
         } finally {
             clearActiveSessionProject(rt)
+        }
+    })
+
+    it('blocks oauth_creds.json / google_accounts.json and respects .gitignore allowlists in Git repos', async () => {
+        expect(isSecretFileName('oauth_creds.json')).toBe(true)
+        expect(isSecretFileName('google_accounts.json')).toBe(true)
+
+        const parsed = parseGitAllowedPathsOutput('README.md\0config/sidecars/a/sidecar.json\0../escape\0')
+        expect(parsed.files.has('README.md')).toBe(true)
+        expect(parsed.files.has('config/sidecars/a/sidecar.json')).toBe(true)
+        expect(parsed.files.has('../escape')).toBe(false)
+        expect(parsed.dirs.has('config')).toBe(true)
+        expect(parsed.dirs.has('config/sidecars')).toBe(true)
+        expect(parsed.dirs.has('config/sidecars/a')).toBe(true)
+
+        const gitRepo = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-git-${crypto.randomUUID()}-`))
+        try {
+            execFileSync('git', ['init'], { cwd: gitRepo, windowsHide: true })
+            fs.mkdirSync(path.join(gitRepo, 'config'), { recursive: true })
+            fs.mkdirSync(path.join(gitRepo, 'antigravity-runtime', 'nested'), { recursive: true })
+            fs.writeFileSync(
+                path.join(gitRepo, '.gitignore'),
+                '*\n!.gitignore\n!config/\n!config/AGENTS.md\n',
+                'utf8'
+            )
+            fs.writeFileSync(path.join(gitRepo, 'config', 'AGENTS.md'), '# Rules\n', 'utf8')
+            fs.writeFileSync(path.join(gitRepo, 'oauth_creds.json'), '{"token":"x"}\n', 'utf8')
+            fs.writeFileSync(
+                path.join(gitRepo, 'antigravity-runtime', 'nested', 'state.bin'),
+                'ignored',
+                'utf8'
+            )
+
+            const canonical = fs.realpathSync(gitRepo)
+            const scanned = await scanRepositoryTreeAsync(canonical, '', 3, canonical)
+            expect(scanned.walkTruncated).toBe(false)
+            const names = scanned.nodes.map((n) => n.name)
+            expect(names).toContain('.gitignore')
+            expect(names).toContain('config')
+            expect(names).not.toContain('antigravity-runtime')
+            expect(names).not.toContain('oauth_creds.json')
+            expect(scanned.totalFiles).toBe(2)
+        } finally {
+            fs.rmSync(gitRepo, { recursive: true, force: true })
         }
     })
 })

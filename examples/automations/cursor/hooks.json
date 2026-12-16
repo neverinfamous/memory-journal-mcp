@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "node PATH_TO_MEMORY_JOURNAL_MCP/examples/automations/cursor/session-start-hook.mjs"
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": "node PATH_TO_MEMORY_JOURNAL_MCP/examples/automations/cursor/pre-shell-hook.mjs"
+      }
+    ],
+    "stop": [
+      {
+        "command": "node PATH_TO_MEMORY_JOURNAL_MCP/examples/automations/cursor/stop-hook.mjs"
+      }
+    ]
+  }
+}

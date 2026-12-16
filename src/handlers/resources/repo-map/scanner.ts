@@ -65,6 +65,8 @@ const SECRET_EXACT_NAMES = new Set([
     'memory-journal.config.json',
     'memory-journal-config.json',
     'credentials.json',
+    'oauth_creds.json',
+    'google_accounts.json',
     '.npmrc',
     '.netrc',
     '.pypirc',

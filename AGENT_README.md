@@ -134,7 +134,8 @@ Development is optimized for **Windows Native Orchestration** using PowerShell. 
 ```text
 memory-journal-mcp/
 ├── .github/ (19 files)                      # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
-├── examples/                                # Portable monitoring, Keycloak OAuth, and YAML config templates
+├── examples/                                # Portable monitoring, Keycloak OAuth, YAML config, and CMS automation templates
+│   ├── automations/ (6 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates
 │   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
@@ -171,7 +172,7 @@ memory-journal-mcp/
 │   ├── database/ (115 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (297 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (298 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
@@ -200,6 +201,7 @@ memory-journal-mcp/
 │   ├── constants/ (1 file)                  # Instruction module and server-instructions tests
 │   ├── database/ (29 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
+│   ├── examples/ (1 file)                   # Example config and template validation tests
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
 │   ├── handlers/ (91 files)                 # Tool, resource, prompt, and schema handler tests
