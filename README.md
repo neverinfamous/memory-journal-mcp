@@ -357,6 +357,8 @@ memory-journal-mcp --transport http --port 3000
 
 > [!NOTE]
 > OAuth is opt-in. When not enabled, the server falls back to simple token authentication via `MCP_AUTH_TOKEN` environment variable, or runs without authentication. For a turnkey local Keycloak OAuth 2.1 Compose setup, see [`examples/oauth-keycloak/`](./examples/oauth-keycloak/README.md).
+>
+> **Keycloak users:** Add an **Audience mapper** to your client (Client → Client scopes → dedicated scope → Add mapper → Audience) so tokens carry the `aud` claim matching `OAUTH_AUDIENCE`. See the [HTTP Transport wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki/HTTP-Transport) for scope, loopback-issuer, and Keycloak 26.6+ notes.
 
 ### 🔄 Session Management
 
