@@ -2,14 +2,11 @@
 # Multi-stage build for optimized production image
 #
 # Security Notes:
-# - Last Docker Scout scan: 2026-12-15 on node:26.13.1-alpine3.23
-#   (`--only-fixed --only-severity critical,high`): 0 critical / 0 high (0M / 0L, 178 packages).
-#   Previously recorded Alpine OS findings had no fixed package (accepted until fixed;
-#   re-check with `docker scout cves` on each base image or Alpine package update):
-#     - git 2.52.1-r0      HIGH   CVE-2025-66413  (Git for Windows NTLM; Alpine marks it unfixed. The November 2026 Git CVEs are fixed in 2.52.1.)
-#     - busybox 1.37.0-r30 MEDIUM CVE-2025-60876
-#     - nghttp2 1.69.0-r0  MEDIUM CVE-2026-58055
-#   CI gates already ignore unfixed findings (Scout `only-fixed: true`, Trivy `ignore-unfixed: true`).
+# - Last Docker Scout scan: 2026-12-16 on node:26.15.0-alpine3.25 (built image, all severities incl. unfixed):
+#   0 critical / 0 high / 0 medium / 0 low (178 packages). node:26.13.1/26.14.0 carry unpatched Node CVEs;
+#   26.15.0 is only published for alpine3.24/3.25 (no alpine3.23 tag).
+#   Previously accepted unfixed Alpine findings (git CVE-2025-66413, busybox CVE-2025-60876, nghttp2) are gone on this base.
+#   Re-check with `docker scout cves` on each base image or Alpine package update.#   CI gates already ignore unfixed findings (Scout `only-fixed: true`, Trivy `ignore-unfixed: true`).
 # - Runtime vs bundled: the production stage contains only the app (dist/), production node_modules
 #   (`pnpm install --prod`), git/curl/ca-certificates and the Alpine libs upgraded below.
 #   npm and npx are removed from the runtime image; pnpm exists only in the
@@ -18,7 +15,7 @@
 #   .pnpmfile.cjs MUST be copied into every install stage or `--frozen-lockfile` fails the pnpmfile checksum.
 # - Both production (`pnpm install --prod`) and dev (`pnpm audit`) trees have 0 npm advisory findings.
 #   There are no `npm pack` patched packages in this Dockerfile.
-FROM node:26.13.1-alpine3.23 AS builder
+FROM node:26.15.0-alpine3.25 AS builder
 
 WORKDIR /app
 
@@ -86,7 +83,7 @@ RUN rm -rf /app/prod_modules/node_modules/onnxruntime-web \
            /app/prod_modules/node_modules/onnxruntime-node/bin/napi-v3/win32
 
 # Production stage
-FROM node:26.13.1-alpine3.23
+FROM node:26.15.0-alpine3.25
 
 WORKDIR /app
 
