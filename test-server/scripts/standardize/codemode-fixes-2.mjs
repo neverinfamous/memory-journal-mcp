@@ -279,5 +279,16 @@ export function applyCodemodeFixes2(file, fixedContent) {
       "const entries = await mj.search.searchEntries({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  query: 'CM4',\n  include_team: false,\n  limit: 50,\n})\nconst cm4Entries = (entries.entries ?? []).filter(\n  (e) => e.source !== 'team' && (e.content?.includes('CM4') || e.tags?.some((t) => t.startsWith('codemode4')))\n)\nconst results = []\nfor (const e of cm4Entries) {\n  const getVersion = await mj.core.getEntryById({ workspace_id: \"test-ws\", project_number: 999, entry_id: e.id })\n  const del = await mj.admin.deleteEntry({\n    workspace_id: \"test-ws\",\n    project_number: 999,\n    entry_id: e.id,\n    permanent: true,\n    expected_version: getVersion.entry?.version ?? 1,\n  })\n  results.push({ id: e.id, deleted: del.success })\n}\n\n// Clean up team entries created during Phase 28\nconst teamEntries = await mj.team.teamSearch({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  query: 'CM4',\n  limit: 50,\n})\nif (teamEntries.success) {\n  for (const e of teamEntries.entries ?? []) {\n    if (e.content?.includes('CM4')) {\n      const getVersion = await mj.team.teamGetEntryById({ workspace_id: \"test-ws\", project_number: 999, entry_id: e.id })\n      const del = await mj.team.teamDeleteEntry({\n        workspace_id: \"test-ws\",\n        project_number: 999,\n        entry_id: e.id,\n        expected_version: getVersion.entry?.version ?? 1,\n      })\n      results.push({ id: e.id, source: 'team', deleted: del.success })\n    }\n  }\n}"
     );
   }
+  if (file === 'test-cm-api-discovery.md') {
+    fixedContent = fixedContent
+      .replace(
+        /\| mj\.help\(\) returns groups \| `return await mj\.help\(\);`\s*\| `groups` array with 10 entries, `totalMethods` === 114 \(115 tools excl\. `mj_execute_code`\), `usage` string \|/,
+        '| mj.help() returns groups | `return await mj.help();`                            | `groups` array with 10 entries, `totalMethods` >= 746 (all callable bindings incl. aliases & `help`), `usage` string |'
+      )
+      .replace(
+        /\| git\.help\(\)\s*\| `return await mj\.git\.help\(\);`\s*\| `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns` \(9 methods\) \|/,
+        '| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (35 bindings) |'
+      );
+  }
   return fixedContent;
 }

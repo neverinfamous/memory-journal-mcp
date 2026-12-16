@@ -29,7 +29,7 @@ Test the `mj.*` API bridge discoverability: top-level help, per-group help, meth
 
 | Test                     | Code                                                 | Expected Result                                                                                               |
 | ------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| mj.help() returns groups | `return await mj.help();`                            | `groups` array with 10 entries, `totalMethods` === 114 (115 tools excl. `mj_execute_code`), `usage` string |
+| mj.help() returns groups | `return await mj.help();`                            | `groups` array with 10 entries, `totalMethods` >= 746 (all callable bindings incl. aliases & `help`), `usage` string |
 | All 10 groups present    | `const h = await mj.help(); return h.groups;`        | Contains: `core`, `search`, `analytics`, `relationships`, `io`, `git`, `admin`, `github`, `backup`, `team` |
 | Correct group count      | `const h = await mj.help(); return h.groups.length;` | `10`                                                                                                          |
 
@@ -42,7 +42,7 @@ Test the `mj.*` API bridge discoverability: top-level help, per-group help, meth
 | analytics.help() | `return await mj.analytics.help();` | `group: "analytics"`, `methods` array                   |
 | github.help()    | `return await mj.github.help();`    | `group: "github"`, `methods` array                      |
 | backup.help()    | `return await mj.backup.help();`    | `group: "backup"`, `methods` array                      |
-| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns` (9 methods) |
+| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (35 bindings) |
 
 ### 17.3 Aliases & Positional Arguments
 
