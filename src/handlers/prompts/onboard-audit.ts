@@ -135,7 +135,7 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
    - Apply via \`update_project\` (\`mj.admin.updateProject\`, requires admin scope).
    - Call \`get_audit_trust\` (\`mj.git.getAuditTrust\`) once to verify the updated trust breakdown, then report the result.
 6. **Repo-Local Starter Prompt**: Author or update the repository's starter prompt so completed runs call \`record_audit_run\` (\`mj.git.recordAuditRun\`) with the onboarded \`audit_kind\`, normalized \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome\`, and \`open_counts\`/\`fixed_counts\`.
-7. **External Audit Tools**: For external scanners/linters outside MCP, persist results via \`node dist/cli/commands/audit-trust.js --record-stdin-json\` (or \`memory-journal-mcp audit-trust --record-stdin-json\`).
+7. **External Audit Tools**: For external scanners/linters outside MCP, persist results via \`node dist/cli/commands/audit-trust.js --record-stdin-json\`.
 8. **New Built-in Domain Slugs**: Promoting a slug into the built-in domain set (${domainList}) is an **upstream maintainer PR only** in \`memory-journal-mcp\`.
 9. **Closed-Loop \`AP*\` Note**: If onboarding surfaces schema friction, unclear limits, or matcher edge cases, include a brief portable \`AP*\` proposal (or \`None needed\`).`
 }

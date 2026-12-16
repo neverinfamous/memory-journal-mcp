@@ -181,6 +181,9 @@ function scopeForResourceUri(uri: string): StandardScope {
     return SCOPES.READ
 }
 
+// [INVARIANT] READ/TEAM/ADMIN prompt sets must stay in parity with registered prompt
+// capabilities (`requiresTeamScope` / `requiresAdminScope`) in `src/handlers/prompts/`;
+// any unmapped prompt fails closed in `getRequiredScope`.
 export const READ_PROMPT_NAMES = new Set([
     'load-briefing',
     'briefing',

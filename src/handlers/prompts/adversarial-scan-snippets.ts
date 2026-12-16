@@ -1,8 +1,9 @@
 /**
- * Memory Journal MCP Server - Shared Polyglot File-Size & Complexity Baseline Scanners
+ * Memory Journal MCP Server - Shared Polyglot File-Size, Complexity & Comment Baseline Scanners
  * [INTENT] Provides a single source of truth for `SCAN_OK` (500-line ceiling across TS/JS,
- * Python, PowerShell, Go, Rust, and `skills/` markdown files) and `COMPLEXITY_OK` (>80-line
- * functions, >4 control-flow nesting) referenced consistently by all three adversarial audit prompts.
+ * Python, PowerShell, Go, Rust, and `skills/` markdown files), `COMPLEXITY_OK` (>80-line
+ * functions, >4 control-flow nesting), and `COMMENT_SCAN_OK` (`COMMENT_SCAN_CONTRACT`)
+ * referenced consistently across all four core adversarial audit prompts.
  */
 
 export const TEMP_SCRIPT_RULE =
