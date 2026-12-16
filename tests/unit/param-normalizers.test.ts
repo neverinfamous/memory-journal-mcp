@@ -496,6 +496,33 @@ describe('src/codemode/param-normalizer.ts (applyArgInterceptions)', () => {
         expect(
             deepCamelToSnake({ issue_number: 10, issueNumber: 20 })
         ).toEqual({ issue_number: 10, issueNumber: 20 })
+        expect(
+            deepCamelToSnake({ headSha: 'abc1234', head_sha: 'def5678' })
+        ).toEqual({ head_sha: 'def5678', headSha: 'abc1234' })
+        expect(
+            deepCamelToSnake({ head_sha: 'abc1234', headSha: 'abc1234' })
+        ).toEqual({ head_sha: 'abc1234' })
+        expect(
+            deepCamelToSnake({ audit_kind: 'code-quality', auditKind: 'security' })
+        ).toEqual({ audit_kind: 'code-quality', auditKind: 'security' })
+        expect(
+            deepCamelToSnake({ pass_count: 1, passCount: 2 })
+        ).toEqual({ pass_count: 1, passCount: 2 })
+        expect(
+            deepCamelToSnake({ scope_paths: ['a'], scopePaths: ['b'] })
+        ).toEqual({ scope_paths: ['a'], scopePaths: ['b'] })
+        expect(
+            deepCamelToSnake({ open_counts: { low: 1 }, openCounts: { high: 1 } })
+        ).toEqual({ open_counts: { low: 1 }, openCounts: { high: 1 } })
+        expect(
+            deepCamelToSnake({ fixed_counts: { low: 1 }, fixedCounts: { high: 1 } })
+        ).toEqual({ fixed_counts: { low: 1 }, fixedCounts: { high: 1 } })
+        expect(
+            deepCamelToSnake({ model_id: 'm1', modelId: 'm2' })
+        ).toEqual({ model_id: 'm1', modelId: 'm2' })
+        expect(
+            deepCamelToSnake({ audited_at: '2026-01-01T00:00:00Z', auditedAt: '2026-01-02T00:00:00Z' })
+        ).toEqual({ audited_at: '2026-01-01T00:00:00Z', auditedAt: '2026-01-02T00:00:00Z' })
 
         // Backups
         const bk1 = applyArgInterceptions('backup_journal', [{ description: 'daily' }])

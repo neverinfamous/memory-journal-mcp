@@ -118,6 +118,14 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['briefing_workflow_status', ['briefing_workflow_status', 'briefingWorkflowStatus']],
     ['briefing_copilot', ['briefing_copilot', 'briefingCopilot']],
     ['briefing_graph', ['briefing_graph', 'briefingGraph']],
+    ['audit_kind', ['audit_kind', 'auditKind']],
+    ['scope_paths', ['scope_paths', 'scopePaths']],
+    ['head_sha', ['head_sha', 'headSha']],
+    ['pass_count', ['pass_count', 'passCount']],
+    ['open_counts', ['open_counts', 'openCounts']],
+    ['fixed_counts', ['fixed_counts', 'fixedCounts']],
+    ['model_id', ['model_id', 'modelId']],
+    ['audited_at', ['audited_at', 'auditedAt']],
 ])
 
 function preserveCamelSnakeAliasConflict(
