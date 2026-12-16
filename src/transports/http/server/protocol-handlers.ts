@@ -61,7 +61,8 @@ export function registerMcpProtocolRoutes(
     /* codeql[js/missing-rate-limiting] */ app.post('/messages', handlePost)
 
     const handleDelete = createDeleteHandler(state, verifySessionOwner)
-    /* codeql[js/missing-rate-limiting] */ app.delete('/mcp', handleDelete)
+    // codeql[js/missing-rate-limiting] -- per-IP checkRateLimit app middleware (http-transport.ts) covers DELETE /mcp unless enableRateLimit is false.
+    app.delete('/mcp', handleDelete)
 
     return async () => {
         clearInterval(sweepTimer)
