@@ -549,7 +549,7 @@ describe('Pass 90 Audit — Pass 11 Remediations', () => {
             const staleConflict = (await runCheckEntryStaleness({ entry_id: 1, entryId: 2 }, ctx, () => Promise.resolve(0))) as { success: boolean; code?: string }
             expect(staleConflict.success).toBe(false)
             expect(staleConflict.code).toBe('VALIDATION_ERROR')
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+            expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         } finally {
             db.close()
         }

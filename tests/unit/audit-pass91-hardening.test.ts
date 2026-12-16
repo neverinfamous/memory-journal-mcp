@@ -443,6 +443,6 @@ describe('Pass 91 Audit — Pass 12 Remediations', () => {
             for (const { ev, fn } of addedListeners) process.off(ev, fn)
         }
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
     })
 })

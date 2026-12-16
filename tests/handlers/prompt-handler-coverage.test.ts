@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompts, getPrompt } from '../../src/handlers/prompts/index.js'
+import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 
 describe('Prompt Handlers - Coverage', () => {
     let db: DatabaseAdapter
@@ -101,7 +102,7 @@ describe('Prompt Handlers - Coverage', () => {
                 if (name === 'adversarial-audit-code-quality') {
                     expect(defaultText).toContain('code-quality-audit')
                     expect(defaultText).toContain('SCAN_OK scanned=')
-                    expect(defaultText).toContain('Prompt revision: 2026-12-16-audit-pass180')
+                    expect(defaultText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
                     expect(defaultText).toContain('Do not add an audit plan file to the repository.')
                     expect(defaultText).not.toContain('docs/audits/')
                     expect(defaultText).not.toContain('Cursor canvas')
@@ -110,7 +111,7 @@ describe('Prompt Handlers - Coverage', () => {
                     expect(enabledText).toContain('audit on {target}')
                 }
                 if (name === 'adversarial-audit-security') {
-                    expect(defaultText).toContain('Prompt revision: 2026-12-16-audit-pass180')
+                    expect(defaultText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
                     expect(defaultText).toContain('ANSI/CSI scanners')
                     expect(defaultText).toContain('string-vs-object schema depth parity')
                     expect(defaultText).toContain('SECURITY.md')

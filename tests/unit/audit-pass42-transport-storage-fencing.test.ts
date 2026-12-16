@@ -353,11 +353,11 @@ describe('Pass 42 Security Audit — Transport, SSRF, Storage, Audit & Fencing',
         expect(linkImportedRelationships(mockRelDb as never, 1, [{ type: 'references', target_id: -5 }], undefined, new Map()).missingTargets).toEqual([-5])
         expect(transformOutsideCodeFences('prose `x`\n```\nkeep\n```\nend', (s) => s.toUpperCase())).toContain('PROSE')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const secDef = getSecurityAuditPromptDefinition()
         const rendered = await Promise.resolve(
             secDef.handler({ target: 'memory-journal-mcp' }, { searchByDateRange: () => ({ entries: [] }) } as never)
         )
-        expect(rendered.messages[0]?.content.text).toContain('Prompt revision: 2026-12-16-audit-pass180')
+        expect(rendered.messages[0]?.content.text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

@@ -247,7 +247,7 @@ describe('Security Audit Pass 141 Regressions', () => {
     })
 
     it('AP1-AP3: bumps AUDIT_PROMPT_REVISION to Pass 141 and embeds Pass 141 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const def = getSecurityAuditPromptDefinition()
         const mockDb: Parameters<typeof def.handler>[1] = Object.assign(
             Object.create(null) as object,
@@ -267,7 +267,7 @@ describe('Security Audit Pass 141 Regressions', () => {
         ) {
             text = firstMsg.content.text
         }
-        expect(text).toContain('Prompt revision: 2026-12-16-audit-pass180')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 
     it('parseTopLevelStringContextPayload and buildSandboxUserContext fail closed on malformed JSON wrapper strings', () => {

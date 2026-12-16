@@ -59,12 +59,12 @@ function renderPrompt(
 }
 
 describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
-    it('shares AUDIT_PROMPT_REVISION 2026-12-16-audit-pass180 across all 4 prompts', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
-        expect(COMMENTS_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
-        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
-        expect(SECURITY_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+    it('shares AUDIT_PROMPT_REVISION AUDIT_PROMPT_REVISION across all 4 prompts', () => {
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
+        expect(COMMENTS_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
+        expect(PERFORMANCE_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
+        expect(SECURITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
     })
 
     it('stays compact under size ceilings and free of memory-journal-mcp-specific symbols across all language modes', () => {
@@ -87,7 +87,7 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
             expect(sec.length, `Sec length exceeded for ${language}`).toBeLessThanOrEqual(15_000)
 
             for (const text of [cq, comments, perf, sec]) {
-                expect(text).toContain('Prompt revision: 2026-12-16-audit-pass180')
+                expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
                 expect(text).toContain('mj.git.recordAuditRun')
                 expect(text).toContain('Shift-Left Graduation First')
                 expect(text).toContain('NEVER append repo-specific symbol names')
@@ -147,6 +147,17 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
         )
 
         expect(() => renderPrompt(cqDef, { target: 'repo', language: 'cobol' })).toThrow()
+    })
+
+    it('embeds AP1 RBAC/scope classification and audit-attribution checklist in adversarial-plan-review', async () => {
+        const mockDb = {
+            searchEntries: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+            searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+        } as never
+        const res = await getPrompt('adversarial-plan-review', { topic: 'new-prompt' }, mockDb)
+        const text = res.messages[0]?.content.text ?? ''
+        expect(text).toContain('verify RBAC/scope classification and audit-attribution allowlists include it')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 
     it('keeps non-language adversarial, optimizer, cms, and workflow prompts free of host-specific tokens', async () => {

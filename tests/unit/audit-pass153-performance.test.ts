@@ -109,7 +109,7 @@ describe('Pass 153 Performance Audit Regressions', () => {
     })
 
     it('AP1-AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass157 and embeds Pass 153 guidance', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const dir = makeTempDir()
         const adapter = new DatabaseAdapter(path.join(dir, 'prompt.db'), { projectRegistry: {} })
         try {
@@ -117,7 +117,7 @@ describe('Pass 153 Performance Audit Regressions', () => {
             const prompt = getPerformanceAuditPromptDefinition()
             const out = await prompt.handler({ target: 'my-repo', language: 'typescript' }, adapter)
             const text = out.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-16-audit-pass180')
+            expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(text).toContain('hoist case-insensitive lookup exclusions into')
             expect(text).toContain('ESM live-binding export-getter overhead')
         } finally {

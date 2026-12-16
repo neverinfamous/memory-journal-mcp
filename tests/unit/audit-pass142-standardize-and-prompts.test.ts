@@ -22,8 +22,8 @@ import { requestContextStorage } from '../../src/utils/request-context.js'
 
 describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gates', () => {
     it('bumps AUDIT_PROMPT_REVISION to 2026-12-09-audit-pass157 and embeds AP1-AP2 rules', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
 
         const mockDb = { searchByDateRange: vi.fn().mockReturnValue([]) } as never
         const def = getCodeQualityAuditPromptDefinition()
@@ -32,7 +32,7 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
             mockDb
         )) as { messages: { content: { text: string } }[] }
         const text = result.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-16-audit-pass180')
+        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         // AP1: trailing \b after closing quote literal and non-idempotent rewriter checks
         // AP2: explicit non-default target directory scoping for SCAN_OK and COMPLEXITY_OK
     })

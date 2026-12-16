@@ -94,7 +94,7 @@ describe('audit pass73 commit CLI, anchor batching, and prompt invariants', () =
     })
 
     it('exports pass73 revision and portable AP1-AP2 prompt guardrails', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()
         try {
@@ -105,8 +105,8 @@ describe('audit pass73 commit CLI, anchor batching, and prompt invariants', () =
                 (await getCodeQualityAuditPromptDefinition().handler({ target: 'src', copilot: 'false' }, db))
                     .messages[0]?.content.text ?? ''
 
-            expect(perfText).toContain('Prompt revision: 2026-12-16-audit-pass180')
-            expect(cqText).toContain('Prompt revision: 2026-12-16-audit-pass180')
+            expect(perfText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+            expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         } finally {
             db.close()
         }

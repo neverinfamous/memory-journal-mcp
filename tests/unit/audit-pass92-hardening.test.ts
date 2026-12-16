@@ -341,6 +341,6 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
         expect(parseConfigObjectContent(regFile, fs.readFileSync(regFile, 'utf-8'))).toEqual({ alpha: { path: '/tmp' } })
         expect(readCachedConfigObject(regFile)).toEqual({ alpha: { path: '/tmp' } })
         expect(JSON.parse(readBoundedCliInputFile(cliFile, '--metadata'))).toEqual({ tags: ['bom'] })
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
     })
 })

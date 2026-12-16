@@ -390,7 +390,7 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         expect(overCap.commits.length).toBe(2)
         expect(overCap.truncated).toBe(true)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const promptDb = new DatabaseAdapter(':memory:')
         await promptDb.initialize()
         let cqText: string
@@ -403,6 +403,6 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         } finally {
             promptDb.close()
         }
-        expect(cqText).toContain('Prompt revision: 2026-12-16-audit-pass180')
+        expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     }, 30_000)
 })

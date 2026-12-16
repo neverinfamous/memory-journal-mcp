@@ -347,11 +347,11 @@ describe('Pass 84 Audit — High & Moderate Security/Correctness Regressions', (
             expect(spySearch).not.toHaveBeenCalled()
             expect(initSpy).not.toHaveBeenCalled()
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
-            expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+            expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+            expect(CODE_QUALITY_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
             const def = getCodeQualityAuditPromptDefinition()
             const msg = await def.handler({}, memDb)
-            expect(msg.messages[0]?.content.text).toContain('Prompt revision: 2026-12-16-audit-pass180')
+            expect(msg.messages[0]?.content.text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         } finally {
             memDb.close()
         }

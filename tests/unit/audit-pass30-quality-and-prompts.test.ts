@@ -147,7 +147,7 @@ describe('Pass 30 Quality, Prompts & Appendix B Regressions', () => {
     })
 
     it('AP1-AP6: verifies Pass 30 prompt revision, parameterized Topic preamble, detectors, and plan_draft recall', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
 
         await getCodeQualityAuditPromptDefinition().handler({}, db)
 

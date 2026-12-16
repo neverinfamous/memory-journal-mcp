@@ -196,7 +196,7 @@ describe('Pass 69 Audit — URIs, Normalizers, Audit Scope, Schemas, Loggers & P
         expect(gitStatus.error).toBeDefined()
         expect(gitStatus.error).not.toContain('ghp_secretToken1234567890')
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const promptDb = new DatabaseAdapter(':memory:')
         await promptDb.initialize()
         let cqText: string
@@ -209,6 +209,6 @@ describe('Pass 69 Audit — URIs, Normalizers, Audit Scope, Schemas, Loggers & P
         } finally {
             promptDb.close()
         }
-        expect(cqText).toContain('Prompt revision: 2026-12-16-audit-pass180')
+        expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
     })
 })

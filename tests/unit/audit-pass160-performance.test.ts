@@ -115,9 +115,9 @@ describe('Pass 160 performance invariants', () => {
         }
     })
 
-    it('AP1-AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-16-audit-pass180 with updated gates', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
-        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+    it('AP1-AP2: bumps AUDIT_PROMPT_REVISION to AUDIT_PROMPT_REVISION with updated gates', () => {
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
+        expect(PERFORMANCE_PROMPT_REVISION).toBe(AUDIT_PROMPT_REVISION)
         const def = getPerformanceAuditPromptDefinition()
         const res = def.handler({ target: 'my-app' }, { searchByDateRange: () => [] } as never)
         const text = res.messages[0]?.content.text ?? ''

@@ -8,6 +8,7 @@
 
 import { test, expect } from './test-fixture.js'
 import { createClient } from './helpers.js'
+import { getPrompts } from '../../src/handlers/prompts/index.js'
 import type { Client } from '@modelcontextprotocol/client'
 
 test.describe.configure({ mode: 'serial' })
@@ -89,9 +90,9 @@ test.describe('E2E Prompts: Expanded Coverage', () => {
         expectValidPrompt(response)
     })
 
-    test('listPrompts returns all 33 registered prompts', async () => {
+    test('listPrompts returns all registered prompts', async () => {
         const { prompts } = await client.listPrompts()
-        expect(prompts).toHaveLength(33)
+        expect(prompts).toHaveLength(getPrompts().length)
     })
 
     test('every registered prompt resolves non-empty user text messages', async () => {

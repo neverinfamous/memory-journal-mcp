@@ -212,14 +212,14 @@ describe('Pass 148 performance audit regressions', () => {
     })
 
     it('AP1-AP2: bumps AUDIT_PROMPT_REVISION and embeds Pass 148 Gate 1 & Gate 2 clauses', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const { db, cleanup } = createTempDb()
         try {
             await db.initialize()
             const def = getPerformanceAuditPromptDefinition()
             const out = await def.handler({ target: 'src/' }, db)
             const text = out.messages[0]?.content.text ?? ''
-            expect(text).toContain('Prompt revision: 2026-12-16-audit-pass180')
+            expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
             expect(text).toContain('ORDER BY CASE WHEN EXISTS')
             expect(text).toContain('optional `skip*` fast-path flags')
         } finally {

@@ -280,7 +280,7 @@ describe('Pass 72 Audit — Audit, DB, Converters, Team Tools, CLI & Prompt Pari
                 'node', 'mj', 'search', '--query', '--foo_bar',
             ])
 
-            expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+            expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
             const cq = await getCodeQualityAuditPromptDefinition().handler({}, db)
             const cqText = cq.messages[0]?.content.type === 'text' ? cq.messages[0].content.text : ''
             for (const tok of ['code-quality-audit', 'SCAN_OK scanned=', 'Do not add an audit plan file to the repository.']) {

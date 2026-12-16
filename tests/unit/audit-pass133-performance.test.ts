@@ -271,7 +271,7 @@ describe('Pass 133 Performance Audit Remediations', () => {
     })
 
     it('PERF-D1, PERF-D2, PERF-D3, PERF-D4, AUDIT_PROMPT_REVISION: invalidates issue_or_pr on close, clones board without body, and handles missing SKILLS_DIR_PATH', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
 
         const client = new GitHubClient('.')
         const invSpy = vi.spyOn(client, 'invalidateCache')

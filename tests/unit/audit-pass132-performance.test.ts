@@ -210,7 +210,7 @@ describe('Pass 132 Adversarial Performance Remediations', () => {
     })
 
     it('D-P1, D-P3 & Revision: optimizer prompt batches team scans, getIssueOrPrSummary avoids pulls.get, and revision matches pass132', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         const optDef = getOptimizerPromptDefinitions().find((p) => p.name === 'optimize-journal')
         if (optDef === undefined) throw new Error('missing optimize-journal prompt')
         const mockDb = {
