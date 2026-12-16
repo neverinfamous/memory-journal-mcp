@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { z } from 'zod'
-import { registerResources, registerPrompts } from '../../src/server/registration.js'
+import { registerResources, registerPrompts, type PromptDefinition } from '../../src/server/registration.js'
+import { getPrompts } from '../../src/handlers/prompts/index.js'
 import { createResourceReadHandler } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
 import { createServerInstance } from '../../src/server/mcp-server/tool-registration/register-tools.js'
 import { McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -273,6 +274,12 @@ describe('Registration Helpers', () => {
             const optArgMeta = vi.mocked(server.registerPrompt).mock.calls[1]?.[1]
             expect(zeroArgMeta?.argsSchema).toBeUndefined()
             expect(optArgMeta?.argsSchema).toBeDefined()
+            expect(
+                (optArgMeta?.argsSchema as z.ZodType | undefined)?.safeParse({
+                    workspace_id: 'default',
+                    extra_key: 'bad',
+                }).success
+            ).toBe(false)
 
             // Prototype-key injection on zero-arg prompt must not throw or pollute Object.prototype
             const zeroArgHandler = vi.mocked(server.registerPrompt).mock.calls[0]?.[2] as (
@@ -280,6 +287,74 @@ describe('Registration Helpers', () => {
             ) => Promise<unknown>
             const poisoned = JSON.parse('{"__proto__":"x","constructor":"y","prototype":"z"}') as unknown
             await expect(zeroArgHandler(poisoned)).resolves.toBeDefined()
+        })
+
+        it('rejects unknown prompt argument keys with -32602 through McpServer prompts/get', async () => {
+            const mockDb = {
+                getRecentEntries: vi.fn().mockReturnValue([]),
+                searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+                getStatistics: vi.fn().mockReturnValue({ totalEntries: 0 }),
+            } as unknown as IDatabaseAdapter
+            const mockRuntime = {
+                auditLogger: undefined,
+                maintenanceManager: {
+                    withActiveJob: vi.fn().mockImplementation(async (fn: () => Promise<unknown>) => fn()),
+                },
+            } as unknown as ServerRuntime
+
+            const realServer = new McpServer({ name: 'test', version: '1.0' })
+            registerPrompts(
+                realServer,
+                getPrompts() as PromptDefinition[],
+                mockDb,
+                undefined,
+                mockRuntime
+            )
+            const rawServer: unknown = realServer.server
+            const handlers =
+                typeof rawServer === 'object' &&
+                rawServer !== null &&
+                '_requestHandlers' in rawServer &&
+                rawServer._requestHandlers instanceof Map
+                    ? rawServer._requestHandlers
+                    : undefined
+            const getPromptHandler = handlers?.get('prompts/get') as
+                | ((req: unknown, extra: unknown) => Promise<unknown>)
+                | undefined
+            expect(getPromptHandler).toBeDefined()
+
+            const mockExtra = { mcpReq: { requestState: () => undefined } }
+            await expect(
+                getPromptHandler!(
+                    {
+                        method: 'prompts/get',
+                        params: {
+                            name: 'adversarial-audit-seo',
+                            arguments: { language: 'typescript' },
+                        },
+                    },
+                    mockExtra
+                )
+            ).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+            )
+
+            await expect(
+                getPromptHandler!(
+                    {
+                        method: 'prompts/get',
+                        params: {
+                            name: 'onboard-audit',
+                            arguments: { extra_key: 'unexpected' },
+                        },
+                    },
+                    mockExtra
+                )
+            ).rejects.toSatisfy(
+                (err: unknown) =>
+                    err instanceof ProtocolError && err.code === ProtocolErrorCode.InvalidParams
+            )
         })
     })
 

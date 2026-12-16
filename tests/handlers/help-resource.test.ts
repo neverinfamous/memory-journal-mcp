@@ -70,7 +70,23 @@ describe('Help Resource Handlers', () => {
         await expect(groupHelp!.handler(
             'memory://help/invalid_group_name',
             getContext()
-        )).rejects.toThrow('not found')
+        )).rejects.toThrow('Static help: gotchas, templates, audit.')
+
+        // Under a restrictive filter, disabled groups must not be re-advertised under Static help:
+        const filteredCtx: ResourceContext = {
+            db,
+            filterConfig: {
+                raw: '-team',
+                enabledTools: new Set(['create_entry']),
+                rules: [],
+            },
+        }
+        await expect(
+            groupHelp!.handler('memory://help/invalid_group_name', filteredCtx)
+        ).rejects.toSatisfy((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err)
+            return msg.includes('Static help: gotchas, templates, audit.') && !msg.includes('team')
+        })
     })
 
     it('should return error for malformed URI in memory://help/{group}', async () => {

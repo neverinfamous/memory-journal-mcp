@@ -228,6 +228,47 @@ function unwrapLazyDef(
     return nextDef !== undefined ? { schema: lazyNext, def: nextDef } : null
 }
 
+type PeelZodStepResult =
+    | { kind: 'continue'; schema: Record<string, unknown> | undefined; def: Record<string, unknown>; optionalDecided: boolean | undefined }
+    | { kind: 'done'; displayName: string }
+    | { kind: 'break' }
+
+function peelSingleZodStep(
+    currentDef: Record<string, unknown>,
+    currentSchema: Record<string, unknown> | undefined,
+    tn: string,
+    optionalDecided: boolean | undefined,
+    visitedLazy: WeakSet<object>,
+    addedLazyKeys: object[]
+): PeelZodStepResult {
+    if (tn === 'nonoptional' || tn === 'ZodNonOptional' || ZOD_OPTIONAL_WRAPPERS.has(tn)) {
+        const next = unwrapDefChild(currentDef, ['innerType'])
+        if (!next?.def) return { kind: 'break' }
+        const nextOpt = tn === 'nonoptional' || tn === 'ZodNonOptional' ? false : true
+        return { kind: 'continue', schema: next.schema, def: next.def, optionalDecided: optionalDecided ?? nextOpt }
+    }
+    if (tn === 'lazy' || tn === 'ZodLazy') {
+        const lazyKey: object = currentSchema ?? currentDef
+        if (visitedLazy.has(lazyKey)) return { kind: 'break' }
+        const next = unwrapLazyDef(currentDef)
+        if (next === null) return { kind: 'break' }
+        visitedLazy.add(lazyKey)
+        addedLazyKeys.push(lazyKey)
+        return { kind: 'continue', schema: next.schema, def: next.def, optionalDecided }
+    }
+    if (ZOD_TRANSPARENT_WRAPPERS.has(tn)) {
+        const next = unwrapDefChild(currentDef, ['in', 'out', 'schema', 'innerType'])
+        if (!next?.def) return { kind: 'break' }
+        return { kind: 'continue', schema: next.schema, def: next.def, optionalDecided }
+    }
+    const normalized = tn.replace('Zod', '').toLowerCase()
+    let displayName = ZOD_TYPE_DISPLAY[tn] ?? normalized
+    if (displayName === 'union') {
+        displayName = resolveUnionDisplayName(currentDef, visitedLazy) ?? displayName
+    }
+    return { kind: 'done', displayName }
+}
+
 /**
  * Recursively peel ZodOptional / ZodDefault / ZodNonOptional / ZodLazy / ZodNullable / ZodPipe
  * wrappers from a Zod `_def` (or schema+def pair) to discover the innermost concrete type,
@@ -260,40 +301,25 @@ export function peelZodType(
             const tn = readDefTypeName(currentDef)
             if (tn === undefined) break
 
-            if (tn === 'nonoptional' || tn === 'ZodNonOptional') {
-                optionalDecided ??= false
-                const next = unwrapDefChild(currentDef, ['innerType'])
-                if (!next?.def) break
-                currentSchema = next.schema
-                currentDef = next.def
-            } else if (ZOD_OPTIONAL_WRAPPERS.has(tn)) {
-                optionalDecided ??= true
-                const next = unwrapDefChild(currentDef, ['innerType'])
-                if (!next?.def) break
-                currentSchema = next.schema
-                currentDef = next.def
-            } else if (tn === 'lazy' || tn === 'ZodLazy') {
-                const lazyKey: object = currentSchema ?? currentDef
-                if (visitedLazy.has(lazyKey)) break
-                const next = unwrapLazyDef(currentDef)
-                if (next === null) break
-                visitedLazy.add(lazyKey)
-                addedLazyKeys.push(lazyKey)
-                currentSchema = next.schema
-                currentDef = next.def
-            } else if (ZOD_TRANSPARENT_WRAPPERS.has(tn)) {
-                const next = unwrapDefChild(currentDef, ['in', 'out', 'schema', 'innerType'])
-                if (!next?.def) break
-                currentSchema = next.schema
-                currentDef = next.def
-            } else {
-                const normalized = tn.replace('Zod', '').toLowerCase()
-                let displayName = ZOD_TYPE_DISPLAY[tn] ?? normalized
-                if (displayName === 'union') {
-                    displayName = resolveUnionDisplayName(currentDef, visitedLazy) ?? displayName
+            const step = peelSingleZodStep(
+                currentDef,
+                currentSchema,
+                tn,
+                optionalDecided,
+                visitedLazy,
+                addedLazyKeys
+            )
+            if (step.kind === 'break') break
+            if (step.kind === 'done') {
+                return {
+                    typeName: step.displayName,
+                    isOptional: optionalDecided ?? false,
+                    description,
                 }
-                return { typeName: displayName, isOptional: optionalDecided ?? false, description }
             }
+            optionalDecided = step.optionalDecided
+            currentSchema = step.schema
+            currentDef = step.def
         }
     } finally {
         for (const lazyKey of addedLazyKeys) {

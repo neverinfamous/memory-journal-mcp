@@ -4,6 +4,7 @@ import {
     ADMIN_PROMPT_NAMES,
     ALL_KNOWN_PROMPT_NAMES,
     READ_PROMPT_NAMES,
+    TEAM_PROMPT_NAMES,
 } from '../../src/auth/scope-map.js'
 
 interface PublicPromptShape {
@@ -41,6 +42,33 @@ describe('Prompt scope registry parity (SP1)', () => {
                 prompt.capabilities?.requiresAdminScope,
                 `ADMIN prompt '${prompt.name}' must declare capabilities.requiresAdminScope === true`
             ).toBe(true)
+        }
+    })
+
+    it('requires every registered TEAM prompt to declare requiresTeamScope === true and READ prompts to omit admin/team scopes', () => {
+        const prompts = getPrompts() as PublicPromptShape[]
+        const teamPrompts = prompts.filter((p) => TEAM_PROMPT_NAMES.has(p.name))
+        expect(teamPrompts.length).toBeGreaterThan(0)
+
+        for (const prompt of teamPrompts) {
+            expect(
+                prompt.capabilities?.requiresTeamScope,
+                `TEAM prompt '${prompt.name}' must declare capabilities.requiresTeamScope === true`
+            ).toBe(true)
+        }
+
+        const readPrompts = prompts.filter((p) => READ_PROMPT_NAMES.has(p.name))
+        expect(readPrompts.length).toBeGreaterThan(0)
+
+        for (const prompt of readPrompts) {
+            expect(
+                prompt.capabilities?.requiresAdminScope,
+                `READ prompt '${prompt.name}' must not declare requiresAdminScope`
+            ).not.toBe(true)
+            expect(
+                prompt.capabilities?.requiresTeamScope,
+                `READ prompt '${prompt.name}' must not declare requiresTeamScope`
+            ).not.toBe(true)
         }
     })
 })

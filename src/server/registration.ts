@@ -124,7 +124,7 @@ function getCachedPromptArgsSchema(
             const described = z.string().max(10_000).describe(arg.description)
             shape[arg.name] = arg.required === true ? described : described.optional()
         }
-        cached = z.object(shape)
+        cached = z.object(shape).strict()
         promptArgsSchemaCache.set(promptDef, cached)
     }
     return cached

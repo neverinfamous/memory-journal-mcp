@@ -258,7 +258,10 @@ async function handleHelpGroupResource(
     }
 
     const availableGroups = [...new Set(tools.map((t) => t.group))].sort()
-    const staticKeys = [...HELP_CONTENT.keys()]
+    const staticKeys = [
+        ...[...HELP_CONTENT.keys()].filter((k) => !Object.hasOwn(GROUP_DESCRIPTIONS, k)),
+        'audit',
+    ]
     throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
         `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
