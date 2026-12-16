@@ -426,6 +426,7 @@ src/
     │   ├── audit-trust-critical-helpers.ts # Acyclic leaf helpers for rename walkback, Critical-blocker supersession & kind stats
     │   ├── audit-trust-domain-matchers.ts # Domain touch matchers, file-target resolvers & supplementary slot scoring
     │   ├── audit-trust-git.ts            # Single-pass 501-commit SHA-ancestry scanner, rename tracker & git ls-tree new-file guard
+    │   ├── audit-trust-git-helpers.ts    # Pure LRU, ref-segment validation, loose/packed HEAD probe & sanitized spawn helpers
     │   ├── audit-trust-paths.ts          # Big Four / domain audit constants, monotonic outcome guards & POSIX path validators
     │   ├── audit-trust-schemas.ts        # Audit-trust dual Zod input/output schemas & alias normalizers
     │   ├── audit-trust-scoring.ts        # Git-anchored & DB-only audit trust scoring engine (0.25 baseline + 0.55 Big Four + 0.20 audit_profile)
