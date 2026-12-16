@@ -139,7 +139,7 @@ memory-journal-mcp/
 │   ├── oauth-keycloak/ (3 files)            # Local Keycloak OAuth 2.1 Compose stack and realm export
 │   ├── observability/ (15 files)            # Prometheus, Grafana, Loki, Alloy, and Datadog AD templates
 │   └── README.md                            # Examples index and deployment cross-links
-├── releases/ (49 files)                     # Release notes archive
+├── releases/ (52 files)                     # Release notes archive
 ├── scripts/                                 # Codegen, vendor sync, DB encryption, and QA automation scripts
 │   ├── backfill-audit-runs.ts               # Dry-run / --apply historical audit_runs backfill from SHA-anchored entries
 │   ├── check-orphans.mjs                    # Scans readonly SQLite DB for orphaned journal entries
