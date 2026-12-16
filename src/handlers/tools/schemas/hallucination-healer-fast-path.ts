@@ -1,5 +1,5 @@
 /**
- * Canonical fast-path validator extracted from `hallucination-healer.ts`.
+ * Canonical fast-path validator.
  * Skips cloning and downstream healers when an MCP direct payload is already canonical.
  */
 

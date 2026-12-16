@@ -40,7 +40,7 @@ export function utf8ByteLength(value: string): number {
  * and zero `Buffer` allocations.
  */
 export function truncateUtf8BytesSafe(value: string, maxBytes: number): string {
-    if (maxBytes <= 0 || value.length === 0) return ''
+    if (Number.isNaN(maxBytes) || maxBytes <= 0 || value.length === 0) return ''
     if (value.length * 3 <= maxBytes) return value
 
     let usedBytes = 0

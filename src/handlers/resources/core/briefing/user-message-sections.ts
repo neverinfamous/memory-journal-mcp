@@ -1,12 +1,12 @@
 /**
  * Section builders for the briefing user message.
- * Kept separate so each formatter stays under the 80-line review limit.
  */
 
 import type { BriefingGitHub } from './github-section.js'
 import type { GraphSummary } from './context-section.js'
 import type { BriefingInsights } from './insights-section.js'
 import type { GitHistorySummary } from './system-section.js'
+import type { BriefingAuditAssurance } from './audit-section.js'
 import {
     isRecentUnlinkedAlert,
     type BriefingGraphPivots,
@@ -65,6 +65,7 @@ export interface BriefingUserMessageOptions {
           }
         | undefined
     workspaceId?: string | undefined
+    auditAssurance?: BriefingAuditAssurance | undefined
 }
 
 /** [BOUNDARY] Only render workflow links that point at github.com without markdown/control chars. */
@@ -105,7 +106,7 @@ export function formatCiDisplay(opts: BriefingUserMessageOptions): string {
                     r.url && SAFE_GITHUB_URL_RE.test(r.url)
                         ? `[${escapeLinkLabel(r.name)}](${r.url})`
                         : r.name
-                return `${icon} ${display}`
+                return `${icon ?? '❓'} ${display}`
             })
             ciDisplay = fenceUntrustedList(runItems, ' · ')
         } else {
@@ -349,8 +350,8 @@ function formatCommitLine(c: GitHistorySummary['commits'][number], entryRef?: nu
     const metaParts: string[] = []
     if (c.type && !hasConventionalTypePrefix(c.message, c.type)) metaParts.push(c.type)
     if (c.size) metaParts.push(c.size)
-    if (c.significance !== undefined) metaParts.push(`Sig:${c.significance}`)
-    if (c.confidence !== undefined) metaParts.push(`Conf:${c.confidence}`)
+    if (c.significance !== undefined) metaParts.push(`Sig:${String(c.significance)}`)
+    if (c.confidence !== undefined) metaParts.push(`Conf:${String(c.confidence)}`)
     if (c.isBreaking) metaParts.push('🚨')
     const metaStr = metaParts.length > 0 ? ` [${metaParts.join('|')}]` : ''
     const issuesStr =
@@ -379,7 +380,7 @@ export function buildFlagsAlert(opts: BriefingUserMessageOptions): string {
             opts.isReadonly === true || opts.toolHints?.link === ''
                 ? ''
                 : ' Consider running `optimize-journal`.'
-        flagsAlert += `⚠️ **Journal Health:** ${orphanPct}% of entries are orphaned (0 relationships).${actionHint}\n\n`
+        flagsAlert += `⚠️ **Journal Health:** ${String(orphanPct)}% of entries are orphaned (0 relationships).${actionHint}\n\n`
     }
     if (opts.deprecationWarnings && opts.deprecationWarnings.length > 0) {
         flagsAlert += `⚠️ **Deprecation Warning(s):**\n${opts.deprecationWarnings.map((w) => `🚩 ${w}`).join('\n')}\n\n`
@@ -391,6 +392,7 @@ export function assembleBriefingTable(rows: {
     githubParts: string[]
     trackingParts: string[]
     journalParts: string[]
+    assuranceLine?: string | undefined
     configLines: string[]
     insightsLines: string[]
     graphLines: string[]
@@ -405,6 +407,9 @@ export function assembleBriefingTable(rows: {
         tableRows.push(`| **Tracking** | ${rows.trackingParts.join('<br>')} |`)
     }
     tableRows.push(`| **Journal** | ${rows.journalParts.join('<br>')} |`)
+    if (rows.assuranceLine !== undefined && rows.assuranceLine !== '') {
+        tableRows.push(`| **Assurance** | ${rows.assuranceLine} |`)
+    }
     if (rows.configLines.length > 0) {
         tableRows.push(`| **Config** | ${rows.configLines.join('<br>')} |`)
     }

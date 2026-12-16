@@ -4,6 +4,7 @@
       "source": "src",
       "upstreamHint": "lib-git-history",
       "files": [
+        "AGENT_README.md",
         "cache.ts",
         "cli.ts",
         "constants.ts",
@@ -22,11 +23,11 @@
         "security-regex.ts",
         "security-sqlite.ts",
         "security-utils.ts",
-        "uncommitted.ts",
-        "AGENT_README.md"
+        "uncommitted-files.ts",
+        "uncommitted.ts"
       ],
-      "syncedAt": "2026-12-08T10:21:41.662Z",
-      "syncedFromCommit": "9a2c012b39002ada4368aded9307e995f46ceba6"
+      "syncedAt": "2026-12-14T10:57:21.095Z",
+      "syncedFromCommit": "426eeaa19e2d08570a18838fa20be5ef56362612"
     },
     "lib-agent-exec": {
       "source": "src",
@@ -71,6 +72,7 @@
         "interceptors/git-editor-guards.ts",
         "interceptors/git-guards.ts",
         "interceptors/git-history-args.ts",
+        "interceptors/git-history-probes.ts",
         "interceptors/git-history-rewrite.ts",
         "interceptors/git-interceptor.ts",
         "interceptors/git-lock-cleanup.ts",
@@ -181,12 +183,14 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-09T08:32:13.286Z",
-      "syncedFromCommit": "36684226f0598207b1aa80eb78c73617509aebbc"
+      "syncedAt": "2026-12-16T08:33:07.980Z",
+      "syncedFromCommit": "6a7c1cb657267e56bbfa6754f3b13554aa2fc617"
     },
     "commit": {
       "source": ".agents/scripts",
       "files": [
+        "commit-audit-trust.ts",
+        "commit-changelog-advisory.ts",
         "commit-cli-help.ts",
         "commit-cli-normalize.ts",
         "commit-cli-schema.ts",
@@ -195,11 +199,12 @@
         "commit-journal-config.ts",
         "commit-journal.ts",
         "commit-security.ts",
+        "commit-stage.ts",
         "commit-win-cmd.ts",
         "commit.ts"
       ],
-      "syncedAt": "2026-12-08T10:21:41.662Z",
-      "syncedFromCommit": "4186a6f046a87058b0e2b776a4565aa9616cf90b"
+      "syncedAt": "2026-12-14T10:57:21.095Z",
+      "syncedFromCommit": "27c88ecda904a83792cd88901b67936b9c7b3d8b"
     }
   }
 }

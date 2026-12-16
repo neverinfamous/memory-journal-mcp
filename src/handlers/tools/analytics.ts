@@ -21,6 +21,7 @@ import {
     StrictWorkspaceIdSchema,
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
+import { READ_ONLY } from '../../utils/annotations.js'
 
 const INACTIVE_THRESHOLD_DAYS = 7
 
@@ -346,7 +347,7 @@ function executeGetStatistics(
         const effectiveProjectFilter = alignedProjectFilter(
             wsId,
             resolvedProjectNumber,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
         const stats = context.db.getStatistics(
             group_by,
@@ -390,7 +391,7 @@ function executeGetCrossProjectInsights(
         const effectiveProjectFilter = alignedProjectFilter(
             wsId,
             resolvedProjectNumber,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
 
         const results = context.db.getCrossProjectInsights({
@@ -420,12 +421,7 @@ export function getAnalyticsTools(context: ToolContext): ToolDefinition[] {
             group: 'analytics',
             inputSchema: GetStatisticsSchemaMcp,
             outputSchema: StatisticsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetStatistics(params, context),
         },
         {
@@ -436,12 +432,7 @@ export function getAnalyticsTools(context: ToolContext): ToolDefinition[] {
             group: 'analytics',
             inputSchema: CrossProjectInsightsInputSchemaMcp,
             outputSchema: CrossProjectInsightsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetCrossProjectInsights(params, context),
         },
     ]

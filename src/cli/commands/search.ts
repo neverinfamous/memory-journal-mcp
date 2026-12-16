@@ -1,6 +1,7 @@
 import type { Command } from 'commander'
 import { type z } from 'zod'
 import { searchOptionsSchema } from '../schemas.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { getCliCommandDb as getDb, resolveCliReadScope } from './db-helper.js'
 import { formatCliError, writeCliResult } from './cli-output.js'
 
@@ -28,7 +29,7 @@ export async function searchAction(query: string | undefined, options: z.infer<t
     let vectorManager: { dispose: () => Promise<void> } | undefined
 
     try {
-        const mode = options.mode || 'auto'
+        const mode = options.mode ?? 'auto'
         const limit = options.limit ?? 100
         const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
         const workspaceFilter = workspaceId !== undefined ? { workspaceId } : {}
@@ -58,12 +59,19 @@ export async function searchAction(query: string | undefined, options: z.infer<t
             })
         }
 
-        writeCliResult(result, options.json, 'Search finished.')
+        const matchCount = Array.isArray(result)
+            ? result.length
+            : isRecord(result) && Array.isArray(result['results'])
+              ? result['results'].length
+              : 0
+        writeCliResult(result, options.json, `Search matched ${String(matchCount)} entries.`)
     } catch (e) {
         failed = true
         process.stderr.write(`Search failed: ${formatCliError(e)}\n`)
     } finally {
-        await vectorManager?.dispose().catch(() => undefined)
+        await vectorManager?.dispose().catch((err: unknown) => {
+            process.stderr.write(`Warning: failed to dispose vector manager: ${formatCliError(err)}\n`)
+        })
         db.close()
     }
     if (failed) {

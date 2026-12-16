@@ -28,8 +28,20 @@ function selectDrillTarget(nodes: readonly RepoMapNode[], relSubpath: string): s
     return relSubpath || 'src'
 }
 
+function sliceSurrogateSafe(text: string, maxUnits: number): string {
+    if (maxUnits <= 0) return ''
+    if (text.length <= maxUnits) return text
+    let end = maxUnits
+    const prev = text.charCodeAt(end - 1)
+    if (prev >= 0xd800 && prev <= 0xdbff) {
+        end -= 1
+    }
+    return text.slice(0, end)
+}
+
 function sanitizeInlineFragment(raw: string, maxLen = 80): string {
-    return raw.replace(HEADER_SAFE_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen)
+    const cleaned = raw.replace(HEADER_SAFE_RE, ' ').replace(/\s+/g, ' ').trim()
+    return sliceSurrogateSafe(cleaned, maxLen)
 }
 
 function formatShortDate(isoDate: string): string {
@@ -180,7 +192,7 @@ export function renderRepoMapMarkdown(input: RepoMapRenderInput): string {
                 `... (+${String(state.omittedRows)} omitted at max_entries=${String(input.options.maxEntries)})`
             )
         }
-        // [INTENT] Single block fence around the entire filesystem/label/git tree saves ~53 chars/row.
+        // [INTENT] Single block fence around the entire filesystem/label/git tree saves ~121 chars/row nonce-fenced (~55 chars static fallback).
         out.push('', markUntrustedContent(state.lines.join('\n')))
     }
 

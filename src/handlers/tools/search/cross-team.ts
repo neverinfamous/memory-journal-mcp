@@ -28,11 +28,10 @@ import { sanitizeAuthor, sanitizeErrorForLogging } from '../../../utils/security
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import { mergeMultipleSources, type EntryWithSource } from './helpers.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 import { logger } from '../../../utils/logger.js'
 
 export { CrossTeamSearchSchema, CrossTeamSearchSchemaMcp, CrossTeamSearchOutputSchema }
-
-// State
 
 // Module-level cache for lazily initialized team DB adapters, keyed by label and verified by resolved path.
 const adapterCache = new Map<string, { path: string; adapter: IDatabaseAdapter }>()
@@ -105,8 +104,6 @@ export function closeCrossTeamAdapters(): void {
 export function resetCrossTeamCacheForTests(): void {
     closeCrossTeamAdapters()
 }
-
-// Handler
 
 type CrossTeamSearchArgs = z.infer<typeof CrossTeamSearchSchema>
 
@@ -274,7 +271,7 @@ function formatCrossTeamEntries(
             id: typeof entry['id'] === 'number' ? entry['id'] : 0,
             entryType: typeof entry['entryType'] === 'string' ? entry['entryType'] : 'other',
             isPersonal: typeof entry['isPersonal'] === 'boolean' ? entry['isPersonal'] : false,
-            team_db: entry.team_db || '',
+            team_db: entry.team_db ?? '',
             source: entry.source,
             ...(author !== undefined ? { author } : {}),
         }
@@ -331,7 +328,7 @@ export async function handleCrossTeamSearch(
     }
     const { config } = context
     const wsId = resolveWorkspaceId(args.workspace_id, args.project_number, config)
-    const activeRegistry = activeProjectRegistry(config?.projectRegistry)
+    const activeRegistry = activeProjectRegistry(config?.projectRegistry, config)
     const hasActiveRegistry =
         activeRegistry !== undefined && Object.keys(activeRegistry).length > 0
     const resolvedProj = resolveTeamProjectNumber(
@@ -387,11 +384,17 @@ export async function handleCrossTeamSearch(
         ...(errors.length > 0 ? { errors } : {}),
         ...(matchStrategy !== undefined ? { matchStrategy } : {}),
         ...(suggestions.length > 0 ? { suggestions } : {}),
-        ...(everySearchFailed ? { error: 'Every team database query failed', code: 'DATABASE_ERROR' } : {}),
+        ...(everySearchFailed
+            ? {
+                  error: 'Every team database query failed',
+                  code: 'DATABASE_ERROR',
+                  category: 'database',
+                  suggestion: 'Verify team database paths and SQLite connectivity.',
+                  recoverable: true,
+              }
+            : {}),
     }
 }
-
-// Tool Definition
 
 export function getCrossTeamTools(context: ToolContext): ToolDefinition[] {
 
@@ -420,12 +423,7 @@ export function getCrossTeamTools(context: ToolContext): ToolDefinition[] {
                     return formatHandlerError(error)
                 }
             },
-            annotations: {
-                openWorldHint: false,
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-            },
+            annotations: READ_ONLY,
         },
     ]
 }

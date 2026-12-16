@@ -8,6 +8,7 @@ import { activeProjectRegistry, alignedProjectFilter } from '../../../utils/writ
 import { isRecord } from '../../../utils/type-guards.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { resolveWriteWorkspaceId } from '../write-workspace.js'
+import { IDEMPOTENT } from '../../../utils/annotations.js'
 
 export { prefetchBatchCommitFiles, resolveEntryAnchors } from './entry-anchors.js'
 
@@ -188,12 +189,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: MarkAnchorsStaleSchemaMcp,
             outputSchema: MarkAnchorsStaleOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: IDEMPOTENT,
             handler: (params: unknown) => {
                 try {
                     const input = MarkAnchorsStaleSchema.parse(params ?? {})
@@ -205,7 +201,7 @@ export function getStalenessTools(context: ToolContext): ToolDefinition[] {
                     const scopedProject = alignedProjectFilter(
                         wsId,
                         input.project_number,
-                        activeProjectRegistry(context.config?.projectRegistry)
+                        activeProjectRegistry(context.config?.projectRegistry, context.config)
                     )
 
                     let updatedCount = 0

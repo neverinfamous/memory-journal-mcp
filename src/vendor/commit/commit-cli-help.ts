@@ -146,8 +146,8 @@ Options:
   --no-history           Skip history entry for trivial changes.
   --impact <number>      Impact score (0.0 to 1.0). [REQUIRED]
   --trust <number>       Trust score (0.0 to 1.0) (deprecated, prefer --confidence).
-  --confidence <number>  Confidence score (0.0 to 1.0). [REQUIRED]
-  --validation <string>  Validation status ('passed', 'none', 'failed'). [REQUIRED]
+  --confidence <number>  Confidence override (0.0 to 1.0; omit to compute from verified audit_runs, 0.25 fallback, 0.00 on failed validation).
+  --validation <string>  Validation status ('passed', 'none', 'failed'; default: 'passed').
   --significance <string> Significance type (${CANONICAL_SIGNIFICANCE_TYPES.map((t) => `'${t}'`).join(' | ')}).
   --category <string>    Explicit category override (e.g. 'Added', 'Fixed').
   --add <path>           Explicitly stage these files before committing. Can be used multiple times (or provide as additional positional arguments).
@@ -165,9 +165,10 @@ Options:
 🤖 AI AGENT INSTRUCTIONS:
 - MULTI-LINE HISTORY: ALWAYS write history to a temporary file outside the repo (e.g. \`<scratch_dir>/hist.txt\`) and use \`--history-file <path>\` instead of \`--history\` to prevent shell escaping failures.
 - MESSAGE FORMAT: The commit message (\`--msg\` or first positional argument) MUST strictly follow conventional commits: \`type(scope): subject\`.
-- REQUIRED FLAGS: You MUST provide \`--impact\`, \`--confidence\`, and \`--validation\`.
+- REQUIRED FLAGS: You MUST provide \`--impact\` (\`--confidence\` auto-computes from audit history and \`--validation\` defaults to \`passed\` when omitted).
+- IMPACT SCORING: Release notes omit non-fix commits scored below 0.4 (fix/security and breaking changes are exempt). Score user-visible \`feat\`/\`perf\` commits at 0.4 or higher; a CHANGELOG ADVISORY warning is printed when you do not.
 - STAGING: Stage ONLY explicit modified files using \`--add <path>\` (or additional positional arguments) to keep commits atomic; avoid wildcard \`--add .\`.
-- EXAMPLE: ${invocation} "fix(cli): resolve option errors" --history-file "<scratch_dir>/hist.txt" --impact 0.6 --confidence 1.0 --validation passed --add "src/index.ts"`;
+- EXAMPLE: ${invocation} "fix(cli): resolve option errors" --history-file "<scratch_dir>/hist.txt" --impact 0.6 --add "src/index.ts"`;
 }
 
 export function showHelpAndExit(): never {

@@ -9,7 +9,12 @@
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { getTools } from '../../src/handlers/tools/index.js'
-import { getAllToolNames } from '../../src/filtering/tool-filter.js'
+import {
+    ALWAYS_ENABLED_TOOLS,
+    getAllToolNames,
+    parseToolFilter,
+} from '../../src/filtering/tool-filter.js'
+import { getRequiredScope } from '../../src/auth/scope-map.js'
 import { DatabaseAdapterFactory } from '../../src/database/adapter-factory.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 import type { ToolRegistration } from '../../src/types/index.js'
@@ -48,8 +53,10 @@ const DESTRUCTIVE_ALLOWLIST = [
     'cleanup_backups',
     'delete_entry',
     'delete_github_milestone',
+    'delete_kanban_item',
     'delete_project',
     'merge_tags',
+    'mj_execute_code',
     'restore_backup',
     'run_auto_prune',
     'team_batch_delete_entries',
@@ -62,10 +69,70 @@ const DESTRUCTIVE_ALLOWLIST = [
     'unlink_entries',
 ]
 
+const IDEMPOTENT_WRITE_ALLOWLIST = [
+    'add_kanban_item',
+    'add_to_vector_index',
+    'check_entry_staleness',
+    'cleanup_backups',
+    'export_markdown',
+    'link_entries',
+    'mark_anchors_stale',
+    'move_kanban_item',
+    'optimize_database',
+    'rebuild_vector_index',
+    'register_project',
+    'team_add_author_alias',
+    'team_add_to_vector_index',
+    'team_export_markdown',
+    'team_link_entries',
+    'team_rebuild_vector_index',
+    'team_unlink_entries',
+    'team_update_member_role',
+    'unlink_entries',
+    'update_configuration',
+    'update_github_milestone',
+]
+
+const SENSITIVE_ALLOWLIST = [
+    'backup_journal',
+    'cleanup_backups',
+    'delete_project',
+    'export_markdown',
+    'import_external',
+    'import_markdown',
+    'list_backups',
+    'mj_execute_code',
+    'optimize_database',
+    'rebuild_vector_index',
+    'register_project',
+    'restore_backup',
+    'run_auto_prune',
+    'search_audit_log',
+    'team_add_author_alias',
+    'team_add_member',
+    'team_backup',
+    'team_consolidate_authors',
+    'team_export_markdown',
+    'team_get_member',
+    'team_import_external',
+    'team_import_markdown',
+    'team_list_author_aliases',
+    'team_list_backups',
+    'team_list_members',
+    'team_rebuild_vector_index',
+    'team_remove_author_alias',
+    'team_remove_member',
+    'team_resolve_author',
+    'team_update_member_role',
+    'update_configuration',
+    'update_project',
+]
+
 const READ_ONLY_ALLOWLIST = [
     'analyze_commit_patterns',
     'cross_team_search',
     'export_entries',
+    'get_audit_trust',
     'get_commit_history',
     'get_copilot_reviews',
     'get_cross_project_insights',
@@ -86,6 +153,7 @@ const READ_ONLY_ALLOWLIST = [
     'get_statistics',
     'get_unreleased_commits',
     'get_vector_index_stats',
+    'list_audit_runs',
     'list_backups',
     'list_deleted_entries',
     'list_projects',
@@ -147,11 +215,11 @@ describe('Tool Annotations Invariant', () => {
         else delete process.env['MJ_DB_ENCRYPTION_KEY']
     })
 
-    it('canonical tool inventory contains 112 tools', () => {
-        expect(canonicalTools).toHaveLength(112)
+    it('canonical tool inventory contains 115 tools', () => {
+        expect(canonicalTools).toHaveLength(115)
     })
 
-    it('every registered tool has annotations, readOnlyHint, openWorldHint, unique name, and title', () => {
+    it('every registered tool has complete 5-hint annotations, unique name, and non-empty title', () => {
         const names = tools.map((t) => t.name)
         expect(new Set(names).size).toBe(names.length)
 
@@ -164,8 +232,20 @@ describe('Tool Annotations Invariant', () => {
                 `Tool "${tool.name}" is missing readOnlyHint`
             ).toBe('boolean')
             expect(
+                typeof tool.annotations?.destructiveHint,
+                `Tool "${tool.name}" is missing destructiveHint`
+            ).toBe('boolean')
+            expect(
+                typeof tool.annotations?.idempotentHint,
+                `Tool "${tool.name}" is missing idempotentHint`
+            ).toBe('boolean')
+            expect(
                 typeof tool.annotations?.openWorldHint,
                 `Tool "${tool.name}" is missing openWorldHint`
+            ).toBe('boolean')
+            expect(
+                typeof tool.annotations?.sensitiveHint,
+                `Tool "${tool.name}" is missing sensitiveHint`
             ).toBe('boolean')
             expect(
                 typeof tool.title === 'string' && tool.title.length > 0,
@@ -181,27 +261,52 @@ describe('Tool Annotations Invariant', () => {
         expect(contradictions.map((t) => t.name)).toEqual([])
     })
 
-    it('every canonical tool has explicit destructiveHint and idempotentHint', () => {
-        for (const tool of canonicalTools) {
-            expect(
-                typeof tool.annotations?.destructiveHint,
-                `Canonical tool "${tool.name}" missing destructiveHint`
-            ).toBe('boolean')
-            expect(
-                typeof tool.annotations?.idempotentHint,
-                `Canonical tool "${tool.name}" missing idempotentHint`
-            ).toBe('boolean')
-        }
-    })
-
-    it('every read-only canonical tool has idempotentHint=true', () => {
-        const nonIdempotent = canonicalTools.filter(
+    it('every read-only registered tool has idempotentHint=true', () => {
+        const nonIdempotent = tools.filter(
             (t) => t.annotations?.readOnlyHint === true && t.annotations?.idempotentHint !== true
         )
         expect(nonIdempotent.map((t) => t.name)).toEqual([])
     })
 
-    it('openWorldHint=true, destructiveHint=true, and readOnlyHint=true match canonical allowlists', () => {
+    it('canonical tools have unique Title Case titles', () => {
+        const titles = canonicalTools.map((t) => t.title ?? '')
+        expect(new Set(titles).size).toBe(titles.length)
+
+        const minorWords = new Set([
+            'a',
+            'an',
+            'the',
+            'and',
+            'but',
+            'or',
+            'for',
+            'nor',
+            'on',
+            'at',
+            'to',
+            'from',
+            'by',
+            'in',
+            'of',
+            'with',
+            'via',
+        ])
+        for (const tool of canonicalTools) {
+            const words = (tool.title ?? '').split(/\s+/)
+            for (let i = 0; i < words.length; i++) {
+                const word = (words[i] ?? '').replace(/^[("']|[)"']$/g, '')
+                if (word.length === 0) continue
+                if (/^[a-z]/.test(word)) {
+                    expect(
+                        i > 0 && minorWords.has(word),
+                        `Canonical tool "${tool.name}" title "${tool.title ?? ''}" has non-Title-Case word "${word}"`
+                    ).toBe(true)
+                }
+            }
+        }
+    })
+
+    it('openWorldHint=true, destructiveHint=true, readOnlyHint=true, idempotent writes, and sensitiveHint=true match canonical allowlists', () => {
         const openWorld = canonicalTools
             .filter((t) => t.annotations?.openWorldHint === true)
             .map((t) => t.name)
@@ -214,9 +319,89 @@ describe('Tool Annotations Invariant', () => {
             .filter((t) => t.annotations?.readOnlyHint === true)
             .map((t) => t.name)
             .sort()
+        const idempotentWrites = canonicalTools
+            .filter(
+                (t) => t.annotations?.readOnlyHint === false && t.annotations?.idempotentHint === true
+            )
+            .map((t) => t.name)
+            .sort()
+        const sensitive = canonicalTools
+            .filter((t) => t.annotations?.sensitiveHint === true)
+            .map((t) => t.name)
+            .sort()
 
         expect(openWorld).toEqual([...OPEN_WORLD_ALLOWLIST].sort())
         expect(destructive).toEqual([...DESTRUCTIVE_ALLOWLIST].sort())
         expect(readOnly).toEqual([...READ_ONLY_ALLOWLIST].sort())
+        expect(idempotentWrites).toEqual([...IDEMPOTENT_WRITE_ALLOWLIST].sort())
+        expect(sensitive).toEqual([...SENSITIVE_ALLOWLIST].sort())
+    })
+
+    it('maintains 1:1 Personal <-> Team annotation parity across all mirrored pairs', () => {
+        const byName = new Map(canonicalTools.map((t) => [t.name, t]))
+        const explicitPersonalMap: Record<string, string> = {
+            team_get_recent: 'get_recent_entries',
+            team_search: 'search_entries',
+            team_backup: 'backup_journal',
+        }
+        const mirroredTeamTools = canonicalTools.filter((t) => {
+            if (!t.name.startsWith('team_')) return false
+            const personalName = explicitPersonalMap[t.name] ?? t.name.replace(/^team_/, '')
+            return byName.has(personalName)
+        })
+        expect(mirroredTeamTools).toHaveLength(29)
+
+        for (const teamTool of mirroredTeamTools) {
+            const personalName =
+                explicitPersonalMap[teamTool.name] ?? teamTool.name.replace(/^team_/, '')
+            const personalTool = byName.get(personalName)
+            expect(personalTool).toBeDefined()
+            expect(teamTool.annotations).toEqual(personalTool?.annotations)
+        }
+    })
+
+    it('keeps MUTATING_NON_EXEMPT_TOOLS (-write filter) in 1:1 sync with readOnlyHint=false canonical tools', () => {
+        const alwaysSet = new Set<string>(ALWAYS_ENABLED_TOOLS)
+        const noWrite = parseToolFilter('-write')
+        const leakedMutators = canonicalTools
+            .filter(
+                (t) =>
+                    t.annotations?.readOnlyHint === false &&
+                    !alwaysSet.has(t.name) &&
+                    noWrite.enabledTools.has(t.name)
+            )
+            .map((t) => t.name)
+        const excludedReadOnly = canonicalTools
+            .filter((t) => t.annotations?.readOnlyHint === true && !noWrite.enabledTools.has(t.name))
+            .map((t) => t.name)
+
+        expect(leakedMutators).toEqual([])
+        expect(excludedReadOnly).toEqual([])
+    })
+
+    it('marks Code Mode, SQL execution fallbacks, and delete fallbacks with accurate destructive/sensitive hints', () => {
+        const byName = new Map(tools.map((t) => [t.name, t]))
+        for (const execName of ['mj_execute_code', 'sqlite_execute_code']) {
+            const t = byName.get(execName)
+            expect(t?.annotations).toEqual({
+                readOnlyHint: false,
+                destructiveHint: true,
+                idempotentHint: false,
+                openWorldHint: true,
+                sensitiveHint: true,
+            })
+        }
+        for (const delName of ['mj_core_delete_entry', 'mj.core.deleteEntry', 'mj.core.delete_entry']) {
+            const t = byName.get(delName)
+            expect(t?.annotations?.destructiveHint).toBe(true)
+            expect(t?.annotations?.readOnlyHint).toBe(false)
+        }
+    })
+
+    it('preserves OAuth scope mapping independence from tool annotations', () => {
+        expect(getRequiredScope('get_github_issues')).toBe('write')
+        expect(getRequiredScope('mj_execute_code')).toBe('admin')
+        expect(getRequiredScope('search_audit_log')).toBe('audit')
+        expect(getRequiredScope('team_get_entry_by_id')).toBe('team')
     })
 })

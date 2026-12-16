@@ -1,3 +1,8 @@
+/**
+ * Parsers, validators, and precedence helpers for structured server options (project registry,
+ * additional team DBs, allowed IO roots). Each throws a descriptive Error on invalid input.
+ */
+
 import * as path from 'node:path'
 import * as fs from 'node:fs'
 import { z } from 'zod'
@@ -5,17 +10,18 @@ import type { ProjectRegistryEntry } from '../types/index.js'
 import type { ConfigResolver } from '../utils/config-resolver.js'
 import type { CatchConfig } from './server-options-groups.js'
 import {
+    AUDIT_PROFILE_SLUG_RE,
+    MAX_AUDIT_MATCHER_KEYS,
+    MAX_AUDIT_MATCHER_PREFIXES,
+    MAX_AUDIT_PROFILE_ITEMS,
     findCaseInsensitiveKeyConflict,
     findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
-
-/**
- * Pure parsers/validators for structured server options (project registry, additional team DBs,
- * allowed IO roots). Extracted from buildServerOptions; each throws a descriptive Error on invalid input.
- */
 
 function isNodeErrorCode(err: unknown, code: string): boolean {
     if (typeof err !== 'object' || err === null || !('code' in err)) return false
@@ -43,8 +49,24 @@ export function assertAdditionalTeamDbIsNotSymlink(
 }
 
 const PROJECT_REGISTRY_SCHEMA = z.record(
-    z.string(),
-    z.object({ path: z.string().min(1), project_number: z.number().optional() }).strict()
+    z.string().max(255),
+    z
+        .object({
+            path: z.string().min(1),
+            project_number: z.number().optional(),
+            audit_profile: z
+                .array(z.string().regex(AUDIT_PROFILE_SLUG_RE))
+                .min(1)
+                .max(MAX_AUDIT_PROFILE_ITEMS)
+                .optional(),
+            audit_matchers: z
+                .record(
+                    z.string().regex(AUDIT_PROFILE_SLUG_RE),
+                    z.array(z.string().min(1).max(512)).min(1).max(MAX_AUDIT_MATCHER_PREFIXES)
+                )
+                .optional(),
+        })
+        .strict()
 )
 const ADDITIONAL_TEAM_DBS_SCHEMA = z.record(z.string().min(1), z.string().min(1))
 
@@ -56,7 +78,7 @@ export function validateProjectRegistryObject(
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
         const safeParsed: unknown =
-            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw)) // Deep clean
+            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {
@@ -68,6 +90,24 @@ export function validateProjectRegistryObject(
             }
             const entry = validated[key]
             if (entry === undefined) continue
+            if (entry.audit_profile !== undefined) {
+                const normalizedProfile = parseAuditProfileArray(entry.audit_profile)
+                if (normalizedProfile === undefined) {
+                    throw new Error(
+                        `Invalid audit_profile for project '${key}': expected 1..${String(MAX_AUDIT_PROFILE_ITEMS)} lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/`
+                    )
+                }
+                entry.audit_profile = normalizedProfile
+            }
+            if (entry.audit_matchers !== undefined) {
+                const normalizedMatchers = parseAuditMatchersRecord(entry.audit_matchers)
+                if (normalizedMatchers === undefined) {
+                    throw new Error(
+                        `Invalid audit_matchers for project '${key}': expected 1..${String(MAX_AUDIT_MATCHER_KEYS)} non-core audit slugs mapped to 1..${String(MAX_AUDIT_MATCHER_PREFIXES)} repo-relative POSIX path prefixes`
+                    )
+                }
+                entry.audit_matchers = normalizedMatchers
+            }
             if (entry.project_number !== undefined) {
                 if (parsePositiveProjectNumber(entry.project_number) === undefined) {
                     throw new Error(`Invalid project_number for project '${key}': expected a positive safe integer`)
@@ -83,14 +123,17 @@ export function validateProjectRegistryObject(
                 throw new Error(`Invalid or unsafe project registry path for '${key}': ${entry.path}`)
             }
             const resolvedPath = path.resolve(entry.path)
+            let stat: fs.Stats | undefined
             try {
-                const stat = fs.lstatSync(resolvedPath)
-                if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
-                if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
+                stat = fs.lstatSync(resolvedPath)
             } catch (e) {
                 if (!isNodeErrorCode(e, 'ENOENT')) {
                     throw new Error(`Project registry path error: ${resolvedPath}`, { cause: e })
                 }
+            }
+            if (stat !== undefined) {
+                if (stat.isSymbolicLink()) throw new Error(`Project registry path cannot be a symlink: ${resolvedPath}`)
+                if (!stat.isDirectory()) throw new Error(`Project registry path is not a directory: ${resolvedPath}`)
             }
             entry.path = resolvedPath
         }
@@ -100,13 +143,14 @@ export function validateProjectRegistryObject(
     }
 }
 
-/** Validate and normalise PROJECT_REGISTRY; also mirrors the validated value into process.env. */
+/** Validate and normalise PROJECT_REGISTRY; also mirrors the validated value into env. */
 export function parseProjectRegistryOption(
-    raw: unknown
+    raw: unknown,
+    env: NodeJS.ProcessEnv = process.env
 ): Record<string, ProjectRegistryEntry> | undefined {
     const validated = validateProjectRegistryObject(raw)
     if (validated !== undefined) {
-        process.env['PROJECT_REGISTRY'] = JSON.stringify(validated)
+        env['PROJECT_REGISTRY'] = JSON.stringify(validated)
     }
     return validated
 }
@@ -127,14 +171,26 @@ export function parseAdditionalTeamDbsOption(
     try {
         const safeParsed: unknown =
             typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
+        if (typeof safeParsed === 'object' && safeParsed !== null && !Array.isArray(safeParsed)) {
+            for (const rawKey of Object.keys(safeParsed)) {
+                if (isForbiddenProjectKey(rawKey) || rawKey.trim() === '') {
+                    throw new Error(`Invalid additional team DB label: '${rawKey}'.`)
+                }
+            }
+        }
         const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(safeParsed)
+        const out: Record<string, string> = {}
+        Object.setPrototypeOf(out, null)
         for (const [label, dbPath] of Object.entries(validated)) {
+            if (isForbiddenProjectKey(label) || label.trim() === '') {
+                throw new Error(`Invalid additional team DB label: '${label}'.`)
+            }
             if (!path.isAbsolute(dbPath)) throw new Error(`Additional team DB path must be absolute: ${dbPath}`)
             const resolvedPath = path.resolve(dbPath)
             assertAdditionalTeamDbIsNotSymlink(resolvedPath, (targetPath) => fs.lstatSync(targetPath))
-            validated[label] = resolvedPath
+            out[label] = resolvedPath
         }
-        return validated
+        return out
     } catch (e) {
         throw new Error(`Failed to parse ADDITIONAL_TEAM_DBS: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
     }
@@ -260,11 +316,13 @@ export function resolveUnconflictedDefaultProject(
     const matched = entries.find(([key]) => key.toLowerCase() === lowerWs)
     if (matched !== undefined) {
         const regNum = matched[1].project_number
-        return regNum !== undefined && regNum !== null && regNum !== defaultProjectNumber
-            ? undefined
-            : defaultProjectNumber
+        if (regNum !== undefined && regNum !== null) {
+            return regNum !== defaultProjectNumber ? undefined : defaultProjectNumber
+        }
     }
-    const collidesOther = entries.some(([, entry]) => entry.project_number === defaultProjectNumber)
+    const collidesOther = entries.some(
+        ([key, entry]) => key.toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
+    )
     return collidesOther ? undefined : defaultProjectNumber
 }
 
@@ -292,11 +350,13 @@ export function resolveUnconflictedDefaultWorkspace(
     const matched = entries.find(([key]) => key.toLowerCase() === lowerWs)
     if (matched !== undefined) {
         const regNum = matched[1].project_number
-        return regNum !== undefined && regNum !== null && regNum !== defaultProjectNumber
-            ? undefined
-            : defaultWorkspaceId
+        if (regNum !== undefined && regNum !== null) {
+            return regNum !== defaultProjectNumber ? undefined : defaultWorkspaceId
+        }
     }
-    const collidesOther = entries.some(([, entry]) => entry.project_number === defaultProjectNumber)
+    const collidesOther = entries.some(
+        ([key, entry]) => key.toLowerCase() !== lowerWs && entry.project_number === defaultProjectNumber
+    )
     return collidesOther ? undefined : defaultWorkspaceId
 }
 
@@ -307,7 +367,7 @@ export function resolveTransportOption(resolver: ConfigResolver, catchConfig: Ca
     return catchConfig((): 'stdio' | 'http' => {
         if (resolver.isCliProvided('http') && resolver.resolveBool('http') === true) return 'http'
         if (resolver.isCliProvided('stdio') && resolver.resolveBool('stdio') === true) return 'stdio'
-        const envTransport = process.env['TRANSPORT']?.trim()
+        const envTransport = (resolver.env ?? process.env)['TRANSPORT']?.trim()
         const raw = resolver.isCliProvided('transport')
             ? resolver.resolveString('transport')
             : envTransport !== undefined && envTransport !== ''

@@ -6,6 +6,7 @@ import type { McpServerFactory } from '../../../server/mcp-server/index.js'
 import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isPlaceholderAuthToken } from '../../../utils/security-utils.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
+import { isRecord } from '../../../utils/type-guards.js'
 import type { HttpTransportConfig } from '../types.js'
 import { DEFAULT_MAX_BODY_BYTES, SESSION_TIMEOUT_MS, SESSION_SWEEP_INTERVAL_MS } from '../types.js'
 import { LegacySSEServerTransport } from './legacy-sse.js'
@@ -49,7 +50,18 @@ function firstNonBlankToken(raw: unknown): string | undefined {
 }
 
 export function extractSessionId(req: Request): string | undefined {
+    if (req.path === '/mcp' || req.path === '/mcp/') {
+        return firstNonBlankToken(req.headers?.['mcp-session-id'])
+    }
     return firstNonBlankToken(req.query?.['sessionId']) ?? firstNonBlankToken(req.headers?.['mcp-session-id'])
+}
+
+function isModernProtocolRequest(req: Request): boolean {
+    return (
+        firstNonBlankToken(req.headers?.['mcp-protocol-version']) === '2026-07-28' ||
+        firstNonBlankToken(req.headers?.['mcp-method']) !== undefined ||
+        (isRecord(req.body) && req.body['method'] === 'server/discover')
+    )
 }
 
 export function assertHttpBindIsSafe(
@@ -107,31 +119,51 @@ export function assertHttpBindIsSafe(
     }
 }
 
+export function createStatelessHandlerWithLifecycle(state: McpRouteState): {
+    handler: ReturnType<typeof toNodeHandler>
+    close: () => Promise<void>
+} {
+    const { serverFactory, activeServers } = state
+    const mcpHandler = createMcpHandler(
+        () => {
+            const server = serverFactory()
+            activeServers.add(server)
+            const originalClose = server.close.bind(server)
+            server.close = async () => {
+                activeServers.delete(server)
+                return originalClose()
+            }
+            const prevOnClose = server.server.onclose
+            server.server.onclose = () => {
+                activeServers.delete(server)
+                prevOnClose?.()
+            }
+            return server
+        },
+        {
+            legacy: state.config.stateless ? 'stateless' : 'reject',
+            logger: createMcpSdkLogger('McpHttpHandler'),
+        }
+    )
+    const handler = toNodeHandler(mcpHandler, {
+        maxRequestBodySize: state.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES,
+        onerror: (err: Error) => {
+            logger.error('Stateless HTTP handler error', {
+                module: 'HTTP',
+                error: err.message,
+            })
+        },
+    })
+    return {
+        handler,
+        close: () => mcpHandler.close(),
+    }
+}
+
 export function createStatelessHandler(
     state: McpRouteState
 ): ReturnType<typeof toNodeHandler> {
-    const { serverFactory, activeServers } = state
-    return toNodeHandler(
-        createMcpHandler(
-            () => {
-                const server = serverFactory()
-                activeServers.add(server)
-                const originalClose = server.close.bind(server)
-                server.close = async () => {
-                    activeServers.delete(server)
-                    return originalClose()
-                }
-                const prevOnClose = server.server.onclose
-                server.server.onclose = () => {
-                    activeServers.delete(server)
-                    prevOnClose?.()
-                }
-                return server
-            },
-            { legacy: 'reject', logger: createMcpSdkLogger('McpHttpHandler') }
-        ),
-        { maxRequestBodySize: state.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES }
-    )
+    return createStatelessHandlerWithLifecycle(state).handler
 }
 
 /** Starts the idle-session sweeper; returns the (unref'd) timer. */
@@ -198,6 +230,13 @@ export function createStatefulGetHandler(
                 return
             }
             if (!verifySessionOwner(res, sid)) return
+            if (
+                (req.path === '/mcp' || req.path === '/mcp/') &&
+                transport instanceof LegacySSEServerTransport
+            ) {
+                res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
+                return
+            }
             if (transport instanceof LegacySSEServerTransport) {
                 transport.handleSseRequest(req, res)
             } else {
@@ -229,14 +268,103 @@ function hasUnparsedNonEmptyBody(req: Request): boolean {
     return false
 }
 
+function handleExistingSessionPost(
+    state: McpRouteState,
+    verifySessionOwner: (res: Response, sid: string) => boolean,
+    req: Request,
+    res: Response,
+    next: NextFunction,
+    sid: string
+): void {
+    const transport = state.sseTransports.get(sid)
+    if (transport === undefined) {
+        res.status(400).json({ error: { message: 'Session not found' } })
+        return
+    }
+    if (!verifySessionOwner(res, sid)) return
+    const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
+    if ((req.path === '/mcp' || req.path === '/mcp/') && transport instanceof LegacySSEServerTransport) {
+        res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
+        return
+    }
+    if (isLegacyMessages && !(transport instanceof LegacySSEServerTransport)) {
+        res.status(400).json({ error: { message: 'Session belongs to a different transport protocol' } })
+        return
+    }
+    if (transport instanceof LegacySSEServerTransport) {
+        transport.handlePostMessage(req, res)
+    } else {
+        transport.handleRequest(req, res, req.body).catch((err: unknown) => {
+            next(err)
+        })
+    }
+}
+
+function handleSessionlessPost(
+    state: McpRouteState,
+    createSessionAndHandle: SessionCreator,
+    statelessMcpHandler: ReturnType<typeof toNodeHandler>,
+    req: Request,
+    res: Response,
+    next: NextFunction
+): void {
+    const acceptsSse = req.headers.accept?.includes('text/event-stream') ?? false
+    const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
+
+    if (isLegacyMessages) {
+        res.status(400).json({ error: { message: 'Missing sessionId parameter' } })
+        return
+    }
+    if (acceptsSse && !state.config.stateless && !isModernProtocolRequest(req)) {
+        createSessionAndHandle(req, res, next, randomUUID(), false)
+        return
+    }
+    if (acceptsSse && typeof res.setTimeout === 'function') {
+        res.setTimeout(0)
+    }
+    if (logger.isLevelEnabled('debug')) {
+        logger.debug('Routing to statelessMcpHandler', {
+            method: req.method,
+            path: req.path,
+        })
+    }
+    const prevCtx = getRequestContext()
+    if (prevCtx?.ephemeralSessionProject !== undefined) {
+        statelessMcpHandler(req, res, req.body).catch((err: unknown) => {
+            next(err)
+        })
+        return
+    }
+    requestContextStorage.run(
+        {
+            ...(prevCtx ?? {}),
+            ephemeralSessionProject: {},
+        },
+        () => {
+            statelessMcpHandler(req, res, req.body).catch((err: unknown) => {
+                next(err)
+            })
+        }
+    )
+}
+
 export function createPostHandler(
     state: McpRouteState,
     createSessionAndHandle: SessionCreator,
     verifySessionOwner: (res: Response, sid: string) => boolean,
     statelessMcpHandler: ReturnType<typeof toNodeHandler>
 ): RouteHandler {
-    const { config, sseTransports } = state
     return (req, res, next) => {
+        if (
+            state.config.stateless &&
+            (req.path === '/sse' ||
+                req.path === '/sse/' ||
+                req.path === '/messages' ||
+                req.path === '/messages/')
+        ) {
+            next()
+            return
+        }
         if (hasUnparsedNonEmptyBody(req)) {
             res.status(415).json({
                 jsonrpc: '2.0',
@@ -249,56 +377,11 @@ export function createPostHandler(
             return
         }
         const sid = extractSessionId(req)
-
         /* codeql[js/user-controlled-bypass] */
         if (sid !== undefined && sid !== '') {
-            const transport = sseTransports.get(sid)
-            if (transport === undefined) {
-                res.status(400).json({ error: { message: 'Session not found' } })
-                return
-            }
-            if (!verifySessionOwner(res, sid)) return
-            if (transport instanceof LegacySSEServerTransport) {
-                transport.handlePostMessage(req, res)
-            } else {
-                transport.handleRequest(req, res, req.body).catch((err: unknown) => {
-                    next(err)
-                })
-            }
+            handleExistingSessionPost(state, verifySessionOwner, req, res, next, sid)
         } else {
-            const acceptsSse = req.headers.accept?.includes('text/event-stream') ?? false
-            const isLegacyMessages = req.path === '/messages' || req.path === '/messages/'
-
-            if (isLegacyMessages) {
-                res.status(400).json({ error: { message: 'Missing sessionId parameter' } })
-            } else if (acceptsSse && !config.stateless) {
-                createSessionAndHandle(req, res, next, randomUUID(), false)
-            } else {
-                if (logger.isLevelEnabled('debug')) {
-                    logger.debug('Routing to statelessMcpHandler', {
-                        method: req.method,
-                        path: req.path,
-                    })
-                }
-                const prevCtx = getRequestContext()
-                if (prevCtx?.ephemeralSessionProject !== undefined) {
-                    statelessMcpHandler(req, res, req.body).catch((err: unknown) => {
-                        next(err)
-                    })
-                } else {
-                    requestContextStorage.run(
-                        {
-                            ...(prevCtx ?? {}),
-                            ephemeralSessionProject: {},
-                        },
-                        () => {
-                            statelessMcpHandler(req, res, req.body).catch((err: unknown) => {
-                                next(err)
-                            })
-                        }
-                    )
-                }
-            }
+            handleSessionlessPost(state, createSessionAndHandle, statelessMcpHandler, req, res, next)
         }
     }
 }

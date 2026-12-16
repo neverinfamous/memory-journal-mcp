@@ -1,5 +1,5 @@
 /**
- * Post-processing helpers extracted from `key-normalizer.ts`.
+ * Post-processing helpers for key normalization.
  * Worker-thread safe (no host DB, config-file, or external npm imports).
  */
 
@@ -15,16 +15,18 @@ const READ_ONLY_PROJECT_FILTER_METHODS_LOWER = new Set(
 )
 
 const HAS_UPPER_RE = /[A-Z]/
-const UPPER_LETTER_RE = /[A-Z]/g
 const SNAKE_KEY_CACHE = new Map<string, string>()
 const MAX_SNAKE_KEY_CACHE = 512
 
-/** Convert camelCase object keys to snake_case using a fixed-size bounded Map cache. */
+/** Convert camelCase/PascalCase/UPPER_SNAKE object keys to snake_case using a fixed-size bounded Map cache. */
 export function toSnakeCaseKey(key: string): string {
     if (!HAS_UPPER_RE.test(key)) return key
     const cached = SNAKE_KEY_CACHE.get(key)
     if (cached !== undefined) return cached
-    const converted = key.replace(UPPER_LETTER_RE, (letter) => `_${letter.toLowerCase()}`)
+    const converted = key
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        .toLowerCase()
     if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
         SNAKE_KEY_CACHE.set(key, converted)
     }
@@ -373,6 +375,24 @@ export function postProcessNormalizedKeys(result: Record<string, unknown>, metho
     healAnchorsField(result)
     if (methodLower === undefined || !GIT_COMMIT_METHODS.has(methodLower)) {
         healSortByField(result)
+    }
+    if (
+        (methodLower === 'getaudittrust' || methodLower === 'get_audit_trust') &&
+        result['path'] !== undefined &&
+        result['paths'] === undefined
+    ) {
+        const pVal = result['path']
+        result['paths'] = Array.isArray(pVal) ? pVal : [pVal]
+        delete result['path']
+    }
+    if (
+        (methodLower === 'recordauditrun' || methodLower === 'record_audit_run') &&
+        result['scope_path'] !== undefined &&
+        result['scope_paths'] === undefined
+    ) {
+        const spVal = result['scope_path']
+        result['scope_paths'] = Array.isArray(spVal) ? spVal : [spVal]
+        delete result['scope_path']
     }
     if (
         result['tag'] !== undefined &&

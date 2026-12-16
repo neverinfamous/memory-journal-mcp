@@ -41,7 +41,7 @@ function readMetadataResponseBody(
         req.destroy()
         safeReject(
             new ConfigurationError(
-                `HTTP ${String(res.statusCode ?? 'unknown')}: ${res.statusMessage || ''}`
+                `HTTP ${String(res.statusCode ?? 'unknown')}: ${res.statusMessage ?? ''}`
             )
         )
         return

@@ -87,8 +87,13 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         return this.relationshipsMgr.getRelationshipDegrees(entryIds, workspaceId)
     }
 
-    getActiveThreads(sinceIso: string, limit: number, workspaceId?: string): ActiveThreadRow[] {
-        return this.relationshipsMgr.getActiveThreads(sinceIso, limit, workspaceId)
+    getActiveThreads(
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        nowIso?: string
+    ): ActiveThreadRow[] {
+        return this.relationshipsMgr.getActiveThreads(sinceIso, limit, workspaceId, nowIso)
     }
 
     getSupersededTargets(sourceIds: readonly number[], workspaceId?: string): Set<number> {
@@ -172,8 +177,12 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         return this.relationshipsMgr.getDownstreamImpact(sourceEntryIds, workspaceId, limit)
     }
 
-    getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {
-        return this.relationshipsMgr.getStaleAnchorSummary(limit, workspaceId)
+    getStaleAnchorSummary(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): StaleAnchorSummary {
+        return this.relationshipsMgr.getStaleAnchorSummary(limit, workspaceId, nowMs)
     }
 
     getAnchoredEntriesForPaths(

@@ -271,12 +271,14 @@ export function parseStagedStatus(
   stagedScratchFiles: string[];
   stagedSensitiveFiles: string[];
   stagedFiles: string[];
+  stagedModifiedFiles: string[];
   unmergedFiles: string[];
 } {
   const parts = status.split('\0');
   const stagedScratchFiles: string[] = [];
   const stagedSensitiveFiles: string[] = [];
   const stagedFiles: string[] = [];
+  const stagedModifiedFiles: string[] = [];
   const unmergedFiles: string[] = [];
   let hasStagedFiles = false;
 
@@ -306,6 +308,7 @@ export function parseStagedStatus(
       } else {
         hasStagedFiles = true;
         stagedFiles.push(filepath);
+        if (indexStatus !== 'A') stagedModifiedFiles.push(filepath);
         // [INVARIANT]: Staged deletions (D) bypass scratch/sensitive guards so accidentally tracked secrets can be removed; R/C entries consume two NUL-separated records below.
         if (indexStatus !== 'D' && isScratchPath(filepath)) stagedScratchFiles.push(filepath);
         else if (indexStatus !== 'D' && isSensitiveRepoPath(filepath)) stagedSensitiveFiles.push(filepath);
@@ -318,5 +321,5 @@ export function parseStagedStatus(
       i += 1;
     }
   }
-  return { hasStagedFiles, stagedScratchFiles, stagedSensitiveFiles, stagedFiles, unmergedFiles };
+  return { hasStagedFiles, stagedScratchFiles, stagedSensitiveFiles, stagedFiles, stagedModifiedFiles, unmergedFiles };
 }

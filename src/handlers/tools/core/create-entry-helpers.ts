@@ -363,8 +363,7 @@ export function tryResolveEntryResourceUri(
 }
 
 /**
- * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`,
- * extracted so `executeCreateEntry` stays under the 80-line function budget.
+ * Compute heuristic link suggestions and apply `auto_link` relationships for `create_entry`.
  */
 export async function resolveAndApplyCreateLinks(params: {
     context: ToolContext

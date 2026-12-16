@@ -17,7 +17,7 @@ import { resolveMcpCreateWorkspaceScope } from '../../src/server/mcp-server/tool
 import { syncLiveHandlerConfig } from '../../src/server/mcp-server/tool-registration/register-tools-helpers.js'
 import { registerConfigChangeListener } from '../../src/server/mcp-server/server-lifecycle-helpers.js'
 import { ConfigManager } from '../../src/utils/config-manager.js'
-import { resolveReloadedCodemode } from '../../src/utils/config-manager-reload.js'
+import { resolveReloadedCodemode } from '../../src/utils/config-manager-helpers.js'
 import { WorkerSandboxPool } from '../../src/codemode/worker-sandbox-pool.js'
 import { normalizeGenericFieldAliases } from '../../src/codemode/normalizers/generic-field-aliases.js'
 import { applyBatchAndMutationInterceptions } from '../../src/codemode/normalizers/batch-mutation-interceptions.js'
@@ -149,7 +149,7 @@ describe('Pass 158 Code-Quality Audit Regressions', () => {
             validation_status: 'passed',
             validation: 'failed',
         }
-        normalizeGenericFieldAliases('create_entry', obj1)
+        normalizeGenericFieldAliases(obj1, 'create_entry')
         expect(obj1['text']).toBe('conflicting')
         expect(obj1['confidence']).toBe(0.1)
         expect(obj1['validation']).toBe('failed')
@@ -201,7 +201,7 @@ describe('Pass 158 Code-Quality Audit Regressions', () => {
             expect(def!.arguments?.some((a) => a.name === 'language')).toBe(false)
             expect(() => def!.handler({ target: 'src', language: 'python' }, {} as never)).toThrow()
         }
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         expect(POLYGLOT_SCAN_METHOD_1).toContain(
             '(Get-Item -LiteralPath $dir -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint'
         )

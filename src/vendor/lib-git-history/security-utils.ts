@@ -43,6 +43,9 @@ const MARKDOWN_LINE_MARKER_RE = /^([ \t]*)(?:(\d+)([.)])|([#*+\-=|]))/gm;
 const SLACK_MRKDWN_RE = /[&<>`]/g;
 const SLACK_MRKDWN_PIPE_RE = /[&<>`|]/g;
 const SLACK_EMPH_EDGE_RE = /(^|[\s(>])([_~])|([_~])(?=[\s).,;:!?<]|$)/g;
+const WHITESPACE_CHAR_RE = /\s/;
+const URL_AUTHORITY_STOP_RE = /[/?#]/;
+const SLACK_STAR_RE = /\*/g;
 
 export function hasControlChar(str: string): boolean {
   for (let i = 0; i < str.length; i++) {
@@ -83,37 +86,49 @@ export function isPathContained(rootRealPath: string, candidateRealPath: string)
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel);
 }
 
-export type ContainedFileResult =
-  | { ok: true; realPath: string; size: number; stat: fs.Stats }
-  | { ok: false; reason: string };
+export type ContainedFileResult = { ok: true; realPath: string; size: number; stat: fs.Stats } | { ok: false; reason: string };
 
-export function assertContainedExistingFile(
-  rootDir: string,
-  rawPath: string,
-  maxBytes?: number,
-  preResolvedRootReal?: string,
+function validateContainedLstat(
+  lstat: fs.Stats | undefined, resolvedTarget: string, rawPath: string, maxBytes?: number,
+): { ok: true; size: number; stat: fs.Stats } | { ok: false; reason: string } {
+  if (!lstat) return { ok: false, reason: `File does not exist: ${resolvedTarget}` };
+  if (lstat.isSymbolicLink()) return { ok: false, reason: `Symlinks are not permitted: ${resolvedTarget}` };
+  if (!lstat.isFile()) return { ok: false, reason: `Path is not a regular file: ${resolvedTarget}` };
+  if (maxBytes !== undefined && lstat.size > maxBytes) return { ok: false, reason: `File exceeds ${maxBytes} byte limit: ${rawPath}` };
+  return { ok: true, size: lstat.size, stat: lstat };
+}
+
+function finalizeContainedRealPath(
+  realRoot: string, realTarget: string, rawPath: string, statCheck: { size: number; stat: fs.Stats },
 ): ContainedFileResult {
+  if (!isPathContained(realRoot, realTarget) || path.relative(realRoot, realTarget) === '') return { ok: false, reason: `Path escapes repository root: ${rawPath}` };
+  return { ok: true, realPath: realTarget, size: statCheck.size, stat: statCheck.stat };
+}
+
+export function assertContainedExistingFile(rootDir: string, rawPath: string, maxBytes?: number, preResolvedRootReal?: string): ContainedFileResult {
   if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe path syntax: ${rawPath}` };
   let realRoot: string;
   try { realRoot = preResolvedRootReal ?? fs.realpathSync(rootDir); }
   catch (err: unknown) { return { ok: false, reason: `Invalid base directory: ${err instanceof Error ? err.message : String(err)}` }; }
-
   const resolvedTarget = path.resolve(realRoot, rawPath);
-  const lstat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
-  if (!lstat) return { ok: false, reason: `File does not exist: ${resolvedTarget}` };
-  if (lstat.isSymbolicLink()) return { ok: false, reason: `Symlinks are not permitted: ${resolvedTarget}` };
-  if (!lstat.isFile()) return { ok: false, reason: `Path is not a regular file: ${resolvedTarget}` };
-
-  let realTarget: string;
-  try { realTarget = fs.realpathSync(resolvedTarget); }
+  const statCheck = validateContainedLstat(fs.lstatSync(resolvedTarget, { throwIfNoEntry: false }), resolvedTarget, rawPath, maxBytes);
+  if (!statCheck.ok) return statCheck;
+  try { return finalizeContainedRealPath(realRoot, fs.realpathSync(resolvedTarget), rawPath, statCheck); }
   catch (err: unknown) { return { ok: false, reason: `Failed to resolve real path: ${err instanceof Error ? err.message : String(err)}` }; }
-  if (!isPathContained(realRoot, realTarget) || path.relative(realRoot, realTarget) === '') {
-    return { ok: false, reason: `Path escapes repository root: ${rawPath}` };
-  }
-  if (maxBytes !== undefined && lstat.size > maxBytes) {
-    return { ok: false, reason: `File exceeds ${maxBytes} byte limit: ${rawPath}` };
-  }
-  return { ok: true, realPath: realTarget, size: lstat.size, stat: lstat };
+}
+
+export async function assertContainedExistingFileAsync(rootDir: string, rawPath: string, maxBytes?: number, preResolvedRootReal?: string): Promise<ContainedFileResult> {
+  if (hasUnsafeWin32PathSyntax(rawPath)) return { ok: false, reason: `Unsafe path syntax: ${rawPath}` };
+  let realRoot: string;
+  try { realRoot = preResolvedRootReal ?? await fs.promises.realpath(rootDir); }
+  catch (err: unknown) { return { ok: false, reason: `Invalid base directory: ${err instanceof Error ? err.message : String(err)}` }; }
+  const resolvedTarget = path.resolve(realRoot, rawPath);
+  let lstat: fs.Stats | undefined;
+  try { lstat = await fs.promises.lstat(resolvedTarget); } catch { lstat = undefined; }
+  const statCheck = validateContainedLstat(lstat, resolvedTarget, rawPath, maxBytes);
+  if (!statCheck.ok) return statCheck;
+  try { return finalizeContainedRealPath(realRoot, await fs.promises.realpath(resolvedTarget), rawPath, statCheck); }
+  catch (err: unknown) { return { ok: false, reason: `Failed to resolve real path: ${err instanceof Error ? err.message : String(err)}` }; }
 }
 
 export function verifySameOpenFile(lstat: fs.Stats, fstat: fs.Stats): boolean {
@@ -307,11 +322,11 @@ export function scrubCredentialUrls(text: string): string {
 }
 
 export function parseSafeHttpUrl(url: string): URL | null {
-  if (!url || hasControlChar(url) || /\s/.test(url) || url.includes('\\')) return null;
+  if (!url || hasControlChar(url) || WHITESPACE_CHAR_RE.test(url) || url.includes('\\')) return null;
   const schemeEnd = url.indexOf('://');
   if (schemeEnd === -1) return null;
   const afterScheme = url.slice(schemeEnd + 3);
-  const authEnd = afterScheme.search(/[/?#]/);
+  const authEnd = afterScheme.search(URL_AUTHORITY_STOP_RE);
   const authority = authEnd === -1 ? afterScheme : afterScheme.slice(0, authEnd);
   if (authority.includes('@')) return null;
   try {
@@ -420,7 +435,7 @@ export function escapeSlackMrkdwn(
 ): string {
   const clean = stripUnsafeDisplayChars(text);
   let normalized = singleLine ? clean.replace(NEWLINE_INLINE_RE, ' ') : clean.replace(NEWLINE_MULTILINE_RE, '\n');
-  if (stripStars) normalized = normalized.replace(/\*/g, '');
+  if (stripStars) normalized = normalized.replace(SLACK_STAR_RE, '');
   if (neutralizeEmph) {
     normalized = normalized.replace(SLACK_EMPH_EDGE_RE, (_m: string, p1?: string, p2?: string, p3?: string) =>
       p2 ? `${p1 ?? ''}${p2}\u200B` : `\u200B${p3 ?? ''}`,

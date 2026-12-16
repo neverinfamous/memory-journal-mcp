@@ -82,18 +82,21 @@ function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {
         consumeUnwrapBudget(budget, 1)
         return true
     }
-    if (utilTypes.isTypedArray(val)) {
-        const len = readIntrinsicSlotNumber(val, typedArrayLengthDesc)
-        const byteLen = readIntrinsicSlotNumber(val, typedArrayByteLengthDesc)
-        const backingLen = readIntrinsicBackingByteLength(val, typedArrayBufferDesc)
-        consumeUnwrapBudget(budget, Math.max(len, byteLen, backingLen))
-        return true
-    }
-    if (utilTypes.isDataView(val)) {
-        const byteLen = readIntrinsicSlotNumber(val, dataViewByteLengthDesc)
-        const backingLen = readIntrinsicBackingByteLength(val, dataViewBufferDesc)
-        consumeUnwrapBudget(budget, Math.max(byteLen, backingLen))
-        return true
+    if (ArrayBuffer.isView(val)) {
+        if (utilTypes.isTypedArray(val)) {
+            const len = readIntrinsicSlotNumber(val, typedArrayLengthDesc)
+            const byteLen = readIntrinsicSlotNumber(val, typedArrayByteLengthDesc)
+            const backingLen = readIntrinsicBackingByteLength(val, typedArrayBufferDesc)
+            consumeUnwrapBudget(budget, Math.max(1, len, byteLen, backingLen))
+            return true
+        }
+        if (utilTypes.isDataView(val)) {
+            const byteLen = readIntrinsicSlotNumber(val, dataViewByteLengthDesc)
+            const backingLen = readIntrinsicBackingByteLength(val, dataViewBufferDesc)
+            consumeUnwrapBudget(budget, Math.max(1, byteLen, backingLen))
+            return true
+        }
+        return false
     }
     if (utilTypes.isAnyArrayBuffer(val)) {
         const byteLen = readIntrinsicSlotNumber(
@@ -101,7 +104,7 @@ function tryBudgetPassthroughLeaf(val: object, budget: UnwrapBudget): boolean {
             arrayBufferByteLengthDesc,
             sharedArrayBufferByteLengthDesc
         )
-        consumeUnwrapBudget(budget, byteLen)
+        consumeUnwrapBudget(budget, Math.max(1, byteLen))
         return true
     }
     return false
@@ -154,6 +157,7 @@ function tryUnboxBoxedPrimitive(
     val: object,
     budget: UnwrapBudget
 ): { unboxed: string | number | boolean | bigint } | null {
+    if (!utilTypes.isBoxedPrimitive(val)) return null
     if (utilTypes.isStringObject(val)) {
         const prim = String.prototype.valueOf.call(val)
         consumeStringBudget(budget, prim.length)
@@ -280,6 +284,8 @@ function unwrapPlainObject(
     return out
 }
 
+// [BOUNDARY] Deep-unwraps wrapResult proxies before MessagePort.postMessage (which rejects Proxies with DataCloneError).
+// [INVARIANT] Shares UnwrapBudget across variadic RPC args and defines __proto__ via Object.defineProperty.
 function deepUnwrapResultProxies(
     val: unknown,
     seen: WeakMap<object, unknown>,
@@ -325,7 +331,7 @@ function deepUnwrapResultProxies(
     if (utilTypes.isSet(unwrapped)) {
         return unwrapSetContainer(unwrapped, seen, depth, budget)
     }
-    if (utilTypes.isNativeError(unwrapped)) {
+    if (Error.isError(unwrapped)) {
         return budgetAndRecurseError(unwrapped, seen, depth, budget)
     }
     return unwrapPlainObject(unwrapped, seen, depth, budget)
@@ -340,6 +346,7 @@ export interface ExecutionRpcBridge {
 function unwrapRpcPayloadArgs(payload: Omit<RpcRequest, 'id'>): Omit<RpcRequest, 'id'> {
     if (payload.args.length === 0) return payload
     const unwrapBudget: UnwrapBudget = { count: 0, stringChars: 0 }
+    consumeUnwrapBudget(unwrapBudget, payload.args.length)
     let seen: WeakMap<object, unknown> | undefined
     return {
         ...payload,

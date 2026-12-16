@@ -30,9 +30,7 @@ import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { resolveIssueEntryScope } from '../../src/handlers/tools/github/issue-entry-scope.js'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
-import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { AuthorizationError, ValidationError } from '../../src/types/errors.js'
-import type { ToolContext } from '../../src/types/index.js'
 
 const TEST_REGISTRY = {
     'memory-journal-mcp': { project_number: 5, path: process.cwd() },

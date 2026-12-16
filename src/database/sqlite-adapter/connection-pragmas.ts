@@ -53,12 +53,12 @@ export function detectFtsRebuildReason(db: Database): FtsRebuildPlan | null {
 
 /** Apply standard SQLite safety and performance PRAGMAs to a native connection. */
 export function applyNativePragmas(db: Database): void {
-    // [INVARIANT]: busy_timeout must precede journal_mode = WAL so WAL lock acquisition honors timeout; keep trusted_schema = OFF.
+    // [INVARIANT]: trusted_schema = OFF runs first; busy_timeout must precede journal_mode = WAL so WAL lock acquisition honors timeout.
+    db.pragma('trusted_schema = OFF')
     db.pragma('busy_timeout = 5000')
     db.pragma('journal_mode = WAL')
     db.pragma('synchronous = NORMAL')
     db.pragma('foreign_keys = ON')
-    db.pragma('trusted_schema = OFF')
     db.pragma('temp_store = MEMORY')
     db.pragma('cache_size = -64000')
     // [INVARIANT] Skip mmap_size when SQLCipher is active: SQLite mmap bypasses page-level cipher hooks.
@@ -70,6 +70,7 @@ export function applyNativePragmas(db: Database): void {
 /** Populate SQLite planner statistics after schema migrations on connection open. */
 export function runOptimizeAfterMigrations(db: Database): void {
     try {
+        // [INTENT] 0x10002 (check-all-tables + analyze) forces immediate ANALYZE on unanalyzed tables where bare optimize is a no-op.
         db.pragma('optimize = 0x10002')
     } catch (err: unknown) {
         logger.debug('Post-migration PRAGMA optimize skipped', {

@@ -68,6 +68,12 @@ export function getCrossProjectInsights(
     projects: Record<string, unknown>[]
     inactiveProjects: { project_number: number; last_entry_date: string }[]
 } {
+    if (
+        options.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        return { projects: [], inactiveProjects: [] }
+    }
     const { where, sqlParams, scopeId, wsFilter, wsParams, startBound, endBound } =
         buildInsightsFilterState(options)
 

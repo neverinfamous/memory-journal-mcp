@@ -28,6 +28,7 @@ import {
     TeamLinkEntriesOutputSchema,
     TeamVisualizeOutputSchema,
 } from './schemas.js'
+import { IDEMPOTENT, READ_ONLY } from '../../../utils/annotations.js'
 
 export { buildRelationshipGraph, executeTeamVisualizeRelationships, type TeamVisualizeExtraOptions }
 
@@ -198,7 +199,7 @@ export function getTeamRelationshipTools(context: ToolContext): ToolDefinition[]
             group: 'team',
             inputSchema: TeamLinkEntriesSchemaMcp,
             outputSchema: TeamLinkEntriesOutputSchema,
-            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+            annotations: IDEMPOTENT,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -217,7 +218,7 @@ export function getTeamRelationshipTools(context: ToolContext): ToolDefinition[]
             group: 'team',
             inputSchema: TeamVisualizeRelationshipsSchemaMcp,
             outputSchema: TeamVisualizeOutputSchema,
-            annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

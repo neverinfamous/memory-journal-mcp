@@ -2,14 +2,27 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import { ValidationError } from '../../types/errors.js'
-import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { assertSafeDirectoryPath, PathTraversalError } from '../../utils/security-utils.js'
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
+import {
+    assertNonBlankGitTargetFields,
+    isCrossPlatformAbsolutePath,
+    isPathLikeGitTarget,
+    parseGitProjectNumber,
+} from './git-schemas.js'
+
+export {
+    assertNonBlankGitTargetFields,
+    isCrossPlatformAbsolutePath,
+    isPathLikeGitTarget,
+    parseGitProjectNumber,
+}
 
 export interface GitWorkingDirInput {
     cwd?: string | undefined
@@ -51,21 +64,11 @@ export function formatRegisteredReposHint(registry: ToolHandlerConfig['projectRe
         : 'No repositories are registered in projectRegistry.'
 }
 
-export function parseGitProjectNumber(raw: number | string | undefined): number | undefined {
-    if (raw === undefined) return undefined
-    const parsed = parsePositiveProjectNumber(raw)
-    if (parsed === undefined) {
-        throw new ValidationError(
-            `Invalid project_number '${String(raw)}': expected a positive integer.`
-        )
-    }
-    return parsed
-}
-
 function findMatchedRegistryKey(
     registry: NonNullable<ToolHandlerConfig['projectRegistry']>,
     target: string,
-    allowBareExistingDir = false
+    allowBareExistingDir = false,
+    networkTransport = false
 ): string | undefined {
     const byKey =
         findCanonicalRegistryKey(target, registry) ??
@@ -73,6 +76,7 @@ function findMatchedRegistryKey(
     if (byKey !== undefined) return byKey
     const trimmed = target.trim()
     if (trimmed === '..') return undefined
+    if (networkTransport && !isCrossPlatformAbsolutePath(trimmed)) return undefined
     const allowCwdMatch = isPathLikeGitTarget(target)
         ? fs.existsSync(target)
         : allowBareExistingDir && fs.existsSync(target)
@@ -80,6 +84,37 @@ function findMatchedRegistryKey(
     return Object.entries(registry).find(
         ([, entry]) => Boolean(entry.path) && cwdMatchesRegistryPath(entry.path, target)
     )?.[0]
+}
+
+export function assertAbsoluteGitTargetsOnNetworkTransport(
+    input: GitWorkingDirInput,
+    registry: ToolHandlerConfig['projectRegistry'],
+    config?: ToolHandlerConfig
+): void {
+    if (!isEffectiveNetworkTransport(config?.runtime)) return
+    if (input.cwd !== undefined) {
+        const trimmedCwd = input.cwd.trim()
+        if (trimmedCwd !== '') {
+            assertAbsoluteGitPathOnNetworkTransport(trimmedCwd, 'cwd', config)
+        }
+    }
+    const fields: [string, string | undefined][] = [
+        ['repo', input.repo],
+        ['repo_name', input.repo_name],
+        ['workspace_id', input.workspace_id],
+        ['workspaceId', input.workspaceId],
+    ]
+    for (const [fieldName, raw] of fields) {
+        if (typeof raw !== 'string') continue
+        const trimmed = raw.trim()
+        if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
+        const matched =
+            registry !== undefined &&
+            (findCanonicalRegistryKey(trimmed, registry) !== undefined || Object.hasOwn(registry, trimmed))
+        if (!matched && isPathLikeGitTarget(trimmed)) {
+            assertAbsoluteGitPathOnNetworkTransport(trimmed, fieldName, config)
+        }
+    }
 }
 
 export function assertConsistentGitScope(
@@ -94,7 +129,11 @@ export function assertConsistentGitScope(
     const owners = Object.entries(registry)
         .filter(([, entry]) => entry.project_number === pNum)
         .map(([key]) => key)
-    if (trimmedRawTarget.toLowerCase() === 'default' && owners.length > 0) {
+    if (
+        trimmedRawTarget.toLowerCase() === 'default' &&
+        owners.length > 0 &&
+        !owners.some((o) => o.toLowerCase() === 'default')
+    ) {
         throw new ValidationError(
             `project_number ${String(pNum)} belongs to workspace '${owners[0] ?? ''}', not 'default'.`
         )
@@ -118,12 +157,6 @@ export function assertConsistentGitScope(
             `project_number ${String(pNum)} belongs to workspace '${owners[0] ?? ''}', not '${target}'.`
         )
     }
-}
-
-const PATH_LIKE_GIT_TARGET_RE = /[/\\:%~]|^\s|\s$|^\.|\.$|\.\./
-
-export function isPathLikeGitTarget(target: string): boolean {
-    return target.includes('\0') || PATH_LIKE_GIT_TARGET_RE.test(target)
 }
 
 function assertSafeGitTargetDirectory(target: string, allowedRoots: string[]): boolean {
@@ -162,11 +195,24 @@ export function findRegistryRootForPath(
     return undefined
 }
 
+export function assertAbsoluteGitPathOnNetworkTransport(
+    candidate: string,
+    fieldName: string,
+    config?: ToolHandlerConfig
+): void {
+    if (isEffectiveNetworkTransport(config?.runtime) && !isCrossPlatformAbsolutePath(candidate)) {
+        throw new ValidationError(
+            `Relative ${fieldName} '${candidate}' is not allowed on network transport; pass a registered workspace name or an absolute allowed directory path.`
+        )
+    }
+}
+
 export function resolveExplicitGitTarget(
     target: string | undefined,
     pNum: number | undefined,
     registry: ToolHandlerConfig['projectRegistry'],
-    allowedRoots: string[]
+    allowedRoots: string[],
+    config?: ToolHandlerConfig
 ): string | undefined {
     if (target !== undefined && target !== '') {
         if (registry) {
@@ -180,6 +226,9 @@ export function resolveExplicitGitTarget(
             if (entry?.path !== undefined && entry.path !== '' && fs.existsSync(entry.path)) {
                 return entry.path
             }
+        }
+        if (isPathLikeGitTarget(target)) {
+            assertAbsoluteGitPathOnNetworkTransport(target, 'repo', config)
         }
         if (
             allowedRoots.length > 0 &&
@@ -221,7 +270,7 @@ export function resolveFallbackGitCwd(
             return defaultEntry.path
         }
         if (
-            config?.runtime?.networkTransport !== true &&
+            !isEffectiveNetworkTransport(config?.runtime) &&
             hasGitAncestor(currentCwd) &&
             (registry === undefined || path.basename(currentCwd).toLowerCase() === defaultWs.toLowerCase())
         ) {
@@ -231,7 +280,8 @@ export function resolveFallbackGitCwd(
             `Configured workspace '${defaultWs}' did not resolve to an existing git repository path. ${formatRegisteredReposHint(registry)}`
         )
     }
-    if (config?.runtime?.networkTransport === true) {
+    // [BOUNDARY] Suppress process.cwd() fallback on network transport to prevent host-CWD repo leakage.
+    if (isEffectiveNetworkTransport(config?.runtime)) {
         throw new ValidationError(
             `No git repository target was resolved on network transport. ${formatRegisteredReposHint(registry)} Pass repo, workspace_id, project_number, or an allowed cwd.`
         )
@@ -247,31 +297,31 @@ export function resolveFallbackGitCwd(
     )
 }
 
-const GIT_OVERRIDE_ENV_KEYS = [
-    'GIT_DIR',
-    'GIT_WORK_TREE',
-    'GIT_COMMON_DIR',
-    'GIT_INDEX_FILE',
-    'GIT_OBJECT_DIRECTORY',
-    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-] as const
+const STRIPPED_GIT_ENV_RE =
+    /^GIT_(?:CONFIG(?:_|$)|DIR$|WORK_TREE$|COMMON_DIR$|INDEX_FILE$|OBJECT_DIRECTORY$|ALTERNATE_OBJECT_DIRECTORIES$|CEILING_DIRECTORIES$|DISCOVERY_ACROSS_FILESYSTEM$|NAMESPACE$|SUPER_PREFIX$|PREFIX$|EXEC_PATH$|EXTERNAL_DIFF$|SSH(?:_COMMAND)?$|ASKPASS$|PROXY_COMMAND$|TEMPLATE_DIR$|ATTR_SOURCE$|PAGER$)/i
 
-/** Clone `process.env` with git repo-override variables stripped so `{ cwd }` controls repo discovery. */
+/**
+ * Clone `process.env` with git repo, config, and helper override variables stripped
+ * case-insensitively (covering Windows case-insensitive env blocks without `Reflect.deleteProperty`)
+ * so `{ cwd }` and explicit `-c` flags control repo discovery deterministically.
+ */
 export function getSanitizedGitEnv(): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    for (const key of GIT_OVERRIDE_ENV_KEYS) {
-        Reflect.deleteProperty(env, key)
+    const env: NodeJS.ProcessEnv = {}
+    for (const [key, value] of Object.entries(process.env)) {
+        if (value === undefined || STRIPPED_GIT_ENV_RE.test(key)) continue
+        env[key] = value
     }
     return env
 }
 
 function normalizeGitTargetIdentity(
     raw: string,
-    registry: ToolHandlerConfig['projectRegistry']
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
 ): string {
     const trimmed = raw.trim()
     if (registry !== undefined) {
-        const matched = findMatchedRegistryKey(registry, trimmed)
+        const matched = findMatchedRegistryKey(registry, trimmed, false, networkTransport)
         if (matched !== undefined) return matched.toLowerCase()
     }
     const slug = trimmed.split(/[/\\]/).filter(Boolean).pop() ?? trimmed
@@ -284,15 +334,16 @@ function normalizeGitTargetIdentity(
 
 export function assertNoConflictingGitTargets(
     input: GitWorkingDirInput,
-    registry: ToolHandlerConfig['projectRegistry']
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
 ): void {
     const repoVal = input.repo?.trim()
     const repoNameVal = input.repo_name?.trim()
     if (
         repoVal !== undefined &&
         repoNameVal !== undefined &&
-        normalizeGitTargetIdentity(repoVal, registry) !==
-            normalizeGitTargetIdentity(repoNameVal, registry)
+        normalizeGitTargetIdentity(repoVal, registry, networkTransport) !==
+            normalizeGitTargetIdentity(repoNameVal, registry, networkTransport)
     ) {
         throw new ValidationError("Conflicting values provided for 'repo' and 'repo_name'.")
     }
@@ -311,7 +362,7 @@ export function assertNoConflictingGitTargets(
         if (typeof rawTarget !== 'string') continue
         const trimmed = rawTarget.trim()
         if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
-        const normalized = normalizeGitTargetIdentity(trimmed, registry)
+        const normalized = normalizeGitTargetIdentity(trimmed, registry, networkTransport)
         if (firstIdentity === undefined) {
             firstIdentity = normalized
         } else if (normalized !== firstIdentity) {
@@ -331,6 +382,7 @@ function validateExplicitGitCwd(
     if (cwdPath === '') {
         throw new ValidationError("Invalid cwd '': expected a non-empty directory path.")
     }
+    assertAbsoluteGitPathOnNetworkTransport(cwdPath, 'cwd', config)
     const roots = buildAllowedGitRoots(config, registry)
     if (roots.length === 0) {
         throw new Error('Git working directory must be a registered repository path or an allowed I/O root')
@@ -386,25 +438,15 @@ function validateExplicitGitCwd(
     return cwdPath
 }
 
-export function assertNonBlankGitTargetFields(input: GitWorkingDirInput): void {
-    for (const [key, val] of [
-        ['repo', input.repo],
-        ['repo_name', input.repo_name],
-        ['workspace_id', input.workspace_id],
-        ['workspaceId', input.workspaceId],
-    ] as const) {
-        if (val?.trim() === '') {
-            throw new ValidationError(
-                `Invalid ${key} '${val}': expected a non-empty repository or workspace identifier.`
-            )
-        }
-    }
-}
-
 export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHandlerConfig): string {
     assertNonBlankGitTargetFields(input)
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
-    assertNoConflictingGitTargets(input, registry)
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
+    assertAbsoluteGitTargetsOnNetworkTransport(input, registry, config)
+    assertNoConflictingGitTargets(input, registry, isEffectiveNetworkTransport(config?.runtime))
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()
     // [INVARIANT] Sentinel workspaces ('default', '*') never name a repository; fall through to project_number.
@@ -423,7 +465,12 @@ export function resolveGitWorkingDir(input: GitWorkingDirInput, config?: ToolHan
         )
     }
     return (
-        resolveExplicitGitTarget(target, pNum, registry, buildAllowedGitRoots(config, registry)) ??
-        resolveFallbackGitCwd(config, registry)
+        resolveExplicitGitTarget(
+            target,
+            pNum,
+            registry,
+            buildAllowedGitRoots(config, registry),
+            config
+        ) ?? resolveFallbackGitCwd(config, registry)
     )
 }

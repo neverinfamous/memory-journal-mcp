@@ -9,6 +9,7 @@ import type { z } from 'zod'
 import {
     generateRepoMapMarkdown,
 } from '../../handlers/resources/repo-map/generator.js'
+import { validateRelativeSegments } from '../../handlers/resources/repo-map/scanner.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -19,7 +20,9 @@ import {
 } from '../../handlers/resources/repo-map/types.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     resolveOwnedDefaultProjectNumber,
     sameWorkspaceScope,
@@ -37,7 +40,16 @@ function resolveDefaultCliRepoTarget(
     explicitDefaultProject?: number
 ): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
     const registry = serverOptions.projectRegistry
-    const explicitDefaultWs = serverOptions.defaultWorkspaceId?.trim()
+    const rawExplicitDefaultWs = serverOptions.defaultWorkspaceId
+    const explicitDefaultWs = rawExplicitDefaultWs?.trim()
+    if (
+        rawExplicitDefaultWs !== undefined &&
+        explicitDefaultWs !== undefined &&
+        explicitDefaultWs !== '' &&
+        (isForbiddenProjectKey(rawExplicitDefaultWs) || hasInvalidRepoPathSegments(rawExplicitDefaultWs))
+    ) {
+        throw new Error(`Invalid default workspace '${explicitDefaultWs}' for admin repo-map.`)
+    }
     const defaultProj = serverOptions.defaultProjectNumber
     if ((explicitDefaultWs === undefined || explicitDefaultWs === '') && defaultProj !== undefined) {
         const uniqueWs = uniqueWorkspaceForProject(defaultProj, registry)
@@ -50,8 +62,9 @@ function resolveDefaultCliRepoTarget(
         }
     }
 
-    const defaultWs = explicitDefaultWs || 'default'
-    if (defaultWs === '*' || isForbiddenProjectKey(defaultWs)) {
+    const defaultWs =
+        explicitDefaultWs !== undefined && explicitDefaultWs !== '' ? explicitDefaultWs : 'default'
+    if (defaultWs === '*' || isForbiddenProjectKey(defaultWs) || hasInvalidRepoPathSegments(defaultWs)) {
         throw new Error(`Invalid default workspace '${defaultWs}' for admin repo-map.`)
     }
     const matchedDefault = exactRegistryKey(defaultWs, registry)
@@ -116,33 +129,52 @@ export function assertMatchingDefaultProject(
     }
 }
 
+function normalizeCliRepoAndWorkspaceOptions(options: RepoMapCliOptions): {
+    repoArg: string | undefined
+    wsArg: string | undefined
+    rawRequested: string | undefined
+    requested: string | undefined
+} {
+    if (options.repo !== undefined && (options.repo.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(options.repo))) {
+        throw new Error('Invalid --repo: control characters or overlong repository name.')
+    }
+    if (options.workspace !== undefined && (options.workspace.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(options.workspace))) {
+        throw new Error('Invalid --workspace: control characters or overlong workspace identifier.')
+    }
+    const repoArg = options.repo?.trim()
+    const wsArg = options.workspace?.trim()
+    if (repoArg === '') throw new Error("Invalid --repo '': expected a non-empty repository name.")
+    if (wsArg === '') throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
+    const rawRequested = options.repo ?? options.workspace
+    const requested = repoArg ?? wsArg
+    for (const [label, rawVal, trimmedVal] of [
+        ['repository name', options.repo, repoArg],
+        ['workspace identifier', options.workspace, wsArg],
+    ] as const) {
+        if (
+            trimmedVal === '*' ||
+            (trimmedVal !== undefined &&
+                rawVal !== undefined &&
+                (isForbiddenProjectKey(rawVal) || hasInvalidRepoPathSegments(rawVal)))
+        ) {
+            throw new Error(
+                trimmedVal === '*'
+                    ? "Wildcard '*' is not supported for admin repo-map. Pass a concrete repository name."
+                    : `Invalid ${label} '${trimmedVal}' for admin repo-map.`
+            )
+        }
+    }
+    return { repoArg, wsArg, rawRequested, requested }
+}
+
 export function resolveCliRepoTarget(
     options: RepoMapCliOptions,
     serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions']
 ): { workspaceId: string; projectNumber?: number | undefined; repoPath: string } {
-    const repoArg = options.repo?.trim()
-    const wsArg = options.workspace?.trim()
-    if (repoArg === '') {
-        throw new Error("Invalid --repo '': expected a non-empty repository name.")
-    }
-    if (wsArg === '') {
-        throw new Error("Invalid --workspace '': expected a non-empty workspace identifier.")
-    }
+    const { repoArg, wsArg, requested } = normalizeCliRepoAndWorkspaceOptions(options)
     const registry = serverOptions.projectRegistry
-    if (
-        repoArg !== undefined &&
-        wsArg !== undefined &&
-        !sameWorkspaceScope(repoArg, wsArg, registry)
-    ) {
+    if (repoArg !== undefined && wsArg !== undefined && !sameWorkspaceScope(repoArg, wsArg, registry)) {
         throw new Error(`Conflicting --repo '${repoArg}' and --workspace '${wsArg}' options.`)
-    }
-    const requested = repoArg ?? wsArg
-    if (requested === '*' || (requested !== undefined && isForbiddenProjectKey(requested))) {
-        throw new Error(
-            requested === '*'
-                ? "Wildcard '*' is not supported for admin repo-map. Pass a concrete repository name."
-                : `Invalid repository name '${requested}' for admin repo-map.`
-        )
     }
 
     if (requested !== undefined && requested !== '') {
@@ -191,39 +223,57 @@ export function resolveCliRepoTarget(
     return resolveDefaultCliRepoTarget(serverOptions, options.defaultProject)
 }
 
-export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
-    if (options.path?.trim() === '') {
-        process.stderr.write("Repo map failed: Invalid --path '': expected a non-empty relative subpath.\n")
-        process.exit(1)
+function validateCliRepoMapBounds(options: RepoMapCliOptions): {
+    depth: number
+    maxEntries: number
+    subpath: string | undefined
+} {
+    let subpath: string | undefined
+    if (options.path !== undefined) {
+        if (options.path.trim() === '') {
+            process.stderr.write("Repo map failed: Invalid --path '': expected a non-empty relative subpath.\n")
+            process.exit(1)
+        }
+        const pathCheck = validateRelativeSegments(options.path)
+        if (pathCheck.kind === 'error') {
+            process.stderr.write(`Repo map failed: ${formatCliError(pathCheck.error)}\n`)
+            process.exit(1)
+        }
+        subpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
     }
     const depth = options.depth ?? DEFAULT_REPO_MAP_DEPTH
-    if (depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
+    if (!Number.isSafeInteger(depth) || depth < MIN_REPO_MAP_DEPTH || depth > MAX_REPO_MAP_DEPTH) {
         process.stderr.write(
             `Repo map failed: Invalid --depth '${String(depth)}'. Expected integer between ${String(MIN_REPO_MAP_DEPTH)} and ${String(MAX_REPO_MAP_DEPTH)}.\n`
         )
         process.exit(1)
     }
     const maxEntries = options.maxEntries ?? DEFAULT_REPO_MAP_MAX_ENTRIES
-    if (maxEntries < MIN_REPO_MAP_MAX_ENTRIES || maxEntries > MAX_REPO_MAP_MAX_ENTRIES) {
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < MIN_REPO_MAP_MAX_ENTRIES || maxEntries > MAX_REPO_MAP_MAX_ENTRIES) {
         process.stderr.write(
             `Repo map failed: Invalid --max-entries '${String(maxEntries)}'. Expected integer between ${String(MIN_REPO_MAP_MAX_ENTRIES)} and ${String(MAX_REPO_MAP_MAX_ENTRIES)}.\n`
         )
         process.exit(1)
     }
+    return { depth, maxEntries, subpath }
+}
+
+export async function repoMapAction(options: RepoMapCliOptions, command: Command): Promise<void> {
+    const { depth, maxEntries, subpath } = validateCliRepoMapBounds(options)
 
     const includeGit = options.git !== false
     const includeAnchors = options.anchors !== false
-    const { serverOptions } = resolveCliServerOptions(options, command)
+    const { serverOptions, dumpConfigPayload, teamDb } = resolveCliServerOptions(options, command)
     if (options.dumpConfig === true) {
         const { dumpConfigAndExit } = await import('../dump-config.js')
-        dumpConfigAndExit(serverOptions)
+        dumpConfigAndExit(dumpConfigPayload ?? serverOptions)
     }
     let db: Awaited<ReturnType<typeof getDb>>['db'] | undefined
     let exitCode = 0
     try {
         const target = resolveCliRepoTarget(options, serverOptions)
         if (includeAnchors) {
-            const opened = await getDb(options, command)
+            const opened = await getDb(options, command, { preResolved: { serverOptions, teamDb } })
             db = opened.db
         }
         const anchors =
@@ -235,7 +285,7 @@ export async function repoMapAction(options: RepoMapCliOptions, command: Command
             workspaceId: target.workspaceId,
             repoPath: target.repoPath,
             options: {
-                subpath: options.path?.trim(),
+                subpath,
                 depth,
                 maxEntries,
                 includeGit,

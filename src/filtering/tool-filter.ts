@@ -282,7 +282,7 @@ export function getFilterSummary(filterConfig: ToolFilterConfig): string {
     const enabled = filterConfig.enabledTools.size
     const { reduction } = calculateTokenSavings(total, enabled)
 
-    return `${enabled}/${total} tools enabled (${reduction.toFixed(0)}% reduction)`
+    return `${String(enabled)}/${String(total)} tools enabled (${reduction.toFixed(0)}% reduction)`
 }
 
 const READONLY_REGISTRATION_EXEMPT = new Set<string>(ALWAYS_ENABLED_TOOLS)
@@ -353,6 +353,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'update_github_milestone',
     'delete_github_milestone',
     'check_entry_staleness',
+    'record_audit_run',
     'team_create_entry',
     'team_update_entry',
     'team_delete_entry',

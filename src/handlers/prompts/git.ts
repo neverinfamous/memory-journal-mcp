@@ -23,14 +23,14 @@ const COMMIT_INVOCATION_BODY = `Stage your changes and commit. Use the bundled \
 
 **\`memory-journal-mcp commit\` CLI Reference:**
 \`\`\`bash
-memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> --confidence <0.0-1.0> --validation <passed|none|failed> --add <path> [--add <path2>] [--no-history | --history "<summary>" | --history-file <path>] [--journal]
+memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> [--confidence <0.0-1.0>] [--validation <passed|none|failed>] --add <path> [--add <path2>] [--no-history | --history "<summary>" | --history-file <path>] [--journal]
 \`\`\`
 
 Key flags:
 - \`--msg\` / \`-m\` / \`--message\` **(Required)**: Conventional commit subject (\`type(scope): subject\`). Also accepted as the first positional argument.
 - \`--impact <0.0-1.0>\` **(Required)**: Blast radius score. Must be provided explicitly (no default).
-- \`--confidence <0.0-1.0>\` **(Required)**: Verification rigor score. Must be provided explicitly (no default; \`--trust\` is deprecated).
-- \`--validation <passed|none|failed>\` **(Required)**: Validation outcome (\`passed\`, \`none\`, or \`failed\`; aliases \`pass\`→\`passed\`, \`fail\`→\`failed\`, \`skip\`→\`none\`). Distinct from this prompt's \`validation\` parameter (\`lint\` / \`none\` / \`full\`).
+- \`--confidence <0.0-1.0>\` *(Optional)*: Verification rigor score (\`--trust\` is a deprecated alias). When omitted, \`memory-journal-mcp commit\` automatically computes audit-driven dynamic trust from \`audit_runs\` + staged SHA-ancestry freshness (\`0.25\` baseline/new-file fallback, \`+1\` pending edit decay, \`0.00\` on \`--validation failed\` or open Critical findings).
+- \`--validation <passed|none|failed>\` *(Optional, default: \`passed\`)*: Validation outcome (\`passed\`, \`none\`, or \`failed\`; aliases \`pass\`→\`passed\`, \`fail\`→\`failed\`, \`skip\`→\`none\`). Distinct from this prompt's \`validation\` parameter (\`lint\` / \`none\` / \`full\`).
 - \`--add <path>\`: Explicit file path to stage (repeatable, or pass as additional positional arguments after the subject).
 - \`--history "<text>"\` / \`--history-file <path>\` / \`--no-history\`: Narrative for the \`History-Entry\` trailer and journal body. For multi-line text, write to a temp file outside the repo and pass \`--history-file\`; pass \`--no-history\` on trivial changes to avoid missing-history warnings.
 - \`--journal\`: Create an automated \`commit-narrative\` journal entry with committed file \`anchors\` and \`auto_link: true\` (\`workspace_id\` and \`project_number\` auto-resolve from config/CWD).
@@ -39,11 +39,12 @@ Key flags:
 
 **Scoring Guide (CRITICAL: Do NOT rubber-stamp 1.0!):**
 - \`--impact\`: \`0.1-0.2\` (trivial docs/chores) | \`0.3-0.5\` (standard fixes/features) | \`0.6-0.8\` (cross-module features) | \`0.9-1.0\` (core architecture/breaking/security)
-- \`--confidence\`:
-  - \`0.3-0.5\`: Unverified, experimental, or complex changes without tests (\`--validation none\`).
-  - \`0.6-0.8\`: Standard changes where lint/typecheck passed (prompt \`validation=lint\`, \`--validation passed\`) but full tests/E2E were skipped.
-  - \`0.9-1.0\`: Rigorously verified with full checks/tests (prompt \`validation=full\`, \`--validation passed\`) or trivial edits (e.g., typo fixes).
-- \`--validation\`: \`passed\` (gates ran and passed), \`none\` (gates intentionally skipped, e.g. \`quickcommit\` or prompt \`validation=none\`), or \`failed\` (gates failed).`
+- \`--confidence\` *(omit to auto-compute from \`audit_runs\`; pass manually only when overriding)*:
+  - \`0.0\`: Failed validation or open Critical findings (\`--validation failed\`).
+  - \`0.25\`: Unaudited baseline, brand-new un-audited files, or skipped validation (\`--validation none\`).
+  - \`0.6-0.8\`: Partially audited or decayed modules where targeted lint/typecheck passed (\`--validation passed\`).
+  - \`0.85-1.0\`: Converged Big Four + \`audit_profile\` modules verified with passing mechanical gates (\`--validation passed\`; never inflate unaudited typo/chore edits to \`1.0\`).
+- \`--validation\`: \`passed\` (default; gates ran and passed), \`none\` (gates intentionally skipped, e.g. \`quickcommit\` or prompt \`validation=none\`), or \`failed\` (gates failed).`
 
 const JOURNAL_ENTRY_BODY = `For substantive changes (impact > 0.4), ensure a journal entry is created:
 - **Primary:** Pass \`--journal\` (and \`--session-id <id>\` / \`--relate <id>:<type>\` when applicable) to \`memory-journal-mcp commit\` to automate journal creation, file \`anchors\`, and heuristic linking.

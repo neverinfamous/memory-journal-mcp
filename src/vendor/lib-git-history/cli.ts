@@ -33,6 +33,7 @@ export const CLI_OPTIONS = {
     format: { type: 'string', short: 'f' },
     summary: { type: 'boolean' },
     stats: { type: 'boolean' },
+    'files-only': { type: 'boolean' },
     all: { type: 'boolean' },
     'patch-search': { type: 'string', short: 'G' },
     pickaxe: { type: 'string', short: 'S' },
@@ -47,7 +48,7 @@ export const CLI_OPTIONS = {
     'package-version': { type: 'boolean' },
     'stream-to-file': { type: 'string' },
     uncommitted: { type: 'boolean' },
-    cwd: { type: 'string' },
+    cwd: { type: 'string', multiple: true },
   } as const;
 
 const STRING_CLI_OPTIONS = new Set<string>(
@@ -98,14 +99,25 @@ function assignValidatedStrings(values: ParsedCliValues, out: CliArgs): void {
   const mailmapVal = parseNonBlankArg(values.mailmap, 'mailmap');
   const slackMapVal = parseNonBlankArg(values['slack-map'], 'slack-map');
   const streamFileVal = parseNonBlankArg(values['stream-to-file'], 'stream-to-file');
-  const cwdVal = parseNonBlankArg(values.cwd, 'cwd');
+  const rawCwds = values.cwd;
+  if (rawCwds !== undefined && rawCwds.length > 0) {
+    if (rawCwds.length > 64) throw new Error('Exceeded maximum of 64 --cwd values');
+    const validatedCwds: string[] = [];
+    for (const rawCwd of rawCwds) {
+      const parsed = parseNonBlankArg(rawCwd, 'cwd');
+      if (parsed !== undefined) validatedCwds.push(parsed);
+    }
+    if (validatedCwds.length > 0 && validatedCwds[0] !== undefined) {
+      out.cwd = validatedCwds[0];
+      if (validatedCwds.length > 1) out.cwds = validatedCwds;
+    }
+  }
   if (pathVal !== undefined) out.path = pathVal;
   if (rangeVal !== undefined) out.range = rangeVal;
   if (formatVal !== undefined) out.format = formatVal;
   if (mailmapVal !== undefined) out.mailmap = mailmapVal;
   if (slackMapVal !== undefined) out['slack-map'] = slackMapVal;
   if (streamFileVal !== undefined) out['stream-to-file'] = streamFileVal;
-  if (cwdVal !== undefined) out.cwd = cwdVal;
   const authorVal = parseSafeStringArg(values.author, 'author');
   const searchVal = parseSafeStringArg(values.search, 'search');
   const grepVal = parseSafeStringArg(values.grep, 'grep');
@@ -156,12 +168,22 @@ function validateCliValues(values: ParsedCliValues): CliArgs {
   if (values['changelog-only'] !== undefined) out['changelog-only'] = values['changelog-only'];
   if (values.summary !== undefined) out.summary = values.summary;
   if (values.stats !== undefined) out.stats = values.stats;
+  if (values['files-only'] !== undefined) out['files-only'] = values['files-only'];
   if (values.all !== undefined) out.all = values.all;
   if (values.reverse !== undefined) out.reverse = values.reverse;
   if (values['no-body'] !== undefined) out['no-body'] = values['no-body'];
   if (values.cache !== undefined) out.cache = values.cache;
   if (values['package-version'] !== undefined) out['package-version'] = values['package-version'];
   if (values.uncommitted !== undefined) out.uncommitted = values.uncommitted;
+  if (out.cwds && out.cwds.length > 1 && !out.uncommitted) {
+    throw new Error('Multiple --cwd flags are only supported with --uncommitted.');
+  }
+  if (out['files-only'] && !out.uncommitted) {
+    throw new Error('--files-only is only supported with --uncommitted.');
+  }
+  if (out.search && out.grep) {
+    throw new Error('Cannot combine --search and --grep; use one or the other.');
+  }
   return out;
 }
 
@@ -192,9 +214,6 @@ export function parseArguments(): CliArgs {
     if (values.after !== undefined) parseSafeStringArg(values.after, 'after');
     if (values.before && !values.until) values.until = values.before;
     if (values.after && !values.since) values.since = values.after;
-
-    delete values.before;
-    delete values.after;
     if (typeof values.format === 'string') {
       values.format = values.format.replace(/^["']|["']$/g, '');
     }
@@ -249,6 +268,7 @@ ${pc.bold('Content & Formatting Options:')}
   -f, --format <fmt>       Output format: json (default), json-array, markdown, slack, or custom script path
   --summary                Output summary metadata only (omits bodies, files, patches)
   --stats                  Output summary metadata plus file stats (omits bodies, patches)
+  --files-only             With --uncommitted, list changed/untracked file paths without numstat or untracked line counts
   --no-body                Omit commit bodies from output
   --include-patch          Include full patch diff strings in output
   --jsonl                  Output as JSON Lines format
@@ -269,7 +289,7 @@ ${pc.bold('Integration Options:')}
   --mailmap <file>         Use a specific mailmap file for author normalization
   --slack-map <file>       Path to JSON map translating authors to Slack IDs
   --package-version        Include the package.json version in the output metadata
-  --cwd <path>             Target repository working directory
+  --cwd <path>             Target repository working directory (repeatable with --uncommitted for concurrent multi-repo checks)
   --stream-to-file <file>  Stream JSON output directly to a file instead of stdout
   --cache                  Enable local SQLite caching of processed commits
   -h, --help               Show this help message

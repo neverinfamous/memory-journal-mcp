@@ -5,7 +5,7 @@
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import type { JournalEntry } from '../../types/index.js'
 import { parseSessionCommitContext } from '../../types/auto-context.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import {
     getGitHubIntegration,
     type GitHubIntegration,
@@ -41,7 +41,11 @@ export function resolveProjectScope(
     context: ResourceContext,
     projectNumber: number
 ): { workspaceId: string; cwd?: string; repoPath?: string; hasRegistry: boolean; hint?: string } {
-    const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const fallbackCwd = context.runtime?.networkTransport === true ? undefined : process.cwd()
     if (registry !== undefined && Object.keys(registry).length > 0) {
         const matches = Object.entries(registry).filter(

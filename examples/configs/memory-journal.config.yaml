@@ -22,6 +22,9 @@ projectRegistry:
   my-repo:
     path: /path/to/projects/my-repo
     project_number: 1
+    # Optional supplementary/domain audit slugs weighted into the 0.20 supplementary trust tier (default: ["doc-audit"])
+    audit_profile:
+      - doc-audit
   other-repo:
     path: /path/to/projects/other-repo
     project_number: 2

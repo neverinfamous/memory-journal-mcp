@@ -16,6 +16,7 @@ import {
     missingTeamProjectNumberError,
     resolveTeamProjectNumber,
 } from './helpers.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 import {
     TeamGetStatisticsSchema,
     TeamGetStatisticsSchemaMcp,
@@ -28,10 +29,7 @@ import {
     TeamCollaborationMatrixOutputSchema,
 } from './schemas.js'
 
-// Named constants (magic value extraction)
 const INACTIVE_THRESHOLD_DAYS = 7
-
-// Tool Definitions
 
 function executeTeamGetStatistics(
     teamDb: NonNullable<ToolContext['teamDb']>,
@@ -40,7 +38,7 @@ function executeTeamGetStatistics(
 ): unknown {
     const { group_by, project_number, workspace_id } = TeamGetStatisticsSchema.parse(params ?? {})
     const wsId = resolveWorkspaceId(workspace_id, project_number, context.config)
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, project_number, workspace_id) ?? undefined
@@ -88,7 +86,7 @@ function executeTeamGetCrossProjectInsights(
         throw new ValidationError('start_date cannot be after end_date')
     }
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const alignedProject =
         resolveTeamProjectNumber(context, wsId, input.project_number, input.workspace_id) ??
@@ -155,7 +153,7 @@ function executeTeamGetCollaborationMatrix(
     const { period, limit, project_number, workspace_id } =
         TeamCollaborationMatrixSchema.parse(params ?? {})
     const workspaceId = resolveWorkspaceId(workspace_id, project_number, context.config)
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const projectNumber =
         resolveTeamProjectNumber(context, workspaceId, project_number, workspace_id) ?? undefined
@@ -206,12 +204,7 @@ export function getTeamAnalyticsTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamGetStatisticsSchemaMcp,
             outputSchema: TeamStatisticsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -223,18 +216,13 @@ export function getTeamAnalyticsTools(context: ToolContext): ToolDefinition[] {
         },
         {
             name: 'team_get_cross_project_insights',
-            title: 'Team Cross-Project Insights',
+            title: 'Get Team Cross-Project Insights',
             description:
                 'Analyze patterns across all GitHub Projects tracked in team entries. Use for architecture planning. Requires TEAM_DB_PATH.',
             group: 'team',
             inputSchema: TeamCrossProjectInsightsSchemaMcp,
             outputSchema: TeamCrossProjectInsightsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -252,12 +240,7 @@ export function getTeamAnalyticsTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamCollaborationMatrixSchemaMcp,
             outputSchema: TeamCollaborationMatrixOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

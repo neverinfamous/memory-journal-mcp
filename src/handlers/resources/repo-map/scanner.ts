@@ -10,8 +10,10 @@ import * as path from 'node:path'
 
 import type { CodeMapSummary } from './types.js'
 
-const CONTROL_CHAR_RE = /\p{Cc}/u
+const DISALLOWED_SUBPATH_CHAR_RE = /\p{Cc}|[^\S ]/u
 const WIN_DRIVE_RE = /^[A-Za-z]:/
+const WIN_RESERVED_DEVICE_RE =
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(?:[ \t]*(?:\.[\s\S]*)?)?$/i
 
 export const NAME_COLLATOR = new Intl.Collator('en')
 
@@ -53,12 +55,15 @@ export const IGNORED_DIR_NAMES = new Set([
     '.terraform',
 ])
 
+const OS_JUNK_FILE_NAMES = new Set(['.ds_store', 'thumbs.db'])
 const SECRET_EXACT_NAMES = new Set([
     '.env',
     'secrets.env',
     '.dev.vars',
     'mcp_config.json',
+    'cursor-mcp.json',
     'memory-journal.config.json',
+    'memory-journal-config.json',
     'credentials.json',
     '.npmrc',
     '.netrc',
@@ -73,25 +78,102 @@ const SECRET_EXACT_NAMES = new Set([
     'id_dsa',
 ])
 
-const SAFE_ENV_TEMPLATE_RE = /^\.(?:env|dev\.vars)\.(?:example|sample|template)$/i
-const SAFE_MCP_CONFIG_TEMPLATE_RE = /^mcp_config[._-](?:example|sample|template)\.json$/i
-const SECRET_MCP_CONFIG_RE = /^mcp_config(?:[._-].+)?\.json$/i
-const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/i
-const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./i
-const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^\r\n]*)/i
-const CODE_MAP_H2_RE = /^##\s+(.+)$/gm
+const SAFE_ENV_TEMPLATE_RE = /^\.(?:env|dev\.vars)\.(?:example|sample|template)$/
+const SAFE_SECRET_CONFIG_TEMPLATE_RE =
+    /^(?:mcp_config|cursor-mcp|memory-journal[.-]config)[._-](?:example|sample|template)\.json$/
+const SECRET_CONFIG_JSON_RE =
+    /^(?:mcp_config|cursor-mcp|memory-journal[.-]config)(?:[._-][^/\\]+)?\.json$/
+const SECRET_EXT_RE = /\.(?:pem|key|p12|pfx|jks|keystore|tfvars)$/
+const SECRET_KEY_PREFIX_RE = /^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)\./
+const CODE_MAP_UPDATED_RE = /Last updated:[ \t]*([^ \t\r\n][^\r\n]*)?/i
+const CODE_MAP_H2_RE = /^##[ \t]+([^ \t\r\n][^\r\n]*)$/gm
+
+export function trimTrailingSlashes(value: string): string {
+    let end = value.length
+    while (end > 0 && value.charCodeAt(end - 1) === 0x2f) {
+        end -= 1
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
+export function trimLeadingAndTrailingSlashes(value: string): string {
+    let start = 0
+    while (start < value.length && value.charCodeAt(start) === 0x2f) {
+        start += 1
+    }
+    let end = value.length
+    while (end > start && value.charCodeAt(end - 1) === 0x2f) {
+        end -= 1
+    }
+    return start === 0 && end === value.length ? value : value.slice(start, end)
+}
+
+function trimTrailingDotsAndSpaces(value: string): string {
+    let end = value.length
+    while (end > 0) {
+        const ch = value.charCodeAt(end - 1)
+        if (ch !== 0x2e && ch !== 0x20) break
+        end -= 1
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
+function isAsciiDigits(value: string): boolean {
+    if (value.length === 0) return false
+    for (let i = 0; i < value.length; i += 1) {
+        const ch = value.charCodeAt(i)
+        if (ch < 0x30 || ch > 0x39) return false
+    }
+    return true
+}
+
+function isBackupToken(token: string): boolean {
+    return token === 'bak' || token === 'backup'
+}
+
+function stripTrailingBackupTokens(value: string): string {
+    let cur = trimTrailingDotsAndSpaces(value)
+    while (cur.length > 0) {
+        const lastDot = cur.lastIndexOf('.')
+        if (lastDot <= 0) break
+        const tail = cur.slice(lastDot + 1)
+        if (isBackupToken(tail)) {
+            cur = trimTrailingDotsAndSpaces(cur.slice(0, lastDot))
+            continue
+        }
+        if (!isAsciiDigits(tail)) break
+        const prefix = cur.slice(0, lastDot)
+        const prevDot = prefix.lastIndexOf('.')
+        if (prevDot <= 0 || !isBackupToken(prefix.slice(prevDot + 1))) break
+        cur = trimTrailingDotsAndSpaces(prefix.slice(0, prevDot))
+    }
+    return cur
+}
+
+function normalizeSecretCandidateName(fileName: string): string {
+    const stripped = stripTrailingBackupTokens(fileName.toLowerCase())
+    const extDot = stripped.lastIndexOf('.')
+    if (extDot <= 0 || extDot >= stripped.length - 1) return stripped
+    const stem = stripped.slice(0, extDot)
+    const strippedStem = stripTrailingBackupTokens(stem)
+    if (strippedStem.length === 0 || strippedStem === stem) return stripped
+    return `${strippedStem}${stripped.slice(extDot)}`
+}
+
+export function isOsJunkFileName(fileName: string): boolean {
+    return OS_JUNK_FILE_NAMES.has(trimTrailingDotsAndSpaces(fileName.toLowerCase()))
+}
 
 export function isSecretFileName(fileName: string): boolean {
-    const lower = fileName.toLowerCase()
+    const lower = normalizeSecretCandidateName(fileName)
     if (SAFE_ENV_TEMPLATE_RE.test(lower)) return false
-    if (SAFE_MCP_CONFIG_TEMPLATE_RE.test(lower)) return false
+    if (SAFE_SECRET_CONFIG_TEMPLATE_RE.test(lower)) return false
     if (SECRET_EXACT_NAMES.has(lower)) return true
     if (lower.startsWith('.env.') || lower.startsWith('.dev.vars.')) return true
     if (lower.endsWith('.secrets.env')) return true
-    if (SECRET_MCP_CONFIG_RE.test(lower)) return true
+    if (SECRET_CONFIG_JSON_RE.test(lower)) return true
     if (SECRET_EXT_RE.test(lower)) return true
-    if (SECRET_KEY_PREFIX_RE.test(lower)) return true
-    return false
+    return SECRET_KEY_PREFIX_RE.test(lower)
 }
 
 export function isIgnoredRelPath(relPosix: string): boolean {
@@ -126,10 +208,12 @@ export function validateRelativeSegments(
     | { kind: 'error'; error: string }
     | { kind: 'segments'; normalized: string; segments: string[] } {
     if (rawSubpath === undefined || rawSubpath === '') return { kind: 'root' }
-    const trimmed = rawSubpath.trim()
+    if (DISALLOWED_SUBPATH_CHAR_RE.test(rawSubpath)) {
+        return { kind: 'error', error: 'Invalid path parameter: must be a relative repository subpath.' }
+    }
+    const trimmed = rawSubpath.replace(/^ +/, '')
     if (trimmed === '' || trimmed === '.' || trimmed === './') return { kind: 'root' }
     if (
-        CONTROL_CHAR_RE.test(trimmed) ||
         trimmed.startsWith('/') ||
         trimmed.startsWith('\\') ||
         WIN_DRIVE_RE.test(trimmed) ||
@@ -137,13 +221,19 @@ export function validateRelativeSegments(
     ) {
         return { kind: 'error', error: 'Invalid path parameter: must be a relative repository subpath.' }
     }
-    const normalized = trimmed.replace(/\\/g, '/').replace(/\/+$/g, '')
+    const normalized = trimTrailingSlashes(trimmed.replace(/\\/g, '/'))
     const segments = normalized.split('/')
     for (const seg of segments) {
         if (seg === '' || seg === '.' || seg === '..') {
             return {
                 kind: 'error',
                 error: 'Invalid path parameter: traversal or empty path segment rejected.',
+            }
+        }
+        if (/[. ]$/.test(seg) || WIN_RESERVED_DEVICE_RE.test(seg)) {
+            return {
+                kind: 'error',
+                error: 'Invalid path parameter: reserved device name or trailing dot/space segment rejected.',
             }
         }
     }

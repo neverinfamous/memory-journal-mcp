@@ -1,7 +1,5 @@
 /**
  * Tool Argument Interception, Normalization & Instrumentation Helpers
- *
- * Extracted from src/handlers/tools/index.ts to keep modules under the 500-line ceiling.
  */
 
 import { z } from 'zod'
@@ -21,7 +19,11 @@ import {
     setFallbackProjectRegistryLoader,
     setScopedProjectRegistryReader,
 } from '../../codemode/normalizers/generic-field-aliases.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import {
+    isEffectiveNetworkTransport,
+    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
+} from '../../utils/workspace-resolver.js'
 import { isRecord, isUnknownArray } from '../../utils/type-guards.js'
 import { SDK_PREPROCESSED_ARGS } from '../../server/mcp-server/tool-registration/healed-args-marker.js'
 
@@ -186,18 +188,20 @@ export function injectProjectNames(
     depth = 0,
     seen?: WeakSet<object>
 ): void {
-    if (registry === undefined || obj === undefined || obj === null || typeof obj !== 'object') {
+    if (obj === undefined || obj === null || typeof obj !== 'object') {
         return
     }
     if (depth === 0 && projectNamesInjected.has(obj)) {
         return
     }
-    const reverseMap = getReverseProjectMap(registry)
-    if (reverseMap.size > 0) {
-        const state: InjectProjectNamesState = { mutated: false, seen }
-        injectProjectNamesRecursive(obj, reverseMap, depth, state)
-        if (state.mutated) {
-            invalidateSerializedPayload(obj)
+    if (registry !== undefined) {
+        const reverseMap = getReverseProjectMap(registry)
+        if (reverseMap.size > 0) {
+            const state: InjectProjectNamesState = { mutated: false, seen }
+            injectProjectNamesRecursive(obj, reverseMap, depth, state)
+            if (state.mutated) {
+                invalidateSerializedPayload(obj)
+            }
         }
     }
     if (depth === 0) {
@@ -285,20 +289,23 @@ function invokeNonRecordIntercepted(
 function runWithOptionalContext(
     useTest: boolean,
     projectRegistry: ToolHandlerConfig['projectRegistry'],
+    forceBindNetwork: boolean,
     fn: () => Promise<unknown>
 ): Promise<unknown> {
-    const hasScopedRegistry = projectRegistry !== undefined
+    const hasScopedRegistry = projectRegistry !== undefined || forceBindNetwork
     if (!useTest && !hasScopedRegistry) return fn()
     const existing = getRequestContext()
     const needsTestDb = useTest && existing?.useTestDb !== true
+    const needsNet = forceBindNetwork && existing?.networkTransport !== true
     const needsRegistry =
         hasScopedRegistry &&
         (existing?.hasProjectRegistry !== true || existing.projectRegistry !== projectRegistry)
-    if (!needsTestDb && !needsRegistry) return fn()
+    if (!needsTestDb && !needsRegistry && !needsNet) return fn()
     return requestContextStorage.run(
         {
             ...existing,
             ...(needsTestDb ? { useTestDb: true } : {}),
+            ...(forceBindNetwork ? { networkTransport: true } : {}),
             ...(needsRegistry ? { hasProjectRegistry: true, projectRegistry } : {}),
         },
         fn
@@ -311,9 +318,15 @@ export function wrapToolHandlerWithInterceptors(
     handler: (params: unknown) => unknown,
     config?: ToolHandlerConfig
 ): (params: unknown) => Promise<unknown> {
+    const resolveReg = (): ToolHandlerConfig['projectRegistry'] =>
+        resolveEffectiveProjectRegistry(
+            config?.projectRegistry,
+            config?.runtime,
+            config?.allowedIoRoots
+        )
     const innerHandler = (args: unknown): Promise<unknown> =>
         Promise.resolve(handler(args)).then((res) => {
-            injectProjectNames(res, config?.projectRegistry)
+            injectProjectNames(res, getRequestContext()?.projectRegistry ?? resolveReg())
             return res
         })
     const metricsInstance = config?.runtime?.metrics
@@ -332,14 +345,16 @@ export function wrapToolHandlerWithInterceptors(
             : metricsWrapped(args)
 
     return async (params: unknown): Promise<unknown> => {
+        const isNet = isEffectiveNetworkTransport(config?.runtime)
+        const effReg = resolveReg()
         if (!isRecord(params)) {
-            return await runWithOptionalContext(false, config?.projectRegistry, () =>
+            return await runWithOptionalContext(false, effReg, isNet, () =>
                 invokeNonRecordIntercepted(toolName, params, innerHandler, config)
             )
         }
         const extracted = extractSafeUseTestDb(toolName, params)
         if ('errorResponse' in extracted) return extracted.errorResponse
-        return await runWithOptionalContext(extracted.useTest, config?.projectRegistry, () =>
+        return await runWithOptionalContext(extracted.useTest, effReg, isNet, () =>
             runIntercepted(extracted.cleanArgs)
         )
     }

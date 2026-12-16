@@ -1,3 +1,9 @@
+/**
+ * [BOUNDARY] Pure in-memory `resolveProjectContextWithRegistry` implementation.
+ * Must remain free of `fs`, `yaml`, `request-context`, and `registry-config-file` imports so
+ * Code Mode worker modules (`dist/worker-script.js`) bundle zero external packages or ALS bindings.
+ */
+
 import type { ToolHandlerConfig } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
 import {
@@ -13,12 +19,6 @@ import {
     type ResolutionInput,
     type ResolvedContext,
 } from './workspace-registry-match.js'
-
-/**
- * [BOUNDARY] Pure in-memory `resolveProjectContextWithRegistry` implementation.
- * Must remain free of `fs`, `yaml`, `request-context`, and `registry-config-file` imports so
- * Code Mode worker modules (`dist/worker-script.js`) bundle zero external packages or ALS bindings.
- */
 
 export type WorkspaceResolverPureConfig = Omit<ToolHandlerConfig, 'runtime'> & {
     runtime?: ToolHandlerConfig['runtime'] | null
@@ -73,8 +73,9 @@ export function parseConfiguredDefaultWs(
     config: WorkspaceResolverPureConfig | undefined
 ): string | undefined {
     if (typeof config?.defaultWorkspaceId !== 'string') return undefined
-    const trimmed = config.defaultWorkspaceId.trim()
-    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(trimmed)
+    const raw = config.defaultWorkspaceId
+    const trimmed = raw.trim()
+    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(raw)
         ? trimmed
         : undefined
 }
@@ -300,10 +301,11 @@ function getCachedCwdMatch(
 
 function createRegisteredCwdLookup(
     registry: RegistryMap,
-    runtime: WorkspaceResolverPureConfig['runtime']
+    runtime: WorkspaceResolverPureConfig['runtime'],
+    suppressCwd = false
 ): () => ResolvedContext | undefined {
     // [BOUNDARY] Over HTTP/stateless transports `process.cwd()` belongs to the host server, not the caller.
-    if (runtime?.networkTransport === true) {
+    if (suppressCwd || runtime?.networkTransport === true) {
         return (): undefined => undefined
     }
     let computed = false
@@ -328,16 +330,26 @@ function createRegisteredCwdLookup(
 export function resolveProjectContextWithRegistry(
     input: ResolutionInput,
     config?: WorkspaceResolverPureConfig,
-    fallbackRegistry?: Record<string, RegistryEntry>
+    fallbackRegistry?: Record<string, RegistryEntry>,
+    suppressCwd = false
 ): ResolvedContext {
     const registry = config?.projectRegistry ?? fallbackRegistry
+    const rawWorkspaceId = input.workspace_id
+    if (
+        typeof rawWorkspaceId === 'string' &&
+        (rawWorkspaceId.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(rawWorkspaceId))
+    ) {
+        throw new ValidationError(`Invalid workspace_id '${rawWorkspaceId.trim()}'.`, {
+            workspaceId: rawWorkspaceId,
+        })
+    }
     const trimmedWorkspaceId =
-        typeof input.workspace_id === 'string' ? input.workspace_id.trim() : undefined
+        typeof rawWorkspaceId === 'string' ? rawWorkspaceId.trim() : undefined
     if (
         trimmedWorkspaceId !== undefined &&
         trimmedWorkspaceId !== '' &&
         trimmedWorkspaceId !== '*' &&
-        isForbiddenProjectKey(trimmedWorkspaceId)
+        isForbiddenProjectKey(rawWorkspaceId ?? trimmedWorkspaceId)
     ) {
         throw new ValidationError(`Invalid workspace_id '${trimmedWorkspaceId}'.`, {
             workspaceId: trimmedWorkspaceId,
@@ -348,7 +360,7 @@ export function resolveProjectContextWithRegistry(
             ? undefined
             : trimmedWorkspaceId
 
-    const getRegisteredCwd = createRegisteredCwdLookup(registry, config?.runtime)
+    const getRegisteredCwd = createRegisteredCwdLookup(registry, config?.runtime, suppressCwd)
 
     if (sanitizedWorkspaceId !== undefined) {
         return (

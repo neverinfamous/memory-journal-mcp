@@ -11,6 +11,7 @@ import {
 } from '../../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
 import {
+    parseAllowedResourceQuery,
     resourceProjectNumber,
     resourceWorkspace,
     withResourceTokenMeta,
@@ -32,6 +33,8 @@ import {
 
 export { skillsResource }
 
+const EMPTY_UTILITY_QUERY_KEYS = new Set<string>()
+
 export const recentResource: InternalResourceDef = {
     uri: 'memory://recent',
     name: 'Recent Entries',
@@ -40,7 +43,8 @@ export const recentResource: InternalResourceDef = {
     mimeType: 'application/json',
     icons: [ICON_CLOCK],
     annotations: withCacheHints(0, 'none', withPriority(0.8, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext): ResourceResult => {
+    handler: (uri: string, context: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://recent')
         const wsId = resourceWorkspace(context)
         const projNum = resourceProjectNumber(context, wsId)
         const { entries } = context.db.getRecentEntries(
@@ -71,7 +75,8 @@ export const significantResource: InternalResourceDef = {
     mimeType: 'application/json',
     icons: [ICON_STAR],
     annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext) => {
+    handler: (uri: string, context: ResourceContext) => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://significant')
         // Importance weights mirror importance.ts constants (significance 0.3, relationships 0.35, causal 0.2, recency 0.15)
         const wsId = resourceWorkspace(context)
         const projNum = resourceProjectNumber(context, wsId)
@@ -157,12 +162,12 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
     const cached = cachedRulesMap.get(rulesPath)
     if (cached && Date.now() - cached.timestamp < RULES_CACHE_TTL_MS) {
         const stat = await fs.promises.stat(rulesPath).catch(() => null)
-        if (stat !== null && stat.mtimeMs === cached.mtimeMs) {
+        if (stat?.mtimeMs === cached.mtimeMs) {
             cachedRulesMap.delete(rulesPath)
             cachedRulesMap.set(rulesPath, cached)
             return {
                 data: cached.content,
-                annotations: { lastModified: new Date(stat.mtimeMs).toISOString() },
+                annotations: { lastModified: new Date(cached.mtimeMs).toISOString() },
             }
         }
     }
@@ -201,7 +206,8 @@ export const rulesResource: InternalResourceDef = {
     mimeType: 'text/markdown',
     icons: [ICON_BRIEFING],
     annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
-    handler: async (_uri: string, context: ResourceContext): Promise<ResourceResult> => {
+    handler: async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://rules')
         const rawRulesPath = context.briefingConfig?.rulesFilePath ?? process.env['RULES_FILE_PATH']
         const rulesPath = rawRulesPath?.trim()
         if (!rulesPath) {
@@ -252,9 +258,10 @@ export const workflowsResource: InternalResourceDef = {
     mimeType: 'application/json',
     icons: [ICON_BRIEFING],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext): ResourceResult => {
+    handler: (uri: string, context: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://workflows')
         // Prefer briefingConfig.workflowSummary (set via CLI --workflow-summary or
-        // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in cli.ts). Fall back to env var
+        // MEMORY_JOURNAL_WORKFLOW_SUMMARY env var in src/cli/server-options-builder.ts). Fall back to env var
         // for callers that don't pass a briefingConfig (e.g., tests, direct readResource).
         const rawWorkflowSummary: string | undefined =
             context.briefingConfig?.workflowSummary ??

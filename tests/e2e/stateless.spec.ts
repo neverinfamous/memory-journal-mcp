@@ -82,6 +82,47 @@ test.describe('Stateless HTTP Mode', () => {
         expect(body).toHaveProperty('error', 'Not found')
     })
 
+    test('POST /sse and POST /messages should return 404 in stateless mode', async () => {
+        const postSse = await fetch(`${STATELESS_BASE}/sse`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        })
+        expect(postSse.status).toBe(404)
+
+        const postMessages = await fetch(`${STATELESS_BASE}/messages`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        })
+        expect(postMessages.status).toBe(404)
+    })
+
+    test('POST /mcp should accept legacy 2025-03-26 initialize in stateless mode and omit x-powered-by', async () => {
+        const response = await fetch(`${STATELESS_BASE}/mcp`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json, text/event-stream',
+                'mcp-protocol-version': '2025-03-26',
+            },
+            body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'initialize',
+                params: {
+                    protocolVersion: '2025-03-26',
+                    capabilities: {},
+                    clientInfo: { name: 'legacy-stateless-e2e', version: '1.0.0' },
+                },
+            }),
+        })
+
+        expect(response.status).toBe(200)
+        expect(response.headers.get('x-powered-by')).toBeNull()
+        await response.body?.cancel()
+    })
+
     test('/health should still work in stateless mode', async () => {
         const response = await fetch(`${STATELESS_BASE}/health`)
         expect(response.status).toBe(200)

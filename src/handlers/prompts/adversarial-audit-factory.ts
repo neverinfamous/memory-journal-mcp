@@ -22,7 +22,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-10-audit-pass172'
+export const AUDIT_PROMPT_REVISION = '2026-12-15-audit-pass179'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -44,7 +44,7 @@ ${label}: ${target}
 
 If the ${labelLower} is '${placeholder}', determine it from the user's request. If the user hasn't specified a ${targetKind}, ask them for it now.
 
-This prompt is shared by every project. ${actionVerb} the repository the user named. Do not assume that repository is memory-journal-mcp, and do not copy this server's directory layout, commit script, or parameter-normalizer filenames onto a different codebase. Discover those in the ${labelLower}.
+This prompt is shared by every project. ${actionVerb} the repository the user named. Do not assume it is memory-journal-mcp or copy this server's directory layout, commit script, or normalizer filenames onto another codebase; discover them in the ${labelLower}.
 
 If \`memory://briefing/{repo}\` cannot be read, continue the audit (and use \`memory://agent-context/{repo}\` rather than bare \`memory://agent-id\` for mid-task recovery in multi-project setups). Bind \`workspace_id\` and \`project_number\` only from the registry entry for the repository the user named. If that pair is missing, do not call \`create_entry\` or \`mj.core.createEntry\`. Record the resource failure.`
 }
@@ -98,7 +98,8 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
                 parsed.workspace_id,
                 parsed.project_number,
                 briefingConfig,
-                parsed.target
+                parsed.target,
+                runtime
             )
             const target = sanitizePromptTarget(parsed.target ?? '{target}')
             const copilotInstruction = buildCopilotStep(
@@ -148,9 +149,16 @@ ${priorAuditSection}`
 }
 
 export function buildClosedLoopProposalGuidance(promptName: string): string {
-    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Reflect on concrete blind spots, false-positive traps, or workflow/diagnostic friction noticed during this run and include a concise **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or explicitly state \`None needed\` when clean) for portable refinements to \`${promptName}\` or \`memory://help/audit/{lang}\` (strictly 100% repo-neutral failure classes only — NEVER append repo-specific symbol names, internal filenames, or one-off fix histories; no machine-local paths or host-specific tool names; note \`AUDIT_PROMPT_REVISION\` and prompt-test updates when applied). **Shift-Left Graduation First**: whenever a recurring defect class can be caught mechanically (ESLint AST rule, Ruff rule, \`PSScriptAnalyzer\` rule, \`golangci-lint\`/\`govulncheck\`, \`cargo clippy\`/\`cargo-deny\`, lifecycle/\`PreToolUse\` hook, schema/type check, or unit invariant test), propose graduating it into mechanical enforcement and pruning redundant prompt prose instead of lengthening the audit prompt. When invoked from a workspace starter prompt, companion skill, or scheduled automation, emit paired **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness-specific invariants to the target repository's \`AGENTS.md\` or invoking starter prompt.`
+    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Log blind spots, false-positive traps, or tooling friction and include a **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or \`None needed\`) for \`${promptName}\` or \`memory://help/audit/{lang}\` (100% repo-neutral failure classes only — NEVER append repo-specific symbol names, internal filenames, fix histories, machine-local paths, or host tool names; bump \`AUDIT_PROMPT_REVISION\` and prompt tests when applied). **Shift-Left Graduation First**: when enforceable mechanically (ESLint/Ruff/\`PSScriptAnalyzer\`/\`golangci-lint\`/\`govulncheck\`/\`cargo clippy\`/\`cargo-deny\`, \`PreToolUse\` hook, schema/type check, or invariant test), graduate it and prune prose instead of lengthening the prompt. Emit **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness invariants to \`AGENTS.md\` or the starter prompt.`
 }
 
 export function buildClosedLoopApplySentence(): string {
-    return 'At the end of the run, apply any user-approved `AP*`/`SP*` self-improvements to the canonical prompt (updating `AUDIT_PROMPT_REVISION` and prompt tests, then rebuilding/restarting the targeted MCP server if prompt handlers changed) and to any approved invoking starter prompt, companion skill, or automation.'
+    return 'At wrap-up, apply any user-approved `AP*`/`SP*` self-improvements (bumping `AUDIT_PROMPT_REVISION` and prompt tests, rebuilding/restarting the MCP server if prompt handlers changed) and approved starter prompt or companion skill updates.'
+}
+
+export function buildAuditCommitAndRunStep(
+    stepNumber: number,
+    auditKind: 'code-quality' | 'performance' | 'security'
+): string {
+    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). Do not add an audit plan file to the repository. On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`0\` open for \`passed\`/\`converged\`], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
 }

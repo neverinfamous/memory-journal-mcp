@@ -68,7 +68,7 @@ export function createPropagateContextMiddleware(
     stateless = false,
     getDefaultRequestContext?: () => Pick<
         RequestContext,
-        'agentHealing' | 'hasProjectRegistry' | 'projectRegistry'
+        'agentHealing' | 'hasProjectRegistry' | 'projectRegistry' | 'networkTransport'
     >
 ): RequestHandler {
     return (req: AuthRequest, _res, next) => {
@@ -91,6 +91,7 @@ export function createPropagateContextMiddleware(
                               projectRegistry: defaults.projectRegistry,
                           }
                         : {}),
+                    networkTransport: existing?.networkTransport ?? defaults?.networkTransport ?? true,
                     ip,
                     ...(sessionId !== undefined && sessionId !== '' ? { sessionId } : {}),
                     ...(stateless && existing?.ephemeralSessionProject === undefined
@@ -102,15 +103,15 @@ export function createPropagateContextMiddleware(
         }
 
         if (tokenClaims !== undefined && tokenClaims !== null) {
-            runWithReqCtx(() =>
+            runWithReqCtx(() => {
                 propagateCtx(
                     { authenticated: true, claims: tokenClaims, scopes: tokenClaims.scopes },
                     next
                 )
-            )
+            })
         } else if (isRecord(rawAuth)) {
             const normalizedClaims = extractNormalizedAuthClaims(rawAuth)
-            runWithReqCtx(() =>
+            runWithReqCtx(() => {
                 propagateCtx(
                     {
                         authenticated: true,
@@ -119,7 +120,7 @@ export function createPropagateContextMiddleware(
                     },
                     next
                 )
-            )
+            })
         } else {
             runWithReqCtx(next)
         }

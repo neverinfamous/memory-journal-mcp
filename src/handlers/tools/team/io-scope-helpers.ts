@@ -1,6 +1,5 @@
 /**
  * Scope and external-file helpers for Team IO Tools (`team_import_markdown`, `team_import_external`).
- * Extracted from `io-tools.ts` to keep the main tool definition module well under the 500-line ceiling.
  */
 
 import * as fs from 'node:fs/promises'
@@ -24,6 +23,7 @@ import {
 } from '../../../utils/security-utils.js'
 import { convertFile, exportEntriesToMarkdown } from '../../../markdown/index.js'
 import type { ExportableEntry, ParsedFile, SourceFormat } from '../../../markdown/index.js'
+import { assertAbsoluteIoPathOnNetworkTransport } from '../io/io-shared.js'
 import { MAX_IMPORT_FILE_BYTES } from '../io/tools.js'
 
 const FILENAME_COLLATOR = new Intl.Collator()
@@ -50,10 +50,10 @@ function createStrictDirPathSchema(fieldName: 'output_dir' | 'source_dir'): z.Zo
         .min(1)
         .max(500)
         .refine((v) => v.trim().length > 0, {
-            message: `${fieldName} cannot be empty or whitespace.`,
+            error: `${fieldName} cannot be empty or whitespace.`,
         })
         .refine((v) => !DIR_CONTROL_CHAR_RE.test(v), {
-            message: `${fieldName} cannot contain control or line-separator characters.`,
+            error: `${fieldName} cannot contain control or line-separator characters.`,
         })
 }
 
@@ -116,6 +116,7 @@ export async function executeTeamExportMarkdown(
         }
     }
     const hasExplicitWs = input.workspace_id !== undefined && input.workspace_id.trim() !== ''
+    assertAbsoluteIoPathOnNetworkTransport(input.output_dir, 'output_dir', context.config)
     const dirMatch =
         !hasExplicitWs && input.project_number === undefined
             ? resolveWorkspaceFromFilePath(input.output_dir, context.config)
@@ -216,13 +217,14 @@ export function resolveTeamImportScope(
     projectNumber: number | undefined
     lockedWsId: string | undefined
 } {
+    assertAbsoluteIoPathOnNetworkTransport(sourceDir, 'source_dir', context.config)
     const trimmedWs = explicitWs?.trim()
     const hasExplicitWs = trimmedWs !== undefined && trimmedWs !== '' && trimmedWs !== '*'
     const dirMatch =
         !hasExplicitWs && explicitPn === undefined
             ? resolveWorkspaceFromFilePath(sourceDir, context.config)
             : undefined
-    const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry)
+    const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const projectOwner =
         !hasExplicitWs && dirMatch === undefined && explicitPn !== undefined
             ? uniqueWorkspaceForProject(explicitPn, effectiveRegistry)
@@ -264,7 +266,7 @@ async function readAndConvertSingleExternalFile(
         }
         if (stats.size > MAX_IMPORT_FILE_BYTES) {
             throw new Error(
-                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${stats.size} bytes)`
+                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
         }
         const content = await handle.readFile('utf-8')

@@ -2,7 +2,80 @@
  * Zod schema parameter introspection helpers for dynamic help resources.
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
+import { HELP_CONTENT } from '../../constants/server-instructions.js'
 import { isRecord } from '../../utils/type-guards.js'
+import {
+    LANGUAGE_PROFILE_MAP,
+    resolveConcreteAuditLanguage,
+} from '../prompts/language-profiles/index.js'
+
+/** Human-readable descriptions for each tool group */
+export const GROUP_DESCRIPTIONS: Record<string, string> = {
+    core: 'Journal entries, tags, entry history, and anchor staleness marking',
+    search: 'Full-text search, semantic search, date range queries, and vector index stats',
+    analytics: 'Entry analytics, importance scoring, and productivity trends',
+    relationships: 'Link and visualize relationships between journal entries',
+    io: 'Markdown & external knowledge-base import/export (JSON frontmatter, Notion/Obsidian/Logseq)',
+    admin: 'Runtime config, entry mutations, batch operations, auto-pruning, project registry, and audit logs',
+    github: 'GitHub integration — issues, PRs, milestones, workflow runs, Kanban boards',
+    git: 'Git history mining — commit search, release tracking, pattern analysis, entry anchor staleness checks, and audit-run ledger & dynamic trust scoring',
+    backup: 'Create and restore database backups',
+    team: 'Team collaboration — shared entries, cross-project insights, team analytics',
+    codemode: 'Sandboxed JavaScript execution with access to the journal API',
+}
+
+const GITHUB_SLUG_SUBSCRIPTION_TEMPLATES = new Set([
+    'memory://github/status/{+repo}',
+    'memory://github/milestones/{+repo}',
+    'memory://milestones/{+repo}/{number}',
+    'memory://kanban/{+repo}/{project_number}',
+    'memory://actions/recent/{+repo}',
+])
+const GITHUB_SUBSCRIPTION_REPO_SLUG_RE = /^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/
+
+/** Validate template-specific `memory://help/*` and GitHub `{+repo}` parameters for `resources/subscribe`. */
+export function validateSubscriptionTemplateParam(
+    uriTemplate: string,
+    paramName: string,
+    decoded: string
+): void {
+    const trimmed = decoded.trim()
+    if (uriTemplate === 'memory://help/audit/{lang}') {
+        const canonical = resolveConcreteAuditLanguage(trimmed)
+        if (canonical === undefined || !LANGUAGE_PROFILE_MAP.has(canonical)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid audit language in resource subscription URI'
+            )
+        }
+        return
+    }
+    if (uriTemplate === 'memory://help/{group}') {
+        const groupName = trimmed === 'export' ? 'io' : trimmed
+        if (
+            groupName === '' ||
+            (groupName !== 'audit' &&
+                !HELP_CONTENT.has(groupName) &&
+                !Object.hasOwn(GROUP_DESCRIPTIONS, groupName))
+        ) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid help group in resource subscription URI'
+            )
+        }
+        return
+    }
+    if (paramName === 'repo' && GITHUB_SLUG_SUBSCRIPTION_TEMPLATES.has(uriTemplate)) {
+        const cleanSlug = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed
+        if (
+            !GITHUB_SUBSCRIPTION_REPO_SLUG_RE.test(trimmed) ||
+            cleanSlug.split('/').some((seg) => seg === '.' || seg === '..')
+        ) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository name format')
+        }
+    }
+}
 
 export interface ParameterInfo {
     name: string

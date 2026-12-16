@@ -25,6 +25,9 @@ import {
     TeamTagsListOutputSchema,
 } from './core-search-output-schemas.js'
 import { isRecord } from '../../../../utils/type-guards.js'
+import { getRequestContext } from '../../../../utils/request-context.js'
+import { SDK_PREPROCESSED_ARGS } from '../../../../server/mcp-server/tool-registration/healed-args-marker.js'
+import { healIncludeRelationshipsField } from '../../schemas/hallucination-healer-fields.js'
 
 export {
     TeamSearchByDateRangeSchema,
@@ -60,7 +63,7 @@ export const TeamCreateEntrySchema = z.preprocess(
                 .min(1)
                 .max(MAX_CONTENT_LENGTH)
                 .refine((val) => val.trim().length > 0, {
-                    message: 'content cannot be empty or whitespace.',
+                    error: 'content cannot be empty or whitespace.',
                 }),
             entry_type: z.enum(ENTRY_TYPES).optional().default('personal_reflection'),
             tags: z.array(StrictTagNameSchema).max(100).optional().default([]),
@@ -154,7 +157,7 @@ export const TeamCreateEntrySchema = z.preprocess(
                 (data.tags?.includes('session-summary') && data.auto_context)
             ) {
                 try {
-                    const ac: unknown = JSON.parse(data.auto_context || '{}')
+                    const ac: unknown = JSON.parse(data.auto_context !== '' ? (data.auto_context ?? '{}') : '{}')
                     const commits = isRecord(ac) ? ac['commits'] : undefined
                     if (!Array.isArray(commits) || commits.length === 0) {
                         ctx.addIssue({
@@ -251,7 +254,7 @@ export const TeamCreateEntrySchemaMcp = z.preprocess(
             trust_score: relaxedNumber()
                 .optional()
                 .describe(
-                    'Heuristic score (0.0-1.0) indicating confidence (0.3-0.5 for unverified, 0.9+ for verified).'
+                    'Audit-driven trust score (0.0-1.0) grounded in get_audit_trust (0.25 unaudited baseline, 0.0 on failed validation/open Critical, 0.85-1.0 for converged Big Four + audit_profile).'
                 ),
             validation_status: z
                 .string()
@@ -348,22 +351,45 @@ export const TeamListDeletedEntriesSchemaMcp = z
     })
     .strict()
 
+function preprocessTeamGetEntryById(val: unknown): unknown {
+    if (getRequestContext()?.agentHealing === false) return val
+    if (!isRecord(val)) return val
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
+    if (
+        !Object.hasOwn(val, 'include_relations') &&
+        !Object.hasOwn(val, 'includeRelations') &&
+        !Object.hasOwn(val, 'includeRelationships')
+    ) {
+        return val
+    }
+    const obj: Record<string, unknown> = { ...val }
+    return healIncludeRelationshipsField(obj) ? obj : val
+}
+
 /** team_get_entry_by_id — strict */
-export const TeamGetEntryByIdSchema = z
-    .object({
-        entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
-        include_relationships: z.boolean().optional().default(true),
-        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
-        session_id: z.string().optional(),
-        workspace_id: StrictWorkspaceIdSchema.optional(),
-    })
-    .strict()
+export const TeamGetEntryByIdSchema = z.preprocess(
+    preprocessTeamGetEntryById,
+    z
+        .object({
+            entry_id: z.preprocess(coerceIntString, z.number().int().positive()),
+            include_relationships: z.boolean().optional().default(true),
+            project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
+            session_id: z.string().optional(),
+            workspace_id: StrictWorkspaceIdSchema.optional(),
+        })
+        .strict()
+)
 
 /** team_get_entry_by_id — relaxed */
-export const TeamGetEntryByIdSchemaMcp = z.object({
-    entry_id: relaxedNumber().optional().describe('Team entry ID to retrieve'),
-    include_relationships: z.boolean().optional().default(true).describe('Include linked relationships in response'),
-    project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
-    session_id: z.string().optional().describe('Optional session identifier for silent team fallback parity'),
-    workspace_id: z.string().optional().describe(WORKSPACE_DESC),
-})
+export const TeamGetEntryByIdSchemaMcp = z.preprocess(
+    preprocessTeamGetEntryById,
+    z
+        .object({
+            entry_id: relaxedNumber().optional().describe('Team entry ID to retrieve'),
+            include_relationships: z.boolean().optional().describe('Include linked relationships in response (default: true)'),
+            project_number: relaxedNumber().optional().describe('REQUIRED: project number to scope the query to.'),
+            session_id: z.string().optional().describe('Optional session identifier for silent team fallback parity'),
+            workspace_id: z.string().optional().describe(WORKSPACE_DESC),
+        })
+        .strict()
+)

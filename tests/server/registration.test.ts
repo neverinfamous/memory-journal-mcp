@@ -14,6 +14,7 @@ import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
 import type { ToolHandlerConfig, ToolRegistration } from '../../src/types/index.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
+import { globalSubscriptionManager } from '../../src/server/subscription-manager.js'
 import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
 
 describe('Registration Helpers', () => {
@@ -511,6 +512,27 @@ describe('Registration Helpers', () => {
                 )
             } finally {
                 db.close()
+            }
+        })
+
+        it('does not call registerServer when subscribe rejects due to quota', async () => {
+            const server = createTestServerWithHandlers()
+            const handler = getRequestHandler(server, 'resources/subscribe')
+            const subscribeSpy = vi
+                .spyOn(globalSubscriptionManager, 'subscribe')
+                .mockReturnValue(false)
+            const registerSpy = vi.spyOn(globalSubscriptionManager, 'registerServer')
+            try {
+                await expect(
+                    handler(
+                        { method: 'resources/subscribe', params: { uri: 'memory://recent' } },
+                        { sessionId: 'quota-test-sess' }
+                    )
+                ).rejects.toThrow('Resource subscription limit reached')
+                expect(registerSpy).not.toHaveBeenCalled()
+            } finally {
+                subscribeSpy.mockRestore()
+                registerSpy.mockRestore()
             }
         })
     })

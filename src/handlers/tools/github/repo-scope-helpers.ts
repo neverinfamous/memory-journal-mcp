@@ -1,8 +1,7 @@
 /**
  * GitHub Tool Scope & Slug Helpers
  *
- * Extracted from `helpers.ts` to enforce strict URL/filesystem path parsing,
- * project-registry scope pairing, and keep both modules under the 500-line ceiling.
+ * Strict URL/filesystem path parsing and project-registry scope pairing for GitHub tools.
  */
 
 import * as path from 'node:path'
@@ -10,9 +9,12 @@ import type { ToolContext } from '../../../types/index.js'
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
+    sanitizeScopeConfigForNetwork,
+    type loadProjectRegistryFromConfig,
 } from '../../../utils/workspace-resolver.js'
+import { isCrossPlatformAbsolutePath } from '../git-workdir.js'
 
 export interface ParsedRepoSlug {
     owner?: string
@@ -182,7 +184,11 @@ export function resolveProjectNumber(
     ) {
         return undefined
     }
-    const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     if (!registry || !repo) return undefined
     const repoName = slug?.repo ?? repo
     const canonicalKey = findCanonicalRegistryKey(repoName, registry) ?? repoName
@@ -209,6 +215,12 @@ function resolveFilesystemRegistryKey(
     const rawPath = slug.rawInput
     if (rawPath === undefined) return { key: undefined }
 
+    if (networkTransport && !isCrossPlatformAbsolutePath(rawPath.trim())) {
+        return githubScopeValidationError(
+            `Relative repository path '${rawPath}' is not allowed on network transport; pass a registered workspace name, 'owner/repo', or an absolute registered directory path.`
+        )
+    }
+
     const resolvedAbs = path.resolve(rawPath)
     if (registry !== undefined && Object.keys(registry).length > 0) {
         const pathMatch = resolveWorkspaceFromFilePath(resolvedAbs, { projectRegistry: registry })
@@ -221,8 +233,9 @@ function resolveFilesystemRegistryKey(
             // [INVARIANT] Registered entries with a non-empty path reject foreign clones of the same folder name;
             // path-less registry entries (`path: ""`) only bind when explicit workspace_id confirms intent.
             if (leafEntry.path !== undefined && leafEntry.path.trim() !== '') {
+                const displayLeafPath = networkTransport ? '<registered>' : leafEntry.path
                 return githubScopeValidationError(
-                    `Repository path '${rawPath}' does not match registered path '${leafEntry.path}' for workspace '${leafKey ?? ''}'.`
+                    `Repository path '${rawPath}' does not match registered path '${displayLeafPath}' for workspace '${leafKey ?? ''}'.`
                 )
             }
             if (
@@ -365,14 +378,19 @@ export function resolveGitHubRegistryScope(
     inputProjectNumber: number | undefined,
     slug?: ParsedRepoSlug
 ): RegistryScopeResolution | { error: true; response: Record<string, unknown> } {
-    const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const safeCfg = sanitizeScopeConfigForNetwork(context.config, context.config?.runtime)
+    const registry = resolveEffectiveProjectRegistry(
+        safeCfg?.projectRegistry,
+        safeCfg?.runtime,
+        safeCfg?.allowedIoRoots
+    )
     let fsMatchedKey: string | undefined
     if (slug?.isFilesystemPath === true) {
         const fsRes = resolveFilesystemRegistryKey(
             slug,
             registry,
             inputWorkspaceId,
-            context.config?.runtime?.networkTransport === true
+            safeCfg?.runtime?.networkTransport === true
         )
         if ('error' in fsRes) return fsRes
         fsMatchedKey = fsRes.key
@@ -384,7 +402,7 @@ export function resolveGitHubRegistryScope(
         trimmedWs !== undefined && trimmedWs !== '' && trimmedWs !== '*' && !namedDefault
             ? trimmedWs
             : undefined
-    const defaultWsRaw = context.config?.defaultWorkspaceId?.trim()
+    const defaultWsRaw = safeCfg?.defaultWorkspaceId?.trim()
     const configuredDefaultWs =
         defaultWsRaw !== undefined &&
         defaultWsRaw !== '' &&

@@ -281,15 +281,54 @@ export function firstNonBlankString(...values: unknown[]): string | undefined {
     return undefined
 }
 
-/** Return first defined property value matching `keys` on `primary` then `fallback`. */
+/** Return first own defined property value matching `keys` on `primary` then `fallback`. */
 export function firstDefinedAlias(
     primary: Record<string, unknown>,
     fallback: Record<string, unknown> | undefined,
     keys: readonly string[]
 ): unknown {
-    for (const k of keys) if (primary[k] !== undefined) return primary[k]
-    if (fallback !== undefined) for (const k of keys) if (fallback[k] !== undefined) return fallback[k]
+    for (const k of keys) if (Object.hasOwn(primary, k) && primary[k] !== undefined) return primary[k]
+    if (fallback !== undefined) {
+        for (const k of keys) if (Object.hasOwn(fallback, k) && fallback[k] !== undefined) return fallback[k]
+    }
     return undefined
+}
+
+const INCLUDE_RELATIONSHIPS_KEYS = [
+    'include_relationships',
+    'includeRelationships',
+    'include_relations',
+    'includeRelations',
+] as const
+
+function assignIncludeRelationshipsParam(
+    params: Record<string, unknown>,
+    target: Record<string, unknown>,
+    fb: Record<string, unknown> | undefined
+): void {
+    const sources = fb !== undefined && fb !== target ? [target, fb] : [target]
+    let resolvedBool: boolean | undefined
+    for (const src of sources) {
+        for (const key of INCLUDE_RELATIONSHIPS_KEYS) {
+            if (!Object.hasOwn(src, key)) continue
+            const val = src[key]
+            if (val === undefined) continue
+            if (typeof val !== 'boolean') {
+                params['include_relationships'] = val
+                return
+            }
+            if (resolvedBool === undefined) {
+                resolvedBool = val
+            } else if (resolvedBool !== val) {
+                params['include_relationships'] = resolvedBool
+                params[key === 'include_relationships' ? 'include_relations' : key] = val
+                return
+            }
+        }
+    }
+    if (resolvedBool !== undefined) {
+        params['include_relationships'] = resolvedBool
+    }
 }
 
 /** Parse string positive integer versions while preserving invalid values so `applyAutoVersion` cannot mask them. */
@@ -322,8 +361,7 @@ export function assignScopedOpExtraFields(
         return
     }
     if (fnPath === 'mj.core.getEntryById') {
-        const incRelRaw = firstDefinedAlias(target, fb, ['include_relationships', 'includeRelationships'])
-        if (typeof incRelRaw === 'boolean') params['include_relationships'] = incRelRaw
+        assignIncludeRelationshipsParam(params, target, fb)
         const compactRaw = firstDefinedAlias(target, fb, ['compact'])
         if (typeof compactRaw === 'boolean') params['compact'] = compactRaw
         const maxCharsRaw = firstDefinedAlias(target, fb, ['max_content_chars', 'maxContentChars'])
@@ -337,8 +375,7 @@ export function assignScopedOpExtraFields(
         return
     }
     if (fnPath === 'mj.team.teamGetEntryById') {
-        const incRelRaw = firstDefinedAlias(target, fb, ['include_relationships', 'includeRelationships'])
-        if (typeof incRelRaw === 'boolean') params['include_relationships'] = incRelRaw
+        assignIncludeRelationshipsParam(params, target, fb)
     }
 }
 

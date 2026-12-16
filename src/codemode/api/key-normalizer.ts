@@ -10,7 +10,6 @@ import {
     TAG_ALIASES,
 } from '../normalizers/shared-utils.js'
 import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
-import { sameScopeFieldValue } from '../normalizers/project-alias-helpers.js'
 import { hasMethodToken, methodTokens } from '../method-tokens.js'
 import {
     coerceNumericValue,
@@ -20,8 +19,14 @@ import {
     toSnakeCaseKey,
     unwrapNestedEntryOrFilterRecord,
 } from './key-normalizer-postprocess.js'
-import { LINK_ALIAS_KEYS, resolveLinkOrUnlinkKey, UNLINK_ALIAS_KEYS } from './key-normalizer-link-keys.js'
-export { toSnakeCaseKey }
+import {
+    LINK_ALIAS_KEYS,
+    resolveLinkOrUnlinkKey,
+    shouldPreserveConflictingCamelAlias,
+    UNLINK_ALIAS_KEYS,
+    UPDATE_CONFIG_CONFLICT_SNAKE_KEYS,
+} from './key-normalizer-link-keys.js'
+export { toSnakeCaseKey, UPDATE_CONFIG_CONFLICT_SNAKE_KEYS }
 
 const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject', 'description', 'content', 'comment'])
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -181,15 +186,12 @@ export function convertKeysToSnakeCase(obj: Record<string, unknown>, methodName?
             preserveControlFlagAlias(result, aliasedFlag, value)
             continue
         }
-        if (key !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
-            const scopeKind = snakeKey === 'project_id' ? 'project_number' : snakeKey
-            if (
-                (scopeKind === 'workspace_id' || scopeKind === 'project_number') &&
-                value !== undefined &&
-                !sameScopeFieldValue(scopeKind, obj[snakeKey], value)
-            ) {
-                result[key] = value
-            }
+        const conflictAction = shouldPreserveConflictingCamelAlias(key, snakeKey, value, obj, result)
+        if (conflictAction === 'keep-camel') {
+            result[key] = value
+            continue
+        }
+        if (conflictAction === 'skip-camel') {
             continue
         }
         if (value === undefined && Object.hasOwn(result, snakeKey) && result[snakeKey] !== undefined) {
@@ -235,6 +237,7 @@ const EXPORT_MARKDOWN_METHODS = ['export_markdown', 'exportmarkdown', 'team_expo
 const IMPORT_EXTERNAL_METHODS = ['import_external', 'importexternal', 'team_import_external', 'teamimportexternal']
 const IMPORT_MARKDOWN_METHODS = ['import_markdown', 'importmarkdown', 'team_import_markdown', 'teamimportmarkdown']
 const MERGE_TAG_METHODS_LOWER = ['merge_tags', 'mergetags', 'team_merge_tags', 'teammergetags']
+const AUDIT_RUN_KIND_METHODS_LOWER = ['record_audit_run', 'recordauditrun', 'list_audit_runs', 'listauditruns']
 
 /** camelCase → snake_case plus context-aware renames (id, link params, type, filename, target_user). */
 function resolveBaseSnakeKey(key: string, ctx: KeyContext): string {
@@ -319,6 +322,12 @@ function resolveAliasedKey(startKey: string, value: unknown, ctx: KeyContext): s
         return entryAliasReplacement(value, methodName) ?? alias
     }
     if (startKey === 'user' && (methodLower === 'search_audit_log' || methodLower === 'searchauditlog')) {
+        return startKey
+    }
+    if (startKey === 'kind' && isExactMethod(methodLower, AUDIT_RUN_KIND_METHODS_LOWER)) {
+        if (!hasDefinedKey(obj, 'audit_kind') && !hasDefinedKey(obj, 'auditKind') && !hasDefinedKey(result, 'audit_kind')) {
+            return 'audit_kind'
+        }
         return startKey
     }
     if ((startKey === 'title' || startKey === 'body' || startKey === 'comment') && isGithubTool) {

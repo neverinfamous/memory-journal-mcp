@@ -24,13 +24,13 @@ const NON_CANONICAL_GENERIC_KEYS: ReadonlySet<string> = new Set([
     'search', 'term', 'keyword', 'type', 'item_type', 'category', 'body', 'text', 'id', 'ids',
     'repo', 'repo_name', 'repoName', 'repository', 'filename', 'sort', 'order', 'order_by',
     'archived', 'is_archived', 'tag', 'cursor', 'confidence', 'trust', 'impact', 'validation',
-    'severity', 'msg', 'user',
+    'severity', 'msg', 'user', 'include_relations',
 ])
 
 const NUMERIC_COERCE_KEYS: ReadonlySet<string> = new Set([
     'entry_id', 'from_entry_id', 'to_entry_id', 'project_number', 'issue_number', 'issue_id',
     'pr_number', 'pr_id', 'pull_number', 'pull_request_id', 'milestone_number', 'milestone_id',
-    'offset', 'limit',
+    'offset', 'limit', 'pass_count',
 ])
 
 function isUpperAsciiKey(key: string): boolean {

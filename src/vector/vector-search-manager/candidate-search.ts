@@ -264,12 +264,12 @@ export async function searchSimilarEntriesById(
     const safeLimit = Math.min(limit, 10_000)
     const sourceEntry =
         prefetchedEntry?.id === entryId ? prefetchedEntry : dbAdapter.getEntryById(entryId, targetWs)
-    if (!sourceEntry) throw new Error(`Entry ${entryId} not found`)
+    if (!sourceEntry) throw new Error(`Entry ${String(entryId)} not found`)
     if (targetWs !== '*' && (sourceEntry.workspaceId ?? 'default') !== targetWs) {
-        throw new Error(`Entry ${entryId} not found`)
+        throw new Error(`Entry ${String(entryId)} not found`)
     }
     if (projectNumber !== undefined && sourceEntry.projectNumber !== projectNumber) {
-        throw new Error(`Entry ${entryId} not found`)
+        throw new Error(`Entry ${String(entryId)} not found`)
     }
 
     let queryEmbedding = dbAdapter.getVector(entryId)
@@ -437,7 +437,7 @@ export async function runEntryIdVectorLookup(opts: {
         (opts.targetWs !== '*' && (sourceEntry.workspaceId ?? 'default') !== opts.targetWs) ||
         (opts.projectNumber !== undefined && sourceEntry.projectNumber !== opts.projectNumber)
     ) {
-        throw new Error(`Entry ${opts.entryId} not found`)
+        throw new Error(`Entry ${String(opts.entryId)} not found`)
     }
     await opts.initialize()
     if (opts.isDisposed()) throw new Error(opts.disposedErrorMessage)
@@ -461,7 +461,7 @@ export async function runEntryIdVectorLookup(opts: {
             opts.embedBatch
         )
     } catch (error) {
-        logger.error(`Semantic search by entry ID ${opts.entryId} failed`, {
+        logger.error(`Semantic search by entry ID ${String(opts.entryId)} failed`, {
             error: error instanceof Error ? error.message : String(error),
         })
         throw error

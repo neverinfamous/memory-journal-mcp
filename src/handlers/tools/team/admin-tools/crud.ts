@@ -23,6 +23,7 @@ import {
     resolveTeamMutationProjectNumber,
 } from './team-pk-scope-helpers.js'
 import { createTeamMergeTagsTool } from './merge-tags-tool.js'
+import { DESTRUCTIVE, WRITE } from '../../../../utils/annotations.js'
 import { healExistingSessionSummaryUpdateContent } from '../../schemas.js'
 import {
      hasNonProjectTeamUpdateFields,
@@ -278,7 +279,7 @@ function executeTeamDeleteEntry(
     ) {
         return {
             success: false,
-            error: `Team entry ${String(entry_id)} not found or lacks permission for project ${projectNumber}`,
+            error: `Team entry ${String(entry_id)} not found or lacks permission for project ${String(projectNumber)}`,
             code: 'RESOURCE_NOT_FOUND',
             category: 'resource',
             suggestion: 'Verify the team entry ID and project number, and try again',
@@ -288,7 +289,7 @@ function executeTeamDeleteEntry(
     if (expected_version !== undefined && existing.version !== expected_version) {
         return {
             success: false,
-            error: `Concurrency conflict: Expected version ${expected_version} but found ${existing.version}. Please get the latest entry before deleting.`,
+            error: `Concurrency conflict: Expected version ${String(expected_version)} but found ${String(existing.version)}. Please get the latest entry before deleting.`,
             code: 'CONCURRENCY_ERROR',
             category: 'validation',
             suggestion: 'Get the latest entry and use its version',
@@ -429,7 +430,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamUpdateEntrySchemaMcp,
             outputSchema: TeamUpdateOutputSchema,
-            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -447,7 +448,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamDeleteEntrySchemaMcp,
             outputSchema: TeamDeleteOutputSchema,
-            annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+            annotations: DESTRUCTIVE,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -464,7 +465,7 @@ export function getTeamAdminCrudTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamRestoreEntrySchemaMcp,
             outputSchema: TeamRestoreOutputSchema,
-            annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

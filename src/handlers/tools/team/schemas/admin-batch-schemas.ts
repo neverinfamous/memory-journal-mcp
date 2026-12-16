@@ -82,7 +82,7 @@ export const TeamUpdateEntrySchema = z.preprocess(
                 .min(1)
                 .max(MAX_CONTENT_LENGTH)
                 .refine((val) => val.trim().length > 0, {
-                    message: 'content cannot be empty or whitespace.',
+                    error: 'content cannot be empty or whitespace.',
                 })
                 .optional()
                 .refine(
@@ -97,7 +97,7 @@ export const TeamUpdateEntrySchema = z.preprocess(
                         return !(startsWithSection && !hasAccomplished)
                     },
                     {
-                        message:
+                        error:
                             '[ANTI-HALLUCINATION] Do not send partial updates. The `content` field fully overwrites the existing entry. You must retrieve the entry first, append your changes, and send the full Markdown content back.',
                     }
                 ),
@@ -141,7 +141,7 @@ export const TeamUpdateEntrySchema = z.preprocess(
         })
         .strict()
         .refine((data) => data.project_number !== undefined || hasNonProjectTeamUpdateFields(data), {
-            message:
+            error:
                 'At least one updatable field must be specified in team_update_entry (empty metadata-only updates are rejected).',
         })
 )
@@ -191,7 +191,7 @@ export const TeamUpdateEntrySchemaMcp = z.preprocess(
             trust_score: relaxedNumber()
                 .optional()
                 .describe(
-                    'Heuristic score (0.0-1.0) indicating confidence (0.3-0.5 for unverified, 0.9+ for verified).'
+                    'Audit-driven trust score (0.0-1.0) grounded in get_audit_trust (0.25 unaudited baseline, 0.0 on failed validation/open Critical, 0.85-1.0 for converged Big Four + audit_profile).'
                 ),
             validation_status: z
                 .string()
@@ -252,7 +252,7 @@ export const TeamDeleteEntrySchemaMcp = z.preprocess(
             expected_version: relaxedNumber()
                 .optional()
                 .describe(
-                    'REQUIRED for safe deletion to prevent optimistic concurrency gaps. Get this from get_entry_by_id.'
+                    'REQUIRED for safe deletion to prevent optimistic concurrency gaps. Get this from team_get_entry_by_id.'
                 ),
         })
         .strict()

@@ -1,8 +1,7 @@
 /**
  * Pure Git Commit Anchor Extraction Helpers
  *
- * Extracted from `staleness-tools.ts` so `cli/commands/entry.ts` and
- * `cli/commands/entry-update-helpers.ts` can resolve commit file anchors
+ * [BOUNDARY] Shared by `cli/commands/entry.ts` and `cli/commands/entry-update-helpers.ts`
  * without pulling MCP tool schemas, hallucination healers, or filter caches.
  */
 
@@ -12,7 +11,7 @@ import type { ToolContext } from '../../../types/index.js'
 import { mcpLogger } from '../../../utils/mcp-logger.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
 } from '../../../utils/workspace-resolver.js'
 import { getSanitizedGitEnv } from '../git-workdir.js'
 
@@ -139,7 +138,11 @@ export async function prefetchBatchCommitFiles(
     context: ToolContext
 ): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>()
-    const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     if (registry === undefined) return result
 
     const shasByRepo = new Map<string, Set<string>>()
@@ -235,7 +238,11 @@ export async function resolveEntryAnchors(
     if (validShas.length === 0) return undefined
 
     try {
-        const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+        const registry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
         const canonicalKey = findCanonicalRegistryKey(workspaceId, registry) ?? workspaceId
         const repoPath =
             registry !== undefined && Object.hasOwn(registry, canonicalKey)

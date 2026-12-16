@@ -198,7 +198,7 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
         const listResponse = await client.listTools()
         const canonicalSet = new Set(getAllToolNames())
         const canonicalListed = listResponse.tools.filter((t) => canonicalSet.has(t.name))
-        expect(canonicalListed).toHaveLength(112)
+        expect(canonicalListed).toHaveLength(115)
 
         const codeModeTool = listResponse.tools.find((t) => t.name === 'mj_execute_code')
         expect(codeModeTool).toBeDefined()
@@ -215,7 +215,7 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
         const listResponse = await client.listTools()
         const canonicalSet = new Set(getAllToolNames())
         const canonicalListed = listResponse.tools.filter((t) => canonicalSet.has(t.name))
-        expect(canonicalListed).toHaveLength(112)
+        expect(canonicalListed).toHaveLength(115)
 
         for (const tool of listResponse.tools) {
             expect(
@@ -227,10 +227,6 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
                 `${tool.name} missing annotations`
             ).toBe(true)
             expect(typeof tool.annotations?.readOnlyHint).toBe('boolean')
-            expect(typeof tool.annotations?.openWorldHint).toBe('boolean')
-        }
-
-        for (const tool of canonicalListed) {
             expect(
                 typeof tool.annotations?.destructiveHint,
                 `${tool.name} missing destructiveHint`
@@ -239,6 +235,9 @@ test.describe('E2E Tool Execution (via MCP SDK Client)', () => {
                 typeof tool.annotations?.idempotentHint,
                 `${tool.name} missing idempotentHint`
             ).toBe('boolean')
+            expect(typeof tool.annotations?.openWorldHint).toBe('boolean')
+            // Note: @modelcontextprotocol/client ToolAnnotationsSchema strips custom keys like sensitiveHint;
+            // sensitiveHint is verified directly in tests/handlers/tool-annotations.test.ts and memory://help/{group}.
         }
     })
 })

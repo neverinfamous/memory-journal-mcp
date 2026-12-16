@@ -2,8 +2,19 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
-import { ConfigurationError } from '../../types/errors.js'
-import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { ConfigurationError, ValidationError } from '../../types/errors.js'
+import {
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+} from '../../utils/config-manager-helpers.js'
+import {
+    isForbiddenProjectKey,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
+} from '../../utils/project-registry-guards.js'
+import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
+import type { ProjectRegistryEntry } from '../../types/index.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { formatCliError } from './cli-output.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
@@ -12,6 +23,8 @@ import { validateProjectRegistryObject } from '../server-options-parsers.js'
 export interface StoredProjectEntry {
     path: string
     project_number?: number
+    audit_profile?: string[]
+    audit_matchers?: Record<string, string[]>
 }
 
 /** Parse a strictly positive integer CLI `--number` flag or exit with status 1. */
@@ -33,6 +46,16 @@ export function extractStoredProjectRegistry(raw: unknown): Record<string, Store
         const entry: StoredProjectEntry = { path: v['path'] }
         if (typeof v['project_number'] === 'number') {
             entry.project_number = v['project_number']
+        }
+        if (v['audit_profile'] !== undefined) {
+            const profile = parseAuditProfileArray(v['audit_profile'])
+            if (profile === undefined) continue
+            entry.audit_profile = profile
+        }
+        if (v['audit_matchers'] !== undefined) {
+            const matchers = parseAuditMatchersRecord(v['audit_matchers'])
+            if (matchers === undefined) continue
+            entry.audit_matchers = matchers
         }
         out[k] = entry
     }
@@ -61,7 +84,7 @@ export function resolveProjectConfigPath(options?: Record<string, unknown>): str
 
 /**
  * Isolate an explicit `--config` path from ambient env vars, `.env` defaults,
- * and fallback config discovery (`~/.gemini/config`, `.memory-journal/config.json`).
+ * and fallback config discovery (user config directories, `.memory-journal/config.json`).
  */
 export function withIsolatedProjectConfigEnv<T>(
     options: Record<string, unknown>,
@@ -88,7 +111,7 @@ export function withIsolatedProjectConfigEnv<T>(
         if (!fs.existsSync(explicitConfig)) {
             tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-proj-cfg-'))
             targetConfigPath = path.join(tempDir, 'memory-journal.config.json')
-            fs.writeFileSync(targetConfigPath, '{}', 'utf-8')
+            fs.writeFileSync(targetConfigPath, '{}', { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
         }
         process.env['MEMORY_JOURNAL_CONFIG'] = targetConfigPath
         return fn(targetConfigPath)
@@ -107,8 +130,8 @@ export function withIsolatedProjectConfigEnv<T>(
 }
 
 /**
- * Case-insensitively synchronize or clear top-level `defaultWorkspaceId` and
- * `defaultProjectNumber` when a project entry is updated or deleted.
+ * Case-insensitively synchronize or clear top-level `defaultWorkspaceId` / `workspace`
+ * and `defaultProjectNumber` / `defaultProject` when a project entry is updated or deleted.
  */
 export function syncCliTopLevelDefaults(
     config: Record<string, unknown>,
@@ -117,32 +140,48 @@ export function syncCliTopLevelDefaults(
     prevProjNum?: number,
     nextProjNum?: number
 ): void {
-    const currentWs =
-        typeof config['defaultWorkspaceId'] === 'string' ? config['defaultWorkspaceId'] : undefined
-    const matchesWs = currentWs?.toLowerCase() === fromName.toLowerCase()
-    const currentProj =
-        typeof config['defaultProjectNumber'] === 'number'
-            ? config['defaultProjectNumber']
-            : undefined
-    const matchesProj =
-        prevProjNum !== undefined && currentProj !== undefined && currentProj === prevProjNum
+    const rawWs = readFileDefaultWorkspaceEntry(config).value
+    const effectiveWs = typeof rawWs === 'string' ? rawWs : undefined
+    const effectiveProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(config).value)
+    const matchesWs = effectiveWs?.trim().toLowerCase() === fromName.trim().toLowerCase()
+    const matchesProj = prevProjNum !== undefined && effectiveProj === prevProjNum
+    if (!matchesWs && !matchesProj) return
 
     if (toName !== undefined) {
         if (matchesWs) {
             config['defaultWorkspaceId'] = toName
+            Reflect.deleteProperty(config, 'workspace')
         }
-        if ((matchesWs || matchesProj) && typeof nextProjNum === 'number') {
+        if (typeof nextProjNum === 'number') {
             config['defaultProjectNumber'] = nextProjNum
+            Reflect.deleteProperty(config, 'defaultProject')
+        } else if (prevProjNum !== undefined && nextProjNum === undefined) {
+            Reflect.deleteProperty(config, 'defaultProjectNumber')
+            Reflect.deleteProperty(config, 'defaultProject')
         }
         return
     }
 
     if (matchesWs) {
-        delete config['defaultWorkspaceId']
+        Reflect.deleteProperty(config, 'defaultWorkspaceId')
+        Reflect.deleteProperty(config, 'workspace')
     }
-    if (matchesWs || matchesProj) {
-        delete config['defaultProjectNumber']
+    Reflect.deleteProperty(config, 'defaultProjectNumber')
+    Reflect.deleteProperty(config, 'defaultProject')
+}
+
+/** Validate `config`'s file-level `(defaultWorkspaceId, defaultProjectNumber)` pairing against `validatedRegistry`. */
+export function assertValidCliProjectedFileScope(
+    config: Record<string, unknown>,
+    validatedRegistry: Record<string, ProjectRegistryEntry> | undefined
+): void {
+    const rawWs = readFileDefaultWorkspaceEntry(config).value
+    if (typeof rawWs === 'string' && rawWs.trim() !== '' && isForbiddenProjectKey(rawWs)) {
+        throw new ValidationError('Invalid defaultWorkspaceId in configuration file.')
     }
+    const fileWs = typeof rawWs === 'string' && rawWs.trim() !== '' ? rawWs.trim() : undefined
+    const fileProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(config).value)
+    pairStoredScope(fileWs, fileProj, activeProjectRegistry(validatedRegistry, true))
 }
 
 /** Validate and normalize `config['projectRegistry']`, writing errors and exiting on invalid entries. */
@@ -154,11 +193,7 @@ export function loadAndValidateProjectRegistry(
         process.stderr.write('Invalid project registry entry: expected an object\n')
         process.exit(1)
     }
-    const registry = extractStoredProjectRegistry(rawRegistry)
-    if (
-        rawRegistry !== undefined &&
-        Object.keys(rawRegistry).length !== Object.keys(registry).length
-    ) {
+    if (rawRegistry !== undefined) {
         try {
             validateProjectRegistryObject(rawRegistry)
         } catch (e: unknown) {
@@ -168,6 +203,7 @@ export function loadAndValidateProjectRegistry(
             process.exit(1)
         }
     }
+    const registry = extractStoredProjectRegistry(rawRegistry)
     config['projectRegistry'] = registry
     return registry
 }

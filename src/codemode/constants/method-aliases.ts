@@ -451,5 +451,12 @@ Object.assign(METHOD_ALIASES, {
         check_entry_staleness: 'checkEntryStaleness',
         staleness: 'checkEntryStaleness',
         checkStaleness: 'checkEntryStaleness',
+        record_audit_run: 'recordAuditRun',
+        recordAudit: 'recordAuditRun',
+        get_audit_trust: 'getAuditTrust',
+        auditTrust: 'getAuditTrust',
+        trust: 'getAuditTrust',
+        list_audit_runs: 'listAuditRuns',
+        auditRuns: 'listAuditRuns',
     }),
 })

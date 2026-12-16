@@ -297,7 +297,9 @@ export function resolveAuthor(): string {
         return 'unknown'
     }
 
-    const localUser = process.env['USERNAME'] || process.env['USER']
+    const envUsername = process.env['USERNAME']
+    const localUser =
+        envUsername !== undefined && envUsername !== '' ? envUsername : process.env['USER']
     const sanitizedLocal = sanitizeValidAuthor(localUser?.toLowerCase())
     if (sanitizedLocal !== undefined) {
         return sanitizedLocal

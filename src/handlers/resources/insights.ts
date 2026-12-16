@@ -9,10 +9,15 @@
 import { ICON_ANALYTICS } from '../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
-import { resourceProjectNumber, resourceWorkspace, sliceUntrustedInline } from './shared.js'
+import {
+    parseAllowedResourceQuery,
+    resourceProjectNumber,
+    resourceWorkspace,
+    sliceUntrustedInline,
+} from './shared.js'
 import { sanitizeAuthor } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
-import { activeProjectRegistry } from '../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { enforceTeamResourceRbac } from './team.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
@@ -20,6 +25,7 @@ import { resolveCachedOrLiveDigest } from './core/briefing/insights-section.js'
 import { extractPreview } from './core/briefing/preview-helpers.js'
 
 const DIGEST_PREVIEW_LIMIT = 200
+const EMPTY_INSIGHTS_QUERY_KEYS = new Set<string>()
 
 function sanitizeDigestSnapshot(snapshot: unknown): unknown {
     if (
@@ -58,7 +64,8 @@ export const digestInsightsResource: InternalResourceDef = {
     mimeType: 'application/json',
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.5, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext): ResourceResult => {
+    handler: (uri: string, context: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_INSIGHTS_QUERY_KEYS, 'memory://insights/digest')
         const lastModified = new Date().toISOString()
         const wsId = resourceWorkspace(context)
 
@@ -106,7 +113,12 @@ export const teamCollaborationResource: InternalResourceDef = {
     capabilities: { requiresTeamScope: true },
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.4, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, context: ResourceContext): ResourceResult => {
+    handler: (uri: string, context: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(
+            uri,
+            EMPTY_INSIGHTS_QUERY_KEYS,
+            'memory://insights/team-collaboration'
+        )
         const lastModified = new Date().toISOString()
 
         if (!context.teamDb) {
@@ -116,7 +128,11 @@ export const teamCollaborationResource: InternalResourceDef = {
         const wsId = resourceWorkspace(context)
         const projectNumber = resourceProjectNumber(context, wsId)
         enforceTeamResourceRbac(context, wsId)
-        const resolvedRegistry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
+        const resolvedRegistry = resolveEffectiveProjectRegistry(
+            context.briefingConfig?.projectRegistry,
+            context.runtime,
+            context.briefingConfig?.allowedIoRoots
+        )
         const hasActiveRegistry =
             resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
         if ((wsId === '*' || hasActiveRegistry) && projectNumber === undefined) {
@@ -126,7 +142,6 @@ export const teamCollaborationResource: InternalResourceDef = {
             )
         }
 
-        // Compute collaboration matrix live from team DB
         try {
             const matrix = context.teamDb.getTeamCollaborationMatrix({
                 period: 'month',

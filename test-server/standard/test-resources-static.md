@@ -16,7 +16,7 @@
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
@@ -32,7 +32,7 @@
 | Resource           | URI                                    | Test                                                                                                                                                                     |
 | ------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Briefing           | `memory://briefing`                    | Returns pre-formatted Markdown string containing a dense 2-column context table (`**GitHub**`, `**Journal**` with `test_entry` secondary-bucket demotion, `**Graph**` with cross-section unfenced `Active threads` dedup and conditional `Decision conflicts:`, per-response `<untrusted_remote_content_<32-hex>>` fences) + directive footer |
-| Instructions       | `memory://instructions`                | Full server instructions — verify it references enabled tools (up to 112) and key resources                                                                              |
+| Instructions       | `memory://instructions`                | Full server instructions — verify it references enabled tools (up to 115) and key resources                                                                              |
 | Recent entries     | `memory://recent`                      | Read, verify 10 entries with typed fields                                                                                                                                |
 | Significant        | `memory://significant`                 | Verify entries have `importance`, sorted by importance (primary), timestamp (secondary)                                                                                  |
 | Significant order  | `memory://significant`                 | Compare adjacent entries: `entries[0].importance >= entries[1].importance` etc.                                                                                          |
@@ -60,19 +60,22 @@
 | Insights team      | `memory://insights/team-collaboration` | Team collaboration matrix with `authorActivity` and `impactFactor` (throws `-32002` `ResourceNotFound` when `TEAM_DB_PATH` is not configured)                          |
 | Project staleness  | `memory://staleness`                   | Overview of staleness across all registered projects (`thresholds` and `active`/`recent`/`stale`/`inactive` buckets)                                                     |
 
-### 1.1b Static Alias Resources (9 aliases — 36 static total)
+### 1.1b Static Alias Resources (12 aliases — 39 static total)
 
-| Alias URI                    | Canonical Target               | Verification                                                    |
-| ---------------------------- | ------------------------------ | --------------------------------------------------------------- |
-| `memory://journal/recent`    | `memory://recent`              | Resolves recent entries payload identically                     |
-| `memory://journal/briefing`  | `memory://briefing`            | Resolves briefing Markdown table identically                    |
-| `memory://journal/repo-map`  | `memory://repo-map`            | Resolves repo map payload identically                           |
-| `memory://entries/recent`    | `memory://recent`              | Resolves recent entries payload identically                     |
-| `memory://status`            | `memory://health`              | Resolves server health stats identically                        |
-| `memory://server`            | `memory://health`              | Resolves server health stats identically                        |
-| `memory://tools`             | `memory://help`                | Resolves tool group help index identically                      |
-| `memory://agent-id`          | `memory://agent-context/default` | Resolves sticky/active session context cleanly                |
-| `memory://agent-context`     | `memory://agent-context/default` | Resolves sticky/active session context cleanly                |
+| Alias URI                        | Canonical Target               | Verification                                                    |
+| -------------------------------- | ------------------------------ | --------------------------------------------------------------- |
+| `memory://journal/recent`        | `memory://recent`              | Resolves recent entries payload identically                     |
+| `memory://journal/briefing`      | `memory://briefing`            | Resolves briefing Markdown table identically                    |
+| `memory://journal/graph`         | `memory://graph`               | Resolves 14-day relationship neighborhood identically           |
+| `memory://journal/repo-map`      | `memory://repo-map`            | Resolves repo map payload identically                           |
+| `memory://journal/agent-id`      | `memory://agent-context/default` | Resolves sticky/active session context cleanly                |
+| `memory://journal/agent-context` | `memory://agent-context/default` | Resolves sticky/active session context cleanly                |
+| `memory://entries/recent`        | `memory://recent`              | Resolves recent entries payload identically                     |
+| `memory://status`                | `memory://health`              | Resolves server health stats identically                        |
+| `memory://server`                | `memory://health`              | Resolves server health stats identically                        |
+| `memory://tools`                 | `memory://help`                | Resolves tool group help index identically                      |
+| `memory://agent-id`              | `memory://agent-context/default` | Resolves sticky/active session context cleanly                |
+| `memory://agent-context`         | `memory://agent-context/default` | Resolves sticky/active session context cleanly                |
 
 ### 1.1c Error Paths & Telemetry
 
@@ -88,6 +91,6 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- All 27 core static MCP resources and 9 static aliases (36 total) return expected `mimeType`, structured data/markdown, and documented unconfigured error codes (`-32602` for `rules`/`workflows`, `-32002` for `team/*` & `insights/team-collaboration`, `-32603` when no digest exists).
+- All 27 core static MCP resources and 12 static aliases (39 total) return expected `mimeType`, structured data/markdown, and documented unconfigured error codes (`-32602` for `rules`/`workflows`, `-32002` for `team/*` & `insights/team-collaboration`, `-32603` when no digest exists).
 - `memory://significant` entries include `importance` sorted descending (primary) and by timestamp descending (secondary).
 - Unknown static URIs (e.g. `memory://nonexistent`) fail closed with `-32002` `Resource not found` and increment `memory://metrics/resources` error telemetry (`error_count`) and `memory://metrics/summary` `total_resource_reads`.

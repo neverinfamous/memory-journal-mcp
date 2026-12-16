@@ -8,8 +8,13 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { exactRegistryKey, isForbiddenProjectKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import {
+    PROJECT_KEY_CONTROL_CHAR_RE,
+    exactRegistryKey,
+    isForbiddenProjectKey,
+    uniqueWorkspaceForProject,
+} from '../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
@@ -31,7 +36,12 @@ export const optimizeJournalArgsSchema = z.object({
     ),
     limit: z.preprocess(coerceNumber, z.number().int().min(0).max(50000).optional()),
     project: z.preprocess(
-        (val) => (typeof val === 'string' ? val.trim() : val),
+        (val) =>
+            typeof val === 'string' &&
+            val.length <= 255 &&
+            !PROJECT_KEY_CONTROL_CHAR_RE.test(val)
+                ? val.trim()
+                : val,
         z.string().optional()
     ),
     autoRun: z.preprocess(
@@ -61,13 +71,24 @@ export const optimizeJournalArgsSchema = z.object({
 
 function resolveOptimizeTargetScope(
     targetProject: string | undefined,
-    registry: BriefingConfig['projectRegistry']
+    registry: BriefingConfig['projectRegistry'],
+    rawProjectArg?: string
 ): { workspaceId: string; projectNumber?: number } {
+    if (
+        rawProjectArg !== undefined &&
+        rawProjectArg !== '' &&
+        (rawProjectArg.length > 255 || PROJECT_KEY_CONTROL_CHAR_RE.test(rawProjectArg))
+    ) {
+        throw new ValidationError('Invalid project identifier.')
+    }
     if (targetProject === undefined || targetProject === '') {
         return { workspaceId: '*' }
     }
     const trimmedTarget = targetProject.trim()
-    if (trimmedTarget !== '*' && isForbiddenProjectKey(trimmedTarget)) {
+    if (
+        trimmedTarget !== '*' &&
+        (isForbiddenProjectKey(rawProjectArg ?? targetProject) || isForbiddenProjectKey(targetProject))
+    ) {
         throw new ValidationError(`Invalid project '${targetProject}'.`)
     }
     const matchedKey = exactRegistryKey(trimmedTarget, registry)
@@ -195,22 +216,22 @@ function buildOptimizeWorkflowOptionsSection(
 ### Option B: Ground-Truth Verification, Staleness Sweep & Targeted Quality Audit (Executed Automatically)
 1. **Ground-Truth Verification & Staleness Sweep**:
    - Cross-check recent \`session-summary\`, \`bug_fix\`, \`project_decision\`, and \`planning\` entries against Git/GitHub truth (\`mj.git.getCommitHistory\`, \`mj.github.getGithubIssues\`, \`mj.github.getGithubPrs\`), and reconcile unresolved 14-day \`Decision conflicts:\` (\`project_decision\` pairs sharing \`valid\`/\`pending\` anchors in \`memory://briefing/*\`) by linking genuinely superseding decisions via \`evolves_from\` (or \`resolved\`), leaving genuinely distinct co-existing decisions separate.
-   - Run \`mj.git.checkEntryStaleness({ entry_id: id, workspace_id: '*', include_downstream_impact: true })\` (or workspace-scoped scans with \`limit <= 50\`, capped at \`20\` single-workspace / \`8\` multi-workspace; chunk \`{ entry_id }\` sweeps to \`5–8\` entries per sandbox call — or \`4–5\` for anchor-heavy entries to avoid 30s worker timeouts — pass \`include_downstream_impact: true\` so 1-hop \`impacted_entries\` (\`implements\`, \`evolves_from\`, \`references\`, \`blocked_by\`, \`caused\`) are re-verified and recalibrated immediately, and pass \`include_invalidated: true\` to re-verify restored or companion-wiki anchors so unchanged files heal back to \`'valid'\`, reserving \`mj.core.markAnchorsStale\` for explicit overrides and inspecting its returned \`impacted_entries\` on \`'invalidated'\` transitions; do **NOT** pass \`readonly: true\` to \`mj_execute_code\` when calling \`checkEntryStaleness\`, because it persists refreshed anchor statuses; do **NOT** call \`checkEntryStaleness({ workspace_id: '*' })\` more than once without \`entry_id\` in a single script to avoid 30s worker timeouts; pass \`workspace_id: '*'\` on inner \`getEntryById\` calls across domains, and pass the entry's concrete \`workspace_id\` and \`project_number\` on \`linkEntries\` — never \`workspace_id: '*'\` on \`linkEntries\`, while \`createEntry\` \`relationships\` resolves target IDs strictly within the same database).
+   - Run \`mj.git.checkEntryStaleness({ entry_id: id, workspace_id: '*', include_downstream_impact: true })\` (or workspace-scoped scans with \`limit <= 50\`, capped at \`20\` single-workspace / \`8\` multi-workspace; \`checkEntryStaleness\` resolves \`'pending'\` anchors alongside \`'stale'\`/\`'invalidated'\`; chunk \`{ entry_id }\` sweeps to \`5–8\` entries per sandbox call — or \`4–5\` for anchor-heavy entries and \`'pending'\`-anchored \`impacted_entries\` to avoid 30s worker timeouts — pass \`include_downstream_impact: true\` so 1-hop \`impacted_entries\` (\`implements\`, \`evolves_from\`, \`references\`, \`blocked_by\`, \`caused\`) are re-verified and recalibrated immediately, and pass \`include_invalidated: true\` to re-verify restored or companion-wiki anchors so unchanged files heal back to \`'valid'\`, reserving \`mj.core.markAnchorsStale\` for explicit overrides and inspecting its returned \`impacted_entries\` on \`'invalidated'\` transitions; do **NOT** pass \`readonly: true\` to \`mj_execute_code\` when calling \`checkEntryStaleness\`, because it persists refreshed anchor statuses; do **NOT** call \`checkEntryStaleness({ workspace_id: '*' })\` more than once without \`entry_id\` in a single script to avoid 30s worker timeouts; pass \`workspace_id: '*'\` on inner \`getEntryById\` calls across domains, and pass the entry's concrete \`workspace_id\` and \`project_number\` on \`linkEntries\` — never \`workspace_id: '*'\` on \`linkEntries\`, while \`createEntry\` \`relationships\` resolves target IDs strictly within the same database).
 2. **Quality Dimension Audit (\`${targetDimension}\`)**:
    - \`unassigned\`: Audit only unassigned or default workspace entries.
    - \`relationships\`: Audit only orphan entries lacking graph anchors.
-   - \`scores\`: Audit only entries with \`trust_score < 0.9\` or unrated \`impact_score\`.
+   - \`scores\`: Audit only entries with missing/out-of-range \`trust_score\`, \`validation_status: 'failed'\` with non-zero or invalid \`trust_score\` (\`trust_score !== 0\`), or unrated \`impact_score\` (preserving live audit-driven \`0.25\`–\`1.00\` \`trust_score\` values computed by \`commit.ts\` / \`mj.git.getAuditTrust\`).
    - \`tags\`: Audit entries with generic or empty tag arrays.
    - \`legacy-commits\`: Audit legacy commit narratives (\`autoContext\` containing \`session-commits\` or non-canonical \`entryType\`) lacking the \`commit-narrative\` tag or canonical \`technical_note\` type.
 3. Process entries in sequential single-batch calls of **\`<= 25–30\`** entries per concrete \`workspace_id\` + \`project_number\` \`mj_execute_code\` invocation (1 batch per call — avoid multi-batch loops inside a single worker run to stay well within sandbox memory/timeout budgets, and chunk any \`Promise.all\` fan-outs to \`<= 16\` concurrent \`mj.*\` calls to stay under the 32 in-flight RPC cap), updating metadata via \`mj.admin.batchUpdateEntries\` (copy read VM proxy arrays via \`Array.from(e.tags ?? [], String)\` instead of passing proxy arrays back across RPC, pass \`updates\` inline or confirm \`Array.isArray(context.updates)\` before calling \`batchUpdateEntries\`, and pass \`auto_index: false\` on metadata-only or archive-only batches where \`content\` is unchanged).
 
 ${optionCHeading}
-1. **Domain-Based Subagent Partitioning**: Partition entries by **Project Workspace Domain** (or focus exclusively on \`${targetProject !== undefined && targetProject !== '' ? targetProject : 'all projects'}\` capped at \`${limitDisplay}\` entries). Domain partitioning preserves contextual coherence across commit narratives, retrospectives, and technical subsystem tags.
+1. **Domain-Based Subagent Partitioning**: When \`>= 2\` project domains hold substantial compaction or curation backlogs, partition entries by **Project Workspace Domain** (otherwise run sequential concrete-scoped Code Mode batches directly; or focus exclusively on \`${targetProject !== undefined && targetProject !== '' ? targetProject : 'all projects'}\` capped at \`${limitDisplay}\` entries). Domain partitioning preserves contextual coherence across commit narratives, retrospectives, and technical subsystem tags.
 2. **Full Content, Episodic Compaction & 5-Dimension Single-Pass Optimization**:
    - Instruct subagents (or execute directly in Code Mode batches) to optimize all core entry dimensions while compacting and pruning noise simultaneously:
      - 🔗 **Graph Anchors**: Link related entries within the same project workspace via Code Mode (\`mj.relationships.linkEntries({ from_entry_id, to_entry_id, relationship_type, workspace_id: domainWorkspaceId, project_number: domainProjectNumber })\` — never pass \`workspace_id: '*'\` to \`linkEntries\`; for same-DB references when creating maintenance/compaction entries, pass \`relationships: [{ targetId, relationType }]\` directly to \`mj.core.createEntry\`) using canonical relationship types (\`references\`, \`implements\`, \`evolves_from\`, \`resolved\`, \`blocked_by\`, \`caused\`, \`clarifies\`, \`response_to\`); prune stale, erroneous, or noise edges via \`mj.relationships.unlinkEntries({ from_entry_id, to_entry_id, relationship_type, workspace_id: domainWorkspaceId, project_number: domainProjectNumber })\` (concrete scope only — never \`workspace_id: '*'\`; omit \`relationship_type\` to remove all edges between the pair; Migration 035 enforces canonical 9-alias normalization and atomic \`INSERT OR IGNORE\` dedup); leave ephemeral auto-prune breadcrumbs (e.g., \`cms-01-episodic-backup\` or fast-exit logs) unlinked so they rotate out cleanly.
-     - 🧠 **Episodic-to-Semantic Compaction**: When \`>10\` non-commit, non-summary entries older than \`14 days\` exist for the same feature, audit campaign, or recurring log stream (including \`test_entry\`, \`development_note\`, \`bug_fix\`, \`technical_note\`, \`project_decision\`, \`feature_implementation\`, \`other\`, \`personal_reflection\`, non-summary \`retrospective\`, or daily maintenance logs — while preserving entries carrying protected tags like \`keep\`), synthesize a single semantic \`retrospective\` or \`project_decision\` entry (pass multi-line Markdown bodies via plain-object \`context: { content }\`, never serialized JSON strings) linked via \`evolves_from\` (tagged \`semantic-summary\`; do **NOT** tag synthesized compaction entries with \`session-summary\`, which is reserved for end-of-session 4-header retrospectives) and archive the raw fragments (\`is_archived: true\`, \`auto_index: false\`).
-     - 🛡️ **Trust Calibration**: Normalize trust scores (\`trust_score\` between \`0.90\`–\`1.00\` for verified code/tests).
+     - 🧠 **Episodic-to-Semantic Compaction**: When \`>10\` non-commit, non-summary entries older than \`14 days\` exist for the same feature, audit campaign, or recurring log stream (including \`test_entry\`, \`development_note\`, \`bug_fix\`, \`technical_note\`, \`project_decision\`, \`feature_implementation\`, \`other\`, \`personal_reflection\`, non-summary \`retrospective\`, or daily maintenance logs — while preserving entries carrying protected tags like \`keep\`), synthesize a single semantic \`retrospective\` or \`project_decision\` entry (pass multi-line Markdown bodies via plain-object \`context: { content }\`, never serialized JSON strings; omit raw historical file \`anchors\` and \`auto_context\` — or clear auto-extracted commit anchors via \`mj.admin.updateEntry({ entry_id: id, anchors: [], auto_index: false })\` — so synthesized baseline summaries never trigger false 14-day \`Decision conflicts:\` against newer active decisions) linked via \`evolves_from\` (tagged \`semantic-summary\`; do **NOT** tag synthesized compaction entries with \`session-summary\`, which is reserved for end-of-session 4-header retrospectives) and archive the raw fragments (\`is_archived: true\`, \`auto_index: false\`).
+     - 🛡️ **Trust Calibration**: Preserve live audit-driven \`trust_score\` values (\`0.25\` baseline scaling toward \`1.00\` via \`mj.git.getAuditTrust\`, \`0.00\` on failed validation or open Critical findings); zero out \`validation_status: 'failed'\` entries with non-zero or invalid \`trust_score\` (\`trust_score !== 0\`), backfill missing/out-of-range \`trust_score\` when \`validation_status !== 'failed'\` against \`mj.git.getAuditTrust({ workspace_id })\`, and never inflate unaudited \`0.25\`–\`0.89\` commit narratives to \`0.90\`–\`1.00\`.
      - 💥 **Impact Calibration**: Calibrate impact scores (\`impact_score\` between \`0.30\`–\`0.80\` based on blast radius).
      - 🏷️ **Tag Consolidation & Significance**: Assign explicit \`significance_type\`, enrich empty/generic tag lists, split any whitespace-smashed multi-tag strings or colon-prefixed legacy tags via \`mj.admin.batchUpdateEntries\` (\`auto_index: false\`) so \`optimizeDatabase\` prunes the zero-usage dead tag rows, and merge synonymous tags globally via \`mj.admin.mergeTags({ source_tag, target_tag, workspace_id: '*' })\` (never iterate per-workspace to avoid "Tag not found" on subsequent scopes).
      - 🧹 **Noise Pruning, Auto-Prune, Vector, Physical SQLite & Team Parity**: Soft-delete zero-value transient noise (\`significanceType === null\`) via \`mj.admin.deleteEntry\`, run \`mj.admin.runAutoPrune(${autoPruneArg})\`, and verify \`mj.search.getVectorIndexStats({})\` (skipping if \`rebuildInProgress\` is \`true\`, otherwise rebuilding via \`mj.admin.rebuildVectorIndex({ workspace_id: '*', background: true })\` — or CLI \`memory-journal-mcp admin rebuild-index --all-workspaces\` — on count drift or \`formatVersionStale: true\` for large corpora >1,000 entries to stay within the 30s Code Mode worker timeout; only pass synchronous \`mj.admin.rebuildVectorIndex(${autoPruneArg})\` on small corpora). When \`teamDatabase.configured\` is \`true\`, enumerate Team DB entries per registered project using bounded \`Promise.all\` batches (\`const { projects = {} } = await mj.admin.listProjects({}); const entriesList = Object.entries(projects); for (let i = 0; i < entriesList.length; i += 6) { await Promise.all(entriesList.slice(i, i + 6).map(([ws, cfg]) => mj.team.teamGetRecent({ workspace_id: ws, project_number: cfg.project_number, limit: 200 }))); }\` — **never** pass \`workspace_id: '*'\` to \`teamGetRecent\`/\`teamGetStatistics\`/\`teamListTags\`/\`teamGetEntryById\` or probe sequential entry IDs across workspaces), link unlinked team entries (\`mj.team.teamLinkEntries\`) and prune stale/erroneous team edges (\`mj.team.teamUnlinkEntries\`, concrete scope only — never \`workspace_id: '*'\`) within the same project, merge duplicate team tags (\`mj.team.teamMergeTags\`) if needed, prune Team DB via \`mj.admin.runAutoPrune({ workspace_id: '*', target: 'team' })\`, and verify \`mj.team.teamGetVectorIndexStats({})\` (skipping if \`rebuildInProgress\` is \`true\`, otherwise rebuilding via \`mj.team.teamRebuildVectorIndex({ workspace_id: '*', background: true })\` — or CLI \`--team --all-workspaces\` — on count drift or \`formatVersionStale: true\` on large corpora, or \`${autoPruneArg}\` on small corpora). Finish (after any background rebuild completes) by calling \`mj.admin.optimizeDatabase({ target: 'both', vacuum: 'auto' })\` to run \`PRAGMA integrity_check\`, \`PRAGMA foreign_key_check\`, dead-tag pruning, stale vector cleanup, FTS5 \`optimize\`, \`PRAGMA optimize\`, \`wal_checkpoint(TRUNCATE)\`, and conditional \`VACUUM\` (with automatic post-\`VACUUM\` WAL truncation).
@@ -390,13 +411,23 @@ export function getOptimizerPromptDefinitions(): InternalPromptDef[] {
                 db: IDatabaseAdapter,
                 _teamDb?: unknown,
                 _github?: unknown,
-                briefingConfig?: Partial<BriefingConfig>
+                briefingConfig?: Partial<BriefingConfig>,
+                runtime?: object | null
             ) => {
                 // [INVARIANT] Parse each field independently so one invalid numeric/enum
                 // option (e.g., lookback) never discards `project` scope or valid siblings.
-                const parsed = parseOptimizePromptArgs(args ?? {})
-                const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
-                const targetScope = resolveOptimizeTargetScope(parsed.targetProject, registry)
+                const rawArgs = args ?? {}
+                const parsed = parseOptimizePromptArgs(rawArgs)
+                const registry = resolveEffectiveProjectRegistry(
+                    briefingConfig?.projectRegistry,
+                    runtime,
+                    briefingConfig?.allowedIoRoots
+                )
+                const targetScope = resolveOptimizeTargetScope(
+                    parsed.targetProject,
+                    registry,
+                    rawArgs['project']
+                )
                 const statsSnippet = buildStatsSnippet(db, targetScope.workspaceId, targetScope.projectNumber)
                 const unverifiedSnippet = buildUnverifiedSnippet(
                     db,

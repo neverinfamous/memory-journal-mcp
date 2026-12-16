@@ -10,7 +10,7 @@ import { resolveCodeModeSessionContext } from '../../src/handlers/tools/codemode
 import { autoPopulateGithubUrls } from '../../src/handlers/tools/codemode/dispatch-github-urls.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { getSecurityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-security.js'
-import type { ToolContext } from '../../src/handlers/tools/types.js'
+import type { ToolContext } from '../../src/types/index.js'
 import type { GitHubIntegration } from '../../src/github/github-integration/index.js'
 
 describe('Pass 165 security audit regressions', () => {
@@ -156,8 +156,8 @@ describe('Pass 165 security audit regressions', () => {
         expect(mockGetRepoInfo).not.toHaveBeenCalled()
     })
 
-    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-10-audit-pass172 and embeds Pass 165-167 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+    it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-12-15-audit-pass179 and embeds Pass 165-167 gates', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const def = getSecurityAuditPromptDefinition()
         const res = await def.handler(
             {},
@@ -172,7 +172,7 @@ describe('Pass 165 security audit regressions', () => {
             undefined
         )
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-10-audit-pass172')
+        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
         expect(text).toContain('buffer.byteLength')
         expect(text).toContain('getter TOCTOU')
         expect(text).toContain('RegExp.source')

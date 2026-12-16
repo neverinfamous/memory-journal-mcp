@@ -1,6 +1,5 @@
 /**
- * Module import/export rewriting helpers extracted from `code-healer-rewrites.ts`
- * so `code-healer-rewrites.ts` stays cleanly under the 450-line budget.
+ * Module import/export rewriting helpers for Code Mode code healing.
  */
 
 import type { NonCodeSpan } from './code-healer-rewrites.js'

@@ -418,3 +418,33 @@ export function healCursorOffsetField(obj: Record<string, unknown>): boolean {
     }
     return false
 }
+
+const INCLUDE_RELATIONSHIPS_ALIAS_KEYS = [
+    'include_relations',
+    'includeRelations',
+    'includeRelationships',
+] as const
+
+/** Promote boolean `include_relations` / camelCase aliases into `include_relationships`, preserving conflicts fail-closed. */
+export function healIncludeRelationshipsField(obj: Record<string, unknown>): boolean {
+    let modified = false
+    for (const aliasKey of INCLUDE_RELATIONSHIPS_ALIAS_KEYS) {
+        if (!Object.hasOwn(obj, aliasKey)) continue
+        const rawVal = obj[aliasKey]
+        if (typeof rawVal !== 'boolean') continue
+        const canonicalVal = Object.hasOwn(obj, 'include_relationships')
+            ? obj['include_relationships']
+            : undefined
+        if (canonicalVal === undefined) {
+            obj['include_relationships'] = rawVal
+            Reflect.deleteProperty(obj, aliasKey)
+            modified = true
+            continue
+        }
+        if (canonicalVal === rawVal) {
+            Reflect.deleteProperty(obj, aliasKey)
+            modified = true
+        }
+    }
+    return modified
+}

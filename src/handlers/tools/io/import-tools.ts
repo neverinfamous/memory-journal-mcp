@@ -6,7 +6,13 @@ import { AggregateMcpError, ValidationError } from '../../../types/errors.js'
 import { sendProgress } from '../../../utils/progress-utils.js'
 import { importMarkdownEntries, processImportBatch, convertFile } from '../../../markdown/index.js'
 import type { ParsedFile } from '../../../markdown/index.js'
-import { wildcardWriteRejection, MAX_IMPORT_FILE_BYTES, resolveImportScope } from './io-shared.js'
+import { OPEN_WORLD_IO_WRITE } from '../../../utils/annotations.js'
+import {
+    assertAbsoluteIoPathOnNetworkTransport,
+    wildcardWriteRejection,
+    MAX_IMPORT_FILE_BYTES,
+    resolveImportScope,
+} from './io-shared.js'
 import {
     ImportMarkdownSchema,
     ImportMarkdownSchemaMcp,
@@ -42,7 +48,7 @@ async function readSingleExternalFile(
         }
         if (stats.size > MAX_IMPORT_FILE_BYTES) {
             throw new Error(
-                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${stats.size} bytes)`
+                `File exceeds maximum size limit of ${String(MAX_IMPORT_FILE_BYTES / (1024 * 1024))}MB (${String(stats.size)} bytes)`
             )
         }
         const content = await handle.readFile('utf-8')
@@ -162,17 +168,17 @@ async function executeImportExternal(
     const input = ImportExternalSchema.parse(params ?? {})
     const rejectedExternal = wildcardWriteRejection(input.workspace_id)
     if (rejectedExternal !== undefined) return rejectedExternal
+    assertAbsoluteIoPathOnNetworkTransport(input.source_dir, 'source_dir', context.config)
     const { wsId, effectiveProjectNum } = resolveImportScope(input, context.config)
     if (effectiveProjectNum !== undefined && effectiveProjectNum <= 0) {
         throw new ValidationError('project_number must be a positive integer')
     }
     const allowedRoots = context.config?.allowedIoRoots ?? []
 
-    await sendProgress(progress, 0, 3, 'Reading files...')
-    await sendProgress(progress, 1, 3, 'Converting external formats...')
+    await sendProgress(progress, 0, 2, 'Reading and converting files...')
     const { parsedFiles, errors, emptySkipped } = await readAndConvertExternalFiles(input, allowedRoots)
 
-    await sendProgress(progress, 2, 3, 'Importing entries...')
+    await sendProgress(progress, 1, 2, 'Importing entries...')
     const result = await processImportBatch(
         parsedFiles,
         db,
@@ -194,12 +200,12 @@ async function executeImportExternal(
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
         throw new AggregateMcpError(
-            `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`,
+            `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`,
             result.errors.map((e) => ({ message: e.error, file: e.file })),
             { result }
         )
     }
-    await sendProgress(progress, 3, 3, 'Import complete')
+    await sendProgress(progress, 2, 2, 'Import complete')
     const out: Record<string, unknown> = {}
     return Object.assign(out, result)
 }
@@ -212,16 +218,16 @@ async function executeImportMarkdown(
     const input = ImportMarkdownSchema.parse(params ?? {})
     const rejectedImport = wildcardWriteRejection(input.workspace_id)
     if (rejectedImport !== undefined) return rejectedImport
+    assertAbsoluteIoPathOnNetworkTransport(input.source_dir, 'source_dir', context.config)
     const { wsId, effectiveProjectNum } = resolveImportScope(input, context.config)
     if (effectiveProjectNum !== undefined && effectiveProjectNum <= 0) {
         throw new ValidationError('project_number must be a positive integer')
     }
 
-    // Security fix: Use explicitly configured roots, without CWD fallback
+    // [BOUNDARY] Enforce explicitly configured allowedIoRoots with no process.cwd() fallback.
     const allowedRoots = context.config?.allowedIoRoots ?? []
 
-    await sendProgress(context.progress, 0, 2, 'Reading markdown files...')
-    await sendProgress(context.progress, 1, 2, 'Importing entries...')
+    await sendProgress(context.progress, 0, 1, 'Importing markdown files...')
 
     const result = await importMarkdownEntries(
         input.source_dir,
@@ -240,7 +246,7 @@ async function executeImportMarkdown(
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
-        const message = `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`
+        const message = `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`
 
         throw new AggregateMcpError(
             message,
@@ -249,7 +255,7 @@ async function executeImportMarkdown(
         )
     }
 
-    await sendProgress(context.progress, 2, 2, 'Import complete')
+    await sendProgress(context.progress, 1, 1, 'Import complete')
     return result
 }
 
@@ -266,12 +272,7 @@ export function getIoImportTools(context: ToolContext): ToolDefinition[] {
             group: 'io',
             inputSchema: ImportMarkdownSchemaMcp,
             outputSchema: ImportMarkdownOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeImportMarkdown(params, context)
@@ -290,12 +291,7 @@ export function getIoImportTools(context: ToolContext): ToolDefinition[] {
             group: 'io',
             inputSchema: ImportExternalSchemaMcp,
             outputSchema: ImportExternalOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeImportExternal(params, context)

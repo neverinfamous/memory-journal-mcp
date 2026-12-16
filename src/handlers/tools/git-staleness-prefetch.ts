@@ -1,8 +1,5 @@
 /**
  * Prefetched Git Commit Counter & Response Helpers
- *
- * Extracted from `git-staleness.ts` to keep file line counts
- * within project modularization budgets.
  */
 
 import * as fs from 'node:fs'

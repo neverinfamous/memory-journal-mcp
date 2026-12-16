@@ -30,7 +30,32 @@ function hasControlOrLineBreak(text: string): boolean {
     return false
 }
 
-/** Unwrap any existing active inline fence, slice raw text to `maxLen`, and re-fence once cleanly. */
+function neutralizeOpenInlineBackticks(text: string): string {
+    if (!text.includes('`')) return text
+    let openRunLen = 0
+    let openIndex = -1
+    let i = 0
+    while (i < text.length) {
+        if (text.charCodeAt(i) !== 96) {
+            i++
+            continue
+        }
+        const start = i
+        while (i < text.length && text.charCodeAt(i) === 96) i++
+        const runLen = i - start
+        if (openRunLen === 0) {
+            openRunLen = runLen
+            openIndex = start
+        } else if (runLen === openRunLen) {
+            openRunLen = 0
+            openIndex = -1
+        }
+    }
+    if (openRunLen === 0 || openIndex < 0) return text
+    return `${text.slice(0, openIndex)}${text.slice(openIndex).replaceAll('`', "'")}`
+}
+
+/** Unwrap any existing active inline fence, slice raw text to `maxLen`, balance unclosed backticks, and re-fence once cleanly. */
 export function sliceUntrustedInline(value: string, maxLen: number, suffix = ''): string {
     const activeInner = value.includes('<') ? extractActiveInlineFenceInner(value) : undefined
     const raw =
@@ -50,7 +75,7 @@ export function sliceUntrustedInline(value: string, maxLen: number, suffix = '')
         return markUntrustedContentInline('')
     }
     if (!Number.isFinite(maxLen)) {
-        return markUntrustedContentInline(cleanRaw)
+        return markUntrustedContentInline(neutralizeOpenInlineBackticks(cleanRaw))
     }
     const cap = Math.floor(maxLen)
     if (cap <= 0) {
@@ -65,7 +90,7 @@ export function sliceUntrustedInline(value: string, maxLen: number, suffix = '')
         }
     }
     const truncated = cleanRaw.length > cap ? `${cleanRaw.slice(0, sliceEnd)}${suffix}` : cleanRaw
-    return markUntrustedContentInline(truncated)
+    return markUntrustedContentInline(neutralizeOpenInlineBackticks(truncated))
 }
 
 /** Escape newlines, control chars, backslashes, and pipes for markdown table cells. */
@@ -101,15 +126,17 @@ export const UNTRUSTED_LIST_SEPARATOR = ' ¦ '
 
 /**
  * Join list items (which may already carry their own inline fences) under ONE inline fence.
- * [INVARIANT] Each item is independently sanitized via `markUntrustedContentInline` and
- * unwrapped before joining, preventing custom separators (such as `' · '`) from allowing
- * cross-item nested-tag stripping or URL grafting while saving ~53 chars per extra item.
+ * [INVARIANT] Each item is independently sanitized via `sanitizeUntrustedInlineInner` before
+ * joining, preventing custom separators (such as `' · '`) from allowing cross-item nested-tag
+ * stripping or URL grafting while saving ~119 chars nonce-fenced (~53 chars static fallback) per extra item.
  */
 export function fenceUntrustedList(items: readonly string[], separator = UNTRUSTED_LIST_SEPARATOR): string {
     const sanitized: string[] = []
     for (const item of items) {
         if (item.trim() === '') continue
-        const inner = sanitizeUntrustedInlineInner(item)
+        // [INVARIANT] Replace literal U+00A6 ('¦') inside items with U+2502 ('│') so untrusted text
+        // can neither forge sibling items across UNTRUSTED_LIST_SEPARATOR (' ¦ ') nor split GFM table cells.
+        const inner = sanitizeUntrustedInlineInner(item).replaceAll('\u00a6', '\u2502')
         if (inner.trim() !== '') {
             sanitized.push(inner)
         }
@@ -125,9 +152,10 @@ export function fenceUntrustedList(items: readonly string[], separator = UNTRUST
 
 /** Extract base URI without query parameters or fragments for matching. */
 export function getBaseUri(uri: string): string {
-    // Handle memory:// URIs specially since URL parser treats the path as host
-    if (uri.startsWith('memory://')) {
-        const withoutScheme = uri.slice('memory://'.length)
+    // Strip WHATWG URL-ignored ASCII tabs/newlines before scheme check so `mem\tory://...` never falls through to `new URL()`
+    const clean = uri.replace(/[\t\r\n]+/g, '').trim()
+    if (/^memory:\/\//i.test(clean)) {
+        const withoutScheme = clean.slice('memory://'.length)
         const queryIndex = withoutScheme.indexOf('?')
         const hashIndex = withoutScheme.indexOf('#')
 

@@ -6,6 +6,7 @@ import { SDK_PREPROCESSED_ARGS } from '../../../server/mcp-server/tool-registrat
 import {
     healSortByField,
     healIncludeArchivedField,
+    healIncludeRelationshipsField,
     healCursorOffsetField,
 } from '../schemas/hallucination-healer-fields.js'
 import {
@@ -40,7 +41,7 @@ export const CreateEntrySchema = z.preprocess(
             .min(1)
             .max(MAX_CONTENT_LENGTH)
             .refine((val) => val.trim().length > 0, {
-                message: 'content cannot be empty or whitespace.',
+                error: 'content cannot be empty or whitespace.',
             }),
         tags: z.array(StrictTagNameSchema).max(100).optional(),
         is_personal: z.boolean().optional().default(true),
@@ -125,7 +126,7 @@ export const CreateEntrySchema = z.preprocess(
         }
         if (data.tags?.includes('commit-narrative') || (data.tags?.includes('session-summary') && data.auto_context)) {
             try {
-                const ac: unknown = JSON.parse(data.auto_context || '{}');
+                const ac: unknown = JSON.parse(data.auto_context !== '' ? (data.auto_context ?? '{}') : '{}');
                 const commits = isRecord(ac) ? ac['commits'] : undefined;
                 if (!Array.isArray(commits) || commits.length === 0) {
                     ctx.addIssue({
@@ -150,6 +151,7 @@ export const CreateEntrySchema = z.preprocess(
     })
 )
 
+// [BOUNDARY] Relaxed MCP SDK boundary schema paired with strict CreateEntrySchema inside the handler.
 export const CreateEntrySchemaMcp = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z.object({
@@ -186,7 +188,7 @@ export const CreateEntrySchemaMcp = z.preprocess(
         workflow_name: z.string().optional(),
         workflow_status: z.string().optional(),
         impact_score: relaxedNumber().optional().describe('Heuristic score (0.0-1.0) indicating blast radius (0.9+ for core architecture, 0.1 for simple docs).'),
-        trust_score: relaxedNumber().optional().describe('Heuristic score (0.0-1.0) indicating confidence (0.3-0.5 for unverified, 0.9+ for verified).'),
+        trust_score: relaxedNumber().optional().describe('Audit-driven trust score (0.0-1.0) grounded in get_audit_trust (0.25 unaudited baseline, 0.0 on failed validation/open Critical, 0.85-1.0 for converged Big Four + audit_profile).'),
         validation_status: z.string().optional().describe('Current validation status of the entry (passed, none, failed).'),
         anchors: z.array(z.object({
             anchor_path: z.string(),
@@ -248,12 +250,14 @@ export const CreateEntryOutputSchema = z
 function preprocessGetEntryById(val: unknown): unknown {
     if (getRequestContext()?.agentHealing === false) return val
     if (!isRecord(val)) return val
-    const rawSource = val['source']
+    if (SDK_PREPROCESSED_ARGS.has(val)) return val
+    const rawSource = Object.hasOwn(val, 'source') ? val['source'] : undefined
     const normalizedSource =
         typeof rawSource === 'string' ? rawSource.trim().toLowerCase() : undefined
     const needsSourceNorm = normalizedSource !== undefined && normalizedSource !== rawSource
     let parsedUriId: number | undefined
-    if (val['entry_id'] === undefined && typeof val['uri'] === 'string') {
+    const hasEntryId = Object.hasOwn(val, 'entry_id') && val['entry_id'] !== undefined
+    if (!hasEntryId && Object.hasOwn(val, 'uri') && typeof val['uri'] === 'string') {
         const match = /^memory:\/\/(?:entries|entry)\/([1-9]\d*)$/i.exec(val['uri'].trim())
         if (match?.[1] !== undefined) {
             const parsed = Number(match[1])
@@ -262,13 +266,18 @@ function preprocessGetEntryById(val: unknown): unknown {
             }
         }
     }
-    if (!needsSourceNorm && parsedUriId === undefined) return val
+    const hasIncludeRelAlias =
+        Object.hasOwn(val, 'include_relations') ||
+        Object.hasOwn(val, 'includeRelations') ||
+        Object.hasOwn(val, 'includeRelationships')
+    if (!needsSourceNorm && parsedUriId === undefined && !hasIncludeRelAlias) return val
     const obj: Record<string, unknown> = { ...val }
     if (needsSourceNorm) obj['source'] = normalizedSource
     if (parsedUriId !== undefined) {
         obj['entry_id'] = parsedUriId
         delete obj['uri']
     }
+    if (hasIncludeRelAlias) healIncludeRelationshipsField(obj)
     return obj
 }
 
@@ -285,16 +294,21 @@ export const GetEntryByIdSchema = z.preprocess(
     }).strict()
 )
 
-export const GetEntryByIdSchemaMcp = z.object({
-    entry_id: relaxedNumber().optional().describe('The numeric ID of the entry to retrieve'),
-    include_relationships: z.boolean().optional().default(true).describe('If true, includes all linked relationships (causal, related) in the response'),
-    project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the lookup'),
-    workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key. [ANTI-HALLUCINATION] If an entry returns RESOURCE_NOT_FOUND, it might belong to another workspace. Set workspace_id: "*" to search globally.'),
-    source: z.string().optional().describe("Store to read from: 'personal' (default) or 'team' (delegates to team_get_entry_by_id with Team RBAC)"),
-    uri: z.string().optional().describe('Optional MCP resource URI alias (e.g., "memory://entries/123")'),
-    compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
-    max_content_chars: relaxedNumber().optional().describe('Maximum content characters for the returned entry (50-50000)'),
-})
+export const GetEntryByIdSchemaMcp = z.preprocess(
+    preprocessGetEntryById,
+    z
+        .object({
+            entry_id: relaxedNumber().optional().describe('The numeric ID of the entry to retrieve'),
+            include_relationships: z.boolean().optional().describe('If true, includes all linked relationships (causal, related) in the response (default: true)'),
+            project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the lookup'),
+            workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use numeric project IDs or "workspace" as the key. [ANTI-HALLUCINATION] If an entry returns RESOURCE_NOT_FOUND, it might belong to another workspace. Set workspace_id: "*" to search globally.'),
+            source: z.string().optional().describe("Store to read from: 'personal' (default) or 'team' (delegates to team_get_entry_by_id with Team RBAC)"),
+            uri: z.string().optional().describe('Optional MCP resource URI alias (e.g., "memory://entries/123")'),
+            compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),
+            max_content_chars: relaxedNumber().optional().describe('Maximum content characters for the returned entry (50-50000)'),
+        })
+        .strict()
+)
 
 export const EntryByIdOutputSchema = z
     .object({
@@ -440,12 +454,14 @@ export const ListTagsSchema = z
     .object({
         project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
+        limit: z.preprocess(coerceIntString, z.number().int().min(1).max(5000)).optional(),
     })
     .strict()
 
 export const ListTagsSchemaMcp = z.object({
     project_number: relaxedNumber().optional().describe('Optional numeric project ID to filter tag usage counts'),
     workspace_id: z.string().optional().describe('Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces).'),
+    limit: relaxedNumber().optional().describe('Optional maximum number of tags to return (1-5000, ordered by usage count descending)'),
 })
 
 export const TestSimpleSchema = z

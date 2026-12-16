@@ -1,16 +1,7 @@
 /**
  * memory-journal-mcp — Audit Interceptor
  *
- * Wraps tool execution to produce audit entries for all tool
- * invocations. Write/admin tools are always logged; read-scoped
- * tools are logged only when `--audit-reads` is enabled.
- *
- * Each entry includes a `tokenEstimate` (~2.8 bytes per token via `estimatePayloadTokens`)
- * computed from the serialized result size.
- *
- * The interceptor is injected into the tool handler cache
- * (ensureToolCache in handlers/tools/index.ts) so that all
- * tool handlers are audited without per-handler changes.
+ * Wraps tool, resource, and prompt execution to produce JSONL audit entries with token estimates.
  */
 
 import { randomBytes } from 'node:crypto'
@@ -22,19 +13,21 @@ import { getToolGroup } from '../filtering/tool-filter.js'
 import { getAuthContext } from '../auth/auth-context.js'
 import { getGrantedAuthScopes } from '../auth/validation.js'
 import { getRequestContext } from '../utils/request-context.js'
+import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { scrubAuditArgs } from './audit-arg-scrubber.js'
 import { estimateTokens, estimatePayloadTokens } from '../observability/token-estimator.js'
 import {
-    applyActiveSessionScopeFallback, estimateOperationResultTokens,
+    applyActiveSessionScopeFallback, classifyAuditWorkspaceString, estimateOperationResultTokens,
     extractAuditScopeFromUriDetails, extractSensitiveTargetFromArgs,
+    hasUriScopeFallbackSuppression,
     isSensitiveAuditTarget, resolveResourceAuditCategory, type AuditScopeMetadata,
 } from './audit-query-helpers.js'
+import { extractEntryToResourceRewriteTarget } from './audit-filter-helpers.js'
+import { isProjectRegistryNamedCall } from './audit-line-parser.js'
 import { resolveToolCallAuditScope } from './audit-file-helpers.js'
-
-// Types
 
 /** Tool handler function signature that the interceptor wraps */
 export type AuditToolHandlerFn = (args: Record<string, unknown>) => Promise<unknown>
@@ -55,15 +48,11 @@ export interface AuditInterceptor {
     around<T>(toolName: string, args: unknown, fn: () => Promise<T>): Promise<T>
 }
 
-// Constants
-
 /**
  * Write/admin scopes are always audited.
  * Read scope is audited only when `auditReads` is enabled.
  */
 const ALWAYS_AUDITED_SCOPES = new Set(['write', 'admin', 'team', 'audit', 'full'])
-
-// Helpers
 
 /**
  * Map a scope string to an AuditCategory.
@@ -215,16 +204,22 @@ async function executeAuditedTool<T>(
 ): Promise<T> {
     const scope = getRequiredScope(toolName)
     const isReadScope = scope === 'read'
-    const canTargetSensitiveResourceOrPrompt =
+    const reqCtx = getRequestContext()
+    const isEntryRewrite = extractEntryToResourceRewriteTarget(toolName, args, reqCtx?.agentHealing !== false) !== undefined
+    const isPotentialSensitiveRead =
         DUMMY_FS_TOOL_SET.has(toolName) ||
+        isEntryRewrite ||
         (isReadScope &&
             (/^memory:\/\//i.test(toolName) ||
                 toolName === 'read_resource' ||
                 toolName === 'get_prompt' ||
                 getToolGroup(toolName) === undefined))
-    const sensitiveTarget = canTargetSensitiveResourceOrPrompt
-        ? extractSensitiveTargetFromArgs(toolName, args)
-        : undefined
+    const isNamedProj =
+        isPotentialSensitiveRead || ALWAYS_AUDITED_SCOPES.has(scope) || auditReads
+            ? isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
+            : false
+    const canTargetSensitiveResourceOrPrompt = !isNamedProj && isPotentialSensitiveRead
+    const sensitiveTarget = canTargetSensitiveResourceOrPrompt ? extractSensitiveTargetFromArgs(toolName, args) : undefined
 
     // Read-scoped tools are only audited when --audit-reads is enabled or targeting a sensitive URI/prompt
     if (!ALWAYS_AUDITED_SCOPES.has(scope) && !auditReads && sensitiveTarget === undefined) {
@@ -232,7 +227,6 @@ async function executeAuditedTool<T>(
     }
 
     const authCtx = getAuthContext()
-    const reqCtx = getRequestContext()
     const user = authCtx?.authenticated === true ? (authCtx.claims?.sub ?? null) : null
     const scopes = getGrantedAuthScopes(authCtx)
     const sessionId = reqCtx?.sessionId
@@ -283,8 +277,6 @@ async function executeAuditedTool<T>(
     }
 }
 
-// Factory
-
 /**
  * Create an audit interceptor bound to the given logger.
  *
@@ -320,12 +312,13 @@ export interface AuditOperationOptions {
 
 function resolveAuditOperationCategory(
     target: string,
+    operationType: 'resource' | 'prompt',
     capabilities?: AuditOperationOptions['capabilities']
 ): AuditCategory {
     if (capabilities?.requiresAdminScope === true) return 'admin'
     if (capabilities?.requiresAuditScope === true) return 'audit'
     if (capabilities?.requiresTeamScope === true) return 'team'
-    return resolveResourceAuditCategory(target)
+    return resolveResourceAuditCategory(target, operationType)
 }
 
 function resolveAuditOperationScope(
@@ -334,30 +327,69 @@ function resolveAuditOperationScope(
     reqCtx: ReturnType<typeof getRequestContext>,
     options?: AuditOperationOptions
 ): AuditScopeMetadata {
+    const optWsClass =
+        options?.workspaceId !== undefined
+            ? classifyAuditWorkspaceString(options.workspaceId)
+            : undefined
+    const effectiveOptWs =
+        optWsClass !== undefined && typeof optWsClass === 'object' ? optWsClass.workspaceId : undefined
+    const hasOptProj = options !== undefined && Object.hasOwn(options, 'projectNumber') && options.projectNumber !== undefined
+    const effectiveOptProj = hasOptProj ? parsePositiveProjectNumber(options.projectNumber) : undefined
+    const optInvalidProj = hasOptProj && effectiveOptProj === undefined
     if (operationType === 'prompt') {
         return {
-            ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
-            ...(options?.projectNumber !== undefined ? { projectNumber: options.projectNumber } : {}),
+            ...(effectiveOptWs !== undefined ? { workspaceId: effectiveOptWs } : {}),
+            ...(effectiveOptProj !== undefined ? { projectNumber: effectiveOptProj } : {}),
         }
     }
     const uriDetails = extractAuditScopeFromUriDetails(target)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
-    const uriInvalidProj = uriDetails.explicitInvalidProject
+    const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
+    const optInvalidWs = optWsClass === 'invalid' || optWsClass === 'blank'
+    const wildcardWs = optWsClass !== undefined ? optWsClass === 'wildcard' : uriWildcard
+    const canInheritUriWs =
+        optWsClass === undefined &&
+        uriScope.workspaceId !== undefined &&
+        (!hasOptProj ||
+            (effectiveOptProj !== undefined &&
+                uriScope.projectNumber !== undefined &&
+                uriScope.projectNumber === effectiveOptProj))
+    const canInheritUriProj =
+        !hasOptProj &&
+        !wildcardWs &&
+        !optInvalidWs &&
+        uriScope.projectNumber !== undefined &&
+        (optWsClass === undefined ||
+            (effectiveOptWs !== undefined &&
+                uriScope.workspaceId?.toLowerCase() === effectiveOptWs.toLowerCase()))
+    const droppedUriCounterpart =
+        (optWsClass === undefined && uriScope.workspaceId !== undefined && !canInheritUriWs) ||
+        (!hasOptProj && uriScope.projectNumber !== undefined && !canInheritUriProj)
     const merged: AuditScopeMetadata = {
-        ...(options?.workspaceId !== undefined || uriScope.workspaceId !== undefined
-            ? { workspaceId: options?.workspaceId ?? uriScope.workspaceId }
-            : {}),
-        ...(options?.projectNumber !== undefined || uriScope.projectNumber !== undefined
-            ? { projectNumber: options?.projectNumber ?? uriScope.projectNumber }
-            : {}),
+        ...(optWsClass !== undefined
+            ? effectiveOptWs !== undefined
+                ? { workspaceId: effectiveOptWs }
+                : {}
+            : canInheritUriWs && uriScope.workspaceId !== undefined
+              ? { workspaceId: uriScope.workspaceId }
+              : {}),
+        ...(hasOptProj
+            ? effectiveOptProj !== undefined
+                ? { projectNumber: effectiveOptProj }
+                : {}
+            : canInheritUriProj && uriScope.projectNumber !== undefined
+              ? { projectNumber: uriScope.projectNumber }
+              : {}),
     }
-    const wildcardWs =
-        options?.workspaceId !== undefined ? options.workspaceId.trim() === '*' : uriWildcard
     const suppressFallback =
-        options?.projectNumber === undefined &&
-        options?.workspaceId?.trim() !== '*' &&
-        uriInvalidProj
+        droppedUriCounterpart ||
+        optInvalidWs ||
+        optInvalidProj ||
+        (optWsClass === undefined && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true)) ||
+        (!hasOptProj &&
+            !wildcardWs &&
+            (optWsClass === undefined ? uriSuppress : uriDetails.explicitInvalidProject))
     return applyActiveSessionScopeFallback(merged, reqCtx, wildcardWs, options?.runtime, suppressFallback)
 }
 
@@ -376,7 +408,7 @@ export async function auditOperation<T>(
     const isSensitiveResource =
         options?.forceAudit === true ||
         options?.capabilities?.requiresAdminScope === true ||
-        isSensitiveAuditTarget(target, options?.capabilities)
+        isSensitiveAuditTarget(target, options?.capabilities, operationType)
     if (
         !auditLogger ||
         !auditLogger.config.enabled ||
@@ -393,7 +425,7 @@ export async function auditOperation<T>(
     const effectiveScope = resolveAuditOperationScope(target, operationType, reqCtx, options)
     const workspaceId = effectiveScope.workspaceId
     const projectNumber = effectiveScope.projectNumber
-    const category = resolveAuditOperationCategory(target, options?.capabilities)
+    const category = resolveAuditOperationCategory(target, operationType, options?.capabilities)
 
     const requestId = generateRequestId()
     const start = performance.now()

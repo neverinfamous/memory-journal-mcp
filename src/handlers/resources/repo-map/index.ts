@@ -14,9 +14,15 @@ import type { RepoMapAnchorSummary } from '../../../database/sqlite-adapter/repo
 import { logger } from '../../../utils/logger.js'
 import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../../utils/resource-annotations.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import { ConfigManager } from '../../../utils/config-manager.js'
+import { isValidProjectPath } from '../../../utils/project-registry-guards.js'
+import {
+    type loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -40,6 +46,7 @@ import {
     type GenerateRepoMapParams,
 } from './generator.js'
 import { clearRepoMapCache } from './cache.js'
+import { validateRelativeSegments } from './scanner.js'
 import {
     DEFAULT_REPO_MAP_DEPTH,
     DEFAULT_REPO_MAP_MAX_ENTRIES,
@@ -116,14 +123,22 @@ export function parseRepoMapQueryOptions(uri: string): RepoMapQueryOptions {
         }
     }
     const rawPath = params.get('path')
-    if (rawPath !== null && rawPath.trim() === '') {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            "Invalid 'path' query parameter: expected a non-empty relative repository subpath."
-        )
+    let validatedSubpath: string | undefined
+    if (rawPath !== null) {
+        if (rawPath.trim() === '') {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                "Invalid 'path' query parameter: expected a non-empty relative repository subpath."
+            )
+        }
+        const pathCheck = validateRelativeSegments(rawPath)
+        if (pathCheck.kind === 'error') {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, pathCheck.error)
+        }
+        validatedSubpath = pathCheck.kind === 'segments' ? pathCheck.normalized : undefined
     }
     return {
-        subpath: rawPath !== null ? rawPath.trim() : undefined,
+        subpath: validatedSubpath,
         depth: parseStrictIntParam(
             params,
             'depth',
@@ -178,10 +193,13 @@ function resolveFallbackRepoMapTarget(
         }
     }
 
-    const configuredDefaultWs = context.briefingConfig?.defaultWorkspaceId?.trim()
+    const rawConfiguredWs = context.briefingConfig?.defaultWorkspaceId
+    const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
+        rawConfiguredWs !== undefined &&
         configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
+        configuredDefaultWs !== '' &&
+        !isForbiddenProjectKey(rawConfiguredWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
         const projectNumber = resolveOwnedDefaultProjectNumber(
@@ -218,16 +236,25 @@ function resolveFallbackRepoMapTarget(
 
 function resolveExplicitRepoMapTarget(
     context: ResourceContext,
-    trimmed: string,
+    rawRepo: string,
     registry: ReturnType<typeof loadProjectRegistryFromConfig>,
-    hasRegistry: boolean
+    hasRegistry: boolean,
+    unfilteredRegistry?: ReturnType<typeof loadProjectRegistryFromConfig>
 ): ResolvedRepoTarget {
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    const trimmed = rawRepo.trim()
+    if (
+        rawRepo.length > 255 ||
+        trimmed === '*' ||
+        isForbiddenProjectKey(rawRepo) ||
+        hasInvalidRepoPathSegments(rawRepo)
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://repo-map/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://repo-map/{+repo}.`
+                : rawRepo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://repo-map/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://repo-map/{+repo}.`
         )
     }
 
@@ -248,6 +275,29 @@ function resolveExplicitRepoMapTarget(
             ...(entry?.path !== undefined ? { repoPath: entry.path } : {}),
         }
     }
+    if (context.runtime?.networkTransport === true && parsedNum === undefined) {
+        const mgr = context.runtime.configManager
+        const isRestricted =
+            context.isRestrictedNetworkProjectSlug?.(trimmed) === true ||
+            (mgr instanceof ConfigManager && mgr.hasRestrictedNetworkProjectKey(trimmed)) ||
+            (() => {
+                if (unfilteredRegistry === undefined) return false
+                const unfilteredKey = exactRegistryKey(trimmed, unfilteredRegistry)
+                const unfilteredPath =
+                    unfilteredKey !== undefined ? unfilteredRegistry[unfilteredKey]?.path : undefined
+                return (
+                    typeof unfilteredPath === 'string' &&
+                    unfilteredPath !== '' &&
+                    !isValidProjectPath(unfilteredPath, context.briefingConfig?.allowedIoRoots ?? [])
+                )
+            })()
+        if (isRestricted) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Repository path failed path safety validation.'
+            )
+        }
+    }
 
     return resolveFallbackRepoMapTarget(context, trimmed, registry, hasRegistry)
 }
@@ -256,10 +306,15 @@ function resolveRepoMapTarget(
     context: ResourceContext,
     repo: string | undefined
 ): ResolvedRepoTarget {
-    const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const unfilteredRegistry = context.briefingConfig?.projectRegistry
+    const registry = resolveEffectiveProjectRegistry(
+        unfilteredRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
 
-    if (repo === undefined || repo.trim() === '') {
+    if (repo === undefined) {
         const ws = resourceWorkspace(context)
         if (ws === '*' || isForbiddenProjectKey(ws)) {
             throw new ProtocolError(
@@ -287,7 +342,7 @@ function resolveRepoMapTarget(
         }
     }
 
-    return resolveExplicitRepoMapTarget(context, repo.trim(), registry, hasRegistry)
+    return resolveExplicitRepoMapTarget(context, repo, registry, hasRegistry, unfilteredRegistry)
 }
 
 function queryLiveAnchors(
@@ -318,7 +373,7 @@ export async function buildRepoMapResourceMarkdown(
     const target = resolveRepoMapTarget(context, repo)
 
     if (target.unresolvedRepo !== undefined) {
-        const safeRepo = sanitizeDisplayIdentifier(target.unresolvedRepo)
+        const safeRepo = sanitizeDisplayIdentifier(target.unresolvedRepo, 255)
         const listHint = resolveToolHintName(
             context.filterConfig,
             'list_projects',
@@ -334,7 +389,7 @@ export async function buildRepoMapResourceMarkdown(
     }
 
     if (target.repoPath === undefined || target.repoPath.trim() === '') {
-        const safeWs = sanitizeDisplayIdentifier(target.workspaceId)
+        const safeWs = sanitizeDisplayIdentifier(target.workspaceId, 255)
         return `# Repo Map · ${safeWs} · no local path\nRegistered project '${safeWs}' has no local filesystem \`path\` configured in \`PROJECT_REGISTRY\`. Add a \`path\` entry to enable live repo maps.`
     }
 

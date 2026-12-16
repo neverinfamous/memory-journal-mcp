@@ -4,7 +4,7 @@ services:
   # MONITORING & TOOLS
   # ==========================================
   dozzle:
-    image: amir20/dozzle:v11.6.1
+    image: amir20/dozzle:v11.6.2
     container_name: mj-dozzle
     restart: unless-stopped
     ports:
@@ -26,7 +26,7 @@ services:
       retries: 3
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     container_name: mj-prometheus
     restart: unless-stopped
     ports:
@@ -92,7 +92,7 @@ services:
       disable: true
 
   alloy:
-    image: grafana/alloy:v1.22.1
+    image: grafana/alloy:v1.23.0
     container_name: mj-alloy
     restart: unless-stopped
     volumes:

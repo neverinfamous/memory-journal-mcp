@@ -349,9 +349,7 @@ async function resolveAddKanbanTargets(
             : github.getProjectKanban(owner, projectNum, repo).then((b) => b?.projectId ?? null),
     ])
     let nodeId = issueDetails?.nodeId
-    if (!nodeId) {
-        nodeId = (await github.getPullRequest(owner, repo, issueNumber))?.nodeId
-    }
+    nodeId ??= (await github.getPullRequest(owner, repo, issueNumber))?.nodeId
     return { nodeId, projectId }
 }
 
@@ -405,7 +403,7 @@ export async function handleAddKanbanItem(
         }
         return {
             success: true, itemId: result.itemId, projectNumber: projectNum,
-            message: `Added Issue/PR #${String(input.issue_number)} to Project #${projectNum}`,
+            message: `Added Issue/PR #${String(input.issue_number)} to Project #${String(projectNum)}`,
         }
     } catch (err) {
         return formatHandlerError(err)
@@ -436,7 +434,7 @@ export async function handleDeleteKanbanItem(
             success: true,
             itemId: input.item_id,
             projectNumber: projectNum,
-            message: `Deleted item ${input.item_id} from Project #${projectNum}`,
+            message: `Deleted item ${input.item_id} from Project #${String(projectNum)}`,
         }
     } catch (err) {
         return formatHandlerError(err)

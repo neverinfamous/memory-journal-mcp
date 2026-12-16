@@ -3,7 +3,14 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { logger } from './logger.js'
 import { readCachedConfigObject } from './registry-config-file.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
+import { getRequestContext } from './request-context.js'
+import {
+    filterRegistryForNetworkTransport,
+    isForbiddenProjectKey,
+    isValidProjectPath,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
+} from './project-registry-guards.js'
 import { createNullProtoRecord, isRecord } from './type-guards.js'
 import {
     PROJECT_KEYWORD_ALIASES,
@@ -48,12 +55,33 @@ function isValidLoadedRegistryEntry(
         return false
     }
     if (!isRecord(val)) return false
-    if (val['path'] !== undefined && typeof val['path'] !== 'string') return false
+    if (val['path'] !== undefined) {
+        if (typeof val['path'] !== 'string') return false
+        if (val['path'] !== '' && !isValidProjectPath(val['path'])) return false
+    }
     if (
         val['project_number'] !== undefined &&
         (typeof val['project_number'] !== 'number' ||
             !Number.isSafeInteger(val['project_number']) ||
             val['project_number'] <= 0)
+    ) {
+        return false
+    }
+    if (
+        val['id'] !== undefined &&
+        (typeof val['id'] !== 'number' || !Number.isSafeInteger(val['id']) || val['id'] <= 0)
+    ) {
+        return false
+    }
+    if (
+        val['audit_profile'] !== undefined &&
+        parseAuditProfileArray(val['audit_profile']) === undefined
+    ) {
+        return false
+    }
+    if (
+        val['audit_matchers'] !== undefined &&
+        parseAuditMatchersRecord(val['audit_matchers']) === undefined
     ) {
         return false
     }
@@ -71,9 +99,30 @@ function sanitizeLoadedProjectRegistry(
     const cached = SANITIZED_REGISTRY_CACHE.get(raw)
     if (cached !== undefined) return cached
     const clean = createNullProtoRecord<ProjectRegistryEntry>()
+    const seenLowerKeys = new Set<string>()
+    const seenProjectNumbers = new Set<number>()
     for (const [k, v] of Object.entries(raw)) {
+        const lowerKey = k.trim().toLowerCase()
+        if (lowerKey === '' || seenLowerKeys.has(lowerKey)) continue
         if (isValidLoadedRegistryEntry(k, v)) {
-            clean[k] = v
+            const rawRec = isRecord(v) ? v : undefined
+            const legacyId = rawRec !== undefined && typeof rawRec['id'] === 'number' ? rawRec['id'] : undefined
+            const entryNum = typeof v.project_number === 'number' ? v.project_number : legacyId
+            if (entryNum !== undefined && seenProjectNumbers.has(entryNum)) continue
+            const normalizedProfile =
+                v.audit_profile !== undefined ? parseAuditProfileArray(v.audit_profile) : undefined
+            const normalizedMatchers =
+                v.audit_matchers !== undefined ? parseAuditMatchersRecord(v.audit_matchers) : undefined
+            clean[k] =
+                normalizedProfile !== undefined || normalizedMatchers !== undefined
+                    ? {
+                          ...v,
+                          ...(normalizedProfile !== undefined ? { audit_profile: normalizedProfile } : {}),
+                          ...(normalizedMatchers !== undefined ? { audit_matchers: normalizedMatchers } : {}),
+                      }
+                    : v
+            seenLowerKeys.add(lowerKey)
+            if (entryNum !== undefined) seenProjectNumbers.add(entryNum)
         }
     }
     Object.freeze(clean)
@@ -82,7 +131,7 @@ function sanitizeLoadedProjectRegistry(
 }
 
 export function loadProjectRegistryFromConfig(): Record<string, ProjectRegistryEntry> | undefined {
-    if (isTestRunner()) {
+    if (isTestRunner() || getRequestContext()?.networkTransport === true) {
         return undefined
     }
     try {
@@ -106,7 +155,10 @@ export function resolveProjectNumberFromPath(
     cwd: string,
     registryOverride?: Record<string, RegistryEntry>
 ): number | undefined {
-    if (registryOverride === undefined && isTestRunner()) {
+    if (
+        registryOverride === undefined &&
+        (isTestRunner() || getRequestContext()?.networkTransport === true)
+    ) {
         return undefined
     }
     try {
@@ -135,6 +187,11 @@ export function resolveWorkspaceFromFilePath(
     config?: ToolHandlerConfig
 ): ResolvedContext | undefined {
     if (targetPath.trim() === '') return undefined
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork =
+        config?.runtime?.networkTransport === true ||
+        getRequestContext()?.networkTransport === true
+    const registry = isNetwork
+        ? filterRegistryForNetworkTransport(config?.projectRegistry, true, config?.allowedIoRoots)
+        : (config?.projectRegistry ?? loadProjectRegistryFromConfig())
     return registry !== undefined ? findBestMatchingPathEntry(targetPath, registry) : undefined
 }

@@ -7,6 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { HttpTransport } from '../../transports/http/index.js'
 import type { ToolHandlerConfig } from '../../types/index.js'
 import type { DynamicConfig } from '../../utils/config-manager.js'
+import { clearBriefingAssuranceCache } from '../../handlers/resources/core/briefing/audit-section.js'
 import { logger } from '../../utils/logger.js'
 import { flushAgentIssues } from '../../utils/issue-logger.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
@@ -15,7 +16,6 @@ import type { ServerOptions } from './types.js'
 import {
     buildHttpTransportConfig,
     logShutdownError,
-    runShutdownStep,
     teardownVectorManagers,
 } from './core-helpers.js'
 import { resolveActiveBriefingConfig } from './tool-registration/register-tools-helpers.js'
@@ -41,38 +41,49 @@ export async function executeGracefulShutdown(params: GracefulShutdownParams): P
         activeMetricsPath,
         closeDatabases,
     } = params
+    let teardownFailed = false
+    const runCheckedStep = async (stepName: string, fn: () => Promise<void> | void): Promise<void> => {
+        try {
+            await fn()
+        } catch (err: unknown) {
+            teardownFailed = true
+            logShutdownError(`${label} (${stepName})`, err)
+        }
+    }
     try {
         logger.info('Shutting down...', { module: 'McpServer' })
-        runtime.stopBackgroundTasks?.()
-        configManager.close()
+        await runCheckedStep('stop background tasks', () => {
+            runtime.stopBackgroundTasks?.()
+        })
+        await runCheckedStep('config manager close', () => {
+            configManager.close()
+        })
         if (shutdownMetrics) {
-            await shutdownMetrics().catch((err: unknown) => {
-                logger.debug('Error shutting down metrics server', {
-                    module: 'McpServer',
-                    error: String(err),
-                })
-            })
+            await runCheckedStep('metrics server shutdown', shutdownMetrics)
         }
         if (stopHttpTransport) {
-            await runShutdownStep('http transport stop', stopHttpTransport)
+            await runCheckedStep('http transport stop', stopHttpTransport)
         }
-        await runShutdownStep('audit log close', async () => {
+        await runCheckedStep('audit log close', async () => {
             if (runtime.auditLogger) await runtime.auditLogger.close()
         })
         if (activeMetricsPath) {
-            await runShutdownStep('metrics save', () =>
+            await runCheckedStep('metrics save', () =>
                 runtime.metrics.saveToFile(activeMetricsPath)
             )
         }
     } catch (error: unknown) {
+        teardownFailed = true
         logShutdownError(label, error)
     } finally {
         params.detachSignals?.()
         await flushAgentIssues().catch(() => undefined)
-        await teardownVectorManagers(runtime)
-        closeDatabases()
-        // [INTENT] Preserve any non-zero exit code set earlier instead of forcing 0.
-        const code = typeof process.exitCode === 'number' ? process.exitCode : 0
+        await runCheckedStep('vector manager teardown', () => teardownVectorManagers(runtime))
+        await runCheckedStep('database close', () => {
+            closeDatabases()
+        })
+        // [INTENT] Preserve any non-zero exit code set earlier, and fail closed (1) if teardown errored.
+        const code = teardownFailed ? 1 : typeof process.exitCode === 'number' ? process.exitCode : 0
         process.exit(code)
     }
 }
@@ -86,7 +97,15 @@ export function registerConfigChangeListener(params: {
 }): void {
     const { configManager, allowedIoRoots, baseConfig, customToolHandlerConfig } = params
     configManager.on('changed', (newConfig: DynamicConfig) => {
-        const nextBriefing = resolveActiveBriefingConfig(newConfig.briefingConfig, allowedIoRoots)
+        clearBriefingAssuranceCache()
+        const isNetwork =
+            params.options.transport === 'http' || baseConfig.runtime?.networkTransport === true
+        const nextBriefing = resolveActiveBriefingConfig(
+            newConfig.briefingConfig,
+            allowedIoRoots,
+            undefined,
+            isNetwork
+        )
         baseConfig.filterConfig = newConfig.toolFilterConfig
         baseConfig.briefingConfig = nextBriefing
         customToolHandlerConfig.filterConfig = newConfig.toolFilterConfig
@@ -98,12 +117,28 @@ export function registerConfigChangeListener(params: {
             target.projectRegistry = nextBriefing.projectRegistry
             target.codemodeInternalFullAccess = newConfig.codemodeInternalFullAccess
         }
-        void Promise.resolve(globalSubscriptionManager.notifyResourceUpdated('memory://briefing')).catch((error: unknown) => {
-            logger.debug('Failed to send briefing updated notification to MCP client', {
-                module: 'McpServer',
-                error: error instanceof Error ? error.message : String(error),
-            })
-        })
+        const dbScope = baseConfig.runtime?.dbScopeConfig
+        if (dbScope !== null && dbScope !== undefined) {
+            dbScope.defaultProjectNumber = nextBriefing.defaultProjectNumber
+            dbScope.defaultWorkspaceId = nextBriefing.defaultWorkspaceId
+            dbScope.projectRegistry = nextBriefing.projectRegistry
+        }
+        for (const uri of [
+            'memory://briefing',
+            'memory://tools/available',
+            'memory://instructions',
+            'memory://help',
+        ]) {
+            void Promise.resolve(globalSubscriptionManager.notifyResourceUpdated(uri)).catch(
+                (error: unknown) => {
+                    logger.debug('Failed to send config resource updated notification to MCP client', {
+                        module: 'McpServer',
+                        uri,
+                        error: error instanceof Error ? error.message : String(error),
+                    })
+                }
+            )
+        }
         for (const method of ['notifications/tools/list_changed', 'notifications/resources/list_changed']) {
             void Promise.resolve(globalSubscriptionManager.broadcastNotification(method)).catch((error: unknown) => {
                 logger.debug('Failed to send list_changed notifications to MCP client', {
@@ -202,12 +237,9 @@ export async function startSelectedTransport(params: {
         httpTransportConfig.getDefaultRequestContext = () => ({
             agentHealing:
                 options.agentHealing !== false && customToolHandlerConfig.agentHealing !== false,
-            ...(customToolHandlerConfig.projectRegistry !== undefined
-                ? {
-                      hasProjectRegistry: true,
-                      projectRegistry: customToolHandlerConfig.projectRegistry,
-                  }
-                : {}),
+            hasProjectRegistry: true,
+            projectRegistry: customToolHandlerConfig.projectRegistry,
+            networkTransport: true,
         })
     }
     const httpTransport = new HttpTransport(httpTransportConfig)

@@ -48,7 +48,7 @@ This document maps each standard testing prompt to the specific MCP tool groups 
 | `test-tool-group-analytics-part1.md` .. `part2.md` | `analytics` |
 | `test-tool-group-backup-part1.md` .. `part2.md` | `backup`, `io` |
 | `test-tool-group-core-part1.md` .. `part2.md` | `core` |
-| `test-tool-group-git-part1.md` .. `part2.md` | `git` |
+| `test-tool-group-git-part1.md` .. `part3.md` | `git` |
 | `test-tool-group-github-part1.md` .. `part2.md` | `github` |
 | `test-tool-group-io-part1.md` .. `part2.md` | `io` |
 | `test-tool-group-relationships-part1.md` .. `part2.md` | `relationships` |

@@ -2,12 +2,14 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_BRIEFING } from '../../../constants/icons.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
 import { logger } from '../../../utils/logger.js'
+import { filterRegistryForNetworkTransport } from '../../../utils/project-registry-guards.js'
 import {
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
 } from '../../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -77,12 +79,19 @@ function resolveExplicitTarget(
     registry: ReturnType<typeof loadProjectRegistryFromConfig>
 ): { workspaceId?: string | undefined; projectNumber?: number | undefined; unresolvedRepo?: string | undefined } {
     const trimmed = rawRepo.trim()
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (
+        rawRepo.length > 255 ||
+        trimmed === '*' ||
+        isForbiddenProjectKey(rawRepo) ||
+        hasInvalidRepoPathSegments(rawRepo)
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://agent-context/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://agent-context/{+repo}.`
+                : rawRepo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://agent-context/{+repo}.`
         )
     }
     const numericMatch = /^#?(\d+)$/.exec(trimmed)
@@ -100,10 +109,13 @@ function resolveExplicitTarget(
             resolveOwnedDefaultProjectNumber(config, matched, registry)
         return { workspaceId: matched, projectNumber }
     }
-    const configuredDefaultWs = config?.defaultWorkspaceId?.trim()
+    const rawConfiguredWs = config?.defaultWorkspaceId
+    const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
+        rawConfiguredWs !== undefined &&
         configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
+        configuredDefaultWs !== '' &&
+        !isForbiddenProjectKey(rawConfiguredWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
         return {
@@ -118,8 +130,12 @@ function resolveExplicitTarget(
     return { workspaceId: trimmed }
 }
 
-function formatUnresolvedAgentContext(trimmedRepo: string, context: ResourceContext): ResourceResult {
-    const safeRepo = sanitizeDisplayIdentifier(trimmedRepo)
+function formatUnresolvedAgentContext(
+    trimmedRepo: string,
+    context: ResourceContext,
+    uri?: string
+): ResourceResult {
+    const safeRepo = sanitizeDisplayIdentifier(trimmedRepo, 255)
     const listHint = resolveToolHintName(
         context?.filterConfig,
         'list_projects',
@@ -132,12 +148,14 @@ function formatUnresolvedAgentContext(trimmedRepo: string, context: ResourceCont
             ? `Use ${listHint} (or the project registry) to find the correct repo`
             : 'Check the project registry to find the correct repo'
     const instructionsText = `'${safeRepo}' is not a registered project. ${discoveryGuidance}, then re-read memory://agent-context/{repo}.`
+    const invalidSessionLines = uri !== undefined ? validateInvalidSessionIdLine(uri) : []
     return {
         data: [
             `Project: ${formatYamlIdentifier(safeRepo)}`,
             'Project Number: unresolved',
             'Workspace ID: unresolved',
             `Instructions: ${JSON.stringify(instructionsText)}`,
+            ...invalidSessionLines,
         ].join('\n'),
     }
 }
@@ -146,7 +164,12 @@ const ALLOWED_AGENT_CONTEXT_QUERY_KEYS = new Set(['pin_session', 'session_id'])
 
 function handleAgentContextResource(uri: string, context: ResourceContext): ResourceResult {
     const config = context?.briefingConfig
-    const fallbackRegistry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = context?.runtime?.networkTransport === true
+    const fallbackRegistry = filterRegistryForNetworkTransport(
+        config?.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        config?.allowedIoRoots
+    )
     const pinSession = parsePinSessionOption(
         uri,
         ALLOWED_AGENT_CONTEXT_QUERY_KEYS,
@@ -155,6 +178,12 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
     const match = /^memory:\/\/(?:agent-context|agent-id)(?:\/(.+))?$/.exec(getBaseUri(uri))
     const rawRepo = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (rawRepo !== undefined && rawRepo.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters for memory://agent-context/{+repo}.'
+        )
+    }
     const trimmedRepo = rawRepo?.trim()
     if (
         trimmedRepo?.toLowerCase() === 'default' &&
@@ -172,10 +201,10 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
     let workspaceId: string
     let projectNumber: number | undefined
-    if (trimmedRepo !== undefined && trimmedRepo !== '') {
-        const target = resolveExplicitTarget(trimmedRepo, config, fallbackRegistry)
+    if (rawRepo !== undefined) {
+        const target = resolveExplicitTarget(rawRepo, config, fallbackRegistry)
         if (target.unresolvedRepo !== undefined) {
-            return formatUnresolvedAgentContext(target.unresolvedRepo, context)
+            return formatUnresolvedAgentContext(target.unresolvedRepo, context, uri)
         }
         workspaceId = target.workspaceId ?? 'default'
         projectNumber = target.projectNumber
@@ -201,7 +230,7 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
         )
     }
 
-    const safeWorkspace = sanitizeDisplayIdentifier(workspaceId)
+    const safeWorkspace = sanitizeDisplayIdentifier(workspaceId, 255)
     const yamlWorkspace = formatYamlIdentifier(safeWorkspace)
     return {
         data: [
@@ -216,31 +245,43 @@ function handleAgentContextResource(uri: string, context: ResourceContext): Reso
 
 /** Maximum session entries listed by `?session_id=`. */
 const SESSION_ENTRY_LIMIT = 10
-/** Maximum byte/character length accepted for `?session_id=` before querying SQLite. */
-const MAX_SESSION_ID_LENGTH = 128
-// eslint-disable-next-line no-control-regex -- explicit C0/C1 control-character validation on untrusted query param
-const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/
+/** Maximum byte/character length accepted for `?session_id=` before querying SQLite (matches 255-char schema contract). */
+const MAX_SESSION_ID_LENGTH = 255
+// eslint-disable-next-line no-control-regex -- explicit C0/C1 + line/paragraph separator validation on untrusted query param
+const SESSION_ID_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
+
+function parseValidatedSessionId(
+    uri: string
+): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; sessionId: string } {
+    const rawQuery = extractQueryString(uri)
+    if (rawQuery === undefined) return { kind: 'absent' }
+    const rawParam = new URLSearchParams(rawQuery).get('session_id')
+    if (rawParam === null) return { kind: 'absent' }
+    if (rawParam.length > MAX_SESSION_ID_LENGTH || SESSION_ID_CONTROL_CHAR_RE.test(rawParam)) {
+        return { kind: 'invalid' }
+    }
+    const sessionId = rawParam.trim()
+    return sessionId === '' ? { kind: 'invalid' } : { kind: 'valid', sessionId }
+}
+
+function validateInvalidSessionIdLine(uri: string): string[] {
+    return parseValidatedSessionId(uri).kind === 'invalid'
+        ? ['Session Entries: invalid session_id']
+        : []
+}
 
 /**
  * [INTENT] After context compaction an agent loses the ids of entries it already wrote, so it
  * cannot link new entries to them. `?session_id=<id>` lists them (newest first) with link degrees.
  */
 function buildSessionEntryLines(uri: string, context: ResourceContext, workspaceId: string): string[] {
-    const rawQuery = extractQueryString(uri)
-    if (rawQuery === undefined) return []
-    const sessionId = new URLSearchParams(rawQuery).get('session_id')?.trim()
+    const parsedSession = parseValidatedSessionId(uri)
+    if (parsedSession.kind === 'absent') return []
+    if (parsedSession.kind === 'invalid') return ['Session Entries: invalid session_id']
+    const { sessionId } = parsedSession
     const db = context?.db
-    if (
-        sessionId === undefined ||
-        sessionId === '' ||
-        db === undefined ||
-        db === null ||
-        typeof db.getEntriesBySession !== 'function'
-    ) {
+    if (db === undefined || db === null || typeof db.getEntriesBySession !== 'function') {
         return []
-    }
-    if (sessionId.length > MAX_SESSION_ID_LENGTH || SESSION_ID_CONTROL_CHAR_RE.test(sessionId)) {
-        return ['Session Entries: invalid session_id']
     }
     try {
         const entries = db.getEntriesBySession(sessionId, SESSION_ENTRY_LIMIT, workspaceId)

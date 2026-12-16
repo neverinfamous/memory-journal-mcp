@@ -41,6 +41,8 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).toContain('**Depth**: light')
         expect(text).toContain('Structural parsing over fragile regexes')
         expect(text).toContain('Ingress defense ordering')
+        expect(text).toContain('outer XML/nonce security fences applied *after* generic tag/HTML sanitizers')
+        expect(text).toContain('tenant-filtered (or disabled) resource-update subscription broadcasts')
         expect(text).toContain('Max weighted score: 30 (6 total weight × 5 max)')
         expect(text).not.toContain('Query plans & indexes')
         expect(text).not.toContain('File-size & complexity budget')
@@ -102,8 +104,8 @@ describe('adversarial-plan-review prompt', () => {
             content: 'Fallback workspace prior plan',
             entryType: 'planning',
             tags: ['adversarial-planner'],
-            workspaceId: 'adamic',
-            projectNumber: 16,
+            workspaceId: 'fallback-ws',
+            projectNumber: 99,
         })
         db.createEntry({
             content: 'Target project explicit plan',
@@ -115,10 +117,10 @@ describe('adversarial-plan-review prompt', () => {
 
         const cfg = {
             ...DEFAULT_BRIEFING_CONFIG,
-            defaultWorkspaceId: 'adamic',
-            defaultProjectNumber: 16,
+            defaultWorkspaceId: 'fallback-ws',
+            defaultProjectNumber: 99,
             projectRegistry: {
-                adamic: { project_number: 16 },
+                'fallback-ws': { project_number: 99 },
                 'memory-journal-mcp': { project_number: 5 },
             },
         }
@@ -130,7 +132,7 @@ describe('adversarial-plan-review prompt', () => {
             cfg
         )
         expect(fallbackSection).toContain('Fallback workspace prior plan')
-        expect(fallbackSection).toContain('came from fallback/session workspace `adamic`')
+        expect(fallbackSection).toContain('came from fallback/session workspace `fallback-ws`')
         expect(fallbackSection).toContain("tags: ['adversarial-planner']")
 
         const emptyFallbackSection = buildPlanReviewPriorContextSection(
@@ -139,7 +141,7 @@ describe('adversarial-plan-review prompt', () => {
             'unmatched-topic',
             cfg
         )
-        expect(emptyFallbackSection).toContain('No entries were found in fallback/session workspace `adamic`')
+        expect(emptyFallbackSection).toContain('No entries were found in fallback/session workspace `fallback-ws`')
         expect(emptyFallbackSection).toContain("tags: ['adversarial-planner']")
 
         const explicitSection = buildPlanReviewPriorContextSection(

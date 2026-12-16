@@ -1,9 +1,9 @@
-import * as path from 'node:path'
-
 /**
  * [BOUNDARY] Pure in-memory registry path matching helpers.
  * Worker-safe (`node:path` only).
  */
+
+import * as path from 'node:path'
 
 export interface RegistryPathEntry {
     path?: string | undefined
@@ -77,4 +77,39 @@ export function findBestMatchingPathEntry(
         }
     }
     return bestMatch
+}
+
+/** Maximum allowed length for workspace and project registry identifiers. */
+export const MAX_WORKSPACE_ID_LENGTH = 255
+
+/** Control characters and Unicode line/paragraph separators disallowed in project names and paths. */
+export const PROJECT_KEY_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+
+/** True only for untainted (`<= 255` chars, zero control chars) empty or space-only strings. */
+export function isUntaintedBlankString(val: unknown): boolean {
+    return (
+        typeof val === 'string' &&
+        val.length <= MAX_WORKSPACE_ID_LENGTH &&
+        !PROJECT_KEY_CONTROL_CHAR_RE.test(val) &&
+        val.trim() === ''
+    )
+}
+
+/** Return true when a `{+repo}` path parameter starts/ends with `/`, contains `\`, or contains empty, `.` or `..` segments. */
+export function hasInvalidRepoPathSegments(rawRepo: string): boolean {
+    const trimmed = rawRepo.trim()
+    if (
+        trimmed === '' ||
+        rawRepo.includes('\\') ||
+        rawRepo.startsWith('/') ||
+        rawRepo.endsWith('/') ||
+        trimmed.startsWith('/') ||
+        trimmed.endsWith('/')
+    ) {
+        return true
+    }
+    return rawRepo.split('/').some((seg) => {
+        const s = seg.trim()
+        return s === '' || s === '.' || s === '..'
+    })
 }

@@ -1,8 +1,7 @@
 /**
  * Search Group — Shared Helpers
  *
- * Extracted from search.ts to support the search/ module split.
- * Contains merge/dedup logic and shared helpers.
+ * Contains merge/dedup logic and shared search helpers.
  */
 
 import { MAX_QUERY_LIMIT } from '../schemas.js'
@@ -41,8 +40,6 @@ export {
     type EntryWithSource,
     type ISearchFilters,
 }
-
-// Helpers
 
 function hasPlainIncludeTeam(record: Record<string, unknown>): boolean {
     return record['include_team'] === true || record['includeTeam'] === true
@@ -114,7 +111,7 @@ export function resolveAuthorizedIncludeTeam(
         }
         return false
     }
-    const registry = activeProjectRegistry(config?.projectRegistry)
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     if (projectNumber === undefined && (workspaceId === '*' || hasActiveRegistry)) {
         if (explicit) {
@@ -152,8 +149,6 @@ export function resolveAuthorizedIncludeTeam(
  * ranking in one DB doesn't silently drop entries before the merge.
  */
 export function calcPerDbLimit(limit: number, hasTeamDb: boolean): number {
-    // If team DB exists, request up to 2x from each to ensure enough results after merge,
-    // bounded by MAX_QUERY_LIMIT
     return hasTeamDb ? Math.min(limit * 2, MAX_QUERY_LIMIT) : limit
 }
 

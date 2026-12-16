@@ -22,7 +22,7 @@ export function sliceForLogScrub(raw: string): string {
 
 export function isCrossRealmError(value: unknown): value is Error {
     if (typeof value !== 'object' || value === null) return false
-    return utilTypes.isNativeError(value) || value instanceof Error
+    return Error.isError(value) || value instanceof Error
 }
 
 export function isCrossRealmDate(value: unknown): value is Date {

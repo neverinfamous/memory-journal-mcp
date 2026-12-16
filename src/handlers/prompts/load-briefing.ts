@@ -9,10 +9,13 @@ import {
 } from '../resources/shared.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
     setActiveSessionProject,
 } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey, uniqueWorkspaceForProject } from '../../utils/write-scope.js'
+import { redactHomePaths } from '../resources/core/briefing/preview-helpers.js'
+import { isRecord } from '../../utils/type-guards.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sanitizePromptTarget } from './adversarial-helpers.js'
 
@@ -34,7 +37,8 @@ function getProjectNumber(entry: unknown): number | undefined {
 function buildInteractiveProjectListResponse(
     registry: Record<string, ProjectRegistryEntry>,
     registryKeys: string[],
-    activeWorkspace: string
+    activeWorkspace: string,
+    runtime?: object | null
 ): { messages: PromptMessage[] } {
     if (registryKeys.length === 0) {
         return {
@@ -53,10 +57,17 @@ function buildInteractiveProjectListResponse(
     const escapeTableCell = (text: string): string =>
         text.replace(/[\r\n\u2028\u2029]+/g, ' ').replaceAll('|', '\\|')
 
+    const isNetwork = isRecord(runtime) && runtime['networkTransport'] === true
     const rows = registryKeys
         .map((key) => {
             const entry = registry[key]
-            const projectPath = entry?.path ?? '-'
+            const rawPath = entry?.path
+            const projectPath =
+                rawPath === undefined || rawPath.trim() === ''
+                    ? '-'
+                    : isNetwork
+                      ? '<registered>'
+                      : redactHomePaths(rawPath)
             const projectNumber = getProjectNumber(entry)
             const idCell = projectNumber !== undefined ? String(projectNumber) : '-'
             return `| ${idCell} | ${escapeTableCell(key)} | ${escapeTableCell(projectPath)} |`
@@ -147,9 +158,10 @@ function resolveRequestedProjectUris(
 function resolveActiveBriefingLabel(
     registry: Record<string, ProjectRegistryEntry>,
     registryKeys: string[],
-    briefingConfig?: BriefingConfig,
+    rawBriefingConfig?: BriefingConfig,
     runtime?: object | null
 ): string {
+    const briefingConfig = sanitizeScopeConfigForNetwork(rawBriefingConfig, runtime)
     const scopeCtx = {
         briefingConfig: {
             ...briefingConfig,
@@ -239,12 +251,16 @@ function handleLoadBriefingPrompt(
         : []
 
     const registry: Record<string, ProjectRegistryEntry> =
-        briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+        resolveEffectiveProjectRegistry(
+            briefingConfig?.projectRegistry,
+            runtime,
+            briefingConfig?.allowedIoRoots
+        ) ?? {}
     const registryKeys = Object.keys(registry)
     const activeWorkspace = resolveActiveBriefingLabel(registry, registryKeys, briefingConfig, runtime)
 
     if (requestedProjects.length === 0) {
-        return buildInteractiveProjectListResponse(registry, registryKeys, activeWorkspace)
+        return buildInteractiveProjectListResponse(registry, registryKeys, activeWorkspace, runtime)
     }
 
     const { resolvedUris, notFound, ambiguous } = resolveRequestedProjectUris(

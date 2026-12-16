@@ -1,4 +1,10 @@
-import type { InternalResourceDef, ResourceContext } from './shared.js'
+import {
+    parseAllowedResourceQuery,
+    type InternalResourceDef,
+    type ResourceContext,
+} from './shared.js'
+
+const EMPTY_CATALOG_QUERY_KEYS = new Set<string>()
 import type { getTools } from '../tools/index.js'
 import type { getRuntimeWrapperConfig } from '../tools/tool-cache-helpers.js'
 import { TOOL_GROUPS } from '../../filtering/tool-constants.js'
@@ -42,7 +48,8 @@ export function getToolsCatalogResourceDefinitions(): InternalResourceDef[] {
             mimeType: 'text/markdown',
             icons: [ICON_TOOLS_CATALOG],
             annotations: withCacheHints(300_000, 'session', withPriority(0.8, ASSISTANT_FOCUSED)),
-            handler: async (_uri: string, context: ResourceContext) => {
+            handler: async (uri: string, context: ResourceContext) => {
+                parseAllowedResourceQuery(uri, EMPTY_CATALOG_QUERY_KEYS, 'memory://tools/available')
                 const [{ getTools }, { getRuntimeWrapperConfig }] = await loadToolsCatalogDeps()
                 const { db, vectorManager, github, teamDb, filterConfig } = context
 

@@ -22,7 +22,7 @@ import { resolveProjectContextWithRegistry } from '../../src/utils/workspace-res
 import {
     resolveReloadedCodemode,
     resolveReloadedToolFilter,
-} from '../../src/utils/config-manager-reload-codemode.js'
+} from '../../src/utils/config-manager-helpers.js'
 import { logger } from '../../src/utils/logger.js'
 import { isModelCachedOnDiskAsync } from '../../src/vector/vector-search-manager/model-cache.js'
 import { skillsResource } from '../../src/handlers/resources/core/utilities-skills.js'
@@ -285,15 +285,15 @@ describe('Pass 170 Code-Quality Audit Regressions', () => {
         }
     })
 
-    it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-12-10-audit-pass172 and adds correlated subquery rule', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+    it('AP1: bumps AUDIT_PROMPT_REVISION to 2026-12-15-audit-pass179 and adds correlated subquery rule', async () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const def = getCodeQualityAuditPromptDefinition()
         const res = await def.handler(
             { target: 'my-repo' },
             { getEntries: () => [], searchByDateRange: () => [] } as never
         )
         const text = (res.messages[0]?.content as { text: string }).text
-        expect(text).toContain('Prompt revision: 2026-12-10-audit-pass172')
+        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
         expect(text).toContain('qualified subquery outer cols')
     })
 })

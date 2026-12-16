@@ -1,20 +1,17 @@
 import { type McpServer, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { z } from 'zod'
 import { validateResourceSubscription } from '../../../handlers/resources/index.js'
-import {
-    AuthorizationError,
-    ConfigurationError,
-    PermissionError,
-    ResourceNotFoundError,
-    ValidationError,
-} from '../../../types/errors.js'
-import { InsufficientScopeError } from '../../../auth/errors.js'
-import { sanitizeErrorForLogging } from '../../../utils/security-utils.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
+import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import { isRecord } from '../../../utils/type-guards.js'
-import { formatHandlerError, formatZodError } from '../../../utils/error-helpers.js'
+import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { logAgentIssue } from '../../../utils/issue-logger.js'
+import { logger } from '../../../utils/logger.js'
+import { mapResourceReadError } from '../../resource-query-registration.js'
 import { resolveActiveBriefingConfig } from './register-tools-helpers.js'
+import type { ToolHandlerConfig } from '../../../types/index.js'
 import type { ServerContext, ServerOptions } from '../types.js'
+
+export { mapResourceReadError }
 
 export function normalizeRfc3339(ts: string): string {
     if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(ts)) {
@@ -23,38 +20,27 @@ export function normalizeRfc3339(ts: string): string {
     return ts
 }
 
-/**
- * Map domain/validation resource-read and subscription exceptions to JSON-RPC ProtocolError codes.
- */
-export function mapResourceReadError(error: unknown): never {
-    if (
-        error instanceof ProtocolError ||
-        error instanceof InsufficientScopeError ||
-        error instanceof PermissionError ||
-        error instanceof AuthorizationError ||
-        error instanceof ConfigurationError
-    ) {
-        throw error
-    }
-    if (error instanceof ResourceNotFoundError) {
-        throw new ProtocolError(
-            ProtocolErrorCode.ResourceNotFound,
-            sanitizeErrorForLogging(error.message)
+/** Convert a thrown tool error into the structured error payload and log it for agent healing. */
+export function formatToolFailure(
+    error: unknown,
+    toolName: string,
+    args: unknown
+): Record<string, unknown> {
+    const formatted = formatHandlerError(error)
+    const errorResult: Record<string, unknown> = { ...formatted }
+
+    if (!(error instanceof PermissionError || error instanceof AuthorizationError)) {
+        logAgentIssue(
+            {
+                source: 'MCP',
+                action: toolName,
+                input: args,
+                error: formatted.error,
+            },
+            error
         )
     }
-    if (error instanceof ValidationError) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            sanitizeErrorForLogging(error.message)
-        )
-    }
-    if (error instanceof z.ZodError) {
-        throw new ProtocolError(
-            ProtocolErrorCode.InvalidParams,
-            sanitizeErrorForLogging(formatZodError(error))
-        )
-    }
-    throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)
+    return errorResult
 }
 
 export function handleSubscribeRequest(
@@ -73,13 +59,17 @@ export function handleSubscribeRequest(
 
     const liveBriefing = resolveActiveBriefingConfig(
         context.configManager.getConfig().briefingConfig,
-        context.allowedIoRoots
+        context.allowedIoRoots,
+        undefined,
+        options.transport === 'http' ||
+            options.statelessHttp === true ||
+            context.runtime.networkTransport
     )
     try {
         validateResourceSubscription(
             uri,
             context.runtime,
-            context.teamDb ?? undefined,
+            context.teamDb,
             liveBriefing
         )
     } catch (error) {
@@ -90,15 +80,109 @@ export function handleSubscribeRequest(
         (options.transport === 'http' || options.statelessHttp === true) &&
         (sessionId === undefined || sessionId === '')
     ) {
-        return {}
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidRequest,
+            'Resource subscriptions require an active stateful MCP session'
+        )
     }
 
-    globalSubscriptionManager.registerServer(transportSessionId, server)
     if (!globalSubscriptionManager.subscribe(uri, transportSessionId)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidRequest,
             'Resource subscription limit reached'
         )
     }
+    globalSubscriptionManager.registerServer(transportSessionId, server)
     return {}
+}
+
+/** Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close. */
+export function attachStdioCloseCleanup(
+    server: Parameters<typeof globalSubscriptionManager.registerServer>[1] & {
+        close?: () => Promise<void>
+        server?: { onclose?: (() => void) | undefined }
+    }
+): void {
+    const unregister = (): void => {
+        globalSubscriptionManager.unregisterServerIfMatch('stdio', server)
+    }
+    if (typeof server.close === 'function') {
+        const boundClose = server.close.bind(server)
+        server.close = async () => {
+            unregister()
+            return boundClose()
+        }
+    }
+    const inner = server.server
+    if (inner !== undefined && typeof inner === 'object') {
+        const prevOnClose = inner.onclose
+        inner.onclose = () => {
+            unregister()
+            prevOnClose?.()
+        }
+    }
+}
+
+const PERSONAL_MUTATION_URIS = [
+    'memory://briefing',
+    'memory://recent',
+    'memory://significant',
+    'memory://graph',
+    'memory://staleness',
+    'memory://insights/digest',
+] as const
+
+const TEAM_MUTATION_URIS = [
+    'memory://team/recent',
+    'memory://team/statistics',
+    'memory://insights/team-collaboration',
+] as const
+
+/** Notify resource subscribers after a successful state-mutating tool call. */
+export function notifyMutationSubscribers(
+    toolName: string,
+    toolArgs?: unknown,
+    result?: unknown,
+    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
+): void {
+    const argsRecord = isRecord(toolArgs) ? toolArgs : {}
+    const resultRecord = isRecord(result) ? result : {}
+    if (
+        argsRecord['dry_run'] === true ||
+        resultRecord['simulated'] === true ||
+        resultRecord['dryRun'] === true ||
+        resultRecord['dry_run'] === true
+    ) {
+        return
+    }
+
+    const subMgr = subscriptionManager ?? globalSubscriptionManager
+    const logSubErr = (err: unknown): void => {
+        logger.debug('Subscription notification failed', { error: err })
+    }
+    for (const uri of PERSONAL_MUTATION_URIS) {
+        void subMgr.notifyResourceUpdated(uri).catch(logSubErr)
+    }
+
+    const teamWriteSkipped =
+        resultRecord['sharedWithTeam'] === false ||
+        typeof resultRecord['teamSkippedReason'] === 'string'
+    const touchesTeamStore =
+        toolName.startsWith('team_') ||
+        (!teamWriteSkipped &&
+            (argsRecord['share_with_team'] === true ||
+                argsRecord['target'] === 'team' ||
+                argsRecord['target'] === 'both' ||
+                resultRecord['sharedWithTeam'] === true ||
+                (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
+                    resultRecord['sharedWithTeamCount'] > 0) ||
+                (Array.isArray(argsRecord['entries']) &&
+                    argsRecord['entries'].some(
+                        (e) => isRecord(e) && e['share_with_team'] === true
+                    ))))
+    if (touchesTeamStore) {
+        for (const uri of TEAM_MUTATION_URIS) {
+            void subMgr.notifyResourceUpdated(uri).catch(logSubErr)
+        }
+    }
 }

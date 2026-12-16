@@ -1,6 +1,6 @@
 /**
- * Worker Result Proxy Alias & Stats Resolvers — extracted from worker-result-proxy.ts
- * to keep file line counts comfortably under budget. Pure TypeScript, zero npm imports.
+ * Worker Result Proxy Alias & Stats Resolvers.
+ * [BOUNDARY] Pure TypeScript, zero npm imports.
  */
 
 import { createNullProtoRecord } from '../../utils/type-guards.js'
@@ -23,6 +23,7 @@ const TOTAL_COLLECTION_KEYS: ReadonlySet<string> = new Set([
     'rows',
     'records',
     'commits',
+    'runs',
 ])
 
 export const RESULT_COLLECTION_KEYS: ReadonlySet<string> = new Set([
@@ -31,14 +32,14 @@ export const RESULT_COLLECTION_KEYS: ReadonlySet<string> = new Set([
     'logs', 'aliases', 'tags', 'issues', 'pullRequests', 'milestones', 'columns',
     'comments', 'files', 'errors', 'backups', 'deleted', 'updated', 'notFound',
     'history', 'relationships', 'members', 'data', 'nodes', 'edges', 'commits',
-    'changelog', 'revisions', 'entryIds', 'deletedIds', 'list', 'dataArray',
+    'changelog', 'revisions', 'entryIds', 'deletedIds', 'list', 'dataArray', 'runs',
 ])
 
 export const ITERATOR_COLLECTION_KEYS: ReadonlySet<string> = new Set([
     'entries', 'results', 'projects', 'items', 'issues', 'pullRequests',
     'milestones', 'columns', 'comments', 'files', 'errors', 'backups',
     'deleted', 'updated', 'notFound', 'history', 'relationships', 'members',
-    'nodes', 'edges', 'commits',
+    'nodes', 'edges', 'commits', 'runs',
 ])
 
 export const FAILED_ARRAY_METHODS: ReadonlySet<string> = new Set([
@@ -70,6 +71,8 @@ export const RESULT_LIST_ALIASES: ReadonlySet<string> = new Set([
 /** Secondary metadata arrays on single-item responses that must not trigger array-forwarding. */
 export const NON_PRIMARY_ARRAY_KEYS: ReadonlySet<string> = new Set([
     'suggested_links',
+    'audit_profile',
+    'drifted_files',
 ])
 
 export interface ResultProxyMemo {

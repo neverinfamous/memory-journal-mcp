@@ -282,8 +282,9 @@ function isContainedInRealDir(targetPath: string, baseDir: string): boolean {
   return isPathWithinRealDir(realTarget, realBase);
 }
 
-export function resolveInProcessEntryModule(
-  resolvedCli: { command: string; prefixArgs: string[] }
+function resolveInProcessCommandModule(
+  resolvedCli: { command: string; prefixArgs: string[] },
+  scriptFilename: string
 ): string | null {
   if (resolvedCli.command !== 'node' || resolvedCli.prefixArgs.length !== 1) {
     return null;
@@ -303,7 +304,7 @@ export function resolveInProcessEntryModule(
   }
   const cliDir = path.join(distDir, 'cli');
   const commandsDir = path.join(cliDir, 'commands');
-  const candidate = path.join(commandsDir, 'entry.js');
+  const candidate = path.join(commandsDir, scriptFilename);
   if (!isRegularNonSymlinkFile(candidate) || !isNonSymlinkDir(cliDir) || !isNonSymlinkDir(commandsDir)) {
     return null;
   }
@@ -318,6 +319,18 @@ export function resolveInProcessEntryModule(
     isPathWithinRealDir(realCandidate, realPkgDir)
     ? candidate
     : null;
+}
+
+export function resolveInProcessEntryModule(
+  resolvedCli: { command: string; prefixArgs: string[] }
+): string | null {
+  return resolveInProcessCommandModule(resolvedCli, 'entry.js');
+}
+
+export function resolveInProcessAuditTrustModule(
+  resolvedCli: { command: string; prefixArgs: string[] }
+): string | null {
+  return resolveInProcessCommandModule(resolvedCli, 'audit-trust.js');
 }
 
 type InProcessEntryCreator = (options: {

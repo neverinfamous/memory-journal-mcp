@@ -8,5 +8,5 @@
         "incremental": true,
         "tsBuildInfoFile": "./node_modules/.cache/tsconfig.bench.tsbuildinfo"
     },
-    "include": ["tests/**/*.bench.ts"]
+    "include": ["tests/**/*.bench.ts", "src/**/*.d.ts"]
 }

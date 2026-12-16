@@ -17,6 +17,7 @@ import {
     DUMMY_FILE_VIEW_TOOL_NAMES,
     DUMMY_DIR_LIST_TOOL_NAMES,
     DUMMY_GREP_SEARCH_TOOL_NAMES,
+    projectAliasTarget,
 } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
 
 const DUMMY_SQL_EXEC_SET = new Set<string>(DUMMY_SQL_EXECUTION_TOOL_NAMES)
@@ -109,9 +110,9 @@ function scopeForCoreMethod(toolName: string): StandardScope {
     return SCOPES.ADMIN
 }
 
-/** Canonicalize a `memory://` URI (trim, lowercase scheme/host, decode percent escapes, collapse dot segments, strip fragment). */
+/** Canonicalize a `memory://` URI (strip WHATWG URL-ignored `[\t\r\n]`, trim, lowercase scheme/host, decode percent escapes, collapse dot segments, strip fragment). */
 export function canonicalizeMemoryResourceUri(rawUri: string): string {
-    const trimmed = rawUri.trim().replace(/#.*$/, '')
+    const trimmed = rawUri.replace(/[\t\r\n]+/g, '').trim().replace(/#.*$/, '')
     if (!/^memory:\/\//i.test(trimmed)) return trimmed
     try {
         const parsed = new URL(trimmed)
@@ -180,6 +181,35 @@ function scopeForResourceUri(uri: string): StandardScope {
     return SCOPES.READ
 }
 
+export const READ_PROMPT_NAMES = new Set([
+    'load-briefing',
+    'briefing',
+    'session-summary',
+    'create-entry',
+    'update-entry',
+    'prepare-standup',
+    'prepare-retro',
+    'weekly-digest',
+    'goal-tracker',
+    'commit',
+    'quickcommit',
+    'issue-commander',
+    'pr-commander',
+    'actions-failure-digest',
+    'project-status-summary',
+    'project-milestone-tracker',
+    'pr-summary',
+    'code-review-prep',
+    'pr-retrospective',
+    'adversarial-plan-review',
+    'adversarial-audit-code-quality',
+    'adversarial-audit-security',
+    'adversarial-audit-performance',
+    'adversarial-audit-seo',
+    'adversarial-audit-skill',
+    'adversarial-build-skill',
+])
+
 export const TEAM_PROMPT_NAMES = new Set([
     'team-session-summary',
     'create-team-entry',
@@ -197,6 +227,12 @@ export const ADMIN_PROMPT_NAMES = new Set([
     'project_setup',
     'optimize_journal',
     'cms_rem_supervisor',
+])
+
+export const ALL_KNOWN_PROMPT_NAMES = new Set([
+    ...READ_PROMPT_NAMES,
+    ...TEAM_PROMPT_NAMES,
+    ...ADMIN_PROMPT_NAMES,
 ])
 
 export function getRequiredScope(toolName: string): StandardScope {
@@ -229,7 +265,13 @@ export function getRequiredScope(toolName: string): StandardScope {
     if (ADMIN_PROMPT_NAMES.has(trimmedName) || ADMIN_PROMPT_NAMES.has(normalizedPrompt)) {
         return SCOPES.ADMIN
     }
-    if (DUMMY_HEALING_TOOL_NAMES.has(trimmedName)) {
+    if (READ_PROMPT_NAMES.has(trimmedName) || READ_PROMPT_NAMES.has(normalizedPrompt)) {
+        return SCOPES.READ
+    }
+    if (
+        DUMMY_HEALING_TOOL_NAMES.has(trimmedName) ||
+        projectAliasTarget(trimmedName) !== undefined
+    ) {
         return SCOPES.READ
     }
 

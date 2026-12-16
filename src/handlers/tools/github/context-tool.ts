@@ -2,8 +2,10 @@ import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import type { GitHubIntegration } from '../../../github/github-integration/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_READ } from '../../../utils/annotations.js'
 import { fenceNonCanonicalRefOrKey, sanitizeRemoteUrl } from '../../../utils/security-utils.js'
 import { GitHubContextOutputSchema } from './schemas.js'
+import { sanitizeScopeConfigForNetwork } from '../../../utils/workspace-resolver.js'
 import {
     fenceIssueMilestone,
     githubOwnerRepoParseFields,
@@ -40,7 +42,8 @@ async function executeGitHubContext(
     let targetGithub: GitHubIntegration
     let target: { owner: string; repo: string } | undefined
     let skipLocalGit = false
-    const configuredWs = context.config?.defaultWorkspaceId?.trim()
+    const safeCfg = sanitizeScopeConfigForNetwork(context.config, context.config?.runtime)
+    const configuredWs = safeCfg?.defaultWorkspaceId?.trim()
     const hasConcreteDefaultWs =
         configuredWs !== undefined &&
         configuredWs !== '' &&
@@ -65,6 +68,7 @@ async function executeGitHubContext(
     } else {
         targetGithub = resolved.github
         target = { owner: resolved.owner, repo: resolved.repo }
+        // [BOUNDARY] Suppress host-CWD git probing over HTTP when not backed by a registered repo path.
         skipLocalGit =
             context.config?.runtime?.networkTransport === true && !resolved.usedRegistryGithub
     }
@@ -106,7 +110,7 @@ async function executeGitHubContext(
     }
 }
 
-/** Build the `get_github_context` tool (extracted from `github/read-tools.ts`). */
+/** Build the `get_github_context` tool. */
 export function createGitHubContextTool(context: ToolContext): ToolDefinition {
     return {
         name: 'get_github_context',
@@ -116,12 +120,7 @@ export function createGitHubContextTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: GetGitHubContextInputSchema,
         outputSchema: GitHubContextOutputSchema,
-        annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_READ,
         handler: async (params: unknown) => {
             try {
                 return await executeGitHubContext(params, context)

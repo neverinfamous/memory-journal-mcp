@@ -2,7 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/memory-journal-mcp)](https://www.npmjs.com/package/memory-journal-mcp) [![Docker Pulls](https://img.shields.io/docker/pulls/writenotenow/memory-journal-mcp)](https://hub.docker.com/r/writenotenow/memory-journal-mcp) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Published-green)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.neverinfamous/memory-journal-mcp) [![GitHub Stars](https://img.shields.io/github/stars/neverinfamous/memory-journal-mcp?style=social)](https://github.com/neverinfamous/memory-journal-mcp)
-![Coverage](https://img.shields.io/badge/Coverage-89.07%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-552%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
+![Coverage](https://img.shields.io/badge/Coverage-89.09%25-green.svg) ![E2E](https://img.shields.io/badge/E2E-559%20passing%20%C2%B7%200%20skipped-blue.svg) [![CI](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml/badge.svg)](https://github.com/neverinfamous/memory-journal-mcp/actions/workflows/gatekeeper.yml)
 
 **[GitHub](https://github.com/neverinfamous/memory-journal-mcp)** • **[Wiki](https://github.com/neverinfamous/memory-journal-mcp/wiki)** • **[Changelog](https://github.com/neverinfamous/memory-journal-mcp/blob/main/CHANGELOG.md)** • **[Release Article](https://adamic.tech/articles/memory-journal-mcp-server)**
 
@@ -42,7 +42,7 @@
 
 Memory Journal supports multi-tenancy out of the box via the `workspace_id` construct, acting as a strict isolation barrier for multiple journals sharing the same SQLite database file.
 
-- **Auto-Resolution:** When `workspace_id` is omitted, the server automatically resolves the target workspace by matching `project_number` against `PROJECT_REGISTRY` or inspecting `process.cwd()`, before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
+- **Auto-Resolution:** When `workspace_id` is omitted, the server automatically resolves the target workspace by matching `project_number` against `PROJECT_REGISTRY` or inspecting `process.cwd()` (stdio only), before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
 - **Data Partitioning & Cross-Workspace Queries:** Core CRUD, soft-delete/restore, FTS5, semantic search, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` rejects `*` (`VALIDATION_ERROR`); `update_entry` (`*` + `target_workspace_id`) moves entries (set on creation); `delete_entry`/`restore_entry`/batch deletes match by ID when `*` is passed.
 - **Server Config:** Set `--default-workspace-id` (`DEFAULT_WORKSPACE_ID`) to override the default fallback (`default`).
 
@@ -66,7 +66,7 @@ When the user initializes the session context by executing the `load-briefing` p
 5. Do NOT proactively ask the user to load the briefing. Wait for them to use the prompt.
 </details>
 
-> **Tip:** For copy-pasteable `AGENTS.md` / `GEMINI.md` Code Mode & journal write rules (which stay pinned across context compaction), see **[Recommended Agent Rules →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#recommended-agentsmd--geminimd-rules)**.
+> **Tip:** For copy-pasteable `AGENTS.md` / `GEMINI.md` Code Mode & journal write rules (which stay pinned across context compaction), see **[Recommended Agent Rules →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Agent-Rules)**.
 
 ---
 
@@ -113,7 +113,7 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | `io` | JSON/Markdown export, Markdown directory import/export, and external import (Notion, Obsidian, Logseq) |
 | `admin` | Update configuration, project registry, update, delete, restore, rebuild/add to vector index, merge tags, audit log, auto-prune, optimize_database, bulk ops |
 | `github` | Issues, PRs, context, Kanban & **Project creation**, **Milestones**, **Insights**, **issue lifecycle**, **Copilot Reviews** |
-| `git` | Commit history, search, release info, patterns, staleness checks |
+| `git` | Commit history, search, release info, patterns, staleness, audit-driven trust |
 | `backup` | Backup, list, restore, cleanup |
 | `team` | CRUD, search, stats, relationships, IO, backup, vector search, cross-project insights, matrix, RBAC members, author aliases (requires `TEAM_DB_PATH`) |
 
@@ -121,11 +121,11 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 
 ### 🎯 **Workflow Prompts**
 
-Specialized workflow prompts for session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, journal optimization, CMS REM supervision (`cms-rem-supervisor`), adversarial plan reviews, exhaustive code & security audits, secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
+Specialized workflow prompts for session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, journal optimization, CMS REM supervision (`cms-rem-supervisor`), adversarial plan reviews, multi-language code, security & performance audits (typescript, python, powershell, go, rust), secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
 
 ### 📡 **Resources**
 
-Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, metrics/latency, and more) plus dynamic repo variants for cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`). **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)**
+Comprehensive access to internal state via resources (`memory://briefing`, `memory://repo-map`, `memory://workflows`, `memory://rules`, `memory://skills`, `memory://health`, `memory://help`, `memory://help/audit/{lang}`, `memory://staleness`, `memory://graph`, GitHub status/milestones, team stats, metrics/latency, and more) plus dynamic repo variants for cross-repo targeting (like `memory://briefing/{+repo}`, `memory://repo-map/{+repo}`, `memory://agent-context/{+repo}`, `memory://graph/{+repo}`, or `memory://kanban/{+repo}/{project_number}`). **[Resources documentation →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Resources)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)**
 
 ### ⚡ Cut Token Usage with Code Mode
 
@@ -233,7 +233,7 @@ Add this to your `~/.cursor/mcp.json`, Claude Desktop config, or equivalent:
 
 #### 📋 Customizing the Session Briefing
 
-The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (non-`commit-narrative` active threads, blockers, decision conflicts, 14-day semantic stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
+The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) with zero-waste `0`/`false` suppression (skipping disabled API/SQL/git calls), actionable `Config` alerts, `Assurance` audit-driven trust rollup, transient `Vector Maintenance` alerts (stale v1 indexes), 14-day graph pivots (non-`commit-narrative` active threads, blockers, decision conflicts, 14-day semantic stale anchors, dirty-file overlap), and `History-Impact` commit velocity. Tune three dimensions:
 
 - **Focus** — `MEMORY_JOURNAL_MCP_TOOL_FILTER` (CLI: `--tool-filter`, config file key: `"toolFilter"`): `full` (default), `starter`, `essential`, `readonly`, or `codemode`
 - **Journal Content** — `BRIEFING_ENTRY_COUNT`, `BRIEFING_SUMMARY_COUNT`, `BRIEFING_COMMIT_COUNT`, `BRIEFING_IMPORTANCE_THRESHOLD`, `BRIEFING_INCLUDE_TEAM`, `BRIEFING_GRAPH`, `BRIEFING_INSIGHTS`
@@ -241,7 +241,7 @@ The `memory://briefing` resource is dynamically assembled (~1k–1.4k tokens) wi
 
 Set `RULES_FILE_PATH` and `SKILLS_DIR_PATH` to surface agent rules and skills as companion resources. In multi-repo setups, agents read `memory://briefing/{+repo}` for repo-scoped context.
 
-**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
+**[Session Briefings guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Session-Briefings)** • **[Repo Maps guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Repo-Maps)** • **[Audit-Driven Trust guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Audit-Driven-Trust)** • **[Customization & presets →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Configuration#session-briefing-customization)**
 
 **Variants** (modify the config array above):
 
@@ -264,7 +264,7 @@ Restart Cursor or your MCP client and start journaling!
 - **`MJ_DB_ENCRYPTION_KEY` / `DB_ENCRYPTION_KEY`**: Enables SQLCipher at-rest encryption.
 - **`CODEMODE_INTERNAL_FULL_ACCESS`**: Allow Code Mode to bypass tool filters internally (`false`).
 - **`DEFAULT_WORKSPACE_ID` / `--default-workspace-id`**: Default workspace for multi-tenant isolation (`default`).
-- **`PROJECT_REGISTRY`**: Maps repo names to paths and project numbers for `workspace_id` resolution and multi-project routing.
+- **`PROJECT_REGISTRY`**: Maps repo names to paths, optional project numbers, and optional `audit_profile`/`audit_matchers` for `workspace_id` resolution and multi-project routing.
 - **`MCP_AGENT_HEALING` / `--no-agent-healing`**: Set `MCP_AGENT_HEALING=false` (or `--no-agent-healing`) to disable autonomous tool/parameter healing.
 - **`MAX_TOOL_INPUT_ELEMENTS` / `--max-tool-input-elements`**: Max array/object elements in tool inputs (default: `25000`, `0` or `Infinity` = disabled).
 - **`AUDIT_LOG_PATH` / `AUDIT_REDACT` / `AUDIT_READS` / `AUDIT_LOG_MAX_SIZE`** (`--audit-log`, `--no-audit-redact`, `--audit-reads`, `--audit-log-max-size`): JSONL audit log path (or `stderr`), redaction, read logging, and rotation size.

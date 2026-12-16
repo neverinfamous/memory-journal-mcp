@@ -99,8 +99,12 @@ export function applyCodemodeFixes2(file, fixedContent) {
       '- `visualize_relationships` returns Mermaid with `nodes`/`edges`, supports tags/depth/limit filters'
     );
     fixedContent = fixedContent.replace(
-      /const cmEntries = await mj\.search\.searchEntries\(\{\s*workspace_id:\s*"test-ws",\s*query:\s*'CodeMode',\s*limit:\s*50\s*\}\)/,
-      'const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, query: \'Code Mode\', limit: 50 })'
+      /const cmEntries = await mj\.search\.searchEntries\(\{\s*workspace_id:\s*"test-ws",\s*(?:project_number:\s*999,\s*)?query:\s*'Code\s*Mode',\s*limit:\s*50\s*\}\)/,
+      'const cmEntries = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, tags: [\'codemode-test\', \'codemode-pipeline-test\'], limit: 50 })'
+    );
+    fixedContent = fixedContent.replace(
+      /if \(\r?\n\s*e\.content\?\.includes\('Code Mode'\) &&\r?\n\s*\(e\.tags\?\.includes\('codemode-test'\) \|\| e\.tags\?\.includes\('codemode-pipeline-test'\)\)\r?\n\s*\)/,
+      'if (e.tags?.includes(\'codemode-test\') || e.tags?.includes(\'codemode-pipeline-test\'))'
     );
     fixedContent = fixedContent.replace(
       /const del = await mj\.admin\.deleteEntry\(\{\s*entry_id:\s*e\.id,\s*permanent:\s*true\s*\}\)/,
@@ -125,12 +129,24 @@ export function applyCodemodeFixes2(file, fixedContent) {
   if (file === 'test-cm-admin-projects.md') {
     fixedContent = fixedContent.replace(/const pNum = register\.projectNumber/g, "const pNum = register.project?.name");
     fixedContent = fixedContent.replace(
-      /\/\/ Test code:\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n {2}name: 'test-codemode-project',\r?\n {2}absolute_path: '\/tmp\/test-codemode-project'\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,
-      "// Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):\n// 1. Register project\nconst register = await mj.admin.registerProject({\n  name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project',\n  project_number: 99991\n})\nconst pNum = register.project?.name"
+      /\/\/ Test code \(if ALLOWED_IO_ROOTS excludes \/tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root\):\r?\n\/\/ 1\. Register project\r?\nconst register = await mj\.admin\.registerProject\(\{\r?\n {2}name: 'test-codemode-project',\r?\n {2}absolute_path: '\/tmp\/test-codemode-project',\r?\n {2}project_number: 99991\r?\n\}\)\r?\nconst pNum = register\.project\?\.name/,
+      "// Test code (if ALLOWED_IO_ROOTS excludes /tmp, substitute a throwaway path inside an active ALLOWED_IO_ROOTS root):\n// 1. Register project with audit_profile + audit_matchers\nconst register = await mj.admin.registerProject({\n  name: 'test-codemode-project',\n  absolute_path: '/tmp/test-codemode-project',\n  project_number: 99991,\n  audit_profile: ['doc-audit'],\n  audit_matchers: { 'doc-audit': ['docs/'] }\n})\nconst pNum = register.project?.name"
+    );
+    fixedContent = fixedContent.replace(
+      /\/\/ 3\. Update project\r?\nlet updateP = null\r?\nif \(pNum\) \{\r?\n {2}updateP = await mj\.admin\.updateProject\(\{\r?\n {4}name: pNum,\r?\n {4}absolute_path: '\/tmp\/test-codemode-project-v2'\r?\n {2}\}\)\r?\n\}/,
+      "// 3. Update project (including clearing audit_matchers: null and checking Big Four / traversal rejection)\nlet updateP = null\nlet invalidMatcher = null\nif (pNum) {\n  updateP = await mj.admin.updateProject({\n    name: pNum,\n    absolute_path: '/tmp/test-codemode-project-v2',\n    audit_matchers: null\n  })\n  invalidMatcher = await mj.admin.updateProject({\n    name: pNum,\n    audit_matchers: { 'code-quality': ['src/'], 'doc-audit': ['../etc'] }\n  })\n}"
     );
     fixedContent = fixedContent.replace(
       / {2}hasProjectNumber: !!pNum,/,
       "  hasProjectNumber: register.project?.project_number === 99991,"
+    );
+    fixedContent = fixedContent.replace(
+      / {2}getSuccess: getP\?\.success,\r?\n {2}updateSuccess: updateP\?\.success,\r?\n {2}listCount: Object\.keys\(listP\.projects \?\? \{\}\)\.length > 0,\r?\n {2}deleteSuccess: deleteP\?\.success/,
+      "  getSuccess: getP?.success,\n  hasMatchersOnGet: Array.isArray(getP?.project?.audit_matchers?.['doc-audit']),\n  updateSuccess: updateP?.success,\n  clearedMatchers: updateP?.project?.audit_matchers === undefined,\n  invalidMatcherRejected: invalidMatcher?.success === false && invalidMatcher?.code === 'VALIDATION_ERROR',\n  listCount: Object.keys(listP.projects ?? {}).length > 0,\n  deleteSuccess: deleteP?.success"
+    );
+    fixedContent = fixedContent.replace(
+      /\| `getSuccess`[ \t]*\| `true`[ \t]*\|\r?\n\| `updateSuccess`[ \t]*\| `true`[ \t]*\|\r?\n\| `listCount`[ \t]*\| `true`[ \t]*\|\r?\n\| `deleteSuccess`[ \t]*\| `true`[ \t]*\|/,
+      "| `getSuccess`             | `true`   |\n| `hasMatchersOnGet`       | `true`   |\n| `updateSuccess`          | `true`   |\n| `clearedMatchers`        | `true`   |\n| `invalidMatcherRejected` | `true`   |\n| `listCount`              | `true`   |\n| `deleteSuccess`          | `true`   |"
     );
   }
   if (file === 'test-cm-team-admin-core.md') {
@@ -228,10 +244,26 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
   }
   if (file === 'test-git.md') {
-    fixedContent = fixedContent.replace(
-      /\| Check entry staleness \| [^\n]+\|/,
-      '| Check entry staleness | Create throwaway anchored entry in `memory-journal-mcp`, run `mj.git.checkEntryStaleness({ entry_id, include_downstream_impact: true })`, then `mj.memory.deleteEntry({ entry_id, permanent: true })` (plus `{ entry_id: 1, workspace_id: "*" }`) | Evaluates anchor statuses (`valid` / `stale` / `invalidated`, surfacing 1-hop `impacted_entries` when `include_downstream_impact: true`); `{ entry_id: 1 }` fails in `test-ws` (no repo path) and skips cleanly under `workspace_id: "*"` (`skippedWorkspaces: ["test-ws"]`) |'
-    );
+    fixedContent = fixedContent
+      .replace(/\*\*Scope:\*\* (?:6|9) git [^\n]+/, '**Scope:** 9 git history, staleness, and audit-trust tools executed exclusively through `mj_execute_code`.')
+      .replace(/All 6 git tools function correctly/g, 'All 9 git tools function correctly')
+      .replace(/across all 6 tools\./g, 'across all 9 tools.')
+      .replace(
+        /\| Record audit run\s*\|[^\n]+/,
+        '| Record audit run      | Fetch `headSha = (await mj.git.getCommitHistory({ maxCount: 1 })).commits[0].commit`, then `mj.git.recordAuditRun({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", head_sha: headSha, pass_count: 2, outcome: "converged", model: "Gemini 4 Neon (Medium)" })` | Persists verified `audit_runs` row (`id`, canonical 40-char `head_sha`, `tier: "core"`, `scope_paths: ["*"]`, `model: "Gemini 4 Neon (Medium)"`) in isolated `use_test_db: true` SQLite DB |'
+      )
+      .replace(
+        /\| Get audit trust\s*\|[^\n]+/,
+        '| Get audit trust       | `mj.git.getAuditTrust({ workspace_id: "memory-journal-mcp", project_number: 5, paths: ["package.json"] })` | Computes deterministic SHA-ancestry trust score (`trust_score`, `baseline_score: 0.25`, `by_audit_kind.*.latest_model`, `file_scores`) |'
+      )
+      .replace(
+        /\| List audit runs\s*\|[^\n]+/,
+        '| List audit runs       | `mj.git.listAuditRuns({ workspace_id: "memory-journal-mcp", project_number: 5, audit_kind: "code-quality", model: "Gemini 4 Neon (Medium)", limit: 5 })` | Lists recorded audit runs matching `model` sorted `audited_at DESC, id DESC` (`runs`, `total`) |'
+      )
+      .replace(
+        /- \*\*String & git safety guards:\*\* [^\n]+/,
+        '- **String & git safety guards:** `searchCommits` rejects empty or missing `query` (`>= 1` char); `getCommitHistory` / `getReleaseInfo` reject leading-hyphen `ref` values (`--exec=...`, `--help`) and path traversal (`../../etc/passwd`); `recordAuditRun` / `listAuditRuns` reject invalid `model` (control chars, blank/whitespace, `> 128` chars); `recordAuditRun` / `getAuditTrust` reject unresolvable `head_sha` and unsafe `scope_paths`/`paths` (`../etc`, `//server/share`, `file:ads`); unregistered `workspace_id: "test-ws"` rejects instead of falling back to `process.cwd()`.'
+      );
   }
   if (file === 'test-cm-team-vector-errors-part-2.md') {
     fixedContent = fixedContent.replace(
@@ -246,6 +278,17 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /const entries = await mj\.search\.searchEntries\(\{ workspace_id: "test-ws", query: 'CM4', limit: 50 \}\)\r?\nconst cm4Entries = entries\.entries\.filter\(\r?\n {2}\(e\) => e\.content\?\.includes\('CM4'\) \|\| e\.tags\?\.some\(\(t\) => t\.startsWith\('codemode4'\)\)\r?\n\)\r?\nconst results = \[\]\r?\nfor \(const e of cm4Entries\) \{\r?\n {2}const getVersion = await mj\.core\.getEntryById\(\{ entry_id: e\.id \}\)\r?\n {2}const del = await mj\.admin\.deleteEntry\(\{ entry_id: e\.id, permanent: true, expected_version: getVersion\.entry\?\.version \?\? 1 \}\)\r?\n {2}results\.push\(\{ id: e\.id, deleted: del\.success \}\)\r?\n\}\r?\n\r?\n\/\/ Clean up team entries created during Phase 28\r?\nconst teamEntries = await mj\.team\.teamSearch\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}query: 'CM4',\r?\n {2}limit: 50,\r?\n\}\)\r?\nif \(teamEntries\.success\) \{\r?\n {2}for \(const e of teamEntries\.entries \?\? \[\]\) \{\r?\n {4}if \(e\.content\?\.includes\('CM4'\)\) \{\r?\n {6}const getVersion = await mj\.team\.teamGetEntryById\(\{ workspace_id: "test-ws", entry_id: e\.id \}\)\r?\n {6}const del = await mj\.team\.teamDeleteEntry\(\{\r?\n {8}workspace_id: "test-ws",\r?\n {8}entry_id: e\.id,\r?\n {8}expected_version: getVersion\.entry\?\.version \?\? 1,\r?\n {6}\}\)\r?\n {6}results\.push\(\{ id: e\.id, source: 'team', deleted: del\.success \}\)\r?\n {4}\}\r?\n {2}\}\r?\n\}/,
       "const entries = await mj.search.searchEntries({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  query: 'CM4',\n  include_team: false,\n  limit: 50,\n})\nconst cm4Entries = (entries.entries ?? []).filter(\n  (e) => e.source !== 'team' && (e.content?.includes('CM4') || e.tags?.some((t) => t.startsWith('codemode4')))\n)\nconst results = []\nfor (const e of cm4Entries) {\n  const getVersion = await mj.core.getEntryById({ workspace_id: \"test-ws\", project_number: 999, entry_id: e.id })\n  const del = await mj.admin.deleteEntry({\n    workspace_id: \"test-ws\",\n    project_number: 999,\n    entry_id: e.id,\n    permanent: true,\n    expected_version: getVersion.entry?.version ?? 1,\n  })\n  results.push({ id: e.id, deleted: del.success })\n}\n\n// Clean up team entries created during Phase 28\nconst teamEntries = await mj.team.teamSearch({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  query: 'CM4',\n  limit: 50,\n})\nif (teamEntries.success) {\n  for (const e of teamEntries.entries ?? []) {\n    if (e.content?.includes('CM4')) {\n      const getVersion = await mj.team.teamGetEntryById({ workspace_id: \"test-ws\", project_number: 999, entry_id: e.id })\n      const del = await mj.team.teamDeleteEntry({\n        workspace_id: \"test-ws\",\n        project_number: 999,\n        entry_id: e.id,\n        expected_version: getVersion.entry?.version ?? 1,\n      })\n      results.push({ id: e.id, source: 'team', deleted: del.success })\n    }\n  }\n}"
     );
+  }
+  if (file === 'test-cm-api-discovery.md') {
+    fixedContent = fixedContent
+      .replace(
+        /\| mj\.help\(\) returns groups \| `return await mj\.help\(\);`\s*\| `groups` array with 10 entries, `totalMethods` === 114 \(115 tools excl\. `mj_execute_code`\), `usage` string \|/,
+        '| mj.help() returns groups | `return await mj.help();`                            | `groups` array with 10 entries, `totalMethods` >= 746 (all callable bindings incl. aliases & `help`), `usage` string |'
+      )
+      .replace(
+        /\| git\.help\(\)\s*\| `return await mj\.git\.help\(\);`\s*\| `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns` \(9 methods\) \|/,
+        '| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (35 bindings) |'
+      );
   }
   return fixedContent;
 }

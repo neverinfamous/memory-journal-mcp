@@ -10,12 +10,23 @@ import type {
     ResourceContext,
     ResourceResult,
 } from './shared.js'
-import { resourceProjectNumber, resourceWorkspace, withResourceTokenMeta } from './shared.js'
+import {
+    parseAllowedResourceQuery,
+    resourceProjectNumber,
+    resourceWorkspace,
+    withResourceTokenMeta,
+} from './shared.js'
 import { logger } from '../../utils/logger.js'
 import { markUntrustedContent, sanitizeAuthor } from '../../utils/security-utils.js'
 import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { fenceUntrustedInline } from './uri-and-fencing.js'
-import { activeProjectRegistry } from '../../utils/write-scope.js'
+import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
+import type { BriefingConfig } from './shared.js'
 import { enforceTeamRbac, getCallerIdentity } from '../tools/team/rbac.js'
 
 /**
@@ -43,6 +54,11 @@ function enrichWithAuthor<T extends { id: number }>(
 export function enforceTeamResourceRbac(context: ResourceContext, wsId: string): void {
     const teamDb = context.teamDb
     if (teamDb?.isTeamRbacActive?.() !== true) return
+    const effReg = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     enforceTeamRbac(
         {
             db: teamDb,
@@ -54,9 +70,11 @@ export function enforceTeamResourceRbac(context: ResourceContext, wsId: string):
                 ...(context.briefingConfig?.defaultProjectNumber !== undefined
                     ? { defaultProjectNumber: context.briefingConfig.defaultProjectNumber }
                     : {}),
-                ...(context.briefingConfig?.projectRegistry !== undefined
-                    ? { projectRegistry: context.briefingConfig.projectRegistry }
+                ...(effReg !== undefined ? { projectRegistry: effReg } : {}),
+                ...(context.briefingConfig?.allowedIoRoots !== undefined
+                    ? { allowedIoRoots: context.briefingConfig.allowedIoRoots }
                     : {}),
+                ...(context.runtime !== undefined ? { runtime: context.runtime } : {}),
                 teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied',
             },
         },
@@ -66,7 +84,33 @@ export function enforceTeamResourceRbac(context: ResourceContext, wsId: string):
     )
 }
 
-function handleTeamRecentResource(_uri: string, context: ResourceContext): ResourceResult {
+export function enforceTeamSubscriptionRbacOrThrow(
+    capabilities: InternalResourceDef['capabilities'],
+    teamDb: IDatabaseAdapter | null | undefined,
+    briefingConfig?: BriefingConfig,
+    runtime?: ServerRuntime
+): void {
+    if (capabilities?.requiresTeamScope !== true || teamDb === undefined) return
+    if (teamDb === null) {
+        throw new ProtocolError(
+            ProtocolErrorCode.ResourceNotFound,
+            'Team database not configured. Set TEAM_DB_PATH to enable.'
+        )
+    }
+    const safeBriefing = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
+    const subCtx: ResourceContext = {
+        db: teamDb,
+        teamDb,
+        ...(safeBriefing !== undefined ? { briefingConfig: safeBriefing } : {}),
+        ...(runtime !== undefined ? { runtime } : {}),
+    }
+    enforceTeamResourceRbac(subCtx, resourceWorkspace(subCtx))
+}
+
+const EMPTY_TEAM_RESOURCE_QUERY_KEYS = new Set<string>()
+
+function handleTeamRecentResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/recent')
     if (!context.teamDb) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,
@@ -129,7 +173,8 @@ function handleTeamRecentResource(_uri: string, context: ResourceContext): Resou
     }
 }
 
-function handleTeamStatisticsResource(_uri: string, context: ResourceContext): ResourceResult {
+function handleTeamStatisticsResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_TEAM_RESOURCE_QUERY_KEYS, 'memory://team/statistics')
     if (!context.teamDb) {
         throw new ProtocolError(
             ProtocolErrorCode.ResourceNotFound,
@@ -140,7 +185,11 @@ function handleTeamStatisticsResource(_uri: string, context: ResourceContext): R
     const wsId = resourceWorkspace(context)
     const projectNumber = resourceProjectNumber(context, wsId)
     enforceTeamResourceRbac(context, wsId)
-    const resolvedRegistry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
+    const resolvedRegistry = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasActiveRegistry =
         resolvedRegistry !== undefined && Object.keys(resolvedRegistry).length > 0
     if ((wsId === '*' || hasActiveRegistry) && projectNumber === undefined) {
@@ -158,7 +207,6 @@ function handleTeamStatisticsResource(_uri: string, context: ResourceContext): R
         projectNumber
     )
 
-    // Author breakdown
     let authors: { author: string; count: number }[] = []
     let authorStatsWarning: string | undefined
     try {

@@ -9,6 +9,7 @@ import type {
 } from './shared.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     safeDecodeUriSegment,
     sliceUntrustedInline,
     withResourceTokenMeta,
@@ -17,7 +18,7 @@ import { extractPreview } from './core/briefing/preview-helpers.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { workspacesForProject } from '../../utils/write-scope.js'
 
 const positiveFiniteEnvNumber = (defaultVal: number): z.ZodType<number> =>
@@ -128,10 +129,17 @@ function findLatestByProjectCaseInsensitive(
     return undefined
 }
 
-function handleStalenessOverviewResource(_uri: string, context: ResourceContext): ResourceResult {
+const EMPTY_STALENESS_QUERY_KEYS = new Set<string>()
+
+function handleStalenessOverviewResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_STALENESS_QUERY_KEYS, 'memory://staleness')
     try {
         const registry =
-            context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+            resolveEffectiveProjectRegistry(
+                context.briefingConfig?.projectRegistry,
+                context.runtime,
+                context.briefingConfig?.allowedIoRoots
+            ) ?? {}
         const result: Record<string, StalenessProject[]> = {
             active: [],
             recent: [],
@@ -195,14 +203,14 @@ function parseStalenessProjectNumber(uri: string): number {
     if (rawId === undefined) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid project number in URI')
     }
-    const matchedId = safeDecodeUriSegment(rawId).trim()
-    if (!/^[1-9]\d*$/.test(matchedId)) {
+    const decoded = safeDecodeUriSegment(rawId)
+    if (decoded !== rawId || !/^[1-9]\d*$/.test(rawId)) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Project number must be a valid integer'
         )
     }
-    const parsed = Number.parseInt(matchedId, 10)
+    const parsed = Number.parseInt(rawId, 10)
     if (!Number.isSafeInteger(parsed) || parsed <= 0) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
@@ -253,12 +261,59 @@ function countRecentWeekEntries(
     return total
 }
 
+function buildProjectStalenessPayload(
+    projectNumber: number,
+    resolvedWorkspace: string,
+    db: ResourceContext['db']
+): ResourceResult {
+    const searchResult = db.searchEntries('', {
+        projectNumber,
+        workspaceId: resolvedWorkspace,
+        limit: 5,
+        sortBy: 'timestamp',
+        skipImportanceAttachment: true,
+    })
+    const facets = db.getSearchFacets('', {
+        projectNumber,
+        workspaceId: resolvedWorkspace,
+    })
+    const tagsBreakdown = createNullProtoRecord<number>()
+    for (const tag of facets.tags) tagsBreakdown[fenceNonCanonicalRefOrKey(tag.name)] = tag.count
+    const typeBreakdown = createNullProtoRecord<number>()
+    for (const type of facets.entryTypes) {
+        typeBreakdown[fenceNonCanonicalRefOrKey(type.name)] = type.count
+    }
+
+    const newEntriesLast7Days = countRecentWeekEntries(db, projectNumber, resolvedWorkspace)
+    const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
+    return {
+        data: withResourceTokenMeta({
+            project_number: projectNumber,
+            status,
+            last_5_entries: searchResult.entries.map((e) => ({
+                id: e.id,
+                timestamp: e.timestamp,
+                type: fenceNonCanonicalRefOrKey(e.entryType),
+                preview: sliceUntrustedInline(extractPreview(e.content, 100), 101),
+            })),
+            tag_breakdown: tagsBreakdown,
+            type_breakdown: typeBreakdown,
+            weekly_trend: { new_entries_last_7_days: newEntriesLast7Days },
+        }),
+    }
+}
+
 function handleProjectStalenessResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_STALENESS_QUERY_KEYS, 'memory://staleness/{project_number}')
     try {
         const projectNumber = parseStalenessProjectNumber(uri)
 
         const registry =
-            context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+            resolveEffectiveProjectRegistry(
+                context.briefingConfig?.projectRegistry,
+                context.runtime,
+                context.briefingConfig?.allowedIoRoots
+            ) ?? {}
         const matchingWorkspaces = workspacesForProject(projectNumber, registry)
         if (matchingWorkspaces.length > 1) {
             const fencedWorkspaces = matchingWorkspaces
@@ -286,44 +341,7 @@ function handleProjectStalenessResource(uri: string, context: ResourceContext): 
             }
         }
 
-        const searchResult = context.db.searchEntries('', {
-            projectNumber,
-            workspaceId: resolvedWorkspace,
-            limit: 5,
-            sortBy: 'timestamp',
-            skipImportanceAttachment: true,
-        })
-        const facets = context.db.getSearchFacets('', {
-            projectNumber,
-            workspaceId: resolvedWorkspace,
-        })
-        const tagsBreakdown = createNullProtoRecord<number>()
-        for (const tag of facets.tags) tagsBreakdown[fenceNonCanonicalRefOrKey(tag.name)] = tag.count
-        const typeBreakdown = createNullProtoRecord<number>()
-        for (const type of facets.entryTypes) {
-            typeBreakdown[fenceNonCanonicalRefOrKey(type.name)] = type.count
-        }
-
-        const newEntriesLast7Days = countRecentWeekEntries(
-            context.db,
-            projectNumber,
-            resolvedWorkspace
-        )
-        const status = calculateStaleness(searchResult.entries[0]?.timestamp, getEnvConfig())
-        const responseData = {
-            project_number: projectNumber,
-            status,
-            last_5_entries: searchResult.entries.map((e) => ({
-                id: e.id,
-                timestamp: e.timestamp,
-                type: fenceNonCanonicalRefOrKey(e.entryType),
-                preview: sliceUntrustedInline(extractPreview(e.content, 100), 101),
-            })),
-            tag_breakdown: tagsBreakdown,
-            type_breakdown: typeBreakdown,
-            weekly_trend: { new_entries_last_7_days: newEntriesLast7Days },
-        }
-        return { data: withResourceTokenMeta(responseData) }
+        return buildProjectStalenessPayload(projectNumber, resolvedWorkspace, context.db)
     } catch (error) {
         if (error instanceof ProtocolError) throw error
         throw new ProtocolError(ProtocolErrorCode.InternalError, formatHandlerError(error).error)

@@ -41,17 +41,17 @@ A clear and concise description of what actually happened.
 
 **Memory Journal MCP:**
 
-- Version/Tag: [e.g. v10.0.0, :latest, sha-<short>]
+- Version/Tag: [e.g. v10.3.0, :latest, sha-<short>]
 - Installation Method: [npm, Docker Hub, local build, manual]
 
 ## 📋 Configuration
 
 **MCP Configuration** (from ~/.cursor/mcp.json or similar):
 
-```json
+```jsonc
 {
   "mcpServers": {
-    "memory-journal": {
+    "memory-journal-mcp": {
       // Your configuration here
     }
   }

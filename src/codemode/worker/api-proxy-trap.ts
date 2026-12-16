@@ -1,5 +1,5 @@
 /**
- * Root `mj.*` Proxy `get` trap helpers (split out of worker-api-proxy.ts).
+ * Root `mj.*` Proxy `get` trap helpers.
  */
 
 import { METHOD_ALIASES } from '../api-constants.js'

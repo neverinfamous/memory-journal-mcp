@@ -9,6 +9,12 @@ import { z } from 'zod'
 import type { ErrorResponse } from '../../../types/error-types.js'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import {
+    OPEN_WORLD_DESTRUCTIVE,
+    OPEN_WORLD_IDEMPOTENT,
+    OPEN_WORLD_READ,
+    OPEN_WORLD_WRITE,
+} from '../../../utils/annotations.js'
 import { milestoneCompletionPct, fenceUntrustedInline } from '../../resources/shared.js'
 import { markUntrustedContent } from '../../../utils/security-utils.js'
 import { isValidCalendarDate, MAX_CONTENT_LENGTH, strictNonBlankString } from '../schemas.js'
@@ -374,12 +380,7 @@ function buildMilestoneMutationTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: MilestoneCreateSchemaMcp,
             outputSchema: CreateMilestoneOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_WRITE,
             handler: (params: unknown) => executeCreateGitHubMilestone(context, params),
         },
         {
@@ -390,12 +391,7 @@ function buildMilestoneMutationTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: MilestoneUpdateSchemaMcp,
             outputSchema: UpdateMilestoneOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IDEMPOTENT,
             handler: (params: unknown) => executeUpdateGitHubMilestone(context, params),
         },
         {
@@ -406,12 +402,7 @@ function buildMilestoneMutationTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: MilestoneDeleteSchemaMcp,
             outputSchema: DeleteMilestoneOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                idempotentHint: false,
-                destructiveHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_DESTRUCTIVE,
             handler: (params: unknown) => executeDeleteGitHubMilestone(context, params),
         },
     ]
@@ -427,12 +418,7 @@ export function getGitHubMilestoneTools(context: ToolContext): ToolDefinition[] 
             group: 'github',
             inputSchema: MilestonesListSchemaMcp,
             outputSchema: GitHubMilestonesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: (params: unknown) => executeGetGitHubMilestones(context, params),
         },
         {
@@ -443,12 +429,7 @@ export function getGitHubMilestoneTools(context: ToolContext): ToolDefinition[] 
             group: 'github',
             inputSchema: MilestoneGetSchemaMcp,
             outputSchema: GitHubMilestoneResultOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: (params: unknown) => executeGetGitHubMilestone(context, params),
         },
         ...buildMilestoneMutationTools(context),

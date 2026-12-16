@@ -57,7 +57,10 @@ function estimateSerializedBytes(value: unknown, budget: number): number {
             continue
         }
         seen ??= new WeakSet()
-        if (seen.has(curr)) return 1024
+        if (seen.has(curr)) {
+            total += 8
+            continue
+        }
         seen.add(curr)
         if (isUnknownArr(curr)) {
             total += 2 + curr.length
@@ -106,9 +109,12 @@ export class GitHubClient {
             cwd: process.cwd(),
         })
 
-        // simple-git sets windowsHide: true internally; spawnOptions only accepts uid/gid.
+        // [INVARIANT] Pass '--no-optional-locks' via simple-git's binary tuple so read-only briefing
+        // git probes never acquire .git/index.lock while inheriting process.env (PATH, SystemRoot, HOME)
+        // and letting simple-git v4.3+ automatically strip ambient guarded GIT_*, EDITOR, and PAGER vars.
         const gitOptions: Partial<simpleGitImport.SimpleGitOptions> = {
             baseDir: effectiveDir,
+            binary: ['git', '--no-optional-locks'],
         }
         this.git = simpleGit(gitOptions)
 
@@ -195,7 +201,7 @@ export class GitHubClient {
         }
 
         if (sizeBytes > this.MAX_ENTRY_BYTES) {
-            return // Skip caching items that are too large
+            return
         }
 
         const existing = this.apiCache.get(normalizedKey)
@@ -207,7 +213,6 @@ export class GitHubClient {
         this.apiCache.set(normalizedKey, { data, timestamp: Date.now(), sizeBytes })
         this.totalCacheBytes += sizeBytes
 
-        // Prevent unbounded memory growth (Max 1000 items OR Max 50MB)
         while (this.apiCache.size > 1000 || this.totalCacheBytes > this.MAX_CACHE_BYTES) {
             const oldestKey = this.apiCache.keys().next().value
             if (oldestKey !== undefined) {

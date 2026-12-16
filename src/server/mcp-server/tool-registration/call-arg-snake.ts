@@ -21,11 +21,45 @@ function toSnakeKey(key: string): string {
         .toLowerCase()
 }
 
+interface AliasConflictIndex {
+    readonly slotValues: Map<string, { first: unknown; conflict: boolean }>
+    readonly flagValues: Map<string, { first: unknown; conflict: boolean }>
+}
+
+function buildAliasConflictIndex(obj: Record<string, unknown>): AliasConflictIndex {
+    const slotValues = new Map<string, { first: unknown; conflict: boolean }>()
+    const flagValues = new Map<string, { first: unknown; conflict: boolean }>()
+    for (const rk in obj) {
+        if (!Object.hasOwn(obj, rk)) continue
+        const rv = obj[rk]
+        if (rv === undefined) continue
+        const flagInfo = classifyControlFlagAlias(rk)
+        if (flagInfo !== 'none' && flagInfo !== 'overpadded') {
+            const entry = flagValues.get(flagInfo.kind)
+            if (entry === undefined) {
+                flagValues.set(flagInfo.kind, { first: rv, conflict: typeof rv !== 'boolean' })
+            } else if (typeof rv !== 'boolean' || typeof entry.first !== 'boolean' || entry.first !== rv) {
+                entry.conflict = true
+            }
+        }
+        const snake = toSnakeKey(rk)
+        if (ALIAS_CONFLICT_SLOTS.has(snake)) {
+            const entry = slotValues.get(snake)
+            if (entry === undefined) {
+                slotValues.set(snake, { first: rv, conflict: false })
+            } else if (!Object.is(entry.first, rv)) {
+                entry.conflict = true
+            }
+        }
+    }
+    return { slotValues, flagValues }
+}
+
 function handleControlFlagKey(
-    obj: Record<string, unknown>,
     newObj: Record<string, unknown>,
     k: string,
-    v: unknown
+    v: unknown,
+    conflictIndex: AliasConflictIndex
 ): boolean {
     const flagInfo = classifyControlFlagAlias(k)
     if (flagInfo === 'none') return false
@@ -34,19 +68,7 @@ function handleControlFlagKey(
         return true
     }
     if (v === undefined) return false
-    let hasConflict = false
-    for (const rk in obj) {
-        if (!Object.hasOwn(obj, rk) || rk === k) continue
-        const otherInfo = classifyControlFlagAlias(rk)
-        if (otherInfo === 'none' || otherInfo === 'overpadded' || otherInfo.kind !== flagInfo.kind) {
-            continue
-        }
-        const rv = obj[rk]
-        if (rv !== undefined && (typeof v !== 'boolean' || typeof rv !== 'boolean' || rv !== v)) {
-            hasConflict = true
-            break
-        }
-    }
+    const hasConflict = conflictIndex.flagValues.get(flagInfo.kind)?.conflict === true
     if (hasConflict) {
         const { canonical, secondary } = flagInfo
         if (newObj[canonical] === undefined) newObj[canonical] = v
@@ -63,6 +85,7 @@ function handleControlFlagKey(
 
 const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new Map([
     ['workspace_id', ['workspace_id', 'workspaceId']],
+    ['workspace', ['workspace', 'Workspace']],
     ['project_number', ['project_number', 'projectNumber']],
     ['project_id', ['project_id', 'projectId']],
     ['sort_by', ['sort_by', 'sortBy']],
@@ -78,6 +101,31 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['item_id', ['item_id', 'itemId']],
     ['target_status', ['target_status', 'targetStatus']],
     ['issue_number', ['issue_number', 'issueNumber']],
+    ['tool_filter', ['tool_filter', 'toolFilter']],
+    ['filter', ['filter', 'Filter']],
+    ['briefing_entries', ['briefing_entries', 'briefingEntries']],
+    ['briefing_commits', ['briefing_commits', 'briefingCommits']],
+    ['briefing_importance_threshold', ['briefing_importance_threshold', 'briefingImportanceThreshold']],
+    ['briefing_insights', ['briefing_insights', 'briefingInsights']],
+    ['briefing_summaries', ['briefing_summaries', 'briefingSummaries']],
+    ['briefing_include_team', ['briefing_include_team', 'briefingIncludeTeam']],
+    ['briefing_issues', ['briefing_issues', 'briefingIssues']],
+    ['briefing_prs', ['briefing_prs', 'briefingPrs']],
+    ['briefing_pr_count', ['briefing_pr_count', 'briefingPrCount']],
+    ['briefing_pr_status', ['briefing_pr_status', 'briefingPrStatus']],
+    ['briefing_milestones', ['briefing_milestones', 'briefingMilestones']],
+    ['briefing_workflows', ['briefing_workflows', 'briefingWorkflows']],
+    ['briefing_workflow_status', ['briefing_workflow_status', 'briefingWorkflowStatus']],
+    ['briefing_copilot', ['briefing_copilot', 'briefingCopilot']],
+    ['briefing_graph', ['briefing_graph', 'briefingGraph']],
+    ['audit_kind', ['audit_kind', 'auditKind']],
+    ['scope_paths', ['scope_paths', 'scopePaths']],
+    ['head_sha', ['head_sha', 'headSha']],
+    ['pass_count', ['pass_count', 'passCount']],
+    ['open_counts', ['open_counts', 'openCounts']],
+    ['fixed_counts', ['fixed_counts', 'fixedCounts']],
+    ['model_id', ['model_id', 'modelId']],
+    ['audited_at', ['audited_at', 'auditedAt']],
 ])
 
 function preserveCamelSnakeAliasConflict(
@@ -86,24 +134,14 @@ function preserveCamelSnakeAliasConflict(
     k: string,
     snakeKey: string,
     v: unknown,
-    depth: number
+    depth: number,
+    conflictIndex: AliasConflictIndex
 ): boolean {
     if (v === undefined) return false
     const slot = ALIAS_CONFLICT_SLOTS.get(snakeKey)
     if (slot === undefined) return false
     const [primary, secondary] = slot
-    let hasConflict = false
-    const targetLen = snakeKey.length
-    for (const rk in obj) {
-        if (!Object.hasOwn(obj, rk) || rk === k) continue
-        if (rk.length < targetLen - 4 || rk.length > targetLen + 4) continue
-        const rv = obj[rk]
-        if (rv === undefined || Object.is(rv, v)) continue
-        if (toSnakeKey(rk) === snakeKey) {
-            hasConflict = true
-            break
-        }
-    }
+    const hasConflict = conflictIndex.slotValues.get(snakeKey)?.conflict === true
     if (!hasConflict) return false
     const hasDefinedPrimary = Object.hasOwn(obj, primary) && obj[primary] !== undefined
     const normalizedVal = deepCamelToSnake(v, depth + 1)
@@ -158,6 +196,7 @@ export function deepCamelToSnake(
     if (!isPlainRecord(obj)) return obj
 
     let newObj: Record<string, unknown> | undefined
+    let conflictIndex: AliasConflictIndex | undefined
     for (const k in obj) {
         if (!Object.hasOwn(obj, k)) continue
         const v = obj[k]
@@ -167,16 +206,18 @@ export function deepCamelToSnake(
         }
         if (depth <= 2 && classifyControlFlagAlias(k) !== 'none') {
             newObj ??= cloneCleanPrefix(obj, k)
-            if (handleControlFlagKey(obj, newObj, k, v)) continue
+            conflictIndex ??= buildAliasConflictIndex(obj)
+            if (handleControlFlagKey(newObj, k, v, conflictIndex)) continue
         }
         const snakeKey = toSnakeKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) {
             newObj ??= cloneCleanPrefix(obj, k)
             continue
         }
-        if (depth <= 2 && k !== snakeKey) {
+        if (depth <= 2 && k !== snakeKey && ALIAS_CONFLICT_SLOTS.has(snakeKey)) {
             newObj ??= cloneCleanPrefix(obj, k)
-            if (preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth)) continue
+            conflictIndex ??= buildAliasConflictIndex(obj)
+            if (preserveCamelSnakeAliasConflict(obj, newObj, k, snakeKey, v, depth, conflictIndex)) continue
         }
         if (k !== snakeKey && Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined) {
             newObj ??= cloneCleanPrefix(obj, k)

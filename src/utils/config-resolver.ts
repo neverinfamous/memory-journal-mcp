@@ -16,15 +16,35 @@ export interface CliCommandLike {
 export class ConfigResolver {
     private configFileOptions: Record<string, unknown> = {}
     public loadedConfigPath?: string
-
+    public readonly isExplicitConfig: boolean
+    public readonly env: NodeJS.ProcessEnv
 
     constructor(
         private command: CliCommandLike,
         private cliOptions: Record<string, unknown>,
-        configPathOverride?: string
+        configPathOverride?: string,
+        options?: { skipConfigFile?: boolean; skipEnvFiles?: boolean; env?: NodeJS.ProcessEnv }
     ) {
-        this.loadEnvFiles()
-        this.loadConfigFile(configPathOverride)
+        this.env = options?.env ?? process.env
+        if (options?.skipEnvFiles !== true) {
+            this.loadEnvFiles()
+        }
+        const envOverride = this.env['MEMORY_JOURNAL_CONFIG']
+        this.isExplicitConfig =
+            options?.skipConfigFile !== true &&
+            ((configPathOverride !== undefined && configPathOverride.trim() !== '') ||
+                (envOverride !== undefined && envOverride.trim() !== ''))
+        if (options?.skipConfigFile !== true) {
+            this.loadConfigFile(configPathOverride)
+        }
+    }
+
+    public cloneWithoutConfigFile(): ConfigResolver {
+        return new ConfigResolver(this.command, this.cliOptions, undefined, {
+            skipConfigFile: true,
+            skipEnvFiles: true,
+            env: this.env,
+        })
     }
 
     private loadEnvFiles(): void {
@@ -64,10 +84,10 @@ export class ConfigResolver {
                     })
                     continue
                 }
-                // Highest-priority source wins (OS env > repo .env > repo secrets.env > global ~/.gemini/config/*).
-                if (!Object.hasOwn(process.env, key)) {
+                // Highest-priority source wins (OS env > repo .env > repo secrets.env > global user config dir).
+                if (!Object.hasOwn(this.env, key)) {
                     // Strip surrounding quotes
-                    process.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')
+                    this.env[key] = val.replace(/^(["'])(.*)\1$/, '$2')
                 }
             }
         }
@@ -77,9 +97,17 @@ export class ConfigResolver {
         if (configPathOverride?.trim() === '') {
             throw new ConfigurationError('Invalid blank configuration file path.')
         }
+        const envOverride =
+            configPathOverride === undefined ? this.env['MEMORY_JOURNAL_CONFIG'] : undefined
+        if (envOverride !== undefined && envOverride !== '' && envOverride.trim() === '') {
+            throw new ConfigurationError('Invalid blank configuration file path.')
+        }
+        const effectiveOverride =
+            configPathOverride ??
+            (envOverride !== undefined && envOverride.trim() !== '' ? envOverride : undefined)
         const pathsToTry =
-            configPathOverride !== undefined
-                ? [path.resolve(configPathOverride.trim())]
+            effectiveOverride !== undefined
+                ? [path.resolve(effectiveOverride.trim())]
                 : [
                   path.resolve(process.cwd(), 'memory-journal.config.yaml'),
                   path.resolve(process.cwd(), 'memory-journal.config.yml'),
@@ -95,7 +123,7 @@ export class ConfigResolver {
                 loaded = readSafeRegularConfigTextSync(filePath)
             } catch (err) {
                 const msg = err instanceof Error ? err.message : String(err)
-                if (configPathOverride) {
+                if (effectiveOverride) {
                     throw new ConfigurationError(`Failed to load config file ${filePath}: ${msg}`, {
                         cause: err instanceof Error ? err : undefined,
                     })
@@ -108,7 +136,7 @@ export class ConfigResolver {
                 continue
             }
             if (loaded === undefined) {
-                if (configPathOverride) {
+                if (effectiveOverride) {
                     throw new ConfigurationError(`Failed to load config file ${filePath}: File does not exist`)
                 }
                 continue
@@ -134,8 +162,7 @@ export class ConfigResolver {
                 })
                 return
             } catch (error) {
-                // If override was provided and fails, throw
-                if (configPathOverride) {
+                if (effectiveOverride) {
                     throw new ConfigurationError(`Failed to load config file ${filePath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error instanceof Error ? error : undefined })
                 }
                 logger.warning('Failed to parse default configuration file; continuing to next candidate', {
@@ -178,7 +205,7 @@ export class ConfigResolver {
             value = this.cliOptions[cliKey]
             source = 'cli'
         } else {
-            const rawEnvVal = envKey !== undefined && envKey !== '' ? process.env[envKey] : undefined
+            const rawEnvVal = envKey !== undefined && envKey !== '' ? this.env[envKey] : undefined
             // 2. Env Var (ignore whitespace-only values so blank env vars do not mask lower layers)
             if (rawEnvVal !== undefined && rawEnvVal.trim() !== '') {
                 value = rawEnvVal
@@ -254,10 +281,10 @@ export class ConfigResolver {
         }
         const parsed = Object.is(rawParsed, -0) ? 0 : rawParsed
         if (min !== undefined && parsed < min) {
-            throw new ConfigurationError(`Configuration ${cliKey} must be at least ${min}`)
+            throw new ConfigurationError(`Configuration ${cliKey} must be at least ${String(min)}`)
         }
         if (max !== undefined && parsed > max) {
-            throw new ConfigurationError(`Configuration ${cliKey} must be at most ${max}`)
+            throw new ConfigurationError(`Configuration ${cliKey} must be at most ${String(max)}`)
         }
 
         return parsed
@@ -397,6 +424,13 @@ export class ConfigResolver {
             this.configFileOptions[key] !== undefined &&
             this.configFileOptions[key] !== null
         )
+    }
+
+    /**
+     * Read the raw value of `key` directly from the loaded config file (ignoring CLI/env/defaults).
+     */
+    public getConfigFileValue(key: string): unknown {
+        return Object.hasOwn(this.configFileOptions, key) ? this.configFileOptions[key] : undefined
     }
 
     /**

@@ -18,8 +18,7 @@ import {
     TeamBackupsListOutputSchema,
 } from './schemas.js'
 import * as path from 'node:path'
-
-// Tool Definitions
+import { ADMIN_WRITE, READ_ONLY_SENSITIVE } from '../../../utils/annotations.js'
 
 async function executeTeamBackup(
     teamDb: NonNullable<ToolContext['teamDb']>,
@@ -29,7 +28,7 @@ async function executeTeamBackup(
     const input = TeamBackupSchema.parse(params ?? {})
     const progress = context.progress
 
-    await sendProgress(progress, 0, 2, 'Creating team backup...')
+    await sendProgress(progress, 0, 1, 'Creating team backup...')
 
     let result
     try {
@@ -51,7 +50,7 @@ async function executeTeamBackup(
         }
     }
 
-    await sendProgress(progress, 2, 2, 'Team backup complete')
+    await sendProgress(progress, 1, 1, 'Team backup complete')
 
     return {
         success: true,
@@ -102,12 +101,7 @@ export function getTeamBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamBackupSchemaMcp,
             outputSchema: TeamBackupOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_WRITE,
             capabilities: {
                 requiresAdminScope: true,
             },
@@ -128,12 +122,7 @@ export function getTeamBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamListBackupsSchemaMcp,
             outputSchema: TeamBackupsListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

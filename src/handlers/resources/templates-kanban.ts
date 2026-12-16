@@ -1,8 +1,7 @@
 /**
  * Memory Journal MCP Server - Kanban Template Resource Definitions
  *
- * Extracted from templates.ts to keep resource modules under 500 lines
- * and preserve cache immutability when stripping large item bodies.
+ * Preserves cache immutability when stripping large item bodies.
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -10,17 +9,23 @@ import { ICON_GITHUB } from '../../constants/icons.js'
 import { MEDIUM_PRIORITY, withCacheHints } from '../../utils/resource-annotations.js'
 import { ValidationError } from '../../types/errors.js'
 import {
-    activeProjectRegistry,
+    hasInvalidRepoPathSegments,
+    isForbiddenProjectKey,
     pairStoredScope,
 } from '../../utils/write-scope.js'
-import { findCanonicalRegistryKey } from '../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    resolveEffectiveProjectRegistry,
+} from '../../utils/workspace-resolver.js'
 import type { KanbanBoard } from '../../types/index.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import type { InternalResourceDef, ResourceContext } from './shared.js'
 import {
     fenceUntrustedInline,
     getBaseUri,
     isResourceError,
+    parseAllowedResourceQuery,
     resolveScopedGitHubRepo,
     safeDecodeUriSegment,
     withResourceTokenMeta,
@@ -35,7 +40,19 @@ function validateKanbanTargetScope(
     projectNumber: number,
     context: ResourceContext
 ): void {
-    const registry = activeProjectRegistry(context.briefingConfig?.projectRegistry)
+    const cleanSlug = targetRepo.startsWith('@') ? targetRepo.slice(1) : targetRepo
+    const slugSegments = cleanSlug.split('/')
+    if (
+        !/^@?[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)?$/.test(targetRepo) ||
+        slugSegments.some((segment) => segment === '.' || segment === '..')
+    ) {
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository name format')
+    }
+    const registry = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const directKey = registry !== undefined ? findCanonicalRegistryKey(targetRepo, registry) : undefined
     let scopeWorkspace = directKey ?? targetRepo
     if (registry !== undefined && directKey === undefined) {
@@ -59,7 +76,14 @@ function validateKanbanTargetScope(
         pairStoredScope(scopeWorkspace, projectNumber, registry)
     } catch (err: unknown) {
         if (err instanceof ValidationError) {
-            throw new ProtocolError(ProtocolErrorCode.InvalidParams, err.message)
+            const safeMsg =
+                directKey === undefined && scopeWorkspace.length > 64
+                    ? err.message.replace(
+                          `'${scopeWorkspace}'`,
+                          `'${sanitizeDisplayIdentifier(scopeWorkspace, 64)}'`
+                      )
+                    : err.message
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, safeMsg)
         }
         throw err
     }
@@ -97,10 +121,28 @@ export function sanitizeKanbanBoard(board: KanbanBoard): KanbanBoard {
     }
 }
 
+const EMPTY_KANBAN_QUERY_KEYS = new Set<string>()
+
 async function handleKanbanResource(uri: string, context: ResourceContext): Promise<unknown> {
+    parseAllowedResourceQuery(uri, EMPTY_KANBAN_QUERY_KEYS, 'memory://kanban')
     const match = /^memory:\/\/kanban\/(?:(.+)\/)?([1-9]\d*)$/.exec(getBaseUri(uri))
-    const rawTarget = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : ''
-    const targetRepo = rawTarget !== '' ? rawTarget : undefined
+    const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters for memory://kanban/{+repo}/{project_number}'
+        )
+    }
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository segment cannot be empty or invalid in memory://kanban/{+repo}/{project_number}'
+        )
+    }
+    const targetRepo = decodedSeg?.trim()
     const projectNumber = match?.[2] ? Number.parseInt(match[2], 10) : null
 
     if (projectNumber === null || !Number.isSafeInteger(projectNumber) || projectNumber <= 0) {

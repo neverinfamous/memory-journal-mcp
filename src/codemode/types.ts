@@ -6,8 +6,6 @@
 
 import type { ToolGroup } from '../types/index.js'
 
-// Sandbox Configuration
-
 /**
  * Options for sandbox execution
  */
@@ -50,8 +48,6 @@ export const DEFAULT_POOL_OPTIONS: Required<PoolOptions> = {
     maxWorkerAgeMs: 300_000,
 }
 
-// Execution Results
-
 /**
  * Metrics collected during sandbox execution
  */
@@ -80,8 +76,6 @@ export interface SandboxResult {
     metrics: ExecutionMetrics
 }
 
-// Security Configuration
-
 /**
  * Security configuration for code validation
  */
@@ -104,29 +98,29 @@ export const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
     maxExecutionsPerMinute: 60,
     maxResultSize: 100 * 1024, // 100KB — context window protection (configurable via CODE_MODE_MAX_RESULT_SIZE)
     blockedPatterns: [
-        /\brequire\s*\(/, // No require()
-        /\bimport\s*\(/, // No dynamic import()
-        /\bimport\s+(?:type\s+)?[\w$*\s{},]{1,240}?\bfrom\s*['"`]/, // No static ES module import from
-        /\bimport\s*[{*]/, // No static ES module import statement
-        /\bprocess\s*\./, // No process access (including whitespace before dot)
-        /\bglobal\s*\./, // No global access
-        /\bglobalThis\s*\./, // No globalThis access
-        /\beval\s*\(/, // No eval()
-        /\bFunction\s*\(/, // No Function constructor
-        /\b__proto__\b/, // No prototype pollution
-        /\bconstructor\s*\.\s*constructor/, // No constructor chaining
-        /\[\s*['"`]constructor['"`]\s*\]/i, // No bracket-notation constructor access
-        /\bObject\s*\.\s*(?:getPrototypeOf|setPrototypeOf|defineProperty|defineProperties)\b/, // No prototype/descriptor manipulation
-        /\b(?:getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__)\b/, // No destructured prototype helpers
-        /\bReflect\b/, // No Reflect API access or destructuring
-        /\bSymbol\s*\./i, // No Symbol access (hasInstance, toPrimitive, etc.)
-        /\bnew\s+Proxy\s*\(/i, // No Proxy construction
-        /\bwith\s*\(/, // No sloppy-mode scope injection
-        /\bchild_process\b/, // No child processes
-        /\bfs\s*\./, // No filesystem
-        /\bnet\s*\./, // No networking
-        /\bhttp\s*\./, // No HTTP
-        /\bhttps\s*\./, // No HTTPS
+        /\brequire\s*\(/,
+        /\bimport\s*\(/,
+        /\bimport\s+(?:type\s+)?[\w$*\s{},]{1,240}?\bfrom\s*['"`]/,
+        /\bimport\s*[{*]/,
+        /\bprocess\s*\./,
+        /\bglobal\s*\./,
+        /\bglobalThis\s*\./,
+        /\beval\s*\(/,
+        /\bFunction\s*\(/,
+        /\b__proto__\b/,
+        /\bconstructor\s*\.\s*constructor/,
+        /\[\s*['"`]constructor['"`]\s*\]/i,
+        /\bObject\s*\.\s*(?:getPrototypeOf|setPrototypeOf|defineProperty|defineProperties)\b/,
+        /\b(?:getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__)\b/,
+        /\bReflect\b/,
+        /\bSymbol\s*\./i,
+        /\bnew\s+Proxy\s*\(/i,
+        /\bwith\s*\(/,
+        /\bchild_process\b/,
+        /\bfs\s*\./,
+        /\bnet\s*\./,
+        /\bhttp\s*\./,
+        /\bhttps\s*\./,
     ],
 }
 

@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { logger } from '../../utils/logger.js'
@@ -107,10 +108,15 @@ export function resolveEmbeddingCacheDir(dbPath: string | undefined): string {
     if (override !== undefined && override !== '') {
         return override
     }
-    if (dbPath !== undefined && dbPath !== '') {
+    if (
+        dbPath !== undefined &&
+        dbPath !== '' &&
+        dbPath !== ':memory:' &&
+        !dbPath.startsWith('file::memory:')
+    ) {
         return path.join(path.dirname(dbPath), '.cache', 'huggingface')
     }
-    return path.join('.cache', 'huggingface')
+    return path.join(os.homedir(), '.cache', 'huggingface')
 }
 
 export function isModelCachedOnDisk(cacheDir: string, modelName: string): boolean {
@@ -166,6 +172,7 @@ export async function loadPipelineWithRetry(
     maxAttempts = 5
 ): Promise<unknown> {
     try {
+        // [INVARIANT] Transient EPERM/EBUSY/EACCES retries briefly enable allowRemoteModels to repair partial caches, then re-lock once cached.
         if (attempt > 1 && (cachedLocally || (await isModelCachedOnDiskAsync(cacheDir, modelName)))) {
             transformersModule.env['allowRemoteModels'] = false
         }
@@ -214,6 +221,6 @@ export async function loadDefaultEmbeddingSession(
     logger.info('Embedding model loaded')
 
     const testVec = await invokeSingleEmbeddingPipeline(pipeline, 'test')
-    logger.info(`Detected ${testVec.length} dimensions for ${modelName}`)
+    logger.info(`Detected ${String(testVec.length)} dimensions for ${modelName}`)
     return testVec.length
 }

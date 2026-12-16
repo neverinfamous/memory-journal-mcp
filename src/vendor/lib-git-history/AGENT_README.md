@@ -9,8 +9,8 @@ Run via `bun ./bin/get-git-history-json.ts [options]` (or the installed `git-his
 - **Filtering:** `-n, --limit <n>`, `-r, --range <range>`, `--since`/`--after <date>`, `--until`/`--before <date>`, `-a, --author <name>`, `-p, --path <path>`
 - **Semantic filtering:** `-c, --category <cat>`, `-t, --type <type>`, `-b, --breaking`, `--impact <impact>`, `--confidence <conf>`, `--changelog-only`
 - **Search:** `-s, --search <query>` (commit message substring), `-g, --grep <query>` (commit message regex), `-G, --patch-search <q>` (diff regex via `git log -G`), `-S, --pickaxe <query>` (diff string changes via `git log -S`)
-- **Content & formatting:** `--uncommitted`, `-f, --format <fmt>` (`json`, `json-array`, `markdown`, `slack`, or custom formatter script), `--summary`, `--stats`, `--no-body`, `--include-patch`, `--jsonl`, `-U, --diff-context <n>`, `--max-body-length <n>`, `--max-patch-length <n>`
-- **Git behavior & integration:** `--first-parent`, `--include-merges`, `--all`, `--reverse`, `--diff-filter <filter>`, `--issue-tracker <url>`, `--issue-pattern <regex>`, `--mailmap <file>`, `--slack-map <file>`, `--package-version`, `--cwd <dir>`, `--stream-to-file <file>`, `--cache`, `-h, --help`
+- **Content & formatting:** `--uncommitted`, `-f, --format <fmt>` (`json`, `json-array`, `markdown`, `slack`, or custom formatter script), `--summary`, `--stats`, `--files-only` (with `--uncommitted`), `--no-body`, `--include-patch`, `--jsonl`, `-U, --diff-context <n>`, `--max-body-length <n>`, `--max-patch-length <n>`
+- **Git behavior & integration:** `--first-parent`, `--include-merges`, `--all`, `--reverse`, `--diff-filter <filter>`, `--issue-tracker <url>`, `--issue-pattern <regex>`, `--mailmap <file>`, `--slack-map <file>`, `--package-version`, `--cwd <dir>` (repeatable with `--uncommitted`), `--stream-to-file <file>`, `--cache`, `-h, --help`
 
 ## Library API
 

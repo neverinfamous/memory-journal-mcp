@@ -99,6 +99,7 @@ src/
 │   ├── tool-constants.ts       # Tool groups and meta-group definitions (TOOL_GROUPS)
 │   └── tool-filter.ts          # Tool filtering engine
 ├── github/
+│   ├── commit-references/      # Commit reference parsing and correlation helpers
 │   └── github-integration/     # GitHub API (@octokit/rest + GraphQL)
 ├── handlers/
 │   ├── tools/                  # tool handlers (multiple groups)

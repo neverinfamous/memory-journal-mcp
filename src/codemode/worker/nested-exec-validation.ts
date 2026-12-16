@@ -274,7 +274,7 @@ function validateProjectNumberAliases(
                 return { error: `Invalid project_number '${formatInvalidProjectCandidate(rawProj)}' in nested executeCode` }
             }
             if (seenProj !== undefined && parsedProj !== seenProj) {
-                return { error: `Conflicting project_number ${parsedProj} vs ${seenProj} in nested executeCode` }
+                return { error: `Conflicting project_number ${String(parsedProj)} vs ${String(seenProj)} in nested executeCode` }
             }
             seenProj = parsedProj
             const conflict = hasRegistryProjectOwnerConflict(

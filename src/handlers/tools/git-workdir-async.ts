@@ -11,13 +11,17 @@ import { assertSafeDirectoryPathAsync, PathTraversalError } from '../../utils/se
 import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
 } from '../../utils/workspace-resolver.js'
+import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
 import {
-    assertNoConflictingGitTargets,
+    assertAbsoluteGitPathOnNetworkTransport,
+    assertAbsoluteGitTargetsOnNetworkTransport,
     assertNonBlankGitTargetFields,
     buildAllowedGitRoots,
     formatRegisteredReposHint,
+    isCrossPlatformAbsolutePath,
     isPathLikeGitTarget,
     parseGitProjectNumber,
     type GitWorkingDirInput,
@@ -45,7 +49,8 @@ async function hasGitAncestorAsync(dir: string): Promise<boolean> {
 async function findMatchedRegistryKeyAsync(
     registry: NonNullable<ToolHandlerConfig['projectRegistry']>,
     target: string,
-    allowBareExistingDir = false
+    allowBareExistingDir = false,
+    networkTransport = false
 ): Promise<string | undefined> {
     const byKey =
         findCanonicalRegistryKey(target, registry) ??
@@ -53,6 +58,7 @@ async function findMatchedRegistryKeyAsync(
     if (byKey !== undefined) return byKey
     const trimmed = target.trim()
     if (trimmed === '..') return undefined
+    if (networkTransport && !isCrossPlatformAbsolutePath(trimmed)) return undefined
     const allowCwdMatch = (isPathLikeGitTarget(target) || allowBareExistingDir)
         ? await pathExistsAsync(target)
         : false
@@ -80,7 +86,11 @@ async function assertConsistentGitScopeAsync(
     const owners = Object.entries(registry)
         .filter(([, entry]) => entry.project_number === pNum)
         .map(([key]) => key)
-    if (trimmedRawTarget.toLowerCase() === 'default' && owners.length > 0) {
+    if (
+        trimmedRawTarget.toLowerCase() === 'default' &&
+        owners.length > 0 &&
+        !owners.some((o) => o.toLowerCase() === 'default')
+    ) {
         throw new ValidationError(
             `project_number ${String(pNum)} belongs to workspace '${owners[0] ?? ''}', not 'default'.`
         )
@@ -136,6 +146,7 @@ async function validateExplicitGitCwdAsync(
     if (cwdPath === '') {
         throw new ValidationError("Invalid cwd '': expected a non-empty directory path.")
     }
+    assertAbsoluteGitPathOnNetworkTransport(cwdPath, 'cwd', config)
     const roots = buildAllowedGitRoots(config, registry)
     if (roots.length === 0) {
         throw new Error(
@@ -214,7 +225,8 @@ async function resolveExplicitGitTargetAsync(
     target: string | undefined,
     pNum: number | undefined,
     registry: ToolHandlerConfig['projectRegistry'],
-    allowedRoots: string[]
+    allowedRoots: string[],
+    config?: ToolHandlerConfig
 ): Promise<string | undefined> {
     if (target !== undefined && target !== '') {
         if (registry) {
@@ -232,6 +244,9 @@ async function resolveExplicitGitTargetAsync(
             ) {
                 return entry.path
             }
+        }
+        if (isPathLikeGitTarget(target)) {
+            assertAbsoluteGitPathOnNetworkTransport(target, 'repo', config)
         }
         if (
             allowedRoots.length > 0 &&
@@ -285,7 +300,7 @@ async function resolveFallbackGitCwdAsync(
             return defaultEntry.path
         }
         if (
-            config?.runtime?.networkTransport !== true &&
+            !isEffectiveNetworkTransport(config?.runtime) &&
             (await hasGitAncestorAsync(currentCwd)) &&
             (registry === undefined || path.basename(currentCwd).toLowerCase() === defaultWs.toLowerCase())
         ) {
@@ -295,7 +310,8 @@ async function resolveFallbackGitCwdAsync(
             `Configured workspace '${defaultWs}' did not resolve to an existing git repository path. ${formatRegisteredReposHint(registry)}`
         )
     }
-    if (config?.runtime?.networkTransport === true) {
+    // [BOUNDARY] Suppress process.cwd() fallback on network transport to prevent host-CWD repo leakage.
+    if (isEffectiveNetworkTransport(config?.runtime)) {
         throw new ValidationError(
             `No git repository target was resolved on network transport. ${formatRegisteredReposHint(registry)} Pass repo, workspace_id, project_number, or an allowed cwd.`
         )
@@ -312,13 +328,76 @@ async function resolveFallbackGitCwdAsync(
     )
 }
 
+async function normalizeGitTargetIdentityAsync(
+    raw: string,
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
+): Promise<string> {
+    const trimmed = raw.trim()
+    if (registry !== undefined) {
+        const matched = await findMatchedRegistryKeyAsync(registry, trimmed, false, networkTransport)
+        if (matched !== undefined) return matched.toLowerCase()
+    }
+    const slug = trimmed.split(/[/\\]/).filter(Boolean).pop() ?? trimmed
+    if (registry !== undefined) {
+        const slugMatched = findCanonicalRegistryKey(slug, registry)
+        if (slugMatched !== undefined) return slugMatched.toLowerCase()
+    }
+    return slug
+}
+
+async function assertNoConflictingGitTargetsAsync(
+    input: GitWorkingDirInput,
+    registry: ToolHandlerConfig['projectRegistry'],
+    networkTransport = false
+): Promise<void> {
+    const repoVal = input.repo?.trim()
+    const repoNameVal = input.repo_name?.trim()
+    if (
+        repoVal !== undefined &&
+        repoNameVal !== undefined &&
+        (await normalizeGitTargetIdentityAsync(repoVal, registry, networkTransport)) !==
+            (await normalizeGitTargetIdentityAsync(repoNameVal, registry, networkTransport))
+    ) {
+        throw new ValidationError("Conflicting values provided for 'repo' and 'repo_name'.")
+    }
+    const wsVal = input.workspace_id?.trim()
+    const wsAliasVal = input.workspaceId?.trim()
+    if (
+        wsVal !== undefined &&
+        wsAliasVal !== undefined &&
+        !(wsVal === '*' && wsAliasVal === '*') &&
+        (wsVal === '*' || wsAliasVal === '*' || !sameWorkspaceScope(wsVal, wsAliasVal, registry))
+    ) {
+        throw new ValidationError("Conflicting values provided for 'workspace_id' and 'workspaceId'.")
+    }
+    let firstIdentity: string | undefined
+    for (const rawTarget of [input.repo, input.repo_name, input.workspace_id, input.workspaceId]) {
+        if (typeof rawTarget !== 'string') continue
+        const trimmed = rawTarget.trim()
+        if (trimmed === '' || trimmed === '*' || trimmed.toLowerCase() === 'default') continue
+        // eslint-disable-next-line no-await-in-loop -- sequential validation of at most 4 alias strings
+        const normalized = await normalizeGitTargetIdentityAsync(trimmed, registry, networkTransport)
+        if (firstIdentity === undefined) {
+            firstIdentity = normalized
+        } else if (normalized !== firstIdentity) {
+            throw new ValidationError('Conflicting repository/workspace target aliases were provided.')
+        }
+    }
+}
+
 export async function resolveGitWorkingDirAsync(
     input: GitWorkingDirInput,
     config?: ToolHandlerConfig
 ): Promise<string> {
     assertNonBlankGitTargetFields(input)
-    const registry = config?.projectRegistry ?? loadProjectRegistryFromConfig()
-    assertNoConflictingGitTargets(input, registry)
+    const registry = resolveEffectiveProjectRegistry(
+        config?.projectRegistry,
+        config?.runtime,
+        config?.allowedIoRoots
+    )
+    assertAbsoluteGitTargetsOnNetworkTransport(input, registry, config)
+    await assertNoConflictingGitTargetsAsync(input, registry, isEffectiveNetworkTransport(config?.runtime))
     const rawTarget = input.repo ?? input.repo_name ?? input.workspace_id ?? input.workspaceId
     const trimmedRawTarget = rawTarget?.trim()
     const target =
@@ -344,7 +423,8 @@ export async function resolveGitWorkingDirAsync(
             target,
             pNum,
             registry,
-            buildAllowedGitRoots(config, registry)
+            buildAllowedGitRoots(config, registry),
+            config
         )) ?? (await resolveFallbackGitCwdAsync(config, registry))
     )
 }

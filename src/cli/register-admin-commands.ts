@@ -1,3 +1,7 @@
+/**
+ * [BOUNDARY] Registration for the `project` and `admin` command groups.
+ */
+
 import type { Command } from 'commander'
 import { addAgentInstructions, withGroup, withValidation } from './program.js'
 import {
@@ -10,11 +14,6 @@ import {
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 
-/**
- * [BOUNDARY] Registration for the `project` and `admin` command groups (split from
- * `cli/index.ts`).
- */
-
 export function registerProjectCommands(program: Command): void {
     const projectCmd = program
         .command('project')
@@ -26,7 +25,10 @@ export function registerProjectCommands(program: Command): void {
     addCoreOptions(projectListCmd)
     addOutputOptions(projectListCmd)
     projectListCmd.action(
-        lazyAction(async () => (await import('./commands/project.js')).projectListAction)
+        withValidation(
+            () => import('./schemas.js').then((m) => m.projectListOptionsSchema),
+            lazyAction(async () => (await import('./commands/project.js')).projectListAction)
+        )
     )
 
     const projectCreateCmd = projectCmd
@@ -48,7 +50,10 @@ export function registerProjectCommands(program: Command): void {
 - The command will AUTOMATICALLY initialize the project in the database. You no longer need to run a secondary 'entry create' command.`
     )
     projectCreateCmd.action(
-        lazyAction(async () => (await import('./commands/project.js')).projectCreateAction)
+        withValidation(
+            () => import('./schemas.js').then((m) => m.projectCreateOptionsSchema),
+            lazyAction(async () => (await import('./commands/project.js')).projectCreateAction)
+        )
     )
 
     const projectUpdateCmd = projectCmd
@@ -63,7 +68,10 @@ export function registerProjectCommands(program: Command): void {
     addOutputOptions(projectUpdateCmd)
     addCoreOptions(projectUpdateCmd)
     projectUpdateCmd.action(
-        lazyAction(async () => (await import('./commands/project.js')).projectUpdateAction)
+        withValidation(
+            () => import('./schemas.js').then((m) => m.projectUpdateOptionsSchema),
+            lazyAction(async () => (await import('./commands/project.js')).projectUpdateAction)
+        )
     )
 
     const projectDeleteCmd = projectCmd
@@ -73,7 +81,10 @@ export function registerProjectCommands(program: Command): void {
     addOutputOptions(projectDeleteCmd)
     addCoreOptions(projectDeleteCmd)
     projectDeleteCmd.action(
-        lazyAction(async () => (await import('./commands/project.js')).projectDeleteAction)
+        withValidation(
+            () => import('./schemas.js').then((m) => m.projectDeleteOptionsSchema),
+            lazyAction(async () => (await import('./commands/project.js')).projectDeleteAction)
+        )
     )
 }
 

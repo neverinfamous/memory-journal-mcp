@@ -78,9 +78,9 @@ function prepareExecServerOptions(options: ExecOptions, command: Command): Prepa
         resolver = new ConfigResolver(command, options, configPath)
     } catch (err) {
         configErrors.push(err instanceof Error ? err.message : String(err))
-        resolver = new ConfigResolver(command, {}, undefined)
+        resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
     }
-    const { serverOptions } = buildServerOptions(resolver, options, command, configErrors)
+    const { serverOptions, dumpConfigPayload } = buildServerOptions(resolver, options, command, configErrors)
     const { execWorkspaceId, explicitDefaultProject } = validateExecScope(
         options,
         command,
@@ -93,7 +93,7 @@ function prepareExecServerOptions(options: ExecOptions, command: Command): Prepa
         process.exit(1)
     }
     if (options.dumpConfig === true) {
-        dumpConfigAndExit(serverOptions)
+        dumpConfigAndExit(dumpConfigPayload)
     }
     // Override config-sourced test databases for exec unless explicitly passed on the CLI
     if (options.testDb === undefined) serverOptions.testDbPath = undefined
@@ -154,59 +154,72 @@ function buildExecToolConfig(
     return customToolHandlerConfig
 }
 
-async function cleanupExecResources(context: ServerContext): Promise<void> {
-    try {
-        context.runtime.stopBackgroundTasks?.()
-    } catch {
-        // best-effort timer teardown
-    }
-    try {
-        context.configManager.close()
-    } catch {
-        // best-effort config watcher teardown
-    }
-    if (context.runtime.auditLogger) {
+async function cleanupExecResources(context: ServerContext): Promise<boolean> {
+    let teardownFailed = false
+    const runStep = (name: string, fn: () => void): void => {
         try {
-            await context.runtime.auditLogger.close()
-        } catch {
-            // best-effort audit logger teardown
+            fn()
+        } catch (err: unknown) {
+            teardownFailed = true
+            process.stderr.write(`Exec teardown warning (${name}): ${formatCliError(err)}\n`)
         }
+    }
+    const runAsyncStep = async (name: string, fn: () => Promise<void>): Promise<void> => {
+        try {
+            await fn()
+        } catch (err: unknown) {
+            teardownFailed = true
+            process.stderr.write(`Exec teardown warning (${name}): ${formatCliError(err)}\n`)
+        }
+    }
+
+    runStep('stopBackgroundTasks', () => {
+        context.runtime.stopBackgroundTasks?.()
+    })
+    runStep('configManager.close', () => {
+        context.configManager.close()
+    })
+    if (context.runtime.auditLogger) {
+        const auditLogger = context.runtime.auditLogger
+        await runAsyncStep('auditLogger.close', () => auditLogger.close())
     }
     if (context.activeMetricsPath) {
-        try {
-            await context.runtime.metrics.saveToFile(context.activeMetricsPath)
-        } catch {
-            // best-effort metrics flush
-        }
+        const metricsPath = context.activeMetricsPath
+        await runAsyncStep('metrics.saveToFile', () => context.runtime.metrics.saveToFile(metricsPath))
     }
     await flushAgentIssues().catch(() => undefined)
-    try {
+    runStep('disposeCodemodeResources', () => {
         disposeCodemodeResources()
-    } catch {
-        // best-effort codemode worker teardown
-    }
-    await teardownVectorManagers(context.runtime)
-    try {
+    })
+    await runAsyncStep('teardownVectorManagers', () => teardownVectorManagers(context.runtime))
+    runStep('closeServerResources', () => {
         closeServerResources([context.db, context.testDb, context.teamDb, context.testTeamDb])
-    } catch {
-        // best-effort db close
-    }
-    try {
+    })
+    runStep('closeCrossTeamAdapters', () => {
         closeCrossTeamAdapters()
-    } catch {
-        // best-effort cross-team db close
-    }
+    })
+    return teardownFailed
 }
 
 export async function execAction(scriptPath: string, options: ExecOptions, command: Command): Promise<void> {
-    const { serverOptions, execWorkspaceId, explicitDefaultProject } = prepareExecServerOptions(
-        options,
-        command
-    )
+    const prepared = prepareExecServerOptions(options, command)
+    if (options.dumpConfig === true) return
+    const { serverOptions, execWorkspaceId, explicitDefaultProject } = prepared
     const scriptContent = readExecScriptOrExit(scriptPath)
     const context = await initializeDependencies(serverOptions)
 
     let exitCode = 0
+    let shuttingDown = false
+    const onSignal = (signal: NodeJS.Signals): void => {
+        if (shuttingDown) return
+        shuttingDown = true
+        void cleanupExecResources(context).then((teardownFailed) => {
+            process.exit(teardownFailed ? 1 : signal === 'SIGINT' ? 130 : 143)
+        })
+    }
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
+
     try {
         const customToolHandlerConfig = buildExecToolConfig(
             context,
@@ -236,12 +249,23 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
         if (typeof result === 'object' && result !== null && 'success' in result && result.success === false) {
             exitCode = 1
         }
-        writeCliResult(result, options.json, exitCode === 0 ? 'Execution completed.' : 'Execution failed.')
+        const execSummary =
+            exitCode === 0
+                ? 'Execution completed (status: success).'
+                : 'Execution failed (status: error).'
+        writeCliResult(result, options.json, execSummary)
     } catch (error) {
         process.stderr.write(`Execution failed: ${formatCliError(error)}\n`)
         exitCode = 1
     } finally {
-        await cleanupExecResources(context)
+        process.off('SIGINT', onSignal)
+        process.off('SIGTERM', onSignal)
+        if (!shuttingDown) {
+            const teardownFailed = await cleanupExecResources(context)
+            if (teardownFailed) exitCode = 1
+        }
     }
-    process.exit(exitCode)
+    if (!shuttingDown) {
+        process.exit(exitCode)
+    }
 }

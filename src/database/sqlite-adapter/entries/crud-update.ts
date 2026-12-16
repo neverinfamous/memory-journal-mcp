@@ -271,7 +271,7 @@ export function performUpdateEntry(
     const { db, tagsMgr } = context
 
     const rawCaller = effectiveWorkspace(input.workspaceId)
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const canonicalCaller = rawCaller !== '*' ? exactRegistryKey(rawCaller, registry) : undefined
     const callerWorkspace = canonicalCaller ?? rawCaller
     const isRegisteredCaller = canonicalCaller !== undefined
@@ -313,7 +313,9 @@ export function performUpdateEntry(
             throw new NoRowsUpdatedError()
         }
 
-        snapshotAndEvictRevisions(db, id, existing.content)
+        if (input.content !== undefined && input.content !== existing.content) {
+            snapshotAndEvictRevisions(db, id, existing.content)
+        }
 
         if (input.tags !== undefined) {
             db.prepare(

@@ -2,12 +2,28 @@ import type { ToolDefinition, ToolContext, ProjectRegistryEntry } from '../../..
 import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import {
+    MAX_AUDIT_MATCHER_KEYS,
+    MAX_AUDIT_MATCHER_PREFIXES,
+    MAX_AUDIT_PROFILE_ITEMS,
     PROJECT_KEY_CONTROL_CHAR_RE,
     isForbiddenProjectKey,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
 } from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
-import { findCanonicalRegistryKey } from '../../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
+} from '../../../utils/workspace-resolver.js'
+import {
+    applyDefaultsChange,
+    filterValidDiskRegistry,
+    mergeLiveAndDiskRegistry,
+    sanitizeRegistryPathsForEgress,
+} from './project-registry-merge.js'
+export { applyDefaultsChange }
 import { GetProjectSchemaMcp, ListProjectsSchemaMcp, ProjectOutputSchema } from './schemas.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 type RawRegistryEntry = ProjectRegistryEntry & { id?: number; description?: string }
 type RawRegistry = Record<string, RawRegistryEntry>
@@ -84,34 +100,37 @@ export function projectConflictError(error: string): Record<string, unknown> {
     }
 }
 
-/** Rewrites/clears session defaults that pointed at a renamed/deleted project. */
-export function applyDefaultsChange(
-    target: { defaultWorkspaceId?: string | undefined; defaultProjectNumber?: number | undefined },
-    change: RegistryKeyChange | undefined
-): void {
-    if (change === undefined) return
-    const matchesWs =
-        typeof target.defaultWorkspaceId === 'string' &&
-        target.defaultWorkspaceId.toLowerCase() === change.from.toLowerCase()
-    const matchesProj =
-        change.previousProjectNumber !== undefined &&
-        target.defaultProjectNumber === change.previousProjectNumber
-    if (!matchesWs && !matchesProj) return
-    if (change.to !== undefined) {
-        if (matchesWs) {
-            target.defaultWorkspaceId = change.to
+export function validateOptionalAuditProfile(
+    raw: readonly string[] | undefined
+): { profile?: string[]; error?: Record<string, unknown> } {
+    if (raw === undefined) return {}
+    const parsed = parseAuditProfileArray(raw)
+    if (parsed === undefined) {
+        return {
+            error: projectValidationError(
+                `Invalid audit_profile: expected 1..${String(MAX_AUDIT_PROFILE_ITEMS)} lowercase slugs matching /^[a-z][a-z0-9-]{1,63}$/.`,
+                'Pass 1..32 lowercase hyphenated audit slugs (e.g. ["doc-audit", "briefing-audit"]).'
+            ),
         }
-        if (typeof change.projectNumber === 'number') {
-            target.defaultProjectNumber = change.projectNumber
-        } else if (change.projectNumber === null) {
-            delete target.defaultProjectNumber
-        }
-    } else {
-        if (matchesWs) {
-            delete target.defaultWorkspaceId
-        }
-        delete target.defaultProjectNumber
     }
+    return { profile: parsed }
+}
+
+export function validateOptionalAuditMatchers(
+    raw: Readonly<Record<string, readonly string[]>> | null | undefined
+): { matchers?: Record<string, string[]>; clear?: boolean; error?: Record<string, unknown> } {
+    if (raw === undefined) return {}
+    if (raw === null) return { clear: true }
+    const parsed = parseAuditMatchersRecord(raw)
+    if (parsed === undefined) {
+        return {
+            error: projectValidationError(
+                `Invalid audit_matchers: expected 1..${String(MAX_AUDIT_MATCHER_KEYS)} non-core audit slugs mapped to 1..${String(MAX_AUDIT_MATCHER_PREFIXES)} repo-relative POSIX path prefixes.`,
+                'Pass non-core audit_profile slugs mapped to relative POSIX paths (no wildcards, "..", or Big Four slugs).'
+            ),
+        }
+    }
+    return { matchers: parsed }
 }
 
 function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
@@ -122,7 +141,16 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
     for (const k in val) {
         if (!Object.hasOwn(val, k)) continue
         if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
-        if (k === 'path' || k === 'project_number' || k === 'id' || k === 'description') continue
+        if (
+            k === 'path' ||
+            k === 'project_number' ||
+            k === 'id' ||
+            k === 'description' ||
+            k === 'audit_profile' ||
+            k === 'audit_matchers'
+        ) {
+            continue
+        }
         Object.defineProperty(entry, k, {
             value: val[k],
             enumerable: true,
@@ -131,8 +159,17 @@ function toRawRegistryEntry(val: unknown): RawRegistryEntry | undefined {
         })
     }
     if (typeof val['project_number'] === 'number') entry.project_number = val['project_number']
-    if (typeof val['id'] === 'number') entry.id = val['id']
+    if (typeof val['id'] === 'number') {
+        entry.id = val['id']
+        if (entry.project_number === undefined && Number.isSafeInteger(val['id']) && val['id'] > 0) {
+            entry.project_number = val['id']
+        }
+    }
     if (typeof val['description'] === 'string') entry.description = val['description']
+    const profile = parseAuditProfileArray(val['audit_profile'])
+    if (profile !== undefined) entry.audit_profile = profile
+    const matchers = parseAuditMatchersRecord(val['audit_matchers'])
+    if (matchers !== undefined) entry.audit_matchers = matchers
     return entry
 }
 
@@ -187,12 +224,17 @@ export function readLiveProjectRegistry(context?: ToolContext): RegistryMap {
 export function syncManagerRegistry(
     manager: unknown,
     reg: RegistryMap,
-    change: RegistryKeyChange | undefined
+    change: RegistryKeyChange | undefined,
+    diskConfig?: Record<string, unknown>,
+    diskDefaultsChanged = false
 ): void {
     if (manager instanceof ConfigManager) {
-        const briefingConfig = { ...manager.getConfig().briefingConfig, projectRegistry: reg }
-        applyDefaultsChange(briefingConfig, change)
-        manager.updateConfig({ briefingConfig })
+        manager.recordExternalDiskWrite({
+            diskConfig,
+            visibleRegistry: reg,
+            change,
+            diskDefaultsChanged,
+        })
         return
     }
     if (hasUpdateConfig(manager)) {
@@ -205,6 +247,13 @@ export function syncManagerRegistry(
     }
 }
 
+export function hasExplicitRegistryConfigFile(context?: ToolContext): boolean {
+    const mgr = context?.config?.runtime?.configManager
+    const fromManager = mgr instanceof ConfigManager ? mgr.getConfigFilePath() : undefined
+    if (fromManager !== undefined && fromManager.trim() !== '') return true
+    return (process.env['MEMORY_JOURNAL_CONFIG']?.trim() ?? '') !== ''
+}
+
 /**
  * [INTENT] Prefer live in-memory projectRegistry from ConfigManager / ToolContext so runtime
  * updates made via update_configuration or register_project are immediately visible before disk.
@@ -213,17 +262,29 @@ function resolveLiveRegistry(
     context: ToolContext,
     loadDiskConfig: () => Record<string, unknown>
 ): RawRegistry {
-    const fromManager = readManagerRegistry(context.config?.runtime?.configManager)
-    if (fromManager !== undefined) return fromManager
-
-    const fromBriefing = readRegistryObject(context.config?.briefingConfig?.projectRegistry)
-    if (fromBriefing !== undefined) return fromBriefing
-
-    const fromConfig = readRegistryObject(context.config?.projectRegistry)
-    if (fromConfig !== undefined) return fromConfig
-
-    const disk = readRegistryObject(loadDiskConfig()['projectRegistry'])
-    return disk ?? {}
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+    const inMemoryRoots = isNetwork ? (context.config?.allowedIoRoots ?? []) : undefined
+    const mgr = context.config?.runtime?.configManager
+    const rawLive =
+        readManagerRegistry(mgr) ??
+        readRegistryObject(context.config?.briefingConfig?.projectRegistry) ??
+        readRegistryObject(context.config?.projectRegistry)
+    const live =
+        rawLive !== undefined && inMemoryRoots !== undefined
+            ? filterValidDiskRegistry(rawLive, inMemoryRoots)
+            : rawLive
+    const isTestEnv = process.env['NODE_ENV'] === 'test' || process.env['VITEST'] === 'true'
+    const hasExplicitFile = hasExplicitRegistryConfigFile(context)
+    const canReadDisk = isNetwork ? hasExplicitFile : hasExplicitFile || !isTestEnv
+    if (live === undefined) {
+        if (!canReadDisk) return {}
+        const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
+        return filterValidDiskRegistry(dedupedDisk, inMemoryRoots) ?? {}
+    }
+    if (!canReadDisk || (mgr === undefined && Object.keys(live).length === 0)) return live
+    const dedupedDisk = filterValidDiskRegistry(readRegistryObject(loadDiskConfig()['projectRegistry']), undefined, isNetwork)
+    const disk = filterValidDiskRegistry(dedupedDisk, inMemoryRoots)
+    return disk !== undefined ? mergeLiveAndDiskRegistry(live, disk) : live
 }
 
 function formatListItems(registry: RawRegistry): Record<string, unknown>[] {
@@ -338,7 +399,10 @@ function executeGetProject(
     if (isForbiddenProjectKey(parsed.name)) {
         return projectInvalidNameError(parsed.name)
     }
-    const registry = resolveLiveRegistry(context, deps.loadConfig)
+    const registry = sanitizeRegistryPathsForEgress(
+        resolveLiveRegistry(context, deps.loadConfig),
+        context.config?.runtime
+    )
     const match = resolveProjectMatch(parsed, registry, deps.coerceRegistryProjectNumber)
     if (match.error !== undefined || match.projectInfo === undefined || match.foundName === undefined) {
         return match.error ?? projectNotFoundError(parsed.name)
@@ -367,16 +431,14 @@ export function getProjectReadTools(
             group: 'admin',
             inputSchema: ListProjectsSchemaMcp,
             outputSchema: ProjectOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown): Promise<Record<string, unknown>> => {
                 try {
                     ListProjectsSchemaMcp.parse(params ?? {})
-                    const registry = resolveLiveRegistry(context, deps.loadConfig)
+                    const registry = sanitizeRegistryPathsForEgress(
+                        resolveLiveRegistry(context, deps.loadConfig),
+                        context.config?.runtime
+                    )
                     const items = formatListItems(registry)
                     return Promise.resolve({ success: true, projects: registry, items, data: items })
                 } catch (err) {
@@ -391,12 +453,7 @@ export function getProjectReadTools(
             group: 'admin',
             inputSchema: GetProjectSchemaMcp,
             outputSchema: ProjectOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown): Promise<Record<string, unknown>> => {
                 try {
                     return Promise.resolve(executeGetProject(params, context, deps))

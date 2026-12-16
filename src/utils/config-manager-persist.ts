@@ -3,25 +3,88 @@ import { randomBytes } from 'node:crypto'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { assertSafeConfigWriteTargetSync, readSafeRegularConfigTextSync } from './config-file-safety.js'
 import { invalidateRegistryFileCache, RegistryConfigError } from './registry-config-file.js'
-import { isRecord } from './type-guards.js'
+import { createNullProtoRecord, isRecord } from './type-guards.js'
+import {
+    filterRegistryForNetworkTransport,
+    isForbiddenProjectKey,
+    mergeLiveAndDiskRegistry,
+    stripRemovedNetworkDefaultScope,
+} from './project-registry-guards.js'
+import type { ProjectRegistryEntry } from '../types/index.js'
 import {
     BRIEFING_CONFIG_KEY_MAP,
-    type BriefingConfigurableKey,
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
     type DynamicConfig,
-} from './config-manager-helpers.js'
+} from './config-manager-types.js'
+import type {
+    PersistProvenanceFlags,
+    ProtectedNetworkDiskScopeInfo,
+} from './config-manager-update-reducer.js'
 
-export interface PersistProvenanceFlags {
-    toolFilter: boolean
-    codemode: boolean
-    defaultWorkspaceId: boolean
-    defaultProjectNumber: boolean
-    briefingKeys: ReadonlySet<BriefingConfigurableKey>
+export type { PersistProvenanceFlags, ProtectedNetworkDiskScopeInfo }
+
+function extractRawDiskRegistryForGuard(
+    rawRegistry: unknown
+): Record<string, ProjectRegistryEntry> | undefined {
+    if (!isRecord(rawRegistry)) return undefined
+    const out = createNullProtoRecord<ProjectRegistryEntry>()
+    for (const [key, val] of Object.entries(rawRegistry)) {
+        if (isForbiddenProjectKey(key) || !isRecord(val)) continue
+        const entryPath = typeof val['path'] === 'string' ? val['path'] : ''
+        const projNum = parseFileDefaultProjectNumber(val['project_number'] ?? val['id'])
+        out[key] = {
+            path: entryPath,
+            ...(projNum !== undefined ? { project_number: projNum } : {}),
+        }
+    }
+    return out
+}
+
+/**
+ * Inspect whether an on-disk config object currently holds an out-of-sandbox host default scope
+ * that would be stripped under `registryAllowedRoots` on HTTP/stateless network transport.
+ */
+export function inspectProtectedNetworkDiskScope(
+    parsed: Record<string, unknown>,
+    registryAllowedRoots: readonly string[] | undefined,
+    cliProjectRegistry?: Record<string, ProjectRegistryEntry>
+): ProtectedNetworkDiskScopeInfo {
+    const wsEntry = readFileDefaultWorkspaceEntry(parsed)
+    const rawWs = typeof wsEntry.value === 'string' ? wsEntry.value.trim() : ''
+    const diskWs =
+        rawWs !== '' && rawWs !== '*' && !isForbiddenProjectKey(rawWs) ? rawWs : undefined
+    const diskProj = parseFileDefaultProjectNumber(readFileDefaultProjectEntry(parsed).value)
+    if (registryAllowedRoots === undefined) {
+        return { protected: false, diskWs, diskProj }
+    }
+    const rawDiskReg = extractRawDiskRegistryForGuard(parsed['projectRegistry'])
+    const combinedUnfilteredReg =
+        cliProjectRegistry !== undefined && rawDiskReg !== undefined
+            ? mergeLiveAndDiskRegistry(cliProjectRegistry, rawDiskReg)
+            : (cliProjectRegistry ?? rawDiskReg)
+    const visibleDiskReg = filterRegistryForNetworkTransport(
+        combinedUnfilteredReg,
+        true,
+        registryAllowedRoots
+    )
+    const stripped = stripRemovedNetworkDefaultScope(
+        combinedUnfilteredReg,
+        visibleDiskReg,
+        diskWs,
+        diskProj
+    )
+    const isProtected =
+        stripped.defaultWorkspaceId !== diskWs || stripped.defaultProjectNumber !== diskProj
+    return { protected: isProtected, diskWs, diskProj }
 }
 
 export function applyPersistableConfigKeys(
     parsed: Record<string, unknown>,
     config: DynamicConfig,
-    provenance: PersistProvenanceFlags
+    provenance: PersistProvenanceFlags,
+    skipScopeWrite = false
 ): void {
     if (provenance.toolFilter) {
         if (config.rawToolFilter !== undefined && config.rawToolFilter.trim() !== '') {
@@ -47,12 +110,14 @@ export function applyPersistableConfigKeys(
             }
         }
     }
+    if (skipScopeWrite) return
     if (provenance.defaultWorkspaceId) {
         if (config.briefingConfig.defaultWorkspaceId !== undefined) {
             parsed['defaultWorkspaceId'] = config.briefingConfig.defaultWorkspaceId
         } else {
             delete parsed['defaultWorkspaceId']
         }
+        delete parsed['workspace']
     }
     if (provenance.defaultProjectNumber) {
         if (config.briefingConfig.defaultProjectNumber !== undefined) {
@@ -60,6 +125,7 @@ export function applyPersistableConfigKeys(
         } else {
             delete parsed['defaultProjectNumber']
         }
+        delete parsed['defaultProject']
     }
 }
 
@@ -139,7 +205,10 @@ export function persistDynamicConfigToFile(
     isYaml: boolean,
     config: DynamicConfig,
     provenance: PersistProvenanceFlags,
-    onYamlCommentWarning: () => void
+    onYamlCommentWarning: () => void,
+    registryAllowedRoots?: readonly string[],
+    onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void,
+    cliProjectRegistry?: Record<string, ProjectRegistryEntry>
 ): string {
     const loaded = readSafeRegularConfigTextSync(configPath)
     if (loaded === undefined) {
@@ -152,10 +221,18 @@ export function persistDynamicConfigToFile(
         throw new Error('Configuration file root must be a JSON/YAML object')
     }
     const parsed = rawParsed
-    applyPersistableConfigKeys(parsed, config, provenance)
+    const scopeCheck = inspectProtectedNetworkDiskScope(
+        parsed,
+        registryAllowedRoots,
+        cliProjectRegistry
+    )
+    applyPersistableConfigKeys(parsed, config, provenance, scopeCheck.protected)
     if (isYaml) onYamlCommentWarning()
     const serialized = serializeConfigObject(parsed, isYaml)
     // [INVARIANT] Atomic temp+rename so a crash or concurrent reader never sees a truncated config.
     writeTempAndRenameConfig(configPath, serialized)
+    if (scopeCheck.protected) {
+        onProtectedNetworkScope?.(scopeCheck)
+    }
     return serialized
 }

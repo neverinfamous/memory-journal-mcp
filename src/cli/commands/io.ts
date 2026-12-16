@@ -10,10 +10,11 @@ import {
 } from '../schemas.js'
 import {
     assertSafeCliDir,
+    assertSafeCliOutputFile,
     getCliCommandDb as getDb,
     writeSafeCliOutputFile,
 } from './db-helper.js'
-import { formatCliError, writeCliResult } from './cli-output.js'
+import { formatCliError, stripAnsiAndControlChars, writeCliResult } from './cli-output.js'
 import { exportEntriesToMarkdown, importMarkdownEntries, processImportBatch } from '../../markdown/index.js'
 import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
 import {
@@ -51,15 +52,27 @@ function fetchAllWorkspaceEntries(
 }
 
 export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>, command: Command): Promise<void> {
+    if (options.dumpConfig !== true) {
+        if (options.workspace?.trim() === '') {
+            process.stderr.write('JSON export failed: Workspace cannot be blank.\n')
+            process.exit(1)
+        }
+        if (options.workspace?.trim() === '*') {
+            process.stderr.write("JSON export failed: Workspace '*' cannot be used for a single-file export.\n")
+            process.exit(1)
+        }
+        if (options.dest !== undefined) {
+            try {
+                await assertSafeCliOutputFile(options.dest, '--dest')
+            } catch (e) {
+                process.stderr.write(`JSON export failed: ${formatCliError(e)}\n`)
+                process.exit(1)
+            }
+        }
+    }
     const { db, serverOptions } = await getDb(options, command)
     let exitCode = 0
     try {
-        if (options.workspace?.trim() === '') {
-            throw new Error('Workspace cannot be blank.')
-        }
-        if (options.workspace?.trim() === '*') {
-            throw new Error("Workspace '*' cannot be used for a single-file export.")
-        }
         const { workspaceId, projectNumber } = resolveCliQueryScope(
             options.workspace,
             options.defaultProject,
@@ -79,7 +92,7 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
         writeCliResult(
             { filename, path: destPath, sizeBytes, count: entries.length },
             options.json,
-            `Exported ${String(entries.length)} entries to ${destPath}.`
+            `Exported ${String(entries.length)} entries to ${stripAnsiAndControlChars(destPath, { preserveNewlines: false })}.`
         )
     } catch (e) {
         process.stderr.write(`JSON export failed: ${formatCliError(e)}\n`)
@@ -93,16 +106,27 @@ export async function exportJsonAction(options: z.infer<typeof exportJsonSchema>
 }
 
 export async function exportMarkdownAction(options: z.infer<typeof exportMarkdownSchema>, command: Command): Promise<void> {
+    let preResolvedDir: string | undefined
+    if (options.dumpConfig !== true) {
+        if (options.workspace?.trim() === '') {
+            process.stderr.write('Markdown export failed: Workspace cannot be blank.\n')
+            process.exit(1)
+        }
+        if (options.workspace?.trim() === '*') {
+            process.stderr.write("Markdown export failed: Workspace '*' cannot be used for a single-directory export.\n")
+            process.exit(1)
+        }
+        try {
+            preResolvedDir = await assertSafeCliDir(options.dir, 'markdown export')
+        } catch (e) {
+            process.stderr.write(`Markdown export failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
+    }
     const { db, serverOptions } = await getDb(options, command)
     let exitCode = 0
     try {
-        const resolvedDir = await assertSafeCliDir(options.dir, 'markdown export')
-        if (options.workspace?.trim() === '') {
-            throw new Error('Workspace cannot be blank.')
-        }
-        if (options.workspace?.trim() === '*') {
-            throw new Error("Workspace '*' cannot be used for a single-directory export.")
-        }
+        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'markdown export'))
         const { workspaceId, projectNumber } = resolveCliQueryScope(
             options.workspace,
             options.defaultProject,
@@ -125,7 +149,9 @@ export async function exportMarkdownAction(options: z.infer<typeof exportMarkdow
         writeCliResult(
             result,
             options.json,
-            result.success ? 'Markdown export finished.' : 'Markdown export failed.'
+            result.success
+                ? `Markdown export finished (${String(result.exported_count)} entries).`
+                : `Markdown export failed (${String((result.errors ?? []).length)} errors).`
         )
         if (!result.success) {
             process.exitCode = 1
@@ -221,7 +247,7 @@ export function resolveImportWriteScope(
     options: { dir?: string | undefined; workspace?: string | undefined; defaultProject?: number | undefined },
     serverOptions: ToolHandlerConfig
 ): { workspaceId: string | undefined; projectNumber: number | undefined } {
-    if (options.dir === undefined || options.dir === '') {
+    if (options.dir === undefined || options.dir.trim() === '') {
         throw new Error('--dir is required')
     }
     if (options.workspace?.trim() === '') {
@@ -290,11 +316,28 @@ export function resolveImportWriteScope(
 }
 
 export async function importMarkdownAction(options: z.infer<typeof importMarkdownSchema>, command: Command): Promise<void> {
+    let preResolvedDir: string | undefined
+    if (options.dumpConfig !== true) {
+        if (options.workspace?.trim() === '') {
+            process.stderr.write('Import markdown failed: Workspace cannot be blank.\n')
+            process.exit(1)
+        }
+        if (options.workspace?.trim() === '*') {
+            process.stderr.write("Import markdown failed: Workspace '*' cannot be used for import writes\n")
+            process.exit(1)
+        }
+        try {
+            preResolvedDir = await assertSafeCliDir(options.dir, 'markdown import')
+        } catch (e) {
+            process.stderr.write(`Import markdown failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
+    }
     const { db, serverOptions } = await getDb(options, command)
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
     try {
-        const resolvedDir = await assertSafeCliDir(options.dir, 'markdown import')
+        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'markdown import'))
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
         const { VectorSearchManager: VectorSearchManagerCtor } = await import(
             '../../vector/vector-search-manager/index.js'
@@ -317,7 +360,9 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
         writeCliResult(
             result,
             options.json,
-            result.success ? 'Markdown import finished.' : 'Markdown import failed.'
+            result.success
+                ? `Markdown import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
+                : `Markdown import failed (${String(result.errors.length)} errors).`
         )
         if (!result.success) {
             process.exitCode = 1
@@ -335,12 +380,33 @@ export async function importMarkdownAction(options: z.infer<typeof importMarkdow
 }
 
 export async function importExternalAction(options: z.infer<typeof importExternalSchema>, command: Command): Promise<void> {
+    let preResolvedDir: string | undefined
+    if (options.dumpConfig !== true) {
+        if (!options.format) {
+            process.stderr.write('Import external failed: --format is required for external import\n')
+            process.exit(1)
+        }
+        if (options.workspace?.trim() === '') {
+            process.stderr.write('Import external failed: Workspace cannot be blank.\n')
+            process.exit(1)
+        }
+        if (options.workspace?.trim() === '*') {
+            process.stderr.write("Import external failed: Workspace '*' cannot be used for import writes\n")
+            process.exit(1)
+        }
+        try {
+            preResolvedDir = await assertSafeCliDir(options.dir, 'external import')
+        } catch (e) {
+            process.stderr.write(`Import external failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
+    }
     const { db, serverOptions } = await getDb(options, command)
     let exitCode = 0
     let vectorManager: VectorSearchManager | undefined
     try {
         if (!options.format) throw new Error('--format is required for external import')
-        const resolvedDir = await assertSafeCliDir(options.dir, 'external import')
+        const resolvedDir = preResolvedDir ?? (await assertSafeCliDir(options.dir, 'external import'))
         const { workspaceId, projectNumber } = resolveImportWriteScope(options, serverOptions)
         const { VectorSearchManager: VectorSearchManagerCtor } = await import(
             '../../vector/vector-search-manager/index.js'
@@ -369,7 +435,9 @@ export async function importExternalAction(options: z.infer<typeof importExterna
         writeCliResult(
             result,
             options.json,
-            result.success ? 'External import finished.' : 'External import failed.'
+            result.success
+                ? `External import finished (${String(result.created)} created, ${String(result.updated)} updated, ${String(result.skipped)} skipped).`
+                : `External import failed (${String(result.errors.length)} errors).`
         )
         if (!result.success) {
             process.exitCode = 1

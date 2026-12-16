@@ -1,8 +1,7 @@
 /**
  * Canonical server environment keys
  *
- * [INTENT] Extracted from `server-options-groups.ts` (size headroom); re-exported there so existing
- * imports keep working.
+ * [INTENT] Re-exported from `server-options-groups.ts` so existing imports keep working.
  */
 
 /** Canonical environment variable keys read across CLI server/admin option builders. */
@@ -19,7 +18,6 @@ export const CANONICAL_SERVER_ENV_KEYS = [
     'LOG_LEVEL',
     'ALLOWED_IO_ROOTS',
     'MEMORY_JOURNAL_MCP_TOOL_FILTER',
-    'TOOL_FILTER',
     'EMBEDDING_MODEL',
     'ADDITIONAL_TEAM_DBS',
     'TEAM_ADMIN',

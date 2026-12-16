@@ -185,7 +185,15 @@ describe('Cross-Subsystem Integration: MCP Protocol, Subscriptions & Data Lifecy
         const unsubscribeHandler = getRequestHandler(server, 'resources/unsubscribe')
         const callToolHandler = getRequestHandler(server, 'tools/call')
 
-        for (const uri of ['memory://briefing', 'memory://recent', 'memory://team/recent']) {
+        for (const uri of [
+            'memory://briefing',
+            'memory://recent',
+            'memory://journal/recent',
+            'memory://significant',
+            'memory://graph/lifecycle-ws',
+            'memory://team/recent',
+            'memory://insights/team-collaboration',
+        ]) {
             await subscribeHandler(
                 { method: 'resources/subscribe', params: { uri } },
                 { sessionId: 'test-session' }
@@ -212,7 +220,11 @@ describe('Cross-Subsystem Integration: MCP Protocol, Subscriptions & Data Lifecy
         const notifiedAfterPersonal = sendResourceUpdatedSpy.mock.calls.map((c) => c[0].uri)
         expect(notifiedAfterPersonal).toContain('memory://briefing')
         expect(notifiedAfterPersonal).toContain('memory://recent')
+        expect(notifiedAfterPersonal).toContain('memory://journal/recent')
+        expect(notifiedAfterPersonal).toContain('memory://significant')
+        expect(notifiedAfterPersonal).toContain('memory://graph/lifecycle-ws')
         expect(notifiedAfterPersonal).not.toContain('memory://team/recent')
+        expect(notifiedAfterPersonal).not.toContain('memory://insights/team-collaboration')
 
         sendResourceUpdatedSpy.mockClear()
 
@@ -237,6 +249,7 @@ describe('Cross-Subsystem Integration: MCP Protocol, Subscriptions & Data Lifecy
         expect(notifiedAfterTeam).toContain('memory://briefing')
         expect(notifiedAfterTeam).toContain('memory://recent')
         expect(notifiedAfterTeam).toContain('memory://team/recent')
+        expect(notifiedAfterTeam).toContain('memory://insights/team-collaboration')
 
         sendResourceUpdatedSpy.mockClear()
         await unsubscribeHandler(

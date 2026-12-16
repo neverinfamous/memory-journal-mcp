@@ -170,7 +170,22 @@ export async function readMetricsSnapshotFile(filePath: string): Promise<string 
                 `Metrics snapshot exceeds maximum allowed size (${String(MAX_METRICS_SNAPSHOT_BYTES)} bytes)`
             )
         }
-        return await handle.readFile({ encoding: 'utf8' })
+        const chunks: Buffer[] = []
+        let totalBytes = 0
+        const chunkBuf = Buffer.allocUnsafe(64 * 1024)
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- sequential bounded chunked read on single descriptor
+            const { bytesRead } = await handle.read(chunkBuf, 0, chunkBuf.length, null)
+            if (bytesRead === 0) break
+            totalBytes += bytesRead
+            if (totalBytes > MAX_METRICS_SNAPSHOT_BYTES) {
+                throw new Error(
+                    `Metrics snapshot exceeds maximum allowed size (${String(MAX_METRICS_SNAPSHOT_BYTES)} bytes)`
+                )
+            }
+            chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)))
+        }
+        return Buffer.concat(chunks, totalBytes).toString('utf8')
     } finally {
         await handle.close().catch(() => undefined)
     }

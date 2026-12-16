@@ -18,13 +18,17 @@ import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
 import type { McpIcon } from '../../types/index.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
+import { ConfigManager } from '../../utils/config-manager.js'
+import { isValidProjectPath } from '../../utils/project-registry-guards.js'
+import { exactRegistryKey } from '../../utils/write-scope.js'
 import type { BriefingConfig } from './briefing-config.js'
 import { injectTokenEstimate } from '../../observability/token-estimator.js'
 import {
     findCanonicalRegistryKey,
     getActiveSessionProject,
-    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
     resolveWorkspaceFromFilePath,
+    sanitizeScopeConfigForNetwork,
 } from '../../utils/workspace-resolver.js'
 import {
     isForbiddenProjectKey,
@@ -34,104 +38,13 @@ import {
     workspaceForProject,
 } from '../../utils/write-scope.js'
 import {
-    resolveMissingRepoFallback,
-    resolveTargetRepoGithub,
+    isResourceError,
+    resolveGitHubRepo,
+    type GitHubRepoResolved,
 } from './github-repo-resolver.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 
-/** Successful result from resolveGitHubRepo */
-export interface GitHubRepoResolved {
-    owner: string
-    repo: string
-    branch: string | null
-    lastModified: string
-    /** Narrowed non-null reference — safe to use without `!` after guard */
-    github: GitHubIntegration
-    /** Canonical project registry key when resolved through PROJECT_REGISTRY */
-    registryKey?: string
-}
-
-/**
- * Resolve GitHub owner/repo or return a ResourceResult error.
- *
- * Encapsulates the three-step guard pattern used by all GitHub resource
- * handlers: check github integration → getRepoInfo → validate owner/repo.
- *
- * @param github - The default GitHub integration instance
- * @param config - The briefing configuration containing project registry
- * @param targetRepo - Optional target repository name to dynamically resolve
- * @param runtime - Optional server runtime for per-instance GitHub integration caching
- * @returns Resolved repo info, or a ResourceResult error to return directly
- */
-export async function resolveGitHubRepo(
-    github: GitHubIntegration | null | undefined,
-    config?: BriefingConfig,
-    targetRepo?: string,
-    runtime?: ServerRuntime
-): Promise<GitHubRepoResolved | ResourceResult> {
-    const lastModified = new Date().toISOString()
-
-    const trimmedTarget = targetRepo?.trim()
-    const normalizedTarget = trimmedTarget !== undefined && trimmedTarget !== '' ? trimmedTarget : undefined
-    // [BOUNDARY]: Suppress default github when networkTransport === true and targetRepo is omitted to prevent host-CWD repo leakage over HTTP.
-    let activeGithub =
-        normalizedTarget === undefined && runtime?.networkTransport === true ? undefined : github
-    let expectedOwner: string | undefined
-    let registryKey: string | undefined
-    if (normalizedTarget !== undefined) {
-        const target = resolveTargetRepoGithub(config, normalizedTarget, runtime, lastModified)
-        if ('data' in target) return target
-        activeGithub = target.github
-        expectedOwner = target.expectedOwner
-        registryKey = target.registryKey
-    }
-
-    if (!activeGithub) {
-        const hasRegistry =
-            config?.projectRegistry && Object.keys(config.projectRegistry).length > 0
-        return {
-            data: withResourceTokenMeta({
-                error: 'GitHub integration not available',
-                hint: hasRegistry
-                    ? 'Set GITHUB_TOKEN, or assure the dynamic repo URI correctly matches a registered project.'
-                    : 'Set GITHUB_TOKEN securely.',
-            }),
-            annotations: { lastModified },
-        }
-    }
-
-    const repoInfo = await activeGithub.getRepoInfo()
-
-    const owner = repoInfo.owner
-    const repo = repoInfo.repo
-
-    if (
-        expectedOwner !== undefined &&
-        owner !== null &&
-        owner !== '' &&
-        owner.toLowerCase() !== expectedOwner.toLowerCase()
-    ) {
-        return {
-            data: withResourceTokenMeta({
-                error: `Repository owner mismatch: expected '${expectedOwner}', got '${owner}'`,
-            }),
-            annotations: { lastModified },
-        }
-    }
-
-    if (!owner || !repo) {
-        return resolveMissingRepoFallback(config, normalizedTarget, runtime, lastModified, repoInfo.branch)
-    }
-
-    return {
-        owner,
-        repo,
-        branch: repoInfo.branch ?? null,
-        lastModified,
-        github: activeGithub,
-        ...(registryKey !== undefined ? { registryKey } : {}),
-    }
-}
+export { isResourceError, resolveGitHubRepo, type GitHubRepoResolved }
 
 /**
  * [INVARIANT] Resource-scoped wrapper around `resolveGitHubRepo`:
@@ -145,11 +58,11 @@ export async function resolveScopedGitHubRepo(
 ): Promise<GitHubRepoResolved | ResourceResult> {
     const lastModified = new Date().toISOString()
     const trimmedTarget = targetRepo?.trim()
-    if (trimmedTarget !== undefined && trimmedTarget !== '') {
+    if (targetRepo !== undefined && trimmedTarget !== undefined && trimmedTarget !== '') {
         const resolved = await resolveGitHubRepo(
             context.github,
             context.briefingConfig,
-            trimmedTarget,
+            targetRepo,
             context.runtime
         )
         if (
@@ -164,7 +77,11 @@ export async function resolveScopedGitHubRepo(
         return resolved
     }
     const ws = resourceWorkspace(context)
-    const reg = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const reg = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasRegistry = reg !== undefined && Object.keys(reg).length > 0
     const effectiveTarget = findCanonicalRegistryKey(ws, reg)
 
@@ -204,15 +121,6 @@ export async function resolveScopedGitHubRepo(
     return resolveGitHubRepo(context.github, context.briefingConfig, undefined, context.runtime)
 }
 
-/**
- * Type guard: returns true if the result is a ResourceResult error.
- */
-export function isResourceError(
-    result: GitHubRepoResolved | ResourceResult
-): result is ResourceResult {
-    return 'data' in result
-}
-
 export { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from './briefing-config.js'
 
 /**
@@ -227,16 +135,27 @@ export function resourceWorkspace(context: {
     briefingConfig?: Partial<BriefingConfig> | undefined
     runtime?: ServerRuntime | object | null | undefined
 }): string {
-    const cfg = context.briefingConfig
-    const registry = cfg?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const cfg = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
+    const registry = resolveEffectiveProjectRegistry(
+        cfg?.projectRegistry,
+        context.runtime,
+        cfg?.allowedIoRoots
+    )
     const canonicalize = (raw: string): string =>
         findCanonicalRegistryKey(raw, registry) ?? raw
-    const rawCfgId = cfg?.defaultWorkspaceId?.trim()
+    const rawDefId = cfg?.defaultWorkspaceId
+    const rawCfgId = rawDefId?.trim()
     const configuredDefault =
         rawCfgId !== undefined &&
         findCanonicalRegistryKey(rawCfgId, registry) === undefined &&
         rawCfgId.toLowerCase() === 'default'
-    if (rawCfgId !== undefined && !isForbiddenProjectKey(rawCfgId) && !configuredDefault) {
+    if (
+        rawDefId !== undefined &&
+        rawCfgId !== undefined &&
+        rawCfgId !== '' &&
+        !isForbiddenProjectKey(rawDefId) &&
+        !configuredDefault
+    ) {
         return canonicalize(rawCfgId)
     }
     // [INTENT] A configured `default` is never rewritten from the configured project or cwd,
@@ -249,8 +168,14 @@ export function resourceWorkspace(context: {
 
     const byConfiguredProject = configuredDefault ? undefined : uniqueFor(cfg?.defaultProjectNumber)
     if (byConfiguredProject !== undefined) return byConfiguredProject
-    const rawSessionWs = sessionCtx.workspaceId?.trim()
-    if (rawSessionWs !== undefined && !isForbiddenProjectKey(rawSessionWs)) {
+    const rawSessionId = sessionCtx.workspaceId
+    const rawSessionWs = rawSessionId?.trim()
+    if (
+        rawSessionId !== undefined &&
+        rawSessionWs !== undefined &&
+        rawSessionWs !== '' &&
+        !isForbiddenProjectKey(rawSessionId)
+    ) {
         const matchedSession = findCanonicalRegistryKey(rawSessionWs, registry)
         if (matchedSession !== undefined) return matchedSession
         return rawSessionWs.toLowerCase() === 'default'
@@ -289,8 +214,12 @@ export function resourceProjectNumber(
     },
     wsId: string
 ): number | undefined {
-    const cfg = context.briefingConfig
-    const registry = cfg?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const cfg = sanitizeScopeConfigForNetwork(context.briefingConfig, context.runtime)
+    const registry = resolveEffectiveProjectRegistry(
+        cfg?.projectRegistry,
+        context.runtime,
+        cfg?.allowedIoRoots
+    )
     const canonical =
         registry !== undefined ? (findCanonicalRegistryKey(wsId, registry) ?? wsId) : wsId
     const registryProject =
@@ -303,9 +232,13 @@ export function resourceProjectNumber(
     if (ownedDefault !== undefined) return ownedDefault
 
     const sessionCtx = getActiveSessionProject(context.runtime)
-    const sessionWs = sessionCtx.workspaceId?.trim()
+    const rawSessionId = sessionCtx.workspaceId
+    const sessionWs = rawSessionId?.trim()
     const canonicalSessionWs =
-        sessionWs !== undefined && !isForbiddenProjectKey(sessionWs)
+        rawSessionId !== undefined &&
+        sessionWs !== undefined &&
+        sessionWs !== '' &&
+        !isForbiddenProjectKey(rawSessionId)
             ? registry !== undefined
                 ? (findCanonicalRegistryKey(sessionWs, registry) ?? sessionWs)
                 : sessionWs
@@ -341,12 +274,33 @@ export interface ResourceContext {
     filterConfig?: ToolFilterConfig | null | undefined
     github?: GitHubIntegration | null | undefined
     briefingConfig?: BriefingConfig | undefined
+    isRestrictedNetworkProjectSlug?: ((slug: string) => boolean) | undefined
     runtime?: ServerRuntime | undefined
     resourceCount?: number | undefined
 }
 
+/** Build a zero-egress predicate checking whether a repo slug matches a hidden out-of-sandbox host project. */
+export function buildRestrictedProjectSlugChecker(
+    briefingConfig: BriefingConfig | undefined,
+    runtime: ServerRuntime | undefined
+): ((slug: string) => boolean) | undefined {
+    if (runtime?.networkTransport !== true) return undefined
+    const mgr = runtime.configManager
+    if (mgr instanceof ConfigManager) {
+        return (slug: string): boolean => mgr.hasRestrictedNetworkProjectKey(slug)
+    }
+    const rawReg = briefingConfig?.projectRegistry
+    if (rawReg === undefined) return undefined
+    const roots = briefingConfig?.allowedIoRoots ?? []
+    return (slug: string): boolean => {
+        const key = exactRegistryKey(slug, rawReg)
+        const rawPath = key !== undefined ? rawReg[key]?.path : undefined
+        return typeof rawPath === 'string' && rawPath !== '' && !isValidProjectPath(rawPath, roots)
+    }
+}
+
 /**
- * Resource handler result with optional annotations for MCP 2025-11-25
+ * Resource handler result with optional MCP annotations
  */
 export interface ResourceResult {
     data: unknown
@@ -365,7 +319,7 @@ export interface InternalResourceDef {
     title: string
     description: string
     mimeType: string
-    icons?: McpIcon[] // MCP 2025-11-25 icons
+    icons?: McpIcon[] // MCP icons
     annotations?: {
         audience?: ('user' | 'assistant')[]
         priority?: number
@@ -421,9 +375,13 @@ export function parseAllowedResourceQuery(
     for (const key of params.keys()) {
         if (!allowedKeys.has(key)) {
             const hint = unknownKeyHint !== undefined ? unknownKeyHint(key) : ''
+            const supportedSuffix =
+                allowedKeys.size > 0
+                    ? ` Supported parameters: ${Array.from(allowedKeys).join(', ')}.`
+                    : ' Query parameters are not supported.'
             throw new ProtocolError(
                 ProtocolErrorCode.InvalidParams,
-                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for ${resourceLabel}.${hint} Supported parameters: ${Array.from(allowedKeys).join(', ')}.`
+                `Unknown '${sanitizeDisplayIdentifier(key, 64)}' query parameter for ${resourceLabel}.${hint}${supportedSuffix}`
             )
         }
         if (seenKeys.has(key)) {

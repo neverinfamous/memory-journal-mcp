@@ -1,374 +1,213 @@
-import { validateProjectRegistryObject } from '../cli/server-options-parsers.js'
-import type { ToolFilterConfig } from '../filtering/tool-filter.js'
-import type { BriefingConfig } from '../handlers/resources/shared.js'
-import { MAX_BRIEFING_COUNT } from '../handlers/resources/briefing-config.js'
+/**
+ * [INTENT] Public type/parser facade and pure compatibility helpers for `ConfigManager`.
+ * Delegates state construction and reload semantics to the pure 3-layer engine.
+ */
+
+import { DEFAULT_BRIEFING_CONFIG, type BriefingConfig } from '../handlers/resources/briefing-config.js'
 import { logger } from './logger.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
-import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
 import {
-    buildFallbackCliEnvBaseline,
-    buildFileCliEnvBaseline,
-    collectBriefingBaselines,
-    extractInitialFileNonBriefingValues,
+    BRIEFING_CONFIG_KEY_MAP,
+    buildDefaultBriefingBaseline,
+    createInitialConfigState,
+    parseBriefingConfigValue,
     parseFileDefaultProjectNumber,
+    parseStructuralDiskRegistry,
     readBriefingConfigEntry,
-} from './config-manager-baselines.js'
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+    sanitizeValidWorkspaceString,
+    type BriefingBaselineMap,
+    type BriefingConfigurableKey,
+    type BriefingValueKind,
+    type ConfigCliEnvBaseline,
+    type DynamicConfig,
+    type MutatedConfigFields,
+    type UpdateConfigOptions,
+} from './config-manager-layers.js'
+import { deriveEffectiveConfig } from './config-manager-deriver.js'
+import { reduceFileReload } from './config-manager-reducer.js'
+
 export {
-    applyReloadedBriefingScope,
-    type ReloadedBriefingScopeResult,
-} from './config-manager-reload.js'
-
-export { parseFileDefaultProjectNumber, readBriefingConfigEntry }
-
-export interface DynamicConfig {
-    rawToolFilter: string | undefined
-    toolFilterConfig: ToolFilterConfig | null
-    briefingConfig: BriefingConfig
-    codemodeInternalFullAccess?: boolean | undefined
+    BRIEFING_CONFIG_KEY_MAP,
+    buildDefaultBriefingBaseline,
+    parseBriefingConfigValue,
+    parseFileDefaultProjectNumber,
+    parseStructuralDiskRegistry,
+    readBriefingConfigEntry,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+    sanitizeValidWorkspaceString,
+    type BriefingBaselineMap,
+    type BriefingConfigurableKey,
+    type BriefingValueKind,
+    type ConfigCliEnvBaseline,
+    type DynamicConfig,
+    type MutatedConfigFields,
+    type UpdateConfigOptions,
 }
 
-export interface ConfigCliEnvBaseline {
-    rawToolFilter?: string | undefined
-    defaultProjectNumber?: number | undefined
-    defaultWorkspaceId?: string | undefined
-    projectRegistry?: BriefingConfig['projectRegistry'] | undefined
-    briefingOverrides?: Partial<Record<BriefingConfigurableKey, number | boolean>> | undefined
+export interface ReloadedCodemodeResult {
+    nextCodemodeFromFile: boolean
+    nextLastFileCodemode?: boolean | undefined
+    nextCodemode?: boolean | undefined
+    hasUpdate: boolean
 }
 
-export type BriefingConfigurableKey =
-    | 'commitCount'
-    | 'entryCount'
-    | 'summaryCount'
-    | 'includeTeam'
-    | 'issueCount'
-    | 'prCount'
-    | 'prStatusBreakdown'
-    | 'milestoneCount'
-    | 'workflowCount'
-    | 'workflowStatusBreakdown'
-    | 'copilotReviews'
-    | 'briefingImportanceThreshold'
-    | 'graphPivots'
-    | 'insights'
-
-export type BriefingValueKind = 'number' | 'boolean' | 'unit'
-
-export type BriefingBaselineMap = Record<BriefingConfigurableKey, number | boolean>
-
-/** Config-file keys that map onto `BriefingConfig` fields, with expected value type and optional aliases. */
-export const BRIEFING_CONFIG_KEY_MAP: Readonly<
-    Record<
-        string,
-        {
-            target: BriefingConfigurableKey
-            kind: BriefingValueKind
-            aliases?: readonly string[]
-        }
-    >
-> = {
-    briefingCommits: { target: 'commitCount', kind: 'number' },
-    briefingEntries: { target: 'entryCount', kind: 'number' },
-    briefingSummaries: { target: 'summaryCount', kind: 'number' },
-    briefingIncludeTeam: { target: 'includeTeam', kind: 'boolean' },
-    briefingIssues: { target: 'issueCount', kind: 'number' },
-    briefingPrs: { target: 'prCount', kind: 'number', aliases: ['briefingPrCount'] },
-    briefingPrStatus: { target: 'prStatusBreakdown', kind: 'boolean' },
-    briefingMilestones: { target: 'milestoneCount', kind: 'number' },
-    briefingWorkflows: { target: 'workflowCount', kind: 'number' },
-    briefingWorkflowStatus: { target: 'workflowStatusBreakdown', kind: 'boolean' },
-    briefingCopilot: { target: 'copilotReviews', kind: 'boolean' },
-    briefingImportanceThreshold: { target: 'briefingImportanceThreshold', kind: 'unit' },
-    briefingGraph: { target: 'graphPivots', kind: 'boolean' },
-    briefingInsights: { target: 'insights', kind: 'boolean' },
+export interface ReloadedToolFilterResult {
+    nextToolFilterFromFile: boolean
+    nextRawToolFilter?: string | undefined
+    nextLastFileToolFilter: string | undefined
+    hasUpdate: boolean
 }
 
-export interface LastFileScopeAndFilterValues {
-    toolFilter: string | undefined
-    codemodeInternalFullAccess: boolean | undefined
-    defaultWorkspaceId: string | undefined
-    defaultProjectNumber: number | undefined
-    projectRegistryJson: string | undefined
-    projectRegistryFromFile: boolean
-}
-
-export interface InitialBaselinesResult {
-    cliEnvBaseline: ConfigCliEnvBaseline
-    toolFilterFromFile: boolean
-    codemodeBaseline: boolean | undefined
-    initialBriefingBaseline: BriefingBaselineMap
-    briefingKeysFromFile: Set<BriefingConfigurableKey>
-    lastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>
-    lastFileNonBriefing: LastFileScopeAndFilterValues
-    codemodeFromFile: boolean
+export interface ReloadedBriefingScopeResult {
+    changed: boolean
+    scopeAccepted: boolean
     defaultWorkspaceIdFromFile: boolean
     defaultProjectNumberFromFile: boolean
+    nextLastFileDefaultWorkspaceId: string | undefined
+    nextLastFileDefaultProjectNumber: number | undefined
+    nextLastFileProjectRegistryJson: string | undefined
+    nextProjectRegistryFromFile: boolean
 }
 
-export interface MutatedConfigFields {
-    rawToolFilter?: boolean
-    codemodeInternalFullAccess?: boolean
-    defaultWorkspaceId?: boolean
-    defaultProjectNumber?: boolean
-    briefingKeys?: readonly BriefingConfigurableKey[]
-}
-
-export interface UpdateConfigOptions {
-    mutatedFields?: MutatedConfigFields
-}
-
-const INT_STR_RE = /^(?:0|[1-9]\d*)$/
-const UNIT_FLOAT_STR_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/
-
-/**
- * Parse a briefing config value matching startup `ConfigResolver` / `parseImportanceThresholdOption`
- * semantics (accepting native types and canonical numeric/boolean strings while rejecting blanks/out-of-range).
- */
-export function parseBriefingConfigValue(
-    value: unknown,
-    kind: BriefingValueKind
-): number | boolean | undefined {
-    if (kind === 'boolean') {
-        if (typeof value === 'boolean') return value
-        if (typeof value === 'string') {
-            const norm = value.trim().toLowerCase()
-            if (norm === 'true' || norm === '1') return true
-            if (norm === 'false' || norm === '0') return false
-        }
-        return undefined
-    }
-    if (kind === 'unit') {
-        if (typeof value === 'number') {
-            return Number.isFinite(value) && value >= 0 && value <= 1 ? (Object.is(value, -0) ? 0 : value) : undefined
-        }
-        if (typeof value === 'string') {
-            const raw = value.trim()
-            if (raw === '' || !UNIT_FLOAT_STR_RE.test(raw)) return undefined
-            const parsed = Number(raw)
-            return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined
-        }
-        return undefined
-    }
-    if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value >= 0 && value <= MAX_BRIEFING_COUNT
-            ? Object.is(value, -0)
-                ? 0
-                : value
-            : undefined
-    }
-    if (typeof value === 'string') {
-        const raw = value.trim()
-        if (raw === '' || !INT_STR_RE.test(raw)) return undefined
-        const parsed = Number(raw)
-        return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_BRIEFING_COUNT
-            ? parsed
-            : undefined
-    }
-    return undefined
-}
-
-/**
- * Seed omitted scope fields (`defaultWorkspaceId`, `defaultProjectNumber`, `projectRegistry`)
- * on `initialConfig.briefingConfig` from the startup config file when present and compatible.
- */
+/** Seed omitted startup briefing scope fields from `initialFile` via the pure 3-layer selector. */
 export function seedInitialBriefingScopeFromFile(
     initialConfig: DynamicConfig,
-    initialFile: Record<string, unknown> | null
-): DynamicConfig {
-    if (initialFile === null) return initialConfig
-    const bc = { ...initialConfig.briefingConfig }
-    let changed = false
-
-    if (
-        bc.projectRegistry === undefined &&
-        'projectRegistry' in initialFile &&
-        initialFile['projectRegistry'] !== undefined &&
-        initialFile['projectRegistry'] !== null
-    ) {
-        try {
-            const validated = validateProjectRegistryObject(initialFile['projectRegistry'])
-            if (validated !== undefined) {
-                bc.projectRegistry = validated
-                changed = true
-            }
-        } catch (err: unknown) {
-            logger.warning('Ignoring invalid projectRegistry in startup config file', {
-                module: 'ConfigManager',
-                error: err instanceof Error ? err.message : String(err),
-            })
-        }
-    }
-
-    const registry = activeProjectRegistry(bc.projectRegistry)
-    const rawFileWs = initialFile['defaultWorkspaceId']
-    const fileWs =
-        typeof rawFileWs === 'string' && !isForbiddenProjectKey(rawFileWs)
-            ? rawFileWs.trim()
-            : undefined
-    const rawFileProj = initialFile['defaultProjectNumber']
-    const fileProj = parseFileDefaultProjectNumber(rawFileProj)
-
-    if (bc.defaultWorkspaceId === undefined && fileWs !== undefined) {
-        try {
-            const paired = pairStoredScope(fileWs, bc.defaultProjectNumber, registry)
-            if (paired.workspaceId !== undefined) {
-                bc.defaultWorkspaceId = paired.workspaceId
-            }
-            if (bc.defaultProjectNumber === undefined && typeof paired.projectNumber === 'number') {
-                bc.defaultProjectNumber = paired.projectNumber
-            }
-            changed = true
-        } catch {
-            // Leave file defaultWorkspaceId unseeded when it conflicts with CLI project_number.
-        }
-    }
-
-    if (bc.defaultProjectNumber === undefined && fileProj !== undefined) {
-        try {
-            const paired = pairStoredScope(bc.defaultWorkspaceId, fileProj, registry)
-            if (typeof paired.projectNumber === 'number') {
-                bc.defaultProjectNumber = paired.projectNumber
-                if (bc.defaultWorkspaceId === undefined && paired.workspaceId !== undefined) {
-                    bc.defaultWorkspaceId = paired.workspaceId
-                }
-                changed = true
-            }
-        } catch {
-            // Leave file defaultProjectNumber unseeded when it conflicts with CLI workspace_id.
-        }
-    }
-
-    return changed ? { ...initialConfig, briefingConfig: bc } : initialConfig
-}
-
-export function buildInitialBaselines(
-    initialConfig: DynamicConfig,
     initialFile: Record<string, unknown> | null,
-    explicitCliEnvBaseline?: ConfigCliEnvBaseline,
-    explicitBriefingOverrides?: Partial<Record<BriefingConfigurableKey, number | boolean>>
-): InitialBaselinesResult {
-    const { initialBriefingBaseline, briefingKeysFromFile, lastFileBriefingValues } =
-        collectBriefingBaselines(
-            initialConfig,
-            initialFile,
-            BRIEFING_CONFIG_KEY_MAP,
-            parseBriefingConfigValue,
-            explicitBriefingOverrides ?? explicitCliEnvBaseline?.briefingOverrides
-        )
+    cliEnvBaseline?: ConfigCliEnvBaseline
+): DynamicConfig {
+    const state = createInitialConfigState(initialConfig, initialFile, cliEnvBaseline)
+    return deriveEffectiveConfig(state).dynamicConfig
+}
 
-    const hasFileCodemode =
-        initialFile !== null &&
-        'codemodeInternalFullAccess' in initialFile &&
-        typeof initialFile['codemodeInternalFullAccess'] === 'boolean'
-    const codemodeFromFile =
-        hasFileCodemode &&
-        initialFile['codemodeInternalFullAccess'] === initialConfig.codemodeInternalFullAccess
-    const codemodeBaseline = codemodeFromFile ? false : initialConfig.codemodeInternalFullAccess
-
-    let cliEnvBaseline: ConfigCliEnvBaseline
-    let toolFilterFromFile: boolean
-    if (explicitCliEnvBaseline !== undefined) {
-        cliEnvBaseline = { ...explicitCliEnvBaseline }
-        toolFilterFromFile =
-            explicitCliEnvBaseline.rawToolFilter === undefined &&
-            initialConfig.rawToolFilter !== undefined
-    } else if (initialFile !== null) {
-        const fromFile = buildFileCliEnvBaseline(initialConfig, initialFile)
-        cliEnvBaseline = fromFile.cliEnvBaseline
-        toolFilterFromFile = fromFile.toolFilterFromFile
-    } else {
-        cliEnvBaseline = buildFallbackCliEnvBaseline(initialConfig)
-        toolFilterFromFile = false
+/** Pure compatibility helper for `codemodeInternalFullAccess` reload semantics. */
+export function resolveReloadedCodemode(
+    parsed: Record<string, unknown>,
+    currentCodemode: boolean | undefined,
+    initialCodemodeFullAccess: boolean,
+    codemodeBaseline: boolean | undefined,
+    codemodeFromFile = true,
+    lastFileCodemode?: boolean
+): ReloadedCodemodeResult {
+    const rawVal = parsed['codemodeInternalFullAccess']
+    if ('codemodeInternalFullAccess' in parsed && rawVal !== null && rawVal !== undefined) {
+        const requested = typeof rawVal === 'boolean' ? rawVal : undefined
+        if (requested === undefined) {
+            logger.warning('Ignoring invalid codemodeInternalFullAccess in reloaded config file', {
+                module: 'ConfigManager',
+            })
+            return {
+                nextCodemodeFromFile: codemodeFromFile,
+                nextLastFileCodemode: lastFileCodemode,
+                hasUpdate: false,
+            }
+        }
+        if (lastFileCodemode !== undefined && requested === lastFileCodemode) {
+            return {
+                nextCodemodeFromFile: codemodeFromFile,
+                nextLastFileCodemode: requested,
+                hasUpdate: false,
+            }
+        }
+        const allowed = (!requested || initialCodemodeFullAccess) && requested !== currentCodemode
+        return {
+            nextCodemodeFromFile: true,
+            nextLastFileCodemode: requested,
+            hasUpdate: allowed,
+            ...(allowed ? { nextCodemode: requested } : {}),
+        }
     }
-
-    const fileWsId =
-        initialFile !== null &&
-        typeof initialFile['defaultWorkspaceId'] === 'string' &&
-        !isForbiddenProjectKey(initialFile['defaultWorkspaceId'])
-            ? initialFile['defaultWorkspaceId'].trim()
-            : undefined
-    const defaultWorkspaceIdFromFile =
-        fileWsId !== undefined &&
-        cliEnvBaseline.defaultWorkspaceId === undefined &&
-        initialConfig.briefingConfig.defaultWorkspaceId?.trim().toLowerCase() ===
-            fileWsId.toLowerCase()
-
-    const fileProjNum =
-        initialFile !== null
-            ? parseFileDefaultProjectNumber(initialFile['defaultProjectNumber'])
-            : undefined
-    const defaultProjectNumberFromFile =
-        fileProjNum !== undefined &&
-        cliEnvBaseline.defaultProjectNumber === undefined &&
-        initialConfig.briefingConfig.defaultProjectNumber === fileProjNum
-    const lastFileNonBriefing = extractInitialFileNonBriefingValues(
-        initialFile,
-        initialConfig,
-        cliEnvBaseline
-    )
-
+    const revert = codemodeFromFile && currentCodemode !== codemodeBaseline
     return {
-        cliEnvBaseline,
-        toolFilterFromFile,
-        codemodeBaseline,
-        initialBriefingBaseline,
-        briefingKeysFromFile,
-        lastFileBriefingValues,
-        lastFileNonBriefing,
-        codemodeFromFile,
-        defaultWorkspaceIdFromFile,
-        defaultProjectNumberFromFile,
+        nextCodemodeFromFile: false,
+        nextLastFileCodemode: undefined,
+        hasUpdate: revert,
+        ...(revert ? { nextCodemode: codemodeBaseline } : {}),
     }
 }
 
-export function reloadBriefingConfigKeys(
+/** Pure compatibility helper for `toolFilter` reload semantics. */
+export function resolveReloadedToolFilter(
+    parsed: Record<string, unknown>,
+    currentRawToolFilter: string | undefined,
+    cliEnvRawToolFilter: string | undefined,
+    toolFilterFromFile: boolean,
+    lastFileToolFilter?: string,
+    hasLastFileTracking = false
+): ReloadedToolFilterResult {
+    if ('toolFilter' in parsed && parsed['toolFilter'] !== null && parsed['toolFilter'] !== undefined) {
+        const rawFilter = parsed['toolFilter']
+        const fileFilter = typeof rawFilter === 'string' && rawFilter.trim() !== '' ? rawFilter : undefined
+        if (fileFilter !== undefined) {
+            if (hasLastFileTracking && fileFilter === lastFileToolFilter) {
+                return {
+                    nextToolFilterFromFile: toolFilterFromFile,
+                    nextLastFileToolFilter: fileFilter,
+                    hasUpdate: false,
+                }
+            }
+            return {
+                nextToolFilterFromFile: true,
+                nextLastFileToolFilter: fileFilter,
+                hasUpdate: fileFilter !== currentRawToolFilter,
+                ...(fileFilter !== currentRawToolFilter ? { nextRawToolFilter: fileFilter } : {}),
+            }
+        }
+        logger.warning('Ignoring invalid toolFilter in reloaded config file', { module: 'ConfigManager' })
+        return {
+            nextToolFilterFromFile: toolFilterFromFile,
+            nextLastFileToolFilter: lastFileToolFilter,
+            hasUpdate: false,
+        }
+    }
+    if (toolFilterFromFile) {
+        return {
+            nextToolFilterFromFile: false,
+            nextRawToolFilter: cliEnvRawToolFilter,
+            nextLastFileToolFilter: undefined,
+            hasUpdate: currentRawToolFilter !== cliEnvRawToolFilter,
+        }
+    }
+    return {
+        nextToolFilterFromFile: toolFilterFromFile,
+        nextLastFileToolFilter: undefined,
+        hasUpdate: false,
+    }
+}
+
+/** Compatibility adapter delegating `applyReloadedBriefingScope` to `reduceFileReload`. */
+export function applyReloadedBriefingScope(
     parsed: Record<string, unknown>,
     bc: BriefingConfig,
-    initialBriefingBaseline: BriefingBaselineMap,
-    briefingKeysFromFile?: Set<BriefingConfigurableKey>,
-    lastFileBriefingValues?: Map<BriefingConfigurableKey, number | boolean>
-): boolean {
-    let bcChanged = false
-    for (const [key, mapping] of Object.entries(BRIEFING_CONFIG_KEY_MAP)) {
-        const match = readBriefingConfigEntry(parsed, key, mapping.aliases)
-        if (match === undefined) {
-            lastFileBriefingValues?.delete(mapping.target)
-            if (briefingKeysFromFile === undefined || briefingKeysFromFile.has(mapping.target)) {
-                briefingKeysFromFile?.delete(mapping.target)
-                const baselineVal = initialBriefingBaseline[mapping.target]
-                if (bc[mapping.target] !== baselineVal) {
-                    Object.assign(bc, { [mapping.target]: baselineVal })
-                    bcChanged = true
-                }
-            }
-            continue
-        }
-        const parsedVal = parseBriefingConfigValue(match.value, mapping.kind)
-        if (parsedVal === undefined) {
-            logger.warning('Ignoring briefing config value with unexpected type or range', {
-                module: 'ConfigManager',
-                key: match.key,
-                expected:
-                    mapping.kind === 'number'
-                        ? 'integer in [0, 100]'
-                        : mapping.kind === 'unit'
-                          ? 'number in [0, 1]'
-                          : mapping.kind,
-            })
-            continue
-        }
-        const typedVal = parsedVal
-        const prevFileVal = lastFileBriefingValues?.get(mapping.target)
-        lastFileBriefingValues?.set(mapping.target, typedVal)
-        // [INVARIANT] Editing an unrelated key in config.json must not clobber a startup CLI/env
-        // or in-memory briefing override whose underlying file entry did not change.
-        if (prevFileVal !== undefined && prevFileVal === typedVal) {
-            continue
-        }
-        if (bc[mapping.target] !== typedVal) {
-            Object.assign(bc, { [mapping.target]: typedVal })
-            bcChanged = true
-        }
-        briefingKeysFromFile?.add(mapping.target)
+    cliEnvBaseline: ConfigCliEnvBaseline
+): ReloadedBriefingScopeResult {
+    const syntheticInitialFile: Record<string, unknown> = {
+        ...(bc.defaultWorkspaceId !== undefined ? { defaultWorkspaceId: bc.defaultWorkspaceId } : {}),
+        ...(bc.defaultProjectNumber !== undefined ? { defaultProjectNumber: bc.defaultProjectNumber } : {}),
+        ...(bc.projectRegistry !== undefined ? { projectRegistry: bc.projectRegistry } : {}),
     }
-    return bcChanged
+    const state = createInitialConfigState(
+        { rawToolFilter: undefined, toolFilterConfig: null, briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, ...bc } },
+        syntheticInitialFile,
+        cliEnvBaseline
+    )
+    const reloaded = reduceFileReload(state, parsed)
+    const nextBc = deriveEffectiveConfig(reloaded.nextState).dynamicConfig.briefingConfig
+    bc.projectRegistry = nextBc.projectRegistry
+    bc.defaultWorkspaceId = nextBc.defaultWorkspaceId
+    bc.defaultProjectNumber = nextBc.defaultProjectNumber
+    return {
+        changed: reloaded.changed,
+        scopeAccepted: true,
+        defaultWorkspaceIdFromFile: reloaded.nextState.active.scope.ws.kind === 'disk',
+        defaultProjectNumberFromFile: reloaded.nextState.active.scope.proj.kind === 'disk',
+        nextLastFileDefaultWorkspaceId: reloaded.nextState.disk.rawScope.workspaceId,
+        nextLastFileDefaultProjectNumber: reloaded.nextState.disk.rawScope.projectNumber,
+        nextLastFileProjectRegistryJson:
+            reloaded.nextState.disk.unfilteredProjectRegistry !== undefined
+                ? JSON.stringify(reloaded.nextState.disk.unfilteredProjectRegistry)
+                : undefined,
+        nextProjectRegistryFromFile: reloaded.nextState.disk.unfilteredProjectRegistry !== undefined,
+    }
 }

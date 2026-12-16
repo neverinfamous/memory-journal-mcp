@@ -1,4 +1,5 @@
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { formatCliError } from './cli-output.js'
 import type { JournalEntry, RelationshipType } from '../../types/index.js'
 import {
     computeSuggestedLinks,
@@ -25,8 +26,8 @@ export function handleCliDryRunLinks(params: {
             JSON.stringify({ status: 'dry-run', suggested_links: suggested }) + '\n'
         )
     } else {
-        process.stderr.write(
-            `Dry-run suggested links (${String(suggested.length)}): ${suggested.map((s) => `#${String(s.targetId)} (${s.relationType}, ${s.reason})`).join(', ') || 'none'}\n`
+        process.stdout.write(
+            `Dry-run suggested links (${String(suggested.length)}): ${suggested.map((s) => `#${String(s.targetId)} (${formatCliError(s.relationType)}, ${formatCliError(s.reason)})`).join(', ') || 'none'}\n`
         )
     }
 }

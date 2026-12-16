@@ -1,7 +1,5 @@
 /**
  * Search Group — Semantic Search Helpers
- *
- * Extracted from semantic-search.ts.
  */
 
 import type { z } from 'zod'
@@ -383,7 +381,7 @@ export async function executeSemanticSearch(
         const projectNumber = alignedProjectFilter(
             wsId,
             input.project_number,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
         const includeTeam = resolveAuthorizedIncludeTeam(
             'semantic_search',

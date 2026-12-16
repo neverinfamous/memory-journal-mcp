@@ -1,14 +1,22 @@
+/**
+ * Helpers for `createServerInstance` (instruction generation, mutation
+ * notifications, error formatting, briefing config resolution).
+ */
+
 import { readResource } from '../../../handlers/resources/index.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
 import type { DEFAULT_BRIEFING_CONFIG } from '../../../handlers/resources/shared.js'
-import { globalSubscriptionManager } from '../../subscription-manager.js'
-import { logger } from '../../../utils/logger.js'
-import { isRecord } from '../../../utils/type-guards.js'
-import { logAgentIssue } from '../../../utils/issue-logger.js'
-import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { getSerializedPayloadJson } from '../../../observability/token-estimator.js'
 import { markResourceReadTelemetryRecorded } from '../../resource-query-registration.js'
-import { findCanonicalRegistryKey, getActiveSessionProject } from '../../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    getActiveSessionProject,
+    isNetworkTransportRuntime,
+} from '../../../utils/workspace-resolver.js'
+import {
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from '../../../utils/project-registry-guards.js'
 import {
     activeProjectRegistry,
     isForbiddenProjectKey,
@@ -16,7 +24,14 @@ import {
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
 } from '../../../utils/write-scope.js'
-import { mapResourceReadError, normalizeRfc3339 } from './resource-read-errors.js'
+import {
+    attachStdioCloseCleanup,
+    formatToolFailure,
+    mapResourceReadError,
+    normalizeRfc3339,
+    notifyMutationSubscribers,
+} from './resource-read-errors.js'
+export { attachStdioCloseCleanup, formatToolFailure, notifyMutationSubscribers }
 import type { ServerContext, ServerOptions } from '../types.js'
 export {
     buildServerInstructions,
@@ -28,92 +43,6 @@ export {
     relaxOutputSchemaForMcp,
 } from './schema-relaxation.js'
 
-/**
- * Helpers extracted from `createServerInstance` (instruction generation, mutation
- * notifications, error formatting, briefing config resolution).
- */
-
-export const MUTATING_TOOLS = new Set([
-    'create_entry',
-    'update_entry',
-    'delete_entry',
-    'restore_entry',
-    'batch_create_entries',
-    'batch_update_entries',
-    'batch_delete_entries',
-    'team_add_member',
-    'team_update_member_role',
-    'team_remove_member',
-])
-
-/** Notify resource subscribers after a successful state-mutating tool call. */
-export function notifyMutationSubscribers(
-    toolName: string,
-    toolArgs?: unknown,
-    result?: unknown,
-    subscriptionManager?: ToolHandlerConfig['subscriptionManager']
-): void {
-    const argsRecord = isRecord(toolArgs) ? toolArgs : {}
-    const resultRecord = isRecord(result) ? result : {}
-    if (
-        argsRecord['dry_run'] === true ||
-        resultRecord['simulated'] === true ||
-        resultRecord['dryRun'] === true ||
-        resultRecord['dry_run'] === true
-    ) {
-        return
-    }
-
-    const subMgr = subscriptionManager ?? globalSubscriptionManager
-    const logSubErr = (err: unknown): void => {
-        logger.debug('Subscription notification failed', { error: err })
-    }
-    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
-    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
-
-    const teamWriteSkipped =
-        resultRecord['sharedWithTeam'] === false ||
-        typeof resultRecord['teamSkippedReason'] === 'string'
-    const touchesTeamStore =
-        toolName.startsWith('team_') ||
-        (!teamWriteSkipped &&
-            (argsRecord['share_with_team'] === true ||
-                argsRecord['target'] === 'team' ||
-                argsRecord['target'] === 'both' ||
-                resultRecord['sharedWithTeam'] === true ||
-                (typeof resultRecord['sharedWithTeamCount'] === 'number' &&
-                    resultRecord['sharedWithTeamCount'] > 0) ||
-                (Array.isArray(argsRecord['entries']) &&
-                    argsRecord['entries'].some(
-                        (e) => isRecord(e) && e['share_with_team'] === true
-                    ))))
-    if (touchesTeamStore) {
-        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
-        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
-    }
-}
-
-/** Convert a thrown tool error into the structured error payload and log it for agent healing. */
-export function formatToolFailure(
-    error: unknown,
-    toolName: string,
-    args: unknown
-): Record<string, unknown> {
-    const formatted = formatHandlerError(error)
-    const errorResult: Record<string, unknown> = { ...formatted }
-
-    logAgentIssue(
-        {
-            source: 'MCP',
-            action: toolName,
-            input: args,
-            error: formatted.error,
-        },
-        error
-    )
-    return errorResult
-}
-
 function resolveDefaultBriefingProject(params: {
     canonicalWs: string | undefined
     canonicalConfigWs: string | undefined
@@ -121,6 +50,7 @@ function resolveDefaultBriefingProject(params: {
     applicableDefaultProj: number | undefined
     resolvedRegistry: typeof DEFAULT_BRIEFING_CONFIG['projectRegistry']
     sessionCtx: { workspaceId?: string; projectNumber?: number }
+    isNetworkTransport?: boolean
 }): number | undefined {
     const {
         canonicalWs,
@@ -129,6 +59,7 @@ function resolveDefaultBriefingProject(params: {
         applicableDefaultProj,
         resolvedRegistry,
         sessionCtx,
+        isNetworkTransport,
     } = params
 
     if (canonicalConfigWs !== undefined && applicableDefaultProj !== undefined) {
@@ -136,7 +67,7 @@ function resolveDefaultBriefingProject(params: {
             pairStoredScope(
                 canonicalConfigWs,
                 applicableDefaultProj,
-                activeProjectRegistry(resolvedRegistry)
+                activeProjectRegistry(resolvedRegistry, isNetworkTransport === true)
             ).projectNumber ?? undefined
         )
     }
@@ -183,28 +114,33 @@ function resolveDefaultBriefingProject(params: {
 
 const activeBriefingConfigCache = new WeakMap<
     object,
-    { roots: string[]; resolved: typeof DEFAULT_BRIEFING_CONFIG }
+    { roots: string[]; network: boolean; resolved: typeof DEFAULT_BRIEFING_CONFIG }
 >()
 
 function sanitizeScopeWorkspaceId(raw: string | undefined): string | undefined {
     if (raw === undefined) return undefined
     const trimmed = raw.trim()
-    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(trimmed) ? trimmed : undefined
+    return trimmed !== '' && trimmed !== '*' && !isForbiddenProjectKey(raw) ? trimmed : undefined
 }
 
 function resolveActiveScopeDefaults(
-    briefingConfig: typeof DEFAULT_BRIEFING_CONFIG,
-    sessionCtx: { workspaceId?: string; projectNumber?: number }
+    scopeInput: {
+        projectRegistry?: typeof DEFAULT_BRIEFING_CONFIG['projectRegistry'] | undefined
+        defaultWorkspaceId?: string | undefined
+        defaultProjectNumber?: number | undefined
+    },
+    sessionCtx: { workspaceId?: string; projectNumber?: number },
+    isNetworkTransport = false
 ): {
     resolvedDefaultWs: string | undefined
     resolvedDefaultProj: number | undefined
 } {
-    const resolvedRegistry = briefingConfig.projectRegistry
-    const configuredWs = sanitizeScopeWorkspaceId(briefingConfig.defaultWorkspaceId)
+    const resolvedRegistry = scopeInput.projectRegistry
+    const configuredWs = sanitizeScopeWorkspaceId(scopeInput.defaultWorkspaceId)
     const sessionWs = sanitizeScopeWorkspaceId(sessionCtx.workspaceId)
     const configuredProjectWs =
-        configuredWs === undefined && briefingConfig.defaultProjectNumber !== undefined
-            ? uniqueWorkspaceForProject(briefingConfig.defaultProjectNumber, resolvedRegistry)
+        configuredWs === undefined && scopeInput.defaultProjectNumber !== undefined
+            ? uniqueWorkspaceForProject(scopeInput.defaultProjectNumber, resolvedRegistry)
             : undefined
     const resolvedDefaultWs = configuredWs ?? configuredProjectWs ?? sessionWs
     const canonicalWs =
@@ -232,7 +168,7 @@ function resolveActiveScopeDefaults(
             ? resolvedRegistry[canonicalWs]?.project_number
             : undefined
     const applicableDefaultProj = briefingDefaultApplies
-        ? briefingConfig.defaultProjectNumber
+        ? scopeInput.defaultProjectNumber
         : undefined
     const resolvedDefaultProj = resolveDefaultBriefingProject({
         canonicalWs,
@@ -241,8 +177,43 @@ function resolveActiveScopeDefaults(
         applicableDefaultProj,
         resolvedRegistry,
         sessionCtx,
+        isNetworkTransport,
     })
     return { resolvedDefaultWs: canonicalWs, resolvedDefaultProj }
+}
+
+function scopeBriefingConfigForNetwork(
+    briefingConfig: typeof DEFAULT_BRIEFING_CONFIG,
+    allowedIoRoots: string[],
+    effectiveNetwork: boolean
+): {
+    projectRegistry: typeof DEFAULT_BRIEFING_CONFIG['projectRegistry']
+    defaultWorkspaceId: string | undefined
+    defaultProjectNumber: number | undefined
+} {
+    if (!effectiveNetwork) {
+        return {
+            projectRegistry: briefingConfig.projectRegistry,
+            defaultWorkspaceId: briefingConfig.defaultWorkspaceId,
+            defaultProjectNumber: briefingConfig.defaultProjectNumber,
+        }
+    }
+    const resolvedRegistry = filterRegistryForNetworkTransport(
+        briefingConfig.projectRegistry,
+        true,
+        allowedIoRoots
+    )
+    const stripped = stripRemovedNetworkDefaultScope(
+        briefingConfig.projectRegistry,
+        resolvedRegistry,
+        briefingConfig.defaultWorkspaceId,
+        briefingConfig.defaultProjectNumber
+    )
+    return {
+        projectRegistry: resolvedRegistry,
+        defaultWorkspaceId: stripped.defaultWorkspaceId,
+        defaultProjectNumber: stripped.defaultProjectNumber,
+    }
 }
 
 /**
@@ -250,13 +221,17 @@ function resolveActiveScopeDefaults(
  * [INVARIANT] Sticky session context is only consulted when `sessionRuntime` is supplied
  * (ephemeral, per-read resource/prompt resolution). Tool calls pass `undefined` so session
  * state is never written onto the shared `customToolHandlerConfig`.
- * Explicit configured `defaultProjectNumber` wins over the registry-derived project.
+ * `registryProject` takes precedence when `canonicalConfigWs` is unset
+ * (`registryProject ?? applicableDefaultProj`), and `pairStoredScope` validates compatibility
+ * when `canonicalConfigWs` is set.
  */
 export function resolveActiveBriefingConfig(
     briefingConfig: typeof DEFAULT_BRIEFING_CONFIG,
     allowedIoRoots: string[],
-    sessionRuntime?: object | null
+    sessionRuntime?: object | null,
+    isNetworkTransport?: boolean
 ): typeof DEFAULT_BRIEFING_CONFIG {
+    const effectiveNetwork = isNetworkTransport === true || isNetworkTransportRuntime(sessionRuntime)
     const sessionCtx: { workspaceId?: string; projectNumber?: number } =
         sessionRuntime !== undefined ? getActiveSessionProject(sessionRuntime) : {}
     const hasSessionOverride =
@@ -264,13 +239,21 @@ export function resolveActiveBriefingConfig(
     if (!hasSessionOverride) {
         const cached = activeBriefingConfigCache.get(briefingConfig)
         if (cached !== undefined) {
-            if (cached.roots === allowedIoRoots) return cached.resolved
+            if (cached.roots === allowedIoRoots && cached.network === effectiveNetwork) {
+                return cached.resolved
+            }
         }
     }
-    const resolvedRegistry = briefingConfig.projectRegistry
-    const { resolvedDefaultWs, resolvedDefaultProj } = resolveActiveScopeDefaults(
+    const scopedInput = scopeBriefingConfigForNetwork(
         briefingConfig,
-        sessionCtx
+        allowedIoRoots,
+        effectiveNetwork
+    )
+    const resolvedRegistry = scopedInput.projectRegistry
+    const { resolvedDefaultWs, resolvedDefaultProj } = resolveActiveScopeDefaults(
+        scopedInput,
+        sessionCtx,
+        effectiveNetwork
     )
     const nextConfig: typeof DEFAULT_BRIEFING_CONFIG = {
         commitCount: briefingConfig.commitCount,
@@ -301,37 +284,11 @@ export function resolveActiveBriefingConfig(
     if (!hasSessionOverride) {
         activeBriefingConfigCache.set(briefingConfig, {
             roots: allowedIoRoots,
+            network: effectiveNetwork,
             resolved: nextConfig,
         })
     }
     return nextConfig
-}
-
-/** Wrap `server.close` and `server.server.onclose` so non-HTTP `stdio` subscriptions release on close. */
-export function attachStdioCloseCleanup(
-    server: Parameters<typeof globalSubscriptionManager.registerServer>[1] & {
-        close?: () => Promise<void>
-        server?: { onclose?: (() => void) | undefined }
-    }
-): void {
-    const unregister = (): void => {
-        globalSubscriptionManager.unregisterServerIfMatch('stdio', server)
-    }
-    if (typeof server.close === 'function') {
-        const boundClose = server.close.bind(server)
-        server.close = async () => {
-            unregister()
-            return boundClose()
-        }
-    }
-    const inner = server.server
-    if (inner !== undefined && typeof inner === 'object') {
-        const prevOnClose = inner.onclose
-        inner.onclose = () => {
-            unregister()
-            prevOnClose?.()
-        }
-    }
 }
 
 /**
@@ -362,6 +319,12 @@ export function syncLiveHandlerConfig(
     if (target.projectRegistry !== liveBriefing.projectRegistry) {
         target.projectRegistry = liveBriefing.projectRegistry
     }
+    const dbScope = target.runtime?.dbScopeConfig
+    if (dbScope !== null && dbScope !== undefined) {
+        dbScope.defaultProjectNumber = liveBriefing.defaultProjectNumber
+        dbScope.defaultWorkspaceId = liveBriefing.defaultWorkspaceId
+        dbScope.projectRegistry = liveBriefing.projectRegistry
+    }
 }
 
 /**
@@ -389,7 +352,9 @@ export function createResourceReadHandler(
         // receives `runtime` separately and consults sticky session state only for unscoped reads.
         const baseBriefing = resolveActiveBriefingConfig(
             currentConfig.briefingConfig,
-            allowedIoRoots
+            allowedIoRoots,
+            undefined,
+            options.transport === 'http' || runtime.networkTransport
         )
         const activeBriefingConfig =
             options.instructionLevel !== undefined

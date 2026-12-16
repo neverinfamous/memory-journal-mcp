@@ -1,0 +1,428 @@
+import { execFileSync } from 'node:child_process'
+import * as crypto from 'node:crypto'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { getRequiredScope } from '../../src/auth/scope-map.js'
+import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
+import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } from '../../src/filtering/tool-filter.js'
+import {
+    computeOutcomeWeight,
+    evaluateGitAuditTrust,
+    type GitAncestrySnapshot,
+} from '../../src/handlers/tools/audit-trust-scoring.js'
+import { getGitTools } from '../../src/handlers/tools/git.js'
+import type { ToolContext } from '../../src/types/index.js'
+
+function gitExec(cwd: string, args: string[]): string {
+    return execFileSync('git', args, {
+        cwd,
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+    }).trim()
+}
+
+describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => {
+    let tempDir: string
+    let repoDir: string
+    let db: DatabaseAdapter
+    let context: ToolContext
+
+    beforeEach(async () => {
+        tempDir = path.join(os.tmpdir(), `mj-audit-trust-${crypto.randomUUID()}`)
+        repoDir = path.join(tempDir, 'sample-repo')
+        fs.mkdirSync(path.join(repoDir, 'src', 'auth'), { recursive: true })
+        fs.mkdirSync(path.join(repoDir, 'src', 'db'), { recursive: true })
+
+        gitExec(repoDir, ['init'])
+        gitExec(repoDir, ['config', 'user.name', 'Test'])
+        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
+
+        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Sample\n')
+        fs.writeFileSync(
+            path.join(repoDir, 'src', 'auth', 'login.ts'),
+            'export const a = 1\nexport const b = 2\nexport const c = 3\nexport const d = 4\n'
+        )
+        fs.writeFileSync(path.join(repoDir, 'src', 'db', 'store.ts'), 'export const s = 1\n')
+        gitExec(repoDir, ['add', '.'])
+        gitExec(repoDir, ['commit', '-m', 'feat: initial commit'])
+
+        db = new DatabaseAdapter(path.join(tempDir, 'journal.db'))
+        await db.initialize()
+        context = {
+            db,
+            config: {
+                defaultWorkspaceId: 'sample-repo',
+                defaultProjectNumber: 5,
+                projectRegistry: {
+                    'sample-repo': {
+                        path: repoDir,
+                        project_number: 5,
+                        audit_profile: ['doc-audit', 'briefing-audit'],
+                    },
+                    'remote-only': {
+                        path: path.join(tempDir, 'missing-dir'),
+                        project_number: 9,
+                    },
+                },
+            },
+        }
+    })
+
+    afterEach(() => {
+        db.close()
+        fs.rmSync(tempDir, { recursive: true, force: true })
+    })
+
+    it('enforces OAuth scope (SCOPES.WRITE) and readonly filter blocking on record_audit_run', () => {
+        expect(getRequiredScope('record_audit_run')).toBe('write')
+        expect(getRequiredScope('get_audit_trust')).toBe('read')
+        expect(getRequiredScope('list_audit_runs')).toBe('read')
+
+        expect(isToolVisibleForFilter('record_audit_run', false, 'readonly')).toBe(false)
+        expect(isToolVisibleForFilter('get_audit_trust', true, 'readonly')).toBe(true)
+        expect(isToolVisibleForFilter('list_audit_runs', true, 'readonly')).toBe(true)
+        expect(isFilterEffectivelyReadOnly(parseToolFilter('readonly'))).toBe(true)
+        expect(isFilterEffectivelyReadOnly(parseToolFilter('readonly,+record_audit_run'))).toBe(false)
+    })
+
+    it('enforces monotonic outcome weights without penalizing fixed_counts', () => {
+        const clean1Pass = computeOutcomeWeight({
+            outcome: 'passed',
+            passCount: 1,
+            openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+        })
+        const clean2Pass = computeOutcomeWeight({
+            outcome: 'converged',
+            passCount: 2,
+            openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+        })
+        const low1Pass = computeOutcomeWeight({
+            outcome: 'findings_open',
+            passCount: 1,
+            openCounts: { critical: 0, high: 0, moderate: 0, low: 3 },
+        })
+        const low2Pass = computeOutcomeWeight({
+            outcome: 'findings_open',
+            passCount: 2,
+            openCounts: { critical: 0, high: 0, moderate: 0, low: 1 },
+        })
+        const modOpen = computeOutcomeWeight({
+            outcome: 'findings_open',
+            passCount: 2,
+            openCounts: { critical: 0, high: 0, moderate: 1, low: 2 },
+        })
+        const highOpen = computeOutcomeWeight({
+            outcome: 'findings_open',
+            passCount: 2,
+            openCounts: { critical: 0, high: 1, moderate: 1, low: 2 },
+        })
+        const critOpen = computeOutcomeWeight({
+            outcome: 'findings_open',
+            passCount: 2,
+            openCounts: { critical: 1, high: 0, moderate: 0, low: 0 },
+        })
+
+        expect(clean2Pass.outcomeWeight).toBe(1.0)
+        expect(low2Pass.outcomeWeight).toBe(0.85)
+        expect(clean1Pass.outcomeWeight).toBe(0.65)
+        expect(low1Pass.outcomeWeight).toBe(0.55)
+        expect(modOpen.outcomeWeight).toBe(0.45)
+        expect(highOpen.outcomeWeight).toBe(0.2)
+        expect(critOpen).toEqual({ outcomeWeight: 0, criticalBlocker: true })
+        expect(low1Pass.outcomeWeight).toBeLessThan(clean1Pass.outcomeWeight)
+        expect(low2Pass.outcomeWeight).toBeLessThan(clean2Pass.outcomeWeight)
+    })
+
+    it('rejects monotonic violations, scope mismatches, path traversal/UNC/ADS, and cross-workspace entry_id on record_audit_run', async () => {
+        const tools = getGitTools(context)
+        const recordTool = tools.find((t) => t.name === 'record_audit_run')!
+        const getTrustTool = tools.find((t) => t.name === 'get_audit_trust')!
+        const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+        // Converged with pass_count 1 -> VALIDATION_ERROR
+        const badPass = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'security',
+            head_sha: headSha.slice(0, 8),
+            pass_count: 1,
+            outcome: 'converged',
+        })) as { success: boolean; code?: string }
+        expect(badPass.success).toBe(false)
+        expect(badPass.code).toBe('VALIDATION_ERROR')
+
+        // Passed with open findings -> VALIDATION_ERROR
+        const badOpen = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'security',
+            head_sha: headSha,
+            pass_count: 2,
+            outcome: 'passed',
+            open_counts: { low: 1 },
+        })) as { success: boolean; code?: string }
+        expect(badOpen.success).toBe(false)
+        expect(badOpen.code).toBe('VALIDATION_ERROR')
+
+        // findings_open with 0 open findings -> VALIDATION_ERROR
+        const badZeroOpen = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'security',
+            head_sha: headSha,
+            pass_count: 1,
+            outcome: 'findings_open',
+        })) as { success: boolean; code?: string }
+        expect(badZeroOpen.success).toBe(false)
+        expect(badZeroOpen.code).toBe('VALIDATION_ERROR')
+
+        // Path traversal, UNC, ADS rejections
+        for (const badPath of ['../secret.ts', '//server/share', '\\\\server\\share', 'src/foo:ads', '/etc/passwd']) {
+            const res = (await recordTool.handler({
+                workspace_id: 'sample-repo',
+                project_number: 5,
+                audit_kind: 'security',
+                scope_paths: [badPath],
+                head_sha: headSha,
+                pass_count: 2,
+                outcome: 'converged',
+            })) as { success: boolean; code?: string }
+            expect(res.success).toBe(false)
+            expect(res.code).toBe('VALIDATION_ERROR')
+
+            const trustRes = (await getTrustTool.handler({
+                workspace_id: 'sample-repo',
+                paths: [badPath],
+            })) as { success: boolean; code?: string }
+            expect(trustRes.success).toBe(false)
+            expect(trustRes.code).toBe('VALIDATION_ERROR')
+        }
+
+        // Nonexistent git SHA -> VALIDATION_ERROR
+        const badSha = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'security',
+            head_sha: 'deadbeefdeadbeef',
+            pass_count: 2,
+            outcome: 'converged',
+        })) as { success: boolean; code?: string }
+        expect(badSha.success).toBe(false)
+        expect(badSha.code).toBe('VALIDATION_ERROR')
+    })
+
+    it('computes 0.25 baseline, 1.00 full convergence, domain-isolated decay, brand-new file 0% credit, rename tracking, scoped layering, and 0.00 critical blocker', async () => {
+        const tools = getGitTools(context)
+        const recordTool = tools.find((t) => t.name === 'record_audit_run')!
+        const getTrustTool = tools.find((t) => t.name === 'get_audit_trust')!
+        const listTool = tools.find((t) => t.name === 'list_audit_runs')!
+
+        // 0 runs -> 0.25 baseline
+        const baseline = (await getTrustTool.handler({ workspace_id: 'sample-repo' })) as {
+            success: boolean
+            trust_score: number
+        }
+        expect(baseline.success).toBe(true)
+        expect(baseline.trust_score).toBe(0.25)
+
+        // Record full convergence across Big Four + configured audit_profile (doc-audit, briefing-audit)
+        const sha0 = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        for (const kind of [
+            'code-quality',
+            'comments',
+            'performance',
+            'security',
+            'doc-audit',
+            'briefing-audit',
+        ]) {
+            const rec = (await recordTool.handler({
+                workspace_id: 'sample-repo',
+                project_number: 5,
+                audit_kind: kind,
+                head_sha: sha0.slice(0, 10),
+                pass_count: 2,
+                outcome: 'converged',
+                fixed_counts: { high: 3, moderate: 2 },
+            })) as { success: boolean; run?: { head_sha: string } }
+            expect(rec.success).toBe(true)
+            expect(rec.run?.head_sha).toBe(sha0)
+        }
+
+        const converged = (await getTrustTool.handler({ workspace_id: 'sample-repo' })) as {
+            success: boolean
+            trust_score: number
+            drifted_files_count: number
+        }
+        expect(converged.trust_score).toBe(1.0)
+        expect(converged.drifted_files_count).toBe(0)
+
+        // Non-semantic docs commit decays doc-audit (1 commit -> 75%) WITHOUT decaying code audits on src/auth/login.ts
+        fs.writeFileSync(path.join(repoDir, 'README.md'), '# Sample v2\n')
+        gitExec(repoDir, ['add', 'README.md'])
+        gitExec(repoDir, ['commit', '-m', 'docs: update readme'])
+
+        const afterDocs = (await getTrustTool.handler({
+            workspace_id: 'sample-repo',
+            paths: ['src/auth/login.ts'],
+        })) as {
+            trust_score: number
+            core_score: number
+            supplementary_score: number
+        }
+        expect(afterDocs.core_score).toBe(0.55)
+        // doc-audit (0.10 * 0.75 = 0.075) + briefing-audit (0.10 * 1.0 = 0.10) = 0.175
+        expect(afterDocs.supplementary_score).toBe(0.175)
+        expect(afterDocs.trust_score).toBe(0.98)
+
+        // Brand-new file added after sha0 receives 0% credit from older runs -> 0.25 baseline!
+        fs.writeFileSync(path.join(repoDir, 'src', 'db', 'brand-new.ts'), 'export const n = 1\n')
+        gitExec(repoDir, ['add', 'src/db/brand-new.ts'])
+        gitExec(repoDir, ['commit', '-m', 'feat(db): add brand-new module'])
+
+        const newFileTrust = (await getTrustTool.handler({
+            workspace_id: 'sample-repo',
+            paths: ['src/db/brand-new.ts'],
+        })) as { trust_score: number }
+        expect(newFileTrust.trust_score).toBe(0.25)
+
+        // Rename src/auth/login.ts -> src/auth/session.ts (1 semantic commit -> 75% core freshness, NOT 0% new-file!)
+        gitExec(repoDir, ['mv', 'src/auth/login.ts', 'src/auth/session.ts'])
+        fs.appendFileSync(path.join(repoDir, 'src', 'auth', 'session.ts'), 'export const v2 = 2\n')
+        gitExec(repoDir, ['add', '-A'])
+        gitExec(repoDir, ['commit', '-m', 'refactor(auth): rename login to session'])
+
+        const renamedTrust = (await getTrustTool.handler({
+            workspace_id: 'sample-repo',
+            paths: ['src/auth/session.ts'],
+        })) as { core_score: number; trust_score: number }
+        // 0.55 * 0.75 = 0.4125
+        expect(renamedTrust.core_score).toBe(0.4125)
+        expect(renamedTrust.trust_score).toBeGreaterThan(0.8)
+
+        // Scoped ['src/auth'] security audit layers over older ['*'] without erasing ['*'] on src/db/store.ts!
+        // First add 1 semantic edit to src/db/store.ts so store.ts is at 75% (1 commit)
+        fs.appendFileSync(path.join(repoDir, 'src', 'db', 'store.ts'), 'export const s2 = 2\n')
+        gitExec(repoDir, ['add', 'src/db/store.ts'])
+        gitExec(repoDir, ['commit', '-m', 'feat(db): extend store'])
+
+        const headAfterAuth = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'security',
+            scope_paths: ['src/auth'],
+            head_sha: headAfterAuth,
+            pass_count: 2,
+            outcome: 'converged',
+        })
+
+        const authVsDb = (await getTrustTool.handler({
+            workspace_id: 'sample-repo',
+            paths: ['src/auth/session.ts', 'src/db/store.ts'],
+        })) as { file_scores: { path: string; trust_score: number }[] }
+        const authScore = authVsDb.file_scores.find((f) => f.path === 'src/auth/session.ts')?.trust_score ?? 0
+        const dbScore = authVsDb.file_scores.find((f) => f.path === 'src/db/store.ts')?.trust_score ?? 0
+        expect(authScore).toBeGreaterThan(dbScore)
+
+        // Open Critical finding on ['src/auth'] forces src/auth/session.ts to 0.00 while src/db/store.ts stays > 0!
+        await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'security',
+            scope_paths: ['src/auth'],
+            head_sha: headAfterAuth,
+            pass_count: 1,
+            outcome: 'findings_open',
+            open_counts: { critical: 1 },
+        })
+        const critAuth = (await getTrustTool.handler({
+            workspace_id: 'sample-repo',
+            paths: ['src/auth/session.ts'],
+        })) as { trust_score: number; critical_blocker: boolean }
+        expect(critAuth.critical_blocker).toBe(true)
+        expect(critAuth.trust_score).toBe(0.0)
+
+        const unaffectedDb = (await getTrustTool.handler({
+            workspace_id: 'sample-repo',
+            paths: ['src/db/store.ts'],
+        })) as { trust_score: number; critical_blocker: boolean }
+        expect(unaffectedDb.critical_blocker).toBe(false)
+        expect(unaffectedDb.trust_score).toBeGreaterThan(0.5)
+
+        const listed = (await listTool.handler({
+            workspace_id: 'sample-repo',
+            audit_kind: 'security',
+        })) as { success: boolean; total: number }
+        expect(listed.success).toBe(true)
+        expect(listed.total).toBe(3)
+    })
+
+    it('fails closed to 0% freshness on isFilesTruncated or head_sha outside 501-commit window and suppresses CWD on networkTransport', async () => {
+        const sha = 'f'.repeat(40)
+        const run = db.recordAuditRun({
+            workspaceId: 'remote-only',
+            projectNumber: 9,
+            auditKind: 'security',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha: sha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        // Synthetic truncated commit between HEAD and run.headSha -> 0% core freshness
+        const truncatedSnapshot: GitAncestrySnapshot = {
+            headSha: 'e'.repeat(40),
+            commits: [
+                {
+                    sha: 'e'.repeat(40),
+                    subject: 'feat: huge commit',
+                    nonSemantic: false,
+                    files: [{ file: 'src/other.ts' }],
+                    isFilesTruncated: true,
+                },
+                {
+                    sha,
+                    subject: 'chore: base',
+                    nonSemantic: true,
+                    files: [],
+                    isFilesTruncated: false,
+                },
+            ],
+            headTreeFiles: new Set(['src/a.ts']),
+            treeBySha: new Map([
+                ['e'.repeat(40), new Set(['src/a.ts'])],
+                [sha, new Set(['src/a.ts'])],
+            ]),
+        }
+        const evalTrunc = evaluateGitAuditTrust({
+            runs: [run],
+            snapshot: truncatedSnapshot,
+        })
+        expect(evalTrunc.coreScore).toBe(0)
+        expect(evalTrunc.trustScore).toBe(0.25)
+
+        // networkTransport === true with no local git repo -> db_only fallback (never touches process.cwd())
+        const netContext: ToolContext = {
+            db,
+            config: {
+                ...context.config,
+                runtime: { networkTransport: true } as NonNullable<ToolContext['config']>['runtime'],
+            },
+        }
+        const getTrustNet = getGitTools(netContext).find((t) => t.name === 'get_audit_trust')!
+        const dbOnlyRes = (await getTrustNet.handler({ workspace_id: 'remote-only' })) as {
+            success: boolean
+            mode: string
+            git_available: boolean
+            trust_score: number
+        }
+        expect(dbOnlyRes.success).toBe(true)
+        expect(dbOnlyRes.mode).toBe('db_only')
+        expect(dbOnlyRes.git_available).toBe(false)
+        expect(dbOnlyRes.trust_score).toBe(0.25)
+    })
+})

@@ -2,7 +2,7 @@
  * Memory Journal MCP Server - Resource Handlers
  *
  * Barrel file composing resource definitions from sub-modules.
- * Exports all MCP resources with annotations following MCP 2025-11-25 spec.
+ * Exports all MCP resources with annotations following the MCP spec.
  */
 
 import type { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
@@ -13,32 +13,46 @@ import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
 
-// Re-export shared types
 export { getBaseUri } from './shared.js'
 export type { ResourceContext, ResourceResult, InternalResourceDef } from './shared.js'
 
 import { getCoreResourceDefinitions } from './core/index.js'
 import { getDynamicGraphResourceDefinitions } from './graph.js'
-import { getRepoMapResourceDefinitions } from './repo-map/index.js'
+import { getRepoMapResourceDefinitions, parseRepoMapQueryOptions } from './repo-map/index.js'
 import { getGitHubResourceDefinitions } from './github.js'
 import { getTemplateResourceDefinitions } from './templates.js'
 import { getAgentContextResource, getAgentIdResource } from './core/agent-context.js'
-import { enforceTeamResourceRbac, getTeamResourceDefinitions } from './team.js'
+import {
+    enforceTeamSubscriptionRbacOrThrow,
+    getTeamResourceDefinitions,
+} from './team.js'
 import { getHelpResourceDefinitions } from './help.js'
+import { validateSubscriptionTemplateParam } from './help-schema-params.js'
 import { getInsightResourceDefinitions } from './insights.js'
 import { getStalenessResourceDefinitions } from './staleness.js'
 import { getToolsCatalogResourceDefinitions } from './tools-catalog.js'
 import {
+    buildRestrictedProjectSlugChecker,
     getBaseUri,
-    resourceWorkspace,
+    parseAllowedResourceQuery,
+    parsePinSessionOption,
     type BriefingConfig,
     type InternalResourceDef,
-    type ResourceContext,
     type ResourceResult,
 } from './shared.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { ResourceNotFoundError } from '../../types/errors.js'
+import { decodeResourceRepoSegment, hasRawUriTraversalSegments } from '../../audit/audit-line-parser.js'
+import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import { getAuditResourceDef } from '../../audit/index.js'
+import { validateAuditResourceQueryParams } from '../../audit/audit-resource.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
+import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { sanitizeScopeConfigForNetwork } from '../../utils/workspace-resolver.js'
+import {
+    hasInvalidRepoPathSegments,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../utils/workspace-registry-paths.js'
 
 const templateRegexCache = new Map<string, RegExp>()
 
@@ -98,9 +112,7 @@ export function getResources(): object[] {
     return cachedPublicResources
 }
 
-/**
- * Check if a result is a ResourceResult with annotations
- */
+/** Check if a result is a ResourceResult wrapper object (`data !== undefined`). */
 function isResourceResult(result: unknown): result is ResourceResult {
     return isRecord(result) && result['data'] !== undefined
 }
@@ -129,7 +141,15 @@ export async function readResource(
             'Resource URI exceeds maximum length of 8192 bytes'
         )
     }
+    if (hasRawUriTraversalSegments(uri)) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid resource URI path segments'
+        )
+    }
     const { all: resources, exactMap, templates } = getAllResourceDefinitions(runtime)
+    const safeBriefingConfig = sanitizeScopeConfigForNetwork(briefingConfig, runtime)
     const context = {
         db,
         teamDb,
@@ -137,7 +157,8 @@ export async function readResource(
         teamVectorManager,
         filterConfig,
         github,
-        briefingConfig,
+        briefingConfig: safeBriefingConfig,
+        isRestrictedNetworkProjectSlug: buildRestrictedProjectSlugChecker(briefingConfig, runtime),
         runtime,
         resourceCount: resources.length,
     }
@@ -145,36 +166,13 @@ export async function readResource(
     // Strip query parameters for matching, but pass full URI to handler
     const baseUri = getBaseUri(uri)
 
-    // Check for exact match first (using base URI without query params)
-    const exactMatch = exactMap.get(baseUri)
-    if (exactMatch) {
-        // Authorization Hook: Enforce scope if auth context exists
-        enforceAccessBoundary(baseUri, 'resource', exactMatch.capabilities, runtime?.auditLogger)
+    const matched =
+        exactMap.get(baseUri) ??
+        templates.find((resource) => getTemplateRegex(resource.uri).test(baseUri))
+    if (matched !== undefined) {
+        enforceAccessBoundary(baseUri, 'resource', matched.capabilities, runtime?.auditLogger)
 
-        // Pass full URI (with query params) to handler so it can parse them
-        const result = await Promise.resolve(exactMatch.handler(uri, context))
-        if (isResourceResult(result)) {
-            return {
-                data: result.data,
-                ...(result.mimeType !== undefined ? { mimeType: result.mimeType } : {}),
-                annotations: result.annotations,
-            }
-        }
-        return { data: result }
-    }
-
-    // Check for template matches (also use base URI)
-    const templateMatch = templates.find((resource) => getTemplateRegex(resource.uri).test(baseUri))
-    if (templateMatch !== undefined) {
-        // Authorization Hook: Enforce scope if auth context exists
-        enforceAccessBoundary(
-            baseUri,
-            'resource',
-            templateMatch.capabilities,
-            runtime?.auditLogger
-        )
-
-        const result = await Promise.resolve(templateMatch.handler(uri, context))
+        const result = await Promise.resolve(matched.handler(uri, context))
         if (isResourceResult(result)) {
             return {
                 data: result.data,
@@ -233,7 +231,6 @@ function generateResourceAliases(resources: InternalResourceDef[]): InternalReso
                 ...canonical,
                 uri: aliasUri,
                 name: aliasName,
-                // Delegate to canonical handler with caller's URI so bare aliases resolve context without forcing `/default`
                 handler: (uri, context) => canonical.handler(uri, context),
             })
         }
@@ -278,6 +275,101 @@ function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet 
     return indexed
 }
 
+const NUMERIC_SUBSCRIPTION_PARAMS = new Set(['number', 'issue_number', 'pr_number', 'project_number'])
+const SUB_AGENT_CTX_QUERY_KEYS = new Set(['session_id', 'pin_session'])
+const SUB_GRAPH_QUERY_KEYS = new Set(['days', 'limit'])
+const EMPTY_SUB_QUERY_KEYS = new Set<string>()
+
+function validateSubscriptionTemplateMatch(uriTemplate: string, match: RegExpExecArray): void {
+    const paramNames = Array.from(uriTemplate.matchAll(/\{([^}]+)\}/g), (m) =>
+        (m[1] ?? '').replace(/^\+/, '')
+    )
+    for (let idx = 0; idx < paramNames.length; idx += 1) {
+        const paramName = paramNames[idx] ?? ''
+        const rawGroup = match[idx + 1]
+        const decoded = decodeResourceRepoSegment(rawGroup)
+        if (
+            decoded === null ||
+            decoded === undefined ||
+            decoded.length > MAX_WORKSPACE_ID_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(decoded) ||
+            isForbiddenProjectKey(decoded)
+        ) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid resource subscription URI parameter')
+        }
+        if (paramName === 'repo' && (decoded.trim() === '*' || hasInvalidRepoPathSegments(decoded))) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid repository path in resource subscription URI')
+        }
+        validateSubscriptionTemplateParam(uriTemplate, paramName, decoded)
+        if (
+            NUMERIC_SUBSCRIPTION_PARAMS.has(paramName) &&
+            (rawGroup === undefined ||
+                !/^[1-9]\d*$/.test(rawGroup) ||
+                parseCanonicalPositiveInt(rawGroup) === undefined)
+        ) {
+            throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Invalid numeric '${paramName}' in resource subscription URI`)
+        }
+    }
+}
+
+function validateSubscriptionQueryParams(uri: string, baseUri: string): void {
+    if (
+        (baseUri === 'memory://help' || baseUri.startsWith('memory://help/') || baseUri === 'memory://tools') &&
+        (uri.includes('?') || uri.includes('#'))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'memory://help resources do not accept query parameters or fragments'
+        )
+    }
+    if (!uri.includes('?')) return
+    if (baseUri === 'memory://briefing' || baseUri === 'memory://journal/briefing' || baseUri.startsWith('memory://briefing/')) {
+        parsePinSessionOption(uri)
+        return
+    }
+    if (
+        baseUri === 'memory://agent-context' ||
+        baseUri === 'memory://agent-id' ||
+        baseUri === 'memory://journal/agent-context' ||
+        baseUri === 'memory://journal/agent-id' ||
+        baseUri.startsWith('memory://agent-context/') ||
+        baseUri.startsWith('memory://agent-id/')
+    ) {
+        parsePinSessionOption(uri, SUB_AGENT_CTX_QUERY_KEYS, 'memory://agent-context')
+        return
+    }
+    if (baseUri === 'memory://graph' || baseUri === 'memory://journal/graph' || baseUri.startsWith('memory://graph/')) {
+        const p = parseAllowedResourceQuery(uri, SUB_GRAPH_QUERY_KEYS, 'memory://graph')
+        const rawDays = p.get('days')
+        const rawLimit = p.get('limit')
+        if (rawDays !== null) {
+            const d = parseCanonicalPositiveInt(rawDays)
+            if (d === undefined || d < 1 || d > 90) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid 'days' query parameter for memory://graph")
+        }
+        if (rawLimit !== null) {
+            const l = parseCanonicalPositiveInt(rawLimit)
+            if (l === undefined || l < 1 || l > 100) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid 'limit' query parameter for memory://graph")
+        }
+        return
+    }
+    if (baseUri === 'memory://repo-map' || baseUri === 'memory://journal/repo-map' || baseUri.startsWith('memory://repo-map/')) {
+        parseRepoMapQueryOptions(uri)
+        return
+    }
+    if (baseUri === 'memory://audit') {
+        try {
+            validateAuditResourceQueryParams(uri)
+        } catch (err: unknown) {
+            if (err instanceof ValidationError) {
+                throw new ProtocolError(ProtocolErrorCode.InvalidParams, err.message)
+            }
+            throw err
+        }
+        return
+    }
+    parseAllowedResourceQuery(uri, EMPTY_SUB_QUERY_KEYS, baseUri)
+}
+
 /**
  * Validates whether the current request is authorized to subscribe to a resource.
  * Throws an error if the URI is not found or the user lacks the required scope.
@@ -285,7 +377,7 @@ function getAllResourceDefinitions(runtime?: ServerRuntime): IndexedResourceSet 
 export function validateResourceSubscription(
     uri: string,
     runtime?: ServerRuntime,
-    teamDb?: IDatabaseAdapter,
+    teamDb?: IDatabaseAdapter | null,
     briefingConfig?: BriefingConfig
 ): void {
     if (Buffer.byteLength(uri, 'utf8') > 8192) {
@@ -294,40 +386,40 @@ export function validateResourceSubscription(
             'Resource URI exceeds maximum length of 8192 bytes'
         )
     }
+    if (hasRawUriTraversalSegments(uri)) {
+        enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Invalid resource URI path segments'
+        )
+    }
     const { exactMap, templates } = getAllResourceDefinitions(runtime)
     const baseUri = getBaseUri(uri)
 
-    const checkTeamSubscriptionRbac = (capabilities: InternalResourceDef['capabilities']): void => {
-        if (capabilities?.requiresTeamScope !== true || teamDb === undefined) return
-        const subCtx: ResourceContext = {
-            db: teamDb,
-            teamDb,
-            ...(briefingConfig !== undefined ? { briefingConfig } : {}),
-            ...(runtime !== undefined ? { runtime } : {}),
-        }
-        enforceTeamResourceRbac(subCtx, resourceWorkspace(subCtx))
-    }
-
     const exactMatch = exactMap.get(baseUri)
-    if (exactMatch) {
+    if (exactMatch && !exactMatch.uri.includes('{')) {
         enforceAccessBoundary(baseUri, 'resource', exactMatch.capabilities, runtime?.auditLogger)
-        checkTeamSubscriptionRbac(exactMatch.capabilities)
+        validateSubscriptionQueryParams(uri, baseUri)
+        enforceTeamSubscriptionRbacOrThrow(exactMatch.capabilities, teamDb, briefingConfig, runtime)
         return
     }
 
-    // Check for template matches
     for (const resource of templates) {
-        if (getTemplateRegex(resource.uri).test(baseUri)) {
+        const match = getTemplateRegex(resource.uri).exec(baseUri)
+        if (match !== null) {
             enforceAccessBoundary(
                 baseUri,
                 'resource',
                 resource.capabilities,
                 runtime?.auditLogger
             )
-            checkTeamSubscriptionRbac(resource.capabilities)
+            validateSubscriptionTemplateMatch(resource.uri, match)
+            validateSubscriptionQueryParams(uri, baseUri)
+            enforceTeamSubscriptionRbacOrThrow(resource.capabilities, teamDb, briefingConfig, runtime)
             return
         }
     }
 
+    enforceAccessBoundary(uri, 'resource', undefined, runtime?.auditLogger)
     throw new ResourceNotFoundError('Resource', uri)
 }

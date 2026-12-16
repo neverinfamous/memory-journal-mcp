@@ -6,6 +6,7 @@ import type {
     ToolHandlerConfig,
 } from '../../types/index.js'
 import type { CliCommandLike } from '../../utils/config-resolver.js'
+import type { ServerOptions } from '../../server/mcp-server/types.js'
 import { resolveProjectContext } from '../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
 import { ValidationError } from '../../types/errors.js'
@@ -14,6 +15,10 @@ import * as yaml from 'yaml'
 import type { BaseEntryOptionsSchema } from '../schemas.js'
 import { readBoundedCliInputFile, readPipedStdinWithTimeout } from './cli-input-reader.js'
 import { CliExitError, getCliCommandDb } from './db-core.js'
+import {
+    createNullProtoRecord,
+    sanitizeProtoSafeRecord,
+} from './entry-payload-parsers.js'
 import {
     UNKNOWN_RECORD_SCHEMA,
     applyCliEntryFlagAliases,
@@ -51,7 +56,14 @@ export interface EntryPayload {
 export async function getDb(
     options: BaseEntryOptionsSchema,
     command: CliCommandLike,
-    opts?: { throwOnExit?: boolean }
+    opts?: {
+        throwOnExit?: boolean
+        preResolved?: {
+            serverOptions: ServerOptions
+            dumpConfigPayload?: Record<string, unknown>
+            teamDb: string | undefined
+        }
+    }
 ): Promise<{ db: IDatabaseAdapter; config: ToolHandlerConfig }> {
     const { db, serverOptions } = await getCliCommandDb(options, command, opts)
     return { db, config: serverOptions }
@@ -75,23 +87,30 @@ export async function parseContent(options: HealedEntryOptions): Promise<string>
         if (stdinStr.trim().length > 0) {
             return stdinStr
         }
-    } else if (!process.env['CI'] && !process.env['NonInteractive']) {
+    } else if (
+        options.json !== true &&
+        process.stdout.isTTY &&
+        !process.env['CI'] &&
+        !process.env['NonInteractive']
+    ) {
         const p = await import('@clack/prompts')
-        p.intro('Interactive Entry Creation')
+        p.intro('Interactive Entry Creation', { output: process.stderr })
 
         const titlePrompt = await p.text({
             message: 'Title (optional):',
             placeholder: 'My entry title',
+            output: process.stderr,
         })
 
         if (p.isCancel(titlePrompt)) {
-            p.cancel('Operation cancelled.')
+            p.cancel('Operation cancelled.', { output: process.stderr })
             throw new CliExitError(0)
         }
 
         const contentPrompt = await p.text({
             message: 'Content (for multiline, use --file):',
             placeholder: 'Write your short journal entry here...',
+            output: process.stderr,
             validate: (value) => {
                 if (!value) return 'Content is required.'
                 return undefined
@@ -99,7 +118,7 @@ export async function parseContent(options: HealedEntryOptions): Promise<string>
         })
 
         if (p.isCancel(contentPrompt)) {
-            p.cancel('Operation cancelled.')
+            p.cancel('Operation cancelled.', { output: process.stderr })
             throw new CliExitError(0)
         }
 
@@ -107,7 +126,7 @@ export async function parseContent(options: HealedEntryOptions): Promise<string>
             options.title = titlePrompt
         }
 
-        p.outro('Proceeding with entry creation...')
+        p.outro('Proceeding with entry creation...', { output: process.stderr })
         return contentPrompt
     }
 
@@ -151,11 +170,11 @@ export function parseFrontmatter(rawContent: string): {
     const content = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent
     const openLen = content.startsWith('---\r\n') ? 5 : content.startsWith('---\n') ? 4 : 0
     if (openLen === 0) {
-        return { frontmatter: {}, body: rawContent }
+        return { frontmatter: createNullProtoRecord(), body: rawContent }
     }
     const closed = findFrontmatterClose(content, openLen)
     if (closed === null) {
-        return { frontmatter: {}, body: rawContent }
+        return { frontmatter: createNullProtoRecord(), body: rawContent }
     }
     const yamlStr = content.slice(openLen, closed.yamlEnd)
     if (Buffer.byteLength(yamlStr, 'utf8') > MAX_FRONTMATTER_BYTES) {
@@ -166,25 +185,37 @@ export function parseFrontmatter(rawContent: string): {
     const body = content.slice(closed.endOffset).trimStart()
     try {
         const parsed: unknown = yaml.parse(yamlStr, { maxAliasCount: 25 })
+        if (parsed === null || parsed === undefined) {
+            return { frontmatter: createNullProtoRecord(), body }
+        }
         const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(parsed)
-        return { frontmatter: parsedRec.success ? parsedRec.data : {}, body }
+        if (!parsedRec.success) {
+            return { frontmatter: createNullProtoRecord(), body: rawContent }
+        }
+        return { frontmatter: sanitizeProtoSafeRecord(parsedRec.data), body }
     } catch (err) {
         logger.debug('Frontmatter YAML parse failed; treating as body content', {
             module: 'CLIEntryPayload',
             error: err instanceof Error ? err.message : String(err),
         })
     }
-    return { frontmatter: {}, body: rawContent }
+    return { frontmatter: createNullProtoRecord(), body: rawContent }
 }
 
 export function parseRelatedTo(relatedToStr: unknown): number[] {
-    if (typeof relatedToStr !== 'string') return []
-    return relatedToStr
+    if (relatedToStr === undefined || relatedToStr === null) return []
+    if (typeof relatedToStr !== 'string') {
+        throw new ValidationError('Invalid --related-to value. Expected comma-separated positive integers.')
+    }
+    const trimmedAll = relatedToStr.trim()
+    if (trimmedAll === '') {
+        throw new ValidationError('Invalid --related-to value: cannot be blank.')
+    }
+    return trimmedAll
         .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((token) => {
-            if (!POSITIVE_INT_RE.test(token)) {
+        .map((s) => {
+            const token = s.trim()
+            if (token === '' || !POSITIVE_INT_RE.test(token)) {
                 throw new ValidationError(
                     `Invalid --related-to entry ID '${token}'. Expected positive integers separated by commas.`
                 )
@@ -233,21 +264,20 @@ export function parseRelationships(
 }
 
 export function parseMetadata(metadataFile: unknown): Record<string, unknown> {
-    if (typeof metadataFile !== 'string') return {}
+    if (typeof metadataFile !== 'string') return createNullProtoRecord()
     let parsed: unknown
     try {
         const str = readBoundedCliInputFile(metadataFile, '--metadata')
         parsed = JSON.parse(str)
     } catch (e) {
-        throw new Error(
-            `Failed to parse --metadata JSON: ${e instanceof Error ? e.message : String(e)}`,
-            { cause: e }
+        throw new ValidationError(
+            `Failed to parse --metadata JSON: ${e instanceof Error ? e.message : String(e)}`
         )
     }
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        return UNKNOWN_RECORD_SCHEMA.parse(parsed)
+        return sanitizeProtoSafeRecord(UNKNOWN_RECORD_SCHEMA.parse(parsed))
     }
-    throw new Error('Failed to parse --metadata JSON: expected a JSON object')
+    throw new ValidationError('Failed to parse --metadata JSON: expected a JSON object')
 }
 
 function resolvePayloadScope(
@@ -342,29 +372,47 @@ function normalizeEntryAnchor(rawPath: string, rawType?: unknown): { anchor_path
     return { anchor_path: normalizedPath, anchor_type: customType ?? (normalizedPath.includes('#') ? 'symbol' : 'file') }
 }
 
+function extractAnchorPathFromObject(rec: Record<string, unknown>): string | undefined {
+    for (const k of ANCHOR_PATH_KEYS) {
+        const v = rec[k]
+        if (typeof v === 'string' && v.trim().length > 0) {
+            return v
+        }
+    }
+    return undefined
+}
+
 function parseMetadataAnchors(
     raw: unknown
 ): { anchor_path: string; anchor_type: string }[] | undefined {
-    if (!Array.isArray(raw) || raw.length === 0) return undefined
+    if (raw === undefined || raw === null) return undefined
+    if (!Array.isArray(raw)) {
+        throw new ValidationError('Invalid metadata.anchors: expected an array of anchor strings or objects.')
+    }
+    if (raw.length === 0) return undefined
     const parsed: { anchor_path: string; anchor_type: string }[] = []
     for (const item of raw) {
         if (typeof item === 'string') {
-            if (item.trim().length > 0) parsed.push(normalizeEntryAnchor(item))
-        } else if (typeof item === 'object' && item !== null && !Array.isArray(item)) {
-            const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
-            if (!parsedRec.success) continue
-            const rec = parsedRec.data
-            let pathRaw: string | undefined
-            for (const k of ANCHOR_PATH_KEYS) {
-                const v = rec[k]
-                if (typeof v === 'string' && v.trim().length > 0) {
-                    pathRaw = v
-                    break
-                }
+            if (item.trim().length === 0) {
+                throw new ValidationError('Invalid metadata.anchors entry: anchor path cannot be blank.')
             }
-            const typeRaw = rec['anchor_type'] ?? rec['anchorType'] ?? rec['type']
-            if (pathRaw !== undefined) parsed.push(normalizeEntryAnchor(pathRaw, typeRaw))
+            parsed.push(normalizeEntryAnchor(item))
+            continue
         }
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+            throw new ValidationError('Invalid metadata.anchors entry: expected string or object.')
+        }
+        const parsedRec = UNKNOWN_RECORD_SCHEMA.safeParse(item)
+        if (!parsedRec.success) {
+            throw new ValidationError('Invalid metadata.anchors entry: malformed anchor object.')
+        }
+        const rec = parsedRec.data
+        const pathRaw = extractAnchorPathFromObject(rec)
+        if (pathRaw === undefined) {
+            throw new ValidationError('Invalid metadata.anchors entry: missing non-empty anchor path.')
+        }
+        const typeRaw = rec['anchor_type'] ?? rec['anchorType'] ?? rec['type']
+        parsed.push(normalizeEntryAnchor(pathRaw, typeRaw))
     }
     return parsed.length > 0 ? parsed : undefined
 }

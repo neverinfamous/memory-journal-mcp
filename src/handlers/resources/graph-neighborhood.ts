@@ -16,9 +16,11 @@ import { isFilterEffectivelyReadOnly } from '../../filtering/tool-filter.js'
 import { logger } from '../../utils/logger.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { fenceNonCanonicalRefOrKey, markUntrustedContent } from '../../utils/security-utils.js'
+import { filterRegistryForNetworkTransport } from '../../utils/project-registry-guards.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
 import {
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -62,17 +64,30 @@ function resolveGraphWorkspace(
     context: ResourceContext,
     repo: string | undefined
 ): { ws: string; unresolvedRepo?: string } {
-    if (repo === undefined || repo.trim() === '') return { ws: resourceWorkspace(context) }
+    if (repo === undefined) return { ws: resourceWorkspace(context) }
     const trimmed = repo.trim()
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (
+        repo.length > 255 ||
+        trimmed === '*' ||
+        isForbiddenProjectKey(repo) ||
+        hasInvalidRepoPathSegments(repo)
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://graph/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://graph/{+repo}.`
+                : repo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://graph/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://graph/{+repo}.`
         )
     }
-    const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = context.runtime?.networkTransport === true
+    const registry = filterRegistryForNetworkTransport(
+        context.briefingConfig?.projectRegistry ??
+            (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        context.briefingConfig?.allowedIoRoots
+    )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
     const numericTarget = /^#?(\d+)$/.exec(trimmed)
     const parsedNum =
@@ -82,10 +97,13 @@ function resolveGraphWorkspace(
         (parsedNum !== undefined ? uniqueWorkspaceForProject(parsedNum, registry) : undefined)
     if (matched !== undefined) return { ws: matched }
     if (trimmed.toLowerCase() === 'default') return { ws: 'default' }
-    const configuredDefaultWs = context.briefingConfig?.defaultWorkspaceId?.trim()
+    const rawConfiguredWs = context.briefingConfig?.defaultWorkspaceId
+    const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
+        rawConfiguredWs !== undefined &&
         configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
+        configuredDefaultWs !== '' &&
+        !isForbiddenProjectKey(rawConfiguredWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
         return { ws: configuredDefaultWs }
@@ -111,7 +129,7 @@ function renderNeighborhood(
         `${String(hood.nodes.length)} nodes · ${String(hood.edges.length)} edges (prioritized, newest first) · unlinked ${String(hood.unlinkedIds.length)}/${String(hood.recentEntries)} recent entries`,
     ]
     if (hood.edges.length > 0) {
-        // [INTENT] One block fence around all node labels instead of ~53 chars of wrapper per node.
+        // [INTENT] One block fence around all node labels instead of ~121 chars nonce-fenced (~55 chars static fallback) per node.
         const nodeLines = hood.nodes.map((n) => {
             const degree = degrees.get(n.id)
             const degreeText = degree !== undefined ? ` ↔${String(degree)}` : ''
@@ -164,7 +182,7 @@ export function buildGraphNeighborhoodMarkdown(
     const codemodeFullAccess = resolveHintCodemodeAccess(context)
     const { ws, unresolvedRepo } = resolveGraphWorkspace(context, repo)
     if (unresolvedRepo !== undefined) {
-        const safeRepo = sanitizeDisplayIdentifier(unresolvedRepo)
+        const safeRepo = sanitizeDisplayIdentifier(unresolvedRepo, 255)
         const listHint = resolveToolHintName(
             context.filterConfig,
             'list_projects',

@@ -184,7 +184,10 @@ export function isDummyToolAllowedByFilter(
     agentHealingEnabled: boolean,
     codemodeInternalFullAccess = false
 ): boolean {
-    if (!agentHealingEnabled || !DUMMY_HEALING_TOOL_NAMES.has(name)) {
+    if (
+        !agentHealingEnabled ||
+        (!DUMMY_HEALING_TOOL_NAMES.has(name) && projectAliasTarget(name) === undefined)
+    ) {
         return false
     }
     const info = resolveDummyTargetInfo(name)

@@ -16,6 +16,7 @@ import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { encodeCursor } from '../../../database/sqlite-adapter/entries/search/cursor.js'
 import { resolveWorkspaceId, resolveProjectContext } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
+import { READ_ONLY, WRITE } from '../../../utils/annotations.js'
 import {
     TEAM_DB_ERROR_RESPONSE,
     assertCanonicalFallbackToolAllowed,
@@ -36,7 +37,7 @@ import {
     TeamEntryDetailOutputSchema,
     TeamTagsListOutputSchema,
 } from './schemas.js'
-import { relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
+import { coerceIntString, relaxedNumber, StrictProjectNumberSchema, StrictWorkspaceIdSchema } from '../schemas.js'
 import { linkRequestedRelationships } from '../relationship-linking.js'
 import { applyAutoLinksForEntry } from '../core/create-entry-helpers.js'
 
@@ -48,12 +49,16 @@ const TeamListTagsSchemaMcp = z.object({
         .string()
         .optional()
         .describe('Optional workspace isolation identifier (e.g. "alpha").'),
+    limit: relaxedNumber()
+        .optional()
+        .describe('Optional maximum number of tags to return (1-5000, ordered by usage count descending).'),
 })
 
 const TeamListTagsSchema = z
     .object({
-        project_number: StrictProjectNumberSchema.optional(),
+        project_number: z.preprocess(coerceIntString, StrictProjectNumberSchema).optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
+        limit: z.preprocess(coerceIntString, z.number().int().min(1).max(5000)).optional(),
     })
     .strict()
 
@@ -84,7 +89,7 @@ function resolveTeamCreateScopeAndAuthor(
     const paired = pairStoredScope(
         resolved.workspaceId,
         input.project_number ?? resolved.projectNumber,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const wsId = paired.workspaceId ?? resolved.workspaceId
     const projectNumber = paired.projectNumber
@@ -156,7 +161,6 @@ async function executeTeamCreateEntry(
     }
     const { wsId, projectNumber, author } = scope
 
-    // Optional progress for long operations
     await sendProgress(context.progress, 0, 2, 'Creating team entry...')
     const [resolvedIssueUrl, resolvedAnchors] = await Promise.all([
         resolveIssueUrl(context, projectNumber, input.issue_number, input.issue_url, wsId),
@@ -189,8 +193,19 @@ async function executeTeamCreateEntry(
         })
     }
     teamDb.flushSave()
+    if (context.teamVectorManager !== undefined) {
+        await sendProgress(context.progress, 1, 2, 'Generating embeddings...')
+    }
     const indexStatus = await autoIndexEntry(context.teamVectorManager, teamDb, entry, wsId)
     triggerTeamNotifications(context)
+    await sendProgress(
+        context.progress,
+        2,
+        2,
+        context.teamVectorManager !== undefined
+            ? 'Team entry created successfully'
+            : 'Team entry created (Vector indexing disabled)'
+    )
 
     const warnings: string[] = [
         ...(indexStatus === 'failed'
@@ -208,8 +223,6 @@ async function executeTeamCreateEntry(
         ...(relationshipWarnings.length > 0 ? { relationshipWarnings } : {}),
     }
 }
-
-// Tool Definitions
 
 function executeTeamGetRecent(
     context: ToolContext,
@@ -285,7 +298,7 @@ function executeTeamListTags(
         input.project_number,
         context.config
     )
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const hasActiveRegistry = registry !== undefined && Object.keys(registry).length > 0
     const resolvedProject =
         resolveTeamProjectNumber(
@@ -300,7 +313,8 @@ function executeTeamListTags(
         )
     }
     const rawTags = teamDb.listTags(wsId, resolvedProject)
-    const tags = rawTags.map((t) => ({ name: t.name, count: t.usageCount }))
+    const limited = input.limit !== undefined ? rawTags.slice(0, input.limit) : rawTags
+    const tags = limited.map((t) => ({ name: t.name, count: t.usageCount }))
     return { success: true, tags, count: tags.length }
 }
 
@@ -322,12 +336,7 @@ function buildTeamEntryTool(context: ToolContext): ToolDefinition {
         group: 'team',
         inputSchema: TeamCreateEntrySchemaMcp,
         outputSchema: TeamCreateOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: false,
-        },
+        annotations: WRITE,
         handler: async (params: unknown) => {
             try {
                 if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -352,12 +361,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamGetEntryByIdSchemaMcp,
             outputSchema: TeamEntryDetailOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -374,12 +378,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamGetRecentSchemaMcp,
             outputSchema: TeamEntriesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -397,12 +396,7 @@ export function getTeamCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamListTagsSchemaMcp,
             outputSchema: TeamTagsListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

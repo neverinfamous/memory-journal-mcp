@@ -10,7 +10,10 @@
   "projectRegistry": {
     "my-repo": {
       "path": "/path/to/projects/my-repo",
-      "project_number": 1
+      "project_number": 1,
+      "audit_profile": [
+        "doc-audit"
+      ]
     },
     "other-repo": {
       "path": "/path/to/projects/other-repo",

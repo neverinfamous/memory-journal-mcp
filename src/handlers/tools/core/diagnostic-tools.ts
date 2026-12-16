@@ -7,6 +7,7 @@ import { MemoryJournalMcpError } from '../../../types/errors.js'
 import { MAX_CONTENT_LENGTH } from '../schemas.js'
 import { TestSimpleSchema, TestSimpleOutputSchema } from './schemas.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 /** Delay between steps of the `trigger_progress` demo tool. */
 const PROGRESS_DEMO_STEP_DELAY_MS = 500
@@ -108,7 +109,7 @@ function executeTestErrorHandling(params: unknown): Record<string, unknown> | Er
 
 /**
  * [BOUNDARY] Diagnostic and transport-verification tools (`test_simple`, `trigger_progress`,
- * `test_error_handling`) split from `core/tools.ts` to keep modules well below 500 lines.
+ * `test_error_handling`).
  */
 export function getDiagnosticTools(context: ToolContext): ToolDefinition[] {
     return [
@@ -119,12 +120,7 @@ export function getDiagnosticTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: TestSimpleSchema,
             outputSchema: TestSimpleOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     const input = TestSimpleSchema.parse(params ?? {})
@@ -146,12 +142,7 @@ export function getDiagnosticTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: TriggerProgressInputSchema,
             outputSchema: TriggerProgressOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeTriggerProgress(params, context),
         },
         {
@@ -162,12 +153,7 @@ export function getDiagnosticTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: TestErrorHandlingInputSchemaMcp,
             outputSchema: TestErrorHandlingOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeTestErrorHandling(params),
         },
     ]

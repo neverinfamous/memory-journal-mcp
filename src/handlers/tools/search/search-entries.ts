@@ -17,6 +17,7 @@ import {
 import { SearchEntriesSchema, SearchEntriesSchemaMcp } from './schemas.js'
 import { EntriesListOutputSchema } from '../schemas.js'
 import { runSemanticSearch } from './semantic-branch.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 type SearchEntriesInput = z.infer<typeof SearchEntriesSchema>
 type FtsSearchOptions = Parameters<typeof ftsSearch>[3]
@@ -177,7 +178,7 @@ function buildSearchEntriesContext(
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const includeTeam = resolveAuthorizedIncludeTeam(
         'search_entries',
@@ -299,12 +300,7 @@ export function getSearchEntriesTool(context: ToolContext): ToolDefinition[] {
             group: 'search',
             inputSchema: SearchEntriesSchemaMcp,
             outputSchema: EntriesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: async (params: unknown): Promise<Record<string, unknown>> => {
                 try {
                     const input = SearchEntriesSchema.parse(params ?? {})

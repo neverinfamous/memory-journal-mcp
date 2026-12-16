@@ -1,6 +1,5 @@
 /**
  * Structured JSON payload recovery for Code Mode.
- * Split out of extractAndRecoverJsonCode so each step stays under 80 lines.
  */
 
 import { safeJsonForJs } from './safe-json-js.js'

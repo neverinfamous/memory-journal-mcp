@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_READ } from '../../../utils/annotations.js'
 import { coerceIntString, relaxedNumber, MAX_QUERY_LIMIT } from '../schemas.js'
 import {
     GitHubIssuesListOutputSchema,
@@ -97,7 +98,6 @@ async function executeGetGitHubIssue(context: ToolContext, params: unknown): Pro
         )
         safeIssue.body = ensureBlockFenced(body)
 
-        // Collect comments fetched concurrently when requested
         let comments: { author: string; body: string; createdAt: string }[] | undefined
         if (commentsPromise !== undefined) {
             const commentsResult = await commentsPromise
@@ -161,8 +161,6 @@ const GetGitHubPrInputSchema = z.object({
     ...githubOwnerRepoParseFields,
     truncate_body: z.preprocess(coerceIntString, z.number().int().min(0).max(100000)).optional().default(800),
 }).strict()
-
-// Tool Definitions
 
 async function executeGetGitHubIssues(context: ToolContext, params: unknown): Promise<unknown> {
     try {
@@ -279,12 +277,7 @@ export function getGitHubReadTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: GetGitHubIssuesSchemaMcp,
             outputSchema: GitHubIssuesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: (params: unknown) => executeGetGitHubIssues(context, params),
         },
         {
@@ -295,12 +288,7 @@ export function getGitHubReadTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: GetGitHubIssuesSchemaMcp,
             outputSchema: GitHubPRsListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: (params: unknown) => executeGetGitHubPrs(context, params),
         },
         {
@@ -311,12 +299,7 @@ export function getGitHubReadTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: GetGitHubIssueSchemaMcp,
             outputSchema: GitHubIssueResultOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: (params: unknown) => executeGetGitHubIssue(context, params),
         },
         {
@@ -327,12 +310,7 @@ export function getGitHubReadTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: GetGitHubPrSchemaMcp,
             outputSchema: GitHubPRResultOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: (params: unknown) => executeGetGitHubPr(context, params),
         },
         createGitHubContextTool(context),

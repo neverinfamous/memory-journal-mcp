@@ -7,7 +7,7 @@ import { defineConfig } from 'vitest/config'
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const TESTS_DIR = path.join(ROOT_DIR, 'tests')
 const CHDIR_PATTERN = /\bprocess\.chdir\b/
-const ISOLATION_PATTERN = /\bvi\.(?:mock|doMock|resetModules)\b/
+const ISOLATION_PATTERN = /\bvi\.(?:mock|doMock|resetModules|stubGlobal|stubEnv)\b/
 
 const rawMaxWorkers = process.env['VITEST_MAX_WORKERS']?.trim() ?? ''
 const parsedMaxWorkers = /^[1-9]\d*$/.test(rawMaxWorkers) ? Number(rawMaxWorkers) : Number.NaN
@@ -70,7 +70,7 @@ export default defineConfig({
         globalSetup: ['./tests/global-teardown.ts'],
         coverage: {
             provider: 'v8',
-            reporter: ['text', 'text-summary', 'html', 'json-summary', 'lcov'],
+            reporter: ['text-summary', 'json-summary'],
             reportsDirectory: '.test-output/coverage',
             include: ['src/**/*.ts'],
             exclude: [

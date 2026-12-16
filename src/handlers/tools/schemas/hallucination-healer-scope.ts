@@ -11,7 +11,10 @@ import {
 import { findBestMatchingPathEntry } from '../../../utils/workspace-registry-match.js'
 import { uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
-import { getActiveProjectRegistry } from '../../../codemode/normalizers/generic-field-aliases.js'
+import {
+    getActiveProjectRegistry,
+    hasActiveProjectRegistry,
+} from '../../../codemode/worker/registry-state.js'
 import {
     PASSED_VALIDATION_ALIASES,
     FAILED_VALIDATION_ALIASES,
@@ -124,7 +127,9 @@ function createLazyRegistryGetter(
     if (projectRegistry !== undefined) loaded = true
     return () => {
         if (!loaded) {
-            cached = getActiveProjectRegistry() ?? loadProjectRegistryFromConfig()
+            cached = hasActiveProjectRegistry()
+                ? getActiveProjectRegistry()
+                : loadProjectRegistryFromConfig()
             loaded = true
         }
         return cached

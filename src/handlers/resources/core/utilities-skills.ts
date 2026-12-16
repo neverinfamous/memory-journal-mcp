@@ -18,7 +18,7 @@ import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
 
 export { assertOperatorPathNotSymlinkEscape, assertOperatorPathNotSymlinkEscapeAsync }
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
-import { sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
+import { parseAllowedResourceQuery, sliceUntrustedInline, withResourceTokenMeta } from '../shared.js'
 import { extractPreview } from './briefing/preview-helpers.js'
 
 const SKILL_EXCERPT_LENGTH = 160
@@ -47,6 +47,7 @@ interface CachedSkillEntry {
     skills: { name: string; path: string; excerpt: string; source: string }[]
     timestamp: number
 }
+// [INVARIANT] Cached entries stay unfenced so buildSkillsPayloadResult() applies per-request 128-bit fence nonces on read.
 const cachedSkillsMap = new Map<string, CachedSkillEntry>()
 const SKILLS_CACHE_TTL_MS = 5 * 60 * 1000
 const SKILLS_CACHE_MAX = 100
@@ -254,10 +255,13 @@ function buildSkillsPayloadResult(
     }
 }
 
+const EMPTY_SKILLS_QUERY_KEYS = new Set<string>()
+
 async function handleSkillsResource(
-    _uri: string,
+    uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
+    parseAllowedResourceQuery(uri, EMPTY_SKILLS_QUERY_KEYS, 'memory://skills')
     const rawUserSkillsDir = context.briefingConfig?.skillsDirPath ?? process.env['SKILLS_DIR_PATH']
     const trimmedUserSkillsDir = rawUserSkillsDir?.trim()
     const userSkillsDir = trimmedUserSkillsDir !== '' ? trimmedUserSkillsDir : undefined

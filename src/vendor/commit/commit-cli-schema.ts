@@ -65,10 +65,10 @@ export const cliSchema = z.object({
   help: z.boolean().default(false),
   impact: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0)),
   // [INTENT]: Kept in cliSchema for schema-extraction parity; runtime CLI normalizes `--trust` to `--confidence` before parsing.
-  trust: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0)).optional(),
-  confidence: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0)),
+  trust: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0).optional()),
+  confidence: z.preprocess(parseStrictScoreNumber, z.number().min(0.0).max(1.0).optional()),
   validation: z.preprocess((val) => {
-    if (val === undefined) return undefined;
+    if (val === undefined) return 'passed';
     if (typeof val === 'string') {
       const lower = val.toLowerCase();
       if (VALIDATION_PASSED_ALIASES.has(lower)) {
@@ -153,6 +153,12 @@ export const cliSchema = z.object({
     }
   }
 }).transform((data) => {
+  if (data.trust !== undefined) {
+    if (data.confidence === undefined) {
+      data.confidence = data.trust;
+    }
+    delete data.trust;
+  }
   if (data['journal-project'] !== undefined && !data.journal) {
     console.warn("⚠️ AUTONOMOUS HEALING: --journal-project provided without --journal flag. Automatically enabling --journal.");
     data.journal = true;

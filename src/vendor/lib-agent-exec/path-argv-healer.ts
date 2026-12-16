@@ -225,7 +225,7 @@ function healNeighborArg(args: string[], base: string, index: number, arg: strin
   const isNodeBuildTarget = isNodeTool && NODE_BUILD_DIR_RE.test(resolved);
   const candidatePath = (isNodeTool ? null : resolvePathWithDirectorySynonyms(resolved, isSearchOrListTool, cache, 0, cwd))
     ?? (isNodeTool ? null : resolveBuildSrcSwap(resolved, isSearchOrListTool, cache, cwd))
-    ?? (hadTrailingSlash || isNodeBuildTarget ? null : findNeighborFilePath(resolved, isSearchOrListTool, cache, cwd));
+    ?? ((hadTrailingSlash && !isSearchOrListTool) || isNodeBuildTarget ? null : findNeighborFilePath(resolved, isSearchOrListTool, cache, cwd));
   if (candidatePath === null || isDisallowedNodeHealTarget(base, candidatePath)) return false;
   const isDir = isDirectoryPath(candidatePath, cache);
   if (hadTrailingSlash && !isDir) return false;

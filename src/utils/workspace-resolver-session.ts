@@ -6,7 +6,12 @@
  */
 
 import { getRequestContext, type RequestContext } from './request-context.js'
-import { isForbiddenProjectKey, sameWorkspaceScope } from './workspace-registry-match.js'
+import {
+    isForbiddenProjectKey,
+    MAX_WORKSPACE_ID_LENGTH,
+    sameWorkspaceScope,
+} from './workspace-registry-match.js'
+export { MAX_WORKSPACE_ID_LENGTH }
 
 interface SessionProjectEntry {
     workspaceId?: string
@@ -69,10 +74,10 @@ export function setActiveSessionProject(
 ): void {
     if (runtime === null) return
 
-    const trimmedWs = typeof workspaceId === 'string' ? workspaceId.trim() : undefined
-    if (trimmedWs !== undefined && trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
+    if (typeof workspaceId === 'string' && isForbiddenProjectKey(workspaceId)) {
         return
     }
+    const trimmedWs = typeof workspaceId === 'string' ? workspaceId.trim() : undefined
     const validWs = trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined
     const clearProject = projectNumber === null
     const validProj =

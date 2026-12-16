@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "totalTools": 112,
-    "testedTools": 112,
+    "totalTools": 115,
+    "testedTools": 115,
     "missingTools": 0,
     "percentage": "100.00%"
   },
@@ -203,6 +203,12 @@
       "test-core-io.md",
       "test-tool-group-io-part1.md",
       "test-usability-io-part1.md"
+    ],
+    "get_audit_trust": [
+      "test-cm-readonly.md",
+      "test-git.md",
+      "test-tool-group-git-part3.md",
+      "test-usability-git-audit-trust.md"
     ],
     "get_commit_history": [
       "test-git.md",
@@ -452,6 +458,12 @@
       "test-tool-group-relationships-part1.md",
       "test-usability-relationships.md"
     ],
+    "list_audit_runs": [
+      "test-cm-readonly.md",
+      "test-git.md",
+      "test-tool-group-git-part3.md",
+      "test-usability-git-audit-trust.md"
+    ],
     "list_backups": [
       "test-cm-backup.md",
       "test-cm-error-matrix-part-2b.md",
@@ -584,6 +596,12 @@
       "test-seed.md",
       "test-tool-group-admin-part3.md",
       "test-usability-admin-vector.md"
+    ],
+    "record_audit_run": [
+      "test-cm-readonly.md",
+      "test-git.md",
+      "test-tool-group-git-part3.md",
+      "test-usability-git-audit-trust.md"
     ],
     "register_project": [
       "test-cm-admin-projects.md",

@@ -1,6 +1,5 @@
 /**
- * [INTENT] Extracted from `user-message-sections.ts` (file-size headroom): Config and Insights
- * row builders for the briefing user message.
+ * [INTENT] Config and Insights row builders for the briefing user message.
  */
 
 import { escapeCell } from '../../fencing-helpers.js'

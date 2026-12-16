@@ -1,6 +1,6 @@
 /**
- * Helpers extracted from `initializeDependencies` (startup auto-prune, vector managers,
- * tool filter resolution, digest seeding).
+ * Startup auto-prune, vector managers, tool filter resolution, and digest seeding
+ * helpers for `initializeDependencies`.
  */
 
 import { VectorSearchManager } from '../../vector/vector-search-manager/index.js'
@@ -18,7 +18,7 @@ export { resolveAutoPruneScope }
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import type { ToolFilterConfig } from '../../filtering/tool-filter.js'
 import { MemoryJournalMcpError } from '../../types/errors.js'
-import type { MaintenanceManager } from '../../utils/maintenance-lock.js'
+import type { MaintenanceManager, ServerRuntime } from '../../utils/maintenance-lock.js'
 import type { ServerOptions } from './types.js'
 import { schedulePostBootFormatUpgrade } from './vector-format-upgrade.js'
 
@@ -34,6 +34,7 @@ export async function runStartupAutoPrune(
         defaultWorkspaceId?: string
         defaultProjectNumber?: number
         projectRegistry?: ServerOptions['projectRegistry']
+        runtime?: ServerRuntime
     }
 ): Promise<void> {
     const hasAutoPrune =
@@ -49,7 +50,8 @@ export async function runStartupAutoPrune(
     const pruneScope = resolveAutoPruneScope(
         defaultWorkspaceId,
         defaultProjectNumber,
-        projectRegistry
+        projectRegistry,
+        scope?.runtime !== undefined ? { runtime: scope.runtime } : undefined
     )
     const pruneResult = await runAutoPrune(db, {
         archiveOlderThanDays: options.archiveOlderThanDays ?? 0,
@@ -403,7 +405,7 @@ export function resolveToolFilterConfig(options: ServerOptions): ToolFilterConfi
     if (!filterConfig) {
         const totalTools = getAllToolNames().length
         if (totalTools > 50) {
-            logger.warning(`CONTEXT BLOAT WARNING: ${totalTools} tools are being registered without a tool filter.`)
+            logger.warning(`CONTEXT BLOAT WARNING: ${String(totalTools)} tools are being registered without a tool filter.`)
             logger.warning(`  This may consume excessive context window in the LLM. Consider using '--tool-filter codemode' or '--tool-filter starter' to save tokens.`)
         }
     }
@@ -414,12 +416,16 @@ export function resolveToolFilterConfig(options: ServerOptions): ToolFilterConfi
  * Seed initial digest snapshot so first briefing read has analytics.
  * Skipped if a snapshot already exists (from a previous session).
  */
-export function seedInitialDigest(db: IDatabaseAdapter, options: ServerOptions): void {
+export function seedInitialDigest(
+    db: IDatabaseAdapter,
+    options: ServerOptions,
+    runtime?: ServerRuntime
+): void {
     try {
         const wsId = resolveWorkspaceId(
             options.defaultWorkspaceId,
             options.defaultProjectNumber,
-            options
+            runtime !== undefined ? { ...options, runtime } : options
         )
         const existingSnapshot = db.getLatestAnalyticsSnapshot('digest', wsId)
         if (!existingSnapshot) {

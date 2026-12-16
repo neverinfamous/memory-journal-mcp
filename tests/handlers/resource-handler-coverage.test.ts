@@ -59,9 +59,12 @@ describe('Resource Handler Coverage', () => {
     // ========================================================================
 
     describe('readResource - base URI parsing', () => {
-        it('should handle memory:// URIs with query parameters', async () => {
-            const result = await readResource('memory://recent?limit=5&format=brief', db)
+        it('should handle memory:// URIs with supported query parameters and reject unknown ones', async () => {
+            const result = await readResource('memory://briefing?pin_session=false', db)
             expect(result.data).toBeDefined()
+            await expect(readResource('memory://recent?limit=5&format=brief', db)).rejects.toThrow(
+                "Unknown 'limit' query parameter for memory://recent"
+            )
         })
 
         it('should throw for unknown resource URI', async () => {
@@ -171,11 +174,14 @@ describe('Resource Handler Coverage', () => {
     // handlers/resources/core.ts — recent with entry_type filter
     // ========================================================================
 
-    describe('core resources — recent with filters', () => {
-        it('should return recent entries with query params', async () => {
-            const result = await readResource('memory://recent?limit=3', db)
+    describe('core resources — recent rejects unsupported query params', () => {
+        it('should return recent entries for bare memory://recent and reject unsupported limit param', async () => {
+            const result = await readResource('memory://recent', db)
             const data = result.data as { entries: unknown[] }
             expect(data.entries).toBeDefined()
+            await expect(readResource('memory://recent?limit=3', db)).rejects.toThrow(
+                "Unknown 'limit' query parameter for memory://recent"
+            )
         })
     })
 
@@ -354,10 +360,10 @@ describe('Resource Handler Coverage', () => {
     describe('github resource traversal slug rejection', () => {
         it('rejects percent-encoded dot-segment slugs such as %2E%2E%2F%2E%2E', async () => {
             await expect(readResource('memory://github/status/%2E%2E%2F%2E%2E', db)).rejects.toThrow(
-                'Invalid repository name format'
+                /Invalid (?:resource URI path segments|repository name format)/
             )
             await expect(readResource('memory://github/status/..', db)).rejects.toThrow(
-                'Invalid repository name format'
+                /Invalid (?:resource URI path segments|repository name format)/
             )
         })
     })

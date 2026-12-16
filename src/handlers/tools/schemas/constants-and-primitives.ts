@@ -120,14 +120,14 @@ export const StrictProjectNumberSchema = z
         coerceIntString,
         z
             .number({
-                message:
+                error:
                     'Missing project_number. You MUST provide a valid project_number (e.g., 1) to associate this action with a specific project context.',
             })
             .int({
-                message: 'Invalid project_number. Expected a positive integer (e.g., 1).',
+                error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
             })
             .positive({
-                message: 'Invalid project_number. Expected a positive integer (e.g., 1).',
+                error: 'Invalid project_number. Expected a positive integer (e.g., 1).',
             })
     )
     .optional()
@@ -138,7 +138,7 @@ export const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodSt
         .string()
         .max(maxLen)
         .refine((v) => v.trim().length > 0, {
-            message: `${fieldName} cannot be empty or whitespace.`,
+            error: `${fieldName} cannot be empty or whitespace.`,
         })
 
 /** Strict non-empty, non-whitespace workspace identifier validator for handler boundaries. */
@@ -151,5 +151,5 @@ export const StrictTagNameSchema = z
     .min(1, 'Tag name cannot be empty or whitespace.')
     .max(MAX_TAG_LENGTH, `Tag name must be at most ${String(MAX_TAG_LENGTH)} characters.`)
     .refine((v) => !TAG_CONTROL_CHAR_RE.test(v), {
-        message: 'Tag names must not contain control characters',
+        error: 'Tag names must not contain control characters',
     })

@@ -1,6 +1,5 @@
 /**
- * Helpers extracted from `createServer`: tool handler config, HTTP transport config,
- * and shutdown utilities.
+ * Tool handler config, HTTP transport config, and shutdown utilities for `createServer`.
  */
 
 import { logger } from '../../utils/logger.js'
@@ -28,7 +27,7 @@ export function buildBaseToolConfig(
 
         allowedIoRoots,
         filterConfig,
-        authEnabled: Boolean(options.authToken ?? process.env['MCP_AUTH_TOKEN']),
+        authEnabled: Boolean((options.authToken ?? process.env['MCP_AUTH_TOKEN'])?.trim()),
         oauthEnabled: options.oauthEnabled,
         codemodeEnabled: true,
         codemodeInternalFullAccess: options.codemodeInternalFullAccess,

@@ -12,6 +12,7 @@ import {
     buildGitBaseArgs,
     streamGitRecords,
 } from '../../vendor/lib-git-history/git-runner.js'
+import { isValidExtendedRegex } from '../../vendor/lib-git-history/security-regex.js'
 import {
     parseGitRecord,
     processBatch,
@@ -83,12 +84,14 @@ function filterSortRawBatch(
                 Object.hasOwn(meta, 'impact') ? meta['impact'] : undefined,
                 0
             )
-            const trust = parseNumericMeta(
-                Object.hasOwn(meta, 'trust') ? meta['trust'] : undefined,
-                1
-            )
+            const rawTrust = Object.hasOwn(meta, 'trust')
+                ? meta['trust']
+                : Object.hasOwn(meta, 'confidence')
+                  ? meta['confidence']
+                  : undefined
+            const trust = parseNumericMeta(rawTrust, 1)
             const validation = Object.hasOwn(meta, 'validation') ? meta['validation'] : undefined
-            return impact >= 0.5 && (trust < 0.8 || validation === 'none')
+            return impact >= 0.5 && (trust < 0.8 || validation === 'failed')
         })
     }
     if (input.sortBy === 'impact') {
@@ -119,8 +122,8 @@ function applyCommitFilterSort(commits: CommitEntry[], input: FetchCommitsInput)
         processed = processed.filter((c) => {
             const meta = c.metadata
             const impact = parseNumericMeta(meta?.impact, 0)
-            const trust = parseNumericMeta(meta?.trust, 1)
-            return impact >= 0.5 && (trust < 0.8 || meta?.validation === 'none')
+            const trust = parseNumericMeta(meta?.trust ?? meta?.confidence, 1)
+            return impact >= 0.5 && (trust < 0.8 || meta?.validation === 'failed')
         })
     }
     if (input.sortBy === 'impact') {
@@ -172,9 +175,12 @@ export async function fetchCommits(
         grep: input.query,
         ...(input.summary === true ? { summary: true } : {}),
     }
-    const refName = input.ref || 'HEAD'
+    const refName = input.ref !== undefined && input.ref.length > 0 ? input.ref : 'HEAD'
     if (refName.trim().startsWith('-')) {
         throw new ValidationError('Invalid git ref: leading hyphen options are not allowed')
+    }
+    if (input.query !== undefined && input.query !== '' && !isValidExtendedRegex(input.query)) {
+        throw new ValidationError('Invalid regular expression in query parameter')
     }
     const gitArgs = [
         'log',

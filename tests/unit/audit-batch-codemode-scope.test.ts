@@ -96,7 +96,19 @@ describe('Batch & Code Mode Audit Scope Attribution', () => {
             )
         ).toEqual({ workspaceId: 'ws-a' })
 
-        // Top-level scope always takes precedence
+        // Top-level scope preserved when items omit or agree with top-level scope,
+        // while conflicting per-item scope suppresses decoy top-level attribution
+        expect(
+            extractAuditScopeFromArgs(
+                {
+                    workspace_id: 'top-ws',
+                    project_number: 42,
+                    entries: [{ content: '1' }, { workspace_id: 'top-ws', project_number: 42, content: '2' }],
+                },
+                undefined,
+                runtime
+            )
+        ).toEqual({ workspaceId: 'top-ws', projectNumber: 42 })
         expect(
             extractAuditScopeFromArgs(
                 {
@@ -107,7 +119,7 @@ describe('Batch & Code Mode Audit Scope Attribution', () => {
                 undefined,
                 runtime
             )
-        ).toEqual({ workspaceId: 'top-ws', projectNumber: 42 })
+        ).toEqual({})
 
         // Numeric batch_delete_entries items alias does not break extraction
         expect(

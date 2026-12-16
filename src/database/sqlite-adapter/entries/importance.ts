@@ -25,6 +25,8 @@ export const MAX_CAUSAL_SCORE_AT = 3
 export const RECENCY_WINDOW_DAYS = 90
 /** Baseline significance value when significance_type is set without a higher impact_score */
 export const SIGNIFICANCE_TYPE_BASELINE = 0.5
+/** Neutral baseline trust score assumed when mechanical gates pass with 0 recorded audits */
+export const DEFAULT_TRUST_BASELINE = 0.25
 
 export function buildStatsCteBody(
     seedCte?: { name: string; col: string },
@@ -153,7 +155,7 @@ export function buildImportanceSqlExpression(): string {
         + MIN(1.0, MAX(0.0, 1.0 - (julianday('now') - julianday(e.timestamp)) / ${String(RECENCY_WINDOW_DAYS)}.0)) * ${String(w.recency)}
     ) 
     * CASE COALESCE(ans.worst_status_rank, 3) WHEN 1 THEN 0.1 WHEN 2 THEN 0.8 ELSE 1.0 END
-    * (0.5 + COALESCE(e.trust_score, 0.5) + CASE e.validation_status WHEN 'passed' THEN 0.5 WHEN 'failed' THEN -0.4 ELSE 0.0 END)
+    * MAX(0.1, 0.65 + 1.15 * COALESCE(e.trust_score, ${String(DEFAULT_TRUST_BASELINE)}) + CASE e.validation_status WHEN 'failed' THEN -0.55 ELSE 0.0 END)
   ), 2)`
 }
 
@@ -185,9 +187,11 @@ function computeImportanceBreakdownAndScore(params: {
     const anchorMultiplier =
         params.worstStatusRank === 1 ? 0.1 : params.worstStatusRank === 2 ? 0.8 : 1.0
     const validationStatus = params.validationStatus ?? 'none'
-    const validationMultiplier =
-        validationStatus === 'passed' ? 0.5 : validationStatus === 'failed' ? -0.4 : 0.0
-    const trustMultiplier = 0.5 + (params.trustScore ?? 0.5) + validationMultiplier
+    const validationPenalty = validationStatus === 'failed' ? -0.55 : 0.0
+    const trustMultiplier = Math.max(
+        0.1,
+        0.65 + 1.15 * (params.trustScore ?? DEFAULT_TRUST_BASELINE) + validationPenalty
+    )
     const totalModifier = anchorMultiplier * trustMultiplier
 
     const w = IMPORTANCE_WEIGHTS
@@ -263,7 +267,8 @@ export function calculateImportance(
         impactScore: typeof row['impactScore'] === 'number' ? row['impactScore'] : 0.0,
         significanceType:
             typeof row['significanceType'] === 'string' ? row['significanceType'] : null,
-        trustScore: typeof row['trustScore'] === 'number' ? row['trustScore'] : 0.5,
+        trustScore:
+            typeof row['trustScore'] === 'number' ? row['trustScore'] : DEFAULT_TRUST_BASELINE,
         validationStatus:
             typeof row['validationStatus'] === 'string' ? row['validationStatus'] : 'none',
         timestamp: typeof row['timestamp'] === 'string' ? row['timestamp'] : '',
@@ -287,8 +292,18 @@ export function attachImportanceScoresToEntries(
 
     const { db } = context
     const scopeId = workspaceId !== undefined ? effectiveWorkspace(workspaceId) : 'scoped'
+    const firstWs = entries[0]?.workspaceId
+    const concreteWs =
+        workspaceId !== undefined && scopeId !== '*'
+            ? scopeId
+            : scopeId !== '*' &&
+                firstWs !== undefined &&
+                firstWs !== '' &&
+                entries.every((e) => e.workspaceId === firstWs)
+              ? firstWs
+              : undefined
     const validIds = entries.map((e) => e.id)
-    const relData = loadImportanceStats(db, validIds, scopeId !== '*')
+    const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
     const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
 
@@ -352,7 +367,8 @@ export function getImportanceScoresByIds(
     const relData = loadImportanceStats(
         db,
         scalarRows.map((r) => r.id),
-        scopeId !== '*'
+        scopeId !== '*',
+        scopeId !== '*' ? scopeId : undefined
     )
     const nowMs = Date.now()
     const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
@@ -384,7 +400,22 @@ export function getEntriesByIdsWithImportance(
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
     const validIds = Array.from(entriesMap.keys())
-    const relData = loadImportanceStats(db, validIds, scopeId !== '*')
+    let concreteWs: string | undefined = scopeId !== '*' ? scopeId : undefined
+    if (workspaceId === undefined) {
+        const firstEntry = entriesMap.values().next().value
+        const firstWs = firstEntry?.workspaceId
+        if (firstWs !== undefined && firstWs !== '') {
+            let allSame = true
+            for (const e of entriesMap.values()) {
+                if (e.workspaceId !== firstWs) {
+                    allSame = false
+                    break
+                }
+            }
+            if (allSame) concreteWs = firstWs
+        }
+    }
+    const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
     const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
 

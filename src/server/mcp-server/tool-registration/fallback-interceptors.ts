@@ -1,7 +1,7 @@
 import { wrapWithMetrics } from '../../../observability/index.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
 import type { ServerRuntime } from '../../../utils/maintenance-lock.js'
-import { ADMIN_PROMPT_NAMES, TEAM_PROMPT_NAMES } from '../../../auth/scope-map.js'
+import { ALL_KNOWN_PROMPT_NAMES } from '../../../auth/scope-map.js'
 import { AuthorizationError, PermissionError } from '../../../types/errors.js'
 import {
     DUMMY_HEALING_TOOL_NAMES,
@@ -27,6 +27,7 @@ import type { ToolFilterConfig, ToolRegistration, ToolHandlerConfig, ToolContext
 import type { PromptDefinition } from '../../registration.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { formatToolFailure } from './register-tools-helpers.js'
+import { sanitizeRegistryPathsForEgress } from '../../../handlers/tools/admin/project-registry-merge.js'
 import {
     formatSuccessPayload,
     formatTokenEstimatedError,
@@ -53,15 +54,17 @@ export function resolveKnownFallbackAuditName(
     if (matchingPrompt !== undefined) {
         return matchingPrompt.capabilities?.requiresAdminScope === true ||
             matchingPrompt.capabilities?.requiresTeamScope === true ||
-            TEAM_PROMPT_NAMES.has(matchingPrompt.name) ||
-            ADMIN_PROMPT_NAMES.has(matchingPrompt.name)
+            ALL_KNOWN_PROMPT_NAMES.has(matchingPrompt.name)
             ? matchingPrompt.name
             : 'get_prompt'
     }
     if (/^memory:\/\//i.test(requestedTool)) {
         return requestedTool
     }
-    if (DUMMY_HEALING_TOOL_NAMES.has(requestedTool)) {
+    if (
+        DUMMY_HEALING_TOOL_NAMES.has(requestedTool) ||
+        projectAliasTarget(requestedTool) !== undefined
+    ) {
         return requestedTool
     }
     return undefined
@@ -227,8 +230,13 @@ export async function dispatchKnownGroupFallbackTools(
     ) {
         const target = requestedTool === 'projects' ? 'list_projects' : projectAliasTarget(requestedTool)
         if (target !== undefined) {
-            const registry =
-                fallbackConfig.projectRegistry ?? loadProjectRegistryFromConfig() ?? {}
+            const rawRegistry =
+                resolveEffectiveProjectRegistry(
+                    fallbackConfig.projectRegistry,
+                    fallbackConfig.runtime,
+                    fallbackConfig.allowedIoRoots
+                ) ?? {}
+            const registry = sanitizeRegistryPathsForEgress(rawRegistry, fallbackConfig.runtime)
             if (target === 'get_project') {
                 return formatSuccessPayload(
                     resolveSingleProjectFromRegistry(registry, toolArgs, requestedTool)

@@ -15,6 +15,12 @@
  * avoiding loading entire telemetry logs into memory.
  */
 
+import * as path from 'node:path'
+import { getAuthContext } from '../auth/auth-context.js'
+import { hasScope, SCOPES } from '../auth/scopes.js'
+import { getGrantedAuthScopes } from '../auth/validation.js'
+import { redactHomePaths } from '../handlers/resources/core/briefing/preview-helpers.js'
+import { sanitizeDisplayIdentifier } from '../handlers/resources/fencing-helpers.js'
 import {
     parseAllowedResourceQuery,
     type InternalResourceDef,
@@ -39,40 +45,31 @@ import {
 
 const ALLOWED_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
 
-function parseAuditResourceQueryScope(
-    uri: string,
-    runtime?: object | null
-): {
-    workspaceId?: string
-    projectNumber?: number
-} {
+export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof extractAuditScopeFromUriDetails> {
     parseAllowedResourceQuery(uri, ALLOWED_AUDIT_QUERY_KEYS, 'memory://audit')
     const details = extractAuditScopeFromUriDetails(uri)
-    if (details.explicitBlankWorkspace === true) {
-        throw new ValidationError('Invalid workspace_id query parameter: must be non-empty.')
-    }
-    if (
-        (details.explicitInvalidProject && details.explicitZeroProject !== true) ||
-        details.explicitBlankProject === true
-    ) {
+    if (details.explicitBlankWorkspace === true || details.explicitInvalidWorkspace === true) {
         throw new ValidationError(
-            `Invalid project_number query parameter '${details.rawProjectParam ?? ''}': expected canonical non-negative integer.`
+            'Invalid workspace_id query parameter: must be a non-empty valid workspace identifier (max 255 characters).'
         )
     }
+    if (details.explicitInvalidProject && details.explicitZeroProject !== true) {
+        throw new ValidationError(
+            `Invalid project_number query parameter '${sanitizeDisplayIdentifier(details.rawProjectParam ?? '', 64)}': expected canonical non-negative integer.`
+        )
+    }
+    return details
+}
+
+function parseAuditResourceQueryScope(uri: string, runtime?: object | null): { workspaceId?: string; projectNumber?: number } {
+    const details = validateAuditResourceQueryParams(uri)
     const scopeFilter = applyActiveSessionScopeFallback(
-        details.scope,
-        undefined,
-        details.explicitWildcardWorkspace,
-        runtime,
-        details.explicitInvalidProject
+        details.scope, undefined, details.explicitWildcardWorkspace, runtime, details.explicitInvalidProject
     )
+    const proj = details.explicitZeroProject === true ? 0 : scopeFilter.projectNumber
     return {
         ...(scopeFilter.workspaceId !== undefined ? { workspaceId: scopeFilter.workspaceId } : {}),
-        ...(details.explicitZeroProject === true
-            ? { projectNumber: 0 }
-            : scopeFilter.projectNumber !== undefined
-              ? { projectNumber: scopeFilter.projectNumber }
-              : {}),
+        ...(proj !== undefined ? { projectNumber: proj } : {}),
     }
 }
 
@@ -354,6 +351,22 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     return parts.join('\n')
 }
 
+function sanitizeAuditLogPath(rawPath: string, runtime?: object | null): string {
+    if (rawPath === '' || rawPath === 'stderr') return rawPath
+    const isNetwork =
+        isRecord(runtime) && runtime['networkTransport'] === true
+    const auth = getAuthContext()
+    const granted = getGrantedAuthScopes(auth)
+    const isAdmin =
+        auth?.authenticated === true &&
+        (hasScope(granted, SCOPES.ADMIN) || hasScope(granted, SCOPES.FULL))
+    if (isNetwork && !isAdmin) {
+        const base = path.win32.basename(rawPath.replace(/\\/g, '/'))
+        return base !== '' ? base : '<redacted>'
+    }
+    return redactHomePaths(rawPath)
+}
+
 async function handleAuditResourceRead(
     uri: string,
     getLogger: () => AuditLogger | null,
@@ -372,6 +385,7 @@ async function handleAuditResourceRead(
         }
     }
 
+    const displayLogPath = sanitizeAuditLogPath(auditLogger.config.logPath, runtime)
     const entries = await fetchAuditEntries(auditLogger, scopeFilter)
     if (entries.length === 0) {
         const note =
@@ -379,7 +393,7 @@ async function handleAuditResourceRead(
                 ? 'note: AUDIT_LOG_PATH=stderr is write-only; historical telemetry events are emitted to stderr rather than buffered on disk.'
                 : 'note: No write/admin operations have been audited yet.'
         return {
-            data: `audit_log: ${auditLogger.config.logPath}\nentries: 0\n${note}`,
+            data: `audit_log: ${displayLogPath}\nentries: 0\n${note}`,
             annotations: { lastModified },
         }
     }
@@ -396,7 +410,7 @@ async function handleAuditResourceRead(
         formattedEntries.push(formatAuditEntryYaml(safe, true))
     }
     const text =
-        `audit_log: ${auditLogger.config.logPath}\n` +
+        `audit_log: ${displayLogPath}\n` +
         `entries_shown: ${String(entries.length)}\n` +
         `as_of: ${lastModified}\n` +
         `session_summary:\n` +
@@ -413,11 +427,8 @@ async function handleAuditResourceRead(
     }
 }
 
-// Resource Factory
-
 /**
  * Returns the InternalResourceDef for memory://audit.
- * The AuditLogger instance is bound at creation time.
  *
  * @param getLogger - A function that returns the current AuditLogger instance (or null).
  *                    Using a getter function avoids capturing a null reference at registration

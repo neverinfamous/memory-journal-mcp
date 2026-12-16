@@ -54,7 +54,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '| Check               | Expected                                                             |',
       '| ------------------- | -------------------------------------------------------------------- |',
       '| Instruction levels  | `essential` (~1.4K) < `detailed` (~3.7K) < `full` (~7.0K tokens) via `--instruction-level` |',
-      '| Tool annotations    | 112 tools, all with `annotations`                                    |',
+      '| Tool annotations    | 115 tools, all with `annotations`                                    |',
       '| Filter instructions | Output confirms correct filtering of config sections                 |',
       '| Prompts API         | Successfully fetches and parses all 31 prompts                       |',
       '| Progress            | Both native and code-mode progress APIs successfully complete        |',
@@ -83,7 +83,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '- `memory://health` shows DB stats, vector index health, and `teamDatabase` block.',
       '- `memory://briefing` returns complete `text/markdown` table with expected context (respecting `BRIEFING_*` flags), while `memory://rules` and `memory://skills` serve rules/skills metadata.',
       '- Server instructions length respects `--instruction-level`: `essential` (~1.4K tokens) < `detailed` (~3.7K) < `full` (~7.0K).',
-      '- 112 tools total registered and annotated correctly.',
+      '- 115 tools total registered and annotated correctly.',
       '- `get_statistics` returns all 4 enhanced analytics metrics (`decisionDensity`, `relationshipComplexity`, `activityTrend`, `causalMetrics`).',
       '- `memory://github/status` returns compact JSON with CI, issues, PRs, Kanban summary, and milestones.',
       '- Verified that active composite and partial performance indexes exist (`idx_memory_journal_recent`, `idx_memory_journal_ws_active_recent`, `idx_memory_journal_type_timestamp`, etc.) and legacy shadowed indexes remain pruned.',
@@ -187,7 +187,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '1. Read `memory://briefing` again:',
       '   - `Latest:` shows up to 5 entries (`briefing_entries: 5`), and graph pivots (`↔N` entry degrees, `Unlinked (14d)`, `Active threads`, `Decision conflicts`, `Stale anchors`) are omitted in favor of the legacy `Graph` row (`briefing_graph: false`).',
       '2. Read `memory://health` (and re-inspect `tools/list` where supported):',
-      '   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 95` out of `112`, since `update_configuration` stays always enabled).',
+      '   - Confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 98` out of `115`, since `update_configuration` stays always enabled).',
       '3. Call an excluded `-admin` tool directly (e.g. `list_projects({ use_test_db: true })`):',
       '   - Fails with `TOOL_DISABLED` (`Tool \'list_projects\' is disabled by the active --tool-filter configuration.`).',
       '',
@@ -199,7 +199,7 @@ export function applyStandardFixes2(file, fixedContent) {
       '## Step 5: Restore Baseline Configuration',
       '',
       '1. Restore the live server back to baseline by calling `update_configuration({ use_test_db: true, briefing_graph: true, tool_filter: "full", briefing_entries: 10 })`.',
-      '2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 112`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.',
+      '2. Read `memory://health` (`toolFilter.filterString === "full"`, `enabledCount: 115`) and `memory://briefing` (10 entries, graph pivots active), and call `list_projects({ use_test_db: true })` to confirm `-admin` tools are re-enabled.',
       '',
       '---',
       '',
@@ -209,9 +209,9 @@ export function applyStandardFixes2(file, fixedContent) {
       '',
       '- `update_configuration` applies `tool_filter`, `briefing_entries`, and `briefing_graph` dynamically and rejects invalid/out-of-range inputs with `VALIDATION_ERROR`',
       '- `memory://briefing` reflects `briefing_entries: 5` and legacy `Graph` row when `briefing_graph: false`',
-      '- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 95`) and excluded admin tools fail with `TOOL_DISABLED`',
+      '- `memory://health` confirms `toolFilter.filterString === "full,-admin"` (`enabledCount: 98`) and excluded admin tools fail with `TOOL_DISABLED`',
       '- Disk persistence and file-watcher hot-reload verified safely (via isolated temp `--config` or `tests/unit/config-and-project-tools.test.ts` + `tests/e2e/config-parsing.spec.ts`, without touching host config files)',
-      '- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 112`)'
+      '- Baseline configuration (`tool_filter: "full"`, `briefing_graph: true`, `briefing_entries: 10`) restored and verified via `memory://health` (`enabledCount: 115`)'
     ].join('\n');
     fixedContent = fixedContent.replace(/## Verification Requirements[\s\S]*$/, body);
   }

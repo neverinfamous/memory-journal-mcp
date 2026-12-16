@@ -316,13 +316,12 @@ export function writeBufferAtomicIfChanged(destFile: string, nextContent: Buffer
   }
 
   const tmpPath = `${destFile}.sync-tmp-${String(process.pid)}-${randomBytes(6).toString('hex')}`;
-  let wroteTemp = false;
   try {
     writeFileSync(tmpPath, nextContent, { flag: 'wx' });
-    wroteTemp = true;
     renameSync(tmpPath, destFile);
   } catch (err: unknown) {
-    if (wroteTemp) unlinkIgnoreEnoent(tmpPath);
+    const code = err instanceof Error && 'code' in err ? err.code : undefined;
+    if (code !== 'EEXIST') unlinkIgnoreEnoent(tmpPath);
     throw err;
   }
   return true;

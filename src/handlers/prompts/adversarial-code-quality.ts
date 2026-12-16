@@ -7,6 +7,7 @@
 import type { InternalPromptDef } from './index.js'
 import {
     AUDIT_PROMPT_REVISION,
+    buildAuditCommitAndRunStep,
     buildAuditPromptDefinition,
     buildClosedLoopApplySentence,
     buildClosedLoopProposalGuidance,
@@ -61,8 +62,7 @@ ${POLYGLOT_SCAN_METHOD_2}
 4. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 5. Present findings table alongside ${buildClosedLoopProposalGuidance('adversarial-audit-code-quality')} and await approval. Whenever a planned fix touches a watch-list file \`>= 470\` lines, include a helper extraction (or Rust \`tests.rs\` submodule split) in the plan. Do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes — validation runs only after changes. **CRITICAL**: Do not edit files or commit until the user approves the plan in chat (do not add an audit plan file to the repo).
 6. After approval, fix critical issues first, replace brittle multi-token regexes with lexers/IRs, declarative \`argv[]\` scanners, or AST/standard parsers, update or prune adjacent comments/JSDoc/docstrings (adding concise \`[INTENT]\`/\`[INVARIANT]\`/\`[BOUNDARY]\`/\`[SIDE-EFFECT]\` AOC notes where needed, keeping public/vendored files path-neutral and files \`<= 500\` lines), then run the target language's sequential formatter/linter, type/compiler check, and targeted tests covering changed code (deferring full unit/E2E suites in multi-pass loops until after two consecutive clean passes). ${buildClosedLoopApplySentence()}
-7. Commit with the target repository's own commit helper when one exists. Do not add an audit plan file to the repository.
-**Rule**: If you don't make changes, do not commit.
+${buildAuditCommitAndRunStep(7, 'code-quality')}
 
 If the Prior code-quality audits section below resolved to \`default\` or a fallback workspace not matching the target repo, query once by tag \`code-quality-audit\` in \`readonly: true\` mode for the target repo's registered \`workspace_id\` and \`project_number\`.
 

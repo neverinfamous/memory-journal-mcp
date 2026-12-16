@@ -75,7 +75,7 @@ export function convertNotion(
     
     // Sometimes Notion puts the title as an H1 on line 1.
     if (firstLine.startsWith('# ')) {
-        // It's already an H1, good.
+        // Preserve existing H1 title
     } else {
         // Fallback title from filename (removing the hash)
         const base = posix.basename(posixFile).replace(NOTION_MD_EXT_RE, '')

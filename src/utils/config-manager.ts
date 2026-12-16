@@ -1,35 +1,45 @@
+/**
+ * [INTENT] Thin I/O, file-watcher, and narrow capability-query shell around the
+ * pure 3-layer `ConfigState` reducer/deriver.
+ */
+
 import * as fs from 'node:fs'
 import { EventEmitter } from 'node:events'
+import type { ProjectRegistryEntry } from '../types/index.js'
 import { logger } from './logger.js'
-import { parseToolFilter } from '../filtering/tool-filter.js'
-import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
-import { isForbiddenProjectKey } from './project-registry-guards.js'
-import type { BriefingConfig } from '../handlers/resources/shared.js'
 import {
-    buildInitialBaselines,
-    seedInitialBriefingScopeFromFile,
-    type BriefingBaselineMap,
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from './project-registry-guards.js'
+import { activeProjectRegistry, pairStoredScope } from './write-scope.js'
+import {
+    createInitialConfigState,
     type BriefingConfigurableKey,
     type ConfigCliEnvBaseline,
+    type ConfigState,
     type DynamicConfig,
-    type LastFileScopeAndFilterValues,
     type MutatedConfigFields,
     type UpdateConfigOptions,
-} from './config-manager-helpers.js'
+} from './config-manager-layers.js'
 import {
-    applyMutatedProvenance,
-    type ConfigProvenanceState,
-    type ReloadedBriefingScopeResult,
-} from './config-manager-reload.js'
+    deriveEffectiveConfig,
+    findHiddenNetworkScopeConflict as queryHiddenScopeConflict,
+    hasRestrictedNetworkProjectKey as queryRestrictedProjectKey,
+    type DerivedConfigSnapshot,
+    type HiddenNetworkScopeConflict,
+} from './config-manager-deriver.js'
+import { reduceFileReload } from './config-manager-reducer.js'
 import {
-    commitReloadNonBriefingValues,
-    computeReloadUpdates,
-    restoreProvenance,
-    snapshotProvenance,
-    syncPersistedLastFileValues,
-    type ProvenanceSnapshot,
-} from './config-manager-provenance.js'
+    planRuntimeUpdate,
+    reduceExternalDiskWrite,
+    reduceSeedMissingScopeDefaults,
+    type ExternalDiskWriteParams,
+    type ExternalRegistryKeyChange,
+    type PersistProvenanceFlags,
+    type ProtectedNetworkDiskScopeInfo,
+} from './config-manager-update-reducer.js'
 import {
+    inspectProtectedNetworkDiskScope,
     parseRawConfigFileWithContent,
     parseRawConfigObjectFromFile,
     persistDynamicConfigToFile,
@@ -40,6 +50,9 @@ export type {
     BriefingConfigurableKey,
     ConfigCliEnvBaseline,
     DynamicConfig,
+    ExternalDiskWriteParams,
+    ExternalRegistryKeyChange,
+    HiddenNetworkScopeConflict,
     MutatedConfigFields,
     UpdateConfigOptions,
 }
@@ -48,24 +61,13 @@ export type {
 const CONFIG_RELOAD_DEBOUNCE_MS = 500
 
 export class ConfigManager extends EventEmitter {
-    private config: DynamicConfig
-    private readonly initialCodemodeFullAccess: boolean
-    private readonly codemodeBaseline: boolean | undefined
-    private readonly cliEnvBaseline: ConfigCliEnvBaseline
-    private readonly initialBriefingBaseline: BriefingBaselineMap
+    private state: ConfigState
+    private currentSnapshot: DerivedConfigSnapshot
     private configFilePath?: string | undefined
     private watcher: fs.FSWatcher | undefined
     private debounceTimer?: ReturnType<typeof setTimeout> | undefined
     private lastPersistedContent: string | undefined
     private closed = false
-    /** True when the current rawToolFilter originated from the config file or was explicitly mutated. */
-    private toolFilterFromFile = false
-    private codemodeFromFile = false
-    private defaultWorkspaceIdFromFile = false
-    private defaultProjectNumberFromFile = false
-    private readonly briefingKeysFromFile: Set<BriefingConfigurableKey>
-    private readonly lastFileBriefingValues: Map<BriefingConfigurableKey, number | boolean>
-    private readonly lastFileNonBriefing: LastFileScopeAndFilterValues
 
     constructor(
         initialConfig: DynamicConfig,
@@ -74,29 +76,15 @@ export class ConfigManager extends EventEmitter {
         explicitBriefingOverrides?: Partial<Record<BriefingConfigurableKey, number | boolean>>
     ) {
         super()
-        this.initialCodemodeFullAccess = Boolean(initialConfig.codemodeInternalFullAccess)
         this.configFilePath = configFilePath
-
-        const initialFile =
-            configFilePath !== undefined ? this.readRawConfigObject() : null
-        const effectiveInitial = seedInitialBriefingScopeFromFile(initialConfig, initialFile)
-        this.config = { ...effectiveInitial }
-        const baselines = buildInitialBaselines(
-            effectiveInitial,
+        const initialFile = configFilePath !== undefined ? this.readRawConfigObject() : null
+        this.state = createInitialConfigState(
+            initialConfig,
             initialFile,
             cliEnvBaseline,
             explicitBriefingOverrides
         )
-        this.cliEnvBaseline = baselines.cliEnvBaseline
-        this.toolFilterFromFile = baselines.toolFilterFromFile
-        this.codemodeBaseline = baselines.codemodeBaseline
-        this.initialBriefingBaseline = baselines.initialBriefingBaseline
-        this.briefingKeysFromFile = new Set(baselines.briefingKeysFromFile)
-        this.lastFileBriefingValues = new Map(baselines.lastFileBriefingValues)
-        this.lastFileNonBriefing = { ...baselines.lastFileNonBriefing }
-        this.codemodeFromFile = baselines.codemodeFromFile
-        this.defaultWorkspaceIdFromFile = baselines.defaultWorkspaceIdFromFile
-        this.defaultProjectNumberFromFile = baselines.defaultProjectNumberFromFile
+        this.currentSnapshot = deriveEffectiveConfig(this.state)
 
         if (
             this.configFilePath &&
@@ -116,141 +104,144 @@ export class ConfigManager extends EventEmitter {
         try {
             return parseRawConfigObjectFromFile(this.configFilePath, this.isYamlConfigPath())
         } catch (err: unknown) {
-            const message = err instanceof Error ? err.message : String(err)
             logger.error('Configuration file could not be parsed', {
                 module: 'ConfigManager',
                 path: this.configFilePath,
-                error: message,
+                error: err instanceof Error ? err.message : String(err),
             })
             throw err
         }
     }
 
     private readRawConfigWithContent(): RawConfigFileReadResult {
-        if (!this.configFilePath) {
-            return { parsed: null, rawContent: undefined, missing: true }
-        }
+        if (!this.configFilePath) return { parsed: null, rawContent: undefined, missing: true }
         return parseRawConfigFileWithContent(this.configFilePath, this.isYamlConfigPath())
     }
 
     public getConfig(): DynamicConfig {
-        return this.config
+        return this.currentSnapshot.dynamicConfig
     }
 
     public getConfigFilePath(): string | undefined {
         return this.configFilePath
     }
 
-    /**
-     * Fill missing scope defaults from `ServerOptions` for in-memory `ConfigManager` instances
-     * (when no config file is watched/reloaded, preserving file hot-reload clearing).
-     */
-    public seedMissingScopeDefaults(defaults: ConfigCliEnvBaseline): void {
-        if (this.configFilePath !== undefined) return
-        const currentBc = this.config.briefingConfig
-        const rawWs = defaults.defaultWorkspaceId?.trim()
-        const validWs =
-            rawWs !== undefined && !isForbiddenProjectKey(rawWs) ? rawWs : undefined
-        const setProject =
-            currentBc.defaultProjectNumber === undefined && defaults.defaultProjectNumber !== undefined
-        const setWorkspace =
-            currentBc.defaultWorkspaceId === undefined && validWs !== undefined
-        const setRegistry =
-            currentBc.projectRegistry === undefined && defaults.projectRegistry !== undefined
-        if (!setProject && !setWorkspace && !setRegistry) return
+    /** Zero-egress capability query: true when `slug` matches a hidden out-of-sandbox host project. */
+    public hasRestrictedNetworkProjectKey(slug: string): boolean {
+        return queryRestrictedProjectKey(this.currentSnapshot, slug)
+    }
 
-        const bc = { ...currentBc }
-        if (setProject) {
-            bc.defaultProjectNumber = defaults.defaultProjectNumber
-            this.cliEnvBaseline.defaultProjectNumber ??= defaults.defaultProjectNumber
-        }
-        if (setWorkspace) {
-            bc.defaultWorkspaceId = validWs
-            this.cliEnvBaseline.defaultWorkspaceId ??= validWs
-        }
-        if (setRegistry) {
-            bc.projectRegistry = defaults.projectRegistry
-            this.cliEnvBaseline.projectRegistry ??= defaults.projectRegistry
-        }
-        this.config = { ...this.config, briefingConfig: bc }
+    /** Zero-egress capability query: checks hidden out-of-sandbox host project name/number collisions. */
+    public findHiddenNetworkScopeConflict(
+        workspaceId?: string,
+        projectNumber?: number | null
+    ): HiddenNetworkScopeConflict | undefined {
+        return queryHiddenScopeConflict(this.currentSnapshot, workspaceId, projectNumber)
+    }
+
+    /** Fill missing scope defaults from `ServerOptions` for in-memory `ConfigManager` instances. */
+    public seedMissingScopeDefaults(defaults: ConfigCliEnvBaseline): void {
+        const res = reduceSeedMissingScopeDefaults(this.state, defaults, this.configFilePath !== undefined)
+        if (!res.changed) return
+        this.state = res.nextState
+        this.currentSnapshot = deriveEffectiveConfig(this.state)
     }
 
     /**
-     * Apply a config update. When `persist` is set and a config file is in use, the change is
-     * also written to disk; the returned string is the write error, or undefined on success.
+     * Coordinate an external `config.json` project-registry write (`project-tools` / Code Mode)
+     * without swallowing concurrent unreloaded external edits.
      */
+    public recordExternalDiskWrite(params: {
+        diskConfig?: Record<string, unknown> | undefined
+        visibleRegistry: Record<string, ProjectRegistryEntry>
+        change?: ExternalRegistryKeyChange | undefined
+        diskDefaultsChanged?: boolean | undefined
+    }): void {
+        this.lastPersistedContent = undefined
+        const protectedDiskScope =
+            params.diskConfig !== undefined
+                ? inspectProtectedNetworkDiskScope(
+                      params.diskConfig,
+                      this.state.cliEnv.registryAllowedRoots,
+                      this.state.cliEnv.unfilteredProjectRegistry
+                  )
+                : undefined
+        this.state = reduceExternalDiskWrite(this.state, {
+            ...params,
+            ...(protectedDiskScope !== undefined ? { protectedDiskScope } : {}),
+        })
+        this.currentSnapshot = deriveEffectiveConfig(this.state)
+        this.rewatchAfterRename()
+        this.emit('changed', this.currentSnapshot.dynamicConfig)
+    }
+
+    /** Apply a config update, optionally writing to disk; returns the write error or undefined. */
     public updateConfig(
         newConfig: Partial<DynamicConfig>,
         persist = false,
         options?: UpdateConfigOptions
     ): string | undefined {
-        if (!persist) {
-            this.lastPersistedContent = undefined
-        }
-        const prevConfig = this.config
-        let nextConfig: DynamicConfig = { ...this.config, ...newConfig }
-        if ('rawToolFilter' in newConfig) {
-            const trimmedFilter = newConfig.rawToolFilter?.trim()
-            nextConfig.toolFilterConfig =
-                trimmedFilter !== undefined && trimmedFilter !== '' ? parseToolFilter(trimmedFilter) : null
-        }
-        if ('briefingConfig' in newConfig) {
-            const registry = activeProjectRegistry(nextConfig.briefingConfig.projectRegistry)
-            const paired = pairStoredScope(
-                nextConfig.briefingConfig.defaultWorkspaceId,
-                nextConfig.briefingConfig.defaultProjectNumber,
-                registry
+        if ('briefingConfig' in newConfig && newConfig.briefingConfig !== undefined) {
+            const roots = this.state.cliEnv.registryAllowedRoots
+            const isNetwork = roots !== undefined
+            const bc = newConfig.briefingConfig
+            const filteredReg = isNetwork
+                ? filterRegistryForNetworkTransport(bc.projectRegistry, true, roots)
+                : bc.projectRegistry
+            const stripped = isNetwork
+                ? stripRemovedNetworkDefaultScope(
+                      bc.projectRegistry,
+                      filteredReg,
+                      bc.defaultWorkspaceId,
+                      bc.defaultProjectNumber
+                  )
+                : {
+                      defaultWorkspaceId: bc.defaultWorkspaceId,
+                      defaultProjectNumber: bc.defaultProjectNumber,
+                  }
+            pairStoredScope(
+                stripped.defaultWorkspaceId,
+                stripped.defaultProjectNumber,
+                activeProjectRegistry(filteredReg, isNetwork)
             )
-            const nextBc: BriefingConfig = {
-                ...nextConfig.briefingConfig,
-                defaultWorkspaceId: paired.workspaceId,
-                defaultProjectNumber:
-                    typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
+        }
+        if (!persist) this.lastPersistedContent = undefined
+        const plan = planRuntimeUpdate(this.state, newConfig, persist, options)
+
+        if (persist && this.configFilePath) {
+            const optimisticDerived = deriveEffectiveConfig(plan.optimisticPersistedState)
+            let protectedDiskScope: ProtectedNetworkDiskScopeInfo | undefined
+            const persistError = this.persistToFile(
+                optimisticDerived.dynamicConfig,
+                plan.persistProvenance,
+                (info) => {
+                    protectedDiskScope = info
+                }
+            )
+            if (persistError !== undefined) {
+                const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
+                this.state = plan.fallbackInMemoryState
+                this.currentSnapshot = nextSnapshot
+                this.emit('changed', this.currentSnapshot.dynamicConfig)
+                return persistError
             }
-            nextConfig = { ...nextConfig, briefingConfig: nextBc }
-        }
-        const prevProvenance =
-            persist && this.configFilePath ? snapshotProvenance(this.provenanceView()) : undefined
-        if (persist) {
-            const provenance = this.provenanceView()
-            applyMutatedProvenance(provenance, prevConfig, newConfig, nextConfig, options)
-            this.applyProvenanceFlags(provenance)
-        }
-        this.config = nextConfig
-
-        const persistError = persist && this.configFilePath ? this.persistToFile() : undefined
-        if (persistError !== undefined && prevProvenance !== undefined) {
-            const provenance = this.provenanceView()
-            restoreProvenance(provenance, prevProvenance)
-            this.applyProvenanceFlags(provenance)
-        } else if (persist && this.configFilePath && persistError === undefined) {
-            syncPersistedLastFileValues(
-                nextConfig,
-                this.provenanceView(),
-                this.lastFileBriefingValues,
-                this.lastFileNonBriefing
-            )
+            const nextState =
+                protectedDiskScope !== undefined
+                    ? planRuntimeUpdate(this.state, newConfig, persist, options, protectedDiskScope)
+                          .optimisticPersistedState
+                    : plan.optimisticPersistedState
+            const nextSnapshot = deriveEffectiveConfig(nextState)
+            this.state = nextState
+            this.currentSnapshot = nextSnapshot
+            this.emit('changed', this.currentSnapshot.dynamicConfig)
+            return undefined
         }
 
-        this.emit('changed', this.config)
-        return persistError
-    }
-
-    private provenanceView(): ConfigProvenanceState {
-        return {
-            toolFilterFromFile: this.toolFilterFromFile,
-            codemodeFromFile: this.codemodeFromFile,
-            defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
-            defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
-            briefingKeysFromFile: this.briefingKeysFromFile,
-        }
-    }
-
-    private applyProvenanceFlags(provenance: ProvenanceSnapshot | ConfigProvenanceState): void {
-        this.toolFilterFromFile = provenance.toolFilterFromFile
-        this.codemodeFromFile = provenance.codemodeFromFile
-        this.defaultWorkspaceIdFromFile = provenance.defaultWorkspaceIdFromFile
-        this.defaultProjectNumberFromFile = provenance.defaultProjectNumberFromFile
+        const nextSnapshot = deriveEffectiveConfig(plan.fallbackInMemoryState)
+        this.state = plan.fallbackInMemoryState
+        this.currentSnapshot = nextSnapshot
+        this.emit('changed', this.currentSnapshot.dynamicConfig)
+        return undefined
     }
 
     public close(): void {
@@ -263,7 +254,29 @@ export class ConfigManager extends EventEmitter {
         this.watcher = undefined
     }
 
-    private persistToFile(): string | undefined {
+    /** Flush any pending debounced file-watcher reload immediately before a read-modify-write update. */
+    public flushPendingReload(): void {
+        if (this.closed || this.debounceTimer === undefined) return
+        clearTimeout(this.debounceTimer)
+        this.debounceTimer = undefined
+        this.reloadFromFile()
+    }
+
+    private rewatchAfterRename(): void {
+        if (!this.closed && this.watcher !== undefined && this.configFilePath !== undefined) {
+            if (fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined) {
+                this.watcher.close()
+                this.watcher = undefined
+                this.watchFile()
+            }
+        }
+    }
+
+    private persistToFile(
+        configToPersist: DynamicConfig,
+        provenance: PersistProvenanceFlags,
+        onProtectedNetworkScope?: (info: ProtectedNetworkDiskScopeInfo) => void
+    ): string | undefined {
         if (!this.configFilePath) return undefined
         if (this.debounceTimer !== undefined) {
             clearTimeout(this.debounceTimer)
@@ -273,26 +286,19 @@ export class ConfigManager extends EventEmitter {
             this.lastPersistedContent = persistDynamicConfigToFile(
                 this.configFilePath,
                 this.isYamlConfigPath(),
-                this.config,
-                {
-                    toolFilter: this.toolFilterFromFile,
-                    codemode: this.codemodeFromFile,
-                    defaultWorkspaceId: this.defaultWorkspaceIdFromFile,
-                    defaultProjectNumber: this.defaultProjectNumberFromFile,
-                    briefingKeys: this.briefingKeysFromFile,
-                },
+                configToPersist,
+                provenance,
                 () => {
                     logger.warning('YAML file updates from update_configuration tool will drop comments.', {
                         module: 'ConfigManager',
                     })
-                }
+                },
+                this.state.cliEnv.registryAllowedRoots,
+                onProtectedNetworkScope,
+                this.state.cliEnv.unfilteredProjectRegistry
             )
             // [SIDE-EFFECT] rename replaces the inode, so re-arm the watcher on the new file.
-            if (!this.closed && this.watcher !== undefined) {
-                this.watcher.close()
-                this.watcher = undefined
-                this.watchFile()
-            }
+            this.rewatchAfterRename()
         } catch (e: unknown) {
             const message = e instanceof Error ? e.message : String(e)
             logger.error('Failed to persist configuration to file', { module: 'ConfigManager', error: message })
@@ -306,18 +312,8 @@ export class ConfigManager extends EventEmitter {
         const shouldRewatch = state.pendingRename
         state.pendingRename = false
         try {
-            const status = this.reloadFromFile()
-            if (
-                shouldRewatch &&
-                status === 'processed' &&
-                this.watcher !== undefined &&
-                this.configFilePath !== undefined &&
-                fs.lstatSync(this.configFilePath, { throwIfNoEntry: false }) !== undefined
-            ) {
-                this.watcher.close()
-                this.watcher = undefined
-                this.watchFile()
-            }
+            this.reloadFromFile()
+            if (shouldRewatch) this.rewatchAfterRename()
         } catch (err: unknown) {
             logger.error('Failed to reload config file', {
                 module: 'ConfigManager',
@@ -331,9 +327,7 @@ export class ConfigManager extends EventEmitter {
         try {
             const state = { pendingRename: false }
             this.watcher = fs.watch(this.configFilePath, { persistent: false }, (eventType) => {
-                if ((eventType !== 'change' && eventType !== 'rename') || this.closed) {
-                    return
-                }
+                if ((eventType !== 'change' && eventType !== 'rename') || this.closed) return
                 if (eventType === 'rename') state.pendingRename = true
                 if (this.debounceTimer !== undefined) clearTimeout(this.debounceTimer)
                 this.debounceTimer = setTimeout(() => {
@@ -360,86 +354,33 @@ export class ConfigManager extends EventEmitter {
         }
     }
 
-    private commitReloadProvenance(
-        toolFilterFromFile: boolean,
-        nextLastFileToolFilter: string | undefined,
-        codemodeFromFile: boolean,
-        nextLastFileCodemode: boolean | undefined,
-        nextBriefingKeysFromFile: ReadonlySet<BriefingConfigurableKey>,
-        nextLastFileBriefingValues: ReadonlyMap<BriefingConfigurableKey, number | boolean>,
-        scopeOutcome: ReloadedBriefingScopeResult
-    ): void {
-        this.toolFilterFromFile = toolFilterFromFile
-        this.codemodeFromFile = codemodeFromFile
-        this.briefingKeysFromFile.clear()
-        for (const key of nextBriefingKeysFromFile) this.briefingKeysFromFile.add(key)
-        this.lastFileBriefingValues.clear()
-        for (const [k, v] of nextLastFileBriefingValues) this.lastFileBriefingValues.set(k, v)
-        commitReloadNonBriefingValues(
-            this.lastFileNonBriefing,
-            nextLastFileToolFilter,
-            nextLastFileCodemode,
-            scopeOutcome
-        )
-        if (scopeOutcome.scopeAccepted) {
-            this.defaultWorkspaceIdFromFile = scopeOutcome.defaultWorkspaceIdFromFile
-            this.defaultProjectNumberFromFile = scopeOutcome.defaultProjectNumberFromFile
-        }
-    }
-
-    private reloadFromFile(): 'skipped' | 'processed' {
+    /** Reload configuration from `configFilePath`; preserved as public contract for watcher & test hooks. */
+    public reloadFromFile(): 'skipped' | 'processed' {
         try {
             const readResult = this.readRawConfigWithContent()
-            if (readResult.missing) {
-                return 'skipped'
-            }
-            // [INVARIANT] Deduplicate self-writes by exact serialized content instead of dropping
-            // timed watch events so external edits arriving immediately after persistToFile still reload.
-            if (
-                this.lastPersistedContent !== undefined &&
-                readResult.rawContent === this.lastPersistedContent
-            ) {
+            if (readResult.missing) return 'skipped'
+            if (this.lastPersistedContent !== undefined && readResult.rawContent === this.lastPersistedContent) {
+                this.lastPersistedContent = undefined
                 return 'skipped'
             }
             this.lastPersistedContent = undefined
-
-            const parsed = readResult.parsed
-            if (parsed === null) {
+            if (readResult.parsed === null) {
                 throw new Error('Configuration file root must be a JSON/YAML object')
             }
 
-            const computed = computeReloadUpdates({
-                parsed,
-                config: this.config,
-                cliEnvBaseline: this.cliEnvBaseline,
-                toolFilterFromFile: this.toolFilterFromFile,
-                initialCodemodeFullAccess: this.initialCodemodeFullAccess,
-                codemodeBaseline: this.codemodeBaseline,
-                codemodeFromFile: this.codemodeFromFile,
-                initialBriefingBaseline: this.initialBriefingBaseline,
-                briefingKeysFromFile: this.briefingKeysFromFile,
-                lastFileBriefingValues: this.lastFileBriefingValues,
-                defaultWorkspaceIdFromFile: this.defaultWorkspaceIdFromFile,
-                defaultProjectNumberFromFile: this.defaultProjectNumberFromFile,
-                lastFileNonBriefing: this.lastFileNonBriefing,
-            })
-
-            if (Object.keys(computed.updates).length > 0) {
-                this.updateConfig(computed.updates, false) // false = don't persist back, we just read it!
+            const result = reduceFileReload(this.state, readResult.parsed)
+            // [INVARIANT] Derive and validate next snapshot BEFORE committing `this.state` so
+            // parseToolFilter / scope errors roll back all disk-layer updates atomically.
+            const nextSnapshot = result.changed ? deriveEffectiveConfig(result.nextState) : undefined
+            for (const warn of result.warnings) {
+                logger.warning(warn.message, { module: 'ConfigManager', ...(warn.meta ?? {}) })
+            }
+            this.state = result.nextState
+            if (nextSnapshot !== undefined) {
+                this.currentSnapshot = nextSnapshot
+                this.emit('changed', this.currentSnapshot.dynamicConfig)
                 logger.info('Hot-reloaded dynamic configuration from file', { module: 'ConfigManager' })
             }
-
-            // [INVARIANT] Commit reload provenance only after updateConfig succeeds so
-            // rejected reloads never wedge briefing keys or filter provenance.
-            this.commitReloadProvenance(
-                computed.nextToolFilterFromFile,
-                computed.nextLastFileToolFilter,
-                computed.nextCodemodeFromFile,
-                computed.nextLastFileCodemode,
-                computed.nextBriefingKeysFromFile,
-                computed.nextLastFileBriefingValues,
-                computed.scopeOutcome
-            )
             return 'processed'
         } catch (e: unknown) {
             this.lastPersistedContent = undefined

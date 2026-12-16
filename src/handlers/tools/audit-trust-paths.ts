@@ -1,0 +1,211 @@
+import type {
+    AuditFindingCounts,
+    AuditRunOutcome,
+    AuditRunTier,
+} from '../../database/core/audit-runs-interfaces.js'
+import { ValidationError } from '../../types/errors.js'
+import { createNullProtoRecord } from '../../utils/type-guards.js'
+
+export const BIG_FOUR_CORE_AUDITS = [
+    'code-quality',
+    'comments',
+    'performance',
+    'security',
+] as const
+
+export const BIG_FOUR_CORE_AUDIT_SET: ReadonlySet<string> = new Set(BIG_FOUR_CORE_AUDITS)
+
+export const KNOWN_DOMAIN_AUDIT_SET: ReadonlySet<string> = new Set([
+    'briefing-audit',
+    'repo-map-audit',
+    'prompt-resource-audit',
+    'dynamic-audit',
+    'observability-audit',
+    'cli-audit',
+])
+
+export const DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE = ['doc-audit'] as const
+export const MAX_SCOPE_PATHS = 200
+export const MAX_QUERY_PATHS = 500
+export const MAX_AUDIT_PATH_BYTES = 512
+
+const CONTROL_OR_LINE_SEP_RE = /[\p{Cc}\u2028\u2029]/u
+const ENCODED_TRAVERSAL_RE = /%(?:2f|5c|2e|00)/i
+
+/**
+ * Validate and normalize a repo-relative POSIX path for `scope_paths` or `get_audit_trust.paths`.
+ * Rejects empty strings, control chars, Win32 UNC (`//`, `\\`), leading `/`, backslashes,
+ * drive letters/ADS colons, URL-encoded traversal, and `.` / `..` segments.
+ */
+export function normalizeAuditRepoPath(raw: string, allowWildcard = false): string {
+    if (Buffer.byteLength(raw, 'utf-8') > MAX_AUDIT_PATH_BYTES) {
+        throw new ValidationError(
+            `Audit path exceeds maximum length of ${String(MAX_AUDIT_PATH_BYTES)} bytes.`
+        )
+    }
+    if (CONTROL_OR_LINE_SEP_RE.test(raw)) {
+        throw new ValidationError('Audit path must not contain control characters.')
+    }
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+        throw new ValidationError('Audit path cannot be empty or whitespace.')
+    }
+    if (trimmed === '*') {
+        if (!allowWildcard) {
+            throw new ValidationError(
+                "Wildcard '*' is not allowed in get_audit_trust paths; omit 'paths' for repository-wide evaluation."
+            )
+        }
+        return '*'
+    }
+    if (
+        /^[\\/]{2}/.test(trimmed) ||
+        trimmed.startsWith('/') ||
+        trimmed.includes('\\') ||
+        trimmed.includes(':') ||
+        ENCODED_TRAVERSAL_RE.test(trimmed)
+    ) {
+        throw new ValidationError(
+            `Invalid audit path '${trimmed}': expected a normalized repo-relative POSIX path without leading slashes, backslashes, drive/ADS colons, or UNC prefixes.`
+        )
+    }
+    const stripped = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+    if (stripped === '' || stripped.includes('//')) {
+        throw new ValidationError(`Invalid audit path '${trimmed}': empty path segments are not allowed.`)
+    }
+    for (const seg of stripped.split('/')) {
+        if (seg === '' || seg === '.' || seg === '..') {
+            throw new ValidationError(
+                `Invalid audit path '${trimmed}': relative '.' or '..' segments are not allowed.`
+            )
+        }
+    }
+    return stripped
+}
+
+export function normalizeScopePathsList(rawPaths: readonly string[] | undefined): string[] {
+    if (rawPaths === undefined) return ['*']
+    if (rawPaths.length === 0 || rawPaths.length > MAX_SCOPE_PATHS) {
+        throw new ValidationError(
+            `scope_paths must contain between 1 and ${String(MAX_SCOPE_PATHS)} paths.`
+        )
+    }
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const raw of rawPaths) {
+        const norm = normalizeAuditRepoPath(raw, true)
+        if (norm === '*') return ['*']
+        if (!seen.has(norm)) {
+            seen.add(norm)
+            deduped.push(norm)
+        }
+    }
+    return deduped
+}
+
+export function normalizeQueryPathsList(rawPaths: readonly string[] | undefined): string[] | undefined {
+    if (rawPaths === undefined) return undefined
+    if (rawPaths.length === 0 || rawPaths.length > MAX_QUERY_PATHS) {
+        throw new ValidationError(
+            `paths must contain between 1 and ${String(MAX_QUERY_PATHS)} repo-relative paths.`
+        )
+    }
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const raw of rawPaths) {
+        const norm = normalizeAuditRepoPath(raw, false)
+        if (!seen.has(norm)) {
+            seen.add(norm)
+            deduped.push(norm)
+        }
+    }
+    return deduped
+}
+
+export function promoteAliasField(
+    raw: Record<string, unknown>,
+    out: Record<string, unknown>,
+    snake: string,
+    camel: string,
+    sameFn?: (a: unknown, b: unknown) => boolean,
+    omittedKeys?: Set<string>
+): void {
+    const a = out[snake] !== undefined ? out[snake] : raw[snake]
+    const b = raw[camel]
+    if (a !== undefined && b !== undefined) {
+        const equal = sameFn !== undefined ? sameFn(a, b) : JSON.stringify(a) === JSON.stringify(b)
+        if (!equal) {
+            throw new ValidationError(`Conflicting values provided for '${snake}' and '${camel}'.`)
+        }
+        if (omittedKeys !== undefined) omittedKeys.add(camel)
+        else Reflect.deleteProperty(out, camel)
+        return
+    }
+    if (a === undefined && b !== undefined) {
+        out[snake] = b
+        if (omittedKeys !== undefined) omittedKeys.add(camel)
+        else Reflect.deleteProperty(out, camel)
+        return
+    }
+    if (Object.hasOwn(raw, camel) && b === undefined) {
+        if (omittedKeys !== undefined) omittedKeys.add(camel)
+        else Reflect.deleteProperty(out, camel)
+    }
+}
+
+export function omitPromotedAliasKeys(
+    source: Record<string, unknown>,
+    omittedKeys: ReadonlySet<string>
+): Record<string, unknown> {
+    if (omittedKeys.size === 0) return source
+    const clean = createNullProtoRecord()
+    for (const [k, v] of Object.entries(source)) {
+        if (!omittedKeys.has(k)) clean[k] = v
+    }
+    return clean
+}
+
+export function inferAndValidateTier(auditKind: string, explicitTier?: AuditRunTier): AuditRunTier {
+    const isCore = BIG_FOUR_CORE_AUDIT_SET.has(auditKind)
+    if (explicitTier === undefined) {
+        if (isCore) return 'core'
+        return KNOWN_DOMAIN_AUDIT_SET.has(auditKind) ? 'domain' : 'supplementary'
+    }
+    if (isCore && explicitTier !== 'core') {
+        throw new ValidationError(
+            `Big Four audit '${auditKind}' must use tier 'core' (received '${explicitTier}').`
+        )
+    }
+    if (!isCore && explicitTier === 'core') {
+        throw new ValidationError(
+            `Non-core audit '${auditKind}' cannot use tier 'core'; use 'supplementary' or 'domain'.`
+        )
+    }
+    return explicitTier
+}
+
+export function assertMonotonicOutcomeCounts(
+    outcome: AuditRunOutcome,
+    passCount: number,
+    open: AuditFindingCounts
+): void {
+    const totalOpen = open.critical + open.high + open.moderate + open.low
+    if (outcome === 'converged') {
+        if (passCount < 2) throw new ValidationError("Outcome 'converged' requires pass_count >= 2.")
+        if (totalOpen !== 0) throw new ValidationError("Outcome 'converged' requires 0 open findings.")
+        return
+    }
+    if (outcome === 'passed') {
+        if (totalOpen !== 0) {
+            throw new ValidationError(
+                "Outcome 'passed' requires 0 open findings; use 'findings_open' when open findings remain."
+            )
+        }
+        return
+    }
+    if (totalOpen < 1) {
+        throw new ValidationError(
+            "Outcome 'findings_open' requires at least 1 open finding in open_counts."
+        )
+    }
+}

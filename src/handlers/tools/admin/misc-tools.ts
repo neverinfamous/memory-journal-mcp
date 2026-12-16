@@ -19,6 +19,7 @@ import {
     SearchAuditLogSchemaMcp,
     SearchAuditLogOutputSchema,
 } from './schemas.js'
+import { DESTRUCTIVE, READ_ONLY_SENSITIVE } from '../../../utils/annotations.js'
 
 function auditScopeWarning(
     projectNumber: number | undefined,
@@ -110,7 +111,7 @@ function executeMergeTags(
             alignedProjectFilter(
                 wsId,
                 input.project_number,
-                activeProjectRegistry(context.config?.projectRegistry)
+                activeProjectRegistry(context.config?.projectRegistry, context.config)
             )
         )
         return {
@@ -184,7 +185,7 @@ function parseAuditDateBoundaryMs(
 
 function validateAuditSearchInput(
     input: ReturnType<typeof SearchAuditLogSchema.parse>,
-    registry: NonNullable<ToolContext['config']>['projectRegistry'] | undefined
+    config: ToolContext['config']
 ): {
     validatedWs?: string | undefined
     normalizedDateRange?: { start?: string; end?: string } | undefined
@@ -214,7 +215,11 @@ function validateAuditSearchInput(
             throw new ValidationError('workspace_id cannot be empty or whitespace.')
         }
         if (trimmedWs !== '*' && input.project_number !== undefined) {
-            const paired = pairStoredScope(trimmedWs, input.project_number, activeProjectRegistry(registry))
+            const paired = pairStoredScope(
+                trimmedWs,
+                input.project_number,
+                activeProjectRegistry(config?.projectRegistry, config)
+            )
             validatedWs = paired.workspaceId ?? trimmedWs
         } else {
             validatedWs = trimmedWs
@@ -231,7 +236,7 @@ async function executeSearchAuditLog(
         const input = SearchAuditLogSchema.parse(params)
         const { validatedWs, normalizedDateRange } = validateAuditSearchInput(
             input,
-            context.config?.projectRegistry
+            context.config
         )
 
         if (!context.config?.runtime?.auditLogger) {
@@ -253,7 +258,6 @@ async function executeSearchAuditLog(
             ...(validatedWs !== undefined ? { workspace_id: validatedWs } : {}),
             ...(normalizedDateRange !== undefined ? { date_range: normalizedDateRange } : {}),
         }
-        // Map to the internal type AuditSearchFilters
         const results = (await context.config.runtime.auditLogger.search(effectiveFilters)).map(
             sanitizeAuditEntryForEgress
         )
@@ -278,12 +282,7 @@ export function getMiscTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: MergeTagsSchemaMcp,
             outputSchema: MergeTagsOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: DESTRUCTIVE,
             handler: (params: unknown) => executeMergeTags(params, context),
         },
         {
@@ -293,12 +292,7 @@ export function getMiscTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: SearchAuditLogSchemaMcp,
             outputSchema: SearchAuditLogOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: (params: unknown) => executeSearchAuditLog(params, context),
         },
     ];

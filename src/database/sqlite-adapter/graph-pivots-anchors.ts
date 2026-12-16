@@ -6,7 +6,22 @@ import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { isMissingTableError } from './schema-errors.js'
 
-function runWithOptionalTagSchema<T>(execute: (includeTagCte: boolean) => T): T {
+function hasCommitNarrativeTag(db: Database): boolean {
+    try {
+        const row = db
+            .prepare<[], { id: number }>("SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative' LIMIT 1")
+            .get()
+        return row !== undefined
+    } catch (error) {
+        if (isMissingTableError(error)) return false
+        throw error
+    }
+}
+
+function runWithOptionalTagSchema<T>(db: Database, execute: (includeTagCte: boolean) => T): T {
+    if (!hasCommitNarrativeTag(db)) {
+        return execute(false)
+    }
     try {
         return execute(true)
     } catch (error) {
@@ -78,13 +93,13 @@ function buildSingleSharedAnchorsSql(
 ): string {
     const cnCte = includeTagCte
         ? `cn_tag AS MATERIALIZED (
-                 SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+                 SELECT id AS tag_id FROM tags WHERE LOWER(name) = 'commit-narrative'
              ),`
         : ''
     const narrativeExpr = includeTagCte
         ? `EXISTS (
                             SELECT 1 FROM cn_tag ct
-                            CROSS JOIN entry_tags et ON et.entry_id = m.id AND et.tag_id = ct.id
+                            CROSS JOIN entry_tags et ON et.entry_id = m.id AND et.tag_id = ct.tag_id
                         )`
         : '0'
     return `WITH ${cnCte}
@@ -137,7 +152,7 @@ export function queryEntriesSharingAnchors(
         ...(scope.hasProj ? [projectNumber] : []),
         limit,
     ]
-    const rows = runWithOptionalTagSchema((includeTagCte) =>
+    const rows = runWithOptionalTagSchema(db, (includeTagCte) =>
         db
             .prepare<
                 unknown[],
@@ -159,13 +174,13 @@ function buildBatchSharedAnchorsSql(
 ): string {
     const cnCte = includeTagCte
         ? `cn_tag AS MATERIALIZED (
-                SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
+                SELECT id AS tag_id FROM tags WHERE LOWER(name) = 'commit-narrative'
             ),`
         : ''
     const narrativeOrder = includeTagCte
         ? `EXISTS (
                                 SELECT 1 FROM cn_tag ct
-                                CROSS JOIN entry_tags et ON et.entry_id = m.id AND et.tag_id = ct.id
+                                CROSS JOIN entry_tags et ON et.entry_id = m.id AND et.tag_id = ct.tag_id
                             ) ASC,`
         : ''
     return `WITH ${cnCte}
@@ -231,7 +246,7 @@ export function queryEntriesSharingAnchorsBatch(
         ...(scope.hasProj ? [projectNumber] : []),
         limit,
     ]
-    const rows = runWithOptionalTagSchema((includeTagCte) =>
+    const rows = runWithOptionalTagSchema(db, (includeTagCte) =>
         db
             .prepare<
                 unknown[],

@@ -16,13 +16,7 @@ This directory contains agent-optimized test prompts specifically designed to va
 
 ## Token Estimate Reporting
 
-All test workflows in `test-server/codemode/` require the agent to track and report the token estimate used during the test pass.
-
-**How to calculate:**
-
-- Every tool execution returns a `_meta.tokenEstimate` object in the response. Sum these values. (Estimates use a content-type-aware heuristic: prose=4.0, json=2.8, code=3.2 bytes/token).
-- _Alternatively_, you may read the `memory://metrics/summary` resource before and after testing to find the delta, or report the session totals via `memory://audit`.
-- Always provide this **Total Token Estimate** clearly in your final test report summary so the user can track context window consumption. The tokens tracked should only count the estimated tokens that actually entered the context window.
+Track session-level token usage by reading `memory://metrics/summary` before and after testing (do **not** manually sum per-call `_meta.tokenEstimate` values across tool outputs), or report session totals via `memory://audit` if enabled.
 
 ## Resource Metric Validation
 

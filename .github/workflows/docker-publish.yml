@@ -189,6 +189,8 @@ jobs:
             suffix=-${{ matrix.platform == 'linux/amd64' && 'amd64' || 'arm64' }}
           tags: |
             type=sha,prefix=sha-,format=short
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
 
       - name: Build and push platform image
         id: build
@@ -200,6 +202,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.platform }}
           cache-to: type=gha,scope=${{ matrix.platform }},mode=max
           provenance: mode=max

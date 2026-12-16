@@ -245,7 +245,7 @@ export class RelationshipsManager {
                      ) counts
                      WHERE NOT EXISTS (
                          SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = counts.entry_id AND et.tag_id = ct.id
+                         CROSS JOIN entry_tags et ON et.entry_id = counts.entry_id AND et.tag_id = ct.tag_id
                      )
                      GROUP BY counts.entry_id
                      ORDER BY total_links DESC, counts.entry_id DESC
@@ -303,8 +303,13 @@ export class RelationshipsManager {
         return queryRelationshipDegrees(this.db, entryIds, workspaceId)
     }
 
-    getActiveThreads(sinceIso: string, limit: number, workspaceId?: string): ActiveThreadRow[] {
-        return queryActiveThreads(this.db, sinceIso, limit, workspaceId)
+    getActiveThreads(
+        sinceIso: string,
+        limit: number,
+        workspaceId?: string,
+        nowIso?: string
+    ): ActiveThreadRow[] {
+        return queryActiveThreads(this.db, sinceIso, limit, workspaceId, nowIso)
     }
 
     getSupersededTargets(sourceIds: readonly number[], workspaceId?: string): Set<number> {
@@ -381,8 +386,12 @@ export class RelationshipsManager {
         return queryDownstreamImpact(this.db, sourceEntryIds, workspaceId, limit)
     }
 
-    getStaleAnchorSummary(limit: number, workspaceId?: string): StaleAnchorSummary {
-        return queryStaleAnchorSummary(this.db, limit, workspaceId)
+    getStaleAnchorSummary(
+        limit: number,
+        workspaceId?: string,
+        nowMs?: number
+    ): StaleAnchorSummary {
+        return queryStaleAnchorSummary(this.db, limit, workspaceId, nowMs)
     }
 
     getAnchoredEntriesForPaths(

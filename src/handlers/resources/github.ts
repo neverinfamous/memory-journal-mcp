@@ -4,13 +4,19 @@
  * Resources: github/status, github/milestones, milestones/{number}
  */
 
+import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_GITHUB } from '../../constants/icons.js'
-import { findCanonicalRegistryKey, loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import {
+    findCanonicalRegistryKey,
+    resolveEffectiveProjectRegistry,
+    type loadProjectRegistryFromConfig,
+} from '../../utils/workspace-resolver.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import type { GitHubIssue, GitHubPullRequest, GitHubWorkflowRun, GitHubMilestone } from '../../types/index.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveOwnedDefaultProjectNumber,
     resolveScopedGitHubRepo,
     isResourceError,
@@ -25,9 +31,8 @@ import { createGitHubMilestoneResources } from './github-milestones.js'
 import { logger } from '../../utils/logger.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
+import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import { fenceKanbanStatus } from '../tools/github/fencing-helpers.js'
-
-// Resource API Limits
 
 /** Max open issues to fetch for resource views (token efficiency) */
 const RESOURCE_ISSUE_LIMIT = 5
@@ -261,18 +266,44 @@ function buildMilestoneSummary(
     }
 }
 
+const EMPTY_GITHUB_QUERY_KEYS = new Set<string>()
+
+function parseGitHubStatusTargetRepo(uri: string): string | undefined {
+    parseAllowedResourceQuery(uri, EMPTY_GITHUB_QUERY_KEYS, 'memory://github/status')
+    const match = /^memory:\/\/github\/status(?:\/(.*))?$/.exec(getBaseUri(uri))
+    const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters in memory://github/status/{+repo}'
+        )
+    }
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository segment cannot be empty or invalid in memory://github/status/{+repo}'
+        )
+    }
+    return decodedSeg?.trim()
+}
+
 async function handleGitHubStatusResource(
     uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
-    const match = /^memory:\/\/github\/status(?:\/(.*))?$/.exec(getBaseUri(uri))
-    const rawTarget = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : ''
-    const targetRepo = rawTarget !== '' ? rawTarget : undefined
+    const targetRepo = parseGitHubStatusTargetRepo(uri)
     const resolved = await resolveScopedGitHubRepo(context, targetRepo)
     if (isResourceError(resolved)) return resolved
     const { owner, repo, branch, lastModified, github } = resolved
 
-    const registry = context.briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        context.briefingConfig?.projectRegistry,
+        context.runtime,
+        context.briefingConfig?.allowedIoRoots
+    )
     const activeWs =
         targetRepo !== undefined && targetRepo !== ''
             ? targetRepo

@@ -105,7 +105,7 @@ describe('Team Vector Tool Handlers', () => {
 
         // Mock vector manager
         vectorManager = {
-            search: async (query: string, limit: number, threshold: number) => {
+            search: async (query: string, _limit: number, _threshold: number) => {
                 if (query === 'empty') return []
                 return [{ entryId: 1, score: 0.8 }]
             },

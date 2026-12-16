@@ -48,13 +48,6 @@ const SLIM_REGISTRY: ProjectRegistry = {
     'other-repo': { project_number: 9 },
 }
 
-function getPromptText(res: { messages: { content: unknown }[] }): string {
-    const first = res.messages[0]
-    if (first === undefined || typeof first.content !== 'object' || first.content === null) return ''
-    const textVal = Reflect.get(first.content, 'text')
-    return typeof textVal === 'string' ? textVal : ''
-}
-
 function readProp(obj: unknown, key: string): unknown {
     if (typeof obj !== 'object' || obj === null) return undefined
     return Reflect.get(obj, key)

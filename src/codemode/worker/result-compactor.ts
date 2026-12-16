@@ -67,7 +67,7 @@ function compactOversizedArray(
         compactedArr.push({
             _truncated: true,
             omitted_items_count: arr.length - maxItems,
-            message: `⚠️ Array truncated from ${arr.length} to ${maxItems} items to fit within ${Math.round(limitBytes / 1024)}KB egress boundary. Pass 'max_result_size' parameter in mj_execute_code to retrieve full data.`,
+            message: `⚠️ Array truncated from ${String(arr.length)} to ${String(maxItems)} items to fit within ${String(Math.round(limitBytes / 1024))}KB egress boundary. Pass 'max_result_size' parameter in mj_execute_code to retrieve full data.`,
         })
     }
     return compactedArr
@@ -109,7 +109,7 @@ function compactOversizedObject(
     }
     if (depth === 0) {
         compactedObj['_compaction_notice'] =
-            `⚠️ Result payload was automatically compacted because serialized payload exceeded the ${Math.round(limitBytes / 1024)}KB boundary. Pass 'max_result_size' in mj_execute_code (e.g. max_result_size: ${limitBytes * 2}) to retrieve full contents without truncation.`
+            `⚠️ Result payload was automatically compacted because serialized payload exceeded the ${String(Math.round(limitBytes / 1024))}KB boundary. Pass 'max_result_size' in mj_execute_code (e.g. max_result_size: ${String(limitBytes * 2)}) to retrieve full contents without truncation.`
     }
     return compactedObj
 }
@@ -117,6 +117,7 @@ function compactOversizedObject(
 function unboxPrimitiveSafely(
     val: object
 ): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
+    if (!utilTypes.isBoxedPrimitive(val)) return undefined
     if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
     if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
     if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
@@ -156,6 +157,9 @@ export function compactOversizedResult(
                 return compactOversizedResult(converted, limitBytes, depth + 1, seen, budget)
             }
         }
+        if (Array.isArray(val)) {
+            return compactOversizedArray(val, limitBytes, depth, seen, budget)
+        }
         if (isCrossRealmError(val)) {
             const errObj: Record<string, unknown> = {
                 name: typeof val.name === 'string' ? val.name : 'Error',
@@ -186,9 +190,7 @@ export function compactOversizedResult(
             }
             return typeof prim === 'bigint' ? prim.toString() : prim
         }
-        return Array.isArray(val)
-            ? compactOversizedArray(val, limitBytes, depth, seen, budget)
-            : compactOversizedObject(val, limitBytes, depth, seen, budget)
+        return compactOversizedObject(val, limitBytes, depth, seen, budget)
     } finally {
         seen.delete(val)
     }
@@ -246,12 +248,12 @@ function buildReplacerErrorClone(
     const errName = typeof value.name === 'string' ? value.name : 'Error'
     const errMsg = typeof value.message === 'string' ? value.message : String(value.message)
     state.bytes += errName.length + errMsg.length + 24
-    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
     const plainErr: Record<string, unknown> = { name: errName, message: errMsg }
     for (const k of Object.keys(value)) {
         if (k === '__proto__' || k === 'constructor' || k === 'prototype' || k === 'toJSON') continue
         state.bytes += k.length + 3
-        if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+        if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
         const errProp: unknown = Reflect.get(value, k)
         if (typeof errProp === 'function') continue
         plainErr[k] = errProp
@@ -269,36 +271,37 @@ function createEgressReplacer(
     return function (this: unknown, _key: string, rawValue: unknown): unknown {
         if (_key.length > 0) {
             state.bytes += _key.length + 3
-            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
         }
         const value = unwrapResultProxy(rawValue)
         if (typeof value === 'object' && value !== null) {
             syncReplacerAncestors(this, ancestors, ancestorSet)
             if (ancestorSet.has(value)) {
                 state.bytes += 12
-                if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+                if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                 return '[Circular]'
             }
-            const boxed = unboxPrimitiveSafely(value)
+            const isArr = Array.isArray(value)
+            const boxed = isArr ? undefined : unboxPrimitiveSafely(value)
             if (boxed !== undefined) {
                 if (boxed.isSymbol) return undefined
                 const prim = boxed.prim
                 if (typeof prim === 'string') {
                     state.bytes += prim.length + 2
-                    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+                    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                     return prim
                 }
                 if (typeof prim === 'bigint') {
                     const str = prim.toString()
                     state.bytes += str.length + 2
-                    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+                    if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                     return str
                 }
                 state.bytes += 8
-                if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+                if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
                 return prim
             }
-            if (isCrossRealmError(value)) {
+            if (!isArr && isCrossRealmError(value)) {
                 const plainErr = buildReplacerErrorClone(value, state, egressLimit)
                 ancestors.push(value, plainErr)
                 ancestorSet.add(value)
@@ -308,7 +311,7 @@ function createEgressReplacer(
             ancestors.push(value)
             ancestorSet.add(value)
             state.bytes += 5
-            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
             return value
         }
         if (typeof value === 'string') {
@@ -317,12 +320,12 @@ function createEgressReplacer(
         } else if (typeof value === 'bigint') {
             const str = value.toString()
             state.bytes += str.length + 2
-            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+            if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
             return str
         } else {
             state.bytes += typeof value === 'number' || typeof value === 'boolean' ? 8 : 5
         }
-        if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${state.bytes}`)
+        if (state.bytes > egressLimit) throw new Error(`EgressLimitExceeded:${String(state.bytes)}`)
         return value
     }
 }
@@ -340,7 +343,7 @@ function handleEgressSerializationFailure(
 
         if (!tryCompactIntoResult(result, egressLimit)) {
             result.success = false
-            result.error = `🛠️ AUTONOMOUS HEALING: Output limit exceeded: Result serialization exceeded the ${Math.round(egressLimit / 1024)}KB boundary (Actual size: >${actualKb}KB). Please aggregate or filter your results to reduce the payload size, or pass 'max_result_size' parameter (in bytes) to accommodate larger payloads.`
+            result.error = `🛠️ AUTONOMOUS HEALING: Output limit exceeded: Result serialization exceeded the ${String(Math.round(egressLimit / 1024))}KB boundary (Actual size: >${actualKb}KB). Please aggregate or filter your results to reduce the payload size, or pass 'max_result_size' parameter (in bytes) to accommodate larger payloads.`
             result.result = undefined
         }
         return
@@ -388,10 +391,18 @@ export function serializeAndEnforceEgress(
         }
         if (typeof rootValue === 'string') {
             if (rootValue.length * 6 + 2 <= egressLimit) return
+            if (rootValue.length + 2 > egressLimit) {
+                handleEgressSerializationFailure(
+                    new Error(`EgressLimitExceeded:${String(rootValue.length + 2)}`),
+                    result,
+                    egressLimit
+                )
+                return
+            }
             const byteLength = Buffer.byteLength(JSON.stringify(rootValue), 'utf8')
             if (byteLength > egressLimit) {
                 handleEgressSerializationFailure(
-                    new Error(`EgressLimitExceeded:${byteLength}`),
+                    new Error(`EgressLimitExceeded:${String(byteLength)}`),
                     result,
                     egressLimit
                 )
@@ -405,7 +416,7 @@ export function serializeAndEnforceEgress(
         if (resultJson !== undefined) {
             const byteLength = Buffer.byteLength(resultJson, 'utf8')
             if (byteLength > egressLimit) {
-                throw new Error(`EgressLimitExceeded:${byteLength}`)
+                throw new Error(`EgressLimitExceeded:${String(byteLength)}`)
             }
             // [BOUNDARY] Always round-trip through JSON.parse so VM objects with custom
             // toJSON(), stateful getters, or ArrayBuffer/Map values cannot smuggle unmeasured

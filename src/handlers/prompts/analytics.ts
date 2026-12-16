@@ -17,7 +17,6 @@ export function buildDigestSignalForPrompt(db: IDatabaseAdapter, workspaceId?: s
     if (parsed === null) return ''
     const lines: string[] = ['[Analytics Context]']
 
-    // Activity trend
     const growth = parsed.activityGrowthPercent
     if (growth !== null) {
         const sign = growth >= 0 ? '+' : ''
@@ -26,7 +25,6 @@ export function buildDigestSignalForPrompt(db: IDatabaseAdapter, workspaceId?: s
         )
     }
 
-    // Significance spike
     const sigMultiplier = parsed.significanceMultiplier
     if (sigMultiplier !== null && sigMultiplier > 1.5) {
         lines.push(
@@ -34,7 +32,6 @@ export function buildDigestSignalForPrompt(db: IDatabaseAdapter, workspaceId?: s
         )
     }
 
-    // Stale projects
     if (parsed.staleProjects.length > 0) {
         const staleStr = parsed.staleProjects
             .map((p) => `P${String(p.projectNumber)} (${String(p.daysSilent)}d silent)`)
@@ -42,7 +39,6 @@ export function buildDigestSignalForPrompt(db: IDatabaseAdapter, workspaceId?: s
         lines.push(`⚠ Stale: ${staleStr}`)
     }
 
-    // Only return if we have actual signals beyond the header
     if (lines.length <= 1) return ''
     return lines.join('\n') + '\n\n'
 }
@@ -112,7 +108,7 @@ function buildGoalTrackerPrompt(): InternalPromptDef {
 
             const mappedEntries = entries.map((e) => ({
                 id: e.id,
-                type: e.entryType,
+                type: sliceUntrustedInline(e.entryType, 64),
                 timestamp: e.timestamp,
                 content: sliceUntrustedInline(extractPreview(e.content, 250), 251),
             }))

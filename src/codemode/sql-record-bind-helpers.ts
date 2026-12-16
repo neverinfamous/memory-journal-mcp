@@ -1,5 +1,5 @@
 /**
- * Column assignment and record-bind helpers extracted from `sql-positional-binder.ts`.
+ * Column assignment and record-bind helpers for SQL positional binding.
  *
  * [BOUNDARY] Worker-thread safe: pure TypeScript/JS helpers with zero host imports.
  */

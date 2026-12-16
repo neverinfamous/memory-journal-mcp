@@ -1,8 +1,5 @@
 /**
  * Briefing — Workspace & Repository Scope Resolution
- *
- * Extracted from `briefing/index.ts` so the barrel stays well within the 500-line
- * file budget and every helper stays within the 80-line function budget.
  */
 
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
@@ -12,9 +9,14 @@ import {
     loadProjectRegistryFromConfig,
     setActiveSessionProject,
 } from '../../../../utils/workspace-resolver.js'
+import {
+    filterRegistryForNetworkTransport,
+    isValidProjectPath,
+} from '../../../../utils/project-registry-guards.js'
 import { parseCanonicalPositiveInt } from '../../../../utils/safe-positive-int.js'
 import {
     exactRegistryKey,
+    hasInvalidRepoPathSegments,
     isForbiddenProjectKey,
     sameWorkspaceScope,
     uniqueWorkspaceForProject,
@@ -41,6 +43,20 @@ export interface BriefingScopeResolution {
     unresolvedRepo?: string
 }
 
+function isNativeNetworkAbsolutePath(p: string): boolean {
+    return process.platform === 'win32' ? /^[A-Za-z]:[\\/]/.test(p) : p.startsWith('/')
+}
+
+function isUsableBriefingRepoPath(
+    repoPath: string | undefined,
+    isNetworkTransport: boolean,
+    allowedIoRoots?: string[]
+): repoPath is string {
+    if (repoPath === undefined || repoPath.trim() === '') return false
+    if (isNetworkTransport && !isNativeNetworkAbsolutePath(repoPath)) return false
+    return isValidProjectPath(repoPath, isNetworkTransport ? (allowedIoRoots ?? []) : undefined)
+}
+
 function resolveDefaultBriefingScope(
     context: ResourceContext,
     config: typeof DEFAULT_BRIEFING_CONFIG,
@@ -61,7 +77,11 @@ function resolveDefaultBriefingScope(
                 ? registry[canonicalKey]
                 : undefined
         const repoPath = registryEntry?.path
-        const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
+        const hasRepoPath = isUsableBriefingRepoPath(
+            repoPath,
+            isNetworkTransport,
+            config.allowedIoRoots
+        )
         return {
             activeWorkspaceId: canonicalKey,
             activeRepoPath: hasRepoPath ? repoPath : undefined,
@@ -81,7 +101,11 @@ function resolveDefaultBriefingScope(
                 ? registry[defaultKey]
                 : undefined
         const defaultPath = defaultEntry?.path
-        const hasDefaultPath = defaultPath !== undefined && defaultPath.trim() !== ''
+        const hasDefaultPath = isUsableBriefingRepoPath(
+            defaultPath,
+            isNetworkTransport,
+            config.allowedIoRoots
+        )
         const defaultWsIsDefault = trimmedDefaultWs?.toLowerCase() === 'default'
         return {
             activeWorkspaceId: resolvedDefaultWs,
@@ -119,7 +143,11 @@ function resolveRegisteredBriefingScope(
             ? registry[resolvedRepo]
             : undefined
     const repoPath = registryEntry?.path
-    const hasRepoPath = repoPath !== undefined && repoPath.trim() !== ''
+    const hasRepoPath = isUsableBriefingRepoPath(
+        repoPath,
+        context.runtime?.networkTransport === true,
+        config.allowedIoRoots
+    )
     const activeProjectNumber =
         registryEntry?.project_number ??
         resolveOwnedDefaultProjectNumber(config, resolvedRepo, registry)
@@ -165,10 +193,13 @@ function resolveUnregisteredExplicitTarget(
     trimmed: string,
     pinSession: boolean
 ): BriefingScopeResolution {
-    const configuredDefaultWs = config.defaultWorkspaceId?.trim()
+    const rawConfiguredWs = config.defaultWorkspaceId
+    const configuredDefaultWs = rawConfiguredWs?.trim()
     if (
+        rawConfiguredWs !== undefined &&
         configuredDefaultWs !== undefined &&
-        !isForbiddenProjectKey(configuredDefaultWs) &&
+        configuredDefaultWs !== '' &&
+        !isForbiddenProjectKey(rawConfiguredWs) &&
         sameWorkspaceScope(configuredDefaultWs, trimmed, registry)
     ) {
         const ownedProj = resolveOwnedDefaultProjectNumber(config, configuredDefaultWs, registry)
@@ -221,12 +252,19 @@ function resolveExplicitBriefingTarget(
     options?: { pinSession?: boolean }
 ): BriefingScopeResolution {
     const trimmed = targetRepo.trim()
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (
+        targetRepo.length > 255 ||
+        trimmed === '*' ||
+        isForbiddenProjectKey(targetRepo) ||
+        hasInvalidRepoPathSegments(targetRepo)
+    ) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             trimmed === '*'
                 ? "Wildcard '*' is not supported for memory://briefing/{+repo}. Specify a concrete repository name."
-                : `Invalid repository name '${trimmed}' for memory://briefing/{+repo}.`
+                : targetRepo.length > 255
+                  ? 'Repository name exceeds maximum length of 255 characters for memory://briefing/{+repo}.'
+                  : `Invalid repository name '${sanitizeDisplayIdentifier(trimmed, 64)}' for memory://briefing/{+repo}.`
         )
     }
     const pinSession = options?.pinSession !== false
@@ -271,16 +309,20 @@ export function resolveBriefingScope(
     targetRepo: string | undefined,
     options?: { pinSession?: boolean }
 ): BriefingScopeResolution {
-    const registry = config.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = context.runtime?.networkTransport === true
+    const registry = filterRegistryForNetworkTransport(
+        config.projectRegistry ?? (isNetwork ? undefined : loadProjectRegistryFromConfig()),
+        isNetwork,
+        config.allowedIoRoots
+    )
     const hasRegistry = registry !== undefined && Object.keys(registry).length > 0
-    const trimmedTarget = targetRepo?.trim()
-    if (trimmedTarget !== undefined && trimmedTarget !== '') {
+    if (targetRepo !== undefined) {
         return resolveExplicitBriefingTarget(
             context,
             config,
             registry,
             hasRegistry,
-            trimmedTarget,
+            targetRepo,
             options
         )
     }

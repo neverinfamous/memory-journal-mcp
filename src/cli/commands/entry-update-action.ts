@@ -1,0 +1,186 @@
+import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import type { ToolHandlerConfig } from '../../types/index.js'
+import { ValidationError, AuthorizationError } from '../../types/errors.js'
+import { CliExitError } from './db-core.js'
+import {
+    extractUpdateEntryCliOptions,
+    prepareCliEntryUpdate,
+    validateCliUpdateArgsAndTarget,
+} from './entry-update-helpers.js'
+import {
+    getDb,
+    parseContent,
+    parseFrontmatter,
+    parseMetadata,
+    buildEntryPayload,
+    type EntryPayload,
+} from './entry-payload.js'
+import {
+    applyCliEntryFlagAliases,
+    firstNonBlankString,
+    validateCliEntryContent,
+    type HealedEntryOptions,
+} from './entry-payload-helpers.js'
+import {
+    extractCliCommandAndRawOptions,
+    handleCliEntryError,
+    linkCliEntryRelationships,
+    writeCliEntryResult,
+} from './entry.js'
+
+function buildUpdatedEntryPayload(
+    options: HealedEntryOptions,
+    config: ToolHandlerConfig,
+    rawContent: string,
+    trimmedTargetWs: string | undefined,
+    existingWorkspaceId: string | undefined
+): { content: string; payload: EntryPayload; metaSourceWs: string | undefined } {
+    const { frontmatter, body } = parseFrontmatter(rawContent)
+    let content = body
+    if (options.title && !content.startsWith('# ')) {
+        content = `# ${options.title}\n\n${content}`
+    }
+    validateCliEntryContent(content)
+    const metadata: Record<string, unknown> = {}
+    Object.setPrototypeOf(metadata, null)
+    Object.assign(metadata, frontmatter, parseMetadata(options.metadata))
+    const metaSourceWs = firstNonBlankString(
+        metadata['workspace_id'],
+        metadata['workspaceId'],
+        metadata['workspace']
+    )
+    if (metaSourceWs === '*') {
+        throw new ValidationError(
+            "workspace_id '*' cannot be used to update an entry. Pass a concrete workspace.",
+            { workspaceId: '*' }
+        )
+    }
+    const effectiveOptions =
+        trimmedTargetWs !== undefined
+            ? {
+                  ...options,
+                  workspaceId: trimmedTargetWs,
+                  workspace: trimmedTargetWs,
+                  workspace_id: trimmedTargetWs,
+              }
+            : options
+    let effectiveMetadata = metadata
+    if (trimmedTargetWs !== undefined) {
+        effectiveMetadata = {}
+        Object.setPrototypeOf(effectiveMetadata, null)
+        Object.assign(effectiveMetadata, metadata, {
+            workspace_id: trimmedTargetWs,
+            workspace: trimmedTargetWs,
+        })
+    }
+    const payload = buildEntryPayload(
+        effectiveOptions,
+        effectiveMetadata,
+        config,
+        content,
+        existingWorkspaceId
+    )
+    return { content, payload, metaSourceWs }
+}
+
+async function enforceCliUpdateTeamPermissions(
+    db: IDatabaseAdapter,
+    config: ToolHandlerConfig,
+    entryId: number,
+    existingEntry: ReturnType<IDatabaseAdapter['getEntryById']>,
+    trimmedTargetWs: string | undefined,
+    rawWorkspaceOpt: string | undefined
+): Promise<void> {
+    const [{ enforceCliTeamRbac }, { checkSingleTeamOwnership }] = await Promise.all([
+        import('./db-helper.js'),
+        import('../../handlers/tools/team/admin-tools/ownership-helper.js'),
+    ])
+    enforceCliTeamRbac(db, config, 'member', existingEntry?.workspaceId ?? trimmedTargetWs ?? rawWorkspaceOpt)
+    if (
+        trimmedTargetWs !== undefined &&
+        existingEntry?.workspaceId !== undefined &&
+        existingEntry.workspaceId.toLowerCase() !== trimmedTargetWs.toLowerCase()
+    ) {
+        enforceCliTeamRbac(db, config, 'member', trimmedTargetWs)
+    }
+    if (existingEntry !== null && existingEntry !== undefined) {
+        const denied = checkSingleTeamOwnership(db, { db, teamDb: db, config }, entryId, 'modify', existingEntry.workspaceId)
+        if (denied !== null) throw new AuthorizationError(String(denied['error']))
+    }
+}
+
+export async function updateEntryAction(...args: unknown[]): Promise<void> {
+    const { command, rawOptions, restArgs } = extractCliCommandAndRawOptions(args, 'update')
+    let db: IDatabaseAdapter | undefined
+    let exitCode: number | undefined
+    try {
+        const options = extractUpdateEntryCliOptions(rawOptions)
+        applyCliEntryFlagAliases(options, restArgs)
+        if (options.dumpConfig === true) {
+            await getDb(options, command)
+            return
+        }
+        const { entryId, version, rawWorkspaceOpt, trimmedTargetWs } = validateCliUpdateArgsAndTarget(options)
+        const opened = await getDb(options, command)
+        db = opened.db
+        const config = opened.config
+
+        const existingEntry = db.getEntryById(entryId, '*')
+        if (options.team === true) {
+            await enforceCliUpdateTeamPermissions(db, config, entryId, existingEntry, trimmedTargetWs, rawWorkspaceOpt)
+        }
+        if (existingEntry === null) {
+            process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
+            throw new CliExitError(1)
+        }
+        const rawContent =
+            options.file === undefined &&
+            options.content === undefined &&
+            existingEntry.content !== undefined
+                ? existingEntry.content
+                : await parseContent(options)
+        const { content, payload, metaSourceWs } = buildUpdatedEntryPayload(
+            options,
+            config,
+            rawContent,
+            trimmedTargetWs,
+            existingEntry.workspaceId
+        )
+        const updates = await prepareCliEntryUpdate({
+            entryId,
+            version,
+            existingEntry,
+            rawWorkspaceOpt,
+            trimmedTargetWs,
+            metaSourceWs,
+            content,
+            payload,
+            config,
+            db,
+            isTeam: Boolean(options.team),
+        })
+        const result = db.updateEntry(entryId, updates)
+        if (result === null) {
+            process.stderr.write(`Error: Entry #${String(entryId)} not found or version mismatch.\n`)
+            throw new CliExitError(1)
+        }
+        const effectiveProjectNumber =
+            typeof result.projectNumber === 'number' && result.projectNumber > 0
+                ? result.projectNumber
+                : payload.projectNumber
+        const linkFailures = linkCliEntryRelationships(
+            db,
+            entryId,
+            payload,
+            result.workspaceId ?? payload.workspaceId,
+            effectiveProjectNumber
+        )
+        db.flushSave()
+        writeCliEntryResult(result, linkFailures, options.json, 'updated')
+    } catch (e) {
+        exitCode = handleCliEntryError(e, 'update')
+    } finally {
+        db?.close()
+    }
+    if (exitCode !== undefined) process.exit(exitCode)
+}

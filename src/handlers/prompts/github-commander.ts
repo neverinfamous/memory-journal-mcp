@@ -15,22 +15,34 @@ import {
     isForbiddenProjectKey,
     uniqueWorkspaceForProject,
 } from '../../utils/write-scope.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 
 const ISSUE_COMMANDER_WORKFLOWS = new Set(['triage', 'milestone'])
 const PR_COMMANDER_WORKFLOWS = new Set(['summary', 'review', 'dependencies'])
 
 export function resolveFallbackProjectNumber(
-    briefingConfig?: BriefingConfig,
+    rawBriefingConfig?: BriefingConfig,
     runtime?: object | null
 ): string {
-    const rawDefaultWs = briefingConfig?.defaultWorkspaceId?.trim()
+    const briefingConfig = sanitizeScopeConfigForNetwork(rawBriefingConfig, runtime)
+    const untrimmedDefaultWs = briefingConfig?.defaultWorkspaceId
+    const rawDefaultWs = untrimmedDefaultWs?.trim()
     const num = briefingConfig?.defaultProjectNumber
-    const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        briefingConfig?.projectRegistry,
+        runtime,
+        briefingConfig?.allowedIoRoots
+    )
     if (rawDefaultWs === '*') return '{project_number}'
     const defaultWs =
-        rawDefaultWs !== undefined && rawDefaultWs !== '' && !isForbiddenProjectKey(rawDefaultWs)
+        untrimmedDefaultWs !== undefined &&
+        rawDefaultWs !== undefined &&
+        rawDefaultWs !== '' &&
+        !isForbiddenProjectKey(untrimmedDefaultWs)
             ? rawDefaultWs
             : undefined
     const isDefaultConfigured =
@@ -111,7 +123,7 @@ function formatPromptEntries(
                 e: JournalEntry
             ): { id: number; type: string; timestamp: string; content: string } => ({
                 id: e.id,
-                type: e.entryType,
+                type: sliceUntrustedInline(e.entryType, 64),
                 timestamp: e.timestamp,
                 content: sliceUntrustedInline(e.content, 250, '...'),
             })
@@ -299,7 +311,7 @@ ${JSON.stringify(formatPromptEntries(entries), null, 2)}`,
     }
 }
 
-/** Build commander and CI failure digest prompts (extracted from `prompts/github.ts`). */
+/** Build commander and CI failure digest prompts. */
 export function getGitHubCommanderPromptDefinitions(): InternalPromptDef[] {
     return [
         buildIssueCommanderPrompt(),

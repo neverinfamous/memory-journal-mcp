@@ -139,6 +139,7 @@ export async function enrichCommits(
     // simple-git sets windowsHide: true internally; spawnOptions only accepts uid/gid.
     const gitOptions: Partial<SimpleGitOptions> = {
         baseDir: workingDir,
+        binary: ['git', '--no-optional-locks'],
     }
     const git = simpleGit(gitOptions)
     const enriched: EnrichedCommit[] = []

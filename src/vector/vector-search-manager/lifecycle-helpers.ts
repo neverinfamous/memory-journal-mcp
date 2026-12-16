@@ -136,7 +136,7 @@ export async function runAddSingleVectorEntry(opts: {
         }
         opts.dbAdapter.upsertVector(opts.entry.id, embedding)
     } catch (error) {
-        logger.error(`Failed to add entry ${opts.entry.id} to vector index`, {
+        logger.error(`Failed to add entry ${String(opts.entry.id)} to vector index`, {
             error: error instanceof Error ? error.message : String(error),
         })
         throw error
@@ -345,7 +345,10 @@ export function verifyVecTableSchema(
             ) {
                 needsRecreation = true
                 logger.info('Vector model or dimensions changed, dropping old index', {
-                    oldModel: existingModel || 'unknown',
+                    oldModel:
+                        existingModel !== null && existingModel !== undefined && existingModel !== ''
+                            ? existingModel
+                            : 'unknown',
                     newModel: modelName,
                     oldDimensions: existingDim,
                     newDimensions: dimensions,
@@ -375,7 +378,7 @@ export function verifyVecTableSchema(
                 dbAdapter.setVectorMetadata('dimensions', dimensions.toString())
                 dbAdapter.setVectorMetadata('embedding_format_version', EMBEDDING_FORMAT_VERSION)
             })
-            logger.info(`Created new vec_embeddings table with ${dimensions} dimensions`)
+            logger.info(`Created new vec_embeddings table with ${String(dimensions)} dimensions`)
         } catch (err) {
             logger.error('Failed to recreate vector table', { error: err })
             throw err

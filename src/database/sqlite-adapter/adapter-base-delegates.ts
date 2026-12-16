@@ -1,13 +1,20 @@
 /**
  * Base delegate layer for SQLite DatabaseAdapter:
- * Houses connection lifecycle, RBAC team members, author aliases, and tags.
- * Extracted from `adapter-delegates.ts` to stay within file line budgets.
+ * Houses connection lifecycle, RBAC team members, author aliases, audit runs, and tags.
  */
 
 import type { Tag, ToolHandlerConfig } from '../../types/index.js'
-import type { AuthorAlias, TeamMember, TeamRole } from '../core/interfaces.js'
+import type {
+    AuditRunRecord,
+    AuthorAlias,
+    ListAuditRunsOptions,
+    RecordAuditRunInput,
+    TeamMember,
+    TeamRole,
+} from '../core/interfaces.js'
 import { NativeConnectionManager } from './native-connection.js'
 import { AliasManager } from './aliases.js'
+import { AuditRunsManager } from './audit-runs.js'
 import { TagsManager } from './tags.js'
 import { EntriesManager } from './entries/index.js'
 import { RelationshipsManager } from './relationships.js'
@@ -28,6 +35,7 @@ export class AdapterBaseDelegates {
     protected backupMgr: BackupManager
     protected membersMgr: MembersManager
     protected aliasMgr: AliasManager
+    protected auditRunsMgr: AuditRunsManager
     protected healthOps: HealthOperations
     protected lifecycleOps: LifecycleOperations
     protected insightsOps: InsightsOperations
@@ -42,6 +50,7 @@ export class AdapterBaseDelegates {
         this.backupMgr = new BackupManager(this.connection)
         this.membersMgr = new MembersManager(this.connection)
         this.aliasMgr = new AliasManager(this.connection)
+        this.auditRunsMgr = new AuditRunsManager(this.connection)
         this.healthOps = new HealthOperations(this.connection, this.backupMgr)
         this.lifecycleOps = new LifecycleOperations(this.connection)
         this.insightsOps = new InsightsOperations(this.connection)
@@ -185,5 +194,23 @@ export class AdapterBaseDelegates {
         projectNumber?: number
     ): { entriesUpdated: number; sourceDeleted: boolean } {
         return this.tagsMgr.mergeTags(sourceTag, targetTag, workspaceId, projectNumber)
+    }
+
+    // Audit Runs Ledger
+
+    recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
+        return this.auditRunsMgr.recordAuditRun(input)
+    }
+
+    getLatestAuditRunId(workspaceId: string): number | null {
+        return this.auditRunsMgr.getLatestAuditRunId(workspaceId)
+    }
+
+    getRecentAuditRunsByKind(workspaceId: string, perKindLimit?: number): AuditRunRecord[] {
+        return this.auditRunsMgr.getRecentAuditRunsByKind(workspaceId, perKindLimit)
+    }
+
+    listAuditRuns(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number } {
+        return this.auditRunsMgr.listAuditRuns(options)
     }
 }

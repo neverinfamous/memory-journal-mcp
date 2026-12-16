@@ -79,22 +79,23 @@ Systematically execute all Standard tests in `test-server/standard/` to verify d
 47. `test-tool-group-core-part2.md`
 48. `test-tool-group-git-part1.md`
 49. `test-tool-group-git-part2.md`
-50. `test-tool-group-github-part1.md`
-51. `test-tool-group-github-part2.md`
-52. `test-tool-group-io-part1.md`
-53. `test-tool-group-io-part2.md`
-54. `test-tool-group-relationships-part1.md`
-55. `test-tool-group-relationships-part2.md`
-56. `test-tool-group-search-part1.md`
-57. `test-tool-group-search-part2.md`
-58. `test-tool-group-team-part1.md`
-59. `test-tool-group-team-part2.md`
-60. `test-tool-group-team-part3.md`
-61. `test-tool-group-team-part4.md`
-62. `test-payload-optimization-body.md`
-63. `test-payload-optimization-codemode.md`
-64. `test-payload-optimization-kanban.md`
-65. `test-payload-optimization-limits.md`
+50. `test-tool-group-git-part3.md`
+51. `test-tool-group-github-part1.md`
+52. `test-tool-group-github-part2.md`
+53. `test-tool-group-io-part1.md`
+54. `test-tool-group-io-part2.md`
+55. `test-tool-group-relationships-part1.md`
+56. `test-tool-group-relationships-part2.md`
+57. `test-tool-group-search-part1.md`
+58. `test-tool-group-search-part2.md`
+59. `test-tool-group-team-part1.md`
+60. `test-tool-group-team-part2.md`
+61. `test-tool-group-team-part3.md`
+62. `test-tool-group-team-part4.md`
+63. `test-payload-optimization-body.md`
+64. `test-payload-optimization-codemode.md`
+65. `test-payload-optimization-kanban.md`
+66. `test-payload-optimization-limits.md`
 
 ## Summary Reporting
 

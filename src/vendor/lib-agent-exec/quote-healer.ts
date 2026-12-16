@@ -194,20 +194,24 @@ function healTrailingEmptyQuoteRemnants(s: string): string {
 
 function reassembleKnownFragment(first: string, rawMiddle: string[], lastArg: string, match: FragmentMatch): string | null {
   if (match.matchedType === 'pure-slash') {
-    const healedTokens = healSqlTokenList([...rawMiddle, lastArg.slice(0, -1)]);
+    rawMiddle.push(lastArg.slice(0, -1));
+    const healedTokens = healSqlTokenList(rawMiddle);
     return `${first}"${healedTokens.join(' ')}"`;
   }
   if (match.matchedType === 'multi-quote' || match.matchedType === 'internal-slash' || match.matchedType === 'internal-close') {
     const healedRest = healTrailingEmptyQuoteRemnants(healInternalMangledQuotes(match.internalRest));
-    const healedTokens = healSqlTokenList([...rawMiddle, match.internalWord]);
+    rawMiddle.push(match.internalWord);
+    const healedTokens = healSqlTokenList(rawMiddle);
     return `${first}"${healedTokens.join(' ')}"${healedRest}`;
   }
   if (match.matchedType === 'escaped-paren') {
-    const healedTokens = healSqlTokenList([...rawMiddle, lastArg.slice(0, -2)]);
+    rawMiddle.push(lastArg.slice(0, -2));
+    const healedTokens = healSqlTokenList(rawMiddle);
     return `${first}"${healedTokens.join(' ')}")`;
   }
   if (match.matchedType === 'slash-paren') {
-    const healedTokens = healSqlTokenList([...rawMiddle, lastArg.slice(0, -2)]);
+    rawMiddle.push(lastArg.slice(0, -2));
+    const healedTokens = healSqlTokenList(rawMiddle);
     return `${first}"${healedTokens.join(' ')}/)`;
   }
   if (match.matchedType === 'leading-slash') {

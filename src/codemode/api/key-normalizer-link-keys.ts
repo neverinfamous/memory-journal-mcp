@@ -1,6 +1,72 @@
 /**
- * Link and unlink parameter alias resolution for Code Mode key normalization.
+ * Link/unlink parameter alias resolution and fail-closed camel/snake conflict guards
+ * for Code Mode key normalization.
  */
+
+import { sameScopeFieldValue } from '../normalizers/project-alias-helpers.js'
+
+export const UPDATE_CONFIG_CONFLICT_SNAKE_KEYS = new Set([
+    'tool_filter',
+    'filter',
+    'briefing_entries',
+    'briefing_commits',
+    'briefing_importance_threshold',
+    'briefing_insights',
+    'briefing_summaries',
+    'briefing_include_team',
+    'briefing_issues',
+    'briefing_prs',
+    'briefing_pr_count',
+    'briefing_pr_status',
+    'briefing_milestones',
+    'briefing_workflows',
+    'briefing_workflow_status',
+    'briefing_copilot',
+    'briefing_graph',
+])
+
+export function shouldPreserveConflictingCamelAlias(
+    key: string,
+    snakeKey: string,
+    value: unknown,
+    obj: Record<string, unknown>,
+    result: Record<string, unknown>
+): 'keep-camel' | 'skip-camel' | 'none' {
+    if (key === snakeKey) return 'none'
+    const scopeKind =
+        snakeKey === 'project_id'
+            ? 'project_number'
+            : snakeKey === 'workspace'
+              ? 'workspace_id'
+              : snakeKey
+    const isScopeSlot = scopeKind === 'workspace_id' || scopeKind === 'project_number'
+    const isConfigSlot = UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)
+    const hasSnakeInObj = Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined
+    if (hasSnakeInObj) {
+        if (value === undefined) return 'skip-camel'
+        if (isScopeSlot && !sameScopeFieldValue(scopeKind, obj[snakeKey], value)) {
+            return 'keep-camel'
+        }
+        if (isConfigSlot && !Object.is(obj[snakeKey], value)) {
+            return 'keep-camel'
+        }
+        return 'skip-camel'
+    }
+    const existingResultVal =
+        Object.hasOwn(result, snakeKey) && result[snakeKey] !== undefined
+            ? result[snakeKey]
+            : isScopeSlot && Object.hasOwn(result, scopeKind) && result[scopeKind] !== undefined
+              ? result[scopeKind]
+              : undefined
+    if ((isScopeSlot || isConfigSlot) && existingResultVal !== undefined) {
+        if (value === undefined) return 'skip-camel'
+        if (isScopeSlot) {
+            return !sameScopeFieldValue(scopeKind, existingResultVal, value) ? 'keep-camel' : 'skip-camel'
+        }
+        return !Object.is(existingResultVal, value) ? 'keep-camel' : 'skip-camel'
+    }
+    return 'none'
+}
 
 export const LINK_ALIAS_KEYS = new Set([
     'source',

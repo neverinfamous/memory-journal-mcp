@@ -65,11 +65,11 @@ ALL entries MUST define heuristic scores. Use these explicit thresholds:
   - \`none\`: Work completed but not yet explicitly tested/verified.
   - \`passed\`: Work explicitly validated via tests, manual confirmation, or peer review.
   - \`failed\`: Work that failed verification or was found to be hallucinatory.
-- \`trust_score\` (Confidence):
-  - \`0.0 - 0.2\`: Suspected hallucination or failed validation.
-  - \`0.3 - 0.5\`: Unverified work, draft plans, or assumptions (Baseline for unverified work).
-  - \`0.6 - 0.8\`: Partially verified or low-risk routine changes.
-  - \`0.9 - 1.0\`: Rigorously verified via automated tests, peer review, or explicitly confirmed by the user.
+- \`trust_score\` (Confidence — grounded in audit-driven assurance via \`get_audit_trust\`):
+  - \`0.0\`: Failed validation, suspected hallucination, or open Critical audit findings.
+  - \`0.25\`: Unaudited baseline, brand-new un-audited files, draft plans, or skipped validation (\`validation_status: 'none'\`).
+  - \`0.5 - 0.8\`: Partially audited or SHA-decayed modules where mechanical gates passed (\`validation_status: 'passed'\`).
+  - \`0.85 - 1.0\`: Converged Big Four (\`code-quality\`, \`comments\`, \`performance\`, \`security\`) + \`audit_profile\` modules verified via automated tests or user review (never inflate unaudited trivial edits to \`1.0\`).
   - *Note: \`trust_score\` acts as a multiplier on the entry's importance. Low trust entries will decay and be auto-pruned faster.*
 - \`impact_score\` (Blast Radius):
   - \`0.0 - 0.2\`: Trivial changes, typos, minor doc updates.
@@ -114,14 +114,14 @@ Only link truly related entries. Do NOT create bulk relationships between unrela
 
 When committing changes to a repository:
 
-- **Commit Journaling**: Record a corresponding \`commit-narrative\` journal entry containing \`auto_context: { "commits": ["<sha>"] }\` along with accurate heuristic scores (\`impact_score\`, \`trust_score\`, \`validation_status\`). Use \`memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> --confidence <0.0-1.0> --validation <passed|none|failed> --add <path> [--add-file <path>] [--no-history | --history "<why>" | --history-file <path>] --journal\` (or a repo-local \`scripts/commit.ts\` wrapper when present) to enforce pre-stage guards and automate journaling; otherwise use standard \`git commit\` and log the entry via \`mj_execute_code\`, \`create_entry\`, or \`memory-journal-mcp entry create\`.
+- **Commit Journaling**: Record a corresponding \`commit-narrative\` journal entry containing \`auto_context: { "commits": ["<sha>"] }\` along with accurate heuristic scores (\`impact_score\`, \`trust_score\`, \`validation_status\`). Use \`memory-journal-mcp commit --msg "type(scope): subject" --impact <0.0-1.0> [--confidence <0.0-1.0>] [--validation <passed|none|failed>] --add <path> [--add-file <path>] [--no-history | --history "<why>" | --history-file <path>] --journal\` (or a repo-local \`scripts/commit.ts\` wrapper when present) to enforce pre-stage guards, auto-compute audit-driven \`--confidence\` from \`audit_runs\` when omitted (\`0.25\` baseline/new-file fallback, \`--validation\` defaulting to \`passed\`), and automate journaling; otherwise use standard \`git commit\` and log the entry via \`mj_execute_code\`, \`create_entry\`, or \`memory-journal-mcp entry create\`.
 - **Scoring**: Provide accurate scores (\`0.0-1.0\`) for blast radius (\`impact_score\` / \`--impact\`) and verification level (\`trust_score\` / \`--confidence\`). **NEVER "rubber stamp" 1.0** without rigorous validation; accurately reflect verification.
 - **Validation**: Provide \`validation_status\` / \`--validation\` (\`passed\`, \`failed\`, or \`none\`).
 
 ## Available Tools
 
 - **Entry Lifecycle**: \`create_entry\`, \`get_entry_by_id\` (supports \`compact\`/\`max_content_chars\`), \`get_recent_entries\` (supports \`exclude_tags\`, \`compact\`/\`max_content_chars\`/\`max_content_bytes\`), \`get_entry_history\`
-- **Taxonomy & Graph**: \`list_tags\`, \`mark_anchors_stale\`
+- **Taxonomy & Graph**: \`list_tags\` (optional \`limit\` 1–5000), \`mark_anchors_stale\`
 - **Testing Tools**: \`test_simple\`, \`test_error_handling\`, \`trigger_progress\`
 
 `;

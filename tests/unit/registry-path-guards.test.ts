@@ -6,6 +6,7 @@ import { Command } from 'commander'
 import { assertAdditionalTeamDbIsNotSymlink, buildServerOptions } from '../../src/cli/server-options-builder.js'
 import { projectCreateAction } from '../../src/cli/commands/project.js'
 import { createRegisterProjectFn } from '../../src/codemode/api/project-registry-ops.js'
+import { serializeAuditMatchersCacheKey } from '../../src/utils/audit-profile-guards.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 
 describe('registry and additional team db guards', () => {
@@ -83,5 +84,62 @@ describe('registry and additional team db guards', () => {
         expect(result.success).toBe(false)
         expect(result.error).toContain('invalid JSON')
         expect(fs.readFileSync(configPath, 'utf-8')).toBe(truncated)
+    })
+
+    it('serializes audit_matchers cache keys unambiguously across POSIX delimiters', () => {
+        const a = serializeAuditMatchersCacheKey({ 'cli-audit': ['src/a;doc-audit=src/b'] })
+        const b = serializeAuditMatchersCacheKey({ 'cli-audit': ['src/a'], 'doc-audit': ['src/b'] })
+        const c = serializeAuditMatchersCacheKey({ 'doc-audit': ['src/a|src/b'] })
+        const d = serializeAuditMatchersCacheKey({ 'doc-audit': ['src/a', 'src/b'] })
+        const reordered1 = serializeAuditMatchersCacheKey({
+            'doc-audit': ['src/b'],
+            'cli-audit': ['src/a'],
+        })
+
+        expect(a).not.toBe(b)
+        expect(c).not.toBe(d)
+        expect(b).toBe(reordered1)
+        expect(serializeAuditMatchersCacheKey(undefined)).toBe('')
+        expect(serializeAuditMatchersCacheKey({})).toBe('')
+    })
+
+    it('preserves audit_profile, audit_matchers, description, and project_number when createRegisterProjectFn re-registers', async () => {
+        tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-reregister-'))
+        const repoDir = path.join(tmpDir, 'repo')
+        const nextRepoDir = path.join(tmpDir, 'repo-next')
+        fs.mkdirSync(repoDir, { recursive: true })
+        fs.mkdirSync(nextRepoDir, { recursive: true })
+        const configPath = path.join(tmpDir, 'registry.json')
+        fs.writeFileSync(
+            configPath,
+            JSON.stringify({
+                projectRegistry: {
+                    demo: {
+                        path: repoDir,
+                        project_number: 7,
+                        description: 'Keep me',
+                        audit_profile: ['cli-audit'],
+                        audit_matchers: { 'cli-audit': ['src/cli'] },
+                    },
+                },
+            }),
+            'utf-8'
+        )
+
+        process.env['MEMORY_JOURNAL_CONFIG'] = configPath
+        const register = createRegisterProjectFn({ createEntry: async () => ({ success: true }) })
+        const res = await register('demo', nextRepoDir)
+        expect(res.success).toBe(true)
+
+        const saved = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
+            projectRegistry: Record<string, Record<string, unknown>>
+        }
+        expect(saved.projectRegistry['demo']).toEqual({
+            path: fs.realpathSync(nextRepoDir),
+            project_number: 7,
+            description: 'Keep me',
+            audit_profile: ['cli-audit'],
+            audit_matchers: { 'cli-audit': ['src/cli'] },
+        })
     })
 })

@@ -131,11 +131,18 @@ describe('Session Briefing Audit Round 5 Regressions', () => {
         const legacyOnly = updateConfigurationSchema.parse({ briefing_pr_count: 3 })
         expect(legacyOnly.briefing_prs).toBe(3)
 
-        const camelLegacyWithPrimary = updateConfigurationSchema.parse({
+        expect(() =>
+            updateConfigurationSchema.parse({
+                briefingPrs: 8,
+                briefingPrCount: 2,
+            })
+        ).toThrow()
+
+        const matchingCamelLegacyWithPrimary = updateConfigurationSchema.parse({
             briefingPrs: 8,
-            briefingPrCount: 2,
+            briefingPrCount: 8,
         })
-        expect(camelLegacyWithPrimary.briefing_prs).toBe(8)
+        expect(matchingCamelLegacyWithPrimary.briefing_prs).toBe(8)
 
         expect(() =>
             updateConfigurationSchema.parse({
@@ -348,8 +355,13 @@ describe('Session Briefing Audit Round 5 Regressions', () => {
         expect(notified).toEqual([
             'memory://briefing',
             'memory://recent',
+            'memory://significant',
+            'memory://graph',
+            'memory://staleness',
+            'memory://insights/digest',
             'memory://team/recent',
             'memory://team/statistics',
+            'memory://insights/team-collaboration',
         ])
     })
 })

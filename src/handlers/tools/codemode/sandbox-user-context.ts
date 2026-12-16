@@ -1,19 +1,47 @@
 /**
- * Builds the frozen sandbox `context` object (session scope, registry payload, result-size limits).
- * Split out of `payload-synthesizer.ts`.
+ * Builds the sandbox `context` object (session scope, registry payload, result-size limits).
  */
 
+import { notifyMutationSubscribers } from '../../../server/mcp-server/tool-registration/register-tools-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
-import { activeProjectRegistry } from '../../../utils/write-scope.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../../utils/workspace-resolver.js'
+import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import {
     normalizeUserContextPayload,
     parseByteSizeValue,
     parseTopLevelStringContextPayload,
 } from '../../../codemode/shared-context-parsers.js'
-import type { ToolContext } from '../../../types/index.js'
+import type { ProjectRegistryEntry, ToolContext, ToolDefinition } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
+import {
+    sanitizeRegistryPathsForEgress,
+    shouldRedactNetworkProjectPaths,
+} from '../admin/project-registry-merge.js'
 import { getNonEmptyString, type ExecuteCodeInput } from './natural-language-synthesizer.js'
 import { firstNonBlankString } from './json-entry-scope.js'
+
+export function notifySubscriptionsIfMutated(
+    tool: ToolDefinition,
+    argsRecord: Record<string, unknown>,
+    result: unknown,
+    sessionContext: ToolContext
+): void {
+    if (!isRecord(result) || result['success'] !== true) return
+    const isMutation =
+        tool.annotations?.readOnlyHint === false ||
+        (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
+    if (!isMutation) return
+
+    notifyMutationSubscribers(
+        tool.name,
+        argsRecord,
+        result,
+        sessionContext.config?.subscriptionManager
+    )
+}
 
 function applyReservedScopeKeys(
     userContext: Record<string, unknown>,
@@ -54,8 +82,30 @@ function resolveMaxResultSize(
     return directSize ?? kbSize
 }
 
+const EGRESS_SANITIZED_REGISTRY_CACHE = new WeakMap<
+    object,
+    Record<string, ProjectRegistryEntry>
+>()
+
+function getCachedEgressSanitizedRegistry(
+    rawEffReg: Record<string, ProjectRegistryEntry>,
+    runtime: NonNullable<ToolContext['config']>['runtime']
+): Record<string, ProjectRegistryEntry> {
+    if (!shouldRedactNetworkProjectPaths(runtime)) {
+        return rawEffReg
+    }
+    if (Object.isFrozen(rawEffReg)) {
+        const cached = EGRESS_SANITIZED_REGISTRY_CACHE.get(rawEffReg)
+        if (cached !== undefined) return cached
+        const sanitized = Object.freeze(sanitizeRegistryPathsForEgress(rawEffReg, runtime))
+        EGRESS_SANITIZED_REGISTRY_CACHE.set(rawEffReg, sanitized)
+        return sanitized
+    }
+    return sanitizeRegistryPathsForEgress(rawEffReg, runtime)
+}
+
 /**
- * Builds the frozen sandbox `context` record, resolves `max_result_size`, and pins
+ * Builds the sandbox `context` record, resolves `max_result_size`, and pins
  * reserved `__mj_*` scope keys from the validated top-level request context.
  */
 export function buildSandboxUserContext(
@@ -69,7 +119,7 @@ export function buildSandboxUserContext(
     requestedMaxResultSize: number | undefined
     pinnedWorkspace: string | undefined
     pinnedProject: number | undefined
-    projectRegistry: Record<string, unknown> | undefined
+    projectRegistry: Record<string, ProjectRegistryEntry> | undefined
 } {
     let userContext: Record<string, unknown>
     if (typeof input.context === 'string') {
@@ -81,7 +131,16 @@ export function buildSandboxUserContext(
     } else {
         userContext = normalizeUserContextPayload(input.context)
     }
-    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+    const safeCfg = sanitizeScopeConfigForNetwork(sessionContext.config, sessionContext.config?.runtime)
+    const rawEffReg = resolveEffectiveProjectRegistry(
+        safeCfg?.projectRegistry,
+        safeCfg?.runtime,
+        safeCfg?.allowedIoRoots
+    )
+    const reg =
+        rawEffReg !== undefined
+            ? getCachedEgressSanitizedRegistry(rawEffReg, safeCfg?.runtime)
+            : undefined
 
     const resolvedProjectNumber =
         numericProjectId ?? (typeof projectId === 'number' ? projectId : undefined)
@@ -91,7 +150,7 @@ export function buildSandboxUserContext(
         sessionFromUser ??
         getRequestContext()?.sessionId ??
         'session-default'
-    const resolvedWorkspaceId = workspaceId ?? sessionContext.config?.defaultWorkspaceId
+    const resolvedWorkspaceId = workspaceId ?? safeCfg?.defaultWorkspaceId
 
     if (resolvedProjectNumber !== undefined) {
         userContext['project_number'] ??= resolvedProjectNumber

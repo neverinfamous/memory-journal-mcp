@@ -170,7 +170,12 @@ export async function cleanupDeletedVectors(
         return warnings
     }
     const reporter = context.teamVectorManager
-        ? createBatchProgressReporter(context.progress, deleted.length, 10)
+        ? createBatchProgressReporter(context.progress, deleted.length, 10, {
+              start: 1,
+              end: 2,
+              total: 2,
+              finalMessage: 'Team batch delete complete',
+          })
         : undefined
     await deleted.reduce<Promise<void>>(async (chain, id, i) => {
         await chain
@@ -239,7 +244,6 @@ export async function executeTeamBatchDelete(
     teamDb: TeamDbInstance,
     input: TeamBatchDeleteInput
 ): Promise<Record<string, unknown>> {
-    await sendProgress(context.progress, 0, 2, 'Deleting team entries...')
     const currentUser = resolveAuthenticatedAuthor()
     const authScope = authorizeTeamBatchDelete(context, teamDb, input, currentUser)
     if ('errorResponse' in authScope) return authScope.errorResponse
@@ -255,6 +259,7 @@ export async function executeTeamBatchDelete(
     })
     if ('errorResponse' in filtered) return filtered.errorResponse
 
+    await sendProgress(context.progress, 0, 2, 'Deleting team entries...')
     const { deleted, notFound: deleteNotFound, errors, warning: deleteWarning } = teamDb.deleteEntries(
         filtered.validIds,
         input.permanent,

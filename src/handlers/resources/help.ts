@@ -3,7 +3,8 @@
  *
  * Dynamic help resources generated from live tool definitions.
  * - `memory://help` — Root help listing all tool groups
- * - `memory://help/{group}` — Per-group help with tool details
+ * - `memory://help/{group}` — Per-group help with tool details (including `gotchas`, `templates`, `audit`)
+ * - `memory://help/audit/{lang}` — Language-specific adversarial audit gates
  *
  * Content is generated at runtime from getTools(), so it automatically
  * stays in sync when tools are added or modified.
@@ -17,6 +18,7 @@ import { sanitizeErrorMessageForResponse } from '../../utils/error-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { getAllToolNames, getToolGroup, isToolVisibleForFilter } from '../../filtering/tool-filter.js'
+import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
 import {
     getBaseUri,
     safeDecodeUriSegment,
@@ -30,6 +32,7 @@ import type { getTools } from '../../handlers/tools/index.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import {
     extractParameters,
+    GROUP_DESCRIPTIONS,
     peelZodType,
     type ParameterInfo,
 } from './help-schema-params.js'
@@ -42,21 +45,6 @@ import {
 export { extractParameters, peelZodType, type ParameterInfo }
 
 const CANONICAL_TOOL_NAMES = new Set(getAllToolNames())
-
-/** Human-readable descriptions for each tool group */
-const GROUP_DESCRIPTIONS: Record<string, string> = {
-    core: 'Journal entries, tags, entry history, and anchor staleness marking',
-    search: 'Full-text search, semantic search, date range queries, and vector index stats',
-    analytics: 'Entry analytics, importance scoring, and productivity trends',
-    relationships: 'Link and visualize relationships between journal entries',
-    io: 'Markdown & external knowledge-base import/export (JSON frontmatter, Notion/Obsidian/Logseq)',
-    admin: 'Runtime config, entry mutations, batch operations, auto-pruning, project registry, and audit logs',
-    github: 'GitHub integration — issues, PRs, milestones, workflow runs, Kanban boards',
-    git: 'Git history mining — commit search, release tracking, pattern analysis, and entry anchor staleness checks',
-    backup: 'Create and restore database backups',
-    team: 'Team collaboration — shared entries, cross-project insights, team analytics',
-    codemode: 'Sandboxed JavaScript execution with access to the journal API',
-}
 
 function filterVisibleHelpTools(
     rawTools: MinimalToolDef[],
@@ -77,12 +65,18 @@ function filterVisibleHelpTools(
 
 const HELP_GROUP_COLLATOR = new Intl.Collator('en')
 
+// [BOUNDARY] All memory://help* handlers reject query parameters and fragments fail-closed before unconfigured/unresolved early returns.
 function assertNoHelpQueryParams(uri: string): void {
-    const qIndex = uri.indexOf('?')
-    if (qIndex !== -1) {
+    if (uri.includes('?')) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
             'Query parameters are not supported on memory://help resources.'
+        )
+    }
+    if (uri.includes('#')) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Query parameters and fragments are not supported on memory://help resources.'
         )
     }
 }
@@ -117,7 +111,6 @@ async function handleHelpRootResource(
         const existing = groups.get(tool.group)
         if (existing) {
             existing.names.push(tool.name)
-            // A group is read-only only if ALL its tools are read-only
             if (!tool.annotations?.readOnlyHint) existing.readOnly = false
         } else {
             groups.set(tool.group, {
@@ -160,6 +153,7 @@ interface HelpToolDetail {
         destructive: boolean
         idempotent: boolean
         openWorld: boolean
+        sensitive: boolean
     }
     hasOutputSchema: boolean
 }
@@ -198,6 +192,7 @@ function formatGroupToolDetails(
                 destructive: tool.annotations?.destructiveHint ?? false,
                 idempotent: tool.annotations?.idempotentHint ?? false,
                 openWorld: tool.annotations?.openWorldHint ?? false,
+                sensitive: tool.annotations?.sensitiveHint ?? false,
             },
             hasOutputSchema: tool.outputSchema !== undefined,
         }
@@ -210,7 +205,7 @@ async function handleHelpGroupResource(
 ): Promise<ResourceResult> {
     assertNoHelpQueryParams(uri)
     const match = /^memory:\/\/help\/([^/?#]+)$/.exec(getBaseUri(uri))
-    const rawGroupName = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const rawGroupName = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const groupName = rawGroupName === 'export' ? 'io' : rawGroupName
 
     if (!groupName) {
@@ -266,21 +261,21 @@ async function handleHelpGroupResource(
     const staticKeys = [...HELP_CONTENT.keys()]
     throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        `Group "${groupName}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
+        `Group "${sanitizeDisplayIdentifier(groupName, 64)}" not found. Available groups: ${availableGroups.join(', ')}. Static help: ${staticKeys.join(', ')}.`
     )
 }
 
 function handleHelpAuditLanguageResource(uri: string): ResourceResult {
     assertNoHelpQueryParams(uri)
     const match = /^memory:\/\/help\/audit\/([^/?#]+)$/.exec(getBaseUri(uri))
-    const rawLang = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const rawLang = match?.[1] ? safeDecodeUriSegment(match[1]).trim() : undefined
     const canonical = rawLang !== undefined ? resolveConcreteAuditLanguage(rawLang) : undefined
     const profile = canonical !== undefined ? LANGUAGE_PROFILE_MAP.get(canonical) : undefined
 
     if (profile === undefined) {
         throw new ProtocolError(
             ProtocolErrorCode.InvalidParams,
-            `Audit language "${rawLang ?? ''}" not found. Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
+            `Audit language "${sanitizeDisplayIdentifier(rawLang ?? '', 64)}" not found. Supported languages: ${CONCRETE_AUDIT_LANGUAGES.join(', ')}.`
         )
     }
     return { data: profile.fullMarkdown, mimeType: 'text/markdown' }
@@ -343,6 +338,7 @@ interface MinimalToolDef {
         destructiveHint?: boolean
         idempotentHint?: boolean
         openWorldHint?: boolean
+        sensitiveHint?: boolean
     }
 }
 

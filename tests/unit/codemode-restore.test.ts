@@ -1,6 +1,5 @@
 import { test, expect, afterAll } from 'vitest'
 import { getCodeModeTools } from '../../src/handlers/tools/codemode/handler.js'
-import { getBackupTools } from '../../src/handlers/tools/backup.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import * as path from 'path'
@@ -28,8 +27,7 @@ test('mj_execute_code with restore_backup', async () => {
     
     // Inject dependencies into collectNonCodeModeTools via context
     // Actually getCodeModeTools will just execute what's provided
-    const tools = getCodeModeTools(context)
-    const execTool = tools.find(t => t.name === 'mj_execute_code')!
+    getCodeModeTools(context)
     
     const code = `
         const named = await mj.backup.backupJournal({ name: 'test-backup-vitest' })

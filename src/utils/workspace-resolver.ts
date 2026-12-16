@@ -1,5 +1,11 @@
-import type { ToolHandlerConfig } from '../types/index.js'
+import type { ProjectRegistryEntry, ToolHandlerConfig } from '../types/index.js'
 import { ValidationError } from '../types/errors.js'
+import {
+    filterRegistryForNetworkTransport,
+    stripRemovedNetworkDefaultScope,
+} from './project-registry-guards.js'
+import { getRequestContext } from './request-context.js'
+import { isRecord } from './type-guards.js'
 import { isForbiddenProjectKey } from './workspace-registry-match.js'
 import {
     findCanonicalRegistryKey,
@@ -33,15 +39,244 @@ export {
 } from './workspace-resolver-registry.js'
 export type { ResolutionInput, ResolvedContext } from './workspace-resolver-registry.js'
 
-export type WorkspaceResolverConfig = WorkspaceResolverPureConfig
+export type WorkspaceResolverConfig = WorkspaceResolverPureConfig & {
+    allowedIoRoots?: readonly string[] | undefined
+}
+
+export function isNetworkTransportRuntime(runtime: unknown): boolean {
+    return isRecord(runtime) && runtime['networkTransport'] === true
+}
+
+export function isEffectiveNetworkTransport(runtime?: unknown): boolean {
+    return isNetworkTransportRuntime(runtime) || getRequestContext()?.networkTransport === true
+}
+
+function hasGetConfigMethod(val: unknown): val is { getConfig: () => unknown } {
+    return isRecord(val) && 'getConfig' in val && typeof val['getConfig'] === 'function'
+}
+
+function isProjectRegistryEntryLike(val: unknown): val is ProjectRegistryEntry {
+    return (
+        isRecord(val) &&
+        (val['path'] === undefined || typeof val['path'] === 'string') &&
+        (val['project_number'] === undefined || typeof val['project_number'] === 'number')
+    )
+}
+
+const FROZEN_REGISTRY_RECORD_CACHE = new WeakMap<object, Record<string, ProjectRegistryEntry>>()
+
+function toProjectRegistryRecord(val: unknown): Record<string, ProjectRegistryEntry> | undefined {
+    if (!isRecord(val)) return undefined
+    const isFrozen = Object.isFrozen(val)
+    if (isFrozen) {
+        const cached = FROZEN_REGISTRY_RECORD_CACHE.get(val)
+        if (cached !== undefined) return cached
+    }
+    const out: Record<string, ProjectRegistryEntry> = {}
+    for (const k in val) {
+        if (!Object.hasOwn(val, k)) continue
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+        const entry = val[k]
+        if (isProjectRegistryEntryLike(entry)) {
+            out[k] = entry
+        }
+    }
+    const frozen = Object.freeze(out)
+    if (isFrozen) FROZEN_REGISTRY_RECORD_CACHE.set(val, frozen)
+    return frozen
+}
+
+function readFallbackLiveRegistry(runtime?: unknown): {
+    registry: Record<string, ProjectRegistryEntry> | undefined
+    allowedIoRoots: readonly string[] | undefined
+    hasBound: boolean
+} {
+    if (isRecord(runtime)) {
+        const rawDbScope = runtime['dbScopeConfig']
+        const dbScope = isRecord(rawDbScope) ? rawDbScope : undefined
+        const rawRoots = dbScope?.['allowedIoRoots']
+        const roots =
+            Array.isArray(rawRoots) && rawRoots.every((r): r is string => typeof r === 'string')
+                ? rawRoots
+                : undefined
+        const mgr = runtime['configManager']
+        if (hasGetConfigMethod(mgr)) {
+            const cfg = mgr.getConfig()
+            const brief = isRecord(cfg) && isRecord(cfg['briefingConfig']) ? cfg['briefingConfig'] : undefined
+            const reg = toProjectRegistryRecord(brief?.['projectRegistry'])
+            if (reg !== undefined) {
+                return { registry: reg, allowedIoRoots: roots, hasBound: true }
+            }
+        }
+        const briefReg = isRecord(dbScope?.['briefingConfig'])
+            ? toProjectRegistryRecord(dbScope['briefingConfig']['projectRegistry'])
+            : undefined
+        const resolved = briefReg ?? toProjectRegistryRecord(dbScope?.['projectRegistry'])
+        if (resolved !== undefined) {
+            return { registry: resolved, allowedIoRoots: roots, hasBound: true }
+        }
+        if (roots !== undefined) {
+            return { registry: undefined, allowedIoRoots: roots, hasBound: false }
+        }
+    }
+    const reqCtx = getRequestContext()
+    if (reqCtx?.hasProjectRegistry === true) {
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+    }
+    if (reqCtx?.projectRegistry !== undefined) {
+        return { registry: reqCtx.projectRegistry, allowedIoRoots: undefined, hasBound: true }
+    }
+    return { registry: undefined, allowedIoRoots: undefined, hasBound: false }
+}
+
+/**
+ * Resolve the effective `projectRegistry`, suppressing ambient host `loadProjectRegistryFromConfig()`
+ * fallback and filtering entries against `allowedIoRoots` whenever `networkTransport` is active.
+ */
+export function resolveEffectiveProjectRegistry(
+    rawRegistry: Record<string, ProjectRegistryEntry> | undefined,
+    runtime?: unknown,
+    allowedIoRoots?: readonly string[]
+): Record<string, ProjectRegistryEntry> | undefined {
+    const isNetwork = isEffectiveNetworkTransport(runtime)
+    const fallback = rawRegistry === undefined ? readFallbackLiveRegistry(runtime) : undefined
+    const effectiveRoots = allowedIoRoots ?? fallback?.allowedIoRoots
+    const candidate =
+        rawRegistry ??
+        fallback?.registry ??
+        (isNetwork || fallback?.hasBound === true ? undefined : loadProjectRegistryFromConfig())
+    return filterRegistryForNetworkTransport(candidate, isNetwork, effectiveRoots)
+}
+
+interface NetworkSanitizableScope {
+    projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
+    defaultWorkspaceId?: string | undefined
+    defaultProjectNumber?: number | undefined
+    allowedIoRoots?: readonly string[] | undefined
+    filterConfig?: unknown
+    briefingConfig?: unknown
+    codemodeInternalFullAccess?: unknown
+    agentHealing?: unknown
+    maxToolInputElements?: unknown
+}
+
+const SANITIZED_SCOPE_CACHE = new WeakMap<
+    object,
+    {
+        expiresAt: number
+        roots: readonly string[] | undefined
+        reg: unknown
+        ws: string | undefined
+        proj: number | undefined
+        filterConfig: unknown
+        briefingConfig: unknown
+        codemodeFullAccess: unknown
+        agentHealing: unknown
+        maxElements: unknown
+        out: NetworkSanitizableScope
+    }
+>()
+const SANITIZED_SCOPE_TTL_MS = 1000
+
+/**
+ * Filter `projectRegistry` against `allowedIoRoots` and strip paired out-of-sandbox
+ * `defaultWorkspaceId` / `defaultProjectNumber` whenever network transport is active.
+ */
+export function sanitizeScopeConfigForNetwork<T extends NetworkSanitizableScope>(
+    config: T,
+    runtime?: unknown
+): T
+export function sanitizeScopeConfigForNetwork<T extends NetworkSanitizableScope>(
+    config: T | undefined,
+    runtime?: unknown
+): T | undefined
+export function sanitizeScopeConfigForNetwork(
+    config: NetworkSanitizableScope | undefined,
+    runtime?: unknown
+): NetworkSanitizableScope | undefined {
+    if (config === undefined || !isEffectiveNetworkTransport(runtime)) return config
+    const isCacheable =
+        (config.projectRegistry === undefined || Object.isFrozen(config.projectRegistry)) &&
+        (config.allowedIoRoots === undefined || Object.isFrozen(config.allowedIoRoots))
+    const now = Date.now()
+    if (isCacheable) {
+        const cached = SANITIZED_SCOPE_CACHE.get(config)
+        if (
+            cached !== undefined &&
+            now < cached.expiresAt &&
+            cached.roots === config.allowedIoRoots &&
+            cached.reg === config.projectRegistry &&
+            cached.ws === config.defaultWorkspaceId &&
+            cached.proj === config.defaultProjectNumber &&
+            cached.filterConfig === config.filterConfig &&
+            cached.briefingConfig === config.briefingConfig &&
+            cached.codemodeFullAccess === config.codemodeInternalFullAccess &&
+            cached.agentHealing === config.agentHealing &&
+            cached.maxElements === config.maxToolInputElements
+        ) {
+            return cached.out
+        }
+    }
+    const effectiveRegistry = filterRegistryForNetworkTransport(
+        config.projectRegistry,
+        true,
+        config.allowedIoRoots
+    )
+    const stripped = stripRemovedNetworkDefaultScope(
+        config.projectRegistry,
+        effectiveRegistry,
+        config.defaultWorkspaceId,
+        config.defaultProjectNumber
+    )
+    const unchanged =
+        effectiveRegistry === config.projectRegistry &&
+        stripped.defaultWorkspaceId === config.defaultWorkspaceId &&
+        stripped.defaultProjectNumber === config.defaultProjectNumber
+    const out: NetworkSanitizableScope = unchanged
+        ? config
+        : {
+              ...config,
+              projectRegistry: effectiveRegistry,
+              defaultWorkspaceId: stripped.defaultWorkspaceId,
+              defaultProjectNumber: stripped.defaultProjectNumber,
+          }
+    if (isCacheable) {
+        SANITIZED_SCOPE_CACHE.set(config, {
+            expiresAt: now + SANITIZED_SCOPE_TTL_MS,
+            roots: config.allowedIoRoots,
+            reg: config.projectRegistry,
+            ws: config.defaultWorkspaceId,
+            proj: config.defaultProjectNumber,
+            filterConfig: config.filterConfig,
+            briefingConfig: config.briefingConfig,
+            codemodeFullAccess: config.codemodeInternalFullAccess,
+            agentHealing: config.agentHealing,
+            maxElements: config.maxToolInputElements,
+            out,
+        })
+    }
+    return out
+}
 
 export function resolveProjectContext(
     input: ResolutionInput,
     config?: WorkspaceResolverConfig
 ): ResolvedContext {
-    const fallbackRegistry =
-        config?.projectRegistry === undefined ? loadProjectRegistryFromConfig() : undefined
-    return resolveProjectContextWithRegistry(input, config, fallbackRegistry)
+    const isNetwork = isEffectiveNetworkTransport(config?.runtime)
+    const scopedConfig = sanitizeScopeConfigForNetwork(config, config?.runtime)
+    const effectiveRegistry = isNetwork
+        ? scopedConfig?.projectRegistry
+        : resolveEffectiveProjectRegistry(
+              config?.projectRegistry,
+              config?.runtime,
+              config?.allowedIoRoots
+          )
+    return resolveProjectContextWithRegistry(
+        input,
+        scopedConfig,
+        isNetwork ? undefined : effectiveRegistry,
+        isNetwork
+    )
 }
 
 /**
@@ -55,7 +290,12 @@ export function resolveWorkspaceId(
     content?: string,
     tags?: string[]
 ): string {
-    if (explicitWorkspaceId?.trim() === '*') {
+    if (
+        explicitWorkspaceId !== undefined &&
+        explicitWorkspaceId.length <= 255 &&
+        !/[\p{Cc}\u2028\u2029]/u.test(explicitWorkspaceId) &&
+        explicitWorkspaceId.trim() === '*'
+    ) {
         return '*'
     }
     const res = resolveProjectContext(
@@ -80,15 +320,20 @@ export function resolveCliQueryScope(
     requestedProject: number | undefined,
     config?: WorkspaceResolverConfig
 ): { workspaceId: string; projectNumber?: number } {
-    const workspaceId = resolveWorkspaceId(explicitWorkspaceId, requestedProject, config)
+    const scopedCfg = sanitizeScopeConfigForNetwork(config, config?.runtime)
+    const workspaceId = resolveWorkspaceId(explicitWorkspaceId, requestedProject, scopedCfg)
     if (requestedProject !== undefined) {
         return { workspaceId, projectNumber: requestedProject }
     }
-    if (workspaceId.toLowerCase() === 'default' && config?.defaultProjectNumber !== undefined) {
-        const registry = config.projectRegistry ?? loadProjectRegistryFromConfig()
+    if (workspaceId.toLowerCase() === 'default' && scopedCfg?.defaultProjectNumber !== undefined) {
+        const registry = resolveEffectiveProjectRegistry(
+            scopedCfg.projectRegistry,
+            scopedCfg.runtime,
+            scopedCfg.allowedIoRoots
+        )
         const safeProject = resolveOwnedConfigDefaultProject(
-            parseConfiguredDefaultWs(config),
-            config,
+            parseConfiguredDefaultWs(scopedCfg),
+            scopedCfg,
             workspaceId,
             registry
         )
@@ -111,25 +356,46 @@ export function resolveAutoPruneScope(
     options?: {
         runtime?: WorkspaceResolverConfig['runtime']
         explicitWorkspace?: boolean
+        allowedIoRoots?: readonly string[]
     }
 ): { workspaceId: string; projectNumber?: number } {
-    const effectiveRegistry = projectRegistry ?? loadProjectRegistryFromConfig()
-    const trimmedWs = defaultWorkspaceId?.trim()
-    if (trimmedWs !== undefined && trimmedWs !== '' && isForbiddenProjectKey(trimmedWs)) {
+    const isNetwork = isEffectiveNetworkTransport(options?.runtime)
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        projectRegistry,
+        options?.runtime,
+        options?.allowedIoRoots
+    )
+    const stripped = isNetwork
+        ? stripRemovedNetworkDefaultScope(
+              projectRegistry,
+              effectiveRegistry,
+              defaultWorkspaceId,
+              defaultProjectNumber
+          )
+        : { defaultWorkspaceId, defaultProjectNumber }
+    const effDefaultWs = stripped.defaultWorkspaceId
+    const effDefaultProj = stripped.defaultProjectNumber
+    const trimmedWs = effDefaultWs?.trim()
+    if (
+        effDefaultWs !== undefined &&
+        trimmedWs !== undefined &&
+        trimmedWs !== '' &&
+        isForbiddenProjectKey(effDefaultWs)
+    ) {
         throw new ValidationError(`Invalid auto-prune defaultWorkspaceId '${trimmedWs}'`)
     }
     const concreteDefaultWs =
         trimmedWs !== undefined && trimmedWs !== '' ? trimmedWs : undefined
     const scopeConfig: WorkspaceResolverConfig = {
         ...(concreteDefaultWs !== undefined ? { defaultWorkspaceId: concreteDefaultWs } : {}),
-        ...(defaultProjectNumber !== undefined ? { defaultProjectNumber } : {}),
+        ...(effDefaultProj !== undefined ? { defaultProjectNumber: effDefaultProj } : {}),
         ...(effectiveRegistry !== undefined ? { projectRegistry: effectiveRegistry } : {}),
         ...(options?.runtime !== undefined ? { runtime: options.runtime } : { runtime: null }),
     }
     const resolved = resolveProjectContext(
         {
             ...(concreteDefaultWs !== undefined ? { workspace_id: concreteDefaultWs } : {}),
-            ...(defaultProjectNumber !== undefined ? { project_number: defaultProjectNumber } : {}),
+            ...(effDefaultProj !== undefined ? { project_number: effDefaultProj } : {}),
         },
         scopeConfig
     )

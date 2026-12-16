@@ -6,6 +6,11 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../handlers/resources/shared.js'
 import { ConfigManager } from '../../utils/config-manager.js'
 import { logger } from '../../utils/logger.js'
+import {
+    filterRegistryForNetworkTransport,
+    mergeLiveAndDiskRegistry,
+    stripRemovedNetworkDefaultScope,
+} from '../../utils/project-registry-guards.js'
 import { sanitizeDefaultWorkspaceId } from '../../utils/workspace-registry-match.js'
 import type { ServerRuntime } from '../../utils/maintenance-lock.js'
 import {
@@ -15,41 +20,110 @@ import {
 } from './initialization-helpers.js'
 import type { ServerOptions } from './types.js'
 
+function buildStartupCliEnvBaseline(
+    options: ServerOptions,
+    rawToolFilter: string | undefined,
+    validDefaultWs: string | undefined,
+    validDefaultProj: number | undefined,
+    registryAllowedRoots: readonly string[] | undefined
+): ServerOptions['cliEnvBaseline'] {
+    const isNetwork = registryAllowedRoots !== undefined
+    if (options.cliEnvBaseline !== undefined) {
+        const filteredBaseReg =
+            options.cliEnvBaseline.projectRegistry !== undefined
+                ? filterRegistryForNetworkTransport(
+                      options.cliEnvBaseline.projectRegistry,
+                      isNetwork,
+                      registryAllowedRoots
+                  )
+                : undefined
+        const strippedBase = isNetwork
+            ? stripRemovedNetworkDefaultScope(
+                  options.cliEnvBaseline.projectRegistry,
+                  filteredBaseReg,
+                  options.cliEnvBaseline.defaultWorkspaceId,
+                  options.cliEnvBaseline.defaultProjectNumber
+              )
+            : {
+                  defaultWorkspaceId: options.cliEnvBaseline.defaultWorkspaceId,
+                  defaultProjectNumber: options.cliEnvBaseline.defaultProjectNumber,
+              }
+        return {
+            ...options.cliEnvBaseline,
+            defaultWorkspaceId: strippedBase.defaultWorkspaceId,
+            defaultProjectNumber: strippedBase.defaultProjectNumber,
+            ...(options.cliEnvBaseline.projectRegistry !== undefined
+                ? { projectRegistry: options.cliEnvBaseline.projectRegistry }
+                : {}),
+            ...(options.briefingOverrides !== undefined &&
+            options.cliEnvBaseline.briefingOverrides === undefined
+                ? { briefingOverrides: options.briefingOverrides }
+                : {}),
+            ...(registryAllowedRoots !== undefined ? { registryAllowedRoots } : {}),
+        }
+    }
+    if (options.configFilePath === undefined) {
+        return {
+            ...(rawToolFilter !== undefined ? { rawToolFilter } : {}),
+            ...(validDefaultWs !== undefined ? { defaultWorkspaceId: validDefaultWs } : {}),
+            ...(validDefaultProj !== undefined
+                ? { defaultProjectNumber: validDefaultProj }
+                : {}),
+            ...(options.projectRegistry !== undefined ? { projectRegistry: options.projectRegistry } : {}),
+            ...(options.briefingOverrides !== undefined
+                ? { briefingOverrides: options.briefingOverrides }
+                : {}),
+            ...(registryAllowedRoots !== undefined ? { registryAllowedRoots } : {}),
+        }
+    }
+    return registryAllowedRoots !== undefined ? { registryAllowedRoots } : undefined
+}
+
+function resolveCombinedUnfilteredRegistry(options: ServerOptions): ServerOptions['projectRegistry'] {
+    if (options.projectRegistry !== undefined && options.briefingConfig?.projectRegistry !== undefined) {
+        return mergeLiveAndDiskRegistry(options.projectRegistry, options.briefingConfig.projectRegistry)
+    }
+    return options.briefingConfig?.projectRegistry ?? options.projectRegistry
+}
+
 function createServerConfigManager(
     options: ServerOptions,
-    filterConfig: ReturnType<typeof resolveToolFilterConfig>
+    filterConfig: ReturnType<typeof resolveToolFilterConfig>,
+    registryAllowedRoots?: readonly string[]
 ): ConfigManager {
     const rawToolFilter =
         options.toolFilter ?? process.env['MEMORY_JOURNAL_MCP_TOOL_FILTER']
-
-    const validDefaultWs = sanitizeDefaultWorkspaceId(options.defaultWorkspaceId)
-    const validBcWs = sanitizeDefaultWorkspaceId(options.briefingConfig?.defaultWorkspaceId)
-    const resolvedDefaultWs = validBcWs ?? validDefaultWs
-
-    const explicitCliEnvBaseline =
-        options.cliEnvBaseline !== undefined
-            ? {
-                  ...options.cliEnvBaseline,
-                  ...(options.briefingOverrides !== undefined &&
-                  options.cliEnvBaseline.briefingOverrides === undefined
-                      ? { briefingOverrides: options.briefingOverrides }
-                      : {}),
-              }
-            : options.configFilePath === undefined
-              ? {
-                    ...(rawToolFilter !== undefined ? { rawToolFilter } : {}),
-                    ...(validDefaultWs !== undefined ? { defaultWorkspaceId: validDefaultWs } : {}),
-                    ...(options.defaultProjectNumber !== undefined
-                        ? { defaultProjectNumber: options.defaultProjectNumber }
-                        : {}),
-                    ...(options.projectRegistry !== undefined
-                        ? { projectRegistry: options.projectRegistry }
-                        : {}),
-                    ...(options.briefingOverrides !== undefined
-                        ? { briefingOverrides: options.briefingOverrides }
-                        : {}),
-                }
-              : undefined
+    const isNetwork = registryAllowedRoots !== undefined
+    const filteredOptRegistry = filterRegistryForNetworkTransport(
+        options.projectRegistry,
+        isNetwork,
+        registryAllowedRoots
+    )
+    const filteredBcRegistry = filterRegistryForNetworkTransport(
+        options.briefingConfig?.projectRegistry,
+        isNetwork,
+        registryAllowedRoots
+    )
+    const unfilteredCombined = resolveCombinedUnfilteredRegistry(options)
+    const filteredCombined = filteredBcRegistry ?? filteredOptRegistry
+    const rawOptWs = sanitizeDefaultWorkspaceId(options.defaultWorkspaceId)
+    const rawBcWs = sanitizeDefaultWorkspaceId(options.briefingConfig?.defaultWorkspaceId)
+    const strippedOpt = isNetwork
+        ? stripRemovedNetworkDefaultScope(unfilteredCombined, filteredCombined, rawOptWs, options.defaultProjectNumber)
+        : { defaultWorkspaceId: rawOptWs, defaultProjectNumber: options.defaultProjectNumber }
+    const strippedBc = isNetwork
+        ? stripRemovedNetworkDefaultScope(unfilteredCombined, filteredCombined, rawBcWs, options.briefingConfig?.defaultProjectNumber)
+        : { defaultWorkspaceId: rawBcWs, defaultProjectNumber: options.briefingConfig?.defaultProjectNumber }
+    const validDefaultWs = strippedOpt.defaultWorkspaceId
+    const resolvedDefaultWs = strippedBc.defaultWorkspaceId ?? validDefaultWs
+    const resolvedDefaultProj = strippedBc.defaultProjectNumber ?? strippedOpt.defaultProjectNumber
+    const explicitCliEnvBaseline = buildStartupCliEnvBaseline(
+        options,
+        rawToolFilter,
+        validDefaultWs,
+        strippedOpt.defaultProjectNumber,
+        registryAllowedRoots
+    )
 
     return new ConfigManager(
         {
@@ -57,17 +131,16 @@ function createServerConfigManager(
             toolFilterConfig: filterConfig,
             briefingConfig: {
                 ...(options.briefingConfig ?? DEFAULT_BRIEFING_CONFIG),
+                ...(filteredBcRegistry !== undefined
+                    ? { projectRegistry: filteredBcRegistry }
+                    : {}),
                 defaultWorkspaceId: resolvedDefaultWs,
+                defaultProjectNumber: resolvedDefaultProj,
                 ...(options.instructionLevel !== undefined
                     ? { instructionLevel: options.instructionLevel }
                     : {}),
-                ...(options.defaultProjectNumber !== undefined &&
-                options.briefingConfig?.defaultProjectNumber === undefined
-                    ? { defaultProjectNumber: options.defaultProjectNumber }
-                    : {}),
-                ...(options.projectRegistry !== undefined &&
-                options.briefingConfig?.projectRegistry === undefined
-                    ? { projectRegistry: options.projectRegistry }
+                ...(filteredOptRegistry !== undefined && filteredBcRegistry === undefined
+                    ? { projectRegistry: filteredOptRegistry }
                     : {}),
             },
             codemodeInternalFullAccess: options.codemodeInternalFullAccess,
@@ -80,36 +153,55 @@ function createServerConfigManager(
 
 function resolveEffectiveServerOptions(
     options: ServerOptions,
-    loadedBriefing: ReturnType<ConfigManager['getConfig']>['briefingConfig']
+    loadedBriefing: ReturnType<ConfigManager['getConfig']>['briefingConfig'],
+    registryAllowedRoots?: readonly string[]
 ): ServerOptions {
+    const isNetwork = registryAllowedRoots !== undefined
+    const effectiveProjectRegistry = filterRegistryForNetworkTransport(
+        loadedBriefing.projectRegistry ?? options.projectRegistry,
+        isNetwork,
+        registryAllowedRoots
+    )
+    const unfilteredCombined = resolveCombinedUnfilteredRegistry(options)
+    const strippedOpt = isNetwork
+        ? stripRemovedNetworkDefaultScope(
+              unfilteredCombined,
+              effectiveProjectRegistry,
+              sanitizeDefaultWorkspaceId(options.defaultWorkspaceId),
+              options.defaultProjectNumber
+          )
+        : {
+              defaultWorkspaceId: sanitizeDefaultWorkspaceId(options.defaultWorkspaceId),
+              defaultProjectNumber: options.defaultProjectNumber,
+          }
     const effectiveDefaultWorkspaceId =
-        sanitizeDefaultWorkspaceId(options.defaultWorkspaceId) ??
+        strippedOpt.defaultWorkspaceId ??
         sanitizeDefaultWorkspaceId(loadedBriefing.defaultWorkspaceId)
     const effectiveDefaultProjectNumber =
-        options.defaultProjectNumber ?? loadedBriefing.defaultProjectNumber
-    const effectiveProjectRegistry = options.projectRegistry ?? loadedBriefing.projectRegistry
-    return {
-        ...options,
-        ...(effectiveDefaultWorkspaceId !== undefined
-            ? { defaultWorkspaceId: effectiveDefaultWorkspaceId }
-            : {}),
-        ...(effectiveDefaultProjectNumber !== undefined
-            ? { defaultProjectNumber: effectiveDefaultProjectNumber }
-            : {}),
-        ...(effectiveProjectRegistry !== undefined
-            ? { projectRegistry: effectiveProjectRegistry }
-            : {}),
-    }
+        strippedOpt.defaultProjectNumber ?? loadedBriefing.defaultProjectNumber
+    const out: ServerOptions = { ...options }
+    if (effectiveDefaultWorkspaceId !== undefined) out.defaultWorkspaceId = effectiveDefaultWorkspaceId
+    else delete out.defaultWorkspaceId
+    if (effectiveDefaultProjectNumber !== undefined) out.defaultProjectNumber = effectiveDefaultProjectNumber
+    else delete out.defaultProjectNumber
+    if (effectiveProjectRegistry !== undefined) out.projectRegistry = effectiveProjectRegistry
+    else delete out.projectRegistry
+    return out
 }
 
 export async function initConfigAndStartupJobs(params: {
     options: ServerOptions
     db: IDatabaseAdapter
     runtime: ServerRuntime
+    allowedIoRoots?: readonly string[]
 }): Promise<{ configManager: ConfigManager; effectiveOptions: ServerOptions }> {
-    const { options, db, runtime } = params
+    const { options, db, runtime, allowedIoRoots } = params
+    const registryAllowedRoots =
+        options.transport === 'http' || runtime.networkTransport
+            ? (allowedIoRoots ?? options.allowedIoRoots ?? [])
+            : undefined
     const filterConfig = resolveToolFilterConfig(options)
-    const configManager = createServerConfigManager(options, filterConfig)
+    const configManager = createServerConfigManager(options, filterConfig, registryAllowedRoots)
     runtime.configManager = configManager
 
     // [INVARIANT] Auto-prune runs only after `--config` is loaded so it is scoped to the
@@ -125,10 +217,15 @@ export async function initConfigAndStartupJobs(params: {
         ...(loadedBriefing.projectRegistry !== undefined
             ? { projectRegistry: loadedBriefing.projectRegistry }
             : {}),
+        runtime,
     })
 
-    const effectiveOptions = resolveEffectiveServerOptions(options, loadedBriefing)
-    seedInitialDigest(db, effectiveOptions)
+    const effectiveOptions = resolveEffectiveServerOptions(
+        options,
+        loadedBriefing,
+        registryAllowedRoots
+    )
+    seedInitialDigest(db, effectiveOptions, runtime)
 
     return { configManager, effectiveOptions }
 }

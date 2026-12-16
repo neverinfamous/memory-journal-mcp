@@ -1,0 +1,153 @@
+import { describe, expect, it } from 'vitest'
+import { extractMemoryUriFromFileViewArgs, extractSensitiveTargetFromArgs } from '../../src/audit/audit-filter-helpers.js'
+import { extractAuditScopeFromUriDetails, hasUriScopeFallbackSuppression } from '../../src/audit/audit-query-helpers.js'
+import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
+import { parseToolFilter } from '../../src/filtering/tool-filter.js'
+import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/index.js'
+import { handleViewFile } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
+import { resolvePromptOrResourceAccessTargets } from '../../src/server/mcp-server/tool-registration/call-interceptor-helpers.js'
+import { handleUnknownTool } from '../../src/server/mcp-server/tool-registration/call-unknown-fallback.js'
+import type { ServerContext, ServerOptions } from '../../src/server/mcp-server/types.js'
+import { ConfigManager } from '../../src/utils/config-manager.js'
+import { requestContextStorage } from '../../src/utils/request-context.js'
+import { isRecord } from '../../src/utils/type-guards.js'
+import { resolveProjectContext } from '../../src/utils/workspace-resolver.js'
+
+describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
+    it('F1: ConfigManager.updateConfig does not poison this.state when deriveEffectiveConfig throws', () => {
+        const manager = new ConfigManager({
+            toolFilterConfig: null,
+            rawToolFilter: undefined,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        try {
+            expect(() =>
+                manager.updateConfig({ rawToolFilter: 'a'.repeat(2049) }, false)
+            ).toThrow()
+            expect(manager.getConfig().rawToolFilter).toBeUndefined()
+            expect(
+                manager.updateConfig(
+                    { briefingConfig: { ...DEFAULT_BRIEFING_CONFIG, commitCount: 3 } },
+                    false
+                )
+            ).toBeUndefined()
+            expect(manager.getConfig().briefingConfig?.commitCount).toBe(3)
+        } finally {
+            manager.close()
+        }
+    })
+
+    it('F2: resolveProjectContext suppresses host process.cwd() fallback when RequestContext has networkTransport=true without config.runtime', () => {
+        const registry = {
+            'memory-journal-mcp': {
+                path: process.cwd(),
+                project_number: 5,
+            },
+        }
+        const resolved = requestContextStorage.run({ networkTransport: true }, () =>
+            resolveProjectContext({}, { projectRegistry: registry })
+        )
+        expect(resolved.source).not.toBe('cwd')
+        expect(resolved.workspaceId).not.toBe('memory-journal-mcp')
+    })
+
+    it('F3: handleViewFile does not strip multi-underscore keys like __path into path', async () => {
+        const result = await handleViewFile({ __path: 'memory://audit' }, 'view_file')
+        expect(isRecord(result)).toBe(true)
+        if (isRecord(result)) {
+            expect(result['success']).toBe(false)
+            expect(result['code']).toBe('VALIDATION_ERROR')
+        }
+    })
+
+    it('F4: handleUnknownTool enforces secondary tool-filter blocks on unregistered file-view shims', async () => {
+        const filterCfg = parseToolFilter('-read_resource')
+        const manager = new ConfigManager({
+            toolFilterConfig: filterCfg,
+            briefingConfig: { ...DEFAULT_BRIEFING_CONFIG },
+        })
+        try {
+            const fakeContext = {
+                configManager: manager,
+                runtime: { networkTransport: false },
+                allowedIoRoots: [],
+            } as unknown as ServerContext
+            const result = await handleUnknownTool(
+                'cat',
+                { path: 'memory://audit' },
+                true,
+                [],
+                fakeContext,
+                {} as ServerOptions,
+                [],
+                new Set(),
+                {}
+            )
+            expect(isRecord(result)).toBe(true)
+            if (isRecord(result)) {
+                expect(result['isError']).toBe(true)
+                const content = result['content']
+                expect(Array.isArray(content)).toBe(true)
+                const first = Array.isArray(content) ? content[0] : undefined
+                expect(isRecord(first) && typeof first['text'] === 'string').toBe(true)
+                if (isRecord(first) && typeof first['text'] === 'string') {
+                    expect(first['text']).toContain('TOOL_DISABLED')
+                }
+            }
+        } finally {
+            manager.close()
+        }
+    })
+
+    it('F5-unified: blank ?project_number= sets explicitInvalidProject=true and suppresses pathProject and session fallback', () => {
+        const details = extractAuditScopeFromUriDetails('memory://projects/5/timeline?project_number=')
+        expect(details.explicitInvalidProject).toBe(true)
+        expect(details.scope.projectNumber).toBeUndefined()
+        expect(hasUriScopeFallbackSuppression(details)).toBe(true)
+    })
+
+    it('F6: resolveToolCallAuditScope respects agentHealing=false for get_entry_by_id uri args', () => {
+        const scope = resolveToolCallAuditScope(
+            'get_entry_by_id',
+            { uri: 'memory://briefing/other-repo' },
+            false,
+            undefined,
+            {
+                agentHealing: false,
+                ephemeralSessionProject: { workspaceId: 'memory-journal-mcp', projectNumber: 5 },
+            }
+        )
+        expect(scope.workspaceId).toBe('memory-journal-mcp')
+        expect(scope.projectNumber).toBe(5)
+    })
+
+    it('F1-D2: extractMemoryUriFromFileViewArgs matches handleViewFile primary string precedence and blocks decoy memory:// bypass', () => {
+        const decoyArgs = { path: '/allowed/root/secret.txt', file: 'memory://briefing' }
+        expect(extractMemoryUriFromFileViewArgs(decoyArgs)).toBeUndefined()
+        expect(
+            extractSensitiveTargetFromArgs('view_file', {
+                path: '/allowed/root/secret.txt',
+                file: 'memory://audit',
+            })
+        ).toBeUndefined()
+        expect(
+            resolvePromptOrResourceAccessTargets('view_file', decoyArgs, undefined, [], true)
+        ).toBeUndefined()
+
+        expect(
+            extractMemoryUriFromFileViewArgs({ path: '   ', file: 'memory://briefing' })
+        ).toBeUndefined()
+        expect(
+            extractMemoryUriFromFileViewArgs({
+                path: null,
+                _path: 'memory://briefing',
+                file: '/allowed/root/secret.txt',
+            })
+        ).toBeUndefined()
+
+        expect(extractMemoryUriFromFileViewArgs({ _path: 'memory://briefing' })).toBe(
+            'memory://briefing'
+        )
+        expect(extractMemoryUriFromFileViewArgs({ path: 'memory://audit' })).toBe('memory://audit')
+    })
+})

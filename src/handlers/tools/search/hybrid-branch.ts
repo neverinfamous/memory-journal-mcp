@@ -1,5 +1,5 @@
 /**
- * Hybrid and FTS search branches of search_entries, extracted from the tool handler.
+ * Hybrid and FTS search branches of search_entries.
  */
 
 import type { z } from 'zod'

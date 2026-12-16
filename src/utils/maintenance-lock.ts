@@ -6,7 +6,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { AuditLogger, AuditInterceptor } from '../audit/index.js'
-import type { ToolRegistration, ToolDefinition } from '../types/index.js'
+import type { ToolRegistration, ToolDefinition, ToolHandlerConfig } from '../types/index.js'
 import type { GitHubIntegration } from '../github/github-integration/index.js'
 import { MetricsAccumulator } from '../observability/metrics.js'
 import { MemoryJournalMcpError } from '../types/errors.js'
@@ -115,6 +115,7 @@ export class ServerRuntime {
     public cachedContextRefs: unknown = null
     public githubClientPool: Map<string, GitHubIntegration> | null = null
     public configManager: unknown = null
+    public dbScopeConfig: ToolHandlerConfig | null = null
     public stopBackgroundTasks: (() => void) | null = null
     public teamDefaultRole: 'admin' | 'member' | 'viewer' | 'denied' = 'denied'
     public pendingVectorInit: Promise<void> | null = null

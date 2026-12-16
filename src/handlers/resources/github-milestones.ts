@@ -2,9 +2,11 @@ import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { ICON_MILESTONE } from '../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../utils/resource-annotations.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
+import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveScopedGitHubRepo,
     isResourceError,
     milestoneCompletionPct,
@@ -12,6 +14,8 @@ import {
     fenceUntrustedInline,
     withResourceTokenMeta,
 } from './shared.js'
+
+const EMPTY_MILESTONE_QUERY_KEYS = new Set<string>()
 
 const MAX_MILESTONE_RESOURCE_DESC_CHARS = 4000
 
@@ -41,8 +45,25 @@ async function handleGitHubMilestonesListResource(
     context: ResourceContext,
     resourceMilestoneLimit: number
 ): Promise<ResourceResult> {
+    parseAllowedResourceQuery(uri, EMPTY_MILESTONE_QUERY_KEYS, 'memory://github/milestones')
     const match = /^memory:\/\/github\/milestones(?:\/(.*))?$/.exec(getBaseUri(uri))
-    const targetRepo = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters in memory://github/milestones/{+repo}'
+        )
+    }
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository segment cannot be empty or invalid in memory://github/milestones/{+repo}'
+        )
+    }
+    const targetRepo = decodedSeg?.trim()
     const resolved = await resolveScopedGitHubRepo(context, targetRepo)
     if (isResourceError(resolved)) return resolved
     const { owner, repo, lastModified, github } = resolved
@@ -70,9 +91,26 @@ async function handleGitHubMilestoneDetailResource(
     uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
+    parseAllowedResourceQuery(uri, EMPTY_MILESTONE_QUERY_KEYS, 'memory://milestones')
     const lastModified = new Date().toISOString()
     const match = /^memory:\/\/milestones\/(?:(.+)\/)?([1-9]\d*)$/.exec(getBaseUri(uri))
-    const targetRepo = match?.[1] ? safeDecodeUriSegment(match[1]) : undefined
+    const decodedSeg = match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedSeg !== undefined && decodedSeg.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters in memory://milestones/{+repo}/{number}'
+        )
+    }
+    if (
+        decodedSeg !== undefined &&
+        (isForbiddenProjectKey(decodedSeg) || hasInvalidRepoPathSegments(decodedSeg))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository segment cannot be empty or invalid in memory://milestones/{+repo}/{number}'
+        )
+    }
+    const targetRepo = decodedSeg?.trim()
     const milestoneNumber = match?.[2] ? Number.parseInt(match[2], 10) : null
     if (
         milestoneNumber === null ||
@@ -108,7 +146,7 @@ async function handleGitHubMilestoneDetailResource(
     }
 }
 
-/** Build milestone resource definitions (extracted from `resources/github.ts`). */
+/** Build milestone resource definitions. */
 export function createGitHubMilestoneResources(resourceMilestoneLimit: number): InternalResourceDef[] {
     return [
         {

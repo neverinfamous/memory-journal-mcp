@@ -96,6 +96,7 @@ test.describe('Resources: Briefing Environment Configurations', () => {
                     MCP_AUTH_SCOPES: 'read,write,team',
                     PROJECT_REGISTRY: JSON.stringify({
                         default: { path: process.cwd(), project_number: 1 },
+                        'briefing-e2e': { path: process.cwd(), project_number: 2 },
                     }),
                     MEMORY_JOURNAL_CONFIG: path.join(process.cwd(), 'tests', 'e2e', 'empty-config.json'),
                 },
@@ -236,6 +237,9 @@ test.describe('Resources: Briefing Environment Configurations', () => {
         expect(contentText).toContain('github: no (token unset)')
         expect(contentText).not.toContain('team: yes')
         expect(contentText).not.toContain('github: yes')
+        // Assert 0-run baseline Assurance row renders at 0.25 before any audit_runs exist
+        expect(contentText).toContain('Assurance')
+        expect(contentText).toContain('0.25')
     })
 
     test('memory://briefing prioritizes non-commit Latest entries and renders conditional Blocked and Stale anchors signals', async () => {
@@ -444,5 +448,39 @@ test.describe('Resources: Briefing Environment Configurations', () => {
         const resolvedConflictResp = await client.readResource({ uri: 'memory://briefing' })
         const resolvedConflictText = (resolvedConflictResp.contents[0] as { text: string }).text
         expect(resolvedConflictText).not.toContain('Decision conflicts:')
+
+        // Record a verified audit run on HEAD for concrete workspace 'briefing-e2e' -> Briefing Assurance cache invalidates on new latestAuditRunId and score rises above 0.25
+        const preAuditBriefing = await client.readResource({
+            uri: 'memory://briefing/briefing-e2e?pin_session=false',
+        })
+        const preAuditText = (preAuditBriefing.contents[0] as { text: string }).text
+        expect(preAuditText).toContain('0.25')
+
+        const histRes = parseToolJson(
+            await client.callTool({
+                name: 'get_commit_history',
+                arguments: { workspace_id: 'briefing-e2e', project_number: 2, maxCount: 1 },
+            })
+        )
+        const headSha = ((histRes['commits'] as Array<{ commit?: string }> | undefined)?.[0]?.commit ?? '').trim()
+        expect(headSha.length).toBeGreaterThanOrEqual(7)
+        parseToolJson(
+            await client.callTool({
+                name: 'record_audit_run',
+                arguments: {
+                    workspace_id: 'briefing-e2e',
+                    project_number: 2,
+                    audit_kind: 'code-quality',
+                    head_sha: headSha,
+                    pass_count: 2,
+                    outcome: 'converged',
+                },
+            })
+        )
+        const postAuditBriefing = await client.readResource({
+            uri: 'memory://briefing/briefing-e2e?pin_session=false',
+        })
+        const postAuditText = (postAuditBriefing.contents[0] as { text: string }).text
+        expect(postAuditText).toContain('1/4 Big4')
     })
 })

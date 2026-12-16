@@ -1,8 +1,7 @@
 /**
  * Briefing Configuration Type & Defaults
  *
- * [INTENT] Extracted from `shared.ts` (size headroom). `shared.ts` re-exports every symbol here,
- * so existing `from './shared.js'` imports keep working.
+ * [INTENT] `shared.ts` re-exports every symbol here so existing `from './shared.js'` imports keep working.
  */
 
 import type { ProjectRegistryEntry } from '../../types/index.js'

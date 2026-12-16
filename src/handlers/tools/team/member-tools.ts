@@ -25,6 +25,12 @@ import {
     TeamUpdateMemberRoleSchema,
     TeamUpdateMemberRoleSchemaMcp,
 } from './member-schemas.js'
+import {
+    ADMIN_DESTRUCTIVE,
+    ADMIN_IDEMPOTENT,
+    ADMIN_WRITE,
+    READ_ONLY_SENSITIVE,
+} from '../../../utils/annotations.js'
 
 function sanitizeMemberRecord<
     T extends { author: string; displayName?: string | null; addedBy?: string | null },
@@ -43,8 +49,6 @@ function sanitizeMemberRecord<
             : {}),
     }
 }
-
-// Tool Definitions
 
 const UNSUPPORTED_MEMBER_RESPONSE = {
     success: false,
@@ -201,12 +205,7 @@ function buildTeamMemberAddRemoveTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamAddMemberSchemaMcp,
             outputSchema: TeamAddMemberOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_WRITE,
             capabilities: {
                 requiresAdminScope: true, // This maps to requiring 'admin' role in wrapWithRbac
             },
@@ -226,12 +225,7 @@ function buildTeamMemberAddRemoveTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamRemoveMemberSchemaMcp,
             outputSchema: TeamRemoveMemberOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE,
             capabilities: {
                 requiresAdminScope: true,
             },
@@ -257,12 +251,7 @@ function buildTeamUpdateMemberRoleTool(context: ToolContext): ToolDefinition {
         group: 'team',
         inputSchema: TeamUpdateMemberRoleSchemaMcp,
         outputSchema: TeamSingleMemberOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: false,
-        },
+        annotations: ADMIN_IDEMPOTENT,
         capabilities: {
             requiresAdminScope: true,
         },
@@ -288,12 +277,7 @@ function buildTeamMemberReadTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamListMembersSchema,
             outputSchema: TeamListMembersOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -310,12 +294,7 @@ function buildTeamMemberReadTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamGetMemberSchemaMcp,
             outputSchema: TeamSingleMemberOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

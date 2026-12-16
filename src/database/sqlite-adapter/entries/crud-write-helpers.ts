@@ -3,7 +3,8 @@ import type { CreateEntryInput } from '../../core/interfaces.js'
 import type { EntriesSharedContext } from './shared.js'
 import { ValidationError } from '../../../types/errors.js'
 import { effectiveWorkspace } from '../../workspace-scope.js'
-import { resolveProjectContext } from '../../../utils/workspace-resolver.js'
+import { isEffectiveNetworkTransport } from '../../../utils/workspace-resolver.js'
+import { stripRemovedNetworkDefaultScope } from '../../../utils/project-registry-guards.js'
 import { resolveProjectContextWithRegistry } from '../../../utils/workspace-resolver-pure.js'
 import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
 import { guardEntryTypeWrite } from './entry-type-guard.js'
@@ -89,15 +90,34 @@ function resolveInsertScope(
 ): { finalProjNum: number | null; finalWsId: string } {
     const trimmedWorkspace = input.workspaceId?.trim()
     const omittedWorkspace = trimmedWorkspace === undefined || trimmedWorkspace.length === 0
-    const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry)
+    const effectiveRegistry = activeProjectRegistry(context.config?.projectRegistry, context.config)
+    const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+    const effectiveCfg =
+        isNetwork && context.config !== undefined
+            ? (() => {
+                  const stripped = stripRemovedNetworkDefaultScope(
+                      context.config.projectRegistry,
+                      effectiveRegistry,
+                      context.config.defaultWorkspaceId,
+                      context.config.defaultProjectNumber
+                  )
+                  return {
+                      ...context.config,
+                      projectRegistry: effectiveRegistry,
+                      defaultWorkspaceId: stripped.defaultWorkspaceId,
+                      defaultProjectNumber: stripped.defaultProjectNumber,
+                  }
+              })()
+            : context.config
     const resolutionInput = {
         ...(omittedWorkspace ? {} : { workspace_id: trimmedWorkspace }),
         ...(input.projectNumber !== undefined ? { project_number: input.projectNumber } : {}),
     }
-    const resolved =
-        context.config?.projectRegistry !== undefined
-            ? resolveProjectContext(resolutionInput, context.config)
-            : resolveProjectContextWithRegistry(resolutionInput, context.config, effectiveRegistry)
+    const resolved = resolveProjectContextWithRegistry(
+        resolutionInput,
+        effectiveCfg,
+        effectiveRegistry
+    )
     const paired = pairStoredScope(
         resolved.workspaceId,
         input.projectNumber ?? resolved.projectNumber,

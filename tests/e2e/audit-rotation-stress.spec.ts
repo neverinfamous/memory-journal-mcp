@@ -16,7 +16,6 @@ import {
 import type { Client } from '@modelcontextprotocol/client'
 
 const AUDIT_PORT_BASE = 5140 + (Number(process.env.TEST_PARALLEL_INDEX || 0) * 100)
-const AUDIT_FILTER = 'core'
 
 function auditLogPath(suffix: string): string {
     return join(tmpdir(), `mj-audit-stress-${suffix}-${Date.now()}.jsonl`)

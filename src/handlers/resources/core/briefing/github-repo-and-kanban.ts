@@ -386,82 +386,8 @@ export async function fetchInsights(
     }
 }
 
-function aggregateCopilotReviewSummaries(
-    summaries: readonly { state: string; commentCount: number }[]
-): { reviewed: number; approved: number; changesRequested: number; totalComments: number } {
-    let reviewed = 0
-    let approved = 0
-    let changesRequested = 0
-    let totalComments = 0
-    for (const summary of summaries) {
-        if (summary.state === 'none') continue
-        reviewed++
-        if (summary.state === 'approved') approved++
-        else if (summary.state === 'changes_requested') changesRequested++
-        totalComments += summary.commentCount
-    }
-    return { reviewed, approved, changesRequested, totalComments }
-}
-
-export type CopilotSummaryLoader = (
-    prNumber: number
-) => Promise<{ state: string; commentCount: number }>
-
-export function createCopilotSummaryLoader(
-    github: GitHubIntegration,
-    owner: string,
-    repo: string
-): CopilotSummaryLoader {
-    const inFlight = new Map<number, Promise<{ state: string; commentCount: number }>>()
-    return (prNumber: number) => {
-        const existing = inFlight.get(prNumber)
-        if (existing !== undefined) return existing
-        const req = github.getCopilotReviewSummary(owner, repo, prNumber)
-        inFlight.set(prNumber, req)
-        return req
-    }
-}
-
-export async function fetchCopilotReviews(
-    github: GitHubIntegration,
-    owner: string,
-    repo: string,
-    prefetchedPrsPromise?: Promise<
-        | {
-              number: number
-              title: string
-              url: string
-              state: string
-              headRef?: string | undefined
-          }[]
-        | undefined
-    >,
-    loadCopilotSummary?: CopilotSummaryLoader
-): Promise<
-    { reviews?: BriefingGitHub['copilotReviews'] | undefined; degraded?: boolean | undefined } | undefined
-> {
-    try {
-        const prefetchedPrs =
-            prefetchedPrsPromise !== undefined
-                ? await prefetchedPrsPromise.catch(() => undefined)
-                : undefined
-        const recentPrs = prefetchedPrs ?? (await github.getPullRequests(owner, repo, 'all', 10))
-        const loader = loadCopilotSummary ?? createCopilotSummaryLoader(github, owner, repo)
-        const settled = await Promise.allSettled(
-            recentPrs.slice(0, 5).map((pr) => loader(pr.number))
-        )
-        for (const outcome of settled) logSettledRejection('copilot-review-pr', outcome)
-        const summaries = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
-        const aggregated = aggregateCopilotReviewSummaries(summaries)
-        const partial = summaries.length < settled.length
-        if (aggregated.reviewed === 0) return partial ? { degraded: true } : undefined
-        return { reviews: aggregated, ...(partial ? { degraded: true } : {}) }
-    } catch (error) {
-        logger.debug('Failed to fetch Copilot reviews', {
-            module: 'BRIEFING',
-            operation: 'copilot-reviews',
-            error,
-        })
-        return { degraded: true }
-    }
-}
+export {
+    createCopilotSummaryLoader,
+    fetchCopilotReviews,
+    type CopilotSummaryLoader,
+} from './github-section-settle.js'

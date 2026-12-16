@@ -1,7 +1,6 @@
 /**
  * Memory Journal MCP Server - `adversarial-plan-review` prompt definition.
- * [INTENT] Extracted from `adversarial.ts` so portable shift-left design gates distilled
- * from the code-quality, performance, and security audits stay modular under 500 lines.
+ * [INTENT] Portable shift-left design gates distilled from code-quality, performance, and security audits.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -103,8 +102,8 @@ function buildShiftLeftDesignGates(depth: ReviewDepth): string {
   - *Fail-closed contracts, atomicity & lifecycle*: Ban silent \`catch\` blocks and false \`success: true\` (pre-authz or dropped side effects); specify explicit transaction/lock boundaries (\`.immediate()\` transactions, backup-before-destructive-ops, rollback on partial failure), pre-index collision deduplication + self-constraint cleanup tested on seeded duplicate fixtures whenever a migration adds a \`UNIQUE\` index or canonicalizes stored enum/string values, teardown owners (\`try/finally\`, \`unref()\`, \`Promise.allSettled\` for parallel subprocesses), and exact \`Map\`/\`switch\` dispatch over fuzzy \`startsWith\`/\`includes\`.
 - **Security**:
   - *Ingress defense ordering*: Enforce *rate limit -> byte/element/depth caps -> authN/authZ/filter/readonly -> strict validation -> normalization/healing -> execution* (never run healers, splitters, or allocations before caps/authz); for every new mutating tool/endpoint, trace registration across readonly/filter blocklists, auth/scope override maps, ownership/RBAC checks, and schema-sweep E2E tests.
-  - *Tenant scope & isolation*: Specify explicit scope resolution and ingress + storage pair-validation; distinguish explicit sentinels (\`default\`, \`*\`) from omitted scope; ban heuristic/prose inference on write paths; enforce per-request isolation (no module-global mutation across \`await\`).
-  - *I/O, egress & docs boundaries*: Require \`path.relative\`/\`path.sep\` and symlink-safe containment (\`lstat\`/\`O_NOFOLLOW\` + \`realpath\`, Win32 UNC/ADS/reserved-device/case handling), subprocess env allowlisting, SSRF-safe outbound fetches (DNS-pinned, no redirects, private-CIDR block, body caps), truncate-before-fencing + secret redaction across all error/log/CLI outputs, \`Object.create(null)\`/\`Object.hasOwn\` for untrusted dynamic keys, and \`SECURITY.md\` sync when controls change.`
+  - *Tenant scope & isolation*: Specify explicit scope resolution and ingress + storage pair-validation; distinguish explicit sentinels (\`default\`, \`*\`) from omitted scope; ban heuristic/prose inference on write paths; require pre-handler authz target extractors to cover every accepted schema alias and reject conflicting canonical-vs-alias scope/resource inputs fail-closed; enforce per-request isolation (no module-global mutation across \`await\`).
+  - *I/O, egress & docs boundaries*: Require \`path.relative\`/\`path.sep\` and symlink-safe containment (\`lstat\`/\`O_NOFOLLOW\` + \`realpath\`, Win32 UNC/ADS/reserved-device/case handling), subprocess env allowlisting, SSRF-safe outbound fetches (DNS-pinned, no redirects, private-CIDR block, body caps), truncate-before-fencing + outer XML/nonce security fences applied *after* generic tag/HTML sanitizers + secret redaction across all error/log/CLI outputs, tenant-filtered (or disabled) resource-update subscription broadcasts on per-principal resources, \`Object.create(null)\`/\`Object.hasOwn\` for untrusted dynamic keys, and \`SECURITY.md\` sync when controls change.`
 
     if (depth === 'light') {
         return coreGates
@@ -235,7 +234,8 @@ function handlePlanReviewPrompt(
         parsed.workspace_id,
         parsed.project_number,
         briefingConfig,
-        parsed.topic
+        parsed.topic,
+        runtime
     )
     const topic = sanitizePromptTarget(parsed.topic ?? '{topic}')
     const depth: ReviewDepth = parsed.depth ?? 'standard'

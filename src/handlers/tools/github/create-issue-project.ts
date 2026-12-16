@@ -73,7 +73,7 @@ export async function addIssueToProject(
             return {
                 projectNumber,
                 added: false,
-                error: `Project #${projectNumber} not found`,
+                error: `Project #${String(projectNumber)} not found`,
             }
         }
         const added = await github.addProjectItem(board.projectId, issueNodeId)
@@ -98,7 +98,7 @@ export async function addIssueToProject(
             projectNumber,
             added: true,
             message:
-                `Added to project #${projectNumber}` +
+                `Added to project #${String(projectNumber)}` +
                 (statusResult?.set ? ` (${statusResult.status})` : ''),
             initialStatus: statusResult,
         }

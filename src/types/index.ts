@@ -2,7 +2,7 @@
  * Memory Journal MCP Server - Type Definitions
  *
  * Barrel file re-exporting all types from sub-modules, plus types
- * that depend on external imports (SqliteAdapter, VectorSearchManager, etc.).
+ * that depend on external imports (IDatabaseAdapter, VectorSearchManager, etc.).
  */
 
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
@@ -61,10 +61,10 @@ export type {
     CreatedGitHubProject,
 } from './github.js'
 
-// MCP 2025-11-25 Annotations
+// MCP Annotations
 
 /**
- * MCP Tool Annotations (MCP Spec 2025-11-25)
+ * MCP Tool Annotations
  *
  * Behavioral hints for AI clients to understand tool characteristics.
  */
@@ -80,10 +80,13 @@ export interface ToolAnnotations {
 
     /** Tool interacts with external services (network, APIs) */
     openWorldHint?: boolean
+
+    /** Tool handles sensitive data, system config, or privileged operations */
+    sensitiveHint?: boolean
 }
 
 /**
- * MCP Resource Annotations (MCP Spec 2025-11-25)
+ * MCP Resource Annotations
  */
 export interface ResourceAnnotations {
     /** Intended audience: 'user' or 'assistant' */
@@ -97,7 +100,7 @@ export interface ResourceAnnotations {
 }
 
 /**
- * MCP Icon Definition (MCP Spec 2025-11-25)
+ * MCP Icon Definition
  *
  * Icons can be added to servers, tools, resources, and prompts for
  * visual representation in client interfaces.
@@ -124,7 +127,7 @@ export interface ToolDefinition {
     /** Unique tool name */
     name: string
 
-    /** Human-readable display title (MCP 2025-11-25) */
+    /** Human-readable display title */
     title: string
 
     /** Human-readable description */
@@ -136,7 +139,7 @@ export interface ToolDefinition {
     /** Zod schema for input validation */
     inputSchema: unknown
 
-    /** Zod schema for output validation (MCP 2025-11-25 outputSchema) */
+    /** Zod schema for output validation */
     outputSchema?: unknown
 
     /** Behavioral hints for AI clients */
@@ -159,7 +162,7 @@ export interface ToolDefinition {
  */
 export interface ToolRegistration {
     name: string
-    /** Human-readable display title (MCP 2025-11-25) */
+    /** Human-readable display title */
     title?: string | undefined
     description: string
     inputSchema: unknown
@@ -171,6 +174,8 @@ export interface ToolRegistration {
 export interface ProjectRegistryEntry {
     path: string
     project_number?: number | undefined
+    audit_profile?: readonly string[] | undefined
+    audit_matchers?: Readonly<Record<string, readonly string[]>> | undefined
 }
 
 import type { ServerRuntime } from '../utils/maintenance-lock.js'

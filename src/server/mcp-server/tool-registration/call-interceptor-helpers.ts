@@ -3,6 +3,7 @@ import {
     DUMMY_LIST_RESOURCE_TOOL_NAMES,
     DUMMY_LIST_PROMPT_TOOL_NAMES,
     DUMMY_GET_PROMPT_TOOL_NAMES,
+    DUMMY_FILE_VIEW_TOOL_NAMES,
     extractUriFromArgs,
     handleReadResource,
     handlePrompt,
@@ -10,6 +11,11 @@ import {
     handleListPrompts,
     handleGetPrompt,
 } from '../../../handlers/tools/core/dummy-healing.js'
+import {
+    extractEntryToResourceRewriteTarget,
+    extractMemoryUriFromFileViewArgs,
+} from '../../../audit/audit-filter-helpers.js'
+import { PROMPT_NAME_ARG_KEYS } from '../../../audit/audit-prompt-codemode-scope.js'
 import { getBaseUri } from '../../../handlers/resources/shared.js'
 import {
     getSerializedPayloadJson,
@@ -33,8 +39,6 @@ import {
 } from '../../../utils/safe-positive-int.js'
 
 export { resolveMcpCreateWorkspaceScope }
-
-// Helpers for the call-tool interceptor (payload formatting, validation responses, name matching).
 
 export const ALL_KNOWN_GROUP_TOOLS = new Set(Object.values(TOOL_GROUPS).flat())
 
@@ -185,7 +189,6 @@ export function parseZodErrorsFromMessage(rawText: string, prefixToRemove?: stri
             }
         }
     } catch (parseError) {
-        // Fallback to raw message if parsing fails
         logger.debug('Could not parse Zod error details from message; using raw message', {
             module: 'McpServer',
             error: parseError instanceof Error ? parseError.message : String(parseError),
@@ -198,8 +201,39 @@ export function isSuccessObject(res: unknown): boolean {
     return isPlainRecord(res) && res['success'] === true
 }
 
-export function matchesExactName(name: string, list: string[]): boolean {
-    return list.includes(name)
+const EXACT_NAME_SET_CACHE = new WeakMap<readonly string[], ReadonlySet<string>>()
+
+export function matchesExactName(name: string, list: readonly string[]): boolean {
+    let set = EXACT_NAME_SET_CACHE.get(list)
+    if (set === undefined) {
+        set = new Set(list)
+        EXACT_NAME_SET_CACHE.set(list, set)
+    }
+    return set.has(name)
+}
+
+let argumentSensitiveBlockedToolSet: ReadonlySet<string> | undefined
+
+export function isArgumentSensitiveBlockedTool(name: string): boolean {
+    argumentSensitiveBlockedToolSet ??= new Set<string>([
+        'get_entry_by_id',
+        'read_resource',
+        'get_prompt',
+        ...DUMMY_RESOURCE_TOOL_NAMES,
+        ...DUMMY_LIST_RESOURCE_TOOL_NAMES,
+        ...DUMMY_LIST_PROMPT_TOOL_NAMES,
+        ...DUMMY_GET_PROMPT_TOOL_NAMES,
+        ...DUMMY_FILE_VIEW_TOOL_NAMES,
+    ])
+    return argumentSensitiveBlockedToolSet.has(name) || /^memory:\/\//i.test(name)
+}
+
+function pickSingleProjectNameArg(toolArgs: Record<string, unknown>): string | undefined {
+    for (const k of ['name', 'project_name', 'project', 'repo', 'repo_name'] as const) {
+        const v = toolArgs[k]
+        if (typeof v === 'string') return v
+    }
+    return undefined
 }
 
 export function resolveSingleProjectFromRegistry(
@@ -208,14 +242,7 @@ export function resolveSingleProjectFromRegistry(
     requestedTool: string
 ): Record<string, unknown> {
     const reg = registry ?? {}
-    const nameArg =
-        typeof toolArgs['name'] === 'string'
-            ? toolArgs['name']
-            : typeof toolArgs['project'] === 'string'
-              ? toolArgs['project']
-              : typeof toolArgs['repo'] === 'string'
-                ? toolArgs['repo']
-                : undefined
+    const nameArg = pickSingleProjectNameArg(toolArgs)
     const numArg =
         parsePositiveProjectNumber(toolArgs['project_number']) ??
         parsePositiveProjectNumber(toolArgs['id'])
@@ -226,6 +253,9 @@ export function resolveSingleProjectFromRegistry(
             : undefined
     if (canonName !== undefined && Object.hasOwn(reg, canonName) && reg[canonName] !== undefined) {
         const info = reg[canonName]
+        if (numArg !== undefined && info.project_number !== undefined && numArg !== info.project_number) {
+            return { success: false, error: `Project '${canonName}' has project_number ${String(info.project_number)}, not ${String(numArg)}.`, code: 'VALIDATION_ERROR', category: 'validation', recoverable: true }
+        }
         return {
             success: true,
             project: {
@@ -330,14 +360,17 @@ function resolveGetPromptTarget(
     toolArgs: Record<string, unknown>,
     prompts: PromptDefinition[]
 ): { targetName: string; capabilities: PromptDefinition['capabilities'] } {
-    const rawPromptName =
-        typeof toolArgs['name'] === 'string' && toolArgs['name'].trim() !== ''
-            ? toolArgs['name'].trim()
-            : typeof toolArgs['prompt'] === 'string' && toolArgs['prompt'].trim() !== ''
-              ? toolArgs['prompt'].trim()
-              : typeof toolArgs['prompt_name'] === 'string' && toolArgs['prompt_name'].trim() !== ''
-                ? toolArgs['prompt_name'].trim()
-                : undefined
+    let rawPromptName: string | undefined
+    for (const key of PROMPT_NAME_ARG_KEYS) {
+        const val = toolArgs[key]
+        if (typeof val === 'string' && val.trim() !== '') {
+            rawPromptName = val.trim()
+            break
+        }
+    }
+    if (rawPromptName === undefined && Object.keys(toolArgs).length === 0) {
+        rawPromptName = 'load-briefing'
+    }
     const targetPrompt =
         rawPromptName !== undefined ? findMatchingPromptDefinition(rawPromptName, prompts) : undefined
     return {
@@ -358,7 +391,8 @@ export function resolvePromptOrResourceAccessTargets(
     requestedTool: string,
     toolArgs: Record<string, unknown>,
     matchingPrompt: PromptDefinition | undefined,
-    prompts: PromptDefinition[]
+    prompts: PromptDefinition[],
+    healingEnabled = true
 ): FallbackAccessTarget[] | undefined {
     if (matchingPrompt !== undefined) {
         return [
@@ -400,6 +434,26 @@ export function resolvePromptOrResourceAccessTargets(
                     ? { capabilities: promptTarget.capabilities }
                     : {}),
             },
+        ]
+    }
+    if (matchesExactName(requestedTool, DUMMY_FILE_VIEW_TOOL_NAMES)) {
+        const memUri = extractMemoryUriFromFileViewArgs(toolArgs)
+        if (memUri !== undefined) {
+            return [
+                { targetName: 'read_resource', targetType: 'tool' },
+                { targetName: getBaseUri(memUri), targetType: 'resource' },
+            ]
+        }
+    }
+    const entryRewriteUri = extractEntryToResourceRewriteTarget(
+        requestedTool,
+        toolArgs,
+        healingEnabled
+    )
+    if (entryRewriteUri !== undefined) {
+        return [
+            { targetName: 'read_resource', targetType: 'tool' },
+            { targetName: getBaseUri(entryRewriteUri), targetType: 'resource' },
         ]
     }
     return undefined

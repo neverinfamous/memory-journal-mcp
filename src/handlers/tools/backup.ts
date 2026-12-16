@@ -14,9 +14,16 @@ import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { logger } from '../../utils/logger.js'
 import * as path from 'node:path'
 import { ValidationError } from '../../types/errors.js'
+import {
+    ADMIN_DESTRUCTIVE,
+    ADMIN_DESTRUCTIVE_IDEMPOTENT,
+    ADMIN_WRITE,
+    READ_ONLY_SENSITIVE,
+} from '../../utils/annotations.js'
 import { BACKUP_CONTROL_CHAR_RE } from '../../database/sqlite-adapter/backup-helpers.js'
-
-// Output Schemas
+import { clearBriefingAssuranceCache } from '../resources/core/briefing/audit-section.js'
+import { clearBriefingInsightsCache } from '../resources/core/briefing/insights-section.js'
+import { clearBriefingVectorNoticeCache } from '../resources/core/briefing/vector-notice.js'
 
 const BackupResultOutputSchema = z
     .object({
@@ -77,8 +84,6 @@ const CleanupBackupsOutputSchema = z
         error: z.string().optional(),
     })
     .extend(ErrorFieldsMixin.shape)
-
-// Tool Definitions
 
 async function runLockedRestore(
     db: ToolContext['db'],
@@ -143,36 +148,12 @@ async function rebuildVectorAfterRestore(vectorManager: ToolContext['vectorManag
     }
 }
 
-async function notifyRestoreProgressComplete(
-    progressServer: NonNullable<ToolContext['progress']>['server'] | undefined,
-    progressTokenValue: NonNullable<ToolContext['progress']>['progressToken'] | undefined
-): Promise<void> {
-    if (progressServer === undefined || progressTokenValue === undefined) return
-    try {
-        await progressServer.notification({
-            method: 'notifications/progress' as const,
-            params: {
-                progressToken: progressTokenValue,
-                progress: 3,
-                total: 3,
-                message: 'Restore complete',
-            },
-        })
-    } catch (error) {
-        logger.debug('Failed to send restore progress notification', {
-            module: 'TOOL',
-            operation: 'restore-backup',
-            error,
-        })
-    }
-}
-
 const RestoreBackupSchema = z.object({
     filename: z
         .string()
         .min(1, 'filename cannot be empty')
         .max(255)
-        .refine((v) => v.trim().length > 0, { message: 'filename cannot be empty' }),
+        .refine((v) => v.trim().length > 0, { error: 'filename cannot be empty' }),
     confirm: z.boolean().optional(),
 }).strict()
 const BackupJournalSchemaMcp = z.object({
@@ -185,7 +166,7 @@ const BackupJournalSchema = z
             .string()
             .max(255)
             .refine((v) => !BACKUP_CONTROL_CHAR_RE.test(v), {
-                message: 'Invalid or unsafe backup filename.',
+                error: 'Invalid or unsafe backup filename.',
             })
             .optional(),
         compress: z.boolean().optional(),
@@ -231,21 +212,22 @@ async function executeRestoreBackup(
         }
     }
 
-    // Capture progress context values BEFORE any async operations
-    const progressServer = progress?.server
-    const progressTokenValue = progress?.progressToken
+    // Capture progress context BEFORE any async operations (db.restoreFromFile reinitializes DB)
+    const capturedProgress = progress
 
-    await sendProgress(progress, 0, 3, 'Validating backup...')
+    await sendProgress(capturedProgress, 0, 3, 'Validating backup...')
 
     const { preRestoreBackup, result, vectorWarningSuffix } = await runLockedRestore(
         db,
         config,
         vectorManager,
         input.filename,
-        progress
+        capturedProgress
     )
-    // Send directly using captured primitives (db.restoreFromFile reinitializes DB)
-    await notifyRestoreProgressComplete(progressServer, progressTokenValue)
+    clearBriefingAssuranceCache()
+    clearBriefingInsightsCache()
+    clearBriefingVectorNoticeCache()
+    await sendProgress(capturedProgress, 3, 3, 'Restore complete')
 
     const backupLabel = preRestoreBackup?.filename ?? 'pre-restore backup'
     return {
@@ -273,9 +255,9 @@ async function executeBackupJournal(
     try {
         const input = BackupJournalSchema.parse(params ?? {})
         const progress = context.progress
-        await sendProgress(progress, 0, 2, 'Creating backup...')
+        await sendProgress(progress, 0, 1, 'Creating backup...')
         const result = await context.db.exportToFile(input.name)
-        await sendProgress(progress, 2, 2, 'Backup complete')
+        await sendProgress(progress, 1, 1, 'Backup complete')
         return {
             success: true,
             message:
@@ -326,7 +308,14 @@ function executeCleanupBackups(
         const hasFailed = result.failed !== undefined && result.failed.length > 0
         const allFailed = result.deleted.length === 0 && hasFailed
 
+        const allFailedError = allFailed
+            ? formatHandlerError(
+                  new Error(`Failed to delete ${String(result.failed?.length ?? 0)} old backup(s).`)
+              )
+            : undefined
+
         return {
+            ...(allFailedError ?? {}),
             success: !allFailed,
             deleted: result.deleted,
             ...(hasFailed ? { failed: result.failed } : {}),
@@ -335,11 +324,6 @@ function executeCleanupBackups(
             ...(hasFailed
                 ? {
                       warning: `Failed to delete ${String(result.failed?.length ?? 0)} backup file(s).`,
-                  }
-                : {}),
-            ...(allFailed
-                ? {
-                      error: `Failed to delete ${String(result.failed?.length ?? 0)} old backup(s).`,
                   }
                 : {}),
             message:
@@ -364,12 +348,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: BackupJournalSchemaMcp,
             outputSchema: BackupResultOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_WRITE,
             handler: (params: unknown) => executeBackupJournal(params, context),
         },
         {
@@ -379,12 +358,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: ListBackupsSchemaMcp,
             outputSchema: BackupsListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: (params: unknown) => executeListBackups(params, context),
         },
         {
@@ -395,12 +369,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: RestoreBackupSchemaMcp,
             outputSchema: RestoreResultOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                idempotentHint: false,
-                destructiveHint: true,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE,
             handler: async (params: unknown) => {
                 try {
                     return await executeRestoreBackup(params, context)
@@ -420,12 +389,7 @@ export function getBackupTools(context: ToolContext): ToolDefinition[] {
             group: 'backup',
             inputSchema: CleanupBackupsSchemaMcp,
             outputSchema: CleanupBackupsOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE_IDEMPOTENT,
             handler: (params: unknown) => executeCleanupBackups(params, context),
         },
     ]

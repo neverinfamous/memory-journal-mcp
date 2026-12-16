@@ -1,11 +1,42 @@
+import { toSnakeCaseKey } from '../../../codemode/api/key-normalizer.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
+import { ValidationError } from '../../../types/errors.js'
+import type { ToolHandlerConfig } from '../../../types/index.js'
+import { ConfigManager } from '../../../utils/config-manager.js'
+import {
+    parseFileDefaultProjectNumber,
+    readFileDefaultProjectEntry,
+    readFileDefaultWorkspaceEntry,
+} from '../../../utils/config-manager-helpers.js'
+import {
+    findCaseInsensitiveKeyConflict,
+    findProjectNumberConflict,
+    isForbiddenProjectKey,
+    stripRemovedNetworkDefaultScope,
+} from '../../../utils/project-registry-guards.js'
+import {
+    readProjectRegistryFile,
+    resolveRegistryConfigPath,
+} from '../../../utils/registry-config-file.js'
 import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
+import {
+    activeProjectRegistry,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    pairStoredScope,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../../utils/write-scope.js'
 import {
     coerceBoolString,
     coerceFiniteNumberString,
     coerceIntString,
 } from '../schemas/constants-and-primitives.js'
+import { readRegistryObject } from './project-read-tools.js'
+import {
+    filterValidDiskRegistry,
+    omitRegistryEntries,
+} from './project-registry-merge.js'
 
 const BRIEFING_BOOLEAN_SNAKE_KEYS = new Set([
     'briefing_insights',
@@ -96,11 +127,24 @@ function normalizeConfigProjectNumber(obj: Record<string, unknown>): void {
     }
 }
 
+function isTaintedWorkspaceString(val: unknown): boolean {
+    return (
+        typeof val === 'string' &&
+        (val.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(val))
+    )
+}
+
 function sameConfigScopeValue(
     snakeScope: 'workspace_id' | 'project_number',
     snakeVal: unknown,
     aliasVal: unknown
 ): boolean {
+    if (
+        snakeScope === 'workspace_id' &&
+        (isTaintedWorkspaceString(snakeVal) || isTaintedWorkspaceString(aliasVal))
+    ) {
+        return false
+    }
     if (sameScopeFieldValue(snakeScope, snakeVal, aliasVal)) return true
     if (snakeScope !== 'project_number') return false
     const leftNum =
@@ -118,74 +162,80 @@ function sameConfigScopeValue(
     return leftNum !== undefined && leftNum === rightNum
 }
 
+const UPDATE_CONFIG_SNAKE_TARGETS = new Set(UPDATE_CONFIG_CAMEL_KEY_MAP.map(([, snakeKey]) => snakeKey))
+
+function reconcileDynamicConfigKeyAliases(obj: Record<string, unknown>): void {
+    const legacyPrKeys: string[] = []
+    for (const k of Object.keys(obj)) {
+        const snakeKey = toSnakeCaseKey(k)
+        if (snakeKey === 'briefing_pr_count') {
+            legacyPrKeys.push(k)
+            continue
+        }
+        const configTarget =
+            snakeKey === 'filter'
+                ? 'tool_filter'
+                : UPDATE_CONFIG_SNAKE_TARGETS.has(snakeKey)
+                  ? snakeKey
+                  : undefined
+        if (configTarget !== undefined && k !== configTarget) {
+            const aliasVal = obj[k]
+            const snakeVal = obj[configTarget]
+            if (snakeVal === undefined) {
+                if (aliasVal !== undefined) obj[configTarget] = aliasVal
+                Reflect.deleteProperty(obj, k)
+            } else if (aliasVal === undefined || sameNormalizedConfigAliasValue(configTarget, snakeVal, aliasVal)) {
+                Reflect.deleteProperty(obj, k)
+            } else {
+                obj['__conflicting_config_alias__'] = k
+            }
+            continue
+        }
+        const snakeScope =
+            snakeKey === 'workspace_id' || snakeKey === 'workspace'
+                ? 'workspace_id'
+                : snakeKey === 'project_number' || snakeKey === 'project_id'
+                  ? 'project_number'
+                  : undefined
+        if (snakeScope !== undefined && k !== snakeScope) {
+            const aliasVal = obj[k]
+            const snakeVal = obj[snakeScope]
+            const snakeBlank = isUntaintedBlankString(snakeVal)
+            const aliasBlank = isUntaintedBlankString(aliasVal)
+            const aliasTainted = snakeScope === 'workspace_id' && isTaintedWorkspaceString(aliasVal)
+            if (snakeVal === undefined || (snakeBlank && aliasVal !== undefined && !aliasBlank && !aliasTainted)) {
+                if (aliasVal !== undefined) obj[snakeScope] = aliasVal
+                Reflect.deleteProperty(obj, k)
+            } else if (aliasVal === undefined || sameConfigScopeValue(snakeScope, snakeVal, aliasVal)) {
+                Reflect.deleteProperty(obj, k)
+            } else {
+                obj['__conflicting_config_alias__'] = k
+            }
+        }
+    }
+    if (legacyPrKeys.length === 0) return
+    const definedLegacyVals = legacyPrKeys.map((k) => obj[k]).filter((v) => v !== undefined)
+    const firstLegacy = definedLegacyVals[0]
+    const legacyConflict =
+        firstLegacy !== undefined &&
+        definedLegacyVals.some((v) => !sameNormalizedConfigAliasValue('briefing_prs', firstLegacy, v))
+    const prsConflict =
+        obj['briefing_prs'] !== undefined &&
+        firstLegacy !== undefined &&
+        !sameNormalizedConfigAliasValue('briefing_prs', obj['briefing_prs'], firstLegacy)
+    if (!legacyConflict && !prsConflict) {
+        if (obj['briefing_prs'] === undefined && firstLegacy !== undefined) {
+            obj['briefing_prs'] = firstLegacy
+        }
+        for (const k of legacyPrKeys) Reflect.deleteProperty(obj, k)
+    } else {
+        obj['__conflicting_config_alias__'] = legacyPrKeys[0]
+    }
+}
+
 export function normalizeSingleConfigLayer(layer: Record<string, unknown>): Record<string, unknown> {
     const obj: Record<string, unknown> = { ...layer }
-    for (const [camelKey, snakeKey] of UPDATE_CONFIG_CAMEL_KEY_MAP) {
-        if (!Object.hasOwn(obj, camelKey)) continue
-        const camelVal = obj[camelKey]
-        const snakeVal = obj[snakeKey]
-        if (snakeVal === undefined) {
-            if (camelVal !== undefined) obj[snakeKey] = camelVal
-            Reflect.deleteProperty(obj, camelKey)
-        } else if (
-            camelVal === undefined ||
-            sameNormalizedConfigAliasValue(snakeKey, snakeVal, camelVal)
-        ) {
-            Reflect.deleteProperty(obj, camelKey)
-        }
-    }
-
-    for (const [aliasScope, snakeScope] of [
-        ['workspaceId', 'workspace_id'],
-        ['workspace', 'workspace_id'],
-        ['projectNumber', 'project_number'],
-        ['project_id', 'project_number'],
-        ['projectId', 'project_number'],
-    ] as const) {
-        if (!Object.hasOwn(obj, aliasScope)) continue
-        const aliasVal = obj[aliasScope]
-        const snakeVal = obj[snakeScope]
-        const snakeBlank = typeof snakeVal === 'string' && snakeVal.trim() === ''
-        const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
-        if (snakeVal === undefined || (snakeBlank && aliasVal !== undefined && !aliasBlank)) {
-            if (aliasVal !== undefined) obj[snakeScope] = aliasVal
-            Reflect.deleteProperty(obj, aliasScope)
-        } else if (aliasVal === undefined || sameConfigScopeValue(snakeScope, snakeVal, aliasVal)) {
-            Reflect.deleteProperty(obj, aliasScope)
-        }
-    }
-
-    const hasLegacySnake = Object.hasOwn(obj, 'briefing_pr_count')
-    const hasLegacyCamel = Object.hasOwn(obj, 'briefingPrCount')
-    // [INVARIANT] Conflicting legacy spellings in one layer fail closed (both keys stay so `.strict()`
-    // rejects); a legacy value alongside explicit `briefing_prs` still yields to `briefing_prs`,
-    // matching CLI/startup precedence.
-    const legacyConflict =
-        hasLegacySnake &&
-        hasLegacyCamel &&
-        obj['briefing_pr_count'] !== undefined &&
-        obj['briefingPrCount'] !== undefined &&
-        !sameNormalizedConfigAliasValue('briefing_prs', obj['briefing_pr_count'], obj['briefingPrCount'])
-    if ((hasLegacySnake || hasLegacyCamel) && !legacyConflict) {
-        const legacyVal =
-            obj['briefing_pr_count'] !== undefined
-                ? obj['briefing_pr_count']
-                : obj['briefingPrCount']
-        if (obj['briefing_prs'] === undefined && legacyVal !== undefined) {
-            obj['briefing_prs'] = legacyVal
-        }
-        if (hasLegacySnake) Reflect.deleteProperty(obj, 'briefing_pr_count')
-        if (hasLegacyCamel) Reflect.deleteProperty(obj, 'briefingPrCount')
-    }
-
-    if (Object.hasOwn(obj, 'filter')) {
-        if (obj['tool_filter'] === undefined) {
-            obj['tool_filter'] = obj['filter']
-            Reflect.deleteProperty(obj, 'filter')
-        } else if (obj['filter'] === undefined || obj['tool_filter'] === obj['filter']) {
-            Reflect.deleteProperty(obj, 'filter')
-        }
-    }
+    reconcileDynamicConfigKeyAliases(obj)
 
     if ('project_number' in obj) {
         normalizeConfigProjectNumber(obj)
@@ -209,7 +259,14 @@ export function unwrapAndNormalizeConfigLayers(rawObj: Record<string, unknown>):
 
     const merged: Record<string, unknown> = { ...normalizedNested }
     for (const [k, v] of Object.entries(normalizedTop)) {
-        if (v !== undefined) merged[k] = v
+        if (v !== undefined) {
+            Object.defineProperty(merged, k, {
+                value: v,
+                enumerable: true,
+                writable: true,
+                configurable: true,
+            })
+        }
     }
     return merged
 }
@@ -224,4 +281,99 @@ export function preprocessUpdateConfig(val: unknown): unknown {
         }
     }
     return obj
+}
+
+export function assertNoHiddenScopeCollision(
+    hiddenRegistry: ToolHandlerConfig['projectRegistry'],
+    workspaceId: string | undefined,
+    projectNumber: number | null | undefined
+): void {
+    if (hiddenRegistry === undefined) return
+    if (
+        workspaceId !== undefined &&
+        (Object.hasOwn(hiddenRegistry, workspaceId) ||
+            findCaseInsensitiveKeyConflict(hiddenRegistry, workspaceId) !== undefined)
+    ) {
+        throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
+    }
+    if (
+        typeof projectNumber === 'number' &&
+        findProjectNumberConflict(hiddenRegistry, projectNumber, []) !== undefined
+    ) {
+        throw new ValidationError(
+            `project_number ${String(projectNumber)} is already assigned to a restricted host project.`
+        )
+    }
+}
+
+export function validateNetworkDiskScopePersistence(
+    configManager: unknown,
+    config: ToolHandlerConfig,
+    paired: { workspaceId?: string | undefined; projectNumber?: number | null | undefined }
+): boolean {
+    if (configManager instanceof ConfigManager) {
+        const mgrConflict = configManager.findHiddenNetworkScopeConflict(
+            paired.workspaceId,
+            paired.projectNumber
+        )
+        if (mgrConflict !== undefined) {
+            if (mgrConflict.kind === 'workspace_id') {
+                throw new ValidationError('workspace_id conflicts with a restricted host project entry.')
+            }
+            throw new ValidationError(
+                `project_number ${String(mgrConflict.projectNumber ?? paired.projectNumber)} is already assigned to a restricted host project.`
+            )
+        }
+    }
+
+    const fromMgr =
+        configManager instanceof ConfigManager ? configManager.getConfigFilePath() : undefined
+    const hasEnvCfg = (process.env['MEMORY_JOURNAL_CONFIG']?.trim() ?? '') !== ''
+    const cfgPath =
+        fromMgr !== undefined && fromMgr.trim() !== ''
+            ? fromMgr
+            : hasEnvCfg
+              ? resolveRegistryConfigPath(undefined)
+              : undefined
+    if (cfgPath === undefined || cfgPath.trim() === '') return false
+    const diskConfig = readProjectRegistryFile(cfgPath).config
+    const rawDiskReg = readRegistryObject(diskConfig['projectRegistry'])
+    const structuralDiskReg = filterValidDiskRegistry(rawDiskReg, undefined, true) ?? {}
+    const visibleDiskReg = filterValidDiskRegistry(structuralDiskReg, config.allowedIoRoots ?? []) ?? {}
+    const hiddenDiskReg = omitRegistryEntries(structuralDiskReg, Object.keys(visibleDiskReg))
+    assertNoHiddenScopeCollision(hiddenDiskReg, paired.workspaceId, paired.projectNumber)
+    const wsEntry = readFileDefaultWorkspaceEntry(diskConfig)
+    const diskDefaultWs =
+        typeof wsEntry.value === 'string' &&
+        !isForbiddenProjectKey(wsEntry.value) &&
+        wsEntry.value.trim() !== ''
+            ? wsEntry.value.trim()
+            : undefined
+    const diskDefaultProj = parseFileDefaultProjectNumber(
+        readFileDefaultProjectEntry(diskConfig).value
+    )
+    if (
+        configManager instanceof ConfigManager &&
+        configManager.findHiddenNetworkScopeConflict(diskDefaultWs, diskDefaultProj) !== undefined
+    ) {
+        return false
+    }
+    const strippedDisk = stripRemovedNetworkDefaultScope(
+        structuralDiskReg,
+        visibleDiskReg,
+        diskDefaultWs,
+        diskDefaultProj
+    )
+    if (
+        strippedDisk.defaultWorkspaceId !== diskDefaultWs ||
+        strippedDisk.defaultProjectNumber !== diskDefaultProj
+    ) {
+        return false
+    }
+    pairStoredScope(
+        paired.workspaceId,
+        typeof paired.projectNumber === 'number' ? paired.projectNumber : undefined,
+        activeProjectRegistry(structuralDiskReg, false)
+    )
+    return true
 }

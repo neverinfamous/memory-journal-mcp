@@ -11,7 +11,7 @@ import { z } from 'zod'
 import type { IDatabaseAdapter } from '../database/core/interfaces.js'
 import { getPrompt } from '../handlers/prompts/index.js'
 import { auditOperation } from '../audit/interceptor.js'
-import { extractAuditScopeFromArgs } from '../audit/audit-query-helpers.js'
+import { extractAuditScopeFromPromptArgs } from '../audit/audit-query-helpers.js'
 import type { ServerRuntime } from '../utils/maintenance-lock.js'
 import { getRequestContext, requestContextStorage } from '../utils/request-context.js'
 import {
@@ -252,12 +252,21 @@ function extractPromptStringArgs(providedArgs: unknown): Record<string, string> 
     return args
 }
 
-function runWithPromptFenceNonce<T>(fn: () => Promise<T>): Promise<T> {
+function runWithPromptFenceNonce<T>(
+    fn: () => Promise<T>,
+    isNetworkTransport = false
+): Promise<T> {
     const existingCtx = getRequestContext()
-    return isValidFenceNonce(existingCtx?.fenceNonce)
+    const hasNonce = isValidFenceNonce(existingCtx?.fenceNonce)
+    const hasNet = !isNetworkTransport || existingCtx?.networkTransport === true
+    return hasNonce && hasNet
         ? fn()
         : requestContextStorage.run(
-              { ...(existingCtx ?? {}), fenceNonce: generateFenceNonce() },
+              {
+                  ...(existingCtx ?? {}),
+                  ...(hasNonce ? {} : { fenceNonce: generateFenceNonce() }),
+                  ...(isNetworkTransport ? { networkTransport: true } : {}),
+              },
               fn
           )
 }
@@ -347,23 +356,30 @@ function createPromptCallback(
             promptDef.name,
             async () =>
                 await runtime.maintenanceManager.withActiveJob(() =>
-                    runWithPromptFenceNonce(() =>
-                        executePromptDefinition(
-                            promptDef,
-                            providedArgs,
-                            db,
-                            teamDb,
-                            github,
-                            briefingConfig,
-                            runtime
-                        )
+                    runWithPromptFenceNonce(
+                        () =>
+                            executePromptDefinition(
+                                promptDef,
+                                providedArgs,
+                                db,
+                                teamDb,
+                                github,
+                                briefingConfig,
+                                runtime
+                            ),
+                        runtime.networkTransport
                     )
                 ),
             {
                 forceAudit,
                 capabilities: promptDef.capabilities,
                 runtime,
-                ...extractAuditScopeFromArgs(providedArgs, undefined, runtime),
+                ...extractAuditScopeFromPromptArgs(
+                    promptDef.name,
+                    providedArgs,
+                    getRequestContext(),
+                    runtime
+                ),
             }
         )
     }

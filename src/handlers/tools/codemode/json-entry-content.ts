@@ -1,6 +1,5 @@
 /**
- * Content, title, entry type, and tag synthesis helpers extracted from
- * `json-entry-structured.ts` to keep every Code Mode helper file well under 500 lines.
+ * Content, title, entry type, and tag synthesis helpers for Code Mode JSON entry payloads.
  */
 
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'

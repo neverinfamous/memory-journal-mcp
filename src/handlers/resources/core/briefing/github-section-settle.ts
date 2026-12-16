@@ -8,7 +8,7 @@ import type { BriefingConfig } from '../../shared.js'
 import { sliceUntrustedInline } from '../../shared.js'
 import { sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { logger } from '../../../../utils/logger.js'
-import type { CiResult, CopilotSummaryLoader, IssuesAndPrsResult } from './github-repo-and-kanban.js'
+import type { CiResult, IssuesAndPrsResult } from './github-repo-and-kanban.js'
 import type { BriefingGitHub } from './github-section.js'
 
 type IssuesAndPrs = IssuesAndPrsResult
@@ -322,5 +322,94 @@ function summarizePrStates(
         open: openPRs,
         merged: openPrList.filter((pr) => pr.state === 'MERGED').length,
         closed: openPrList.filter((pr) => pr.state === 'CLOSED').length,
+    }
+}
+
+function logCopilotRejection(settled: PromiseSettledResult<unknown>): void {
+    if (settled.status !== 'rejected') return
+    logger.debug('Briefing copilot-review-pr fetch failed (partial degradation)', {
+        module: 'BRIEFING',
+        operation: 'copilot-review-pr',
+        error: settled.reason instanceof Error ? settled.reason.message : String(settled.reason),
+    })
+}
+
+function aggregateCopilotReviewSummaries(
+    summaries: readonly { state: string; commentCount: number }[],
+): { reviewed: number; approved: number; changesRequested: number; totalComments: number } {
+    let reviewed = 0
+    let approved = 0
+    let changesRequested = 0
+    let totalComments = 0
+    for (const summary of summaries) {
+        if (summary.state === 'none') continue
+        reviewed++
+        if (summary.state === 'approved') approved++
+        else if (summary.state === 'changes_requested') changesRequested++
+        totalComments += summary.commentCount
+    }
+    return { reviewed, approved, changesRequested, totalComments }
+}
+
+export type CopilotSummaryLoader = (
+    prNumber: number,
+) => Promise<{ state: string; commentCount: number }>
+
+export function createCopilotSummaryLoader(
+    github: GitHubIntegration,
+    owner: string,
+    repo: string,
+): CopilotSummaryLoader {
+    const inFlight = new Map<number, Promise<{ state: string; commentCount: number }>>()
+    return (prNumber: number) => {
+        const existing = inFlight.get(prNumber)
+        if (existing !== undefined) return existing
+        const req = github.getCopilotReviewSummary(owner, repo, prNumber)
+        inFlight.set(prNumber, req)
+        return req
+    }
+}
+
+export async function fetchCopilotReviews(
+    github: GitHubIntegration,
+    owner: string,
+    repo: string,
+    prefetchedPrsPromise?: Promise<
+        | {
+              number: number
+              title: string
+              url: string
+              state: string
+              headRef?: string | undefined
+          }[]
+        | undefined
+    >,
+    loadCopilotSummary?: CopilotSummaryLoader,
+): Promise<
+    { reviews?: BriefingGitHub['copilotReviews'] | undefined; degraded?: boolean | undefined } | undefined
+> {
+    try {
+        const prefetchedPrs =
+            prefetchedPrsPromise !== undefined
+                ? await prefetchedPrsPromise.catch(() => undefined)
+                : undefined
+        const recentPrs = prefetchedPrs ?? (await github.getPullRequests(owner, repo, 'all', 10))
+        const loader = loadCopilotSummary ?? createCopilotSummaryLoader(github, owner, repo)
+        const settled = await Promise.allSettled(
+            recentPrs.slice(0, 5).map((pr) => loader(pr.number)),
+        )
+        for (const outcome of settled) logCopilotRejection(outcome)
+        const summaries = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
+        const aggregated = aggregateCopilotReviewSummaries(summaries)
+        const partial = summaries.length < settled.length
+        if (aggregated.reviewed === 0) return partial ? { degraded: true } : undefined
+        return { reviews: aggregated, ...(partial ? { degraded: true } : {}) }
+    } catch (error) {
+        logger.debug('Failed to fetch Copilot reviews', {
+            module: 'BRIEFING',
+            operation: 'copilot-reviews',
+            error,
+        })
+        return { degraded: true }
     }
 }

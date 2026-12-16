@@ -53,7 +53,7 @@ export function canRealignOrphanedRegisteredProject(
     if (storedProject === targetProjectNumber) return true
     const storedWs = concreteWorkspace(existing.workspaceId)
     if (storedWs === undefined) return false
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const regKey = exactRegistryKey(storedWs, registry)
     if (regKey === undefined) return false
     if (wsId.trim().toLowerCase() !== regKey.toLowerCase()) return false

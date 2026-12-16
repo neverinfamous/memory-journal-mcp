@@ -8,7 +8,7 @@ import {
   unquoteRgArg,
 } from './ripgrep-hyphen-heal.js';
 import { type ExecutionContext } from './types.js';
-import { KNOWN_POSIX_ROOT_DIRS_REGEX, hasBackslashRegexEscape, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
+import { KNOWN_POSIX_ROOT_DIRS_REGEX, formatFragmentedSearchPatternError, hasBackslashRegexEscape, hasFragmentedBackslashPatternParts, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
 
 export { KNOWN_RG_LONG_FLAGS };
 
@@ -260,6 +260,10 @@ function collectNonFlagIndices(args: readonly string[]): number[] {
 }
 
 function recombineIndexedPattern(ctx: ExecutionContext, candidateIdxs: readonly number[], patternParts: readonly string[]): void {
+  if (hasFragmentedBackslashPatternParts(patternParts)) {
+    console.error(formatFragmentedSearchPatternError('rg'));
+    process.exit(1);
+  }
   const combinedPattern = patternParts.join(' ');
   const firstIdx = candidateIdxs[0];
   const removeSet = new Set(candidateIdxs.slice(1));

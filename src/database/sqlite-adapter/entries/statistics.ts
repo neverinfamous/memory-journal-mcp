@@ -125,24 +125,32 @@ function getRelationshipCounts(
         totalRelationships += row.count
     }
 
+    const mDateFilter = dateFilter.replace(/\b(workspace_id|project_number|timestamp)\b/g, 'm.$1')
+    const linkedFromJoin =
+        dateParams.length > 0
+            ? 'FROM memory_journal m CROSS JOIN relationships r ON r.from_entry_id = m.id CROSS JOIN memory_journal p ON p.id = r.to_entry_id'
+            : 'FROM relationships r JOIN memory_journal m ON r.from_entry_id = m.id JOIN memory_journal p ON p.id = r.to_entry_id'
+    const linkedToJoin =
+        dateParams.length > 0
+            ? 'FROM memory_journal m CROSS JOIN relationships r ON r.to_entry_id = m.id CROSS JOIN memory_journal p ON p.id = r.from_entry_id'
+            : 'FROM relationships r JOIN memory_journal m ON r.to_entry_id = m.id JOIN memory_journal p ON p.id = r.from_entry_id'
     const linkedEntriesRow = db
         .prepare<unknown[], { count: number }>(
-            `SELECT COUNT(*) as count FROM memory_journal m
-             WHERE m.deleted_at IS NULL${dateFilter}
-               AND (
-                   EXISTS (
-                       SELECT 1 FROM relationships r
-                       CROSS JOIN memory_journal p ON p.id = r.to_entry_id
-                       WHERE r.from_entry_id = m.id AND r.from_entry_id != r.to_entry_id AND p.deleted_at IS NULL${peerScopeClause}
-                   )
-                   OR EXISTS (
-                       SELECT 1 FROM relationships r
-                       CROSS JOIN memory_journal p ON p.id = r.from_entry_id
-                       WHERE r.to_entry_id = m.id AND r.from_entry_id != r.to_entry_id AND p.deleted_at IS NULL${peerScopeClause}
-                   )
-               )`
+            `SELECT COUNT(*) as count FROM (
+                SELECT r.from_entry_id AS id
+                ${linkedFromJoin}
+                WHERE m.deleted_at IS NULL${mDateFilter}
+                  AND r.from_entry_id != r.to_entry_id
+                  AND p.deleted_at IS NULL${peerScopeClause}
+                UNION
+                SELECT r.to_entry_id AS id
+                ${linkedToJoin}
+                WHERE m.deleted_at IS NULL${mDateFilter}
+                  AND r.from_entry_id != r.to_entry_id
+                  AND p.deleted_at IS NULL${peerScopeClause}
+            )`
         )
-        .get(...dateParams)
+        .get(...dateParams, ...dateParams)
 
     return {
         totalRelationships,
@@ -305,6 +313,28 @@ export function getStatistics(
     workspaceId = 'default',
     projectNumber?: number
 ): Record<string, unknown> {
+    if (
+        projectNumber !== undefined &&
+        (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
+    ) {
+        const empty: Record<string, unknown> = {
+            totalEntries: 0,
+            entriesByType: createNullProtoRecord<number>(),
+            entriesByPeriod: [],
+            decisionDensity: [],
+            relationshipComplexity: { totalRelationships: 0, avgPerEntry: 0, density: 0 },
+            activityTrend: { currentPeriod: '', previousPeriod: '', growthPercent: null },
+            causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
+            relationshipBreakdown: createNullProtoRecord<number>(),
+        }
+        if (startDate || endDate) {
+            empty['dateRange'] = { startDate: startDate ?? '', endDate: endDate ?? '' }
+        }
+        if (projectBreakdown) {
+            empty['projectBreakdown'] = []
+        }
+        return empty
+    }
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
 
@@ -335,8 +365,8 @@ export function getStatistics(
 
     if (startDate || endDate) {
         result['dateRange'] = {
-            startDate: startDate || '',
-            endDate: endDate || '',
+            startDate: startDate ?? '',
+            endDate: endDate ?? '',
         }
     }
 
@@ -387,9 +417,11 @@ function buildProjectBreakdown(
     return projRows.map((r) => {
         let name: string | undefined = registryNameByProject.get(r.project_number)
 
-        // 2. Fallback to URL parsing if not found in config
         if (!name) {
-            const url = r.sample_issue_url || r.sample_pr_url
+            const url =
+                r.sample_issue_url !== null && r.sample_issue_url !== ''
+                    ? r.sample_issue_url
+                    : r.sample_pr_url
             if (url) {
                 try {
                     const parsed = new URL(url)

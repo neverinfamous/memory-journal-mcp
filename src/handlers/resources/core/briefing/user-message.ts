@@ -19,6 +19,7 @@ import {
     type BriefingUserMessageOptions,
 } from './user-message-sections.js'
 import { buildConfigLines, buildInsightsLines } from './user-message-config-insights.js'
+import { formatBriefingAssuranceLine } from './audit-section.js'
 
 export type { BriefingUserMessageOptions }
 
@@ -75,6 +76,7 @@ export function formatUserMessage(opts: BriefingUserMessageOptions): string {
         githubParts: buildGithubParts(opts, ciDisplay),
         trackingParts: buildTrackingParts(opts.github),
         journalParts: buildJournalParts(opts),
+        assuranceLine: formatBriefingAssuranceLine(opts.auditAssurance),
         configLines: buildConfigLines(opts),
         insightsLines: buildInsightsLines(opts),
         graphLines: buildGraphLines(opts.graphSummary, {

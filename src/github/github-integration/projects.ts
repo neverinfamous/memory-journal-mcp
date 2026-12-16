@@ -348,7 +348,9 @@ export class ProjectsManager {
         return fetchProjectIdFromSources(
             this.client,
             this.projectSourceCache,
-            (cacheKey, source) => this.rememberProjectSource(cacheKey, source),
+            (cacheKey, source) => {
+                this.rememberProjectSource(cacheKey, source)
+            },
             owner,
             projectNumber,
             repo

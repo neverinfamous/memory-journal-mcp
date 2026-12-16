@@ -141,6 +141,28 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
     return flags
 }
 
+function applyJsonHelpLongFlag(
+    tok: string,
+    valueFlags: ReadonlySet<string>,
+    current: boolean
+): { next: boolean; expectValue: boolean } {
+    const eqIdx = tok.indexOf('=')
+    const rawFlag = eqIdx === -1 ? tok : tok.slice(0, eqIdx)
+    const normFlag = rawFlag.replace(/_/g, '-')
+    if (eqIdx === -1 && valueFlags.has(normFlag)) {
+        return { next: current, expectValue: true }
+    }
+    if (normFlag === '--no-json') {
+        return { next: false, expectValue: false }
+    }
+    if (normFlag === '--json') {
+        const rhs = eqIdx === -1 ? 'true' : tok.slice(eqIdx + 1).toLowerCase()
+        if (rhs === 'true') return { next: true, expectValue: false }
+        if (rhs === 'false') return { next: false, expectValue: false }
+    }
+    return { next: current, expectValue: false }
+}
+
 export function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Command): boolean {
     const valueFlags = collectValueTakingFlags(argv, rootProgram)
     let isJsonHelp = false
@@ -150,20 +172,13 @@ export function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Comman
         if (tok === undefined) break
         if (expectValue) { expectValue = false; continue }
         if (tok === '--') break
-        if (tok.startsWith('--')) {
-            const eqIdx = tok.indexOf('=')
-            const rawFlag = eqIdx === -1 ? tok : tok.slice(0, eqIdx)
-            const normFlag = rawFlag.replace(/_/g, '-')
-            if (eqIdx === -1 && valueFlags.has(normFlag)) { expectValue = true; continue }
-            if (normFlag === '--no-json') isJsonHelp = false
-            else if (normFlag === '--json') {
-                const rhs = eqIdx === -1 ? 'true' : tok.slice(eqIdx + 1).toLowerCase()
-                if (rhs === 'true') isJsonHelp = true
-                else if (rhs === 'false') isJsonHelp = false
-            }
+        if (!tok.startsWith('--')) {
+            if (shortClusterExpectsValue(tok, valueFlags)) expectValue = true
             continue
         }
-        if (shortClusterExpectsValue(tok, valueFlags)) expectValue = true
+        const updated = applyJsonHelpLongFlag(tok, valueFlags, isJsonHelp)
+        isJsonHelp = updated.next
+        expectValue = updated.expectValue
     }
     return isJsonHelp
 }
@@ -173,7 +188,8 @@ export function normalizeCliArgv(argv: readonly string[], rootProgram?: Command)
     const valueFlags = collectValueTakingFlags(argv, rootProgram)
     let pastDoubleDash = false
     let expectValue = false
-    return argv.map((arg) => {
+    return argv.map((arg, idx) => {
+        if (idx < 2) return arg
         if (pastDoubleDash) return arg
         if (expectValue) {
             expectValue = false

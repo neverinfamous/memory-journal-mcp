@@ -1,6 +1,6 @@
 /**
- * Zero-dependency O(1)/bounded wrapper and JSON container heuristics split out of
- * `shared-context-parsers.ts` to keep both modules compact and worker-thread safe.
+ * Zero-dependency O(1)/bounded wrapper and JSON container heuristics.
+ * Worker-thread safe.
  */
 
 const WRAPPER_KEY_TOKENS = [

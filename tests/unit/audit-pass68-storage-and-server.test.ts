@@ -357,8 +357,10 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         )
         expect(parsedZod).toBe('limit: Too small')
 
-        const extractedScope = extractAuditScopeFromUri('memory://kanban/%ZZ/16')
-        expect(extractedScope.projectNumber).toBe(16)
+        const malformedScope = extractAuditScopeFromUri('memory://kanban/%ZZ/16')
+        expect(malformedScope.projectNumber).toBeUndefined()
+        const validKanbanScope = extractAuditScopeFromUri('memory://kanban/my-repo/16')
+        expect(validKanbanScope.projectNumber).toBe(16)
 
         const gitDir = makeTempDir('mj-p68-chlog-')
         const runGit = (args: string[]): string =>
@@ -388,7 +390,7 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         expect(overCap.commits.length).toBe(2)
         expect(overCap.truncated).toBe(true)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const promptDb = new DatabaseAdapter(':memory:')
         await promptDb.initialize()
         let cqText: string
@@ -401,6 +403,6 @@ describe('Pass 68 Audit — Storage, Locks, Schemas, Transport, Workdir & Prompt
         } finally {
             promptDb.close()
         }
-        expect(cqText).toContain('Prompt revision: 2026-12-10-audit-pass172')
+        expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
     }, 30_000)
 })

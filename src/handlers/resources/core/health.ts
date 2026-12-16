@@ -1,9 +1,52 @@
+import * as path from 'node:path'
+import { getAuthContext } from '../../../auth/auth-context.js'
+import { hasScope, SCOPES } from '../../../auth/scopes.js'
+import { getGrantedAuthScopes } from '../../../auth/validation.js'
 import { getAllToolNames } from '../../../filtering/tool-filter.js'
 import { ICON_HEALTH } from '../../../constants/icons.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
+import { isRecord } from '../../../utils/type-guards.js'
+import { logger } from '../../../utils/logger.js'
+import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import type { VectorRebuildProgress } from '../../../vector/vector-search-manager/types.js'
+import { isTeamFilterAllowed } from '../../tools/search/team-search-helpers.js'
+import { canReadTeamEntriesRbac } from '../../tools/team/rbac.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
-import { withResourceTokenMeta } from '../shared.js'
+import { parseAllowedResourceQuery, withResourceTokenMeta } from '../shared.js'
+import { redactHomePaths } from './briefing/preview-helpers.js'
+import { hasCodemodeFullAccess } from './instructions.js'
+
+const EMPTY_HEALTH_QUERY_KEYS = new Set<string>()
+
+function sanitizeSingleHealthPath(rawPath: string, collapseToBasename: boolean): string {
+    if (rawPath === '' || rawPath === ':memory:') return rawPath
+    if (collapseToBasename) {
+        const base = path.win32.basename(rawPath.replace(/\\/g, '/'))
+        return base !== '' ? base : '<redacted>'
+    }
+    return redactHomePaths(rawPath)
+}
+
+export function sanitizeHealthStatusPaths(
+    status: unknown,
+    collapseToBasename: boolean
+): Record<string, unknown> {
+    if (!isRecord(status)) return {}
+    const out: Record<string, unknown> = { ...status }
+    if (isRecord(out['database']) && typeof out['database']['path'] === 'string') {
+        out['database'] = {
+            ...out['database'],
+            path: sanitizeSingleHealthPath(out['database']['path'], collapseToBasename),
+        }
+    }
+    if (isRecord(out['backups']) && typeof out['backups']['directory'] === 'string') {
+        out['backups'] = {
+            ...out['backups'],
+            directory: sanitizeSingleHealthPath(out['backups']['directory'], collapseToBasename),
+        }
+    }
+    return out
+}
 
 /**
  * Get total tool count for health status
@@ -35,7 +78,11 @@ function collectVectorHealth(vectorManager: ResourceContext['vectorManager']): {
                 ? { rebuildProgress: stats.rebuildProgress }
                 : {}),
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to collect vector health stats; returning degraded status', {
+            module: 'HealthResource',
+            error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
+        })
         return {
             available: false,
             itemCount: 0,
@@ -62,13 +109,52 @@ function collectMetricsSummary(runtime: ResourceContext['runtime']): {
             totalOutputTokens: s.totalOutputTokens,
             upSince: s.upSince,
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('Failed to collect metrics summary; returning null', {
+            module: 'HealthResource',
+            error: sanitizeErrorMessageForResponse(err instanceof Error ? err.message : String(err)),
+        })
         return null
     }
 }
 
-function handleHealthResource(_uri: string, context: ResourceContext): ResourceResult {
-    const dbHealth = context.db.getHealthStatus()
+function canExposeTeamHealthDetails(context: ResourceContext, isAdmin: boolean): boolean {
+    if (isAdmin) return true
+    const auth = getAuthContext()
+    const isNetwork = context.runtime?.networkTransport === true
+    if (auth !== undefined || isNetwork) {
+        if (auth?.authenticated !== true) return false
+        const granted = getGrantedAuthScopes(auth)
+        if (!hasScope(granted, SCOPES.TEAM)) return false
+    }
+    if (
+        !isTeamFilterAllowed('team_get_vector_index_stats', {
+            filterConfig: context.filterConfig,
+            codemodeInternalFullAccess: hasCodemodeFullAccess(context),
+        })
+    ) {
+        return false
+    }
+    if (context.teamDb?.isTeamRbacActive?.() === true) {
+        return canReadTeamEntriesRbac(
+            context.teamDb,
+            { teamDefaultRole: context.runtime?.teamDefaultRole ?? 'denied' },
+            '*'
+        )
+    }
+    return true
+}
+
+function handleHealthResource(uri: string, context: ResourceContext): ResourceResult {
+    parseAllowedResourceQuery(uri, EMPTY_HEALTH_QUERY_KEYS, 'memory://health')
+    const auth = getAuthContext()
+    const grantedScopes = getGrantedAuthScopes(auth)
+    const isAdmin =
+        auth?.authenticated === true &&
+        (hasScope(grantedScopes, SCOPES.ADMIN) || hasScope(grantedScopes, SCOPES.FULL))
+    // [BOUNDARY] Collapse host DB/backup paths to basenames for non-admin callers on network transports to prevent filesystem layout disclosure.
+    const collapseNetworkPaths = context.runtime?.networkTransport === true && !isAdmin
+    const dbHealth = sanitizeHealthStatusPaths(context.db.getHealthStatus(), collapseNetworkPaths)
     const vectorIndex = collectVectorHealth(context.vectorManager)
     const totalTools = getTotalToolCount()
     const toolFilter = {
@@ -78,17 +164,23 @@ function handleHealthResource(_uri: string, context: ResourceContext): ResourceR
         filterString: context.filterConfig?.raw ?? null,
     }
     const lastModified = new Date().toISOString()
+    const allowTeamDetails = canExposeTeamHealthDetails(context, isAdmin)
 
     const payloadData = {
         ...dbHealth,
         vectorIndex,
         toolFilter,
         teamDatabase: context.teamDb
-            ? {
-                  configured: true,
-                  ...context.teamDb.getHealthStatus(),
-                  vectorIndex: collectVectorHealth(context.teamVectorManager),
-              }
+            ? allowTeamDetails
+                ? {
+                      configured: true,
+                      ...sanitizeHealthStatusPaths(
+                          context.teamDb.getHealthStatus(),
+                          collapseNetworkPaths
+                      ),
+                      vectorIndex: collectVectorHealth(context.teamVectorManager),
+                  }
+                : { configured: true }
             : { configured: false },
         audit: context.runtime?.auditLogger
             ? {

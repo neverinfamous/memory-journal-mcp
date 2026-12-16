@@ -19,7 +19,9 @@ export async function analyticsStatsAction(options: z.infer<typeof analyticsSche
             workspaceId,
             projectNumber
         )
-        writeCliResult(result, options.json, 'Statistics ready.')
+        const rawTotal = result['totalEntries']
+        const totalEntries = typeof rawTotal === 'number' ? String(rawTotal) : '0'
+        writeCliResult(result, options.json, `Statistics: ${totalEntries} entries.`)
     } catch (e) {
         failed = true
         process.stderr.write(`Analytics stats failed: ${formatCliError(e)}\n`)
@@ -42,7 +44,8 @@ export async function analyticsInsightsAction(options: z.infer<typeof analyticsS
             ...(workspaceId !== undefined ? { workspaceId } : {}),
             ...(projectNumber !== undefined ? { projectNumber } : {}),
         })
-        writeCliResult(result, options.json, 'Insights ready.')
+        const projectCount = String(result.projects.length)
+        writeCliResult(result, options.json, `Cross-project insights: ${projectCount} projects.`)
     } catch (e) {
         failed = true
         process.stderr.write(`Analytics insights failed: ${formatCliError(e)}\n`)

@@ -8,12 +8,14 @@ import {
 import { isRecord } from '../../../utils/type-guards.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
     setActiveSessionProject,
 } from '../../../utils/workspace-resolver.js'
 import { activeProjectRegistry, exactRegistryKey, pairStoredScope } from '../../../utils/write-scope.js'
 import { ValidationError } from '../../../types/errors.js'
 import { isForbiddenProjectKey } from '../../../utils/project-registry-guards.js'
+import { omitRegistryEntries } from './project-registry-merge.js'
 import {
     coerceBoolString,
     coerceFiniteNumberString,
@@ -23,7 +25,11 @@ import {
 } from '../schemas.js'
 import { sanitizeErrorMessageForResponse } from '../../../utils/error-helpers.js'
 import { MAX_BRIEFING_COUNT } from '../../../handlers/resources/briefing-config.js'
-import { preprocessUpdateConfig } from './update-configuration-preprocess.js'
+import {
+    assertNoHiddenScopeCollision,
+    preprocessUpdateConfig,
+    validateNetworkDiskScopePersistence,
+} from './update-configuration-preprocess.js'
 
 export const updateConfigurationSchema = z.preprocess(
     preprocessUpdateConfig,
@@ -96,7 +102,7 @@ export const updateConfigurationSchemaMcp = z.preprocess(
                 .optional()
                 .describe('Show graph/git pivots (entry link degree, commit→entry refs, active threads) in the briefing'),
             project_number: relaxedNumber().optional(),
-            workspace_id: z.string().optional(),
+            workspace_id: z.string().max(255).optional(),
         })
         .strict()
         .describe(
@@ -158,14 +164,15 @@ function resolveScopeWorkspaceAndProject(
     normalizedInputWs: string | undefined,
     registry: ToolHandlerConfig['projectRegistry'],
     newBc: StoredBriefingConfig,
-    updatedKeys: string[]
+    updatedKeys: string[],
+    isNetwork: boolean
 ): { nextWorkspaceId: string | undefined; nextProjectNumber: number | undefined } {
     let nextWorkspaceId = newBc.defaultWorkspaceId
     let nextProjectNumber = newBc.defaultProjectNumber
 
     if (normalizedInputWs !== undefined && args.project_number !== undefined) {
         const canonical = findCanonicalRegistryKey(normalizedInputWs, registry) ?? normalizedInputWs
-        const exactKey = exactRegistryKey(canonical, activeProjectRegistry(registry)) ?? canonical
+        const exactKey = exactRegistryKey(canonical, activeProjectRegistry(registry, isNetwork)) ?? canonical
         const regProjNum = registry?.[exactKey]?.project_number
         if (regProjNum !== undefined && args.project_number !== regProjNum) {
             throw new ValidationError(
@@ -198,7 +205,7 @@ function resolveScopeWorkspaceAndProject(
         const exactKey =
             normalizedInputWs === 'default'
                 ? 'default'
-                : (exactRegistryKey(canonical, activeProjectRegistry(registry)) ?? canonical)
+                : (exactRegistryKey(canonical, activeProjectRegistry(registry, isNetwork)) ?? canonical)
         nextWorkspaceId = exactKey
         if (args.project_number === undefined) {
             // [INVARIANT] Switching to an unnumbered workspace must clear the stale default
@@ -216,39 +223,71 @@ function applyScopeConfigurationUpdate(
     args: UpdateConfigurationArgs,
     newBc: StoredBriefingConfig,
     config: ToolHandlerConfig,
-    updatedKeys: string[]
-): boolean {
+    updatedKeys: string[],
+    configManager: unknown
+): { changed: boolean; persistScopeToDisk: boolean } {
     const normalizedInputWs = validateScopeConfigurationInputs(args)
     if (args.workspace_id === undefined && args.project_number === undefined) {
-        return false
+        return { changed: false, persistScopeToDisk: false }
     }
 
-    const registry = newBc.projectRegistry ?? config.projectRegistry ?? loadProjectRegistryFromConfig()
+    const isNetwork = isEffectiveNetworkTransport(config.runtime)
+    const rawRegistry = newBc.projectRegistry ?? config.projectRegistry
+    const registry = resolveEffectiveProjectRegistry(
+        rawRegistry,
+        config.runtime,
+        config.allowedIoRoots
+    )
     const { nextWorkspaceId, nextProjectNumber } = resolveScopeWorkspaceAndProject(
         args,
         normalizedInputWs,
         registry,
         newBc,
-        updatedKeys
+        updatedKeys,
+        isNetwork
     )
 
-    const paired = pairStoredScope(nextWorkspaceId, nextProjectNumber, activeProjectRegistry(registry))
+    const paired = pairStoredScope(
+        nextWorkspaceId,
+        nextProjectNumber,
+        activeProjectRegistry(registry, isNetwork)
+    )
+    let persistScopeToDisk = true
+    if (isNetwork) {
+        if (rawRegistry !== undefined) {
+            const hiddenInMem = omitRegistryEntries(rawRegistry, Object.keys(registry ?? {}))
+            assertNoHiddenScopeCollision(hiddenInMem, paired.workspaceId, paired.projectNumber)
+        }
+        persistScopeToDisk = validateNetworkDiskScopePersistence(configManager, config, paired)
+    }
     if (paired.workspaceId !== undefined) {
         newBc.defaultWorkspaceId = paired.workspaceId
-        config.defaultWorkspaceId = paired.workspaceId
     } else {
         delete newBc.defaultWorkspaceId
-        delete config.defaultWorkspaceId
     }
     if (typeof paired.projectNumber === 'number') {
         newBc.defaultProjectNumber = paired.projectNumber
-        config.defaultProjectNumber = paired.projectNumber
     } else {
         delete newBc.defaultProjectNumber
+    }
+    return { changed: true, persistScopeToDisk }
+}
+
+function commitScopeConfigurationToRuntime(
+    newBc: StoredBriefingConfig,
+    config: ToolHandlerConfig
+): void {
+    if (newBc.defaultWorkspaceId !== undefined) {
+        config.defaultWorkspaceId = newBc.defaultWorkspaceId
+    } else {
+        delete config.defaultWorkspaceId
+    }
+    if (typeof newBc.defaultProjectNumber === 'number') {
+        config.defaultProjectNumber = newBc.defaultProjectNumber
+    } else {
         delete config.defaultProjectNumber
     }
     setActiveSessionProject(newBc.defaultWorkspaceId, newBc.defaultProjectNumber ?? null, config.runtime)
-    return true
 }
 
 interface ConfigManagerLike {
@@ -265,31 +304,47 @@ function isConfigManager(val: unknown): val is ConfigManagerLike {
     )
 }
 
+function syncRuntimeScopeAfterUpdate(
+    scopeChanged: boolean,
+    newBc: StoredBriefingConfig,
+    config: ToolHandlerConfig,
+    configManager: ConfigManagerLike
+): void {
+    if (scopeChanged) {
+        commitScopeConfigurationToRuntime(newBc, config)
+        return
+    }
+    if (!(configManager instanceof ConfigManager)) return
+    const syncedBc = configManager.getConfig().briefingConfig
+    if (
+        config.defaultWorkspaceId !== syncedBc.defaultWorkspaceId ||
+        config.defaultProjectNumber !== syncedBc.defaultProjectNumber
+    ) {
+        commitScopeConfigurationToRuntime(syncedBc, config)
+    }
+}
+
 export function handleUpdateConfiguration(
     args: UpdateConfigurationArgs,
     config: ToolHandlerConfig
 ): Promise<{ success: boolean; updated: string[] }> {
     if (!config.runtime) throw new Error('Runtime is not available')
     const rawMgr = config.runtime.configManager
-
-    if (!isConfigManager(rawMgr)) {
-        throw new Error('ConfigManager is not initialized in this runtime')
-    }
+    if (!isConfigManager(rawMgr)) throw new Error('ConfigManager is not initialized in this runtime')
     const configManager = rawMgr
+    if (configManager instanceof ConfigManager) configManager.flushPendingReload()
 
     const updates: Partial<Parameters<ConfigManager['updateConfig']>[0]> = {}
     const updatedKeys: string[] = []
     const mutatedBriefingKeys: BriefingConfigurableKey[] = []
     const mutatedFields: MutatedConfigFields = {}
-
     if (args.tool_filter !== undefined) {
         updates.rawToolFilter = args.tool_filter
         updatedKeys.push('tool_filter')
         mutatedFields.rawToolFilter = true
     }
 
-    const currentBriefingConfig = configManager.getConfig().briefingConfig
-    const newBc = { ...currentBriefingConfig }
+    const newBc = { ...configManager.getConfig().briefingConfig }
     for (const [argKey, target] of BRIEFING_ARG_TARGETS) {
         const value = args[argKey]
         if (value === undefined) continue
@@ -298,15 +353,18 @@ export function handleUpdateConfiguration(
         mutatedBriefingKeys.push(target)
     }
     let bcChanged = mutatedBriefingKeys.length > 0
-    if (mutatedBriefingKeys.length > 0) {
-        mutatedFields.briefingKeys = mutatedBriefingKeys
-    }
-    if (applyScopeConfigurationUpdate(args, newBc, config, updatedKeys)) {
+    if (bcChanged) mutatedFields.briefingKeys = mutatedBriefingKeys
+    const { changed: scopeChanged, persistScopeToDisk } = applyScopeConfigurationUpdate(
+        args, newBc, config, updatedKeys, configManager
+    )
+    const nonScopeChanged = args.tool_filter !== undefined || mutatedBriefingKeys.length > 0
+    if (scopeChanged) {
         bcChanged = true
-        if (args.workspace_id !== undefined || newBc.defaultWorkspaceId !== undefined) {
+        if (!persistScopeToDisk) {
+            mutatedFields.defaultWorkspaceId = false
+            mutatedFields.defaultProjectNumber = false
+        } else if (args.workspace_id !== undefined || args.project_number !== undefined) {
             mutatedFields.defaultWorkspaceId = true
-        }
-        if (args.project_number !== undefined || args.workspace_id !== undefined) {
             mutatedFields.defaultProjectNumber = true
         }
     }
@@ -315,10 +373,15 @@ export function handleUpdateConfiguration(
         updates.briefingConfig = newBc
     }
 
+    const shouldPersist = nonScopeChanged || (scopeChanged && persistScopeToDisk)
     const persistError =
         Object.keys(updates).length > 0
-            ? configManager.updateConfig(updates, true, { mutatedFields })
+            ? configManager.updateConfig(updates, shouldPersist, {
+                  mutatedFields,
+                  ...(scopeChanged && !persistScopeToDisk ? { preserveInMemoryScope: true } : {}),
+              })
             : undefined
+    syncRuntimeScopeAfterUpdate(scopeChanged, newBc, config, configManager)
 
     return Promise.resolve({
         success: true,

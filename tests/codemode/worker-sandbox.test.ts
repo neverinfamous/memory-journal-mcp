@@ -103,7 +103,7 @@ describe.concurrent('WorkerSandbox', () => {
                 get_cross_project_insights: async () => ({ success: true, insights: [] }),
             },
             core: {
-                create_entry: async (args: any) => ({ success: true, id: 99 }),
+                create_entry: async (_args: any) => ({ success: true, id: 99 }),
             },
         }
         const code = `
@@ -122,11 +122,11 @@ describe.concurrent('WorkerSandbox', () => {
         const sandbox = new WorkerSandbox()
         const bindings = {
             core: {
-                get_recent_entries: async (args: any) => ({ success: true, entries: [{ id: 1 }] }),
-                create_entry: async (args: any) => ({ success: true, id: 2 }),
+                get_recent_entries: async (_args: any) => ({ success: true, entries: [{ id: 1 }] }),
+                create_entry: async (_args: any) => ({ success: true, id: 2 }),
             },
             search: {
-                search_entries: async (args: any) => ({ success: true, results: [{ id: 3 }] }),
+                search_entries: async (_args: any) => ({ success: true, results: [{ id: 3 }] }),
             },
         }
         const code = `
@@ -406,7 +406,7 @@ describe.concurrent('WorkerSandbox', () => {
 
         const hostPort = sandbox['currentExecution']!.hostPort as any
         let sentError = false
-        hostPort.on('message', (msg: any) => {
+        hostPort.on('message', (_msg: any) => {
             // Because postMessage sends TO the worker, we can't easily listen to the worker's receive end if it's spinning.
             // But we CAN intercept the hostPort's outgoing message by spying on it.
         })

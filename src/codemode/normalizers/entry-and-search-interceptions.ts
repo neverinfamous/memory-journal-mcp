@@ -31,6 +31,10 @@ const SINGLE_ID_METHODS = new Set([
 const DATE_RANGE_METHODS = new Set([
     'search_by_date_range', 'searchByDateRange', 'team_search_by_date_range', 'teamSearchByDateRange',
 ])
+const VISUALIZE_RELATIONSHIPS_METHODS = new Set([
+    'visualize_relationships', 'visualizeRelationships',
+    'team_visualize_relationships', 'teamVisualizeRelationships',
+])
 const SEARCH_MODE_METHODS = new Set(['search_entries', 'searchEntries', 'team_search', 'teamSearch'])
 const DATE_RANGE_FORBIDDEN_KEYS = ['q', 'query', 'text', 'message', 'description', 'keep', 'path'] as const
 const SEARCH_QUERY_ALIAS_KEYS = ['q', 'text', 'message', 'description', 'path', 'keep'] as const
@@ -231,10 +235,17 @@ export function applyEntryAndSearchInterceptions(
     let cloned = options?.alreadyCloned === true
     if (SEARCH_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
         const raw = args[0]
-        if (DATE_RANGE_METHODS.has(methodName) && DATE_RANGE_FORBIDDEN_KEYS.some((k) => raw[k] !== undefined)) {
+        const isDateRange = DATE_RANGE_METHODS.has(methodName)
+        if (isDateRange && DATE_RANGE_FORBIDDEN_KEYS.some((k) => raw[k] !== undefined)) {
             return validationError(
                 `${methodName} does not support search queries. It only searches by date.`,
                 'Use team_search (or search_entries) if you want to search by text, or remove the text/query parameters.'
+            )
+        }
+        if (isDateRange && raw['offset'] !== undefined) {
+            return validationError(
+                `🛠️ AUTONOMOUS HEALING: ${methodName} uses cursor pagination ('cursor'), not 'offset'.`,
+                "Pass the 'next_cursor' value returned by the previous page as 'cursor' (or narrow 'start_date'/'end_date')."
             )
         }
         if (!SEARCH_MODE_METHODS.has(methodName) && raw['mode'] !== undefined) {
@@ -264,6 +275,20 @@ export function applyEntryAndSearchInterceptions(
             const exactCheck = applyExactMatchSearchInterception(methodName, raw, options)
             if ('error' in exactCheck) return exactCheck
         }
+    }
+
+    if (VISUALIZE_RELATIONSHIPS_METHODS.has(methodName) && args.length === 1 && isRecord(args[0])) {
+        const raw = args[0]
+        if (
+            typeof raw['format'] === 'string' &&
+            raw['format'].length <= 32 &&
+            raw['format'].trim().toLowerCase() === 'json'
+        ) {
+            const target = cloned ? raw : { ...raw }
+            target['format'] = 'edges'
+            args[0] = target
+        }
+        return { args }
     }
 
     if (SINGLE_ID_METHODS.has(methodName)) {

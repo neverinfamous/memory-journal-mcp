@@ -195,7 +195,7 @@ export function findWildcardProjectMismatches(
     config?: ToolContext['config'],
     prefetchedById?: ReadonlyMap<number, JournalEntry>
 ): number[] {
-    const registry = activeProjectRegistry(config?.projectRegistry)
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
     const entriesById =
         prefetchedById ??
         (typeof db.getEntriesByIds === 'function'

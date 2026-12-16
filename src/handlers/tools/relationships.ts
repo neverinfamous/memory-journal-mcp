@@ -18,6 +18,7 @@ import { executeTeamVisualizeRelationships } from './team/relationship-tools.js'
 import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
 import { createUnlinkEntriesToolDefinition } from './relationship-unlink.js'
+import { IDEMPOTENT, READ_ONLY } from '../../utils/annotations.js'
 import {
     normalizeLinkEntriesInput,
     normalizeVisualizeRelationshipsInput,
@@ -38,11 +39,9 @@ function validateLinkTargets(
     input: LinkEntriesInput,
     wsId: string
 ): Record<string, unknown> | undefined {
-    // Guard: self-referential links are not meaningful
     if (input.from_entry_id === input.to_entry_id) {
         return { ...formatHandlerError(new ValidationError('Cannot link an entry to itself')), success: false }
     }
-    // Guard: both entries must exist and not be soft-deleted.
     let fromEntry: ReturnType<ToolContext['db']['getEntryById']>
     let toEntry: ReturnType<ToolContext['db']['getEntryById']>
     if (typeof db.getEntriesByIds === 'function') {
@@ -155,18 +154,18 @@ function buildRelationshipMermaid(
             .replace(/\[/g, '(')
             .replace(/\]/g, ')')
         const entryTypeShort = (node.group || '').slice(0, 20).replace(/[\r\n`"]+/g, ' ')
-        mermaidLines.push(`    E${node.id}["#${node.id}: ${contentPreview}<br/>${entryTypeShort}"]`)
+        mermaidLines.push(`    E${String(node.id)}["#${String(node.id)}: ${contentPreview}<br/>${entryTypeShort}"]`)
     }
     mermaidLines.push('')
     for (const edge of results.edges) {
         const arrow = Object.hasOwn(MERMAID_REL_SYMBOLS, edge.type) ? MERMAID_REL_SYMBOLS[edge.type] : '-->'
         const safeEdgeType = edge.type.replace(/[\r\n`|]+/g, '_')
-        mermaidLines.push(`    E${String(edge.from)} ${arrow}|${safeEdgeType}| E${String(edge.to)}`)
+        mermaidLines.push(`    E${String(edge.from)} ${arrow ?? '-->'}|${safeEdgeType}| E${String(edge.to)}`)
     }
     mermaidLines.push('')
     for (const node of results.nodes) {
         const isPersonal = Boolean(node.metadata?.['is_personal'])
-        mermaidLines.push(`    style E${node.id} fill:${isPersonal ? '#E3F2FD' : '#FFF3E0'}`)
+        mermaidLines.push(`    style E${String(node.id)} fill:${isPersonal ? '#E3F2FD' : '#FFF3E0'}`)
     }
     mermaidLines.push('```')
     return mermaidLines.join('\n')
@@ -323,7 +322,7 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const seedError = assertPersonalVisualizeSeedExists(input, wsId, context)
     if (seedError !== undefined) return seedError
@@ -390,12 +389,7 @@ export function getRelationshipTools(context: ToolContext): ToolDefinition[] {
             group: 'relationships',
             inputSchema: LinkEntriesSchemaMcp,
             outputSchema: LinkEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: IDEMPOTENT,
             handler: (params: unknown) => executeLinkEntries(params, context),
         },
         createUnlinkEntriesToolDefinition(context),
@@ -406,12 +400,7 @@ export function getRelationshipTools(context: ToolContext): ToolDefinition[] {
             group: 'relationships',
             inputSchema: VisualizeInputSchemaMcp,
             outputSchema: VisualizationOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     return executeVisualizeRelationships(params, context)

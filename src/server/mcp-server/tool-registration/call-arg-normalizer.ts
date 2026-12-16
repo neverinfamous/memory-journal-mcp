@@ -3,9 +3,13 @@ import {
     DUMMY_FILE_VIEW_TOOL_NAMES,
     DUMMY_GET_PROMPT_TOOL_NAMES,
     DUMMY_GREP_SEARCH_TOOL_NAMES,
-    DUMMY_PROMPT_TOOL_NAMES,
     DUMMY_SQL_EXECUTION_TOOL_NAMES,
+    projectAliasTarget,
 } from '../../../handlers/tools/core/dummy-healing.js'
+import {
+    isPromptDispatchToolName,
+    promoteGetPromptArgAliases,
+} from '../../../audit/audit-prompt-codemode-scope.js'
 import { applyArgInterceptions } from '../../../handlers/tools/arg-interceptions.js'
 import {
     captureActiveProjectRegistryState,
@@ -19,6 +23,7 @@ import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
 import type { ServerRuntime } from '../../../utils/maintenance-lock.js'
 import {
     findCanonicalRegistryKey,
+    isEffectiveNetworkTransport,
     loadProjectRegistryFromConfig,
 } from '../../../utils/workspace-resolver.js'
 import type { ServerOptions } from '../types.js'
@@ -52,7 +57,6 @@ const EXECUTE_CODE_TOOL_NAMES = new Set([
     ...DUMMY_SQL_EXECUTION_TOOL_NAMES,
 ])
 const GET_PROMPT_TOOL_NAMES = new Set(DUMMY_GET_PROMPT_TOOL_NAMES)
-const PROMPT_TOOL_NAMES = new Set(DUMMY_PROMPT_TOOL_NAMES)
 
 const ALIASED_LIST_PROJECTS_NAMES = new Set([
     'listProjects',
@@ -136,9 +140,24 @@ function resolveRegistryCandidate(
     }
 }
 
+const REPO_HINT_KEYS = ['repo', 'repo_name', 'repoName', 'repository'] as const
+const PROJECT_HINT_KEYS = ['project', 'project_name', 'projectName'] as const
+
+function pickNonEmptyHint(
+    toolArgs: Record<string, unknown>,
+    keys: readonly string[]
+): string | undefined {
+    for (const k of keys) {
+        const v = toolArgs[k]
+        if (typeof v === 'string' && v.trim() !== '') return v
+    }
+    return undefined
+}
+
 function resolveProjectNumberFromHint(
     toolArgs: Record<string, unknown>,
-    projectRegistry: ServerOptions['projectRegistry']
+    projectRegistry: ServerOptions['projectRegistry'],
+    suppressConfigFallback = false
 ): void {
     // [INVARIANT] A `repo`/`project` string is only a lookup hint: `project_number` is assigned
     // solely after it resolves to a valid positive integer. Unresolved hints never leak
@@ -147,13 +166,9 @@ function resolveProjectNumberFromHint(
     if (toolArgs['project_number'] === undefined) {
         const hasExplicitOwner =
             typeof toolArgs['owner'] === 'string' && toolArgs['owner'].trim() !== ''
-        const repoStr =
-            !hasExplicitOwner && typeof toolArgs['repo'] === 'string'
-                ? toolArgs['repo']
-                : typeof toolArgs['project'] === 'string'
-                  ? toolArgs['project']
-                  : undefined
-        if (repoStr !== undefined && repoStr.trim() !== '') repoHint = repoStr
+        repoHint =
+            (!hasExplicitOwner ? pickNonEmptyHint(toolArgs, REPO_HINT_KEYS) : undefined) ??
+            pickNonEmptyHint(toolArgs, PROJECT_HINT_KEYS)
     }
     const rawProject = toolArgs['project_number']
     if (typeof rawProject === 'string') {
@@ -169,7 +184,8 @@ function resolveProjectNumberFromHint(
     }
 
     const strVal = repoHint
-    const registry = projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry =
+        projectRegistry ?? (suppressConfigFallback ? undefined : loadProjectRegistryFromConfig())
     if (registry === undefined) return
 
     const { canonicalKey, entry } = resolveRegistryCandidate(strVal, registry)
@@ -219,6 +235,15 @@ const PROJECT_REGISTRY_TOOL_NAMES = new Set([
     'delete_project',
 ])
 
+function shouldSkipProjectHintInjection(toolName: string | undefined): boolean {
+    if (toolName === undefined || toolName === '') return false
+    return (
+        PROJECT_REGISTRY_TOOL_NAMES.has(toolName) ||
+        isPromptDispatchToolName(toolName) ||
+        projectAliasTarget(toolName) !== undefined
+    )
+}
+
 function isServerOptions(
     val: ServerOptions | ServerOptions['projectRegistry'] | undefined
 ): val is ServerOptions {
@@ -227,22 +252,18 @@ function isServerOptions(
 
 export function normalizeAndAliasToolCall(
     reqParams: ToolCallParams,
-    optionsOrRegistry?: ServerOptions | ServerOptions['projectRegistry']
+    optionsOrRegistry?: ServerOptions | ServerOptions['projectRegistry'],
+    suppressConfigFallback = false
 ): void {
     if (!isPlainRecord(reqParams.arguments)) {
         return
     }
     const toolName = reqParams.name
-    if (toolName !== undefined && PROMPT_TOOL_NAMES.has(toolName)) {
+    if (toolName !== undefined && GET_PROMPT_TOOL_NAMES.has(toolName)) {
+        reqParams.arguments = promoteGetPromptArgAliases(reqParams.arguments)
         return
     }
-    if (toolName !== undefined && GET_PROMPT_TOOL_NAMES.has(toolName)) {
-        const raw = reqParams.arguments
-        if (raw['promptName'] !== undefined && raw['prompt_name'] === undefined) {
-            const copy = { ...raw, prompt_name: raw['promptName'] }
-            Reflect.deleteProperty(copy, 'promptName')
-            reqParams.arguments = copy
-        }
+    if (toolName !== undefined && isPromptDispatchToolName(toolName)) {
         return
     }
     const opaqueKeys = resolveOpaqueTopLevelKeys(toolName)
@@ -252,11 +273,18 @@ export function normalizeAndAliasToolCall(
     }
     reqParams.arguments = normalized
     applyToolNameAlias(reqParams, normalized)
-    if (!PROJECT_REGISTRY_TOOL_NAMES.has(reqParams.name ?? '')) {
+    if (!shouldSkipProjectHintInjection(reqParams.name)) {
         const registry = isServerOptions(optionsOrRegistry)
             ? optionsOrRegistry.projectRegistry
             : optionsOrRegistry
-        resolveProjectNumberFromHint(normalized, registry)
+        const isNetwork =
+            isServerOptions(optionsOrRegistry) &&
+            (optionsOrRegistry.transport === 'http' || optionsOrRegistry.statelessHttp === true)
+        resolveProjectNumberFromHint(
+            normalized,
+            registry,
+            isNetwork || suppressConfigFallback || isEffectiveNetworkTransport()
+        )
     }
 }
 
@@ -307,13 +335,21 @@ export function applyCreateWorkspaceScope(
 function runArgInterceptionForCall(
     params: ToolCallParams,
     inputArg: unknown,
-    projectRegistry?: ServerOptions['projectRegistry']
+    projectRegistry?: ServerOptions['projectRegistry'],
+    forceBindRegistry = false
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
     const toolName = params.name
-    if (toolName === undefined || toolName === '') return undefined
+    if (
+        toolName === undefined ||
+        toolName === '' ||
+        GET_PROMPT_TOOL_NAMES.has(toolName) ||
+        isPromptDispatchToolName(toolName)
+    ) {
+        return undefined
+    }
 
     const prevRegistryState = captureActiveProjectRegistryState()
-    setActiveProjectRegistry(projectRegistry)
+    setActiveProjectRegistry(projectRegistry, forceBindRegistry)
     let intercept: ReturnType<typeof applyArgInterceptions>
     try {
         intercept = applyArgInterceptions(toolName, [inputArg])
@@ -346,9 +382,15 @@ function runArgInterceptionForCall(
  */
 export function healIncomingToolCallParams(
     params: ToolCallParams,
-    _options: ServerOptions,
-    liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>
+    options: ServerOptions,
+    liveBriefing: ReturnType<typeof resolveActiveBriefingConfig>,
+    runtimeNetworkTransport = false
 ): ReturnType<typeof formatTokenEstimatedError> | undefined {
+    const isNetwork =
+        options.transport === 'http' ||
+        options.statelessHttp === true ||
+        runtimeNetworkTransport ||
+        isEffectiveNetworkTransport()
     const rawArgs: unknown = params.arguments
     if (
         rawArgs === undefined ||
@@ -362,14 +404,24 @@ export function healIncomingToolCallParams(
         const errResp = runArgInterceptionForCall(
             params,
             params.arguments,
-            liveBriefing.projectRegistry
+            liveBriefing.projectRegistry,
+            isNetwork
         )
         if (errResp !== undefined) return errResp
     }
-    normalizeAndAliasToolCall(params, liveBriefing.projectRegistry)
-    const errResp = runArgInterceptionForCall(params, params.arguments, liveBriefing.projectRegistry)
+    normalizeAndAliasToolCall(params, liveBriefing.projectRegistry, isNetwork)
+    const argsAfterNormalize = params.arguments
+    const errResp = runArgInterceptionForCall(
+        params,
+        params.arguments,
+        liveBriefing.projectRegistry,
+        isNetwork
+    )
     if (errResp !== undefined) return errResp
     if (isPlainRecord(params.arguments)) {
+        if (params.arguments !== argsAfterNormalize && !shouldSkipProjectHintInjection(params.name)) {
+            resolveProjectNumberFromHint(params.arguments, liveBriefing.projectRegistry, isNetwork)
+        }
         ALREADY_HEALED_ARGS.add(params.arguments)
     }
     return undefined

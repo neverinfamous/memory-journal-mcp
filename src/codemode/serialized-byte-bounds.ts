@@ -48,13 +48,16 @@ function readIntrinsicBufferBytes(val: object): number | null {
         }
         return null
     }
+    if (ArrayBuffer.isView(val)) {
+        if (utilTypes.isTypedArray(val) && typedArrayBufferDesc?.get !== undefined) {
+            return readBufSize(typedArrayBufferDesc.get.call(val))
+        }
+        if (utilTypes.isDataView(val) && dataViewBufferDesc?.get !== undefined) {
+            return readBufSize(dataViewBufferDesc.get.call(val))
+        }
+        return null
+    }
     if (utilTypes.isAnyArrayBuffer(val)) return readBufSize(val)
-    if (utilTypes.isTypedArray(val) && typedArrayBufferDesc?.get !== undefined) {
-        return readBufSize(typedArrayBufferDesc.get.call(val))
-    }
-    if (utilTypes.isDataView(val) && dataViewBufferDesc?.get !== undefined) {
-        return readBufSize(dataViewBufferDesc.get.call(val))
-    }
     return null
 }
 
@@ -132,11 +135,12 @@ function estimateExpandoOwnKeys(
 ): ExpandoBoundsResult {
     const acc = { lowerBytes: 0, hasKeys: false }
     if (skipArrayIndicesBelow !== undefined) {
-        const keys = Object.keys(val)
-        for (let i = keys.length - 1; i >= 0; i--) {
-            const k = keys[i]
-            if (k === undefined) continue
-            if (CANONICAL_INDEX_RE.test(k) && Number(k) < skipArrayIndicesBelow) break
+        for (const k in val) {
+            if (!Object.hasOwn(val, k)) continue
+            const c0 = k.charCodeAt(0)
+            if (c0 >= 48 && c0 <= 57 && CANONICAL_INDEX_RE.test(k) && Number(k) < skipArrayIndicesBelow) {
+                continue
+            }
             const abort = estimateSingleExpandoKey(val, k, limitBytes, seen, depth, elementBudget, acc)
             if (abort !== null) return { lowerBytes: acc.lowerBytes, hasKeys: acc.hasKeys, abort }
         }
@@ -162,12 +166,20 @@ function estimateErrorByteBounds(
         const s: unknown = Reflect.get(val, field)
         if (typeof s === 'string') errLower += Buffer.byteLength(s, 'utf-8') + field.length + 4
     }
+    if (errLower > limitBytes) {
+        seen.delete(val)
+        return { lowerBytes: errLower, exactBytes: null }
+    }
     for (const extraField of ['cause', 'errors'] as const) {
         const extra: unknown = Reflect.get(val, extraField)
         if (extra !== undefined) {
             const sub = estimateSerializedByteBounds(extra, limitBytes, seen, depth + 1, elementBudget)
             if (sub.circular === true || sub.overDepth === true || sub.overElements === true) return sub
             errLower += sub.lowerBytes
+            if (errLower > limitBytes) {
+                seen.delete(val)
+                return { lowerBytes: errLower, exactBytes: null }
+            }
         }
     }
     const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, ERROR_HANDLED_KEYS)
@@ -189,9 +201,13 @@ function estimateCollectionByteBounds(
             seen.delete(val)
             return { lowerBytes: 0, exactBytes: null, overElements: true }
         }
+        const rawBytes = Buffer.byteLength(prim, 'utf-8')
+        if (rawBytes + 2 > limitBytes) {
+            seen.delete(val)
+            return { lowerBytes: rawBytes + 2, exactBytes: null }
+        }
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, undefined, prim.length)
         if (expando.abort !== undefined) return expando.abort
-        const rawBytes = Buffer.byteLength(prim, 'utf-8')
         const totalLower = rawBytes + 2 + expando.lowerBytes
         seen.delete(val)
         return {
@@ -200,10 +216,13 @@ function estimateCollectionByteBounds(
         }
     }
     if (utilTypes.isRegExp(val)) {
+        const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget)
+        if (expando.abort !== undefined) return expando.abort
         const src: unknown = regExpSourceDesc?.get?.call(val)
         seen.delete(val)
+        const baseLower = typeof src === 'string' ? Buffer.byteLength(src, 'utf-8') + 2 : 2
         return {
-            lowerBytes: typeof src === 'string' ? Buffer.byteLength(src, 'utf-8') + 2 : 2,
+            lowerBytes: baseLower + expando.lowerBytes,
             exactBytes: null,
         }
     }
@@ -325,6 +344,9 @@ export function estimateSerializedByteBounds(
     }
     if (val === null || val === undefined) return { lowerBytes: 4, exactBytes: 4 }
     if (typeof val === 'string') {
+        if (val.length + 2 > limitBytes) {
+            return { lowerBytes: val.length + 2, exactBytes: null }
+        }
         const rawBytes = utf8ByteLengthFast(val)
         return { lowerBytes: rawBytes + 2, exactBytes: rawBytes > limitBytes ? null : rawBytes * 6 + 2 }
     }
@@ -334,12 +356,17 @@ export function estimateSerializedByteBounds(
     if (depth > MAX_ESTIMATE_DEPTH) {
         return { lowerBytes: limitBytes + 1, exactBytes: null, overDepth: true }
     }
+    // [INVARIANT] Active-ancestor tracking (deleted on return) counts DAG-shared refs on every path so exponential expansion cannot bypass limitBytes.
     if (seen.has(val)) return { lowerBytes: 0, exactBytes: null, circular: true }
     seen.add(val)
 
     if ('toJSON' in val && typeof Reflect.get(val, 'toJSON') === 'function') {
         seen.delete(val)
         return { lowerBytes: 0, exactBytes: null }
+    }
+
+    if (Array.isArray(val)) {
+        return estimateArrayOrObjectByteBounds(val, limitBytes, seen, depth, elementBudget)
     }
 
     const bufferBytes = readIntrinsicBufferBytes(val)
@@ -355,10 +382,15 @@ export function estimateSerializedByteBounds(
             seen.delete(val)
             return { lowerBytes: 0, exactBytes: null, overElements: true }
         }
+        const baseLower = Math.max(2, bufferBytes)
+        if (baseLower > limitBytes) {
+            seen.delete(val)
+            return { lowerBytes: baseLower, exactBytes: null }
+        }
         const expando = estimateExpandoOwnKeys(val, limitBytes, seen, depth, elementBudget, undefined, typedLen)
         if (expando.abort !== undefined) return expando.abort
         seen.delete(val)
-        const totalLower = Math.max(2, bufferBytes) + expando.lowerBytes
+        const totalLower = baseLower + expando.lowerBytes
         return {
             lowerBytes: totalLower,
             exactBytes:
@@ -371,7 +403,7 @@ export function estimateSerializedByteBounds(
     const collectionBounds = estimateCollectionByteBounds(val, limitBytes, seen, depth, elementBudget)
     if (collectionBounds !== null) return collectionBounds
 
-    if (utilTypes.isNativeError(val)) {
+    if (Error.isError(val)) {
         return estimateErrorByteBounds(val, limitBytes, seen, depth, elementBudget)
     }
 
@@ -386,6 +418,7 @@ export function checkSerializedByteLimit(
 ): string | null {
     try {
         if (typeof val === 'string') {
+            if (val.length > limitBytes) return errorMsg
             return Buffer.byteLength(val, 'utf-8') > limitBytes ? errorMsg : null
         }
         if (

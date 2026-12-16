@@ -1,5 +1,5 @@
 /**
- * Main-thread RPC handler for Code Mode worker sandboxes (split out of worker-sandbox.ts).
+ * Main-thread RPC handler for Code Mode worker sandboxes.
  */
 
 import type { MessagePort } from 'node:worker_threads'
@@ -170,6 +170,8 @@ function countOwnKeys(obj: Record<string, unknown>): number {
     return count
 }
 
+// [INVARIANT] Reuse pre-validated input bounds mark only when own-key count did not increase
+// and no new nested object references were introduced by interception.
 function canReuseRpcBoundsMark(rawArg: unknown, interceptedArg: unknown): boolean {
     if (rawArg === interceptedArg) return true
     if (!isRecord(rawArg) || !isRecord(interceptedArg)) return false

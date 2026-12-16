@@ -40,7 +40,7 @@ export const StrictSearchSessionIdSchema = z
     .min(1)
     .max(255)
     .refine((val) => !SESSION_ID_CONTROL_RE.test(val), {
-        message: 'session_id must not contain control characters.',
+        error: 'session_id must not contain control characters.',
     })
 
 function preprocessSearchPayload(val: unknown): unknown {
@@ -232,11 +232,11 @@ export const SearchByDateRangeSchemaMcp = z.preprocess(
     z.object({
     start_date: z.string().optional().refine(
         (val): val is string => val !== undefined,
-        { message: "🛠️ AUTONOMOUS HEALING: search_by_date_range requires 'start_date' and 'end_date' (YYYY-MM-DD). To get all recent entries without a date range, use the 'search_entries' or 'get_recent_entries' tool instead." }
+        { error: "🛠️ AUTONOMOUS HEALING: search_by_date_range requires 'start_date' and 'end_date' (YYYY-MM-DD). To get all recent entries without a date range, use the 'search_entries' or 'get_recent_entries' tool instead." }
     ).describe('[REQUIRED] Start date (use `start_date`, not `start`). Must provide an ISO-8601 date string (e.g. YYYY-MM-DD).'),
     end_date: z.string().optional().refine(
         (val): val is string => val !== undefined,
-        { message: "🛠️ AUTONOMOUS HEALING: search_by_date_range requires 'start_date' and 'end_date' (YYYY-MM-DD). To get all recent entries without a date range, use the 'search_entries' or 'get_recent_entries' tool instead." }
+        { error: "🛠️ AUTONOMOUS HEALING: search_by_date_range requires 'start_date' and 'end_date' (YYYY-MM-DD). To get all recent entries without a date range, use the 'search_entries' or 'get_recent_entries' tool instead." }
     ).describe('[REQUIRED] End date (use `end_date`, not `end`). Must provide an ISO-8601 date string (e.g. YYYY-MM-DD).'),
     cursor: z.string().optional().describe('Cursor for pagination'),
     entry_type: z.string().optional().describe('Filter results by entry type'),

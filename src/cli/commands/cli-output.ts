@@ -1,9 +1,42 @@
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 
-/** Scrub sensitive tokens, keys, and credentials from an error before printing to stderr. */
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
+const ANSI_CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
+const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
+const ANSI_ESC_RE = /\x1b[@-Z\\-_]/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
+const CONTROL_CHARS_PRESERVE_NL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
+// eslint-disable-next-line no-control-regex -- explicit ANSI/C0/C1 control-sequence stripping for terminal safety
+const CONTROL_CHARS_ALL_RE = /[\x00-\x1f\x7f-\x9f]/g
+
+/** Strip ANSI escape sequences and C0/C1 control characters from untrusted CLI text. */
+export function stripAnsiAndControlChars(
+    input: string,
+    options?: { preserveNewlines?: boolean }
+): string {
+    const stripped = input
+        .replace(ANSI_OSC_RE, '')
+        .replace(ANSI_CSI_RE, '')
+        .replace(ANSI_ESC_RE, '')
+    return options?.preserveNewlines === false
+        ? stripped.replace(CONTROL_CHARS_ALL_RE, '')
+        : stripped.replace(CONTROL_CHARS_PRESERVE_NL_RE, '')
+}
+
+/** Wrap stderr label in red ANSI color only when stderr is a TTY and NO_COLOR is unset. */
+export function colorizeStderrError(label: string): string {
+    if (process.stderr.isTTY && !Object.hasOwn(process.env, 'NO_COLOR')) {
+        return `\x1b[31m${label}\x1b[0m`
+    }
+    return label
+}
+
+/** Strip ANSI/C0/C1 control sequences and scrub sensitive tokens before printing to stderr. */
 export function formatCliError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error)
-    return sanitizeErrorForLogging(raw)
+    return sanitizeErrorForLogging(stripAnsiAndControlChars(raw, { preserveNewlines: true }))
 }
 
 /** Print a JSON payload, or a one-line summary when the caller passed `--no-json`. */

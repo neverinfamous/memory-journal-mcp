@@ -6,11 +6,14 @@ import { globalSubscriptionManager } from '../../../server/subscription-manager.
 import { logger } from '../../../utils/logger.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { clearHttpSessionProject } from '../../../utils/workspace-resolver-session.js'
+import { DEFAULT_MAX_BODY_BYTES } from '../types.js'
+import { BoundedInMemoryEventStore } from './event-store.js'
 import { LegacySSEServerTransport } from './legacy-sse.js'
 import type { McpRouteState } from './protocol-route-handlers.js'
 
 const MAX_ACTIVE_SESSIONS = 100
 const MAX_SESSIONS_PER_PRINCIPAL = 20
+const STREAMABLE_RETRY_INTERVAL_MS = 5_000
 
 export type SessionCreator = (
     req: Request,
@@ -146,7 +149,8 @@ function connectTransportToServer(
     transport: NodeStreamableHTTPServerTransport | LegacySSEServerTransport,
     req: Request,
     res: Response,
-    next: NextFunction
+    next: NextFunction,
+    eventStore?: BoundedInMemoryEventStore
 ): void {
     const { serverFactory, activeServers, sseTransports, sessionOwners, sessionLastActivity } = state
     const server = serverFactory()
@@ -165,6 +169,7 @@ function connectTransportToServer(
     const cleanupSessionServer = (): void => {
         activeServers.delete(server)
         forgetSession(state, sessionId)
+        eventStore?.clear()
     }
     const prevInnerOnClose = server.server.onclose
     server.server.onclose = () => {
@@ -179,9 +184,9 @@ function connectTransportToServer(
 
     sseTransports.set(sessionId, transport)
     transport.onclose = () => {
-        server.close().catch((err: unknown) =>
+        server.close().catch((err: unknown) => {
             logger.error('Error closing server on transport close', { error: String(err) })
-        )
+        })
     }
 
     // [INVARIANT] The server must be connected before the transport handles the first request.
@@ -252,19 +257,24 @@ function handleSessionCreation(
     }
 
     const sessionId = requestedSid ?? randomUUID()
+    const eventStore = isLegacySse ? undefined : new BoundedInMemoryEventStore(sessionId)
     const transport = isLegacySse
         ? new LegacySSEServerTransport('/messages', sessionId)
         : new NodeStreamableHTTPServerTransport({
               sessionIdGenerator: () => sessionId,
+              ...(eventStore !== undefined ? { eventStore } : {}),
+              retryInterval: STREAMABLE_RETRY_INTERVAL_MS,
+              maxRequestBodySize: state.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES,
           })
 
     const existingCtx = getRequestContext()
     requestContextStorage.run({ ...existingCtx, sessionId }, () => {
-        connectTransportToServer(state, sessionId, transport, req, res, next)
+        connectTransportToServer(state, sessionId, transport, req, res, next, eventStore)
     })
 }
 
 export function createSessionCreator(state: McpRouteState): SessionCreator {
-    return (req, res, next, _sid, isLegacySse = false) =>
+    return (req, res, next, _sid, isLegacySse = false) => {
         handleSessionCreation(state, req, res, next, _sid, isLegacySse)
+    }
 }

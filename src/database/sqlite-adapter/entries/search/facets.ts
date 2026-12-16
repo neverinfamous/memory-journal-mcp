@@ -94,6 +94,12 @@ export function getSearchFacets(
     if (queryStr.length > 500) {
         throw new ValidationError('Search query exceeds maximum length of 500 characters. Please refine your search.')
     }
+    if (
+        options?.projectNumber !== undefined &&
+        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
+    ) {
+        return { tags: [], entryTypes: [] }
+    }
     const { db } = context
     const { conditions: scopeConds, params: scopeParams } = buildBaseScopeConditions(options)
     const expandedFilterTags =
@@ -327,7 +333,7 @@ function executeMaterializedBaseFacetQuery(
             SELECT 'type' AS kind, b.entry_type AS name, COUNT(*) AS cnt
             FROM ${baseCteName} b
             ${typeFilterSql}
-            GROUP BY b.entry_type ORDER BY cnt DESC, b.entry_type ASC
+            GROUP BY b.entry_type
         )
         SELECT kind, name, cnt FROM tag_facets
         UNION ALL

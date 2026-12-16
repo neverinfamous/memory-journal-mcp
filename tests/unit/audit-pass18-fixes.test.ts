@@ -95,12 +95,14 @@ describe('Pass 18 audit fixes', () => {
         )) as { params: { project_number: number } }
         expect(matched.params.project_number).toBe(5)
 
-        await expect(
-            dispatch(
-                'create_entry',
-                { workspace_id: 'memory-journal-mcp', project_number: 'core-platform', content: 'note' },
-                true
-            )
-        ).rejects.toThrow(ValidationError)
+        const mismatch = await dispatch(
+            'create_entry',
+            { workspace_id: 'memory-journal-mcp', project_number: 'core-platform', content: 'note' },
+            true
+        )
+        expect(mismatch).toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+        })
     })
 })

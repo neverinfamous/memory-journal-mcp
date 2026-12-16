@@ -21,7 +21,9 @@ export const HISTORY_VALUE_FLAG_SET: ReadonlySet<string> = new Set([
   '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
   '-L', '--format', '--pretty', '-U', '--diff-context', '--diff-filter',
   '--date', '--exclude', '--encoding', '-O', '--output', '--inter-hunk-context',
-  '--pathspec-from-file', '--find-object',
+  '--pathspec-from-file', '--find-object', '--src-prefix', '--dst-prefix',
+  '--line-prefix', '--diff-algorithm', '--decorate-refs', '--decorate-refs-exclude',
+  '--min-parents', '--max-parents',
 ]);
 
 const PAIRED_FLAG_NAME_SET: ReadonlySet<string> = new Set(PAIRED_FLAGS.flatMap(rule => rule.names));
@@ -109,6 +111,7 @@ const GIT_LOG_SEPARATE_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '--since', '--after', '--until', '--before', '-S', '--pickaxe', '-G', '--patch-search',
   '--format', '--diff-context', '--diff-filter', '--date', '--exclude', '--encoding',
   '-O', '--output', '--inter-hunk-context', '--pathspec-from-file', '--find-object',
+  '--min-parents', '--max-parents',
 ]);
 const GIT_BLAME_SEPARATE_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-S', '--since', '--contents', '--date', '--ignore-rev', '--ignore-revs-file',
@@ -121,30 +124,35 @@ function isAsciiLetterCode(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
-function isGitShortValueChar(ch: string, isLog: boolean): boolean {
-  return isLog ? (ch === 'S' || ch === 'G' || ch === 'n' || ch === 'O') : ch === 'S';
+function isGitShortValueCode(code: number, isLog: boolean): boolean {
+  return isLog ? (code === 83 || code === 71 || code === 110 || code === 79) : code === 83;
+}
+
+function findGitShortLineRangeLIndex(arg: string, isLog: boolean): number {
+  if (arg.length < 2 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return -1;
+  for (let k = 1; k < arg.length; k++) {
+    const code = arg.charCodeAt(k);
+    if (code === 76) return k;
+    if (isGitShortValueCode(code, isLog) || !isAsciiLetterCode(code)) return -1;
+  }
+  return -1;
 }
 
 function matchGitShortLineRangeFlag(arg: string, isLog: boolean): { prefix: string; attached: string } | null {
-  if (arg.length < 2 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return null;
-  for (let k = 1; k < arg.length; k++) {
-    const ch = arg.charAt(k);
-    if (ch === 'L') return { prefix: arg.slice(0, k + 1), attached: arg.slice(k + 1) };
-    if (isGitShortValueChar(ch, isLog) || !isAsciiLetterCode(arg.charCodeAt(k))) return null;
-  }
-  return null;
+  const k = findGitShortLineRangeLIndex(arg, isLog);
+  return k === -1 ? null : { prefix: arg.slice(0, k + 1), attached: arg.slice(k + 1) };
 }
 
 export function isGitLogLineRangeFlag(arg: string): boolean {
-  return matchGitShortLineRangeFlag(arg, true) !== null;
+  return findGitShortLineRangeLIndex(arg, true) !== -1;
 }
 
-function isClusteredGitShortValueFlag(arg: string, isLog: boolean): boolean {
+export function isClusteredGitShortValueFlag(arg: string, isLog: boolean): boolean {
   if (arg.length < 3 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return false;
   for (let k = 1; k < arg.length; k++) {
-    const ch = arg.charAt(k);
-    if (!isAsciiLetterCode(arg.charCodeAt(k))) return false;
-    if (isGitShortValueChar(ch, isLog)) return k === arg.length - 1;
+    const code = arg.charCodeAt(k);
+    if (!isAsciiLetterCode(code)) return false;
+    if (isGitShortValueCode(code, isLog)) return k === arg.length - 1;
   }
   return false;
 }
@@ -221,7 +229,9 @@ export function processHistoryArgs(
   let sawPatchFlag = false;
   let sawStatFlag = false;
   let sawDiffContextFlag = false;
+  let sawFixedStrings = false;
   const forwardedFlags: string[] = [];
+  let grepFlagIndices: number[] | null = null;
   let rangeArg: string | undefined;
   let pathArg: string | undefined;
   for (let i = startIdx; i < args.length; i++) {
@@ -240,10 +250,20 @@ export function processHistoryArgs(
         continue;
       }
       if (arg === '-p' || arg === '--patch' || arg === '-u') { sawPatchFlag = true; continue; }
+      if (arg === '-F' || arg === '--fixed-strings') { sawFixedStrings = true; continue; }
+      if (arg === '-E' || arg === '--extended-regexp' || arg === '--basic-regexp' || arg === '-P' || arg === '--perl-regexp') {
+        sawFixedStrings = false;
+        continue;
+      }
       if (isGitStatFlag(arg)) { sawStatFlag = true; continue; }
+      const beforeLen = forwardedFlags.length;
       const consumed = consumePairedFlag(args, i, forwardedFlags);
       if (consumed !== undefined) {
         if (consumed.dest === '--diff-context') sawDiffContextFlag = true;
+        if (consumed.dest === '--grep' && forwardedFlags.length > beforeLen) {
+          grepFlagIndices ??= [];
+          grepFlagIndices.push(beforeLen);
+        }
         i = consumed.nextIdx;
         continue;
       }
@@ -258,6 +278,15 @@ export function processHistoryArgs(
       if (rangeArg === undefined) rangeArg = arg;
       else if (cmd === 'diff' && !rangeArg.includes('..') && !arg.includes('..')) rangeArg = `${rangeArg}..${arg}`;
     } else if (kind === 'path') pathArg = arg;
+  }
+  if (sawFixedStrings && grepFlagIndices !== null) {
+    for (const idx of grepFlagIndices) {
+      const entry = forwardedFlags[idx];
+      if (entry === '--grep') forwardedFlags[idx] = '--search';
+      else if (entry !== undefined && entry.startsWith('--grep=')) {
+        forwardedFlags[idx] = `--search=${entry.slice('--grep='.length)}`;
+      }
+    }
   }
   const wantPatch = sawPatchFlag || sawDiffContextFlag || (cmd === 'diff' && !sawStatFlag);
   const wantStats = !wantPatch && (sawStatFlag || cmd === 'show');

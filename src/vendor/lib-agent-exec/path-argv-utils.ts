@@ -232,7 +232,8 @@ export function applyHeal(
   preResolved?: string[],
   resolvedCounts?: Map<string, number>,
 ): ApplyHealOutcome {
-  if (stripEdgeQuotes(healed).trim().length === 0) return 'blank';
+  const unquoted = stripEdgeQuotes(healed).trim();
+  if (unquoted.length === 0 || unquoted.startsWith('-')) return 'blank';
   const nextNorm = resolveArgForCompare(healed, cwd);
   if (isDuplicateArg(args, idx, healed, cwd, skip, preResolved, resolvedCounts, nextNorm)) return 'duplicate';
   args[idx] = healed;

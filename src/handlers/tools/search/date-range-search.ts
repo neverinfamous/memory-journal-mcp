@@ -10,6 +10,7 @@ import { computeMergedCompoundCursor } from './merge-cursors.js'
 import { applyCompactAndTruncation } from './result-enrichment.js'
 import { SearchByDateRangeSchema, SearchByDateRangeSchemaMcp } from './schemas.js'
 import { EntriesListOutputSchema } from '../schemas.js'
+import { READ_ONLY } from '../../../utils/annotations.js'
 
 type DateRangeInput = ReturnType<typeof SearchByDateRangeSchema.parse>
 
@@ -148,7 +149,7 @@ function executeDateRangeSearch(
     const projectNumber = alignedProjectFilter(
         wsId,
         input.project_number,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     const includeTeam = resolveAuthorizedIncludeTeam(
         'search_by_date_range',
@@ -224,12 +225,7 @@ export function getDateRangeSearchTool(context: ToolContext): ToolDefinition[] {
             group: 'search',
             inputSchema: SearchByDateRangeSchemaMcp,
             outputSchema: EntriesListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     return Promise.resolve(executeDateRangeSearch(params, context))

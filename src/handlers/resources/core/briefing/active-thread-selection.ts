@@ -1,8 +1,5 @@
 /**
  * Briefing — Active-Thread Deduplication & Tiered Selection
- *
- * Extracted from `graph-pivots-section.ts` to keep briefing pivot modules cohesive and well
- * below the 470-line split threshold.
  */
 
 import type { ActiveThreadRow } from '../../../../database/sqlite-adapter/graph-pivots.js'
@@ -82,12 +79,8 @@ function stripClippedTrailingEllipsis(clipped: string): string {
     return clipped
 }
 
-export function normalizeActiveThreadDedupKey(content: string, workspaceId?: string): string {
-    const rawFirstLine = extractPreview(content, ACTIVE_THREAD_DEDUP_SCAN_LENGTH, {
-        firstLineOnly: true,
-    })
-    if (rawFirstLine === '') return ''
-    const masked = rawFirstLine
+function maskDedupDigitsAndHex(raw: string): string {
+    return raw
         .toLowerCase()
         .replace(BACKTICK_HEX_SHA_RE, (full, hex: string, ellipsis: string) =>
             hex.length >= 7 || (ellipsis === '…' && ASCII_DIGIT_RE.test(hex))
@@ -98,8 +91,19 @@ export function normalizeActiveThreadDedupKey(content: string, workspaceId?: str
         .replace(/\d+/g, '#')
         .replace(/\s+/g, ' ')
         .trim()
-    const wsLower = (workspaceId ?? '').trim().toLowerCase()
-    const stripped = stripTrailingProvenanceParens(masked, wsLower)
+}
+
+export function normalizeActiveThreadDedupKey(content: string, workspaceId?: string): string {
+    const rawFirstLine = extractPreview(content, ACTIVE_THREAD_DEDUP_SCAN_LENGTH, {
+        firstLineOnly: true,
+    })
+    if (rawFirstLine === '') return ''
+    const masked = maskDedupDigitsAndHex(rawFirstLine)
+    const rawWsLower = (workspaceId ?? '').trim().toLowerCase()
+    const maskedWs =
+        rawWsLower === '' || rawWsLower === 'default' ? rawWsLower : maskDedupDigitsAndHex(rawWsLower)
+    const effectiveWs = maskedWs === '#' ? '' : maskedWs
+    const stripped = stripTrailingProvenanceParens(masked, effectiveWs)
     return stripClippedTrailingEllipsis(clipPreview(stripped, THREAD_PREVIEW_LENGTH))
 }
 
@@ -122,7 +126,7 @@ export function selectActiveThreads(
     for (const t of rawThreads) {
         if (shownIds.has(t.entryId)) {
             tier2Shown.push(t)
-        } else if (supersededIds?.has(t.entryId) === true) {
+        } else if (supersededIds?.has(t.entryId) === true || t.superseded === true) {
             tier1Superseded.push(t)
         } else {
             tier0.push(t)

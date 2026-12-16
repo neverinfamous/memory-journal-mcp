@@ -1,4 +1,11 @@
+import { methodTokens } from '../codemode/method-tokens.js'
+import { projectAliasTarget } from '../handlers/tools/core/dummy-healing/alias-catalog.js'
+import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
+import { parseCanonicalPositiveInt, parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
+import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
+import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isRecord } from '../utils/type-guards.js'
+import { hasInvalidRepoPathSegments } from '../utils/workspace-registry-paths.js'
 import type { AuditCategory, AuditEntry } from './types.js'
 
 function normalizeAuditCategory(raw: unknown): AuditCategory {
@@ -57,4 +64,398 @@ export function parseAuditLine(line: string | undefined): AuditEntry | null {
     } catch {
         return null
     }
+}
+
+export const AUDIT_URI_KEYS = [
+    'uri', 'Uri', '_uri', 'resourceUri', 'resource_uri', 'url', 'Url', 'resource',
+    'Resource', 'path', 'Path', 'target', 'Target', 'name', 'Name', 'ServerName', 'server_name',
+    'target_file', 'targetFile', 'absolute_path', 'AbsolutePath', 'file', 'File',
+    'filename', 'fileName',
+] as const
+
+export const AUDIT_URI_KEY_PAIRS: readonly { key: string; baseKey: string }[] = (() => {
+    const pairs: { key: string; baseKey: string }[] = []
+    for (const baseKey of AUDIT_URI_KEYS) {
+        pairs.push({ key: baseKey, baseKey })
+        if (!baseKey.startsWith('_')) {
+            pairs.push({ key: `_${baseKey}`, baseKey })
+        }
+    }
+    return pairs
+})()
+
+const AUDIT_URI_KEY_MAP: ReadonlyMap<string, string> = new Map(
+    AUDIT_URI_KEY_PAIRS.map(({ key, baseKey }) => [key, baseKey])
+)
+
+/** Lazily yield `(rawKey, canonicalKey, value)` entries for `AUDIT_URI_KEYS` and leading-underscore variants. */
+export function* iterAuditUriEntries(
+    rec: Record<string, unknown>
+): IterableIterator<{ key: string; baseKey: string; val: unknown }> {
+    for (const key in rec) {
+        if (!Object.hasOwn(rec, key)) continue
+        const baseKey = AUDIT_URI_KEY_MAP.get(key)
+        if (baseKey !== undefined) {
+            yield { key, baseKey, val: rec[key] }
+        }
+    }
+}
+
+export function normalizeJournalResourceTarget(parsed: URL): {
+    host: string
+    stripped: string
+    hasTrailingSlash: boolean
+} {
+    const rawHost = parsed.hostname.toLowerCase()
+    const hasTrailingSlash = parsed.pathname.endsWith('/')
+    const rawStripped = parsed.pathname.replace(/^\//, '')
+    if (rawHost !== 'journal') return { host: rawHost, stripped: rawStripped, hasTrailingSlash }
+    const slashIdx = rawStripped.indexOf('/')
+    if (slashIdx === -1) {
+        return { host: rawStripped.trim().toLowerCase(), stripped: '', hasTrailingSlash: false }
+    }
+    if (slashIdx === 0) return { host: 'journal', stripped: rawStripped, hasTrailingSlash }
+    return {
+        host: rawStripped.slice(0, slashIdx).trim().toLowerCase(),
+        stripped: rawStripped.slice(slashIdx + 1),
+        hasTrailingSlash,
+    }
+}
+
+/** Extract the repository path segment from a scoped `memory://` resource URL. */
+export function extractRepoPathFromResourceUrl(parsed: URL): string | undefined {
+    const { host, stripped, hasTrailingSlash } = normalizeJournalResourceTarget(parsed)
+    if (
+        host === 'briefing' ||
+        host === 'agent-context' ||
+        host === 'agent-id' ||
+        host === 'graph' ||
+        host === 'repo-map'
+    ) {
+        if (stripped.length === 0) return hasTrailingSlash ? '' : undefined
+        return stripped
+    }
+    if (host === 'actions') {
+        if (stripped.startsWith('recent/')) return stripped.slice('recent/'.length)
+        return stripped.length === 0 && hasTrailingSlash ? '' : undefined
+    }
+    if (host === 'github') {
+        for (const prefix of ['status/', 'milestones/']) {
+            if (stripped.startsWith(prefix)) return stripped.slice(prefix.length)
+        }
+        return stripped.length === 0 && hasTrailingSlash ? '' : undefined
+    }
+    if (host === 'milestones' || host === 'kanban') {
+        if (stripped.length === 0) return hasTrailingSlash ? '' : undefined
+        if (hasTrailingSlash) return ''
+        const lastSlash = stripped.lastIndexOf('/')
+        if (lastSlash >= 0) {
+            return stripped.slice(0, lastSlash)
+        }
+    }
+    return undefined
+}
+
+export type ExtractedUriProjectSlot =
+    | { kind: 'absent' }
+    | { kind: 'invalid' }
+    | { kind: 'valid'; projectNumber: number }
+
+const NUMERIC_SLOT_HOSTS = new Set(['projects', 'commits', 'staleness', 'kanban', 'milestones'])
+
+export function extractProjectNumberSlotFromResourceUrl(parsed: URL): ExtractedUriProjectSlot {
+    const { host, stripped, hasTrailingSlash } = normalizeJournalResourceTarget(parsed)
+    if (stripped.length === 0) {
+        return hasTrailingSlash && NUMERIC_SLOT_HOSTS.has(host)
+            ? { kind: 'invalid' }
+            : { kind: 'absent' }
+    }
+    if (hasTrailingSlash && NUMERIC_SLOT_HOSTS.has(host)) return { kind: 'invalid' }
+    const segments = stripped.split('/')
+    const first = segments[0]
+    if (first === undefined) return { kind: 'absent' }
+    const toSlot = (seg: string): ExtractedUriProjectSlot => {
+        const num = parseCanonicalPositiveInt(seg)
+        return num !== undefined ? { kind: 'valid', projectNumber: num } : { kind: 'invalid' }
+    }
+    if (host === 'projects') {
+        return segments.length === 2 && segments[1] === 'timeline' ? toSlot(first) : { kind: 'invalid' }
+    }
+    if (host === 'commits') {
+        return segments.length === 1 ||
+            (segments.length === 2 && (segments[1] === 'by-issue' || segments[1] === 'by-pr'))
+            ? toSlot(first)
+            : { kind: 'invalid' }
+    }
+    if (host === 'staleness') {
+        return segments.length === 1 ? toSlot(first) : { kind: 'invalid' }
+    }
+    if (host === 'kanban') {
+        if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
+        const lastSegment = segments[segments.length - 1]
+        return lastSegment !== undefined ? toSlot(lastSegment) : { kind: 'invalid' }
+    }
+    if (host === 'milestones') {
+        if (segments.some((s) => s.length === 0)) return { kind: 'invalid' }
+        const lastSegment = segments[segments.length - 1]
+        return lastSegment !== undefined && parseCanonicalPositiveInt(lastSegment) !== undefined
+            ? { kind: 'absent' }
+            : { kind: 'invalid' }
+    }
+    return { kind: 'absent' }
+}
+
+export function extractProjectNumberFromResourceUrl(parsed: URL): number | undefined {
+    const slot = extractProjectNumberSlotFromResourceUrl(parsed)
+    return slot.kind === 'valid' ? slot.projectNumber : undefined
+}
+
+export function decodeResourceRepoSegment(rawRepo: string | undefined): string | null | undefined {
+    if (rawRepo === undefined) return undefined
+    try {
+        return decodeURIComponent(rawRepo)
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Detect raw `.`, `..`, `%2e`, host `%2f`, `%5c`, `\`, or ASCII/Unicode control chars (`\t`, `\r`, `\n`)
+ * in a `memory://` URI BEFORE `new URL(uri)` strips `[\t\r\n]` or collapses dot-segments into a different
+ * resource host or workspace, while permitting valid percent-encoded `owner%2Frepo` path segments (`idx >= 1`).
+ */
+export function hasRawUriTraversalSegments(uri: string): boolean {
+    const collapsed = uri.replace(/[\t\r\n]+/g, '').trim()
+    if (!/^memory:\/\//i.test(collapsed)) return false
+    if (/[\p{Cc}\u2028\u2029]/u.test(uri)) return true
+    const trimmed = uri.trim()
+    const withoutScheme = trimmed.slice('memory://'.length)
+    const rawPath = withoutScheme.split(/[?#]/, 1)[0] ?? ''
+    if (rawPath === '') return false
+    const segments = rawPath.split('/')
+    for (let idx = 0; idx < segments.length; idx += 1) {
+        const seg = segments[idx] ?? ''
+        if (idx === 0 ? /%2f|%5c|\\/i.test(seg) : /%5c|\\/i.test(seg)) return true
+        let decoded: string
+        try {
+            decoded = decodeURIComponent(seg)
+        } catch {
+            return true
+        }
+        if (decoded.includes('\\')) return true
+        if (idx > 0 && decoded.includes('/')) {
+            if (hasInvalidRepoPathSegments(decoded)) return true
+            continue
+        }
+        const s = decoded.trim()
+        if (s === '.' || s === '..') return true
+    }
+    return false
+}
+
+export function firstNonEmptyString(a: unknown, b: unknown, c: unknown): string | undefined {
+    if (typeof a === 'string' && a.trim() !== '') return a
+    if (typeof b === 'string' && b.trim() !== '') return b
+    return typeof c === 'string' && c.trim() !== '' ? c : undefined
+}
+
+export function firstDefinedNonBlank(a: unknown, b: unknown): unknown {
+    if (a !== undefined && !(typeof a === 'string' && a.trim() === '')) return a
+    return b !== undefined && !(typeof b === 'string' && b.trim() === '') ? b : undefined
+}
+
+export function classifyAuditWorkspaceString(
+    wsParam: string
+): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string } {
+    if (wsParam.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(wsParam)) return 'invalid'
+    const trimmedWs = wsParam.trim()
+    if (trimmedWs.length === 0) return 'blank'
+    if (trimmedWs === '*') return 'wildcard'
+    if (isForbiddenProjectKey(wsParam)) return 'invalid'
+    return { workspaceId: sanitizeErrorForLogging(sliceForLogScrub(trimmedWs)).slice(0, 255) }
+}
+
+const PROJECT_REGISTRY_NAMED_TOOLS = new Set([
+    'register_project',
+    'update_project',
+    'delete_project',
+    'get_project',
+])
+const PROJECT_REGISTRY_PREFIX_TOKENS = new Set(['mj', 'core', 'admin', 'projects'])
+const PROJECT_REGISTRY_SHORT_VERBS = new Set(['register', 'update', 'delete', 'get'])
+const PROJECT_REGISTRY_NAME_KEYS = [
+    'name',
+    'project_name',
+    'projectName',
+    'project',
+    'Project',
+    'repo',
+    'repo_name',
+    'repoName',
+    'repository',
+] as const
+const PROJECT_REGISTRY_HINT_KEYS = [
+    'absolute_path',
+    'absolutePath',
+    'new_name',
+    'newName',
+    'audit_profile',
+    'auditProfile',
+] as const
+
+function isNumericProjValue(val: unknown): boolean {
+    if (typeof val === 'number') return true
+    if (typeof val !== 'string') return false
+    return parsePositiveProjectNumber(val) !== undefined || /^-?\d+$/.test(val.trim())
+}
+
+export function isProjectRegistryNamedCall(
+    rec: Record<string, unknown>,
+    toolName?: string
+): boolean {
+    if (toolName !== undefined) {
+        if (projectAliasTarget(toolName) === 'get_project') return true
+        const tokens = methodTokens(toolName)
+        const hadProjectsNs =
+            tokens[0] === 'projects' || (tokens[0] === 'mj' && tokens[1] === 'projects')
+        let start = 0
+        while (start < tokens.length - 1 && PROJECT_REGISTRY_PREFIX_TOKENS.has(tokens[start] ?? '')) {
+            start += 1
+        }
+        const key = tokens.slice(start).join('_')
+        return (
+            PROJECT_REGISTRY_NAMED_TOOLS.has(key) ||
+            (hadProjectsNs && PROJECT_REGISTRY_SHORT_VERBS.has(key))
+        )
+    }
+    return (
+        Object.hasOwn(rec, 'name') &&
+        PROJECT_REGISTRY_HINT_KEYS.some((k) => Object.hasOwn(rec, k) && rec[k] !== undefined)
+    )
+}
+
+export function extractProjectRegistryNamedWorkspace(
+    rec: Record<string, unknown>
+):
+    | { kind: 'absent' }
+    | { kind: 'invalid' }
+    | { kind: 'valid'; workspaceId: string; overlong?: boolean } {
+    const candidates: unknown[] = []
+    for (const k of PROJECT_REGISTRY_NAME_KEYS) {
+        if (Object.hasOwn(rec, k) && rec[k] !== undefined) {
+            if ((k === 'project' || k === 'Project') && isNumericProjValue(rec[k])) continue
+            candidates.push(rec[k])
+        }
+    }
+    if (Object.hasOwn(rec, 'id') && rec['id'] !== undefined && !isNumericProjValue(rec['id'])) {
+        candidates.push(rec['id'])
+    }
+    if (candidates.length === 0) return { kind: 'absent' }
+    let agreed: string | undefined
+    let overlong = false
+    for (const rawVal of candidates) {
+        if (typeof rawVal !== 'string' || /[\p{Cc}\u2028\u2029]/u.test(rawVal)) return { kind: 'invalid' }
+        const trimmed = rawVal.trim()
+        if (trimmed === '' || trimmed === '*' || isForbiddenProjectKey(rawVal)) return { kind: 'invalid' }
+        const cleaned = sanitizeErrorForLogging(sliceForLogScrub(trimmed)).slice(0, 255)
+        if (agreed !== undefined && agreed.toLowerCase() !== cleaned.toLowerCase()) {
+            return { kind: 'invalid' }
+        }
+        agreed = cleaned
+        if (rawVal.length > 255) overlong = true
+    }
+    const rawNew =
+        Object.hasOwn(rec, 'new_name') && rec['new_name'] !== undefined
+            ? rec['new_name']
+            : Object.hasOwn(rec, 'newName')
+              ? rec['newName']
+              : undefined
+    if (rawNew !== undefined) {
+        if (
+            typeof rawNew !== 'string' ||
+            rawNew.length > 255 ||
+            /[\p{Cc}\u2028\u2029]/u.test(rawNew) ||
+            rawNew.trim() === '' ||
+            rawNew.trim() === '*' ||
+            isForbiddenProjectKey(rawNew) ||
+            rawNew.trim().toLowerCase() !== agreed?.toLowerCase()
+        ) {
+            return { kind: 'invalid' }
+        }
+    }
+    return agreed !== undefined
+        ? { kind: 'valid', workspaceId: agreed, ...(overlong ? { overlong: true } : {}) }
+        : { kind: 'invalid' }
+}
+
+export function extractProjectRegistryNamedProject(
+    rec: Record<string, unknown>
+): { kind: 'absent' } | { kind: 'invalid' } | { kind: 'valid'; projectNumber: number } {
+    const vals: unknown[] = []
+    for (const k of ['project', 'Project', 'id'] as const) {
+        if (Object.hasOwn(rec, k) && rec[k] !== undefined && isNumericProjValue(rec[k])) {
+            vals.push(rec[k])
+        }
+    }
+    if (vals.length === 0) return { kind: 'absent' }
+    let agreed: number | undefined
+    for (const v of vals) {
+        const parsed = parsePositiveProjectNumber(v)
+        if (parsed === undefined) return { kind: 'invalid' }
+        if (agreed !== undefined && agreed !== parsed) return { kind: 'invalid' }
+        agreed = parsed
+    }
+    return agreed !== undefined ? { kind: 'valid', projectNumber: agreed } : { kind: 'invalid' }
+}
+
+const MEMORY_URI_ROOT_PREFIXES = new Set([
+    'briefing', 'agent-context', 'agent-id', 'repo-map', 'graph', 'actions', 'github', 'milestones', 'kanban',
+    'projects', 'commits', 'staleness', 'team', 'insights', 'metrics', 'help', 'recent',
+    'significant', 'tags', 'statistics', 'rules', 'workflows', 'audit', 'health', 'search', 'entries',
+    'tools', 'issues', 'prs', 'skills', 'instructions', 'journal', 'status', 'server',
+])
+
+let dynamicMemoryUriRootsResolver: (() => ReadonlySet<string>) | undefined
+export const resourceFallbackToolNames = new Set<string>(['read_resource'])
+
+/** Register live resource root prefixes and fallback resource tool names for scheme-less audit URI resolution. */
+export function registerDynamicMemoryUriRoots(
+    resolver: () => ReadonlySet<string>,
+    toolNames?: Iterable<string>
+): void {
+    dynamicMemoryUriRootsResolver = resolver
+    if (toolNames !== undefined) {
+        for (const name of toolNames) resourceFallbackToolNames.add(name)
+    }
+}
+
+function canonicalizeMemorySchemeUri(raw: string, allowBareBriefing = false): string | undefined {
+    const trimmed = raw.replace(/[\t\r\n]+/g, '').trim()
+    if (trimmed === '') return undefined
+    if (/^memory:\/\//i.test(trimmed)) {
+        return `memory://${trimmed.slice('memory://'.length)}`
+    }
+    if (!trimmed.includes('://')) {
+        const root = trimmed.split(/[/?#]/, 1)[0]?.toLowerCase() ?? ''
+        const isKnownRoot =
+            root !== '' &&
+            (MEMORY_URI_ROOT_PREFIXES.has(root) || dynamicMemoryUriRootsResolver?.().has(root) === true)
+        if (isKnownRoot) {
+            return `memory://${trimmed}`
+        }
+        if (allowBareBriefing && root !== '') {
+            return `memory://briefing/${trimmed}`
+        }
+    }
+    return undefined
+}
+
+export function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): string | undefined {
+    if (!isRecord(args)) return undefined
+    for (const { val } of iterAuditUriEntries(args)) {
+        if (typeof val !== 'string') continue
+        const normalized = canonicalizeMemorySchemeUri(val, allowBareBriefing)
+        if (normalized !== undefined) return normalized
+    }
+    return undefined
 }

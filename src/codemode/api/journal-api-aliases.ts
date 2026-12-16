@@ -125,9 +125,10 @@ function resolveGetConfigFn(
     hasDispatcher: boolean,
     existingListProjects: unknown,
     listProjectsFn: (...args: unknown[]) => Promise<unknown>,
-    registryProvider: ProjectRegistryProvider | undefined
+    registryProvider: ProjectRegistryProvider | undefined,
+    registryOpsConfig: RegistryOpsConfig | undefined
 ): (...args: unknown[]) => Promise<unknown> {
-    if (!hasDispatcher) return createGetConfigFn(registryProvider)
+    if (!hasDispatcher) return createGetConfigFn(registryProvider, registryOpsConfig)
     if (typeof existingListProjects !== 'function') return disabledToolStub('list_projects')
     // [INVARIANT] Route through listProjectsFn so --tool-filter, OAuth scopes, and AuditInterceptor apply identically.
     return async (): Promise<unknown> => {
@@ -188,7 +189,13 @@ function wireProjectQueryAndTeamAliases(deps: ProjectAndTeamAliasDeps): void {
     core['searchProjects'] = listProjectsFn
     search['searchProjects'] = listProjectsFn
 
-    const getConfigFn = resolveGetConfigFn(hasDispatcher, existingListProjects, listProjectsFn, registryProvider)
+    const getConfigFn = resolveGetConfigFn(
+        hasDispatcher,
+        existingListProjects,
+        listProjectsFn,
+        registryProvider,
+        registryOpsConfig
+    )
     admin['getConfig'] = getConfigFn
     core['getConfig'] = getConfigFn
 

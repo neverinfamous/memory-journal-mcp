@@ -50,7 +50,7 @@ function resolveBatchItemProjectNumber(
         namedWorkspace !== undefined && namedWorkspace.trim() !== '*'
             ? namedWorkspace
             : undefined
-    const callerRegistry = activeProjectRegistry(config?.projectRegistry)
+    const callerRegistry = activeProjectRegistry(config?.projectRegistry, config)
     const canonicalCaller =
         callerWorkspace !== undefined
             ? (findCanonicalRegistryKey(callerWorkspace, callerRegistry) ?? callerWorkspace)
@@ -78,7 +78,7 @@ function validateRootBatchScope(
         }
     }
     if (input.workspace_id !== undefined && input.project_number !== undefined) {
-        const registry = activeProjectRegistry(config?.projectRegistry)
+        const registry = activeProjectRegistry(config?.projectRegistry, config)
         const explicitDefault = input.workspace_id.trim().toLowerCase() === 'default'
         const resolved = resolveProjectContext(
             { workspace_id: input.workspace_id, project_number: input.project_number },
@@ -115,7 +115,7 @@ function resolveTeamBatchItemScope(
         input.project_number
     )
     const effectiveProject = typeof inheritedProject === 'number' ? inheritedProject : undefined
-    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject ?? ''}`
+    const scopeKey = `${namedWorkspace ?? '\x01'}\0${effectiveProject !== undefined ? String(effectiveProject) : ''}`
     const cachedScope = scopeCache.get(scopeKey)
     if (cachedScope !== undefined) return cachedScope
 
@@ -159,7 +159,7 @@ function validateTeamBatchCreateEntries(
     const rootError = validateRootBatchScope(input, config)
     if (rootError !== undefined) return rootError
 
-    const registry = activeProjectRegistry(config?.projectRegistry)
+    const registry = activeProjectRegistry(config?.projectRegistry, config)
     const scopeCache = new Map<string, { targetWorkspaceId: string; projectNumber: number }>()
     const authorCache = new Map<string, ReturnType<typeof resolveTeamCreateAuthor>>()
     const resolvedEntries: ResolvedBatchCreateItem[] = []
@@ -409,13 +409,13 @@ export async function executeTeamBatchCreate(
     })
 
     const allErrors = [
-        ...errors.map((e) => new Error(`Item at index ${e.index} failed: ${e.error.message}`)),
+        ...errors.map((e) => new Error(`Item at index ${String(e.index)} failed: ${e.error.message}`)),
         ...indexErrors,
     ]
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
-            `Team batch create partially failed: ${allErrors.length} operations failed`
+            `Team batch create partially failed: ${String(allErrors.length)} operations failed`
         )
     }
 

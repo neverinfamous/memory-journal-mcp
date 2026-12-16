@@ -1,6 +1,5 @@
 /**
  * Shared entry flag and field-extraction helpers for Code Mode payload synthesizers.
- * Extracted from `natural-language-synthesizer.ts` to keep module size well below 450 lines.
  */
 
 import { hasUseTestDbFlag } from './json-entry-scope.js'

@@ -1,7 +1,5 @@
 /**
  * Preprocessors and alias normalizers for Team Search and Link Zod schemas.
- * Extracted from core-search-schemas.ts and analytics-vector-schemas.ts to keep
- * schema modules well under the 500-line ceiling.
  */
 
 import {

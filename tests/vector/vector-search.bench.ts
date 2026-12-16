@@ -106,6 +106,10 @@ beforeAll(async () => {
             }
         ).connection.getNativeDb()
         nativeDb.exec('ANALYZE')
+        if (targetDb === writeDb) {
+            nativeDb.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+            nativeDb.exec('PRAGMA wal_autocheckpoint = 0')
+        }
     }
 
     const probeHits = await readVm.search('Vector benchmark entry 42', 10, 0.1)
@@ -148,7 +152,6 @@ afterAll(async () => {
 })
 
 let vectorBenchSink = 0
-const PRECOMPUTED_ADD_IDS = Array.from({ length: 256 }, (_, idx) => ((idx * 37) % 1000) + 1)
 let addCursor = 0
 
 test('search', async ({ bench }) => {
@@ -184,26 +187,33 @@ test('search (2% selectivity small-ws proportional KNN jump)', async ({ bench })
     if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
+const PRECOMPUTED_ADD_TS = new Date().toISOString()
+const PRECOMPUTED_ADD_ENTRIES = Array.from({ length: 256 }, (_, idx) => {
+    const id = ((idx * 37) % 1000) + 1
+    return {
+        id,
+        workspaceId: 'default',
+        projectNumber: 1,
+        content: `New content for adding id ${String(id)}`,
+        entryType: 'personal_reflection' as const,
+        timestamp: PRECOMPUTED_ADD_TS,
+        isPersonal: true,
+        tags: [] as string[],
+        significanceType: null,
+        autoContext: null,
+        deletedAt: null,
+        isArchived: false,
+        version: 1,
+    }
+})
+
 test('addEntry', async ({ bench }) => {
     await bench('addEntry', async () => {
         for (let i = 0; i < 20; i++) {
-            const id = PRECOMPUTED_ADD_IDS[addCursor++ & 255] ?? 1
-            await writeVm.addEntry({
-                id,
-                workspaceId: 'default',
-                projectNumber: 1,
-                content: `New content for adding id ${id}`,
-                entryType: 'personal_reflection',
-                timestamp: new Date().toISOString(),
-                isPersonal: true,
-                tags: [],
-                significanceType: null,
-                autoContext: null,
-                deletedAt: null,
-                isArchived: false,
-                version: 1,
-            })
-            vectorBenchSink ^= id
+            const entry = PRECOMPUTED_ADD_ENTRIES[addCursor++ & 255]
+            if (entry === undefined) continue
+            await writeVm.addEntry(entry)
+            vectorBenchSink ^= entry.id
         }
     }).run()
     if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')

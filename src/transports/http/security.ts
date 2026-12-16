@@ -274,9 +274,9 @@ export function setCorsHeaders(req: Request, res: Response, config: HttpTranspor
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
     res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID, mcp-protocol-version'
+        'Content-Type, Accept, Authorization, mcp-session-id, Last-Event-ID, mcp-protocol-version, mcp-method, mcp-name'
     )
-    res.setHeader('Access-Control-Expose-Headers', 'mcp-session-id')
+    res.setHeader('Access-Control-Expose-Headers', 'mcp-session-id, mcp-protocol-version, Retry-After')
     res.setHeader('Access-Control-Max-Age', String(CORS_PREFLIGHT_MAX_AGE_SECONDS))
 
     if (origin && !isWildcard && checkedWhitelist !== undefined) {

@@ -18,6 +18,10 @@ import { logger } from '../utils/logger.js'
 
 const PRE_PRUNE_KEEP = 5
 
+// [INVARIANT]: Per-adapter single-flight guard prevents overlapping live runAutoPrune
+// calls from racing inside exportToFile() and hitting SQLite's busy timeout.
+const inFlightPruneAdapters = new WeakSet<IDatabaseAdapter>()
+
 export function prePruneBackupName(now: Date): string {
     return `pre-prune-${now.toISOString().replace(/[:.]/g, '-')}`
 }
@@ -76,8 +80,10 @@ export interface AutoPruneResult {
     pruneOlderThanDays: number
     hardDeleteOlderThanDays: number
     importanceThreshold: number
-    /** True when the pre-prune backup failed and no rows were changed. */
+    /** True when the pre-prune backup failed (or another prune was already in flight) and no rows were changed. */
     aborted?: boolean
+    /** True when skipped fail-fast because another live auto-prune is already running on this adapter. */
+    alreadyInProgress?: boolean
 }
 
 // Core
@@ -141,7 +147,8 @@ function buildAutoPruneResult(
     options: AutoPruneOptions,
     counts: { archivedCount: number; prunedCount: number; hardDeletedCount: number },
     backupFile: string | null,
-    aborted?: boolean
+    aborted?: boolean,
+    alreadyInProgress?: boolean
 ): AutoPruneResult {
     return {
         archivedCount: counts.archivedCount,
@@ -153,6 +160,7 @@ function buildAutoPruneResult(
         hardDeleteOlderThanDays: options.hardDeleteOlderThanDays,
         importanceThreshold: options.importanceThreshold,
         ...(aborted === true ? { aborted: true } : {}),
+        ...(alreadyInProgress === true ? { alreadyInProgress: true } : {}),
     }
 }
 
@@ -272,37 +280,55 @@ export async function runAutoPrune(
         )
     }
 
-    // Step 1: Dry-run probe before safety backup
-    if (!probeLifecycleHasCandidates(db, options)) {
-        const zeroCounts = { archivedCount: 0, prunedCount: 0, hardDeletedCount: 0 }
-        finalizeLivePrune(db, options, zeroCounts)
-        return buildAutoPruneResult(options, zeroCounts, null)
-    }
-
-    // Step 2: Safety backup (only when >= 1 candidate will mutate)
-    const safety = await createPrePruneSafetyBackup(db)
-    if (safety.aborted) {
+    if (inFlightPruneAdapters.has(db)) {
+        logger.warning('Auto-prune already in progress for this database — skipping concurrent call', {
+            module: 'AutoPrune',
+        })
         return buildAutoPruneResult(
             options,
             { archivedCount: 0, prunedCount: 0, hardDeletedCount: 0 },
             null,
+            true,
             true
         )
     }
-    const backupFile = safety.backupFile
 
-    // Step 3: Live prune via adapter
-    const result = db.executeDataLifecycle({
-        archiveOlderThanDays,
-        pruneOlderThanDays,
-        hardDeleteOlderThanDays,
-        importanceThreshold,
-        dryRun,
-        excludeTags,
-        workspaceId,
-        ...(projectNumber !== undefined ? { projectNumber } : {}),
-    })
+    inFlightPruneAdapters.add(db)
+    try {
+        // Step 1: Dry-run probe before safety backup
+        if (!probeLifecycleHasCandidates(db, options)) {
+            const zeroCounts = { archivedCount: 0, prunedCount: 0, hardDeletedCount: 0 }
+            finalizeLivePrune(db, options, zeroCounts)
+            return buildAutoPruneResult(options, zeroCounts, null)
+        }
 
-    finalizeLivePrune(db, options, result)
-    return buildAutoPruneResult(options, result, backupFile)
+        // Step 2: Safety backup (only when >= 1 candidate will mutate)
+        const safety = await createPrePruneSafetyBackup(db)
+        if (safety.aborted) {
+            return buildAutoPruneResult(
+                options,
+                { archivedCount: 0, prunedCount: 0, hardDeletedCount: 0 },
+                null,
+                true
+            )
+        }
+        const backupFile = safety.backupFile
+
+        // Step 3: Live prune via adapter
+        const result = db.executeDataLifecycle({
+            archiveOlderThanDays,
+            pruneOlderThanDays,
+            hardDeleteOlderThanDays,
+            importanceThreshold,
+            dryRun,
+            excludeTags,
+            workspaceId,
+            ...(projectNumber !== undefined ? { projectNumber } : {}),
+        })
+
+        finalizeLivePrune(db, options, result)
+        return buildAutoPruneResult(options, result, backupFile)
+    } finally {
+        inFlightPruneAdapters.delete(db)
+    }
 }

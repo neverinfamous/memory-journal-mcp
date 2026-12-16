@@ -1,5 +1,5 @@
 /**
- * Semantic search branch of search_entries, extracted from the tool handler.
+ * Semantic search branch of search_entries.
  */
 
 import type { z } from 'zod'

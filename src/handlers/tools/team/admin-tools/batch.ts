@@ -15,6 +15,7 @@ import {
     executeTeamBatchDelete,
     type TeamDbInstance,
 } from './batch-delete-helpers.js'
+import { DESTRUCTIVE, WRITE } from '../../../../utils/annotations.js'
 import {
     TeamBatchCreateEntriesSchema,
     TeamBatchCreateEntriesSchemaMcp,
@@ -107,8 +108,8 @@ async function executeTeamBatchUpdate(
     )
     const finalNotFound = [...notFound, ...updateNotFound]
     const allErrors = [
-        ...finalNotFound.map((id) => new Error(`Team entry ${id} not found`)),
-        ...errors.map((e) => new Error(`Team entry ${e.id} failed to update: ${e.error.message}`)),
+        ...finalNotFound.map((id) => new Error(`Team entry ${String(id)} not found`)),
+        ...errors.map((e) => new Error(`Team entry ${String(e.id)} failed to update: ${e.error.message}`)),
         ...indexErrors,
     ]
     if (entries.length > 0) {
@@ -117,7 +118,7 @@ async function executeTeamBatchUpdate(
     if (allErrors.length > 0) {
         throw new AggregateError(
             allErrors,
-            `Team batch update partially failed: ${allErrors.length} operations failed`
+            `Team batch update partially failed: ${String(allErrors.length)} operations failed`
         )
     }
 
@@ -134,8 +135,6 @@ async function executeTeamBatchUpdate(
     }
 }
 
-// Tool Definitions
-
 export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
     const { teamDb } = context
 
@@ -147,12 +146,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamBatchCreateEntriesSchemaMcp,
             outputSchema: TeamBatchCreateEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -170,12 +164,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamBatchUpdateEntriesSchemaMcp,
             outputSchema: TeamBatchUpdateEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }
@@ -193,12 +182,7 @@ export function getTeamAdminBatchTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamBatchDeleteEntriesSchemaMcp,
             outputSchema: TeamBatchDeleteEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: DESTRUCTIVE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_DB_ERROR_RESPONSE }

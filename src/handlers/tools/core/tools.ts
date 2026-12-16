@@ -18,6 +18,7 @@ import { getRequestContext } from '../../../utils/request-context.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { probeMatchingTeamEntry } from '../search/helpers.js'
 import { assertCanonicalFallbackToolAllowed } from '../team/helpers.js'
+import { READ_ONLY, WRITE } from '../../../utils/annotations.js'
 
 import {
     CreateEntrySchema,
@@ -173,7 +174,7 @@ function executeGetRecentEntries(
         const projectNumber = alignedProjectFilter(
             wsId,
             input.project_number,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
         const result = context.db.getRecentEntries(
             input.limit,
@@ -280,11 +281,11 @@ function executeListTags(
         const effectiveProjectFilter = alignedProjectFilter(
             wsId,
             input.project_number,
-            activeProjectRegistry(context.config?.projectRegistry)
+            activeProjectRegistry(context.config?.projectRegistry, context.config)
         )
-        const tags = context.db
-            .listTags(wsId, effectiveProjectFilter)
-            .map((t) => ({ name: t.name, count: t.usageCount ?? 0 }))
+        const rawTags = context.db.listTags(wsId, effectiveProjectFilter)
+        const limited = input.limit !== undefined ? rawTags.slice(0, input.limit) : rawTags
+        const tags = limited.map((t) => ({ name: t.name, count: t.usageCount ?? 0 }))
         return { success: true, tags, count: tags.length }
     } catch (err) {
         return formatHandlerError(err)
@@ -307,12 +308,7 @@ function buildCreateEntryTool(context: ToolContext): ToolDefinition {
         group: 'core',
         inputSchema: CreateEntrySchemaMcp,
         outputSchema: CreateEntryOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: false,
-        },
+        annotations: WRITE,
         handler: async (params: unknown) => {
             try {
                 return await executeCreateEntry(params, context)
@@ -333,12 +329,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: GetEntryByIdSchemaMcp,
             outputSchema: EntryByIdOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => {
                 try {
                     return executeGetEntryById(params, context)
@@ -354,12 +345,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: GetRecentEntriesSchemaMcp,
             outputSchema: GetRecentEntriesOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetRecentEntries(params, context),
         },
         {
@@ -369,12 +355,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: GetEntryHistorySchemaMcp,
             outputSchema: GetEntryHistoryOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetEntryHistory(params, context),
         },
         {
@@ -384,12 +365,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'core',
             inputSchema: ListTagsSchemaMcp,
             outputSchema: TagsListOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeListTags(params, context),
         },
         ...getDiagnosticTools(context),

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { spawn, execFileSync } from 'node:child_process';
 import type { CliArgs } from './cli.js';
+import { isValidExtendedRegex } from './security-regex.js';
 import {
   activeChildProcesses,
   cleanupActiveProcesses,
@@ -209,13 +210,14 @@ export function getGitTagRange(cwd: string = process.cwd()): { range: string; is
           return { range: 'HEAD', isFallback: true, headSha };
         }
         tagName = prev.tagName;
-      } catch {
+      } catch (err: unknown) {
+        if (isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ETIMEDOUT')) throw err;
         return { range: 'HEAD', isFallback: true, headSha };
       }
     }
     return { range: `${tagName}..HEAD`, isFallback: false, headSha };
-  } catch {
-    // Unborn HEAD or missing git history falls back to HEAD
+  } catch (err: unknown) {
+    if (isErrnoException(err) && (err.code === 'ENOENT' || err.code === 'ETIMEDOUT')) throw err;
   }
   return { range: 'HEAD', isFallback: true, headSha };
 }
@@ -235,6 +237,9 @@ export function buildGitBaseArgs(args: CliArgs, targetRange: string | undefined)
   }
 
   if (args.author) gitArgs.push(`--author=${args.author}`);
+  if (args.search && args.grep) {
+    throw new Error('Cannot combine --search and --grep; use one or the other.');
+  }
   if (args.search) {
     gitArgs.push(`--grep=${args.search}`);
     gitArgs.push('--fixed-strings');
@@ -244,7 +249,11 @@ export function buildGitBaseArgs(args: CliArgs, targetRange: string | undefined)
     if (!gitArgs.includes('-i')) gitArgs.push('-i');
   }
   if (args.grep) {
-    if (!gitArgs.includes('-E')) gitArgs.push('-E');
+    if (isValidExtendedRegex(args.grep)) {
+      if (!gitArgs.includes('-E')) gitArgs.push('-E');
+    } else if (!gitArgs.includes('--fixed-strings')) {
+      gitArgs.push('--fixed-strings');
+    }
   }
   if (args.since) gitArgs.push(`--since=${args.since}`);
   if (args.until) gitArgs.push(`--until=${args.until}`);
@@ -287,9 +296,9 @@ export function buildGitBaseArgs(args: CliArgs, targetRange: string | undefined)
   return gitArgs;
 }
 
-function spawnGitWithEnoentGuard(args: string[], cwd: string, signal: AbortSignal, hasStdin = false): ReturnType<typeof spawn> {
+function spawnGitWithEnoentGuard(args: string[], cwd: string, signal: AbortSignal, hasStdin = false, spawnFn: typeof spawn = spawn): ReturnType<typeof spawn> {
   try {
-    const proc = spawn('git', args, {
+    const proc = spawnFn('git', args, {
       cwd,
       signal,
       stdio: [hasStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -327,12 +336,13 @@ export async function* streamGitRecords(
   maxBufferLimit: number = GIT_STREAM_BUFFER_DEFAULT,
   stdinShas?: string,
   separator: string = RECORD_SEPARATOR,
+  spawnFn: typeof spawn = spawn,
 ): AsyncGenerator<string> {
   assertValidStreamLimits(maxBufferLimit);
   if (separator.length === 0) throw new Error('streamGitRecords separator must not be empty');
   const ac = new AbortController();
   const hasStdin = stdinShas !== undefined;
-  const proc = spawnGitWithEnoentGuard(['--no-pager', ...args], cwd, ac.signal, hasStdin);
+  const proc = spawnGitWithEnoentGuard(['--no-pager', ...args], cwd, ac.signal, hasStdin, spawnFn);
   const stdout = proc.stdout;
   if (!stdout || !proc.stderr || (hasStdin && !proc.stdin)) {
     activeProcesses.delete(proc);
@@ -440,10 +450,7 @@ export async function* spawnGitBinaryStream(
       else throw err;
     }
     await processComplete;
-    if (state.droppingMassiveRecord) {
-      if (state.cappedPrefix) { yield state.cappedPrefix; state.cappedPrefix = null; }
-    } else if (state.chunksLength > 0) {
-      yield state.chunks.length === 1 && state.chunks[0] !== undefined ? state.chunks[0] : Buffer.concat(state.chunks, state.chunksLength);
-    }
+    if (state.droppingMassiveRecord) { if (state.cappedPrefix) { yield state.cappedPrefix; state.cappedPrefix = null; } }
+    else if (state.chunksLength > 0) yield state.chunks.length === 1 && state.chunks[0] !== undefined ? state.chunks[0] : Buffer.concat(state.chunks, state.chunksLength);
   } finally { cleanup(); }
 }

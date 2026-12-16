@@ -1,5 +1,5 @@
 /**
- * Prepared statement recovery helpers split out of `sql-recovery.ts`.
+ * Prepared statement recovery helpers.
  */
 
 import { parseSqlStatement } from '../../../codemode/sql-positional-binder.js'

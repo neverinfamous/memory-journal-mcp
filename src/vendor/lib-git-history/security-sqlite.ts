@@ -35,7 +35,7 @@ const CANONICAL_COMMITS_TABLE_DDL = CREATE_COMMITS_TABLE_SQL
   .replace(WHITESPACE_RUN_RE, ' ')
   .replace(/^CREATE TABLE IF NOT EXISTS /i, 'CREATE TABLE ');
 
-export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: string): void {
+export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: string): boolean {
   if (expectedRootDir !== undefined && expectedRootDir.trim() === '') {
     throw new Error('Expected SQLite repository root directory must not be blank.');
   }
@@ -43,11 +43,13 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
   if (hasUnsafeWin32PathSyntax(targetPath) || hasUnsafeWin32PathSyntax(resolvedTarget)) {
     throw new Error(`Unsafe SQLite cache path syntax: ${targetPath}`);
   }
+  let primaryExists = false;
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
     const st = fs.lstatSync(`${resolvedTarget}${suffix}`, { throwIfNoEntry: false });
     if (st && (st.isSymbolicLink() || !st.isFile())) {
       throw new Error(`Unsafe SQLite cache artifact (symlink or non-file): ${resolvedTarget}${suffix}`);
     }
+    if (suffix === '' && st) primaryExists = true;
   }
   const resolvedRoot = expectedRootDir !== undefined ? path.resolve(expectedRootDir) : undefined;
   if (resolvedRoot && (!isPathContained(resolvedRoot, resolvedTarget) || path.relative(resolvedRoot, resolvedTarget) === '')) {
@@ -57,7 +59,7 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
   let probe = path.dirname(resolvedTarget);
   let steps = 0;
   let checkedContained = false;
-  while (probe !== path.dirname(probe)) {
+  while (true) {
     if (!resolvedRoot && steps >= 4) break;
     const st = fs.lstatSync(probe, { throwIfNoEntry: false });
     if (st) {
@@ -68,10 +70,13 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
       }
       steps++;
     }
-    if (resolvedRoot && path.relative(resolvedRoot, probe) === '') return;
-    probe = path.dirname(probe);
+    if (resolvedRoot && path.relative(resolvedRoot, probe) === '') return primaryExists;
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
   }
   if (resolvedRoot) throw new Error(`SQLite cache path escapes repository root: ${targetPath}`);
+  return primaryExists;
 }
 
 export function safeChmodSqliteFiles(targetPath: string): void {

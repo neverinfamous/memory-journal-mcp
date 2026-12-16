@@ -3,7 +3,7 @@
  *
  * Tools: team_export_markdown, team_import_markdown, team_import_external
  *
- * Team equivalents of export_markdown and import_markdown that operate
+ * Team equivalents of export_markdown, import_markdown, and import_external that operate
  * on the team database and preserve the author field.
  */
 
@@ -33,8 +33,7 @@ import {
     ENTRY_TYPES,
     SOURCE_FORMATS,
 } from '../schemas.js'
-
-// Schemas
+import { OPEN_WORLD_IO_IDEMPOTENT, OPEN_WORLD_IO_WRITE } from '../../../utils/annotations.js'
 
 export const TeamExportMarkdownSchemaMcp = z.object({
     output_dir: z.string().optional().describe('Target directory for .md files'),
@@ -94,8 +93,6 @@ const TeamImportMarkdownOutputSchema = z
     })
     .extend(ErrorFieldsMixin.shape)
 
-// Team Import External Schemas
-
 const TeamImportExternalSchema = z
     .object({
         source_dir: StrictTeamSourceDirSchema,
@@ -128,10 +125,6 @@ export const TeamImportExternalSchemaMcp = z.object({
 
 const TeamImportExternalOutputSchema = TeamImportMarkdownOutputSchema
 
-// Tool Definitions
-
-/* resolveTeamImportContextAuthor and executeTeamExportMarkdown live in ./io-scope-helpers.ts */
-
 async function executeTeamImportMarkdown(
     teamDb: NonNullable<ToolContext['teamDb']>,
     context: ToolContext,
@@ -153,8 +146,7 @@ async function executeTeamImportMarkdown(
     if ('errorResponse' in authorCtx) {
         return authorCtx.errorResponse
     }
-    await sendProgress(context.progress, 0, 2, 'Reading markdown files...')
-    await sendProgress(context.progress, 1, 2, 'Importing team entries...')
+    await sendProgress(context.progress, 0, 1, 'Importing team markdown files...')
     const result = await importMarkdownEntries(
         input.source_dir,
         teamDb,
@@ -173,10 +165,13 @@ async function executeTeamImportMarkdown(
         allowedRoots
     )
 
+    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
+        triggerTeamNotifications(context)
+    }
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
-        const message = `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`
+        const message = `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`
         throw new AggregateMcpError(
             message,
             result.errors.map((e) => ({ message: e.error, file: e.file })),
@@ -184,10 +179,7 @@ async function executeTeamImportMarkdown(
         )
     }
 
-    await sendProgress(context.progress, 2, 2, 'Team import complete')
-    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
-        triggerTeamNotifications(context)
-    }
+    await sendProgress(context.progress, 1, 1, 'Team import complete')
     return result
 }
 
@@ -249,10 +241,13 @@ async function executeTeamImportExternal(
         result.errors.push(...errors)
     }
 
+    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
+        triggerTeamNotifications(context)
+    }
     if (!result.success && result.errors.length > 0) {
         const successCount = result.created + result.updated + result.skipped
         const total = successCount + result.errors.length
-        const message = `Importing ${total} entries: ${successCount} succeeded, ${result.errors.length} failed.`
+        const message = `Importing ${String(total)} entries: ${String(successCount)} succeeded, ${String(result.errors.length)} failed.`
         throw new AggregateMcpError(
             message,
             result.errors.map((e) => ({ message: e.error, file: e.file })),
@@ -261,9 +256,6 @@ async function executeTeamImportExternal(
     }
 
     await sendProgress(progress, 3, 3, 'Team import complete')
-    if (!input.dry_run && (result.created > 0 || result.updated > 0)) {
-        triggerTeamNotifications(context)
-    }
     return result
 }
 
@@ -273,18 +265,13 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
     return [
         {
             name: 'team_export_markdown',
-            title: 'Team Export to Markdown',
+            title: 'Team Export to Markdown Files',
             description: 'Export team journal entries as individual frontmattered Markdown files (.md). Includes author field in frontmatter. Files can be re-imported via team_import_markdown.',
             group: 'team',
             capabilities: { requiresAdminScope: true },
             inputSchema: TeamExportMarkdownSchemaMcp,
             outputSchema: TeamExportMarkdownOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_IDEMPOTENT,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_IO_NOT_CONFIGURED }
@@ -305,12 +292,7 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamImportMarkdownSchemaMcp,
             outputSchema: TeamImportMarkdownOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_IO_NOT_CONFIGURED }
@@ -330,12 +312,7 @@ export function getTeamIoTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: TeamImportExternalSchemaMcp,
             outputSchema: TeamImportExternalOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_IO_WRITE,
             handler: async (params: unknown) => {
                 try {
                     if (!teamDb) return { ...TEAM_IO_NOT_CONFIGURED }

@@ -21,8 +21,6 @@ import {
 } from '../../../utils/write-scope.js'
 import { TeamGetEntryByIdSchema } from './schemas.js'
 
-// Constants
-
 export const TEAM_DB_NOT_CONFIGURED =
     'Team database not configured. Set TEAM_DB_PATH environment variable to enable team collaboration.'
 
@@ -57,8 +55,6 @@ export function assertCanonicalFallbackToolAllowed(
         throw new PermissionError(`Tool '${toolName}' is disabled by active tool filter.`)
     }
 }
-
-// Author Helpers
 
 /**
  * Batch-fetch author names for a list of entry IDs.
@@ -132,7 +128,9 @@ export function missingTeamProjectNumberError(
 
 /**
  * Derive the project number for a team tool call. A registered workspace keeps its
- * registry project. Otherwise use the explicit number, then the configured default.
+ * registry project; wildcard `'*'`, explicit `'default'`, and unregistered named workspaces
+ * never inherit `defaultProjectNumber` (only an omitted workspace resolving to `'default'`
+ * falls back to an unowned `defaultProjectNumber`).
  */
 export function resolveTeamProjectNumber(
     context: ToolContext,
@@ -145,7 +143,7 @@ export function resolveTeamProjectNumber(
         // [INVARIANT] The wildcard never inherits the server default project; callers must supply or derive it from the stored entry.
         return explicitProjectNumber
     }
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
     const paired = pairStoredScope(trimmed, explicitProjectNumber, registry)
     if (paired.projectNumber !== undefined && paired.projectNumber !== null) return paired.projectNumber
     // [INVARIANT] Only an omitted workspace that resolved to `default` keeps the configured project;
@@ -227,7 +225,7 @@ export function executeTeamGetEntryById(
         if (entry.projectNumber === null || entry.projectNumber === undefined) return false
         const storedWs = concreteWorkspace(entry.workspaceId)
         if (storedWs === undefined) return false
-        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
         const regKey = exactRegistryKey(storedWs, registry)
         if (regKey?.toLowerCase() !== wsId.trim().toLowerCase()) return false
         if (registry?.[regKey]?.project_number !== projectNumber) return false

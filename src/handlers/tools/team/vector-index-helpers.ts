@@ -1,5 +1,5 @@
 /**
- * Team Vector Index Management Helpers (extracted from `vector-helpers.ts`).
+ * Team Vector Index Management Helpers.
  */
 
 import { z } from 'zod'
@@ -83,7 +83,7 @@ export async function executeTeamRebuildVectorIndex(
             }
         }
         const isWildcard = parsed.workspace_id?.trim() === '*'
-        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
         const wsId = isWildcard
             ? '*'
             : resolveWorkspaceId(parsed.workspace_id, parsed.project_number, context.config)

@@ -345,10 +345,11 @@ describe('Resource Handlers', () => {
         })
 
         it('should handle resource URI with query parameters', async () => {
-            // Query params should be stripped for matching but the full URI is passed to the handler
-            const result = await readResource('memory://recent?limit=5', db)
-            const data = result.data as { entries: unknown[]; count: number }
-            expect(data.entries).toBeDefined()
+            await expect(readResource('memory://recent?limit=5', db)).rejects.toThrow(
+                /Query parameters are not supported/
+            )
+            const graphRes = await readResource('memory://graph?days=7&limit=5', db)
+            expect(typeof graphRes.data).toBe('string')
         })
 
         it('should handle resource URI with hash fragment', async () => {
@@ -358,9 +359,11 @@ describe('Resource Handlers', () => {
         })
 
         it('should handle template URI with query parameters', async () => {
-            const result = await readResource('memory://projects/42/timeline?sort=asc', db)
-            const data = result.data as { projectNumber: number }
-            expect(data.projectNumber).toBe(42)
+            await expect(readResource('memory://projects/42/timeline?sort=asc', db)).rejects.toThrow(
+                /Query parameters are not supported/
+            )
+            const ctxRes = await readResource('memory://agent-context/default?pin_session=false', db)
+            expect(typeof ctxRes.data).toBe('string')
         })
 
         it('should read memory://agent-id and memory://agent-context with project context', async () => {

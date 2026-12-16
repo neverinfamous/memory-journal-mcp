@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { prePruneBackupPathsToDelete, runAutoPrune } from '../../src/server/auto-prune.js'
+import { getLifecycleTools } from '../../src/handlers/tools/admin/lifecycle-tools.js'
 import type { IDatabaseAdapter } from '../../src/database/core/interfaces.js'
+import type { ToolContext } from '../../src/types/index.js'
 
 describe('Auto Prune', () => {
     let mockDb: any
@@ -208,5 +210,75 @@ describe('Auto Prune', () => {
             dryRun: false,
         })
         expect(mockDb.pragma).toHaveBeenCalledWith('optimize')
+    })
+
+    it('fails fast with alreadyInProgress on concurrent live prune while allowing dryRun and releasing lock', async () => {
+        let releaseBackup!: (value: { filename: string; sizeBytes: number }) => void
+        const backupGate = new Promise<{ filename: string; sizeBytes: number }>((resolve) => {
+            releaseBackup = resolve
+        })
+        mockDb.exportToFile.mockReturnValueOnce(backupGate)
+        mockDb.executeDataLifecycle.mockReturnValue({ archivedCount: 0, prunedCount: 2, hardDeletedCount: 0 })
+
+        const opts = {
+            archiveOlderThanDays: 14,
+            pruneOlderThanDays: 5,
+            hardDeleteOlderThanDays: 5,
+            importanceThreshold: 0.6,
+        }
+        const firstPromise = runAutoPrune(mockDb as unknown as IDatabaseAdapter, opts)
+        const concurrentResult = await runAutoPrune(mockDb as unknown as IDatabaseAdapter, opts)
+
+        expect(concurrentResult.aborted).toBe(true)
+        expect(concurrentResult.alreadyInProgress).toBe(true)
+        expect(concurrentResult.backupFile).toBeNull()
+        expect(mockDb.exportToFile).toHaveBeenCalledTimes(1)
+
+        // dryRun does not contend with the active live prune
+        const dryRes = await runAutoPrune(mockDb as unknown as IDatabaseAdapter, { ...opts, dryRun: true })
+        expect(dryRes.aborted).toBeUndefined()
+        expect(dryRes.alreadyInProgress).toBeUndefined()
+
+        releaseBackup({ filename: 'first-backup.db', sizeBytes: 128 })
+        const firstResult = await firstPromise
+        expect(firstResult.aborted).toBeUndefined()
+        expect(firstResult.backupFile).toBe('first-backup.db')
+
+        // Lock released after completion
+        mockDb.exportToFile.mockResolvedValueOnce({ filename: 'second-backup.db', sizeBytes: 128 })
+        const nextResult = await runAutoPrune(mockDb as unknown as IDatabaseAdapter, opts)
+        expect(nextResult.aborted).toBeUndefined()
+        expect(nextResult.backupFile).toBe('second-backup.db')
+    })
+
+    it('returns CONFLICT from run_auto_prune MCP handler when another live prune is in flight', async () => {
+        let releaseBackup!: (value: { filename: string; sizeBytes: number }) => void
+        const backupGate = new Promise<{ filename: string; sizeBytes: number }>((resolve) => {
+            releaseBackup = resolve
+        })
+        mockDb.exportToFile.mockReturnValueOnce(backupGate)
+        mockDb.executeDataLifecycle.mockReturnValue({ archivedCount: 0, prunedCount: 1, hardDeletedCount: 0 })
+
+        const context = {
+            db: mockDb as unknown as IDatabaseAdapter,
+            config: {},
+        } as unknown as ToolContext
+        const runTool = getLifecycleTools(context).find((t) => t.name === 'run_auto_prune')
+        expect(runTool).toBeDefined()
+
+        const firstCall = runTool!.handler({ workspace_id: '*', target: 'personal' })
+        const conflictCall = (await runTool!.handler({
+            workspace_id: '*',
+            target: 'personal',
+        })) as Record<string, unknown>
+
+        expect(conflictCall.success).toBe(false)
+        expect(conflictCall.code).toBe('CONFLICT')
+        expect(conflictCall.category).toBe('conflict')
+        expect(conflictCall.recoverable).toBe(true)
+
+        releaseBackup({ filename: 'mcp-backup.db', sizeBytes: 64 })
+        const firstRes = (await firstCall) as Record<string, unknown>
+        expect(firstRes.success).toBe(true)
     })
 })

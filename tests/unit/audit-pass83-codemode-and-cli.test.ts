@@ -353,12 +353,18 @@ describe('Pass 83 Audit — Code Mode Dispatch, Search, Insights & CLI Hardening
             timestamp: '2020-01-01T00:00:00Z',
         })
         pruneDb.close()
+        const pruneEmptyCfg = path.join(dir, 'prune-empty.json')
+        fs.writeFileSync(pruneEmptyCfg, JSON.stringify({}), 'utf-8')
         process.env['PRUNE_EXCLUDE_TAGS'] = 'architecture'
         const pruneCmd = new Command()
+        pruneCmd.setOptionValueWithSource('db', pruneDbPath, 'cli')
+        pruneCmd.setOptionValueWithSource('pruneOlderThanDays', 1, 'cli')
         stdoutChunks.length = 0
         await pruneAction(
             {
                 db: pruneDbPath,
+                config: pruneEmptyCfg,
+                workspace: 'default',
                 excludeTags: '',
                 dryRun: true,
                 pruneOlderThanDays: 1,
@@ -445,14 +451,14 @@ describe('Pass 83 Audit — Code Mode Dispatch, Search, Insights & CLI Hardening
         const printSummarySrc = fs.readFileSync(path.resolve(process.cwd(), 'scripts', 'print-summary.ts'), 'utf-8')
         expect(printSummarySrc.indexOf('try {')).toBeLessThan(printSummarySrc.indexOf('await db.initialize()'))
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const cqDef = getCodeQualityAuditPromptDefinition()
         const cqRes = await cqDef.handler(
             { target: 'src', copilot: 'false' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof cqDef.handler>[1]
         )
         const cqText = (cqRes as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
-        expect(cqText).toContain('Prompt revision: 2026-12-10-audit-pass172')
+        expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
     })
 })

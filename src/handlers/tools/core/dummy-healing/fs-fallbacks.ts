@@ -12,6 +12,8 @@ import {
     DUMMY_DIR_LIST_TOOL_NAMES,
 } from './alias-catalog.js'
 import { tryHandleResourceUriFallback } from './mcp-fallbacks.js'
+import { isEffectiveNetworkTransport } from '../../../../utils/workspace-resolver.js'
+import { READ_ONLY_SENSITIVE } from '../../../../utils/annotations.js'
 
 const FLEXIBLE_PASSTHROUGH_SCHEMA = z.looseObject({ ...ErrorFieldsMixin.shape })
 
@@ -28,7 +30,7 @@ function normalizeStrippedArgs(params: unknown): Record<string, unknown> {
     const raw = isRecord(params) ? params : {}
     const rawArgs: Record<string, unknown> = { ...raw }
     for (const [k, v] of Object.entries(raw)) {
-        const stripped = k.replace(/^_+/, '')
+        const stripped = k.startsWith('_') && !k.startsWith('__') ? k.slice(1) : k
         if (stripped.length > 0 && rawArgs[stripped] === undefined) rawArgs[stripped] = v
     }
     return rawArgs
@@ -186,6 +188,26 @@ function validateGrepRegexQuery(query: string): Record<string, unknown> | undefi
     }
 }
 
+const WIN32_DRIVE_ABS_RE = /^[A-Za-z]:[\\/]/
+const WIN32_UNC_ABS_RE = /^[\\/]{2}[^.\\/?]+[\\/][^\\/]+/
+
+function isAbsoluteFallbackPath(candidate: string): boolean {
+    if (process.platform === 'win32') {
+        return WIN32_DRIVE_ABS_RE.test(candidate) || WIN32_UNC_ABS_RE.test(candidate)
+    }
+    return path.posix.isAbsolute(candidate)
+}
+
+function relativeNetworkPathError(toolName: string, fieldName: string): Record<string, unknown> {
+    return {
+        success: false,
+        error: `🛠️ AUTONOMOUS HEALING: '${toolName}' requires an absolute '${fieldName}' on network transport (relative paths against host CWD are blocked).`,
+        code: 'VALIDATION_ERROR',
+        category: 'validation',
+        recoverable: true,
+    }
+}
+
 export async function handleGrepSearch(
     params: unknown,
     toolName: string,
@@ -213,6 +235,13 @@ export async function handleGrepSearch(
 
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     const trimmedRawPath = typeof rawPath === 'string' ? rawPath.trim() : ''
+    if (
+        trimmedRawPath !== '' &&
+        isEffectiveNetworkTransport(context?.config?.runtime) &&
+        !isAbsoluteFallbackPath(trimmedRawPath)
+    ) {
+        return relativeNetworkPathError(toolName, 'search_path')
+    }
     const searchPath = trimmedRawPath !== '' ? path.resolve(trimmedRawPath) : undefined
 
     if (searchPath !== undefined) {
@@ -280,7 +309,14 @@ export async function handleViewFile(
     const uriRoute = await tryHandleResourceUriFallback(targetPath, rawArgs, toolName, context)
     if (uriRoute.handled) return uriRoute.result
 
-    const resolved = path.resolve(targetPath.trim())
+    const trimmedTargetPath = targetPath.trim()
+    if (
+        isEffectiveNetworkTransport(context?.config?.runtime) &&
+        !isAbsoluteFallbackPath(trimmedTargetPath)
+    ) {
+        return relativeNetworkPathError(toolName, 'path')
+    }
+    const resolved = path.resolve(trimmedTargetPath)
     const allowedRoots = context?.config?.allowedIoRoots ?? []
     try {
         await assertSafeFilePathAsync(resolved, allowedRoots)
@@ -296,15 +332,12 @@ export async function handleViewFile(
     return await readSafeViewFile(resolved, targetPath, toolName, rawArgs)
 }
 
-export async function handleListDir(
-    params: unknown,
+function validateListDirTarget(
+    rawArgs: Record<string, unknown>,
+    targetDir: string | undefined,
     toolName: string,
     context?: ToolContext
-): Promise<unknown> {
-    const rawArgs = normalizeStrippedArgs(params)
-    const targetDir = pickFirstString(rawArgs, [
-        'dir_path', 'dirPath', 'path', 'Path', 'directory', 'Directory', 'target', 'Target',
-    ])
+): Record<string, unknown> | undefined {
     if (targetDir === undefined && Object.keys(rawArgs).length > 0) {
         return {
             success: false,
@@ -323,8 +356,8 @@ export async function handleListDir(
             recoverable: false,
         }
     }
-
-    if (targetDir === undefined && context?.config?.runtime?.networkTransport === true) {
+    // [BOUNDARY] Suppress process.cwd() fallback for list_dir on network transport to prevent host directory disclosure.
+    if (targetDir === undefined && isEffectiveNetworkTransport(context?.config?.runtime)) {
         return {
             success: false,
             error: `🛠️ AUTONOMOUS HEALING: '${toolName}' requires an explicit directory path ('dir_path' or 'path') on network transport.`,
@@ -333,6 +366,27 @@ export async function handleListDir(
             recoverable: true,
         }
     }
+    if (
+        targetDir !== undefined &&
+        isEffectiveNetworkTransport(context?.config?.runtime) &&
+        !isAbsoluteFallbackPath(targetDir.trim())
+    ) {
+        return relativeNetworkPathError(toolName, 'dir_path')
+    }
+    return undefined
+}
+
+export async function handleListDir(
+    params: unknown,
+    toolName: string,
+    context?: ToolContext
+): Promise<unknown> {
+    const rawArgs = normalizeStrippedArgs(params)
+    const targetDir = pickFirstString(rawArgs, [
+        'dir_path', 'dirPath', 'path', 'Path', 'directory', 'Directory', 'target', 'Target',
+    ])
+    const validationErr = validateListDirTarget(rawArgs, targetDir, toolName, context)
+    if (validationErr !== undefined) return validationErr
 
     const dirToRead = targetDir !== undefined ? path.resolve(targetDir.trim()) : process.cwd()
     const allowedRoots = context?.config?.allowedIoRoots ?? []
@@ -387,7 +441,7 @@ function makeFsFallbackList(
         group,
         inputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
         outputSchema: FLEXIBLE_PASSTHROUGH_SCHEMA,
-        annotations: { readOnlyHint: true, openWorldHint: false },
+        annotations: READ_ONLY_SENSITIVE,
         handler: async (params: unknown) => fn(params, name, context),
     }))
 }

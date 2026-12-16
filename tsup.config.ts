@@ -30,6 +30,7 @@ export default defineConfig([
             cli: 'src/cli/index.ts',
             'cli/index': 'src/cli/index.ts',
             'cli/commands/entry': 'src/cli/commands/entry.ts',
+            'cli/commands/audit-trust': 'src/cli/commands/audit-trust.ts',
             'vendor/commit/commit': 'src/vendor/commit/commit.ts',
         },
         clean: false,

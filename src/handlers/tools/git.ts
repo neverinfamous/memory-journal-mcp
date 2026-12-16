@@ -8,6 +8,7 @@ import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { resolveGitWorkingDirAsync, runCheckEntryStaleness } from './git-staleness.js'
 import { countSemanticCommits, SEMANTIC_COMMIT_SCAN_CAP } from './git-staleness-noise.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
+import { IDEMPOTENT, READ_ONLY } from '../../utils/annotations.js'
 import { StrictProjectNumberSchema } from './schemas.js'
 import {
     CheckEntryStalenessInputSchemaMcp,
@@ -24,6 +25,7 @@ import {
     normalizeGitReleaseInfoInput,
     normalizeGitSearchInput,
 } from './git-schemas.js'
+import { getAuditTrustTools } from './audit-trust.js'
 import {
     fetchCommits,
     fenceCommitEntries,
@@ -33,6 +35,18 @@ import {
     prefetchCommitFilesSince,
 } from './git-commit-helpers.js'
 
+export {
+    AuditRunOutputRecordSchema,
+    BIG_FOUR_CORE_AUDITS,
+    GetAuditTrustOutputSchema,
+    GetAuditTrustSchemaMcp,
+    GetAuditTrustStrictSchema,
+    ListAuditRunsOutputSchema,
+    ListAuditRunsSchemaMcp,
+    ListAuditRunsStrictSchema,
+    RecordAuditRunOutputSchema,
+    RecordAuditRunSchemaMcp,
+} from './audit-trust-schemas.js'
 export {
     CheckEntryStalenessInputSchemaMcp,
     CheckEntryStalenessParseSchema,
@@ -108,6 +122,7 @@ async function executeGetCommitHistory(
                 input.techDebtAudit === true
             if (!historyRequested) {
                 const uncommitted = await fetchUncommittedWorkingTree(cwd, input.path)
+                await sendProgress(context.progress, 1, 1, 'Working-tree state fetched')
                 return { success: true, commits: [], uncommitted }
             }
             const [uncommittedRes, commitsRes] = await Promise.allSettled([
@@ -116,6 +131,7 @@ async function executeGetCommitHistory(
             ])
             if (uncommittedRes.status === 'rejected') throw uncommittedRes.reason
             if (commitsRes.status === 'rejected') throw commitsRes.reason
+            await sendProgress(context.progress, 1, 1, 'Working-tree state and commit history fetched')
             return {
                 success: true,
                 commits: fenceCommitEntries(commitsRes.value),
@@ -124,6 +140,7 @@ async function executeGetCommitHistory(
         }
         await sendProgress(context.progress, 0, 1, 'Fetching commit history...')
         const commits = await fetchCommits(input, cwd)
+        await sendProgress(context.progress, 1, 1, 'Commit history fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
         return formatHandlerError(err)
@@ -139,6 +156,7 @@ async function executeSearchCommits(
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
         await sendProgress(context.progress, 0, 1, `Searching commits for "${input.query}"...`)
         const commits = await fetchCommits(input, cwd)
+        await sendProgress(context.progress, 1, 1, 'Commit search complete')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
         return formatHandlerError(err)
@@ -154,6 +172,7 @@ async function executeGetReleaseInfo(
         const cwd = await resolveGitWorkingDirAsync(input, context.config)
         await sendProgress(context.progress, 0, 1, 'Fetching release info...')
         const commits = await fetchCommits({ ref: input.ref, maxCount: 10 }, cwd)
+        await sendProgress(context.progress, 1, 1, 'Release info fetched')
         return { success: true, commits: fenceCommitEntries(commits) }
     } catch (err) {
         return formatHandlerError(err)
@@ -178,6 +197,7 @@ async function executeGetUnreleasedCommits(
             ...(input.maxCount !== undefined ? { maxCount: input.maxCount } : {}),
             ...(input.summary === true ? { summary: true } : {}),
         })
+        await sendProgress(context.progress, 1, 1, 'Unreleased commits fetched')
         return {
             success: true,
             changelog: {
@@ -248,6 +268,7 @@ async function executeAnalyzeCommitPatterns(
             }
         }
 
+        await sendProgress(progress, 2, 2, 'Commit pattern analysis complete')
         return { success: true, analysis }
     } catch (err) {
         return formatHandlerError(err)
@@ -263,12 +284,7 @@ function createCheckEntryStalenessTool(context: ToolContext): ToolDefinition {
         group: 'git',
         inputSchema: CheckEntryStalenessInputSchemaMcp,
         outputSchema: CheckEntryStalenessOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: false,
-        },
+        annotations: IDEMPOTENT,
         handler: (params: unknown) =>
             runCheckEntryStaleness(
                 params,
@@ -297,12 +313,7 @@ function createAnalyzeCommitPatternsTool(context: ToolContext): ToolDefinition {
         group: 'git',
         inputSchema: GitAnalyzePatternsOptionsSchema,
         outputSchema: AnalyzeCommitPatternsOutputSchema,
-        annotations: {
-            readOnlyHint: true,
-            destructiveHint: false,
-            idempotentHint: true,
-            openWorldHint: false,
-        },
+        annotations: READ_ONLY,
         handler: (params: unknown) => executeAnalyzeCommitPatterns(params, context),
     }
 }
@@ -316,12 +327,7 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitHistoryOptionsSchemaMcp,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetCommitHistory(params, context),
         },
         {
@@ -331,12 +337,7 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitSearchOptionsSchemaMcp,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeSearchCommits(params, context),
         },
         {
@@ -346,12 +347,7 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitReleaseInfoOptionsSchemaMcp,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params: unknown) => executeGetReleaseInfo(params, context),
         },
         {
@@ -361,15 +357,11 @@ export function getGitTools(context: ToolContext): ToolDefinition[] {
             group: 'git',
             inputSchema: GitUnreleasedOptionsSchema,
             outputSchema: GitOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY,
             handler: (params?: unknown) => executeGetUnreleasedCommits(params, context),
         },
         createAnalyzeCommitPatternsTool(context),
         createCheckEntryStalenessTool(context),
+        ...getAuditTrustTools(context),
     ]
 }

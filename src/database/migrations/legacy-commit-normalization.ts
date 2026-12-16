@@ -196,7 +196,7 @@ function rewriteEntryTypes(db: Database, rewrites: readonly EntryTypeRewrite[]):
         seen.add(rewrite.from)
         // Backfill significance only for `architecture` (null-only via COALESCE).
         const significance =
-            rewrite.from !== null && rewrite.from.trim().toLowerCase() === 'architecture'
+            rewrite.from?.trim().toLowerCase() === 'architecture'
                 ? 'architecture'
                 : null
         if (rewrite.from === null) {

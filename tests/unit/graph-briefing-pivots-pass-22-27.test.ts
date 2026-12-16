@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
-import { callTool } from '../../src/handlers/tools/index.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
 import { disposeCodemodeResources } from '../../src/handlers/tools/codemode/singleton-state.js'
@@ -13,14 +12,12 @@ describe('Graph & Briefing Integration (Pass 22-27)', () => {
     let fixture: GraphBriefingFixture
     let db: DatabaseAdapter
     let teamDb: DatabaseAdapter
-    let runtime: ServerRuntime
     let briefingConfig: BriefingConfig
 
     beforeEach(async () => {
         fixture = await createGraphBriefingFixture()
         db = fixture.db
         teamDb = fixture.teamDb
-        runtime = fixture.runtime
         briefingConfig = fixture.briefingConfig
     })
 

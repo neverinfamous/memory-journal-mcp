@@ -60,7 +60,7 @@ describe('Swappable Embedding Model', () => {
     })
 
     it('should initialize with default model and detect dimensions', async () => {
-        const { adapter, metadataStore } = createMockDbAdapter()
+        const { adapter } = createMockDbAdapter()
         const vm = new VectorSearchManager(adapter)
         
         mockEmbedderFn.mockResolvedValue({ data: new Float32Array(384) })

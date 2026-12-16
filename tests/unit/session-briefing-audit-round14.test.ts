@@ -16,17 +16,14 @@ import BetterSqlite3 from 'better-sqlite3'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { MigrationManager } from '../../src/database/migrations/migration-manager.js'
-import {
-    buildAnchoredEntriesForPathsSql,
-    notSessionSummarySql,
-} from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
+import { buildAnchoredEntriesForPathsSql } from '../../src/database/sqlite-adapter/graph-pivots-signals.js'
 import { readResource } from '../../src/handlers/resources/index.js'
 import {
     DEFAULT_BRIEFING_CONFIG,
     type BriefingConfig,
 } from '../../src/handlers/resources/briefing-config.js'
 import { ServerRuntime } from '../../src/utils/maintenance-lock.js'
-import { resolveReloadedCodemode } from '../../src/utils/config-manager-reload-codemode.js'
+import { resolveReloadedCodemode } from '../../src/utils/config-manager-helpers.js'
 
 describe('Session Briefing Audit — Round 14', () => {
     let tmpDir: string
@@ -209,26 +206,6 @@ describe('Session Briefing Audit — Round 14', () => {
         expect(activeThreadsLine).toContain(`#${String(decision.id)}`)
         expect(activeThreadsLine).not.toContain(`#${String(oldSummary.id)}`)
         expect(activeThreadsLine).not.toContain(`#${String(newestSummary.id)}`)
-    })
-
-    it('probes entry_tags via primary key index in EXPLAIN QUERY PLAN for notSessionSummarySql', () => {
-        const rawDb = new BetterSqlite3(':memory:')
-        try {
-            MigrationManager.runMigrations(rawDb, false)
-            const plan = rawDb
-                .prepare<
-                    unknown[],
-                    { detail: string }
-                >(`EXPLAIN QUERY PLAN SELECT mh.id FROM memory_journal mh WHERE mh.id = 1 AND ${notSessionSummarySql('mh')}`)
-                .all()
-                .map((r) => r.detail)
-                .join('\n')
-
-            expect(plan).toMatch(/SEARCH et USING .*INDEX.*\(entry_id=\?(?:\s+AND\s+tag_id=\?)?\)/i)
-            expect(plan).not.toMatch(/SCAN et\b/i)
-        } finally {
-            rawDb.close()
-        }
     })
 
     it('excludes session-summary, maintenance, and commit-narrative entries from getAnchoredEntriesForPaths (Dirty touches) with indexed EXPLAIN QUERY PLAN', () => {

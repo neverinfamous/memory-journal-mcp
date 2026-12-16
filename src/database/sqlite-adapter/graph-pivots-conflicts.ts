@@ -15,12 +15,12 @@
 import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
-import { notInTagCteSql } from './graph-pivots-signals.js'
+import { BRIEFING_NOISE_TAGS_CTE_SQL, notInTagCteSql } from './graph-pivots-signals.js'
 
 /** Recency horizon (days) for unresolved `project_decision` conflict detection in session briefings. */
 export const DECISION_CONFLICT_WINDOW_DAYS = 14
 
-/** Bucket sizes keeping 3x-referenced `IN (...)` binds safely `<= 456` parameters (`< 500`). */
+/** Bucket sizes keeping 2x-referenced `IN (...)` binds safely `<= 304` parameters (`< 500`, third exclusion uses `json_each(?)`). */
 const IMPACT_IN_PARAM_BUCKETS = [1, 2, 4, 8, 16, 32, 64, 150] as const
 
 export interface DecisionConflictPair {
@@ -35,10 +35,6 @@ export interface DownstreamImpactEntry {
     relationship_type: string
     source_entry_id: number
 }
-
-const BRIEFING_NOISE_TAGS_CTE_SQL = `noise_tags AS MATERIALIZED (
-    SELECT id FROM tags WHERE LOWER(name) IN ('commit-narrative', 'session-summary')
-)`
 
 function scopeOf(workspaceId: string | undefined): { scoped: boolean; id: string } {
     const id = effectiveWorkspace(workspaceId)
@@ -77,10 +73,11 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
                AND ${notInTagCteSql('m1', 'noise_tags')}
                AND NOT EXISTS (
                    SELECT 1 FROM relationships rs1
-                   CROSS JOIN memory_journal ms1 ON ms1.id = rs1.from_entry_id AND ms1.deleted_at IS NULL${ms1Ws}
+                   CROSS JOIN memory_journal ms1 ON ms1.id = rs1.from_entry_id AND ms1.deleted_at IS NULL AND ms1.is_archived = 0 AND ms1.entry_type != 'maintenance'${ms1Ws}
                    WHERE rs1.to_entry_id = m1.id
                      AND rs1.relationship_type IN ('evolves_from', 'resolved')
                      AND rs1.from_entry_id != rs1.to_entry_id
+                     AND ${notInTagCteSql('ms1', 'noise_tags')}
                )
                AND m2.deleted_at IS NULL
                AND m2.is_archived = 0${ws2}
@@ -90,10 +87,11 @@ export function buildDecisionConflictsSql(scoped: boolean): string {
                AND ${notInTagCteSql('m2', 'noise_tags')}
                AND NOT EXISTS (
                    SELECT 1 FROM relationships rs2
-                   CROSS JOIN memory_journal ms2 ON ms2.id = rs2.from_entry_id AND ms2.deleted_at IS NULL${ms2Ws}
+                   CROSS JOIN memory_journal ms2 ON ms2.id = rs2.from_entry_id AND ms2.deleted_at IS NULL AND ms2.is_archived = 0 AND ms2.entry_type != 'maintenance'${ms2Ws}
                    WHERE rs2.to_entry_id = m2.id
                      AND rs2.relationship_type IN ('evolves_from', 'resolved')
                      AND rs2.from_entry_id != rs2.to_entry_id
+                     AND ${notInTagCteSql('ms2', 'noise_tags')}
                )
                -- [INVARIANT] rs1/rs2 already exclude any live same-workspace 'evolves_from'/'resolved'
                -- edge targeting m1 or m2, which strictly implies mutual non-existence of m1<->m2 edges.
@@ -168,7 +166,7 @@ export function queryEntryIdsByAnchorIds(
  */
 export function buildDownstreamImpactSql(placeholders: string, scoped: boolean): string {
     const depWs = scoped ? ' AND m.workspace_id = ?' : ''
-    const srcWs = scoped ? ' AND ms.workspace_id = ?' : ''
+    const srcWs = scoped ? ' AND ms.workspace_id = ?' : ' AND ms.workspace_id = m.workspace_id'
     return `WITH impacted(entry_id, relationship_type, source_entry_id) AS (
                 SELECT r.from_entry_id AS entry_id,
                        r.relationship_type AS relationship_type,

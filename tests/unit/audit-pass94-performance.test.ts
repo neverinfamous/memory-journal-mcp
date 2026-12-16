@@ -105,8 +105,9 @@ describe('Pass 94 Adversarial Performance Regressions', () => {
         const calls: string[] = []
         const mockDb = { pragma: (cmd: string) => { calls.push(cmd); return 0 } }
         applyNativePragmas(mockDb as unknown as DatabaseAdapter.Database)
-        expect(calls[0]).toBe('busy_timeout = 5000')
-        expect(calls[1]).toBe('journal_mode = WAL')
+        expect(calls[0]).toBe('trusted_schema = OFF')
+        expect(calls[1]).toBe('busy_timeout = 5000')
+        expect(calls[2]).toBe('journal_mode = WAL')
 
         const db = new DatabaseAdapter(':memory:')
         MigrationManager.runMigrations(db, false)
@@ -249,7 +250,7 @@ describe('Pass 94 Adversarial Performance Regressions', () => {
     })
 
     it('AP1-AP4: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass97 with updated gates', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const def = getPerformanceAuditPromptDefinition()
         expect(def.description).toContain('adversarial')
     })

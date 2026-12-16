@@ -1,5 +1,11 @@
 import type { CliCommandLike, ConfigResolver } from '../utils/config-resolver.js'
-import { isForbiddenProjectKey } from '../utils/project-registry-guards.js'
+import { logger } from '../utils/logger.js'
+import {
+    filterRegistryForNetworkTransport,
+    isForbiddenProjectKey,
+    mergeLiveAndDiskRegistry,
+    stripRemovedNetworkDefaultScope,
+} from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
 import { activeProjectRegistry, pairStoredScope } from '../utils/write-scope.js'
 import type { ServerOptions } from '../server/mcp-server/types.js'
@@ -7,21 +13,44 @@ import type { CatchConfig } from './server-options-groups.js'
 import {
     resolveUnconflictedDefaultProject,
     resolveUnconflictedDefaultWorkspace,
+    validateProjectRegistryObject,
 } from './server-options-parsers.js'
+
+function resolveRawDefaultProjectCandidate(resolver: ConfigResolver): {
+    raw: string | number | undefined
+    rejectBlank: boolean
+} {
+    if (resolver.isCliProvided('defaultProject')) {
+        return { raw: resolver.resolveStringOrNumber('defaultProject'), rejectBlank: true }
+    }
+    if (resolver.isCliProvided('defaultProjectNumber')) {
+        return { raw: resolver.resolveStringOrNumber('defaultProjectNumber'), rejectBlank: true }
+    }
+    const rawEnv = (resolver.env ?? process.env)['DEFAULT_PROJECT_NUMBER']
+    if (rawEnv !== undefined && rawEnv.trim() !== '') {
+        return {
+            raw: resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER'),
+            rejectBlank: false,
+        }
+    }
+    if (resolver.hasConfigFileKey('defaultProjectNumber')) {
+        const cfgPrimary = resolver.resolveStringOrNumber('defaultProjectNumber')
+        if (cfgPrimary !== undefined && cfgPrimary !== null) {
+            return { raw: cfgPrimary, rejectBlank: true }
+        }
+    }
+    if (resolver.hasConfigFileKey('defaultProject')) {
+        return { raw: resolver.resolveStringOrNumber('defaultProject'), rejectBlank: true }
+    }
+    return { raw: undefined, rejectBlank: false }
+}
 
 export function resolveDefaultProjectNumberOption(
     resolver: ConfigResolver,
     catchConfig: CatchConfig
 ): number | undefined {
-    const rejectBlank =
-        resolver.isCliProvided('defaultProject') ||
-        ((resolver.hasConfigFileKey('defaultProject') ||
-            resolver.hasConfigFileKey('defaultProjectNumber')) &&
-            (process.env['DEFAULT_PROJECT_NUMBER']?.trim() ?? '') === '')
     return catchConfig(() => {
-        const configVal = resolver.resolveStringOrNumber('defaultProjectNumber')
-        const raw =
-            resolver.resolveStringOrNumber('defaultProject', 'DEFAULT_PROJECT_NUMBER') ?? configVal
+        const { raw, rejectBlank } = resolveRawDefaultProjectCandidate(resolver)
         if (raw === undefined || raw === null) return undefined
         const str = String(raw).trim()
         if (str === '') {
@@ -52,7 +81,7 @@ function validateWorkspaceCandidate(
         if (rejectBlank) throw new Error(`Invalid ${label} '': cannot be empty or whitespace.`)
         return undefined
     }
-    if (trimmed === '*' || isForbiddenProjectKey(trimmed)) {
+    if (isForbiddenProjectKey(raw)) {
         throw new Error(`Invalid ${label} '${trimmed}': cannot be '*' or a reserved key.`)
     }
     return trimmed
@@ -70,7 +99,7 @@ function resolveWorkspaceFromCliEnvConfig(
         const cliDefWs = validateWorkspaceCandidate(resolver.resolve('defaultWorkspaceId'), 'defaultWorkspaceId', true)
         if (cliDefWs !== undefined) return cliDefWs
     }
-    const rawEnv = process.env['DEFAULT_WORKSPACE_ID']
+    const rawEnv = (resolver.env ?? process.env)['DEFAULT_WORKSPACE_ID']
     if (rawEnv !== undefined && rawEnv !== '') {
         return validateWorkspaceCandidate(rawEnv, 'DEFAULT_WORKSPACE_ID', true)
     }
@@ -102,7 +131,8 @@ function pairConfiguredScope(
     catchConfig: CatchConfig,
     defaultWorkspaceId: string | undefined,
     defaultProjectNumber: number | undefined,
-    projectRegistry: ServerOptions['projectRegistry']
+    projectRegistry: ServerOptions['projectRegistry'],
+    suppressRegistryFallback = false
 ): { defaultWorkspaceId: string | undefined; defaultProjectNumber: number | undefined } {
     if (defaultWorkspaceId === undefined || defaultProjectNumber === undefined) {
         return { defaultWorkspaceId, defaultProjectNumber }
@@ -113,7 +143,7 @@ function pairConfiguredScope(
         const paired = pairStoredScope(
             defaultWorkspaceId,
             defaultProjectNumber,
-            activeProjectRegistry(projectRegistry)
+            activeProjectRegistry(projectRegistry, suppressRegistryFallback)
         )
         nextWs = paired.workspaceId
         if (typeof paired.projectNumber === 'number') nextProj = paired.projectNumber
@@ -125,39 +155,120 @@ export function resolveConfiguredDefaultScope(
     resolver: ConfigResolver,
     command: CliCommandLike,
     catchConfig: CatchConfig,
-    projectRegistry: ServerOptions['projectRegistry']
+    projectRegistry: ServerOptions['projectRegistry'],
+    options?: {
+        unfilteredProjectRegistry?: ServerOptions['projectRegistry']
+        isHttpTransport?: boolean
+    }
 ): { defaultWorkspaceId: string | undefined; defaultProjectNumber: number | undefined } {
     const commandName = command.name()
     const allowWorkspaceAsDefault = commandName === 'serve' || commandName === 'memory-journal-mcp'
     const initialProj = resolveDefaultProjectNumberOption(resolver, catchConfig)
     const initialWs = resolveDefaultWorkspaceIdOption(resolver, catchConfig, allowWorkspaceAsDefault)
+    const isHttp = options?.isHttpTransport === true
+    const strippedInitial = isHttp
+        ? stripRemovedNetworkDefaultScope(
+              options.unfilteredProjectRegistry,
+              projectRegistry,
+              initialWs,
+              initialProj
+          )
+        : { defaultWorkspaceId: initialWs, defaultProjectNumber: initialProj }
+    const effInitialWs = strippedInitial.defaultWorkspaceId
+    const effInitialProj = strippedInitial.defaultProjectNumber
     const wsFromCli =
         resolver.isCliProvided('defaultWorkspaceId') ||
         (allowWorkspaceAsDefault && resolver.isCliProvided('workspace'))
-    const projFromCli = resolver.isCliProvided('defaultProject')
+    const projFromCli =
+        resolver.isCliProvided('defaultProject') || resolver.isCliProvided('defaultProjectNumber')
     const wsRank =
-        initialWs === undefined
+        effInitialWs === undefined
             ? 0
             : wsFromCli
               ? 3
-              : (process.env['DEFAULT_WORKSPACE_ID']?.trim() ?? '') !== ''
+              : ((resolver.env ?? process.env)['DEFAULT_WORKSPACE_ID']?.trim() ?? '') !== ''
                 ? 2
                 : 1
     const projRank =
-        initialProj === undefined
+        effInitialProj === undefined
             ? 0
             : projFromCli
               ? 3
-              : (process.env['DEFAULT_PROJECT_NUMBER']?.trim() ?? '') !== ''
+              : ((resolver.env ?? process.env)['DEFAULT_PROJECT_NUMBER']?.trim() ?? '') !== ''
                 ? 2
                 : 1
     const unconflictedWs = resolveUnconflictedDefaultWorkspace(
-        initialWs, initialProj, projectRegistry, wsRank > projRank, projRank > wsRank
+        effInitialWs, effInitialProj, projectRegistry, wsRank > projRank, projRank > wsRank
     )
     const unconflictedProj = resolveUnconflictedDefaultProject(
-        unconflictedWs, initialProj, projectRegistry, wsRank > projRank, projRank > wsRank
+        unconflictedWs, effInitialProj, projectRegistry, wsRank > projRank, projRank > wsRank
     )
-    return pairConfiguredScope(catchConfig, unconflictedWs, unconflictedProj, projectRegistry)
+    return pairConfiguredScope(catchConfig, unconflictedWs, unconflictedProj, projectRegistry, isHttp)
+}
+
+export function resolveStartupProjectRegistry(
+    resolver: ConfigResolver,
+    catchConfig: CatchConfig,
+    buildOptions: { preValidatedProjectRegistry?: ServerOptions['projectRegistry'] } | undefined,
+    envUpdates: Record<string, string>,
+    httpAllowedRoots?: readonly string[]
+): {
+    projectRegistry: ServerOptions['projectRegistry']
+    cliEnvProjectRegistry: ServerOptions['projectRegistry']
+    unfilteredProjectRegistry: ServerOptions['projectRegistry']
+} {
+    const isHttp = httpAllowedRoots !== undefined
+    const filterHttp = (
+        reg: ServerOptions['projectRegistry']
+    ): ServerOptions['projectRegistry'] =>
+        filterRegistryForNetworkTransport(reg, isHttp, httpAllowedRoots)
+    const hasCliOrEnvReg =
+        resolver.isCliProvided('projectRegistry') ||
+        ((resolver.env ?? process.env)['PROJECT_REGISTRY']?.trim() ?? '') !== ''
+    if (buildOptions?.preValidatedProjectRegistry !== undefined) {
+        const rawPre = buildOptions.preValidatedProjectRegistry
+        const filteredPre = filterHttp(rawPre)
+        if (filteredPre !== undefined) envUpdates['PROJECT_REGISTRY'] = JSON.stringify(filteredPre)
+        return {
+            projectRegistry: filteredPre,
+            cliEnvProjectRegistry: rawPre,
+            unfilteredProjectRegistry: rawPre,
+        }
+    }
+    let cliEnvRegistry: ServerOptions['projectRegistry']
+    const rawProjectRegistry = catchConfig(() => {
+        if (hasCliOrEnvReg) {
+            cliEnvRegistry = validateProjectRegistryObject(
+                resolver.resolve('projectRegistry', 'PROJECT_REGISTRY')
+            )
+            let fileReg: ServerOptions['projectRegistry']
+            if (resolver.hasConfigFileKey('projectRegistry')) {
+                try {
+                    fileReg = validateProjectRegistryObject(resolver.getConfigFileValue('projectRegistry'))
+                } catch (err) {
+                    logger.warning('Ignoring invalid projectRegistry in startup config file', {
+                        module: 'ServerOptions',
+                        error: err instanceof Error ? err.message : String(err),
+                    })
+                }
+            }
+            return cliEnvRegistry !== undefined && fileReg !== undefined
+                ? mergeLiveAndDiskRegistry(cliEnvRegistry, fileReg)
+                : (cliEnvRegistry ?? fileReg)
+        }
+        return validateProjectRegistryObject(resolver.resolve('projectRegistry', 'PROJECT_REGISTRY'))
+    }, undefined)
+    const projectRegistry = filterHttp(rawProjectRegistry)
+    if (projectRegistry !== undefined) {
+        envUpdates['PROJECT_REGISTRY'] = JSON.stringify(projectRegistry)
+    } else if (isHttp && rawProjectRegistry !== undefined) {
+        envUpdates['PROJECT_REGISTRY'] = '{}'
+    }
+    return {
+        projectRegistry,
+        cliEnvProjectRegistry: hasCliOrEnvReg ? cliEnvRegistry : undefined,
+        unfilteredProjectRegistry: rawProjectRegistry,
+    }
 }
 
 export function resolveServerHostOption(
@@ -173,11 +284,11 @@ export function resolveServerHostOption(
                 return trimmed
             }
         }
-        const rawMcpHost = process.env['MCP_HOST']
+        const rawMcpHost = (resolver.env ?? process.env)['MCP_HOST']
         if (rawMcpHost !== undefined && rawMcpHost.trim() !== '') {
             return rawMcpHost.trim()
         }
-        const rawHostEnv = process.env['HOST']
+        const rawHostEnv = (resolver.env ?? process.env)['HOST']
         if (rawHostEnv !== undefined && rawHostEnv.trim() !== '') {
             return rawHostEnv.trim()
         }
@@ -208,7 +319,7 @@ export function resolveToolFilterOption(
                 return trimmed
             }
         }
-        const rawEnv = process.env['MEMORY_JOURNAL_MCP_TOOL_FILTER']
+        const rawEnv = (resolver.env ?? process.env)['MEMORY_JOURNAL_MCP_TOOL_FILTER']
         if (rawEnv !== undefined && rawEnv !== '') {
             const trimmed = rawEnv.trim()
             if (trimmed === '') {
@@ -237,7 +348,7 @@ export function resolveOAuthJwksUriOption(resolver: ConfigResolver): string | un
             return trimmed
         }
     }
-    const rawEnv = process.env['OAUTH_JWKS_URI']
+    const rawEnv = (resolver.env ?? process.env)['OAUTH_JWKS_URI']
     if (rawEnv !== undefined && rawEnv !== '') {
         const trimmed = rawEnv.trim()
         if (trimmed === '') {
@@ -299,7 +410,7 @@ export function resolveCorsOriginsOption(resolver: ConfigResolver): string[] | u
         const cliVal = resolver.resolve('corsOrigin')
         if (cliVal !== undefined) return parseCorsOriginsValue(cliVal, '--cors-origin', false)
     }
-    const rawCorsEnv = process.env['CORS_ORIGIN']
+    const rawCorsEnv = (resolver.env ?? process.env)['CORS_ORIGIN']
     if (rawCorsEnv !== undefined && rawCorsEnv !== '') {
         return parseCorsOriginsValue(rawCorsEnv, 'CORS_ORIGIN', false)
     }
@@ -309,7 +420,7 @@ export function resolveCorsOriginsOption(resolver: ConfigResolver): string[] | u
             return parseCorsOriginsValue(cfgVal, 'corsOrigin in configuration file', true)
         }
     }
-    const rawAmbientEnv = process.env['MCP_CORS_ORIGIN']
+    const rawAmbientEnv = (resolver.env ?? process.env)['MCP_CORS_ORIGIN']
     if (rawAmbientEnv !== undefined && rawAmbientEnv !== '') {
         return parseCorsOriginsValue(rawAmbientEnv, 'MCP_CORS_ORIGIN', false)
     }

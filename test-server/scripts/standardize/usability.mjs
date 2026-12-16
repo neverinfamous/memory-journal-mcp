@@ -65,8 +65,8 @@ function syncUsabilityVerificationBlock(ctx, updatedContent, file, eol) {
     .replace(/\r?\n\s+-\s+DO NOT perform live server verification[^\r\n]*/, `${eol}2. DO NOT perform live server verification. DO NOT pause or wait for a server restart.`)
     .replace(/\r?\n4\./, `${eol}3.`);
   verifText = verifText.replace(
-    /--msg "[^"]+" --impact <0\.1-1\.0> --confidence <0\.1-1\.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path>/,
-    '--msg "test(usability): optimize tool usage" --impact 0.5 --confidence 1.0 --validation passed --journal --journal-project 5 --session-id <id> --add <path>'
+    /--msg "[^"]+" --impact <0\.1-1\.0>(?: --confidence <0\.1-1\.0>)? --validation passed --journal --journal-project 5 --session-id <id> --add <path>/,
+    '--msg "test(usability): optimize tool usage" --impact 0.5 --validation passed --journal --journal-project 5 --session-id <id> --add <path>'
   );
 
   if (!USABILITY_VERIF_RE.test(updatedContent)) {

@@ -143,10 +143,10 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
         rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
-    test('stdio initialize instructions expose canonical Active Tools (112)', () => {
+    test('stdio initialize instructions expose canonical Active Tools (115)', () => {
         const instructions = client.getInstructions() ?? ''
         expect(instructions).toContain('Essential Behaviors')
-        expect(instructions).toContain('## Active Tools (112)')
+        expect(instructions).toContain('## Active Tools (115)')
     })
 
     test('stdio pipe framing accepts 50,000-char create_entry and rejects 50,001 / 100,001 chars cleanly', async () => {
@@ -804,5 +804,56 @@ test.describe('Stdio Transport & SDK Boundary Parity', () => {
             teamEvents
         )
         expect(teamEvents.length).toBeGreaterThanOrEqual(6)
+    })
+
+    test('stdio audit-trust tools reject boundary, alias-conflict, blank-scope, and type-mismatch inputs without -32602 leakage', async () => {
+        const badCalls: Array<[string, Record<string, unknown>]> = [
+            ['record_audit_run', {}],
+            [
+                'record_audit_run',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    audit_kind: 'code-quality',
+                    kind: 'security',
+                    head_sha: 'abcdef1',
+                    pass_count: 2,
+                    outcome: 'converged',
+                },
+            ],
+            [
+                'record_audit_run',
+                {
+                    workspace_id: '   ',
+                    project_number: 5,
+                    audit_kind: 'code-quality',
+                    head_sha: 'abcdef1',
+                    pass_count: 2,
+                    outcome: 'converged',
+                },
+            ],
+            [
+                'record_audit_run',
+                {
+                    workspace_id: 'memory-journal-mcp',
+                    project_number: 5,
+                    audit_kind: 'code-quality',
+                    head_sha: 'abcdef1',
+                    pass_count: 1,
+                    outcome: 'converged',
+                },
+            ],
+            ['get_audit_trust', { workspace_id: 123 }],
+            ['get_audit_trust', { workspace_id: 'memory-journal-mcp', paths: ['../etc/passwd'] }],
+            ['list_audit_runs', { workspace_id: 'memory-journal-mcp', audit_kind: 123 }],
+            ['list_audit_runs', { workspace_id: 'memory-journal-mcp', limit: 501 }],
+        ]
+        for (const [toolName, args] of badCalls) {
+            const raw = await callToolRaw(client, toolName, args)
+            const { rawText, payload } = parseRawToolPayload(raw)
+            expect(rawText, `${toolName} leaked -32602`).not.toContain('-32602')
+            expectHandlerError(payload)
+            expect(payload['code']).toBe('VALIDATION_ERROR')
+        }
     })
 })

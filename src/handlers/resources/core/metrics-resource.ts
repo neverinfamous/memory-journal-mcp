@@ -22,7 +22,14 @@ import {
 import { fenceNonCanonicalRefOrKey } from '../../../utils/security-utils.js'
 import { sliceUntrustedInline } from '../uri-and-fencing.js'
 import { ICON_ANALYTICS } from '../../../constants/icons.js'
-import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
+import {
+    parseAllowedResourceQuery,
+    type InternalResourceDef,
+    type ResourceContext,
+    type ResourceResult,
+} from '../shared.js'
+
+const EMPTY_METRICS_QUERY_KEYS = new Set<string>()
 
 function nowIso(): string {
     return new Date().toISOString()
@@ -38,7 +45,8 @@ export const metricsSummaryResource: InternalResourceDef = {
     mimeType: 'text/plain',
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.9, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
+    handler: (uri: string, ctx: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_METRICS_QUERY_KEYS, 'memory://metrics/summary')
         const lastModified = nowIso()
         const s = ctx.runtime?.metrics.getSummary()
 
@@ -57,16 +65,16 @@ export const metricsSummaryResource: InternalResourceDef = {
             `metrics_summary:\n` +
             `  up_since: ${s.upSince}\n` +
             `  as_of: ${lastModified}\n` +
-            `  total_calls: ${s.totalCalls}\n` +
-            `  total_errors: ${s.totalErrors}\n` +
+            `  total_calls: ${String(s.totalCalls)}\n` +
+            `  total_errors: ${String(s.totalErrors)}\n` +
             `  error_rate_pct: ${errorRate}\n` +
-            `  total_duration_ms: ${s.totalDurationMs}\n` +
-            `  avg_duration_ms: ${avgDuration}\n` +
-            `  total_input_tokens: ${s.totalInputTokens}\n` +
-            `  total_output_tokens: ${s.totalOutputTokens}\n` +
-            `  total_resource_reads: ${s.totalResourceReads}\n` +
-            `  tools_called: ${Object.keys(s.toolBreakdown).length}\n` +
-            `  resources_read: ${Object.keys(s.resourceBreakdown).length}\n`
+            `  total_duration_ms: ${String(s.totalDurationMs)}\n` +
+            `  avg_duration_ms: ${String(avgDuration)}\n` +
+            `  total_input_tokens: ${String(s.totalInputTokens)}\n` +
+            `  total_output_tokens: ${String(s.totalOutputTokens)}\n` +
+            `  total_resource_reads: ${String(s.totalResourceReads)}\n` +
+            `  tools_called: ${String(Object.keys(s.toolBreakdown).length)}\n` +
+            `  resources_read: ${String(Object.keys(s.resourceBreakdown).length)}\n`
 
         return { data: text, annotations: { lastModified } }
     },
@@ -82,7 +90,8 @@ export const metricsTokensResource: InternalResourceDef = {
     mimeType: 'text/plain',
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
+    handler: (uri: string, ctx: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_METRICS_QUERY_KEYS, 'memory://metrics/tokens')
         const lastModified = nowIso()
         const breakdown = ctx.runtime?.metrics.getTokenBreakdown() ?? []
 
@@ -97,10 +106,10 @@ export const metricsTokensResource: InternalResourceDef = {
             .map(
                 (t) =>
                     `  - tool: ${fenceNonCanonicalRefOrKey(t.toolName)}\n` +
-                    `    calls: ${t.callCount}\n` +
-                    `    input_tokens: ${t.inputTokens}\n` +
-                    `    output_tokens: ${t.outputTokens}\n` +
-                    `    avg_output_tokens: ${t.avgOutputTokens}`
+                    `    calls: ${String(t.callCount)}\n` +
+                    `    input_tokens: ${String(t.inputTokens)}\n` +
+                    `    output_tokens: ${String(t.outputTokens)}\n` +
+                    `    avg_output_tokens: ${String(t.avgOutputTokens)}`
             )
             .join('\n')
 
@@ -120,7 +129,8 @@ export const metricsResourcesResource: InternalResourceDef = {
     mimeType: 'text/plain',
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
+    handler: (uri: string, ctx: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_METRICS_QUERY_KEYS, 'memory://metrics/resources')
         const lastModified = nowIso()
         const breakdown = ctx.runtime?.metrics.getResourceBreakdown() ?? []
 
@@ -139,8 +149,8 @@ export const metricsResourcesResource: InternalResourceDef = {
                     : JSON.stringify(sliceUntrustedInline(r.uri, 256, '...'))
                 return (
                     `  - uri: ${safeUri}\n` +
-                    `    read_count: ${r.readCount}\n` +
-                    `    error_count: ${r.errorCount}`
+                    `    read_count: ${String(r.readCount)}\n` +
+                    `    error_count: ${String(r.errorCount)}`
                 )
             })
             .join('\n')
@@ -160,7 +170,8 @@ export const metricsSystemResource: InternalResourceDef = {
     mimeType: 'text/plain',
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
+    handler: (uri: string, ctx: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_METRICS_QUERY_KEYS, 'memory://metrics/system')
         const lastModified = nowIso()
         const sys = ctx.runtime?.metrics.getSystemMetrics()
 
@@ -174,8 +185,8 @@ export const metricsSystemResource: InternalResourceDef = {
         const text =
             `system_metrics:\n` +
             `  up_since: ${sys.upSince}\n` +
-            `  uptime_seconds: ${sys.uptimeSeconds}\n` +
-            `  process_memory_mb: ${sys.processMemoryMb}\n` +
+            `  uptime_seconds: ${String(sys.uptimeSeconds)}\n` +
+            `  process_memory_mb: ${String(sys.processMemoryMb)}\n` +
             `  node_version: ${sys.nodeVersion}\n` +
             `  platform: ${sys.platform}\n` +
             `  as_of: ${lastModified}\n`
@@ -195,7 +206,8 @@ export const metricsUsersResource: InternalResourceDef = {
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.4, ASSISTANT_FOCUSED)),
     capabilities: { requiresAuditScope: true },
-    handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
+    handler: (uri: string, ctx: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_METRICS_QUERY_KEYS, 'memory://metrics/users')
         const lastModified = nowIso()
         const userBreakdown = ctx.runtime?.metrics.getUserBreakdown() ?? {}
         const users = Object.entries(userBreakdown)
@@ -215,7 +227,7 @@ export const metricsUsersResource: InternalResourceDef = {
         const rows = sorted
             .map(([user, count]) => {
                 const safeUser = fenceNonCanonicalRefOrKey(user)
-                return `  - user: ${safeUser}\n    calls: ${count}`
+                return `  - user: ${safeUser}\n    calls: ${String(count)}`
             })
             .join('\n')
 
@@ -235,7 +247,8 @@ export const metricsLatencyResource: InternalResourceDef = {
     mimeType: 'text/plain',
     icons: [ICON_ANALYTICS],
     annotations: withCacheHints(0, 'none', withPriority(0.6, ASSISTANT_FOCUSED)),
-    handler: (_uri: string, ctx: ResourceContext): ResourceResult => {
+    handler: (uri: string, ctx: ResourceContext): ResourceResult => {
+        parseAllowedResourceQuery(uri, EMPTY_METRICS_QUERY_KEYS, 'memory://metrics/latency')
         const lastModified = nowIso()
         const summary = ctx.runtime?.metrics.getLatencySummary() ?? []
 

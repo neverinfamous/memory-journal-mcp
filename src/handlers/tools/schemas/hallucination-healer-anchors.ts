@@ -1,5 +1,5 @@
 /**
- * Anchor field healers extracted from hallucination-healer-fields.ts.
+ * Anchor field healers.
  */
 
 import { isRecord } from '../../../utils/type-guards.js'

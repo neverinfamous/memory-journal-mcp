@@ -1,7 +1,7 @@
 import { Command, type Help, type Option } from 'commander'
 import type { ZodType } from 'zod'
 import { VERSION } from '../version.js'
-import { formatCliError } from './commands/cli-output.js'
+import { colorizeStderrError, formatCliError } from './commands/cli-output.js'
 import {
     extractCommitForwardArgs,
     normalizeCliArgv,
@@ -11,6 +11,8 @@ import {
 export { extractCommitForwardArgs, normalizeCliArgv }
 const optionGroups = new WeakMap<Option, string>()
 const commandAiInstructions = new WeakMap<Command, string>()
+const commandActiveArgv = new WeakMap<Command, readonly string[]>()
+const errorHelpInProgress = new WeakSet<Command>()
 
 interface CommandHelpJson {
     name: string
@@ -29,13 +31,22 @@ function resolveOptionGroupName(opt: Option): string {
     return name === 'help' || name === 'version' ? 'Standard Options' : 'Command Options'
 }
 
+const DECORATIVE_EMOJI_RE = /\p{Extended_Pictographic}[\uFE0F\u200D]*/gu
+
 function buildCommandTree(c: Command, helper: Help): CommandHelpJson {
     const rawAiInstructions = commandAiInstructions.get(c)
     const cleanedAiInstructions = rawAiInstructions
         ? rawAiInstructions
               .replace(/^\n*🤖 AI AGENT INSTRUCTIONS:\n*/, '')
               .split('\n')
-              .map((s) => s.trim().replace(/^- /, ''))
+              .map((s) =>
+                  s
+                      .trim()
+                      .replace(/^- /, '')
+                      .replace(DECORATIVE_EMOJI_RE, '')
+                      .replace(/\s{2,}/g, ' ')
+                      .trim()
+              )
               .filter(Boolean)
         : null
 
@@ -127,7 +138,11 @@ function formatTextHelp(cmd: Command, helper: Help): string {
 function formatProgramHelp(cmd: Command, helper: Help): string {
     let root: Command = cmd
     while (root.parent !== null) root = root.parent
-    const isJsonHelp = resolveJsonHelpFlag(process.argv, root)
+    if (errorHelpInProgress.has(root)) {
+        return formatTextHelp(cmd, helper)
+    }
+    const activeArgv = commandActiveArgv.get(root) ?? process.argv
+    const isJsonHelp = resolveJsonHelpFlag(activeArgv, root)
     if (isJsonHelp) {
         return (
             JSON.stringify({
@@ -217,13 +232,20 @@ export function withValidation<T>(
                     error: `Validation Error: ${errorMessages}`
                 });
 
-                process.stderr.write(`\x1b[31mValidation Error:\x1b[0m\n`);
+                process.stderr.write(`${colorizeStderrError('Validation Error:')}\n`);
                 err.issues.forEach((e: { path: PropertyKey[]; message: string }) => {
-                    const path = e.path.length > 0 ? e.path.map(String).join('.') + ': ' : '';
+                    const path = e.path.length > 0 ? formatCliError(e.path.map(String).join('.')) + ': ' : '';
                     process.stderr.write(`  - ${path}${formatCliError(e.message)}\n`);
                 });
                 process.stderr.write('\n');
-                command.help({ error: true });
+                let root: Command = command;
+                while (root.parent !== null) root = root.parent;
+                errorHelpInProgress.add(root);
+                try {
+                    command.help({ error: true });
+                } finally {
+                    errorHelpInProgress.delete(root);
+                }
             } else {
                 throw err;
             }
@@ -239,25 +261,25 @@ export function createProgram(): Command {
         .description('Project context management for AI-assisted development')
         .version(VERSION)
         .configureOutput({
-            // Ensure error messages strictly go to stderr to maintain stdout discipline
             writeErr: (str) => process.stderr.write(str),
             outputError: (str, write) => {
                 const redacted = formatCliError(str)
+                const activeArgv = commandActiveArgv.get(program) ?? process.argv
                 void import('../utils/issue-logger.js')
                     .then(({ logAgentIssue }) => {
                         logAgentIssue({
                             source: 'CLI',
                             action: 'commander-parsing',
-                            input: process.argv.slice(2),
+                            input: activeArgv.slice(2),
                             error: redacted.trim()
                         });
                     })
                     .catch(() => undefined);
 
                 if (redacted.includes('unknown option')) {
-                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${redacted}`)
+                    write(`${colorizeStderrError('Error:')} 🛠️ AUTONOMOUS HEALING: CLI parsing failed. Read the error below and fix your flags immediately.\n${redacted}`)
                 } else {
-                    write(`\x1b[31mError:\x1b[0m 🛠️ AUTONOMOUS HEALING: ${redacted}`)
+                    write(`${colorizeStderrError('Error:')} 🛠️ AUTONOMOUS HEALING: ${redacted}`)
                 }
             }
         })
@@ -265,6 +287,30 @@ export function createProgram(): Command {
     program.configureHelp({
         formatHelp: formatProgramHelp,
     })
+
+    const origParseAsync = program.parseAsync.bind(program)
+    program.parseAsync = async (argv?: readonly string[], parseOptions?: Parameters<Command['parseAsync']>[1]) => {
+        if (argv !== undefined) {
+            commandActiveArgv.set(program, argv)
+        }
+        try {
+            return await origParseAsync(argv, parseOptions)
+        } finally {
+            commandActiveArgv.delete(program)
+        }
+    }
+
+    const origParse = program.parse.bind(program)
+    program.parse = (argv?: readonly string[], parseOptions?: Parameters<Command['parse']>[1]) => {
+        if (argv !== undefined) {
+            commandActiveArgv.set(program, argv)
+        }
+        try {
+            return origParse(argv, parseOptions)
+        } finally {
+            commandActiveArgv.delete(program)
+        }
+    }
 
     return program
 }

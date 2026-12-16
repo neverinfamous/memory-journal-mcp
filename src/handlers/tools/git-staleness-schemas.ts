@@ -1,12 +1,10 @@
 /**
  * Entry Staleness Check Schemas & Alias Conflict Guard (`check_entry_staleness`)
- *
- * Extracted from `git-schemas.ts` to keep git schema modules below the 470-line proactive split cap.
  */
 
 import { z } from 'zod'
 import { ValidationError } from '../../types/errors.js'
-import { relaxedNumber, StrictWorkspaceIdSchema } from './schemas.js'
+import { relaxedNumber, StrictWorkspaceIdSchema } from './schemas/constants-and-primitives.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { sameWorkspaceScope, type RegistryEntry } from '../../utils/workspace-registry-match.js'
 
@@ -16,7 +14,7 @@ const strictNonBlankString = (fieldName: string, maxLen: number): z.ZodString =>
         .min(1, `${fieldName} cannot be empty or whitespace.`)
         .max(maxLen)
         .refine((v) => v.trim().length > 0, {
-            message: `${fieldName} cannot be empty or whitespace.`,
+            error: `${fieldName} cannot be empty or whitespace.`,
         })
 
 const coercedPositiveInt = z.preprocess(

@@ -298,10 +298,8 @@ vi.spyOn(process, 'exit').mockImplementation(function () {} as never)
 // ============================================================================
 
 import * as toolsModule from '../../src/handlers/tools/index.js'
-import * as resourcesModule from '../../src/handlers/resources/index.js'
-import * as promptsModule from '../../src/handlers/prompts/index.js'
 import { z } from 'zod'
-import { createServer, type ServerOptions } from '../../src/server/mcp-server/index.js'
+import { createServer } from '../../src/server/mcp-server/index.js'
 
 describe('McpServer', function () {
     beforeEach(function () {
@@ -1306,6 +1304,77 @@ describe('McpServer', function () {
             )
 
             expect(result).toBeDefined()
+        })
+
+        it('should route progress notifications through extra.mcpReq.notify when available', async function () {
+            await createServer({
+                transport: 'stdio',
+                dbPath: './.test-output/vitest/test-server.db',
+            })
+
+            const calls = mockRegisterTool.mock.calls.filter(
+                (call: unknown[]) => call[0] === 'trigger_progress'
+            ) as unknown[][]
+            expect(calls.length).toBeGreaterThan(0)
+
+            const handler = calls[0]![2] as (
+                args: Record<string, unknown>,
+                extra: Record<string, unknown>
+            ) => Promise<unknown>
+
+            const mcpReqNotify = vi.fn().mockResolvedValue(undefined)
+            const result = await handler(
+                {},
+                {
+                    mcpReq: {
+                        id: 99,
+                        method: 'tools/call',
+                        _meta: { progressToken: 'req-notify-tok' },
+                        notify: mcpReqNotify,
+                    },
+                }
+            )
+
+            expect(result).toBeDefined()
+            expect(mcpReqNotify).toHaveBeenCalled()
+            expect(mcpReqNotify).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    method: 'notifications/progress',
+                    params: expect.objectContaining({
+                        progressToken: 'req-notify-tok',
+                    }),
+                })
+            )
+        })
+
+        it('should ignore non-finite numeric progressToken in extra.mcpReq._meta', async function () {
+            await createServer({
+                transport: 'stdio',
+                dbPath: './.test-output/vitest/test-server.db',
+            })
+
+            const calls = mockRegisterTool.mock.calls.filter(
+                (call: unknown[]) => call[0] === 'trigger_progress'
+            ) as unknown[][]
+            const handler = calls[0]![2] as (
+                args: Record<string, unknown>,
+                extra: Record<string, unknown>
+            ) => Promise<unknown>
+
+            const mcpReqNotify = vi.fn().mockResolvedValue(undefined)
+            await handler(
+                {},
+                {
+                    mcpReq: {
+                        id: 100,
+                        method: 'tools/call',
+                        _meta: { progressToken: Number.NaN },
+                        notify: mcpReqNotify,
+                    },
+                }
+            )
+
+            expect(mcpReqNotify).not.toHaveBeenCalled()
         })
     })
 

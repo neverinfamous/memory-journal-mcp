@@ -13,7 +13,7 @@ import {
 } from './generic-field-aliases.js'
 import { synthesizeEntryMutationFields } from './entry-mutation-synthesis.js'
 import { CONFIG_METHODS } from './domain-tool-method-sets.js'
-import { PROJECT_REGISTRY_METHOD_NAMES } from './project-alias-helpers.js'
+import { isProjectRegistryMethodName } from './project-alias-helpers.js'
 import { GITHUB_METHODS } from './github-and-backup-interceptions.js'
 import {
     BATCH_CREATE_ENTRY_METHODS,
@@ -29,6 +29,7 @@ const GIT_METHODS = new Set([
     'get_commit_history', 'getCommitHistory', 'search_commits', 'searchCommits',
     'get_release_info', 'getReleaseInfo', 'get_unreleased_commits', 'getUnreleasedCommits',
     'analyze_commit_patterns', 'analyzeCommitPatterns', 'check_entry_staleness', 'checkEntryStaleness',
+    'record_audit_run', 'recordAuditRun', 'get_audit_trust', 'getAuditTrust', 'list_audit_runs', 'listAuditRuns',
 ])
 
 const WORKSPACE_POSITIONAL_KEYS = new Set(['workspace_id', 'workspaceId'])
@@ -199,7 +200,7 @@ function normalizePostGenericFields(methodName: string, obj: Record<string, unkn
             }
         }
         normalizeExecuteCodeAliases(obj)
-    } else if (GIT_METHODS.has(methodName)) {
+    } else if (GIT_METHODS.has(methodName) || isProjectRegistryMethodName(methodName)) {
         if (obj['repo_name'] !== undefined && obj['repo'] === undefined) {
             obj['repo'] = obj['repo_name']
             delete obj['repo_name']
@@ -267,7 +268,7 @@ export function applyGenericInterceptions(
         const allowWorkspaceHoist =
             !GIT_METHODS.has(methodName) &&
             !GITHUB_METHODS.has(methodName) &&
-            !PROJECT_REGISTRY_METHOD_NAMES.has(methodName)
+            !isProjectRegistryMethodName(methodName)
         extractMetadataContextAliases(obj, allowWorkspaceHoist)
     }
 

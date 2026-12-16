@@ -13,7 +13,7 @@ import { readNestedQuerySearch } from '../../src/codemode/worker/nested-exec-pay
 import { passMetadataFilters } from '../../src/handlers/tools/search/team-search-helpers.js'
 import { visualizeAction } from '../../src/cli/commands/visualize.js'
 import { listBoundedDirectoryEntries } from '../../src/handlers/tools/core/dummy-healing/fs-view-helpers.js'
-import { readBriefingConfigEntry as readFromBaselines } from '../../src/utils/config-manager-baselines.js'
+import { readBriefingConfigEntry as readFromBaselines } from '../../src/utils/config-manager-layers.js'
 import { readBriefingConfigEntry as readFromHelpers } from '../../src/utils/config-manager-helpers.js'
 import * as auditQueryHelpers from '../../src/audit/audit-query-helpers.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
@@ -239,7 +239,7 @@ describe('Pass 70 Audit — Schemas, Recovery, Scope Dispatch, CLI Visualize, Cy
         expect(readFromBaselines).toBe(readFromHelpers)
         expect('searchAuditFileBackward' in auditQueryHelpers).toBe(false)
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const promptDb = new DatabaseAdapter(':memory:')
         await promptDb.initialize()
         let cqText: string
@@ -252,6 +252,6 @@ describe('Pass 70 Audit — Schemas, Recovery, Scope Dispatch, CLI Visualize, Cy
         } finally {
             promptDb.close()
         }
-        expect(cqText).toContain('Prompt revision: 2026-12-10-audit-pass172')
+        expect(cqText).toContain('Prompt revision: 2026-12-15-audit-pass179')
     })
 })

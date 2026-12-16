@@ -13,8 +13,10 @@ import type { Database } from 'better-sqlite3'
 import { effectiveWorkspace } from '../workspace-scope.js'
 import { bucketInParams, SCOPED_IN_PARAM_BUCKETS } from './row-helpers.js'
 import {
+    BRIEFING_NOISE_TAGS_CTE_SQL,
     CN_TAG_CTE_SQL,
     notInTagCteSql,
+    OPEN_CAUSAL_NEIGHBORHOOD_EDGE_SQL,
     SS_TAG_CTE_SQL,
 } from './graph-pivots-signals.js'
 export {
@@ -47,6 +49,8 @@ export interface ActiveThreadRow {
     entryType: string
     content: string
     recentLinks: number
+    /** True when at least one live, non-archived, same-workspace non-narrative/summary/unmatched-maintenance entry links via `evolves_from` or `resolved`. */
+    superseded?: boolean
 }
 
 export interface RecentLinkageStats {
@@ -86,7 +90,7 @@ function scopeOf(workspaceId: string | undefined): ScopeInfo {
 
 /** SQL predicate: entry alias `alias` has at least one live (in-scope) peer. */
 function linkedPredicate(alias: string, scoped: boolean): string {
-    const peerWs = scoped ? ' AND p.workspace_id = ?' : ''
+    const peerWs = scoped ? ' AND p.workspace_id = ?' : ` AND p.workspace_id = ${alias}.workspace_id`
     return `(EXISTS (SELECT 1 FROM relationships r CROSS JOIN memory_journal p ON p.id = r.to_entry_id
                      WHERE r.from_entry_id = ${alias}.id AND r.to_entry_id != r.from_entry_id
                        AND p.deleted_at IS NULL${peerWs})
@@ -108,7 +112,7 @@ export function queryRelationshipDegrees(
     const ids = [...new Set(entryIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (ids.length === 0) return result
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const peerWs = scoped ? ' AND p.workspace_id = ?' : ''
+    const peerWs = scoped ? ' AND p.workspace_id = ?' : ' AND p.workspace_id = m.workspace_id'
     const srcWs = scoped ? ' AND m.workspace_id = ?' : ''
     const rows = db
         .prepare<unknown[], { entry_id: number; degree: number }>(
@@ -142,6 +146,19 @@ const ACTIVE_THREAD_SUPERSEDED_INBOUND_WEIGHT = '0.35'
 const ACTIVE_THREAD_PRIORITY_MULT = '1.25'
 const ACTIVE_THREAD_MAINTENANCE_MULT = '0.25'
 const ACTIVE_THREAD_MIN_PEER_WEIGHT = '0.2'
+
+const ACTIVE_THREAD_SUPERSEDED_SQL = `EXISTS (
+    SELECT 1 FROM relationships rs
+    CROSS JOIN memory_journal ms ON ms.id = rs.from_entry_id
+      AND ms.deleted_at IS NULL AND ms.is_archived = 0
+      AND ms.workspace_id = m.workspace_id
+      AND (ms.entry_type != 'maintenance' OR m.entry_type = 'maintenance')
+    WHERE rs.to_entry_id = top.entry_id
+      AND rs.relationship_type IN ('evolves_from', 'resolved')
+      AND rs.from_entry_id != rs.to_entry_id
+      AND ${notInTagCteSql('ms', 'cn_tag')}
+      AND ${notInTagCteSql('ms', 'ss_tag')}
+)`
 
 function buildActiveThreadsSql(fromWs: string, toWs: string): string {
     return `WITH ${CN_TAG_CTE_SQL},
@@ -217,7 +234,8 @@ function buildActiveThreadsSql(fromWs: string, toWs: string): string {
                  LIMIT ?
              )
              SELECT top.entry_id, m.entry_type AS entry_type, m.content AS content,
-                    top.recent_links
+                    top.recent_links,
+                    ${ACTIVE_THREAD_SUPERSEDED_SQL} AS is_superseded
              FROM top_ids top
              CROSS JOIN memory_journal m ON m.id = top.entry_id
              ORDER BY top.activity_score DESC, top.recent_links DESC, top.entry_id DESC`
@@ -237,18 +255,23 @@ export function querySupersededTargets(
     const cleanIds = [...new Set(sourceIds.filter((id) => Number.isSafeInteger(id) && id > 0))]
     if (cleanIds.length === 0) return out
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const wsClause = scoped ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?' : ''
+    const wsClause = scoped
+        ? ' AND mf.workspace_id = ? AND mt.workspace_id = ?'
+        : ' AND mt.workspace_id = mf.workspace_id'
     const wsParams = scoped ? [ws, ws] : []
     for (const { placeholders, params } of bucketInParams(cleanIds, SCOPED_IN_PARAM_BUCKETS)) {
         const rows = db
             .prepare<unknown[], { target_id: number }>(
-                `SELECT DISTINCT r.to_entry_id AS target_id
+                `WITH ${BRIEFING_NOISE_TAGS_CTE_SQL}
+                 SELECT DISTINCT r.to_entry_id AS target_id
                  FROM relationships r
-                 CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
-                 CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL
+                 CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL AND mf.is_archived = 0
+                 CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL AND mt.is_archived = 0
                  WHERE r.from_entry_id IN (${placeholders})
                    AND r.relationship_type IN ('evolves_from', 'resolved')
-                   AND r.from_entry_id != r.to_entry_id${wsClause}`
+                   AND r.from_entry_id != r.to_entry_id
+                   AND (mf.entry_type != 'maintenance' OR mt.entry_type = 'maintenance')
+                   AND ${notInTagCteSql('mf', 'noise_tags')}${wsClause}`
             )
             .all(...params, ...wsParams)
         for (const row of rows) out.add(row.target_id)
@@ -274,7 +297,7 @@ export function queryActiveThreads(
     if (!Number.isSafeInteger(limit) || limit <= 0) return []
     const { scoped, id: ws } = scopeOf(workspaceId)
     const fromWs = scoped ? ' AND mf.workspace_id = ?' : ''
-    const toWs = scoped ? ' AND mt.workspace_id = ?' : ''
+    const toWs = scoped ? ' AND mt.workspace_id = ?' : ' AND mt.workspace_id = mf.workspace_id'
     const sinceFloor = utcDateFloor(sinceIso)
     const params: unknown[] = scoped
         ? [sinceFloor, sinceIso, nowIso, ws, ws, sinceFloor, sinceIso, limit]
@@ -282,7 +305,13 @@ export function queryActiveThreads(
     const rows = db
         .prepare<
             unknown[],
-            { entry_id: number; entry_type: string; content: string; recent_links: number }
+            {
+                entry_id: number
+                entry_type: string
+                content: string
+                recent_links: number
+                is_superseded: number
+            }
         >(buildActiveThreadsSql(fromWs, toWs))
         .all(...params)
     return rows.map((r) => ({
@@ -290,6 +319,7 @@ export function queryActiveThreads(
         entryType: r.entry_type,
         content: r.content,
         recentLinks: r.recent_links,
+        ...(r.is_superseded === 1 ? { superseded: true } : {}),
     }))
 }
 
@@ -341,9 +371,7 @@ function fetchEdgeEndpointNodes(
 }
 
 function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
-    return `WITH cn_tag AS MATERIALIZED (
-                 SELECT id FROM tags WHERE LOWER(name) = 'commit-narrative'
-             ),
+    return `WITH ${CN_TAG_CTE_SQL},
              recent AS MATERIALIZED (
                  SELECT CAST(value AS INTEGER) AS id FROM json_each(?)
              ),
@@ -360,19 +388,19 @@ function buildRecentNeighborhoodEdgesSql(endpointWs: string): string {
              )
              SELECT r.from_entry_id AS from_id, r.to_entry_id AS to_id, r.relationship_type AS type
              FROM recent_rels r
-             CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL
-             CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL${endpointWs}
+             CROSS JOIN memory_journal mf ON mf.id = r.from_entry_id AND mf.deleted_at IS NULL AND mf.is_archived = 0
+             CROSS JOIN memory_journal mt ON mt.id = r.to_entry_id AND mt.deleted_at IS NULL AND mt.is_archived = 0${endpointWs}
              ORDER BY
                  CASE
-                     WHEN r.relationship_type IN ('blocked_by', 'caused', 'resolved') THEN 0
-                     WHEN NOT EXISTS (
+                     WHEN EXISTS (
                          SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.id
-                     ) OR NOT EXISTS (
+                         CROSS JOIN entry_tags et ON et.entry_id = r.from_entry_id AND et.tag_id = ct.tag_id
+                     ) AND EXISTS (
                          SELECT 1 FROM cn_tag ct
-                         CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.id
-                     ) THEN 1
-                     ELSE 2
+                         CROSS JOIN entry_tags et ON et.entry_id = r.to_entry_id AND et.tag_id = ct.tag_id
+                     ) THEN 2
+                     WHEN ${OPEN_CAUSAL_NEIGHBORHOOD_EDGE_SQL} THEN 0
+                     ELSE 1
                  END ASC,
                  r.id DESC
              LIMIT ?`
@@ -393,7 +421,9 @@ export function queryRecentNeighborhood(
         return { nodes: [], edges: [], unlinkedIds: [], recentEntries: 0 }
     }
     const { scoped, id: ws } = scopeOf(workspaceId)
-    const endpointWs = scoped ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?' : ''
+    const endpointWs = scoped
+        ? ' WHERE mf.workspace_id = ? AND mt.workspace_id = ?'
+        : ' WHERE mt.workspace_id = mf.workspace_id'
     const sinceFloor = utcDateFloor(sinceIso)
     const entryWs = scoped ? ' AND e.workspace_id = ?' : ''
     const windowRows = db

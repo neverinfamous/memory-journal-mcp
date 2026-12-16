@@ -4,7 +4,7 @@ Portable commit procedure for repositories using `memory-journal-mcp`. Pairs ato
 
 ## 1. Choose Validation Mode
 
-- **Code changes (`commit` workflow):** Run the repository's lint and typecheck gates (or full test suite for higher-risk changes) sequentially before committing, then pass `--validation passed`. If gates fail, fix first or ask the user.
+- **Code changes (`commit` workflow):** Run the repository's lint and typecheck gates (or full test suite for higher-risk changes) sequentially before committing. `--validation` defaults to `passed` and `--confidence` auto-computes from `audit_runs` + staged Git SHA-ancestry decay when omitted (`0.25` baseline/new-file fallback; `0.00` if `--validation failed`). If gates fail, fix first or ask the user.
 - **Docs/config/already-verified changes (`quickcommit` workflow):** Skip lint/typecheck and pass `--validation none` (plus `--no-history` on trivial edits unless recording a narrative).
 
 ## 2. Commit Invocation
@@ -15,8 +15,8 @@ Use the bundled `memory-journal-mcp commit` subcommand (or a repo-local wrapper 
 memory-journal-mcp commit \
   --msg "type(scope): concise subject" \
   --impact <0.0-1.0> \
-  --confidence <0.0-1.0> \
-  --validation <passed|none|failed> \
+  [--confidence <0.0-1.0>] \
+  [--validation <passed|none|failed>] \
   --add <path1> [--add <path2>] \
   [--no-history | --history "<summary>" | --history-file <path>] \
   [--journal] [--session-id <id>] [--relate <id>:<type>]
@@ -28,8 +28,8 @@ memory-journal-mcp commit \
 | --- | --- | --- |
 | `--msg`, `-m`, `--message` (or 1st positional) | Yes | Conventional Commit subject (`type(scope): subject`, <= 200 chars). |
 | `--impact <0.0-1.0>` | Yes | Blast radius score (no default). |
-| `--confidence <0.0-1.0>` | Yes | Verification rigor score (no default; `--trust` is deprecated). |
-| `--validation <passed\|none\|failed>` | Yes | Gate outcome (`pass`→`passed`, `fail`→`failed`, `skip`→`none`). |
+| `--confidence <0.0-1.0>` | Optional | Explicit verification rigor override (`--trust` is deprecated). When omitted, auto-computes pre-trailer from `audit_runs` + staged file SHA-ancestry decay (`+1` pending semantic edit on modified files, `0.25` baseline/new-file fallback, `0.00` when `--validation failed`) so `History-Confidence:` and `--journal` `trust:` match identically. |
+| `--validation <passed\|none\|failed>` | Optional | Gate outcome (default: `passed`; aliases `pass`→`passed`, `fail`→`failed`, `skip`→`none`). |
 | `--add <path>` | Recommended | Repeatable explicit paths to stage (never `--add .`, `git add .`, or `git commit -a`). |
 | `--add-file <path>` | Optional | Read newline-delimited explicit paths to stage from a file outside the repo (useful for large diffs). |
 | `--history`, `--history-file`, `--no-history` | Recommended | Narrative for `History-Entry` trailer & journal body. Write multi-line narratives to a temp file outside the repo and pass `--history-file`; pass `--no-history` on trivial commits to avoid missing-history warnings. |
@@ -45,13 +45,14 @@ memory-journal-mcp commit \
 
 ## 3. Scoring Guide
 
-Do not rubber-stamp `1.0` without full verification:
+Omit `--confidence` on standard commits so audit-driven dynamic trust (`0.25` baseline + `0.55` Big Four + `0.20` `audit_profile` SHA-ancestry freshness) scores staged files automatically. Do not rubber-stamp `1.0` without full verification:
 
 - **`--impact`**: `0.1–0.2` trivial docs/chores | `0.3–0.5` standard fixes/features | `0.6–0.8` cross-module features | `0.9–1.0` core architecture, breaking changes, or security fixes.
-- **`--confidence`**:
-  - `0.3–0.5`: Unverified, experimental, or complex changes without tests (`--validation none`).
-  - `0.6–0.8`: Standard changes verified with lint/typecheck only (`--validation passed`) or skipped E2E.
-  - `0.9–1.0`: Rigorously verified with full tests/checks (`--validation passed`) or trivial typo/doc edits.
+- **`--confidence` (when overriding manually)**:
+  - `0.00`: Failed validation (`--validation failed`) or open Critical audit findings.
+  - `0.25`: Unaudited baseline, brand-new files without covering `audit_runs`, or unverified changes (`--validation none`).
+  - `0.6–0.8`: Partial or decayed audit coverage verified with lint/typecheck/targeted tests (`--validation passed`).
+  - `0.85–1.0`: Converged multi-pass Big Four + `audit_profile` runs with passing tests/checks (`--validation passed`).
 
 ## 4. Built-In Safety Guards
 

@@ -8,7 +8,7 @@ import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
 import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef, PromptMessage } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
-import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
+import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
 import { exactRegistryKey } from '../../utils/write-scope.js'
 import { markUntrustedContent } from '../../utils/security-utils.js'
 import { z } from 'zod'
@@ -190,7 +190,7 @@ ${markUntrustedContent(params.deletedSnippet)}
    - \`entry_type: 'maintenance'\`
    - \`significance_type: 'milestone'\`
    - \`tags: ['cms', 'cms-04-rem-supervisor', 'meta-learning', 'maintenance']\`
-   - \`trust_score: 1.0\`, \`impact_score: 0.6\`, \`validation_status: 'passed'\`
+   - \`trust_score\` grounded in live \`mj.git.getAuditTrust({})\` (never hardcoded \`1.0\`), \`impact_score: 0.6\`, \`validation_status: 'passed'\`
    - Link via \`relationships: [{ targetId: <prior_cms04_id>, relationType: 'evolves_from' }, { targetId: <latest_cms02_id>, relationType: 'references' }]\` (or top-level \`evolves_from\` and \`references\` fields).
 `
 }
@@ -198,7 +198,8 @@ ${markUntrustedContent(params.deletedSnippet)}
 function handleCmsSupervisorPrompt(
     args: Record<string, string> | undefined,
     db: IDatabaseAdapter,
-    briefingConfig?: Partial<BriefingConfig>
+    briefingConfig?: Partial<BriefingConfig>,
+    runtime?: object | null
 ): { messages: PromptMessage[] } {
     const rawArgs = args ?? {}
     const lookbackRes = cmsSupervisorArgsSchema.shape.lookbackHours.safeParse(rawArgs['lookbackHours'])
@@ -215,7 +216,11 @@ function handleCmsSupervisorPrompt(
         )
     }
     const autoRestore = restoreRes.data
-    const registry = briefingConfig?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const registry = resolveEffectiveProjectRegistry(
+        briefingConfig?.projectRegistry,
+        runtime,
+        briefingConfig?.allowedIoRoots
+    )
     const mjKey = exactRegistryKey('memory-journal-mcp', registry)
     const mjProjectNumber = mjKey !== undefined ? registry?.[mjKey]?.project_number : undefined
     const supervisorProjectLabel =
@@ -288,8 +293,9 @@ export function getCmsSupervisorPromptDefinitions(): InternalPromptDef[] {
                 db: IDatabaseAdapter,
                 _teamDb?: IDatabaseAdapter,
                 _github?: unknown,
-                briefingConfig?: Partial<BriefingConfig>
-            ) => handleCmsSupervisorPrompt(args, db, briefingConfig),
+                briefingConfig?: Partial<BriefingConfig>,
+                runtime?: object | null
+            ) => handleCmsSupervisorPrompt(args, db, briefingConfig, runtime),
         },
     ]
 }

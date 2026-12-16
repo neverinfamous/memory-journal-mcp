@@ -113,7 +113,7 @@ export class HttpTransport {
 
     private readonly rateLimitMap = new Map<string, RateLimitEntry>()
     private rateLimitCleanupTimer: ReturnType<typeof setInterval> | null = null
-    private stopSessionSweep: (() => void) | null = null
+    private stopSessionSweep: (() => Promise<void>) | null = null
 
     constructor(config: HttpTransportConfig) {
         this.config = {
@@ -121,6 +121,7 @@ export class HttpTransport {
             enableRateLimit: config.enableRateLimit ?? true,
         }
         this.app = express()
+        this.app.disable?.('x-powered-by')
 
         if (this.config.trustProxy === true) {
             this.app.set('trust proxy', 'loopback')
@@ -164,8 +165,12 @@ export class HttpTransport {
             authToken,
             corsOrigins,
             this.config.oauthEnabled,
-            (msg) => logger.warning(msg, { module: 'HTTP' }),
-            (msg) => logger.error(msg, { module: 'HTTP' })
+            (msg) => {
+                logger.warning(msg, { module: 'HTTP' })
+            },
+            (msg) => {
+                logger.error(msg, { module: 'HTTP' })
+            }
         )
         const isLocalhost = isLoopbackHost(host)
         const hasAuth =
@@ -211,7 +216,7 @@ export class HttpTransport {
                 clearInterval(this.rateLimitCleanupTimer)
                 this.rateLimitCleanupTimer = null
             }
-            this.stopSessionSweep?.()
+            await this.stopSessionSweep?.().catch(() => undefined)
             this.stopSessionSweep = null
             throw error
         }
@@ -221,17 +226,32 @@ export class HttpTransport {
     private installBodyParsing(): void {
         const maxBody = this.config.maxBodySize ?? DEFAULT_MAX_BODY_BYTES
         this.app.use((req: Request, res: Response, next: NextFunction) => {
-            const contentLength = parseInt(req.headers['content-length'] ?? '0', 10)
-            if (contentLength > maxBody) {
-                res.status(413).json({
-                    jsonrpc: '2.0',
-                    error: {
-                        code: -32000,
-                        message: 'Payload Too Large: Maximum request body size exceeded',
-                    },
-                    id: null,
-                })
-                return
+            const rawContentLength = req.headers['content-length']
+            if (rawContentLength !== undefined) {
+                const trimmed = rawContentLength.trim()
+                const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN
+                if (!Number.isSafeInteger(parsed) || parsed < 0) {
+                    res.status(400).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32700,
+                            message: 'Invalid Content-Length header',
+                        },
+                        id: null,
+                    })
+                    return
+                }
+                if (parsed > maxBody) {
+                    res.status(413).json({
+                        jsonrpc: '2.0',
+                        error: {
+                            code: -32000,
+                            message: 'Payload Too Large: Maximum request body size exceeded',
+                        },
+                        id: null,
+                    })
+                    return
+                }
             }
             next()
         })
@@ -402,7 +422,12 @@ export class HttpTransport {
             clearInterval(this.rateLimitCleanupTimer)
             this.rateLimitCleanupTimer = null
         }
-        this.stopSessionSweep?.()
+        await this.stopSessionSweep?.().catch((err: unknown) => {
+            logger.error('Error closing protocol handlers', {
+                module: 'HTTP',
+                error: err instanceof Error ? err.message : String(err),
+            })
+        })
         this.stopSessionSweep = null
 
         const serversToClose = Array.from(this.activeServers)

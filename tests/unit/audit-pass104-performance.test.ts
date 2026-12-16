@@ -13,7 +13,7 @@ import { applyGithubAndBackupInterceptions } from '../../src/codemode/normalizer
 import { validateSandboxCode } from '../../src/codemode/security.js'
 import { DEFAULT_SECURITY_CONFIG } from '../../src/codemode/types.js'
 import { isFilterEffectivelyReadOnly, parseToolFilter } from '../../src/filtering/tool-filter.js'
-import { applyReloadedBriefingScope } from '../../src/utils/config-manager-reload.js'
+import { applyReloadedBriefingScope } from '../../src/utils/config-manager-helpers.js'
 import { requestContextStorage, type RequestContext } from '../../src/utils/request-context.js'
 import { clearActiveSessionProject } from '../../src/utils/workspace-resolver-session.js'
 import { callTool } from '../../src/handlers/tools/index.js'
@@ -220,7 +220,7 @@ describe('Pass 104 Adversarial Performance Remediations', () => {
     })
 
     it('AP1 & AP2: bumps AUDIT_PROMPT_REVISION to 2026-11-25-audit-pass104 and embeds Pass 104 gates', async () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const perfDef = getPerformanceAuditPromptDefinition()
         const rendered = await Promise.resolve(
             perfDef.handler(
@@ -229,6 +229,6 @@ describe('Pass 104 Adversarial Performance Remediations', () => {
             )
         )
         const text = rendered.messages[0]?.content.text ?? ''
-        expect(text).toContain('Prompt revision: 2026-12-10-audit-pass172')
+        expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
     })
 })

@@ -1,6 +1,5 @@
 /**
  * Untrusted argument snapshot helpers for nested Code Mode `executeCode` invocations.
- * Extracted from `nested-exec-scope.ts` to keep both worker modules cleanly under 500 lines.
  * Worker-thread safe (no host DB, config-file, or external npm imports).
  */
 
@@ -19,6 +18,7 @@ const NESTED_NORMALIZED_MODE_FLAGS: readonly [string, string][] = [
     ['readonly', 'readonly'],
     ['dryrun', 'dry_run'],
     ['usetestdb', 'use_test_db'],
+    ['autoversion', 'auto_version'],
 ]
 
 function nestedOptValuesDiffer(a: unknown, b: unknown): boolean {
@@ -64,7 +64,7 @@ export function mergeNestedArgAndOptions(
     for (const group of NESTED_OPT_CONFLICT_GROUPS) {
         const vals = collectDefinedGroupVals(recs, group)
         if (vals.length > 1 && vals.some((v) => nestedOptValuesDiffer(v, vals[0]))) {
-            return { error: `Conflicting nested executeCode '${group[0]}' between argument and options.` }
+            return { error: `Conflicting nested executeCode '${group[0] ?? ''}' between argument and options.` }
         }
     }
     for (const [normName, label] of NESTED_NORMALIZED_MODE_FLAGS) {
@@ -89,6 +89,7 @@ const MAX_SNAPSHOT_BYTES = 128 * 1024
 function unboxPrimitiveSafely(
     val: object
 ): { isSymbol: true } | { isSymbol: false; prim: string | number | boolean | bigint } | undefined {
+    if (!utilTypes.isBoxedPrimitive(val)) return undefined
     if (utilTypes.isStringObject(val)) return { isSymbol: false, prim: String.prototype.valueOf.call(val) }
     if (utilTypes.isNumberObject(val)) return { isSymbol: false, prim: Number.prototype.valueOf.call(val) }
     if (utilTypes.isBooleanObject(val)) return { isSymbol: false, prim: Boolean.prototype.valueOf.call(val) }
@@ -229,6 +230,15 @@ function snapshotUntrustedArg(arg: unknown): {
             remainingBytes: MAX_SNAPSHOT_BYTES,
         })
         if (special.handled) return { safeArg: special.unboxed, argRec: undefined }
+    }
+    if (Array.isArray(arg)) {
+        const snapArr = snapshotUntrustedValue(
+            arg,
+            0,
+            { remaining: MAX_SNAPSHOT_NODES, remainingBytes: MAX_SNAPSHOT_BYTES },
+            new WeakSet()
+        )
+        return { safeArg: snapArr, argRec: undefined }
     }
     if (!isPlainRecord(arg)) return { safeArg: arg, argRec: undefined }
     const snap = snapshotPlainRecord(

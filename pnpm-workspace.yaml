@@ -12,8 +12,8 @@ trustLockfile: true
 
 overrides:
   adm-zip: "^0.6.0"
-  "@hono/node-server": "2.1.11"
-  hono: "5.0.1"
+  "@hono/node-server": "^2.1.13"
+  hono: "^5.0.3"
   axios: "^1.13.6"
   diff: "9.0.0"
   onnxruntime-web: "npm:empty-npm-package@1.0.0"
@@ -25,5 +25,5 @@ overrides:
   minimatch: ">=11.0.1"
 
 minimumReleaseAgeExclude:
-  - '@hono/node-server@2.1.11'
-  - 'hono@5.0.1'
+  - '@hono/node-server@2.1.13'
+  - 'hono@5.0.3'

@@ -8,6 +8,7 @@ import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { resolveWorkspaceId } from '../../../utils/workspace-resolver.js'
 import { ErrorFieldsMixin } from '../error-fields-mixin.js'
 import { coerceIntString, relaxedNumber, StrictWorkspaceIdSchema } from '../schemas.js'
+import { WRITE } from '../../../utils/annotations.js'
 
 /**
  * [INVARIANT] When a caller supplies project_number, the target entry must belong to that
@@ -137,7 +138,7 @@ async function executeRestoreEntry(
     }
 }
 
-/** Build the `restore_entry` admin tool (extracted from `admin/core-tools.ts`). */
+/** Build the `restore_entry` admin tool. */
 export function createRestoreEntryTool(context: ToolContext): ToolDefinition {
     return {
         name: 'restore_entry',
@@ -146,12 +147,7 @@ export function createRestoreEntryTool(context: ToolContext): ToolDefinition {
         group: 'admin',
         inputSchema: RestoreEntryInputSchemaMcp,
         outputSchema: RestoreEntryOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: false,
-        },
+        annotations: WRITE,
         handler: (params: unknown) => executeRestoreEntry(params, context),
     }
 }

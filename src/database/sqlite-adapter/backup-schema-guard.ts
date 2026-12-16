@@ -26,10 +26,16 @@ interface SqliteMasterRow {
  * Verifies the incoming backup path is a regular non-symlink file of at least 512 bytes
  * and rejects plaintext SQLite headers whenever an encryption key is configured.
  */
-export function assertBackupHeaderAndCipherFormat(backupPath: string, cipherRequired: boolean): void {
-    const fd = fs.openSync(backupPath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+export async function assertBackupHeaderAndCipherFormat(
+    backupPath: string,
+    cipherRequired: boolean
+): Promise<void> {
+    const handle = await fs.promises.open(
+        backupPath,
+        fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+    )
     try {
-        const stat = fs.fstatSync(fd)
+        const stat = await handle.stat()
         if (!stat.isFile()) {
             throw new Error('Incoming backup target is not a regular file')
         }
@@ -37,7 +43,7 @@ export function assertBackupHeaderAndCipherFormat(backupPath: string, cipherRequ
             throw new Error(`Incoming backup file is truncated (${String(stat.size)} bytes)`)
         }
         const header = Buffer.alloc(16)
-        const bytesRead = fs.readSync(fd, header, 0, 16, 0)
+        const { bytesRead } = await handle.read(header, 0, 16, 0)
         if (bytesRead < 16) {
             throw new Error('Could not read SQLite file header')
         }
@@ -47,7 +53,7 @@ export function assertBackupHeaderAndCipherFormat(backupPath: string, cipherRequ
             )
         }
     } finally {
-        fs.closeSync(fd)
+        await handle.close()
     }
 }
 
@@ -271,6 +277,8 @@ export async function copyRegularFileNoFollow(sourcePath: string, destPath: stri
         )
         const buf = Buffer.allocUnsafe(65_536)
         await copyHandleChunks(srcFh, destFh, buf)
+        await destFh.close()
+        destFh = undefined
     } catch (err) {
         if (destFh !== undefined) {
             await destFh.close().catch(() => undefined)
@@ -288,7 +296,7 @@ export async function copyRegularFileNoFollow(sourcePath: string, destPath: stri
 export async function assertIncomingBackupIntact(backupPath: string): Promise<void> {
     try {
         const cipherRequired = hasSqlCipherKey()
-        assertBackupHeaderAndCipherFormat(backupPath, cipherRequired)
+        await assertBackupHeaderAndCipherFormat(backupPath, cipherRequired)
         const Database = (await import('better-sqlite3')).default
         const tempDb = new Database(backupPath, { fileMustExist: true, readonly: true })
         try {

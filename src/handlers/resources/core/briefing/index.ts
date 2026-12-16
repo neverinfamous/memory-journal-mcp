@@ -21,7 +21,7 @@ import {
 } from '../../shared.js'
 import { isFilterEffectivelyReadOnly } from '../../../../filtering/tool-filter.js'
 import type { BriefingConfig, InternalResourceDef, ResourceContext, ResourceResult } from '../../shared.js'
-import { buildGitHubSection } from './github-section.js'
+import type { buildGitHubSection } from './github-section.js'
 import {
     safeBuildJournalContext,
     buildTeamContext,
@@ -31,7 +31,7 @@ import {
 import { formatUserMessage } from './user-message.js'
 import { relativeAge } from './user-message-sections.js'
 import { buildInsightsSection } from './insights-section.js'
-import { buildBriefingSystemSummary, type SystemContext } from './system-section.js'
+import type { SystemContext } from './system-section.js'
 import {
     buildGraphPivots,
     degreeSuffix,
@@ -44,12 +44,9 @@ import {
     resolveSystemRepoPath,
 } from './scope-resolver.js'
 import { collectStaleVectorUpgradeNotice } from './vector-notice.js'
+import type { BriefingAuditAssurance } from './audit-section.js'
 import { resolveHintCodemodeAccess } from '../instructions.js'
-import {
-    createFanOutGate,
-    settleBriefingGitHubSection,
-    settleBriefingSystemSection,
-} from './fan-out.js'
+import { runBriefingFanOutAsync } from './fan-out.js'
 
 export { yieldForAsyncFanOut } from './fan-out.js'
 
@@ -229,33 +226,25 @@ function renderBriefingUserMessage(params: {
     system: SystemContext
     team: ReturnType<typeof buildTeamContext>
     insights: ReturnType<typeof buildInsightsSection>
+    auditAssurance?: BriefingAuditAssurance | undefined
 }): string {
-    const { context, config, activeGithub, journal, github, system, team, insights } = params
-    const { graphPivots, graphStats } = buildBriefingGraphSection(
-        context,
-        config,
-        journal,
-        github,
-        system
-    )
+    const { context, config, activeGithub, journal, github, system, team, insights, auditAssurance } = params
+    const { graphPivots, graphStats } = buildBriefingGraphSection(context, config, journal, github, system)
     const toolNaming = resolveBriefingToolNaming(context.filterConfig)
-    const toolHints = buildBriefingToolHints(
-        context.filterConfig,
-        resolveHintCodemodeAccess(context)
-    )
+    const toolHints = buildBriefingToolHints(context.filterConfig, resolveHintCodemodeAccess(context))
     const latestPreviews = journal.latestEntries.map(
-        (e) => `#${e.id} (${e.type})${degreeSuffix(graphPivots, e.id)}: ${e.preview}`
+        (e) => `#${String(e.id)} (${e.type})${degreeSuffix(graphPivots, e.id)}: ${e.preview}`
     )
     const teamLatestPreviews =
         config.includeTeam && team?.teamLatestEntries && team.teamLatestEntries.length > 0
-            ? team.teamLatestEntries.map((e) => `#${e.id} (${e.type}): ${e.preview}`)
+            ? team.teamLatestEntries.map((e) => `#${String(e.id)} (${e.type}): ${e.preview}`)
             : undefined
     const summaryPreviews = journal.sessionSummaries
         ? journal.sessionSummaries.map((s) => {
               const age = s.timestamp ? relativeAge(s.timestamp) : null
               const staleDays = age?.endsWith('d ago') ? Number.parseInt(age, 10) : 0
               const ageSuffix = Number.isFinite(staleDays) && staleDays >= 2 && age ? ` · ${age}` : ''
-              return `#${s.id} (${s.type})${degreeSuffix(graphPivots, s.id)}${ageSuffix}: ${s.preview}`
+              return `#${String(s.id)} (${s.type})${degreeSuffix(graphPivots, s.id)}${ageSuffix}: ${s.preview}`
           })
         : null
     const githubConfigured = resolveGithubApiConfigured(activeGithub, context.github)
@@ -298,6 +287,7 @@ function renderBriefingUserMessage(params: {
         workspaceId: journal.workspaceId ?? system.workspaceId,
         deprecationWarnings: context.runtime?.metrics?.getDeprecationWarnings() ?? [],
         ...(vectorUpgradeNotice !== undefined ? { vectorUpgradeNotice } : {}),
+        ...(auditAssurance !== undefined ? { auditAssurance } : {}),
     })
 }
 
@@ -334,14 +324,23 @@ async function buildBriefingData(
     options?: { pinSession?: boolean }
 ): Promise<ResourceResult> {
     const config = { ...DEFAULT_BRIEFING_CONFIG, ...context.briefingConfig }
-    const { hasRegistry, activeGithub, activeRepoPath, activeWorkspaceId, activeProjectNumber, unresolvedRepo } =
-        resolveBriefingScope(context, config, targetRepo, options)
+    const {
+        registry,
+        hasRegistry,
+        activeGithub,
+        activeRepoPath,
+        activeWorkspaceId,
+        activeProjectNumber,
+        unresolvedRepo,
+    } = resolveBriefingScope(context, config, targetRepo, options)
 
     if (unresolvedRepo !== undefined) {
         return buildUnresolvedRepoBriefing(context, unresolvedRepo)
     }
 
-    const journalWorkspaceId = activeWorkspaceId || config.defaultWorkspaceId?.trim() || 'default'
+    const trimmedDefaultWs = config.defaultWorkspaceId?.trim() ?? ''
+    const journalWorkspaceId =
+        activeWorkspaceId ?? (trimmedDefaultWs.length > 0 ? trimmedDefaultWs : 'default')
     const systemRepoPath = resolveSystemRepoPath(
         context,
         config,
@@ -351,54 +350,43 @@ async function buildBriefingData(
         targetRepo
     )
 
-    // [INTENT] Start network/git work first so the synchronous SQLite journal queries overlap it;
-    // the bounded gate lets cold-cache repo resolution spawn its subprocesses before SQLite blocks.
-    const gate = createFanOutGate()
-    const settledPromise = Promise.allSettled([
-        buildGitHubSection(
-            activeGithub,
-            config,
-            activeRepoPath !== undefined ? activeWorkspaceId : undefined,
-            activeGithub !== undefined ? context.runtime : undefined,
-            gate.githubStarted
-        ),
-        buildBriefingSystemSummary(
-            config,
-            context.filterConfig,
-            systemRepoPath,
-            context.resourceCount,
-            journalWorkspaceId,
-            { lite: true, onFanOutStarted: gate.systemStarted }
-        ),
-    ])
-    await gate.wait()
-    const { journal, team, insights } = buildBriefingSyncSections(
+    const { sync, github, system, auditAssurance } = await runBriefingFanOutAsync({
         context,
         config,
-        activeProjectNumber,
-        activeWorkspaceId
-    )
-    const [githubSettled, systemSettled] = await settledPromise
-    const github = settleBriefingGitHubSection(githubSettled)
-    const system = settleBriefingSystemSection(
-        systemSettled,
-        config,
+        ...(registry !== undefined ? { registry } : {}),
+        activeGithub,
+        activeRepoPath,
+        activeWorkspaceId,
+        systemRepoPath,
         journalWorkspaceId,
-        context.filterConfig
-    )
+        runSyncWork: () => {
+            const sections = buildBriefingSyncSections(
+                context,
+                config,
+                activeProjectNumber,
+                activeWorkspaceId
+            )
+            return {
+                ...sections,
+                resolvedWorkspaceId: sections.journal.workspaceId ?? journalWorkspaceId,
+            }
+        },
+    })
+
     const userMessage = renderBriefingUserMessage({
         context,
         config,
         activeGithub,
-        journal,
+        journal: sync.journal,
         github,
         system,
-        team,
-        insights,
+        team: sync.team,
+        insights: sync.insights,
+        auditAssurance,
     })
 
     return {
         data: userMessage,
-        annotations: { lastModified: journal.lastModified },
+        annotations: { lastModified: sync.journal.lastModified },
     }
 }

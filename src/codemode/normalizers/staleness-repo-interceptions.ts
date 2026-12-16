@@ -4,7 +4,10 @@ import {
     sameWorkspaceScope,
 } from '../../utils/workspace-registry-match.js'
 import { loadProjectRegistryFromConfig } from '../../utils/workspace-resolver.js'
-import { getActiveProjectRegistry } from './generic-field-aliases.js'
+import {
+    getActiveProjectRegistry,
+    hasActiveProjectRegistry,
+} from '../worker/registry-state.js'
 import { isRecord } from './shared-utils.js'
 
 const STALENESS_REPO_KEYS = ['repo', 'repo_name', 'repoName', 'repository'] as const
@@ -13,6 +16,12 @@ const STALENESS_REPO_METHODS = new Set([
     'checkEntryStaleness',
     'mark_anchors_stale',
     'markAnchorsStale',
+    'record_audit_run',
+    'recordAuditRun',
+    'get_audit_trust',
+    'getAuditTrust',
+    'list_audit_runs',
+    'listAuditRuns',
 ])
 
 function stalenessRepoErr(error: string, suggestion: string): { error: Record<string, unknown> } {
@@ -49,7 +58,9 @@ function normalizeStalenessRepoKey(
     const presentKeys = STALENESS_REPO_KEYS.filter((k) => k in obj && obj[k] !== undefined)
     if (presentKeys.length === 0) return undefined
 
-    const registry = getActiveProjectRegistry() ?? loadProjectRegistryFromConfig()
+    const registry = hasActiveProjectRegistry()
+        ? getActiveProjectRegistry()
+        : loadProjectRegistryFromConfig()
     let resolvedWs: string | undefined
     for (const key of presentKeys) {
         const rawVal = obj[key]

@@ -7,8 +7,21 @@ import { createJournalApi, getCachedSandboxSchemas, type JournalApi } from '../.
 import type { RegistryOpsConfig } from '../../../codemode/api/types.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter } from '../../../filtering/tool-filter.js'
 import { ConfigManager } from '../../../utils/config-manager.js'
+import {
+    filterRegistryForNetworkTransport,
+    isForbiddenProjectKey,
+    parseAuditMatchersRecord,
+    parseAuditProfileArray,
+} from '../../../utils/project-registry-guards.js'
 import { isRecord } from '../../../utils/type-guards.js'
-import { activeProjectRegistry } from '../../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { clearBriefingAssuranceCache } from '../../resources/core/briefing/audit-section.js'
+import {
+    applyDefaultsChange,
+    assertValidProjectedScope,
+    syncActiveSessionAfterRegistryChange,
+    syncContextScopeFromConfigManager,
+} from '../admin/project-registry-merge.js'
 import { createContextualSecureDispatcher } from './secure-dispatcher.js'
 import { getCodemodeInvocationState } from './invocation-store.js'
 
@@ -138,40 +151,80 @@ function buildFilteredTools(
     return { tools, allEnabledTools, isSandboxReadonly }
 }
 
-function toProjectRegistryMap(raw: Record<string, unknown>): Record<string, ProjectRegistryEntry> {
-    const out: Record<string, ProjectRegistryEntry> = {}
+function toProjectRegistryMap(
+    raw: Record<string, unknown>,
+    context: ToolContext
+): Record<string, ProjectRegistryEntry> {
+    const rawMap: Record<string, ProjectRegistryEntry> = {}
     for (const [key, val] of Object.entries(raw)) {
-        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+        if (isForbiddenProjectKey(key)) continue
         if (!isRecord(val)) continue
+        const auditProfile = parseAuditProfileArray(val['audit_profile'])
+        const auditMatchers = parseAuditMatchersRecord(val['audit_matchers'])
+        const projNum =
+            typeof val['project_number'] === 'number'
+                ? val['project_number']
+                : typeof val['id'] === 'number'
+                  ? val['id']
+                  : undefined
         const entry: ProjectRegistryEntry = {
             path: typeof val['path'] === 'string' ? val['path'] : '',
-            ...(typeof val['project_number'] === 'number'
-                ? { project_number: val['project_number'] }
-                : {}),
+            ...(projNum !== undefined ? { project_number: projNum } : {}),
+            ...(auditProfile !== undefined ? { audit_profile: auditProfile } : {}),
+            ...(auditMatchers !== undefined ? { audit_matchers: auditMatchers } : {}),
         }
-        out[key] = entry
+        rawMap[key] = Object.freeze(entry)
     }
-    return out
+    const filtered =
+        filterRegistryForNetworkTransport(
+            rawMap,
+            context.config?.runtime?.networkTransport === true,
+            context.config?.allowedIoRoots
+        ) ?? rawMap
+    return Object.freeze(filtered)
 }
 
 function buildRegistryOpsConfig(context: ToolContext): RegistryOpsConfig {
     const cfgMgr = context.config?.runtime?.configManager
+    const isNetwork = context.config?.runtime?.networkTransport === true
     return {
         getConfigFilePath: (): string | undefined =>
             cfgMgr instanceof ConfigManager ? cfgMgr.getConfigFilePath() : undefined,
-        onRegistryUpdate: (nextRegistry: Record<string, unknown>): void => {
+        ...(context.config?.allowedIoRoots !== undefined
+            ? { allowedIoRoots: context.config.allowedIoRoots }
+            : {}),
+        networkTransport: isNetwork,
+        findHiddenNetworkConflict: (name, projectNumber): string | undefined => {
+            if (!isNetwork || !(cfgMgr instanceof ConfigManager)) return undefined
+            const conflict = cfgMgr.findHiddenNetworkScopeConflict(name, projectNumber)
+            if (conflict === undefined) return undefined
+            return conflict.kind === 'workspace_id'
+                ? 'Project name conflicts with an existing out-of-sandbox registration.'
+                : `Project number ${String(conflict.projectNumber ?? projectNumber)} is already assigned to an out-of-sandbox registration.`
+        },
+        validateBeforeSave: (nextRegistry, diskConfig, change): void => {
+            const typed = toProjectRegistryMap(nextRegistry, context)
+            assertValidProjectedScope(context, typed, change, diskConfig)
+        },
+        onRegistryUpdate: (nextRegistry, diskConfig, change, diskDefaultsChanged): void => {
+            clearBriefingAssuranceCache()
             if (context.config === undefined) return
-            const typed = toProjectRegistryMap(nextRegistry)
+            const typed = toProjectRegistryMap(nextRegistry, context)
             context.config.projectRegistry = typed
+            applyDefaultsChange(context.config, change)
             if (context.config.briefingConfig !== undefined) {
                 context.config.briefingConfig.projectRegistry = typed
+                applyDefaultsChange(context.config.briefingConfig, change)
             }
+            syncActiveSessionAfterRegistryChange(context.config.runtime, change)
             if (cfgMgr instanceof ConfigManager) {
-                const briefingConfig = {
-                    ...cfgMgr.getConfig().briefingConfig,
-                    projectRegistry: typed,
-                }
-                cfgMgr.updateConfig({ briefingConfig }, false)
+                cfgMgr.recordExternalDiskWrite({
+                    diskConfig,
+                    visibleRegistry: typed,
+                    change,
+                    diskDefaultsChanged: diskDefaultsChanged === true,
+                })
+                syncContextScopeFromConfigManager(context.config, cfgMgr)
             }
         },
     }
@@ -225,8 +278,10 @@ export function getOrCreateCodemodeBundle(
         filtered.tools,
         contextualDispatcher,
         () =>
-            activeProjectRegistry(
-                getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry
+            resolveEffectiveProjectRegistry(
+                getCodemodeInvocationState()?.projectRegistry ?? context.config?.projectRegistry,
+                context.config?.runtime,
+                context.config?.allowedIoRoots
             ),
         buildRegistryOpsConfig(context),
         healingEnabled

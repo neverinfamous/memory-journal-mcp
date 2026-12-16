@@ -6,8 +6,14 @@ import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { ValidationError } from '../../../types/errors.js'
 import { sameScopeFieldValue } from '../../../codemode/normalizers/project-alias-helpers.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
-import { activeProjectRegistry, pairStoredScope } from '../../../utils/write-scope.js'
+import {
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    pairStoredScope,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../../utils/write-scope.js'
 import { parseCanonicalPositiveInt } from '../../../utils/safe-positive-int.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
 import { sameWorkspaceScope } from '../../../utils/workspace-registry-match.js'
 import { lookupRegistryEntry } from './session-context.js'
 import {
@@ -30,6 +36,7 @@ export interface DispatchParamContext {
     sessionId?: string | undefined
     rpcPinnedProject?: boolean | undefined
     deferSideEffects?: boolean | undefined
+    effectiveRegistry?: NonNullable<ToolContext['config']>['projectRegistry']
 }
 
 export function isDefaultWorkspaceName(value: unknown): boolean {
@@ -89,22 +96,32 @@ function normalizeWorkspaceStringField(paramsObj: Record<string, unknown>): void
         const aliasVal = paramsObj[aliasKey]
         if (aliasVal === undefined) continue
         const curWs = paramsObj['workspace_id']
-        if (curWs === undefined) {
-            paramsObj['workspace_id'] = aliasVal
+        const curBlank = isUntaintedBlankString(curWs)
+        const aliasBlank = isUntaintedBlankString(aliasVal)
+        const aliasTainted =
+            typeof aliasVal === 'string' &&
+            (aliasVal.length > MAX_WORKSPACE_ID_LENGTH || PROJECT_KEY_CONTROL_CHAR_RE.test(aliasVal))
+        const aliasValidType =
+            typeof aliasVal === 'string' || (typeof aliasVal === 'number' && Number.isFinite(aliasVal))
+        if ((curWs === undefined || (curBlank && !aliasBlank)) && aliasValidType && !aliasTainted) {
+            paramsObj['workspace_id'] =
+                typeof aliasVal === 'number' ? String(aliasVal) : aliasVal
             Reflect.deleteProperty(paramsObj, aliasKey)
-        } else if (sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
+        } else if (
+            (curBlank && aliasBlank) ||
+            (aliasValidType && !aliasTainted && sameScopeFieldValue('workspace_id', curWs, aliasVal))
+        ) {
             Reflect.deleteProperty(paramsObj, aliasKey)
         }
     }
-    if (typeof paramsObj['workspace_id'] === 'number') {
+    if (typeof paramsObj['workspace_id'] === 'number' && Number.isFinite(paramsObj['workspace_id'])) {
         paramsObj['workspace_id'] = String(paramsObj['workspace_id'])
-    } else if (typeof paramsObj['workspace_id'] === 'string') {
-        const trimmedWs = paramsObj['workspace_id'].trim()
-        if (trimmedWs === '') {
-            delete paramsObj['workspace_id']
-        } else {
-            paramsObj['workspace_id'] = trimmedWs
-        }
+    } else if (
+        typeof paramsObj['workspace_id'] === 'string' &&
+        paramsObj['workspace_id'].length <= MAX_WORKSPACE_ID_LENGTH &&
+        !PROJECT_KEY_CONTROL_CHAR_RE.test(paramsObj['workspace_id'])
+    ) {
+        paramsObj['workspace_id'] = paramsObj['workspace_id'].trim()
     }
 }
 
@@ -125,13 +142,18 @@ const SESSION_INHERITANCE_EXCLUDED_TOOLS = new Set([
 // [INVARIANT] Do not auto-inject top-level Code Mode `session_id` into tools where
 // `session_id` acts as a narrow query filter (`search_entries`, `team_search`,
 // `cross_team_search`, `check_entry_staleness`) or overwrites historical entry
-// ownership (`update_entry`, `team_update_entry`). Explicit inner `session_id`
-// values remain honored, and request-context telemetry still carries `sessionId`.
+// ownership (`update_entry`, `team_update_entry`), or as a defensive exclusion on
+// audit-trust tools (`record_audit_run` write tool, `get_audit_trust`, `list_audit_runs`,
+// whose schemas do not accept `session_id`). Explicit inner `session_id` values remain
+// honored, and request-context telemetry still carries `sessionId`.
 const SKIP_AUTO_SESSION_ID_TOOLS = new Set<string>([
     'search_entries',
     'team_search',
     'cross_team_search',
     'check_entry_staleness',
+    'record_audit_run',
+    'get_audit_trust',
+    'list_audit_runs',
     'update_entry',
     'team_update_entry',
 ])
@@ -241,6 +263,7 @@ function resolveRootScopePairing(
     if (
         !hasCrossWorkspaceTarget &&
         typeof paramsObj['workspace_id'] === 'string' &&
+        paramsObj['workspace_id'] !== '' &&
         paramsObj['workspace_id'] !== '*' &&
         checkSchemaAcceptsKey(tool.inputSchema, 'project_number')
     ) {
@@ -352,7 +375,9 @@ export async function normalizeDispatchParams(
     const finalParams = deepCamelToSnake(toolParams, 0, (key) => checkSchemaAcceptsKey(tool.inputSchema, key))
     if (!isRecord(finalParams)) return { params: finalParams }
 
-    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+    const cfg = sessionContext.config
+    const reg =
+        ctx.effectiveRegistry ?? resolveEffectiveProjectRegistry(cfg?.projectRegistry, cfg?.runtime, cfg?.allowedIoRoots)
     const isFreshFromNormalizer = consumeFreshNormalizedRecord(toolParams)
     const paramsObj =
         finalParams === toolParams && !isFreshFromNormalizer ? { ...finalParams } : finalParams
@@ -413,7 +438,9 @@ export async function normalizeDispatchParams(
             checkSchemaAcceptsKey(tool.inputSchema, 'pr_url'),
         autoPopulateGithubUrls,
     })
-    if (ctx.deferSideEffects === true) return { params: paramsObj, postRbacCheck }
-    const postErr = await postRbacCheck()
+    if (ctx.deferSideEffects === true) {
+        return { params: paramsObj, ...(postRbacCheck !== undefined ? { postRbacCheck } : {}) }
+    }
+    const postErr = postRbacCheck !== undefined ? await postRbacCheck() : undefined
     return postErr !== undefined ? { errorResult: postErr } : { params: paramsObj }
 }

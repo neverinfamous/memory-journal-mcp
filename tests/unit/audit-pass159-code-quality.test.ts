@@ -75,7 +75,7 @@ describe('Pass 159 Code-Quality Audit Fixes', () => {
     it('M3: TeamGetEntryByIdSchema accepts optional session_id for silent team fallback parity', () => {
         const parsed = TeamGetEntryByIdSchema.safeParse({ entry_id: 42, session_id: 's1' })
         expect(parsed.success).toBe(true)
-        expect(TeamGetEntryByIdSchemaMcp.shape.session_id.description).toBeTruthy()
+        expect(TeamGetEntryByIdSchemaMcp.out.shape.session_id.description).toBeTruthy()
     })
 
     it('M4: Code Mode JSON and fuzzy entry recovery preserve auto_index / autoIndex', () => {

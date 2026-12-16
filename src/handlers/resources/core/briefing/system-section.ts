@@ -122,6 +122,7 @@ interface TtlCacheEntry<T> {
 const CACHE_TTL_MS = 60_000
 /** [INVARIANT] Bound per-repo TTL caches; least-recently-used entry is evicted first. */
 const CACHE_MAX_ENTRIES = 32
+// [INVARIANT] Cached summaries stay unfenced so fenceGitHistorySummary() applies per-request 128-bit fence nonces after lookup.
 const cachedGitHistory = new Map<string, TtlCacheEntry<GitHistorySummary | null>>()
 const cachedTestHealth = new Map<string, TtlCacheEntry<TestHealth | null>>()
 const cachedCodeMapPath = new Map<string, TtlCacheEntry<string | null>>()
@@ -200,7 +201,10 @@ async function loadCachedGitHistoryAsync(
     targetPath?: string | null
 ): Promise<GitHistorySummary | null> {
     if (commitCount <= 0 || targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = `${normalizeCacheRoot(root)}::${String(commitCount)}`
     const summary = await loadWithTtlAndInFlight(cachedGitHistory, inflightGitHistory, cacheKey, async () => {
         try {
@@ -224,7 +228,10 @@ async function readReadmeBadgeChunkAsync(root: string): Promise<string> {
 
 async function loadCachedTestHealthAsync(targetPath?: string | null): Promise<TestHealth | null> {
     if (targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedTestHealth, inflightTestHealth, cacheKey, async () => {
         try {
@@ -272,7 +279,10 @@ async function loadCachedLastReleaseDaysAgoAsync(
     targetPath?: string | null
 ): Promise<number | null> {
     if (targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(
         cachedLastReleaseDaysAgo,
@@ -293,7 +303,10 @@ async function loadCachedLastReleaseDaysAgoAsync(
 
 async function loadCachedCodeMapPathAsync(targetPath?: string | null): Promise<string | null> {
     if (targetPath === null) return null
-    const root = targetPath || (await resolveProjectRootAsync())
+    const root =
+        targetPath !== undefined && targetPath.length > 0
+            ? targetPath
+            : await resolveProjectRootAsync()
     const cacheKey = normalizeCacheRoot(root)
     return loadWithTtlAndInFlight(cachedCodeMapPath, inflightCodeMapPath, cacheKey, () =>
         readCodeMapPathAsync(root).catch((error: unknown) => {

@@ -1,11 +1,11 @@
-import type { ProjectRegistryEntry } from '../types/index.js'
-import { ValidationError } from '../types/errors.js'
-
 /**
  * [BOUNDARY] Pure in-memory project registry matching and scope pairing.
  * Must remain free of filesystem, config-loader, `yaml`, and `zod` imports so
  * Code Mode workers (`dist/worker-script.js`) bundle zero external dependencies.
  */
+
+import type { ProjectRegistryEntry } from '../types/index.js'
+import { ValidationError } from '../types/errors.js'
 
 export interface ResolutionInput {
     workspace_id?: string | undefined
@@ -23,6 +23,7 @@ export interface ResolvedContext {
 export interface RegistryEntry {
     path?: string | undefined
     project_number?: number | undefined
+    audit_profile?: readonly string[] | undefined
 }
 
 export type ProjectRegistry = Record<string, Pick<ProjectRegistryEntry, 'project_number'>>
@@ -32,13 +33,28 @@ const SENTINEL_PROJECT_KEYS: readonly string[] = ['default', 'test']
 
 const FORBIDDEN_PROJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-/** Control characters and Unicode line/paragraph separators disallowed in project names and paths. */
-export const PROJECT_KEY_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+import {
+    cwdMatchesRegistryPath,
+    findBestMatchingPathEntry,
+    hasInvalidRepoPathSegments,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from './workspace-registry-paths.js'
+export {
+    cwdMatchesRegistryPath,
+    findBestMatchingPathEntry,
+    hasInvalidRepoPathSegments,
+    isUntaintedBlankString,
+    MAX_WORKSPACE_ID_LENGTH,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+}
 
-/** Return true when a workspace/registry key is empty, wildcard, control-char tainted, or a prototype pollution key. */
+/** Return true when a workspace/registry key is empty, overlong (>255), wildcard, control-char tainted, or a prototype pollution key. */
 export function isForbiddenProjectKey(key: string): boolean {
     const trimmed = key.trim()
     return (
+        key.length > MAX_WORKSPACE_ID_LENGTH ||
         trimmed === '' ||
         trimmed === '*' ||
         FORBIDDEN_PROJECT_KEYS.has(trimmed) ||
@@ -46,10 +62,9 @@ export function isForbiddenProjectKey(key: string): boolean {
     )
 }
 
-/** Trim and reject forbidden (`''`, `'*'`, prototype-pollution) default workspace IDs. */
+/** Trim and reject forbidden (`''`, `'*'`, prototype-pollution, control-char, >255) default workspace IDs. */
 export function sanitizeDefaultWorkspaceId(raw: string | undefined): string | undefined {
-    const trimmed = raw?.trim()
-    return trimmed !== undefined && !isForbiddenProjectKey(trimmed) ? trimmed : undefined
+    return raw !== undefined && !isForbiddenProjectKey(raw) ? raw.trim() : undefined
 }
 
 export const PROJECT_KEYWORD_ALIASES: Record<string, string[]> = {
@@ -291,8 +306,6 @@ export function findWorkspaceByProjectNumber(
     return matches?.[0]
 }
 
-export { cwdMatchesRegistryPath, findBestMatchingPathEntry } from './workspace-registry-paths.js'
-
 /** A named registry workspace. `*`, `default`, and blanks are not registry keys. */
 export function concreteWorkspace(workspaceId: string | undefined): string | undefined {
     if (workspaceId === undefined) return undefined
@@ -368,12 +381,19 @@ export function pairStoredScope(
     projectNumber: number | null | undefined,
     registry: ProjectRegistry | undefined
 ): { workspaceId: string | undefined; projectNumber: number | null | undefined } {
-    const concrete = persistedWorkspace(workspaceId)
-    if (concrete !== undefined && isForbiddenProjectKey(concrete)) {
-        throw new ValidationError(`Invalid workspace_id '${concrete}'.`, {
-            workspaceId: concrete,
-        })
+    if (workspaceId !== undefined && !isUntaintedBlankString(workspaceId)) {
+        const trimmedWs = workspaceId.trim()
+        if (
+            workspaceId.length > MAX_WORKSPACE_ID_LENGTH ||
+            PROJECT_KEY_CONTROL_CHAR_RE.test(workspaceId) ||
+            (trimmedWs !== '*' && isForbiddenProjectKey(workspaceId))
+        ) {
+            throw new ValidationError(`Invalid workspace_id '${trimmedWs}'.`, {
+                workspaceId,
+            })
+        }
     }
+    const concrete = persistedWorkspace(workspaceId)
     const key = concrete !== undefined ? exactRegistryKey(concrete, registry) : undefined
     const registryProject = key !== undefined ? registry?.[key]?.project_number : undefined
     const supplied = suppliedProject(projectNumber)

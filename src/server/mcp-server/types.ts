@@ -97,6 +97,7 @@ export interface ServerContext {
     github: GitHubIntegration;
     configManager: ConfigManager;
     allowedIoRoots: string[];
+    effectiveOptions?: ServerOptions | undefined;
     activeMetricsPath?: string | undefined;
     skillCatalog?: SkillCatalog | undefined;
 }

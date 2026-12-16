@@ -29,7 +29,7 @@ function parseMetricsPort(metricsPort: number | undefined): number {
     }
     const parsed = Number(trimmed);
     if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
-        throw new RangeError(`Invalid MJ_METRICS_PORT: ${parsed} (expected integer 0..65535)`);
+        throw new RangeError(`Invalid MJ_METRICS_PORT: ${String(parsed)} (expected integer 0..65535)`);
     }
     return parsed;
 }
@@ -327,7 +327,7 @@ export function startMetricsServer(
         }
         if (getErrnoCode(error) === 'EADDRINUSE') {
             logger.warning(
-                `Metrics server port ${port} is already in use; standalone metrics server disabled for this instance`,
+                `Metrics server port ${String(port)} is already in use; standalone metrics server disabled for this instance`,
                 { module: 'MetricsServer' }
             );
         } else {
@@ -340,7 +340,7 @@ export function startMetricsServer(
 
     server.listen(port, host, () => {
         if (!state.closed) {
-            logger.info(`Standalone metrics server listening on ${host}:${port}`, {
+            logger.info(`Standalone metrics server listening on ${host}:${String(port)}`, {
                 module: 'MetricsServer',
             });
         }

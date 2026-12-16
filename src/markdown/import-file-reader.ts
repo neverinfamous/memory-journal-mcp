@@ -1,5 +1,5 @@
 /**
- * File-level markdown reader for `importer.ts` (split to keep `importer.ts` concise).
+ * File-level markdown reader for `importer.ts`.
  */
 
 import { open } from 'node:fs/promises'

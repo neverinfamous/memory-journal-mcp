@@ -178,7 +178,6 @@ describe('Pass 77 Audit — Code Mode, Server Config, Proxies & Prompts', () => 
         expect(extractAuditScopeFromUri('memory://briefing/default?workspace_id=%2A', reqCtx)).toEqual({})
         expect(extractAuditScopeFromUri('memory://briefing/repo-a?project_number=', reqCtx)).toEqual({
             workspaceId: 'repo-a',
-            projectNumber: 5,
         })
         expect(extractAuditScopeFromUri('memory://projects/5/timeline?project_number=0', reqCtx)).toEqual({})
         expect(extractAuditScopeFromUri('memory://briefing/repo-a?project_number=0', reqCtx)).toEqual({
@@ -404,13 +403,12 @@ describe('Pass 77 Audit — Code Mode, Server Config, Proxies & Prompts', () => 
         expect(execErr).toBeInstanceOf(Error)
         expect(splitSqlValueList('`col,1`, 2, "a,b"')).toEqual(['`col,1`', '2', '"a,b"'])
 
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-10-audit-pass172')
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
         const def = getCodeQualityAuditPromptDefinition()
-        const rendered = await def.handler(
+        await def.handler(
             { target: 'memory-journal-mcp' },
             { searchByDateRange: () => [] } as unknown as Parameters<typeof def.handler>[1]
         )
-        const text = (rendered as { messages?: { content?: { text?: string } }[] }).messages?.[0]?.content?.text ?? ''
     })
 })

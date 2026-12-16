@@ -25,8 +25,6 @@ export {
     type TeamContext,
 } from './team-and-graph-context.js'
 
-// Journal Context
-
 /** Content preview length for briefing entry summaries */
 const PREVIEW_LENGTH = 120
 
@@ -168,7 +166,7 @@ export function safeBuildJournalContext(
             totalEntries: 0,
             latestEntries: [],
             lastModified: new Date().toISOString(),
-            workspaceId: activeWorkspaceId || config.defaultWorkspaceId || 'default',
+            workspaceId: activeWorkspaceId ?? config.defaultWorkspaceId ?? 'default',
             mirrorCandidates: [],
         }
     }
@@ -184,6 +182,20 @@ function maintenanceTagSetKey(tags: readonly string[] | undefined): string | und
     }
     if (normalized.size === 0) return undefined
     return [...normalized].sort().join('\u0000')
+}
+
+function dedupeMaintenanceEntries(entries: readonly JournalEntry[]): JournalEntry[] {
+    const out: JournalEntry[] = []
+    const seenKeys = new Set<string>()
+    for (const e of entries) {
+        const tagKey = maintenanceTagSetKey(e.tags)
+        if (tagKey !== undefined) {
+            if (seenKeys.has(tagKey)) continue
+            seenKeys.add(tagKey)
+        }
+        out.push(e)
+    }
+    return out
 }
 
 export function selectLatestBriefingEntries(
@@ -205,37 +217,38 @@ export function selectLatestBriefingEntries(
     const rawExtraSummaries = deprioritizeSummaries
         ? remaining.filter((e) => hasEntryTag(e, 'session-summary'))
         : []
-    const importantNonSummary = filterImportant(nonSummary)
+    const corePool = preferNonCommit
+        ? nonSummary.filter((e) => !hasEntryTag(e, 'commit-narrative'))
+        : nonSummary
+    const rawCommits = preferNonCommit
+        ? nonSummary.filter((e) => hasEntryTag(e, 'commit-narrative'))
+        : []
+    const importantCore = filterImportant(corePool)
     const importantExtra = rawExtraSummaries.length > 0 ? filterImportant(rawExtraSummaries) : []
-    const allSubThreshold = importantNonSummary.length === 0 && importantExtra.length === 0
-    const candidates = allSubThreshold ? nonSummary : importantNonSummary
+    const importantCommits = rawCommits.length > 0 ? filterImportant(rawCommits) : []
+    const importantCoreIds = new Set(importantCore.map((e) => e.id))
+    const rawPrimary = corePool.filter(
+        (e) => e.entryType !== 'maintenance' && e.entryType !== 'test_entry'
+    )
+    const rawMaintPool = corePool.filter((e) => e.entryType === 'maintenance')
+    const rawTest = corePool.filter((e) => e.entryType === 'test_entry')
+    const importantPrimary = rawPrimary.filter((e) => importantCoreIds.has(e.id))
+    const importantMaintPool = rawMaintPool.filter((e) => importantCoreIds.has(e.id))
+    const importantTest = rawTest.filter((e) => importantCoreIds.has(e.id))
+    const coreSubThreshold =
+        importantPrimary.length === 0 &&
+        importantMaintPool.length === 0 &&
+        importantTest.length === 0
+    const allSubThreshold =
+        coreSubThreshold && importantExtra.length === 0 && importantCommits.length === 0
+    // [INVARIANT] `primary` falls back to `rawPrimary` whenever zero `primary` candidates meet the
+    // threshold so `maintenance`, `test_entry`, `extraSummaries`, or `commits` never evict decisions/fixes.
+    const primary = importantPrimary.length > 0 ? importantPrimary : rawPrimary
+    const selectedMaint = coreSubThreshold ? rawMaintPool : importantMaintPool
+    const maintenance = preferNonCommit ? dedupeMaintenanceEntries(selectedMaint) : selectedMaint
+    const testEntries = coreSubThreshold ? rawTest : importantTest
     const extraSummaries = allSubThreshold ? rawExtraSummaries : importantExtra
-    if (!preferNonCommit) {
-        return [...candidates, ...extraSummaries].slice(0, entryCount)
-    }
-    const primary: JournalEntry[] = []
-    const maintenance: JournalEntry[] = []
-    const testEntries: JournalEntry[] = []
-    const seenMaintenanceTagKeys = new Set<string>()
-    const commits: JournalEntry[] = []
-    for (const e of candidates) {
-        if (hasEntryTag(e, 'commit-narrative')) {
-            commits.push(e)
-        } else if (e.entryType === 'maintenance') {
-            // [INTENT] Collapse repeated scheduled CMS/maintenance logs that share an identical
-            // normalized tag set so one series never crowds out other maintenance or decision rows.
-            const tagKey = maintenanceTagSetKey(e.tags)
-            if (tagKey !== undefined) {
-                if (seenMaintenanceTagKeys.has(tagKey)) continue
-                seenMaintenanceTagKeys.add(tagKey)
-            }
-            maintenance.push(e)
-        } else if (e.entryType === 'test_entry') {
-            testEntries.push(e)
-        } else {
-            primary.push(e)
-        }
-    }
+    const commits = allSubThreshold ? rawCommits : importantCommits
     return [...primary, ...maintenance, ...testEntries, ...extraSummaries, ...commits].slice(
         0,
         entryCount
@@ -276,16 +289,19 @@ function fetchCommitNarrativeBackfill(
     config: BriefingConfig,
     targetWs: string,
     projectNumber: number | null | undefined,
+    importanceThreshold: number,
     existing: readonly JournalEntry[]
 ): JournalEntry[] {
+    const backfillLimit =
+        importanceThreshold > 0 ? Math.max(config.entryCount * 3, 10) : config.entryCount
     const backfill = extractEntries(
         context.db.searchEntries('', {
-            limit: config.entryCount,
+            limit: backfillLimit,
             workspaceId: targetWs,
             ...(typeof projectNumber === 'number' ? { projectNumber } : {}),
             tags: ['commit-narrative'],
             sortBy: 'timestamp',
-            skipImportanceAttachment: true,
+            ...(importanceThreshold <= 0 ? { skipImportanceAttachment: true } : {}),
         })
     )
     if (backfill.length === 0) return [...existing]
@@ -332,6 +348,7 @@ function selectRecentWithBackfill(
             config,
             targetWs,
             projectNumber,
+            importanceThreshold,
             rawRecentEntries
         )
         if (withBackfill.length > rawRecentEntries.length) {
@@ -355,7 +372,7 @@ export function buildJournalContext(
     projectNumber?: number | null,
     activeWorkspaceId?: string
 ): JournalContext {
-    const targetWs = activeWorkspaceId || config.defaultWorkspaceId || 'default'
+    const targetWs = activeWorkspaceId ?? config.defaultWorkspaceId ?? 'default'
     const scopedProject = typeof projectNumber === 'number' ? projectNumber : undefined
     const totalEntries =
         scopedProject !== undefined

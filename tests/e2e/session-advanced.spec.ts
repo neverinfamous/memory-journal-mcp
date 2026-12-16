@@ -54,6 +54,55 @@ test.describe('Advanced Session Management', () => {
         }
     })
 
+    test('should reject a real Legacy SSE session ID on POST /mcp with cross-protocol 400', async () => {
+        const controller = new AbortController()
+        const timeout = setTimeout(() => controller.abort(), 5000)
+        try {
+            const sseRes = await fetch(getServerUrl('/sse').toString(), {
+                headers: { Accept: 'text/event-stream' },
+                signal: controller.signal,
+            })
+            expect(sseRes.status).toBe(200)
+            const reader = sseRes.body?.getReader()
+            expect(reader).toBeDefined()
+            const decoder = new TextDecoder()
+            let buffer = ''
+            let legacySessionId: string | undefined
+            while (reader !== undefined) {
+                const { value, done } = await reader.read()
+                if (done) break
+                buffer += decoder.decode(value, { stream: true })
+                const match = /data:\s*\/messages\?sessionId=([^\r\n]+)/.exec(buffer)
+                if (match?.[1] !== undefined) {
+                    legacySessionId = match[1].trim()
+                    break
+                }
+            }
+            expect(legacySessionId).toBeDefined()
+
+            const crossRes = await fetch(getServerUrl('/mcp').toString(), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json, text/event-stream',
+                    'mcp-protocol-version': '2025-03-26',
+                    'mcp-session-id': legacySessionId!,
+                },
+                body: JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: 1,
+                    method: 'ping',
+                }),
+            })
+            expect(crossRes.status).toBe(400)
+            const crossBody = (await crossRes.json()) as { error?: { message?: string } }
+            expect(crossBody.error?.message).toBe('Session belongs to a different transport protocol')
+        } finally {
+            clearTimeout(timeout)
+            controller.abort()
+        }
+    })
+
     test('should support sequential session isolation', async () => {
         // The MCP SDK server only supports one active server.connect() at a time.
         // Verify that sequential sessions each get fresh state and distinct IDs.

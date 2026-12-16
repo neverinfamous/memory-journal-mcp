@@ -94,6 +94,9 @@ export async function installHttpAuthentication(
             issuer: oauthIssuer,
             audience: oauthAudience,
             clockTolerance: config.oauthClockTolerance ?? 60,
+            ...(config.allowPlaintextLoopbackOAuth === true
+                ? { allowPlaintextLoopback: true }
+                : {}),
         })
 
         await tokenValidator.preload()

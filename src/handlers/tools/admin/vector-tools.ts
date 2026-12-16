@@ -20,6 +20,7 @@ import {
     activeProjectRegistry,
     alignedProjectFilter,
 } from '../../../utils/write-scope.js'
+import { ADMIN_IDEMPOTENT, IDEMPOTENT } from '../../../utils/annotations.js'
 
 const preprocessVectorEntryId = (val: unknown): unknown => {
     if (isRecord(val)) {
@@ -152,7 +153,7 @@ async function executeRebuildVectorIndex(
             }
         }
         const isWildcard = parsed.workspace_id?.trim() === '*'
-        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
         const wsId = isWildcard
             ? '*'
             : resolveWorkspaceId(parsed.workspace_id, parsed.project_number, context.config)
@@ -232,7 +233,7 @@ async function executeAddToVectorIndex(
             }
         }
         const isWildcard = workspace_id?.trim() === '*'
-        const registry = activeProjectRegistry(context.config?.projectRegistry)
+        const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
         const wsId = isWildcard
             ? '*'
             : resolveWorkspaceId(workspace_id, project_number, context.config)
@@ -285,12 +286,7 @@ export function getVectorTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: RebuildVectorIndexSchemaMcp,
             outputSchema: RebuildVectorIndexOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_IDEMPOTENT,
             handler: (params: unknown) => executeRebuildVectorIndex(params, context),
         },
         {
@@ -300,12 +296,7 @@ export function getVectorTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: AddToVectorIndexSchemaMcp,
             outputSchema: AddToVectorIndexOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: IDEMPOTENT,
             handler: (params: unknown) => executeAddToVectorIndex(params, context),
         },
     ];

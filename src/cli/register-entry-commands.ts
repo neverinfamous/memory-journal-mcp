@@ -1,12 +1,12 @@
+/**
+ * [BOUNDARY] Registration for the `entry` command group.
+ */
+
 import type { Command } from 'commander'
 import { addAgentInstructions, withGroup, withValidation } from './program.js'
 import { addCoreOptions, addDatabaseOptions, addOutputOptions } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
 import { ENTRY_TYPES } from '../types/entities.js'
-
-/**
- * [BOUNDARY] Registration for the `entry` command group (split from `cli/index.ts`).
- */
 
 const ENTRY_AGENT_INSTRUCTIONS = `
 🤖 AI AGENT INSTRUCTIONS:
@@ -22,21 +22,26 @@ function addEntryFieldOptions(cmd: Command): void {
         .option('--title <title>', 'Optional title (will be prepended as an H1 to content if provided, for agent compatibility)')
         .option('-t, --type <type>', ENTRY_TYPE_HELP)
         .option('--category <type>', 'Entry type (alias)')
-        .option('--significance, --significance-type <type>', 'Significance type (milestone|breakthrough|decision|architecture|lesson_learned|blocker_resolved|release|security)')
+        .option('--significance-type <type>', 'Significance type (milestone|breakthrough|decision|architecture|lesson_learned|blocker_resolved|release|security)')
+        .option('--significance <type>', 'Significance type (alias)')
         .option('--tags <tags>', 'Comma-separated tags (e.g., session-summary)')
         .option('--tag <tags>', 'Alias for --tags (Auto-healing agent hallucination)')
         .option('-p, --project <number>', 'Project number (alias)')
         .option('--project-number <number>', 'Project number')
-        .option('--trust, --trust-score <number>', 'Trust score (0.0 to 1.0)')
+        .option('--trust-score <number>', 'Trust score (0.0 to 1.0)')
+        .option('--trust <number>', 'Trust score (0.0 to 1.0) (alias)')
         .option('--confidence <number>', 'Trust score (0.0 to 1.0) (alias)')
-        .option('--impact, --impact-score <number>', 'Impact score (0.0 to 1.0)')
+        .option('--impact-score <number>', 'Impact score (0.0 to 1.0)')
+        .option('--impact <number>', 'Impact score (0.0 to 1.0) (alias)')
         .option('--validation-status <status>', 'Validation status (passed|none|failed)')
         .option('--validation <status>', 'Validation status (passed|none|failed) (alias)')
         .option('-w, --workspace <id>', 'Workspace ID')
         .option('--workspace-id <id>', 'Workspace ID (alias)')
-        .option('--session, --session-id <id>', 'Session ID')
+        .option('--session-id <id>', 'Session ID')
+        .option('--session <id>', 'Session ID (alias)')
         .option('--related-to <ids>', 'Comma-separated entry IDs to relate to')
-        .option('--rel, --relationships <json>', 'JSON string of relationships')
+        .option('--relationships <json>', 'JSON string of relationships')
+        .option('--rel <json>', 'JSON string of relationships (alias)')
         .option('--rel-file <path>', 'Load relationships JSON from a file')
         .option('--auto-context <json>', 'JSON string for auto context')
         .option('--auto-context-file <path>', 'Load auto context JSON from a file')

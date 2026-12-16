@@ -77,10 +77,13 @@ const VALID_ENTRY_FIELDS = new Set([
 
 /**
  * Handle common agent hallucination where they omit 'content' and pass arbitrary fields:
- * the extra fields are folded into a markdown `content` string (mutates `obj`).
+ * the extra fields are folded into a markdown `content` string without mutating `obj`.
  */
-function synthesizeMissingEntryContent(methodName: string, obj: Record<string, unknown>): void {
-    if (!ENTRY_CREATE_METHODS.has(methodName) || obj['content'] !== undefined) return
+function synthesizeMissingEntryContent(
+    methodName: string,
+    obj: Record<string, unknown>
+): Record<string, unknown> {
+    if (!ENTRY_CREATE_METHODS.has(methodName) || obj['content'] !== undefined) return obj
 
     let content = ''
     for (const [key, value] of Object.entries(obj)) {
@@ -96,9 +99,7 @@ function synthesizeMissingEntryContent(methodName: string, obj: Record<string, u
         content += `**${key}**\n${strValue}\n\n`
     }
     const trimmed = content.trim()
-    if (trimmed !== '') {
-        obj['content'] = trimmed
-    }
+    return trimmed !== '' ? { ...obj, content: trimmed } : obj
 }
 
 /** Map a single primitive argument onto its positional parameter name. */
@@ -143,14 +144,11 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
     if (args.length === 1) {
         const arg = args[0]
 
-        // Object arg — pass through and convert camelCase to snake_case
         if (isRecord(arg)) {
             const obj = convertKeysToSnakeCase(arg, methodName)
-            synthesizeMissingEntryContent(methodName, obj)
-            return obj
+            return synthesizeMissingEntryContent(methodName, obj)
         }
 
-        // Primitive arg (string, number, boolean) — use positional mapping
         if (typeof arg === 'string' || typeof arg === 'number' || typeof arg === 'boolean') {
             return mapPrimitiveArg(methodName, arg)
         }
@@ -177,7 +175,6 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         return result
     }
 
-    // Array mapping — map positional args to named params
     const result: Record<string, unknown> = {}
 
     for (let i = 0; i < paramMapping.length && i < args.length; i++) {
@@ -187,7 +184,6 @@ export function normalizeParams(methodName: string, args: unknown[]): unknown {
         }
     }
 
-    // Merge trailing options object
     if (args.length > paramMapping.length) {
         const lastArg = args[args.length - 1]
         if (isRecord(lastArg)) {

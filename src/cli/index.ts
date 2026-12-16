@@ -16,7 +16,7 @@ import {
     addOutputOptions
 } from './option-groups.js'
 import { lazyAction } from './lazy-action.js'
-import { formatCliError } from './commands/cli-output.js'
+import { colorizeStderrError, formatCliError } from './commands/cli-output.js'
 import type * as cliSchemas from './schemas.js'
 import { registerAdminCommands, registerProjectCommands } from './register-admin-commands.js'
 import { registerEntryCommands } from './register-entry-commands.js'
@@ -25,7 +25,6 @@ const program = createProgram()
 program
     .option('--json', 'Output help as structured JSON (agent-native)')
 
-// Setup default 'serve' command
 const serveCmd = program
     .command('serve [args...]', { isDefault: true })
     .description('Start the Memory Journal MCP Server')
@@ -33,12 +32,17 @@ const serveCmd = program
 addServerOptions(serveCmd)
 serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.serverOptionsSchema), async (argsArray: string[], options: ReturnType<typeof cliSchemas.serverOptionsSchema.parse>, cmd: Command) => {
     if (Array.isArray(argsArray) && argsArray.length > 0 && typeof argsArray[0] === 'string') {
-        process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'serve' command does not take arguments. You passed: ${argsArray.join(' ')}. If you are trying to search or run prompts, use the MCP client or the 'search' CLI command.\n`);
+        process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'serve' command does not take arguments. You passed: ${formatCliError(argsArray.join(' '))}. If you are trying to search or run prompts, use the MCP client or the 'search' CLI command.\n`);
         process.exit(1);
     }
     if (program.opts<{ json?: unknown }>().json === true) {
-        program.outputHelp();
-        return;
+        const hasServeFlags = Object.entries(options).some(([k, v]) => v !== undefined && k !== 'json');
+        if (!hasServeFlags && (!Array.isArray(argsArray) || argsArray.length === 0)) {
+            program.outputHelp();
+            return;
+        }
+        process.stderr.write(`${colorizeStderrError('Error:')} --json is only supported with --help on 'serve', not when starting the server.\n`);
+        process.exit(1);
     }
     const { serveAction } = await import('./commands/serve.js');
     await serveAction(options, cmd);
@@ -55,7 +59,6 @@ addAgentInstructions(program,
 
 registerProjectCommands(program)
 
-// Setup 'exec' command
 const execCmd = program
     .command('exec <file>')
     .description('Execute a Code Mode script locally without starting a server')
@@ -79,7 +82,6 @@ execCmd.action(withValidation(() => import('./schemas.js').then((m) => m.execOpt
 registerAdminCommands(program)
 registerEntryCommands(program)
 
-// Setup 'search' command
 const searchCmd = program
     .command('search [query]')
     .description('Search journal entries')
@@ -103,7 +105,6 @@ addAgentInstructions(searchCmd,
 )
 searchCmd.action(withValidation(() => import('./schemas.js').then((m) => m.searchOptionsSchema), lazyAction(async () => (await import('./commands/search.js')).searchAction)))
 
-// Setup 'io' command group
 const ioCmd = program
     .command('io')
     .description('Import and export tools')
@@ -151,7 +152,6 @@ addWorkspaceScopeOptions(importExternalCmd)
 addOutputOptions(importExternalCmd)
 importExternalCmd.action(withValidation(() => import('./schemas.js').then((m) => m.ioImportExternalOptionsSchema), lazyAction(async () => (await import('./commands/io.js')).importExternalAction)))
 
-// Setup 'visualize' command
 const visualizeCmd = program
     .command('visualize')
     .description('Generate Mermaid relationship graph')
@@ -171,7 +171,6 @@ addAgentInstructions(visualizeCmd,
 )
 visualizeCmd.action(withValidation(() => import('./schemas.js').then((m) => m.visualizeOptionsSchema), lazyAction(async () => (await import('./commands/visualize.js')).visualizeAction)))
 
-// Setup 'analytics' command group
 const analyticsCmd = program
     .command('analytics')
     .description('Database analytics and insights')
@@ -201,7 +200,6 @@ addDatabaseOptions(analyticsInsightsCmd)
 addWorkspaceScopeOptions(analyticsInsightsCmd)
 analyticsInsightsCmd.action(withValidation(() => import('./schemas.js').then((m) => m.analyticsOptionsSchema), lazyAction(async () => (await import('./commands/analytics.js')).analyticsInsightsAction)))
 
-// Setup alias for 'session' to 'search'
 const sessionCmd = program
     .command('session [args...]')
     .description('Search for session summaries (Alias for search "session summary")')
@@ -232,7 +230,6 @@ sessionCmd.action(withValidation(() => import('./schemas.js').then((m) => m.sear
     await searchAction(query, rest, command);
 }))
 
-// Setup 'commit' command delegating directly to the vendored commit wrapper
 let normalizedArgv: string[] = process.argv
 program
     .command('commit [args...]')
@@ -248,6 +245,6 @@ program
 normalizedArgv = normalizeCliArgv(process.argv, program)
 
 void program.parseAsync(normalizedArgv).catch((err: unknown) => {
-    process.stderr.write(`\x1b[31mError:\x1b[0m ${formatCliError(err)}\n`)
+    process.stderr.write(`${colorizeStderrError('Error:')} ${formatCliError(err)}\n`)
     process.exitCode = 1
 })

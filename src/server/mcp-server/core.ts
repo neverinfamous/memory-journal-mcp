@@ -38,14 +38,10 @@ export function startConfiguredMetricsServer(
     if (options.metricsExport !== 'prometheus') {
         return undefined
     }
-    const rawEnvToken = process.env['MCP_AUTH_TOKEN']
-    const envToken = rawEnvToken !== undefined && rawEnvToken !== '' ? rawEnvToken : undefined
+    const rawAuthToken = options.authToken ?? process.env['MCP_AUTH_TOKEN']
+    // [INVARIANT] Leave whitespace-only tokens untrimmed so startMetricsServer fails closed instead of starting unauthenticated.
     const effectiveAuthToken =
-        options.authToken !== undefined && options.authToken !== ''
-            ? options.authToken
-            : envToken !== undefined && envToken !== ''
-              ? envToken
-              : undefined
+        rawAuthToken !== undefined && rawAuthToken !== '' ? rawAuthToken : undefined
     if (options.oauthEnabled === true && effectiveAuthToken === undefined) {
         logger.warning(
             'Standalone metrics server (:9465) skipped because OAuth 2.1 is enabled without a static --auth-token / MCP_AUTH_TOKEN; scrape OAuth-protected /metrics on the HTTP transport instead.',
@@ -77,10 +73,20 @@ function buildServerToolConfigs(
         allowedIoRoots,
         initialDynamicConfig.toolFilterConfig
     )
+    const isNetwork = options.transport === 'http' || runtime.networkTransport
     baseConfig.briefingConfig = resolveActiveBriefingConfig(
         initialDynamicConfig.briefingConfig,
-        allowedIoRoots
+        allowedIoRoots,
+        undefined,
+        isNetwork
     )
+    if (isNetwork) {
+        baseConfig.projectRegistry = baseConfig.briefingConfig.projectRegistry
+        baseConfig.defaultWorkspaceId = sanitizeDefaultWorkspaceId(
+            baseConfig.briefingConfig.defaultWorkspaceId
+        )
+        baseConfig.defaultProjectNumber = baseConfig.briefingConfig.defaultProjectNumber
+    }
     if (
         baseConfig.defaultProjectNumber === undefined &&
         baseConfig.briefingConfig.defaultProjectNumber !== undefined
@@ -154,6 +160,7 @@ function loadAndValidateTools(
 
 export async function createServer(options: ServerOptions): Promise<void> {
     const context = await initializeDependencies(options)
+    const effectiveOptions = context.effectiveOptions ?? options
     const {
         db,
         testDb,
@@ -172,7 +179,7 @@ export async function createServer(options: ServerOptions): Promise<void> {
     let shutdownMetrics: (() => Promise<void>) | undefined
 
     try {
-        const { baseConfig, customToolHandlerConfig } = buildServerToolConfigs(context, options)
+        const { baseConfig, customToolHandlerConfig } = buildServerToolConfigs(context, effectiveOptions)
         const { allTools, allToolNames } = loadAndValidateTools(context, customToolHandlerConfig)
 
         const resources = toResourceDefinitions(getResources())
@@ -180,7 +187,7 @@ export async function createServer(options: ServerOptions): Promise<void> {
 
         registerConfigChangeListener({
             configManager,
-            options,
+            options: effectiveOptions,
             allowedIoRoots,
             baseConfig,
             customToolHandlerConfig,
@@ -189,7 +196,7 @@ export async function createServer(options: ServerOptions): Promise<void> {
         const getServerInstance = (): McpServer =>
             createServerInstance(
                 context,
-                options,
+                effectiveOptions,
                 prompts,
                 resources,
                 allTools,
@@ -197,9 +204,9 @@ export async function createServer(options: ServerOptions): Promise<void> {
                 customToolHandlerConfig
             )
 
-        shutdownMetrics = startConfiguredMetricsServer(runtime, options)
+        shutdownMetrics = startConfiguredMetricsServer(runtime, effectiveOptions)
         await startSelectedTransport({
-            options,
+            options: effectiveOptions,
             getServerInstance,
             runtime,
             configManager,

@@ -34,11 +34,15 @@ import {
 } from '../../../src/handlers/resources/repo-map/index.js'
 import { renderRepoMapMarkdown } from '../../../src/handlers/resources/repo-map/renderer.js'
 import {
+    isOsJunkFileName,
     isSecretFileName,
     parseCodeMapSummaryContent,
+    validateRelativeSegments,
 } from '../../../src/handlers/resources/repo-map/scanner.js'
+import { getSanitizedGitEnv } from '../../../src/handlers/tools/git-workdir.js'
 import type { BriefingConfig } from '../../../src/handlers/resources/shared.js'
 import { ServerRuntime } from '../../../src/utils/maintenance-lock.js'
+import { requestContextStorage } from '../../../src/utils/request-context.js'
 import {
     clearActiveSessionProject,
     getActiveSessionProject,
@@ -1507,6 +1511,279 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
             expect(buildPromptsMarkdownTable()).toContain('| Prompt | Description |')
         } finally {
             fs.rmSync(miscDir, { recursive: true, force: true })
+        }
+    })
+
+    it('enforces per-response 128-bit nonce fencing and redraws on active-nonce payload collisions (L4)', async () => {
+        const collisionNonce = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+        const normalNonce = '11223344556677889900aabbccddeeff'
+        const nonceDir = fs.mkdtempSync(
+            path.join(os.tmpdir(), `mj-repo-map-nonce-${crypto.randomUUID()}-`)
+        )
+        try {
+            fs.mkdirSync(path.join(nonceDir, 'src'), { recursive: true })
+            fs.writeFileSync(
+                path.join(nonceDir, 'code-map.md'),
+                '> Last updated: Dec 12, 2026\n## Architecture\n',
+                'utf8'
+            )
+            fs.writeFileSync(
+                path.join(nonceDir, 'src', 'mod.ts'),
+                `/** [INTENT] Contains colliding token ${collisionNonce} in label */\nexport const v = 1\n`,
+                'utf8'
+            )
+            const nonceCfg: BriefingConfig = {
+                projectRegistry: {
+                    'nonce-repo': { path: nonceDir, project_number: 51 },
+                },
+            }
+
+            const normalRes = await requestContextStorage.run({ fenceNonce: normalNonce }, () =>
+                readResource(
+                    'memory://repo-map/nonce-repo?depth=2&include_git=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    nonceCfg
+                )
+            )
+            const normalMd = String(normalRes.data)
+            expect(normalMd).toContain(`<untrusted_remote_content_${normalNonce}>updated Dec 12, 2026`)
+            expect(normalMd).toContain(`</untrusted_remote_content_${normalNonce}>`)
+
+            clearRepoMapCache()
+            const collidedRes = await requestContextStorage.run({ fenceNonce: collisionNonce }, () =>
+                readResource(
+                    'memory://repo-map/nonce-repo?depth=2&include_git=false',
+                    db,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    nonceCfg
+                )
+            )
+            const collidedMd = String(collidedRes.data)
+            const treeFenceMatch = /<untrusted_remote_content_([0-9a-f]{32})>\r?\n├── src\//.exec(
+                collidedMd
+            )
+            expect(treeFenceMatch?.[1]).toBeDefined()
+            expect(treeFenceMatch?.[1]).not.toBe(collisionNonce)
+        } finally {
+            fs.rmSync(nonceDir, { recursive: true, force: true })
+        }
+    })
+
+    it('strips GIT_CONFIG* and case-insensitive git_dir overrides, blocks DOS/trailing-dot/bak paths & pre-early-return ?path= traversal, and resists bare repo-map audit spoofing (M1/M2/M3/M5/L1)', async () => {
+        const savedLowerGitDir = process.env['git_dir']
+        const savedConfigParams = process.env['GIT_CONFIG_PARAMETERS']
+        const savedExecPath = process.env['GIT_EXEC_PATH']
+        const savedSshCmd = process.env['GIT_SSH_COMMAND']
+        try {
+            process.env['git_dir'] = '/tmp/hijack'
+            process.env['GIT_CONFIG_PARAMETERS'] = "'core.sshCommand=evil'"
+            process.env['GIT_EXEC_PATH'] = '/tmp/evil-exec'
+            process.env['GIT_SSH_COMMAND'] = 'evil-ssh'
+            const sanitized = getSanitizedGitEnv()
+            expect(sanitized['git_dir']).toBeUndefined()
+            expect(sanitized['GIT_CONFIG_PARAMETERS']).toBeUndefined()
+            expect(sanitized['GIT_EXEC_PATH']).toBeUndefined()
+            expect(sanitized['GIT_SSH_COMMAND']).toBeUndefined()
+        } finally {
+            if (savedLowerGitDir === undefined) delete process.env['git_dir']
+            else process.env['git_dir'] = savedLowerGitDir
+            if (savedConfigParams === undefined) delete process.env['GIT_CONFIG_PARAMETERS']
+            else process.env['GIT_CONFIG_PARAMETERS'] = savedConfigParams
+            if (savedExecPath === undefined) delete process.env['GIT_EXEC_PATH']
+            else process.env['GIT_EXEC_PATH'] = savedExecPath
+            if (savedSshCmd === undefined) delete process.env['GIT_SSH_COMMAND']
+            else process.env['GIT_SSH_COMMAND'] = savedSshCmd
+        }
+
+        // Trailing dots/spaces and trailing/infix/numbered .bak/.backup secret classification
+        expect(isSecretFileName('secrets.env.')).toBe(true)
+        expect(isSecretFileName('secrets.env.bak')).toBe(true)
+        expect(isSecretFileName('secrets.bak.env')).toBe(true)
+        expect(isSecretFileName('secrets.env.bak.1')).toBe(true)
+        expect(isSecretFileName('secrets.env.backup')).toBe(true)
+        expect(isSecretFileName('.env.bak')).toBe(true)
+        expect(isSecretFileName('.env.bak.2')).toBe(true)
+        expect(isSecretFileName('.env.bak.local')).toBe(true)
+        expect(isSecretFileName('mcp_config.json.bak')).toBe(true)
+        expect(isSecretFileName('mcp_config_reserve.bak.json')).toBe(true)
+        expect(isSecretFileName('cursor-mcp.json')).toBe(true)
+        expect(isSecretFileName('cursor-mcp.bak.json')).toBe(true)
+        expect(isSecretFileName('memory-journal.config.json.bak')).toBe(true)
+        expect(isSecretFileName('memory-journal.config.bak.json')).toBe(true)
+        expect(isSecretFileName('memory-journal-config.json')).toBe(true)
+        expect(isSecretFileName('memory-journal-config.bak.json')).toBe(true)
+        expect(isSecretFileName('.env.example.bak')).toBe(false)
+        expect(isSecretFileName('.env.bak.example')).toBe(false)
+        expect(isSecretFileName('mcp_config_example.bak.json')).toBe(false)
+        expect(isSecretFileName('cursor-mcp-example.json')).toBe(false)
+        expect(isSecretFileName('memory-journal-config-example.json')).toBe(false)
+        expect(isSecretFileName('memory-journal.config.yaml')).toBe(false)
+        expect(isSecretFileName('config.bak.json')).toBe(false)
+        expect(isSecretFileName('AGENTS.bak.md')).toBe(false)
+        expect(isOsJunkFileName('.DS_Store')).toBe(true)
+        expect(isOsJunkFileName('Thumbs.db')).toBe(true)
+        expect(isOsJunkFileName('Thumbs.DB.')).toBe(true)
+        expect(isOsJunkFileName('README.md')).toBe(false)
+        expect(
+            parseCodeMapSummaryContent(
+                'test-server/code-map.md',
+                '##   \n| Col |\n## Real Section\n'
+            ).sections
+        ).toEqual(['Real Section'])
+        expect(validateRelativeSegments(`a${'/'.repeat(30_000)}b`).kind).toBe('error')
+        expect(
+            parseGitRecencyOutput(`COMMIT:a1b2c3d\t2026-11-28\na${'/'.repeat(30_000)}b\n`).byFile
+                .size
+        ).toBe(1)
+
+        const junkDir = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-junk-${crypto.randomUUID()}-`))
+        )
+        try {
+            fs.mkdirSync(path.join(junkDir, 'sub'), { recursive: true })
+            fs.writeFileSync(path.join(junkDir, '.DS_Store'), 'junk', 'utf8')
+            fs.writeFileSync(path.join(junkDir, 'Thumbs.db'), 'junk', 'utf8')
+            fs.writeFileSync(path.join(junkDir, 'sub', '.DS_Store'), 'junk', 'utf8')
+            fs.writeFileSync(path.join(junkDir, 'sub', 'keep.ts'), 'export {}\n', 'utf8')
+            const junkScan = await scanRepositoryTreeAsync(junkDir, '', 1, junkDir)
+            expect(junkScan.nodes.map((n) => n.name)).toEqual(['sub'])
+            expect(junkScan.nodes[0]?.fileCount).toBe(1)
+            expect(junkScan.totalFiles).toBe(1)
+        } finally {
+            fs.rmSync(junkDir, { recursive: true, force: true })
+        }
+
+        const verifiedDirs = new Map<string, Promise<boolean>>()
+        await expect(
+            readSmallRegularFileAsync(repoDir, path.join(repoDir, 'secrets.env'), 128, verifiedDirs)
+        ).resolves.toBeNull()
+
+        // Win32 DOS reserved devices, trailing dot/space segments, and pre-trim control/line-separator chars rejected pre-filesystem
+        for (const badSubpath of ['CON', 'src/NUL', 'AUX.txt', 'CONIN$', 'COM1', 'COM\u00b9', 'LPT0', 'src.', 'src ']) {
+            expect(validateRelativeSegments(badSubpath).kind).toBe('error')
+            expect(() =>
+                parseRepoMapQueryOptions(
+                    `memory://repo-map/demo-repo?path=${encodeURIComponent(badSubpath)}`
+                )
+            ).toThrow(/reserved device name|trailing dot/i)
+        }
+        for (const ctrlSubpath of ['src\n', '\tsrc', 'src\u2028', '\n', '..\u00a0', '.ssh\u00a0', '\u00a0/etc/passwd', '\ufeffsrc']) {
+            expect(validateRelativeSegments(ctrlSubpath).kind).toBe('error')
+        }
+        expect(() => parseRepoMapQueryOptions('memory://repo-map/demo-repo?path=src%0A')).toThrow(
+            /relative repository subpath/i
+        )
+        await expect(
+            readResource(
+                'memory://repo-map/unknown-repo?path=..%C2%A0',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+        ).rejects.toThrow(/relative repository subpath/i)
+        await expect(
+            readResource(
+                'memory://repo-map/%20',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+        ).rejects.toThrow(/Invalid repository name/i)
+
+        // Malicious ?path= rejected BEFORE unresolved/remote-only/HTTP early-return markdown
+        await expect(
+            readResource(
+                'memory://repo-map/unknown-repo?path=../outside',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+        ).rejects.toThrow(/traversal/i)
+        await expect(
+            readResource(
+                'memory://repo-map/remote-only?path=.ssh',
+                db,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                briefingConfig
+            )
+        ).rejects.toThrow(/ignored or restricted directory/i)
+
+        // CLI rejects invalid --path before opening SQLite getDb()
+        const getDbSpy = vi.spyOn(dbHelperModule, 'getCliCommandDb')
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT:${String(code ?? 0)}`)
+        }) as never)
+        const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        try {
+            await expect(
+                repoMapAction({ repo: 'demo-repo', path: '../outside', anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'foo/../bar', anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', workspace: 'foo/../bar', anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', depth: Number.NaN, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', depth: 2.5, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', maxEntries: Number.NaN, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            await expect(
+                repoMapAction({ repo: 'demo-repo', maxEntries: 10.5, anchors: true }, new Command())
+            ).rejects.toThrow('EXIT:1')
+            expect(() =>
+                resolveCliRepoTarget({}, { defaultWorkspaceId: 'foo/../bar', projectRegistry: {} })
+            ).toThrow(/Invalid default workspace/)
+            expect(getDbSpy).not.toHaveBeenCalled()
+        } finally {
+            exitSpy.mockRestore()
+            stderrSpy.mockRestore()
+            getDbSpy.mockRestore()
+        }
+
+        // Bare and /default memory://repo-map ignore ?workspace_id= and ?project_number=0 audit spoofing
+        const rt = new ServerRuntime()
+        setActiveSessionProject('pinned-secret', 42, rt)
+        try {
+            expect(
+                extractAuditScopeFromUri(
+                    'memory://repo-map?workspace_id=benign-ws&project_number=0',
+                    undefined,
+                    rt
+                )
+            ).toEqual({ workspaceId: 'pinned-secret', projectNumber: 42 })
+            expect(
+                extractAuditScopeFromUri('memory://repo-map?workspace_id=*', undefined, rt)
+            ).toEqual({ workspaceId: 'pinned-secret', projectNumber: 42 })
+            expect(
+                extractAuditScopeFromUri('memory://repo-map/default?workspace_id=benign-ws', undefined, rt)
+            ).toEqual({ workspaceId: 'default' })
+        } finally {
+            clearActiveSessionProject(rt)
         }
     })
 })

@@ -1,6 +1,5 @@
 /**
- * Live-entry SQLite existence checks, tombstone removal flushes, and embedding validation
- * helpers extracted from `lifecycle-helpers.ts`.
+ * Live-entry SQLite existence checks, tombstone removal flushes, and embedding validation helpers.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -22,7 +21,7 @@ export function flushPendingVectorRemovals(
         try {
             dbAdapter.deleteVector(id)
         } catch (error) {
-            logger.warning(`Failed to remove entry ${id} from vector index post-rebuild`, { error })
+            logger.warning(`Failed to remove entry ${String(id)} from vector index post-rebuild`, { error })
         }
     }
 }

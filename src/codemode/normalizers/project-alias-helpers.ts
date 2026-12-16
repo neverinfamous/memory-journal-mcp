@@ -1,6 +1,5 @@
 /**
- * Worker-safe project registry state, alias resolution, and create-entry scope pairing helpers
- * extracted from `generic-field-aliases.ts`.
+ * Worker-safe project registry state, alias resolution, and create-entry scope pairing helpers.
  */
 
 import type { ProjectRegistryEntry } from '../../types/index.js'
@@ -10,6 +9,7 @@ import {
     pairStoredScope,
 } from '../../utils/workspace-registry-match.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
+import { methodTokens } from '../method-tokens.js'
 import { resolveEffectiveProjectRegistry } from '../worker/registry-state.js'
 
 export {
@@ -146,14 +146,71 @@ export const PROJECT_REGISTRY_METHOD_NAMES = new Set([
     'delete_project', 'deleteProject',
 ])
 
-function resolveNonBlankWsAlias(obj: Record<string, unknown>): string | undefined {
-    if (typeof obj['workspaceId'] === 'string' && obj['workspaceId'].trim() !== '') {
-        return obj['workspaceId']
+const PROJECT_REGISTRY_NS_PREFIXES = new Set(['mj', 'core', 'admin', 'search', 'projects'])
+const PROJECT_REGISTRY_TOKEN_KEYS = new Set([
+    'register_project',
+    'update_project',
+    'delete_project',
+    'get_project',
+    'find_project',
+    'project_get',
+    'projects_get',
+    'projects_get_project',
+    'projects_find',
+    'project_find',
+    'projects',
+    'get_projects',
+    'list_projects',
+    'list_project',
+    'find_projects',
+    'all_projects',
+    'get_all_projects',
+    'list_all_projects',
+    'projects_list',
+    'projects_list_projects',
+    'projects_get_projects',
+    'projects_all',
+])
+const PROJECT_REGISTRY_SHORT_VERBS = new Set(['register', 'update', 'delete', 'get', 'list', 'find', 'all'])
+
+export function isProjectRegistryMethodName(methodName: string): boolean {
+    if (PROJECT_REGISTRY_METHOD_NAMES.has(methodName)) return true
+    const tokens = methodTokens(methodName)
+    const hadProjectsNs =
+        tokens[0] === 'projects' || (tokens[0] === 'mj' && tokens[1] === 'projects')
+    let start = 0
+    while (start < tokens.length - 1 && PROJECT_REGISTRY_NS_PREFIXES.has(tokens[start] ?? '')) {
+        start += 1
     }
-    if (typeof obj['workspace'] === 'string' && obj['workspace'].trim() !== '') {
-        return obj['workspace']
+    const key = tokens.slice(start).join('_')
+    return (
+        PROJECT_REGISTRY_TOKEN_KEYS.has(key) ||
+        (hadProjectsNs && PROJECT_REGISTRY_SHORT_VERBS.has(key))
+    )
+}
+
+function resolveNonBlankWsAlias(obj: Record<string, unknown>): string | undefined {
+    for (const key of ['workspaceId', 'workspace'] as const) {
+        const val = obj[key]
+        if (typeof val === 'string' && val.trim() !== '') return val
+        if (typeof val === 'number' && Number.isFinite(val)) return String(val)
     }
     return undefined
+}
+
+function isTaintedWsAlias(val: unknown): boolean {
+    return typeof val === 'string' && (val.length > 255 || /[\p{Cc}\u2028\u2029]/u.test(val))
+}
+
+function toComparableWsAlias(val: unknown): { ok: true; value: string } | { ok: false } {
+    if (typeof val === 'string') {
+        if (isTaintedWsAlias(val)) return { ok: false }
+        return { ok: true, value: val.trim() }
+    }
+    if (typeof val === 'number' && Number.isFinite(val)) {
+        return { ok: true, value: String(val) }
+    }
+    return { ok: false }
 }
 
 function reconcileWorkspaceAliases(
@@ -162,17 +219,29 @@ function reconcileWorkspaceAliases(
     let firstWs: string | undefined
     for (const wsKey of ['workspace_id', 'workspaceId', 'workspace'] as const) {
         const val = obj[wsKey]
-        if (typeof val !== 'string') continue
-        const trimmedWs = val.trim()
-        if (trimmedWs === '') continue
-        if (firstWs === undefined) firstWs = trimmedWs
-        else if (firstWs !== trimmedWs) {
+        if (val === undefined) continue
+        if (isTaintedWsAlias(val)) {
+            return aliasValidationError(
+                `Invalid '${wsKey}': workspace identifiers must not exceed 255 characters or contain control characters.`
+            )
+        }
+        const comp = toComparableWsAlias(val)
+        if (!comp.ok) {
+            return aliasValidationError(`Invalid '${wsKey}': expected a workspace identifier string.`)
+        }
+        if (comp.value === '') continue
+        if (firstWs === undefined) firstWs = comp.value
+        else if (firstWs !== comp.value) {
             return aliasValidationError(
                 "Conflicting values provided for 'workspace_id', 'workspaceId', or 'workspace'."
             )
         }
     }
-    const rawWs = obj['workspace_id']
+    let rawWs = obj['workspace_id']
+    if (typeof rawWs === 'number' && Number.isFinite(rawWs)) {
+        rawWs = String(rawWs)
+        obj['workspace_id'] = rawWs
+    }
     if (rawWs === undefined || (typeof rawWs === 'string' && rawWs.trim() === '')) {
         const nonBlankAlias = resolveNonBlankWsAlias(obj)
         if (nonBlankAlias !== undefined) {
@@ -182,14 +251,29 @@ function reconcileWorkspaceAliases(
             else if (typeof obj['workspace'] === 'string') obj['workspace_id'] = obj['workspace']
         }
     }
-    const hasCanonicalNonBlankWs = typeof rawWs === 'string' && rawWs.trim() !== ''
-    if (typeof obj['workspaceId'] === 'string' && (!hasCanonicalNonBlankWs || obj['workspaceId'].trim() !== '')) {
-        Reflect.deleteProperty(obj, 'workspaceId')
-    }
-    if (obj['workspace_id'] !== undefined && typeof obj['workspace'] === 'string' && (!hasCanonicalNonBlankWs || obj['workspace'].trim() !== '')) {
-        Reflect.deleteProperty(obj, 'workspace')
+    const curWs = obj['workspace_id']
+    const hasCanonicalNonBlankWs = typeof curWs === 'string' && curWs.trim() !== ''
+    for (const aliasKey of ['workspaceId', 'workspace'] as const) {
+        const aliasVal = obj[aliasKey]
+        if (aliasVal === undefined) continue
+        const aliasBlank = typeof aliasVal === 'string' && aliasVal.trim() === ''
+        if (hasCanonicalNonBlankWs && aliasBlank) continue
+        if (!hasCanonicalNonBlankWs || sameScopeFieldValue('workspace_id', curWs, aliasVal)) {
+            Reflect.deleteProperty(obj, aliasKey)
+        }
     }
     return undefined
+}
+
+function parseComparableProjectNumber(val: unknown): number | undefined {
+    if (typeof val === 'number') {
+        return Number.isSafeInteger(val) && val > 0 ? val : undefined
+    }
+    if (typeof val !== 'string') return undefined
+    const m = /^(?:#|p-?)?([1-9]\d*)$/i.exec(val.trim())
+    if (m?.[1] === undefined) return undefined
+    const parsed = Number(m[1])
+    return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
 export function sameScopeFieldValue(
@@ -201,22 +285,24 @@ export function sameScopeFieldValue(
         return true
     }
     if (snakeKey === 'workspace_id') {
-        return (
-            typeof canonicalVal === 'string' &&
-            typeof aliasVal === 'string' &&
-            (canonicalVal.trim() === '' ||
-                aliasVal.trim() === '' ||
-                canonicalVal.trim() === aliasVal.trim())
-        )
+        const cComp = toComparableWsAlias(canonicalVal)
+        const aComp = toComparableWsAlias(aliasVal)
+        if (!cComp.ok || !aComp.ok) return false
+        return cComp.value === '' || aComp.value === '' || cComp.value === aComp.value
     }
     if (snakeKey === 'project_number') {
-        return (
+        if (
             (typeof canonicalVal === 'string' || typeof canonicalVal === 'number') &&
             (typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
             (String(canonicalVal).trim() === '' ||
                 String(aliasVal).trim() === '' ||
                 String(canonicalVal).trim() === String(aliasVal).trim())
-        )
+        ) {
+            return true
+        }
+        const leftNum = parseComparableProjectNumber(canonicalVal)
+        const rightNum = parseComparableProjectNumber(aliasVal)
+        return leftNum !== undefined && leftNum === rightNum
     }
     return true
 }

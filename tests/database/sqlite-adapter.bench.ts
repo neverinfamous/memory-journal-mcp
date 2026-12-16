@@ -73,21 +73,25 @@ beforeAll(async () => {
         })
     }
 
-    const runAnalyze = (targetDb: DatabaseAdapter): void => {
+    const runAnalyzeAndDisableAutocheckpoint = (targetDb: DatabaseAdapter, disableAutoCheckpoint: boolean): void => {
         const nativeDb = (
             targetDb as unknown as {
                 connection: { getNativeDb: () => { exec: (sql: string) => void } }
             }
         ).connection.getNativeDb()
         nativeDb.exec('ANALYZE')
+        if (disableAutoCheckpoint) {
+            nativeDb.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+            nativeDb.exec('PRAGMA wal_autocheckpoint = 0')
+        }
     }
 
     seedDataset(readDb, true, true)
     seedDataset(writeDb, false, false)
     seedDataset(updateDb, false, false)
-    runAnalyze(readDb)
-    runAnalyze(writeDb)
-    runAnalyze(updateDb)
+    runAnalyzeAndDisableAutocheckpoint(readDb, false)
+    runAnalyzeAndDisableAutocheckpoint(writeDb, true)
+    runAnalyzeAndDisableAutocheckpoint(updateDb, true)
     batch50Ids = Array.from({ length: 50 }, (_, idx) => idx * 10 + 1)
 
     if (readDb.getRecentEntries(50).entries.length === 0) {
@@ -298,6 +302,6 @@ test('updateEntry', async ({ bench }) => {
             if (updated === null) throw new Error(`updateEntry bench returned null for id ${String(id)}`)
             benchSink ^= updated.version ?? 1
         }
-    }).run()
+    }).run({ iterations: 50, warmupIterations: 5 })
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })

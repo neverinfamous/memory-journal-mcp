@@ -18,11 +18,13 @@ import {
     type PromptDefinition,
 } from '../../registration.js'
 import { getSerializedPayloadJson, injectTokenEstimate } from '../../../observability/token-estimator.js'
+import type { NotificationSender } from '../../../utils/progress-utils.js'
 import { VERSION } from '../../../version.js'
 import { globalSubscriptionManager } from '../../subscription-manager.js'
 import { createMcpSdkLogger, logger } from '../../../utils/logger.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
+import { hasRawUriTraversalSegments } from '../../../audit/audit-line-parser.js'
 import type { ServerContext, ServerOptions } from '../types.js'
 import {
     attachListToolsInterceptor,
@@ -30,6 +32,7 @@ import {
     type RequestHandlerMap,
 } from './list-interceptor.js'
 import { attachCallToolInterceptor } from './call-interceptor.js'
+import { toSDK } from '../../../utils/annotations.js'
 import {
     ALREADY_HEALED_ARGS,
     ALREADY_HEALED_REQUESTS,
@@ -38,7 +41,6 @@ import {
     SDK_PREPROCESSED_ARGS,
 } from './healed-args-marker.js'
 import {
-    MUTATING_TOOLS,
     attachStdioCloseCleanup,
     buildServerInstructions,
     createResourceReadHandler,
@@ -112,7 +114,7 @@ function buildToolRegistrationOptions(tool: ToolRegistration): ModernToolConfig 
         }
     }
 
-    if (tool.annotations !== undefined) toolOptions.annotations = tool.annotations
+    if (tool.annotations !== undefined) toolOptions.annotations = toSDK(tool.annotations)
     if (tool.icons !== undefined) toolOptions.icons = [{ src: tool.icons.iconUrl }]
     toolRegistrationOptionsCache.set(tool, toolOptions)
     return toolOptions
@@ -141,7 +143,23 @@ function extractProgressToken(extra: unknown): string | number | undefined {
     const meta = mcpReq['_meta']
     if (!isRecord(meta)) return undefined
     const token = meta['progressToken']
-    return typeof token === 'string' || typeof token === 'number' ? token : undefined
+    if (typeof token === 'string') return token
+    return typeof token === 'number' && Number.isFinite(token) ? token : undefined
+}
+
+function extractProgressSender(server: McpServer, extra: unknown): NotificationSender {
+    if (isRecord(extra)) {
+        const mcpReq = extra['mcpReq']
+        if (isRecord(mcpReq) && typeof mcpReq['notify'] === 'function') {
+            const notifyFn = mcpReq['notify']
+            return {
+                notification: async (n) => {
+                    await Promise.resolve(Reflect.apply(notifyFn, mcpReq, [n]))
+                },
+            }
+        }
+    }
+    return server.server
 }
 
 const CODE_MODE_DELEGATING_TOOLS = new Set<string>([
@@ -162,7 +180,6 @@ function formatRegisteredToolResponse(
         // [INTENT] Any direct tool that declares `readOnlyHint: false` notifies subscribers;
         // `mj_execute_code` and its SQL/exec fallback shims notify per mutating inner call inside `secure-dispatcher.ts`.
         const isMutation =
-            MUTATING_TOOLS.has(tool.name) ||
             readOnlyHintOf(tool) === false ||
             (tool.name.startsWith('team_') && readOnlyHintOf(tool) !== true)
 
@@ -234,7 +251,9 @@ async function executeRegisteredTool(
     try {
         const progressToken = extractProgressToken(extra)
         const progressContext =
-            progressToken !== undefined ? { server: server.server, progressToken } : undefined
+            progressToken !== undefined
+                ? { server: extractProgressSender(server, extra), progressToken }
+                : undefined
 
         const currentConfig = configManager.getConfig()
         if (
@@ -242,7 +261,12 @@ async function executeRegisteredTool(
             syncCache.allowedIoRoots !== allowedIoRoots ||
             customToolHandlerConfig.briefingConfig !== syncCache.resolvedBriefing
         ) {
-            const nextBriefing = resolveActiveBriefingConfig(currentConfig.briefingConfig, allowedIoRoots)
+            const nextBriefing = resolveActiveBriefingConfig(
+                currentConfig.briefingConfig,
+                allowedIoRoots,
+                undefined,
+                options.transport === 'http' || context.runtime.networkTransport
+            )
             syncLiveHandlerConfig(customToolHandlerConfig, currentConfig, options, nextBriefing)
             syncCache.rawConfig = currentConfig
             syncCache.allowedIoRoots = allowedIoRoots
@@ -340,6 +364,12 @@ function attachResourceAndSubscriptionHandlers(
             undefined,
             context.runtime.auditLogger
         )
+        if (hasRawUriTraversalSegments(request.params.uri)) {
+            throw new ProtocolError(
+                ProtocolErrorCode.InvalidParams,
+                'Invalid resource URI path segments'
+            )
+        }
         const sessionId =
             isRecord(extra) && typeof extra.sessionId === 'string'
                 ? extra.sessionId
@@ -367,6 +397,7 @@ export function createServerInstance(
     customToolHandlerConfig: ToolHandlerConfig
 ): McpServer {
     const { configManager, db, teamDb, allowedIoRoots, runtime } = context
+    const isNetwork = options.transport === 'http' || runtime.networkTransport
     configManager.seedMissingScopeDefaults({
         ...(options.defaultProjectNumber !== undefined
             ? { defaultProjectNumber: options.defaultProjectNumber }
@@ -377,6 +408,7 @@ export function createServerInstance(
         ...(options.projectRegistry !== undefined
             ? { projectRegistry: options.projectRegistry }
             : {}),
+        ...(isNetwork ? { registryAllowedRoots: allowedIoRoots } : {}),
     })
 
     const readOnlyHints = getCachedReadOnlyHints(allTools)
@@ -407,7 +439,12 @@ export function createServerInstance(
     attachResourceAndSubscriptionHandlers(server, context, options, resources)
 
     const resolveLiveBriefingConfig = (): BriefingConfig =>
-        resolveActiveBriefingConfig(configManager.getConfig().briefingConfig, allowedIoRoots)
+        resolveActiveBriefingConfig(
+            configManager.getConfig().briefingConfig,
+            allowedIoRoots,
+            undefined,
+            isNetwork
+        )
     registerPrompts(server, prompts, db, teamDb ?? undefined, runtime, context.github, resolveLiveBriefingConfig)
 
     const requestHandlers = getRequestHandlers(server.server)

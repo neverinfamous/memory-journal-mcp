@@ -161,6 +161,8 @@ async function writeExportFile(
             return { error: 'Refusing to overwrite non-regular file during export' }
         }
         await handle.writeFile(fileContent, 'utf-8')
+        await handle.close()
+        handle = undefined
         return 'written'
     } catch (err: unknown) {
         const code = filesystemErrorCode(err)
@@ -377,7 +379,7 @@ async function exportVerifiedChunk(
  * - Creates output directory if it doesn't exist
  * - Writes one `.md` file per entry
  * - Deterministic filenames allow re-export without duplication
- * - Fetches relationships per entry for frontmatter inclusion
+ * - Batches per-workspace relationship and anchor lookups for frontmatter inclusion
  *
  * @param entries - Entries to export
  * @param outputDir - Target directory for `.md` files
@@ -406,8 +408,7 @@ export async function exportEntriesToMarkdown(
     const CHUNK_SIZE = 50
     for (let index = 0; index < validEntries.length; index += CHUNK_SIZE) {
         const chunk = validEntries.slice(index, index + CHUNK_SIZE)
-        // [INVARIANT] Re-verify directory pin sequentially before/after each write chunk.
-        // eslint-disable-next-line no-await-in-loop -- re-verify directory pin sequentially around each write chunk
+        // eslint-disable-next-line no-await-in-loop -- [INVARIANT] Re-verify directory pin sequentially before/after each write chunk.
         skipped += await exportVerifiedChunk(
             chunk,
             resolvedOutputDir,

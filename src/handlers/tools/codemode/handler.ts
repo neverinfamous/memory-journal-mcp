@@ -9,7 +9,10 @@ import {
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import { getAuthContext } from '../../../auth/auth-context.js'
 import { ConfigurationError, ValidationError } from '../../../types/errors.js'
-import { loadProjectRegistryFromConfig } from '../../../utils/workspace-resolver.js'
+import {
+    loadProjectRegistryFromConfig,
+    resolveEffectiveProjectRegistry,
+} from '../../../utils/workspace-resolver.js'
 import {
     captureActiveProjectRegistryState,
     restoreActiveProjectRegistryState,
@@ -36,6 +39,7 @@ import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { resolveCodeModeSessionContext } from './secure-dispatcher.js'
 import { validateRawPayloadSize } from './payload-byte-bounds.js'
 import { isFilterEffectivelyReadOnly } from '../../../filtering/tool-filter.js'
+import { CODEMODE } from '../../../utils/annotations.js'
 import {
     collectAndValidateCodeModeControlFlags,
     isSynthesizedMutatingCode,
@@ -113,6 +117,7 @@ interface RecoveryRunOptions {
     sandboxProjectRegistry?: Record<string, unknown> | undefined
     healingEnabled: boolean
     projectRegistry?: Record<string, ProjectRegistryEntry> | undefined
+    forceBindRegistry?: boolean | undefined
     rawParams?: unknown
     forbidMutatingRecovery?: boolean | undefined
     onRecoveredDryRun?: (() => void) | undefined
@@ -122,10 +127,11 @@ interface RecoveryRunOptions {
 
 function runWithScopedRegistry<T>(
     registry: Record<string, ProjectRegistryEntry> | undefined,
+    forceBind: boolean,
     fn: () => T
 ): T {
     const prev = captureActiveProjectRegistryState()
-    setActiveProjectRegistry(registry)
+    setActiveProjectRegistry(registry, forceBind)
     try {
         return fn()
     } finally {
@@ -194,6 +200,7 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
     const needsFenceNonce = !isValidFenceNonce(reqCtx?.fenceNonce)
     const needsTestDbCtx = effectiveUseTestDb && reqCtx?.useTestDb !== true
     const needsSessCtx = hasSessionId && reqCtx?.sessionId !== opts.sessionId
+    const needsNetCtx = opts.forceBindRegistry === true && reqCtx?.networkTransport !== true
 
     const executeAndRecover = async (): Promise<void> => {
         execResult = await executeSandboxPoolWithOverrides(opts, opts.executionCode, effectiveUseTestDb)
@@ -205,7 +212,7 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
             ? undefined
             : extractJsonRecoveryControlFlags(originalInput, opts.rawParams)
         const effectiveReadonly = opts.isSandboxReadonly || recoveryFlags?.readonly === true
-        const recoveredCode = runWithScopedRegistry(opts.projectRegistry, () =>
+        const recoveredCode = runWithScopedRegistry(opts.projectRegistry, opts.forceBindRegistry === true, () =>
             isAlreadyValidJs
                 ? healTemplateBackticksOnRuntimeError(opts.executionCode)
                 : extractAndRecoverSqlCode(originalInput) ??
@@ -229,12 +236,13 @@ async function runSandboxWithAutonomousRecovery(opts: RecoveryRunOptions): Promi
         execResult = await executeSandboxPoolWithOverrides(opts, recoveredCode, effectiveUseTestDb, recoveryFlags)
     }
 
-    if (needsFenceNonce || needsTestDbCtx || needsSessCtx) {
+    if (needsFenceNonce || needsTestDbCtx || needsSessCtx || needsNetCtx) {
         const nextRequestContext = {
             ...(reqCtx ?? {}),
             ...(needsFenceNonce ? { fenceNonce: generateFenceNonce() } : {}),
             ...(effectiveUseTestDb ? { useTestDb: true } : {}),
             ...(hasSessionId ? { sessionId: opts.sessionId } : {}),
+            ...(opts.forceBindRegistry === true ? { networkTransport: true } : {}),
         }
         await requestContextStorage.run(nextRequestContext, executeAndRecover)
     } else {
@@ -317,12 +325,13 @@ async function executeSandboxedInvocation(options: {
             numericProjectId,
             workspaceId
         )
+    const isNetwork = context.config?.runtime?.networkTransport === true
     return await runWithCodemodeInvocation(
         {
             sessionContext, projectId, workspaceId, explicitWorkspace, explicitProject, sessionId,
             autoVersion: input.auto_version ?? input.autoVersion ?? true,
             dryRun: isDryRun,
-            projectRegistry: context.config?.projectRegistry,
+            projectRegistry,
             onMutatingDispatch: () => { mutatedDuringRun = true },
         },
         () =>
@@ -333,7 +342,8 @@ async function executeSandboxedInvocation(options: {
                 requestedMaxResultSize, maxToolInputElements: context.config?.maxToolInputElements,
                 pinnedWorkspace, pinnedProject, sandboxProjectRegistry: projectRegistry,
                 healingEnabled: context.config?.agentHealing !== false,
-                projectRegistry: context.config?.projectRegistry,
+                projectRegistry,
+                forceBindRegistry: isNetwork,
                 rawParams,
                 forbidMutatingRecovery,
                 onRecoveredDryRun,
@@ -371,7 +381,13 @@ async function executeCodeModeHandler(
                 : false
         const effectiveReadonly = readonlyRequested || isGlobalReadonly
         const healingEnabled = context.config?.agentHealing !== false
-        const payloadRes = runWithScopedRegistry(context.config?.projectRegistry, () =>
+        const isNetwork = context.config?.runtime?.networkTransport === true
+        const effectivePreRegistry = resolveEffectiveProjectRegistry(
+            context.config?.projectRegistry,
+            context.config?.runtime,
+            context.config?.allowedIoRoots
+        )
+        const payloadRes = runWithScopedRegistry(effectivePreRegistry, isNetwork, () =>
             resolveExecutionPayload(input, params, healingEnabled, start, effectiveReadonly, true)
         )
         if ('earlyReturn' in payloadRes) return payloadRes.earlyReturn
@@ -432,12 +448,7 @@ export function getCodeModeTools(context: ToolContext): ToolDefinition[] {
             group: 'codemode',
             inputSchema: ExecuteCodeSchemaMcp,
             outputSchema: undefined,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: true,
-            },
+            annotations: CODEMODE,
             handler: async (params: unknown) => executeCodeModeHandler(context, securityManager, params),
         },
     ]

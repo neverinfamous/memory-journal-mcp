@@ -65,7 +65,7 @@ services:
       - mj-monitoring-net
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     container_name: mj-monitoring-prometheus
     restart: unless-stopped
     stop_grace_period: 30s
@@ -117,7 +117,7 @@ services:
       - mj-monitoring-net
 
   alloy:
-    image: grafana/alloy:v1.22.1
+    image: grafana/alloy:v1.23.0
     container_name: mj-monitoring-alloy
     command: run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
     restart: unless-stopped

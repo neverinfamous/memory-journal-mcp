@@ -60,7 +60,7 @@ export async function resolveIssueUrl(
     if (existingUrl) return existingUrl
     if (issueNumber === undefined) return undefined
 
-    const registry = activeProjectRegistry(context.config?.projectRegistry)
+    const registry = activeProjectRegistry(context.config?.projectRegistry, context.config)
 
     // 1. Dynamic Project Registry Resolution. A supplied number that is missing
     // or shared by more than one workspace does not borrow another repository.

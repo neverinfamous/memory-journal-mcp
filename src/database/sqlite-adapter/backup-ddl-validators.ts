@@ -1,6 +1,5 @@
 /**
  * Strict SQLite DDL allowlist validators for incoming backup verification.
- * Separated from `backup-schema-guard.ts` to keep both modules well below 450 lines.
  */
 
 export function scanSqlQuotedSpan(sql: string, start: number, open: string): number {

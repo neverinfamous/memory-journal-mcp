@@ -26,6 +26,7 @@ import {
     resolveUpdateScope,
     type UpdateEntryParsed,
 } from './update-scope-helpers.js'
+import { DESTRUCTIVE, WRITE } from '../../../utils/annotations.js'
 
 export { canonicalTargetWorkspace, projectOwnershipMismatch }
 
@@ -187,7 +188,7 @@ function validateDeletePreconditions(
         if (existing && existing.version !== expectedVersion) {
             return {
                 success: false,
-                error: `Concurrency conflict: Expected version ${expectedVersion} but found ${existing.version}. Please get the latest entry before deleting.`,
+                error: `Concurrency conflict: Expected version ${String(expectedVersion)} but found ${String(existing.version)}. Please get the latest entry before deleting.`,
                 code: 'CONCURRENCY_ERROR',
                 category: 'validation',
                 suggestion: 'Get the latest entry and use its version',
@@ -240,7 +241,7 @@ function executeDeleteEntry(params: unknown, context: ToolContext): Record<strin
         project_number,
         wsId,
         existingByPk,
-        activeProjectRegistry(context.config?.projectRegistry)
+        activeProjectRegistry(context.config?.projectRegistry, context.config)
     )
     if (preconditionError !== undefined) return preconditionError
 
@@ -289,12 +290,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: UpdateEntrySchemaMcp,
             outputSchema: UpdateEntryOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: WRITE,
             handler: async (params: unknown) => {
                 try {
                     return await executeUpdateEntry(params, context)
@@ -311,12 +307,7 @@ export function getCoreTools(context: ToolContext): ToolDefinition[] {
             group: 'admin',
             inputSchema: DeleteEntrySchemaMcp,
             outputSchema: DeleteEntryOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: DESTRUCTIVE,
             handler: (params: unknown) => {
                 try {
                     return executeDeleteEntry(params, context)

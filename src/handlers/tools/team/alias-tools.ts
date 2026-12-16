@@ -24,8 +24,11 @@ import {
     ConsolidateAuthorsSchemaMcp,
     ConsolidateAuthorsOutputSchema,
 } from './alias-schemas.js'
-
-// Handlers
+import {
+    ADMIN_DESTRUCTIVE,
+    ADMIN_IDEMPOTENT,
+    READ_ONLY_SENSITIVE,
+} from '../../../utils/annotations.js'
 
 function scopedWorkspace(
     workspaceId: string | undefined,
@@ -66,7 +69,6 @@ function handleAddAuthorAlias(context: ToolContext) {
             const { alias, canonical_author, project_number, workspace_id } = AddAuthorAliasSchema.parse(params)
             const workspaceId = scopedWriteWorkspace(workspace_id, project_number, context)
 
-            // Check if the alias is actually an existing canonical member
             const existingMember = teamDb.getTeamMember(alias)
             if (existingMember !== null) {
                 throw new ValidationError(
@@ -186,7 +188,7 @@ function handleConsolidateAuthors(context: ToolContext) {
             const effectiveProject = alignedProjectFilter(
                 workspaceId,
                 scopedProject ?? undefined,
-                activeProjectRegistry(context.config?.projectRegistry)
+                activeProjectRegistry(context.config?.projectRegistry, context.config)
             )
 
             const updatedCount =
@@ -209,8 +211,6 @@ function handleConsolidateAuthors(context: ToolContext) {
     }
 }
 
-// Tool Registration
-
 function createTeamConsolidateAuthorsTool(context: ToolContext): ToolDefinition {
     return {
         name: 'team_consolidate_authors',
@@ -220,12 +220,7 @@ function createTeamConsolidateAuthorsTool(context: ToolContext): ToolDefinition 
         group: 'team',
         inputSchema: ConsolidateAuthorsSchemaMcp,
         outputSchema: ConsolidateAuthorsOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: true,
-            idempotentHint: false,
-            openWorldHint: false,
-        },
+        annotations: ADMIN_DESTRUCTIVE,
         handler: handleConsolidateAuthors(context),
         capabilities: { requiresAdminScope: true },
     }
@@ -240,12 +235,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: AddAuthorAliasSchemaMcp,
             outputSchema: AddAuthorAliasOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_IDEMPOTENT,
             handler: handleAddAuthorAlias(context),
             capabilities: { requiresAdminScope: true },
         },
@@ -256,12 +246,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: RemoveAuthorAliasSchemaMcp,
             outputSchema: RemoveAuthorAliasOutputSchema,
-            annotations: {
-                readOnlyHint: false,
-                destructiveHint: true,
-                idempotentHint: false,
-                openWorldHint: false,
-            },
+            annotations: ADMIN_DESTRUCTIVE,
             handler: handleRemoveAuthorAlias(context),
             capabilities: { requiresAdminScope: true },
         },
@@ -272,12 +257,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: ListAuthorAliasesSchemaMcp,
             outputSchema: ListAuthorAliasesOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: handleListAuthorAliases(context),
             capabilities: { requiresAdminScope: true },
         },
@@ -288,12 +268,7 @@ export function getTeamAliasTools(context: ToolContext): ToolDefinition[] {
             group: 'team',
             inputSchema: ResolveAuthorSchemaMcp,
             outputSchema: ResolveAuthorOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: false,
-            },
+            annotations: READ_ONLY_SENSITIVE,
             handler: handleResolveAuthor(context),
             capabilities: { requiresAdminScope: true },
         },

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import DatabaseAdapter from 'better-sqlite3'
-import type { Database } from 'better-sqlite3'
 import { MigrationManager } from '../../src/database/migrations/migration-manager.js'
 import { Migration009AddEntryVersion } from '../../src/database/migrations/009-add-entry-version.js'
 import { Migration010AddAuthorAliases } from '../../src/database/migrations/010-add-author-aliases.js'
@@ -20,7 +19,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(33) // 1 to 6, plus 8 through 19, 21 through 35 (7 and 20 are team-only)
+        expect(applied.length).toBe(36) // 1 to 6, plus 8 through 19, 21 through 38 (7 and 20 are team-only)
         expect(applied[0].version).toBe(1)
         expect(applied[0].name).toBe('001-init')
         expect(applied[12].version).toBe(14)
@@ -47,6 +46,12 @@ describe('Database Migration Framework', () => {
         expect(applied[31].version).toBe(34)
         expect(applied[32].version).toBe(35)
         expect(applied[32].name).toBe('035-canonicalize-relationships-and-covering-indexes')
+        expect(applied[33].version).toBe(36)
+        expect(applied[33].name).toBe('036-add-audit-runs')
+        expect(applied[34].version).toBe(37)
+        expect(applied[34].name).toBe('037-add-audit-runs-entry-id-index')
+        expect(applied[35].version).toBe(38)
+        expect(applied[35].name).toBe('038-add-audit-runs-model')
         expect(applied[30].name).toBe('033-add-unscoped-workflow-and-significant-indexes')
 
         const indexes = db
@@ -104,7 +109,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(35)
+        expect(applied.length).toBe(38)
         expect(applied[6].version).toBe(7)
         expect(applied[6].name).toBe('007-add-team-author')
         expect(applied[19].name).toBe('020-add-team-origin-personal-id')
@@ -211,7 +216,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(33)
+        expect(applied.length).toBe(36)
         expect(applied[0].version).toBe(1)
         expect(applied[1].version).toBe(2)
         expect(applied[2].version).toBe(3) // applied in run
@@ -250,8 +255,8 @@ describe('Database Migration Framework', () => {
             c: number
         }).c
 
-        expect(count1).toBe(33)
-        expect(count2).toBe(33)
+        expect(count1).toBe(36)
+        expect(count2).toBe(36)
 
         // Verify Migration 028 partial covering indexes are selected by SQLite query planner
         const blockerPlan = db

@@ -4,8 +4,10 @@ import {
     cwdMatchesRegistryPath,
     findCanonicalRegistryKey,
     getActiveSessionProject,
-    loadProjectRegistryFromConfig,
+    isNetworkTransportRuntime,
+    resolveEffectiveProjectRegistry,
     resolveProjectContext,
+    sanitizeScopeConfigForNetwork,
 } from '../../../utils/workspace-resolver.js'
 import { lookupRegistryEntry, resolveCwdRegistryProjectNumber } from './session-context-cwd.js'
 
@@ -107,6 +109,37 @@ function withInjectedGithubContext(context: ToolContext, injectedGithub: NonNull
         }
         derived = Object.defineProperties(baseTarget, descriptors)
         byGithub.set(injectedGithub, derived)
+    }
+    return derived
+}
+
+const DERIVED_NETWORK_CONTEXTS = new WeakMap<
+    ToolContext,
+    WeakMap<NonNullable<ToolContext['config']>, ToolContext>
+>()
+
+function withSanitizedNetworkConfig(
+    rawContext: ToolContext,
+    cleanCfg: NonNullable<ToolContext['config']> | undefined
+): ToolContext {
+    if (cleanCfg === undefined || cleanCfg === rawContext.config) return rawContext
+    let byCfg = DERIVED_NETWORK_CONTEXTS.get(rawContext)
+    if (byCfg === undefined) {
+        byCfg = new WeakMap<NonNullable<ToolContext['config']>, ToolContext>()
+        DERIVED_NETWORK_CONTEXTS.set(rawContext, byCfg)
+    }
+    let derived = byCfg.get(cleanCfg)
+    if (derived === undefined) {
+        const descriptors = Object.getOwnPropertyDescriptors(rawContext)
+        descriptors.config = { value: cleanCfg, enumerable: true, writable: true, configurable: true }
+        const baseTarget: ToolContext = {
+            db: rawContext.db,
+            vectorManager: rawContext.vectorManager,
+            ...(rawContext.github !== undefined ? { github: rawContext.github } : {}),
+            config: cleanCfg,
+        }
+        derived = Object.defineProperties(baseTarget, descriptors)
+        byCfg.set(cleanCfg, derived)
     }
     return derived
 }
@@ -386,7 +419,11 @@ function resolveSessionWorkspaceAndProjectPair(
     )
     const workspaceId = isWildcardWorkspace ? '*' : resolvedContext.workspaceId
     if (numericProjectId !== undefined && workspaceId !== '*') {
-        pairStoredScope(workspaceId, numericProjectId, activeProjectRegistry(effectiveRegistry))
+        pairStoredScope(
+            workspaceId,
+            numericProjectId,
+            activeProjectRegistry(effectiveRegistry, isNetworkTransportRuntime(context.config?.runtime))
+        )
     } else if (!isWildcardWorkspace && !explicitDefaultWithoutProject && resolvedContext.projectNumber !== undefined) {
         numericProjectId = resolvedContext.projectNumber
         projectId = resolvedContext.projectNumber
@@ -395,7 +432,7 @@ function resolveSessionWorkspaceAndProjectPair(
 }
 
 export async function resolveCodeModeSessionContext(
-    context: ToolContext,
+    rawContext: ToolContext,
     input: ExecuteCodeInput
 ): Promise<
     | {
@@ -408,7 +445,13 @@ export async function resolveCodeModeSessionContext(
       }
     | { errorResponse: Record<string, unknown> }
 > {
-    const effectiveRegistry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+    const cleanCfg = sanitizeScopeConfigForNetwork(rawContext.config, rawContext.config?.runtime)
+    const context = withSanitizedNetworkConfig(rawContext, cleanCfg)
+    const effectiveRegistry = resolveEffectiveProjectRegistry(
+        context.config?.projectRegistry,
+        context.config?.runtime,
+        context.config?.allowedIoRoots
+    )
     const aliases = resolveTopLevelScopeAliases(input, effectiveRegistry)
     if ('errorResponse' in aliases) return aliases
     const validated = validateExplicitRepoAndWorkspaceInput(aliases, effectiveRegistry)

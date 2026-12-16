@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Resources
 
-**Scope:** All 21 template MCP resources (happy path + error/boundary paths + telemetry verification). See `test-resources-static.md` for the 36 static resources.
+**Scope:** All 22 template MCP resources (happy path + error/boundary paths + telemetry verification). See `test-resources-static.md` for the 39 static resources.
 
 **Prerequisites:**
 
@@ -16,11 +16,11 @@
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
-4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --confidence <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
+4. **Commit**: Immediately commit passing changes using the `pnpm exec tsx scripts/commit.ts --msg "type(scope): message" --impact <0.1-1.0> --validation passed --journal --journal-project 5 --session-id <id> --add <path> [--add <path> ...]` utility, staging only the files you changed (never `--add .`). Do NOT use raw `git commit`. WARNING: Do NOT commit your code and then attempt to use `git commit --amend` to fix a lingering lint or test issue later. Amending a commit rewrites the commit SHA, which will permanently break the changelog tracking workflow. DO NOT stop to ask the USER to verify—you must run `pnpm run lint` and `pnpm run typecheck` yourself, you are autonomous.
 5. Provide a very brief final summary. If any disposable GitHub test project was created via `create_github_project` or `mj.github.createGithubProject`, include a prominent **GitHub UI Cleanup Reminder** listing its `title`, `#projectNumber`, and `url` so the user can delete it in the GitHub UI.
 ---
 
-## Phase 10: Template Resources (21 templates)
+## Phase 10: Template Resources (22 templates)
 
 > [!NOTE]
 > - `read_resource` is read-only against primary DBs. Never mutate production or team DBs; pass `use_test_db: true` on any live tool call if invoked.
@@ -54,8 +54,9 @@
 | Commits by PR      | `memory://commits/5/by-pr`                                      | `{ projectNumber: 5, pullRequests, _meta }` grouped by referenced GitHub PR                                                         |
 | Staleness project  | `memory://staleness/5`                                          | `{ project_number: 5, status, last_5_entries, tag_breakdown, type_breakdown, weekly_trend, _meta }`                                 |
 | Graph by repo      | `memory://graph/memory-journal-mcp`                             | Repo-scoped 14-day Markdown relationship neighborhood (`edges (prioritized, newest first)`), degrees (`↔N`), and unlinked IDs                                       |
-| Repo map by repo   | `memory://repo-map/memory-journal-mcp`                          | Repo-scoped Markdown directory tree, live file counts, cached git recency, code-map summary, and SQLite entry anchors               |
+| Repo map by repo   | `memory://repo-map/memory-journal-mcp` & `memory://repo-map/memory-journal-mcp?path=src&depth=2&max_entries=50&include_git=false&include_anchors=false` | Repo-scoped Markdown directory tree, live file counts, cached git recency, code-map summary, and filtered query options (`omit pin_session`) |
 | Help group detail  | `memory://help/<group>`                                         | Test all 11 API groups (`core`..`codemode`, JSON, including `relationships` 3 tools w/ `unlink_entries` and `team` 40 tools w/ `team_unlink_entries`), `export` alias (`io`), and static topics (`gotchas`, `templates`, `text/markdown`) |
+| Help audit profile | `memory://help/audit/typescript`                                | Read-only language audit gate profile (`typescript`, `python`, `powershell`, `go`, `rust`) in `text/markdown`                         |
 
 ### 1.3 Template Resources — Error & Boundary Paths
 
@@ -66,11 +67,12 @@
 | Nonexistent milestone          | `memory://milestones/999999`, `memory://milestones/memory-journal-mcp/999999`                                | Scoped `memory://milestones/<repo>/999999` (or `999999` once pinned) throws `-32002 ResourceNotFound` (`"Milestone #999999 not found"`); unpinned `default` multi-workspace returns structured `error` |
 | Bare issue/PR URIs (unmatched) | `memory://issues/55`, `memory://prs/67`                                                                      | Throws `-32002 ResourceNotFound` (`"Resource not found: ..."`)                                                                   |
 | Invalid numeric IDs            | `abc`, `0`, `-1` on `projects/{n}/timeline`, `issues/{n}/entries`, `prs/{n}/*`, `kanban/*/{n}`, `milestones/*/{n}`, `commits/{n}*`, `staleness/{n}` | Throws `-32602 InvalidParams` (`"Invalid ... number"` / `"Project number must be a valid integer"`)                              |
-| Unknown help group             | `memory://help/nonexistentgroup`                                                                             | Throws `-32602 InvalidParams` (`Group "nonexistentgroup" not found...`)                                                          |
+| Unknown help group             | `memory://help/nonexistentgroup`, `memory://help/audit/invalidlang`                                          | Throws `-32602 InvalidParams` (`Group "nonexistentgroup" not found...` / unsupported audit language)                              |
+| Help query param rejection     | `memory://help/core?foo=bar`, `memory://help/audit/typescript?foo=bar`                                       | Fails closed with `-32602 InvalidParams` (`assertNoHelpQueryParams`)                                                             |
 | Unregistered repo (graceful)   | `briefing/nonexistent-repo`, `graph/nonexistent-repo`, `repo-map/nonexistent-repo-xyz`, `agent-context/nonexistent-repo`, `agent-id/nonexistent-repo` | Graceful `unresolved` Markdown/YAML guidance (no crash; no host filesystem probing)                                              |
 | Unregistered repo (GitHub)     | `github/status/nonexistent-repo`, `github/milestones/nonexistent-repo`, `milestones/nonexistent-repo/2`; `actions/recent/nonexistent-repo` | `status`/`milestones` return `{ error: "Repository not found in registry: ..." }`; `actions/recent/...` throws `-32602 InvalidParams` |
 | Owner mismatch & bad slugs     | `github/{status,milestones}/bad/repo/extra`, `github/status/%2E%2E%2F%2E%2E`, `github/status/..%2F..`, `{github/status,github/milestones,milestones,kanban}/wrongowner/memory-journal-mcp*`, `kanban/memory-journal-mcp/999` | Throws `-32602 InvalidParams` (`Invalid repository name format`, `Repository owner mismatch`, or project scope mismatch); unencoded `github/status/..` and `github/status/%2E` collapse under WHATWG `new URL()` dot-segment normalization before template matching (`-32002 ResourceNotFound` over MCP wire; `-32602` in direct `readResource()`) |
-| Wildcards, traversal & queries | `briefing/*`, `graph/*`, `repo-map/*`, `agent-context/*`, `agent-id/*`, `repo-map/memory-journal-mcp?path=../../etc`, `repo-map/memory-journal-mcp?depth=abc` | Throws `-32602 InvalidParams` (URL-encoded `repo-map/bad%2F..%2F..%2Fetc` resolves safely as unresolved without filesystem access) |
+| Wildcards, traversal & queries | `briefing/*`, `graph/*`, `repo-map/*`, `agent-context/*`, `agent-id/*`, `repo-map/memory-journal-mcp?path=../../etc`, `repo-map/memory-journal-mcp?depth=abc`, `repo-map/memory-journal-mcp?pin_session=false` | Throws `-32602 InvalidParams` (stateless `repo-map` emits `omit pin_session` hint; URL-encoded `repo-map/bad%2F..%2F..%2Fetc` resolves safely as unresolved without filesystem access) |
 | Oversized URI (> 8192 B)       | `memory://briefing/memory-journal-mcp?q=<8193+ UTF-8 bytes>`                                                 | Throws `-32602 InvalidParams` (`Resource URI exceeds maximum allowed length (8192 bytes)`) — verified via Vitest (`registration.test.ts`, `audit-pass50-security-regression.test.ts`) |
 | Error telemetry verification   | Read `memory://metrics/resources` & `memory://metrics/summary` after testing                                 | Records both matched and unmatched template read errors cleanly (`read_count`, `error_count`) without double-counting or crashes |
 
@@ -80,7 +82,7 @@
 
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
-- All 21 template MCP resources return expected `mimeType`, valid schemas, and expected data for project `5`, `memory-journal-mcp`, and milestone `#2`.
+- All 22 template MCP resources return expected `mimeType`, valid schemas, and expected data for project `5`, `memory-journal-mcp`, and milestone `#2`.
 - `memory://help/{group}` covers all 11 API groups (`core`, `search`, `analytics`, `relationships`, `io`, `admin`, `github`, `git`, `backup`, `team`, `codemode`), the `export` alias, and static topics (`gotchas`, `templates`, `text/markdown`).
 - All template error and boundary paths (unresolved projects/repos, `-32002` on missing milestones, bare `issues/{n}`/`prs/{n}`, and WHATWG-normalized `..`/`%2E` segments, `-32602` on `abc`/`0`/`-1` IDs, unknown help group, owner mismatches, malformed & slash-encoded dot-segment slugs `%2E%2E%2F%2E%2E`/`..%2F..`, wildcard `*`, path traversal/invalid query params, and `> 8192`-byte URI cap via Vitest) fail cleanly without crashes.
 - `memory://metrics/resources` and `memory://metrics/summary` accurately record both matched and unmatched template errors without double-counting or unescaped URI output.

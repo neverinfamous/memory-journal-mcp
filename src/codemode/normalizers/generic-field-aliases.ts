@@ -3,7 +3,7 @@ import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { isRecord } from './shared-utils.js'
 import {
-    PROJECT_REGISTRY_METHOD_NAMES,
+    isProjectRegistryMethodName,
     aliasValidationError,
     applyProjectNameAlias,
     normalizeProjectAliases,
@@ -351,6 +351,13 @@ export function coerceNumericStringIds(
                 continue
             }
         }
+        const isProjectNumKey =
+            key === 'project_number' ||
+            key === 'projectNumber' ||
+            key === 'project_id' ||
+            key === 'projectId'
+        const isUpdateConfig =
+            methodName === 'update_configuration' || methodName === 'updateConfiguration'
         if (/^-?\d+$/.test(strVal)) {
             if (key === 'project_number' || key === 'projectNumber') {
                 return aliasValidationError(
@@ -358,8 +365,11 @@ export function coerceNumericStringIds(
                 )
             }
             coerceNonProjectNumericField(obj, key, strVal)
-        } else if ((key === 'project_number' || key === 'projectNumber') && /^p-?\d+$/i.test(strVal)) {
-            const parsed = parseCanonicalPositiveInt(strVal.replace(/^p-?/i, ''))
+        } else if (
+            isProjectNumKey &&
+            (isUpdateConfig ? /^(?:#|p-?)\d+$/i.test(strVal) : /^p-?\d+$/i.test(strVal))
+        ) {
+            const parsed = parseCanonicalPositiveInt(strVal.replace(/^(?:#|p-?)/i, ''))
             if (parsed === undefined) {
                 return aliasValidationError(
                     `project_number '${strVal}' is not a canonical positive integer`,
@@ -367,7 +377,7 @@ export function coerceNumericStringIds(
             }
             obj[key] = parsed
         } else if (key === 'project_number' || key === 'projectNumber') {
-            if (methodName !== undefined && PROJECT_REGISTRY_METHOD_NAMES.has(methodName)) {
+            if (methodName !== undefined && isProjectRegistryMethodName(methodName)) {
                 return aliasValidationError(
                     `project_number '${strVal}' is not a canonical positive integer`,
                 )
@@ -394,7 +404,7 @@ export function normalizeGenericFieldAliases(
     normalizeValidationStatusAlias(obj)
     return normalizeProjectAliases(
         obj,
-        methodName === undefined || !PROJECT_REGISTRY_METHOD_NAMES.has(methodName)
+        methodName === undefined || !isProjectRegistryMethodName(methodName)
     )
 }
 

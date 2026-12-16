@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_WRITE } from '../../../utils/annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import { autoIndexEntry } from '../../../utils/vector-index-helpers.js'
 import { getRequestContext } from '../../../utils/request-context.js'
@@ -136,7 +137,7 @@ async function executeCreateIssueOutbox(
     const entryContent =
         input.entry_content ??
         `[PENDING] Creating GitHub issue: ${input.title}\n` +
-            (projectNumber !== undefined ? `Project: #${projectNumber}\n` : '') +
+            (projectNumber !== undefined ? `Project: #${String(projectNumber)}\n` : '') +
             (input.body
                 ? `\nDescription: ${input.body.slice(0, 200)}${input.body.length > 200 ? '...' : ''}`
                 : '')
@@ -211,7 +212,7 @@ async function finalizeIssueJournalEntry(
         input.entry_content ??
         `Created GitHub issue #${String(issue.number)}: ${issue.title}\n\n` +
             `URL: ${issue.url}\n` +
-            (projectNumber !== undefined ? `Project: #${projectNumber}\n` : '') +
+            (projectNumber !== undefined ? `Project: #${String(projectNumber)}\n` : '') +
             (input.body
                 ? `\nDescription: ${input.body.slice(0, 200)}${input.body.length > 200 ? '...' : ''}`
                 : '')
@@ -263,7 +264,7 @@ async function finalizeIssueJournalEntry(
         journalEntry: { id: entryId, linkedToIssue: issue.number },
         message:
             `Created issue #${String(issue.number)}` +
-            (projectResult?.added ? ` (added to Project #${projectNumber})` : '') +
+            (projectResult?.added ? ` (added to Project #${String(projectNumber)})` : '') +
             ` and journal entry #${String(entryId)}`,
     }
 }
@@ -321,12 +322,7 @@ export function getCreateGitHubIssueTool(context: ToolContext): ToolDefinition {
         group: 'github',
         inputSchema: CreateGitHubIssueSchemaMcp,
         outputSchema: CreateGitHubIssueWithEntryOutputSchema,
-        annotations: {
-            readOnlyHint: false,
-            destructiveHint: false,
-            idempotentHint: false,
-            openWorldHint: true,
-        },
+        annotations: OPEN_WORLD_WRITE,
         handler: async (params: unknown) => {
             try {
                 const input = CreateIssueHandlerInputSchema.parse(params)

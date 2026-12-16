@@ -202,11 +202,17 @@ function fetchPinnedHttpsJwks(
     })
 }
 
+export interface PinnedJwksFetchOptions {
+    /** Explicitly allow plaintext HTTP for loopback JWKS hosts (default: false). */
+    allowPlaintextLoopback?: boolean | undefined
+}
+
 /**
  * Returns a `fetch`-compatible function for `jose.createRemoteJWKSet([jose.customFetch])`
  * and `TokenValidator.preload()`, enforcing SSRF DNS pinning and a 1 MB size cap.
  */
-export function createPinnedJwksFetch(): typeof fetch {
+export function createPinnedJwksFetch(options?: PinnedJwksFetchOptions): typeof fetch {
+    const allowPlaintextLoopback = options?.allowPlaintextLoopback === true
     return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
         const urlStr =
             typeof input === 'string'
@@ -235,6 +241,11 @@ export function createPinnedJwksFetch(): typeof fetch {
 
         const parsedUrl = new URL(urlStr)
         if (isExplicitLoopbackHost(parsedUrl.hostname)) {
+            if (parsedUrl.protocol === 'http:' && !allowPlaintextLoopback) {
+                throw new Error(
+                    `JWKS URI must use HTTPS unless allowPlaintextLoopback is enabled: ${urlStr}`
+                )
+            }
             return fetchLoopbackJwks(urlStr, init)
         }
         if (parsedUrl.protocol !== 'https:') {

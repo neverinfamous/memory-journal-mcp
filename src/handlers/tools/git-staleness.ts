@@ -10,7 +10,8 @@ import { formatHandlerError } from '../../utils/error-helpers.js'
 import { ValidationError, ResourceNotFoundError } from '../../types/errors.js'
 import {
     findCanonicalRegistryKey,
-    loadProjectRegistryFromConfig,
+    isEffectiveNetworkTransport,
+    resolveEffectiveProjectRegistry,
     resolveWorkspaceId,
 } from '../../utils/workspace-resolver.js'
 import {
@@ -50,7 +51,7 @@ function stderrText(err: unknown): string {
 /** Read the latest git tag, returning `null` when `git describe` finds no tags; other errors propagate. */
 export async function readLatestGitTag(cwd: string): Promise<string | null> {
     try {
-        const { stdout } = await execFileAsync('git', ['describe', '--tags', '--abbrev=0'], {
+        const { stdout } = await execFileAsync('git', ['--no-optional-locks', 'describe', '--tags', '--abbrev=0'], {
             cwd,
             encoding: 'utf-8',
             windowsHide: true,
@@ -324,6 +325,7 @@ export async function evaluateWorkspaceAnchors(options: {
     includeDownstreamImpact?: boolean | undefined
     registry: ToolHandlerConfig['projectRegistry'] | undefined
     allowedIoRoots?: readonly string[] | undefined
+    networkTransport?: boolean | undefined
     maxRecentEntries?: number | undefined
     maxCommitsPerAnchor?: number | undefined
     countCommitsSince: (anchorPath: string, since: string, cwd: string) => Promise<number>
@@ -337,7 +339,7 @@ export async function evaluateWorkspaceAnchors(options: {
 }> {
     const {
         db, wsId, rawWs, rawProj, resolvedEntryId, sessionId, includeInvalidated = false,
-        includeDownstreamImpact = false, registry, allowedIoRoots, maxRecentEntries,
+        includeDownstreamImpact = false, registry, allowedIoRoots, networkTransport = false, maxRecentEntries,
         maxCommitsPerAnchor = 25, countCommitsSince, prefetchCommitsSince,
     } = options
     const canonicalWs = findCanonicalRegistryKey(wsId, registry) ?? wsId
@@ -350,7 +352,9 @@ export async function evaluateWorkspaceAnchors(options: {
         if (rawWs?.trim() === '*') return { rows: [], skipped: true }
         throw new ValidationError(
             registryPath !== undefined && registryPath.length > 0
-                ? `Registered repository path for workspace '${wsId}' does not exist: ${registryPath}`
+                ? networkTransport
+                    ? `Registered repository path for workspace '${wsId}' does not exist.`
+                    : `Registered repository path for workspace '${wsId}' does not exist: ${registryPath}`
                 : `No registered repository path for workspace '${wsId}'. Register the project path before checking its anchors.`
         )
     }
@@ -359,12 +363,16 @@ export async function evaluateWorkspaceAnchors(options: {
         db, wsId, rawWs, rawProj, resolvedEntryId, maxRecentEntries ?? 20, sessionId
     )
     const anchorJobs = buildAnchorJobsForTargets(db, wsId, targets, includeInvalidated)
-    const [companionWiki, fastLookup] = await Promise.all([
+    const [companionSettled, lookupSettled] = await Promise.allSettled([
         anchorJobs.length > 0
             ? resolveCompanionWikiRoot(path.resolve(registryPath), allowedIoRoots)
             : Promise.resolve(undefined),
         resolvePrefetchedLookup(anchorJobs, registryPath, maxCommitsPerAnchor, prefetchCommitsSince),
     ])
+    if (companionSettled.status === 'rejected') throw companionSettled.reason
+    if (lookupSettled.status === 'rejected') throw lookupSettled.reason
+    const companionWiki = companionSettled.value
+    const fastLookup = lookupSettled.value
     const cachedCountCommits = buildCachedCommitCounter(registryPath, countCommitsSince, fastLookup)
     const wikiFallback: CompanionWikiFallback | undefined =
         companionWiki !== undefined
@@ -394,7 +402,12 @@ export async function runCheckEntryStaleness(
 ): Promise<unknown> {
     try {
         const parsed = CheckEntryStalenessParseSchema.parse(params ?? {})
-        const registry = context.config?.projectRegistry ?? loadProjectRegistryFromConfig()
+        const isNetwork = isEffectiveNetworkTransport(context.config?.runtime)
+        const registry = resolveEffectiveProjectRegistry(
+            context.config?.projectRegistry,
+            context.config?.runtime,
+            context.config?.allowedIoRoots
+        )
         assertNoStalenessAliasConflicts(parsed, registry)
         const resolvedEntryId = parsed.entry_id ?? parsed.entryId
         const rawWs = (parsed.workspace_id ?? parsed.workspaceId)?.trim()
@@ -429,6 +442,7 @@ export async function runCheckEntryStaleness(
                         ...(parsed.session_id !== undefined ? { sessionId: parsed.session_id } : {}),
                         registry,
                         ...(context.config?.allowedIoRoots !== undefined ? { allowedIoRoots: context.config.allowedIoRoots } : {}),
+                        networkTransport: isNetwork,
                         maxRecentEntries,
                         maxCommitsPerAnchor,
                         countCommitsSince: (anchorPath, since, cwd) => countCommits(anchorPath, since, cwd, maxCommitsPerAnchor),

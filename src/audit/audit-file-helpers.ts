@@ -1,5 +1,6 @@
 /**
- * Symlink-safe filesystem, backward-seek, and rotation helpers for `audit-logger.ts`.
+ * Symlink-safe filesystem, backward-seek, and rotation helpers for `audit-logger.ts`,
+ * plus tool-call audit scope resolution (`resolveToolCallAuditScope`) for `interceptor.ts`.
  */
 
 import { constants as fsConstants } from 'node:fs'
@@ -8,21 +9,41 @@ import { logger } from '../utils/logger.js'
 import type { getRequestContext } from '../utils/request-context.js'
 import { getErrnoCode, isRecord } from '../utils/type-guards.js'
 import type { AuditEntry, AuditSearchFilters } from './types.js'
+import { isGetPromptToolName } from './audit-prompt-codemode-scope.js'
 import {
     compileAuditSearchFilters,
+    extractEntryToResourceRewriteTarget,
     matchesAuditFilters,
     type CompiledAuditSearchFilters,
 } from './audit-filter-helpers.js'
 import {
+    extractBatchArgsScope,
+    extractProjectRegistryNamedProject,
+    extractProjectRegistryNamedWorkspace,
+    isProjectRegistryNamedCall,
+} from './audit-batch-scope.js'
+import {
+    findMemoryUriInArgs,
+    registerDynamicMemoryUriRoots,
+    resourceFallbackToolNames,
+} from './audit-line-parser.js'
+import {
     applyActiveSessionScopeFallback,
     extractAuditScopeFromArgs,
+    extractAuditScopeFromPromptArgs,
     extractAuditScopeFromUriDetails,
-    firstDefinedNonBlank,
-    firstNonEmptyString,
-    iterAuditUriEntries,
+    extractExecuteCodeAuditScope,
+    extractRawProjectArgClass,
+    extractRawWorkspaceArgClass,
+    hasUriScopeFallbackSuppression,
+    isExecuteCodeAuditToolName,
+    isPromptDispatchToolName,
     parseAuditLine,
+    resolvePromptDispatchTargetName,
     type AuditScopeMetadata,
 } from './audit-query-helpers.js'
+
+export { registerDynamicMemoryUriRoots }
 
 const AUDIT_SEARCH_CHUNK_BYTES = 65_536
 
@@ -201,6 +222,7 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
         }
         throw err
     }
+    let closed = false
     try {
         const info = await fh.stat()
         if (!info.isFile()) {
@@ -210,8 +232,12 @@ export async function appendRegularFileNoFollow(filePath: string, payload: strin
         if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o600) {
             await fh.chmod(0o600).catch(() => undefined)
         }
+        await fh.close()
+        closed = true
     } finally {
-        await fh.close().catch(() => undefined)
+        if (!closed) {
+            await fh.close().catch(() => undefined)
+        }
     }
 }
 
@@ -303,56 +329,81 @@ export async function rotateAuditLogFiles(
     }
 }
 
-const MEMORY_URI_ROOT_PREFIXES = new Set([
-    'briefing', 'agent-context', 'agent-id', 'repo-map', 'graph', 'actions', 'github', 'milestones', 'kanban',
-    'projects', 'commits', 'staleness', 'team', 'insights', 'metrics', 'help', 'recent',
-    'significant', 'tags', 'statistics', 'rules', 'workflows', 'audit', 'health', 'search', 'entries',
-    'tools', 'issues', 'prs', 'skills', 'instructions', 'journal', 'status', 'server',
-])
-
-let dynamicMemoryUriRootsResolver: (() => ReadonlySet<string>) | undefined
-const resourceFallbackToolNames = new Set<string>(['read_resource'])
-
-/** Register live resource root prefixes and fallback resource tool names for scheme-less audit URI resolution. */
-export function registerDynamicMemoryUriRoots(
-    resolver: () => ReadonlySet<string>,
-    toolNames?: Iterable<string>
-): void {
-    dynamicMemoryUriRootsResolver = resolver
-    if (toolNames !== undefined) {
-        for (const name of toolNames) resourceFallbackToolNames.add(name)
+function summarizeArgAndBatchPresence(rec: Record<string, unknown>, toolName: string, runtime?: object | null): {
+    batchScope: ReturnType<typeof extractBatchArgsScope>
+    hasBatch: boolean
+    hasExplicitWs: boolean
+    hasExplicitWildcard: boolean
+    hasOverlongWs: boolean
+    hasExplicitInvalidWs: boolean
+    hasExplicitProj: boolean
+    isNamedProjCall: boolean
+} {
+    const batchScope = extractBatchArgsScope(rec)
+    const hasBatch = batchScope.hasBatchContainer === true
+    const codeScope = isExecuteCodeAuditToolName(toolName) ? extractExecuteCodeAuditScope(rec, runtime) : undefined
+    let wsClass = extractRawWorkspaceArgClass(rec, hasBatch)
+    const isNamedProjCall = !hasBatch && isProjectRegistryNamedCall(rec, toolName)
+    if (isNamedProjCall && wsClass.kind === 'absent') {
+        wsClass = extractProjectRegistryNamedWorkspace(rec)
     }
+    const hasExplicitWs =
+        wsClass.kind !== 'absent' ||
+        codeScope?.hasExplicitWs === true ||
+        (hasBatch &&
+            (batchScope.workspaceId !== undefined ||
+                batchScope.explicitWildcardWorkspace ||
+                batchScope.anyInvalidWs === true ||
+                batchScope.hasMixedWs === true ||
+                batchScope.hasPartialWs === true ||
+                batchScope.suppressedMalformedOrOversized === true))
+    const hasExplicitWildcard =
+        wsClass.kind === 'wildcard' ||
+        codeScope?.explicitWildcardWorkspace === true ||
+        (wsClass.kind === 'absent' && batchScope.explicitWildcardWorkspace)
+    const hasOverlongWs = (wsClass.kind === 'valid' && wsClass.overlong === true) || codeScope?.hasOverlongWs === true
+    const hasExplicitInvalidWs =
+        wsClass.kind === 'blank' ||
+        wsClass.kind === 'invalid' ||
+        codeScope?.hasExplicitInvalidWs === true ||
+        (hasBatch && (batchScope.anyInvalidWs === true || batchScope.suppressedMalformedOrOversized === true))
+    const hasExplicitProj =
+        extractRawProjectArgClass(rec, hasBatch).kind !== 'absent' ||
+        codeScope?.hasExplicitProj === true ||
+        (isNamedProjCall && extractProjectRegistryNamedProject(rec).kind !== 'absent') ||
+        (hasBatch &&
+            (batchScope.projectNumber !== undefined ||
+                batchScope.explicitZeroProject ||
+                batchScope.hasMixedProj === true ||
+                batchScope.hasPartialProj === true ||
+                batchScope.suppressedMalformedOrOversized === true))
+    return { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall }
 }
 
-function canonicalizeMemorySchemeUri(raw: string, allowBareBriefing = false): string | undefined {
-    const trimmed = raw.trim()
-    if (trimmed === '') return undefined
-    if (/^memory:\/\//i.test(trimmed)) {
-        return `memory://${trimmed.slice('memory://'.length)}`
+function resolveTargetMemoryUri(
+    toolName: string,
+    args: unknown,
+    canTargetResource: boolean,
+    sensitiveTarget: string | undefined,
+    isNamedProj: boolean,
+    agentHealing: boolean
+): string | undefined {
+    if (toolName === 'get_entry_by_id') {
+        return extractEntryToResourceRewriteTarget(toolName, args, agentHealing)
     }
-    if (!trimmed.includes('://')) {
-        const root = trimmed.split(/[/?#]/, 1)[0]?.toLowerCase() ?? ''
-        const isKnownRoot =
-            root !== '' &&
-            (MEMORY_URI_ROOT_PREFIXES.has(root) || dynamicMemoryUriRootsResolver?.().has(root) === true)
-        if (isKnownRoot) {
-            return `memory://${trimmed}`
-        }
-        if (allowBareBriefing && root !== '') {
-            return `memory://briefing/${trimmed}`
-        }
-    }
-    return undefined
-}
-
-function findMemoryUriInArgs(args: unknown, allowBareBriefing = false): string | undefined {
-    if (!isRecord(args)) return undefined
-    for (const { val } of iterAuditUriEntries(args)) {
-        if (typeof val !== 'string') continue
-        const normalized = canonicalizeMemorySchemeUri(val, allowBareBriefing)
-        if (normalized !== undefined) return normalized
-    }
-    return undefined
+    const allowBareBriefing = !isNamedProj && resourceFallbackToolNames.has(toolName)
+    const rawArgUri =
+        !isNamedProj && (canTargetResource || sensitiveTarget !== undefined)
+            ? findMemoryUriInArgs(args, allowBareBriefing)
+            : undefined
+    return (
+        rawArgUri ??
+        (sensitiveTarget !== undefined && /^memory:\/\//i.test(sensitiveTarget)
+            ? `memory://${sensitiveTarget.slice('memory://'.length)}`
+            : /^memory:\/\//i.test(toolName)
+              ? `memory://${toolName.slice('memory://'.length)}`
+              : undefined)
+    )
 }
 
 export function resolveToolCallAuditScope(
@@ -363,52 +414,70 @@ export function resolveToolCallAuditScope(
     reqCtx: ReturnType<typeof getRequestContext>,
     runtime?: object | null
 ): AuditScopeMetadata {
-    const allowBareBriefing = resourceFallbackToolNames.has(toolName)
-    const uriTarget =
-        sensitiveTarget !== undefined && /^memory:\/\//i.test(sensitiveTarget)
-            ? `memory://${sensitiveTarget.slice('memory://'.length)}`
-            : /^memory:\/\//i.test(toolName)
-              ? `memory://${toolName.slice('memory://'.length)}`
-              : canTargetResource
-                ? findMemoryUriInArgs(args, allowBareBriefing)
-                : undefined
-    if (uriTarget === undefined) {
-        return extractAuditScopeFromArgs(args, reqCtx, runtime)
+    if (isPromptDispatchToolName(toolName)) {
+        const mode = isGetPromptToolName(toolName) ? 'get_prompt_tool' : 'direct_prompt_tool'
+        return extractAuditScopeFromPromptArgs(resolvePromptDispatchTargetName(toolName, args), args, reqCtx, runtime, mode)
     }
+    const isNamedProj = isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
+    const uriTarget = resolveTargetMemoryUri(
+        toolName,
+        args,
+        canTargetResource,
+        sensitiveTarget,
+        isNamedProj,
+        reqCtx?.agentHealing !== false
+    )
+    if (uriTarget === undefined) return extractAuditScopeFromArgs(args, reqCtx, runtime, false, toolName)
     const uriDetails = extractAuditScopeFromUriDetails(uriTarget)
     const uriScope = uriDetails.scope
     const uriWildcard = uriDetails.explicitWildcardWorkspace
-    const uriInvalidProj = uriDetails.explicitInvalidProject
+    const uriSuppress = hasUriScopeFallbackSuppression(uriDetails)
     const rec = isRecord(args) ? args : undefined
-    if (rec === undefined) {
-        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriInvalidProj)
-    }
-    const rawWsArg = firstNonEmptyString(rec['workspace_id'], rec['workspaceId'], rec['workspace'])
-    const hasExplicitWs = rawWsArg !== undefined
-    const hasExplicitWildcard = rawWsArg?.trim() === '*'
-    const rawProjArg = firstDefinedNonBlank(rec['project_number'], rec['projectNumber'])
-    const hasExplicitProj = rawProjArg !== undefined
+    if (rec === undefined) return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
+    const { batchScope, hasBatch, hasExplicitWs, hasExplicitWildcard, hasOverlongWs, hasExplicitInvalidWs, hasExplicitProj, isNamedProjCall } =
+        summarizeArgAndBatchPresence(rec, toolName, runtime)
     if (!hasExplicitWs && !hasExplicitProj) {
-        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriInvalidProj)
+        return applyActiveSessionScopeFallback(uriScope, reqCtx, uriWildcard, runtime, uriSuppress)
     }
-    const argScope = extractAuditScopeFromArgs(args, reqCtx, runtime, true)
+    const argScope = extractAuditScopeFromArgs(args, reqCtx, runtime, true, toolName)
+    const canInheritUriWorkspace =
+        !hasExplicitWs &&
+        uriScope.workspaceId !== undefined &&
+        (!hasExplicitProj || (argScope.projectNumber !== undefined && uriScope.projectNumber === argScope.projectNumber))
+    const canInheritUriProject =
+        !hasExplicitProj &&
+        !hasExplicitWildcard &&
+        !hasExplicitInvalidWs &&
+        !hasOverlongWs &&
+        !isNamedProjCall &&
+        uriScope.projectNumber !== undefined &&
+        (!hasExplicitWs ||
+            (argScope.workspaceId !== undefined &&
+                uriScope.workspaceId?.toLowerCase() === argScope.workspaceId.toLowerCase()))
+    const droppedUriCounterpart =
+        (!hasExplicitWs && uriScope.workspaceId !== undefined && !canInheritUriWorkspace) ||
+        (!hasExplicitProj && uriScope.projectNumber !== undefined && !canInheritUriProject)
     const mergedScope: AuditScopeMetadata = {
         ...(hasExplicitWs
-            ? argScope.workspaceId !== undefined
-                ? { workspaceId: argScope.workspaceId }
-                : {}
-            : uriScope.workspaceId !== undefined
-              ? { workspaceId: uriScope.workspaceId }
-              : {}),
+            ? argScope.workspaceId !== undefined ? { workspaceId: argScope.workspaceId } : {}
+            : canInheritUriWorkspace && uriScope.workspaceId !== undefined ? { workspaceId: uriScope.workspaceId } : {}),
         ...(hasExplicitProj
-            ? argScope.projectNumber !== undefined
-                ? { projectNumber: argScope.projectNumber }
-                : {}
-            : !hasExplicitWildcard && uriScope.projectNumber !== undefined
-              ? { projectNumber: uriScope.projectNumber }
-              : {}),
+            ? argScope.projectNumber !== undefined ? { projectNumber: argScope.projectNumber } : {}
+            : canInheritUriProject && uriScope.projectNumber !== undefined ? { projectNumber: uriScope.projectNumber } : {}),
     }
-    const suppressProj = hasExplicitProj ? argScope.projectNumber === undefined : uriInvalidProj
-    const wildcardWs = hasExplicitWs ? hasExplicitWildcard : uriWildcard
-    return applyActiveSessionScopeFallback(mergedScope, reqCtx, wildcardWs, runtime, suppressProj)
+    const suppressFallback =
+        droppedUriCounterpart ||
+        hasExplicitInvalidWs ||
+        hasOverlongWs ||
+        isNamedProjCall ||
+        (hasBatch && batchScope.suppressFallback) ||
+        (hasExplicitProj ? argScope.projectNumber === undefined : uriDetails.explicitInvalidProject) ||
+        (!hasExplicitWs && (uriDetails.explicitInvalidWorkspace === true || uriDetails.explicitBlankWorkspace === true))
+    return applyActiveSessionScopeFallback(
+        mergedScope,
+        reqCtx,
+        hasExplicitWs ? hasExplicitWildcard : uriWildcard,
+        runtime,
+        suppressFallback
+    )
 }

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { SubscriptionManager } from '../../src/server/subscription-manager.js'
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { McpServer } from '@modelcontextprotocol/server'
+
+type Server = McpServer['server']
 
 describe('SubscriptionManager', () => {
     let manager: SubscriptionManager
@@ -111,5 +112,80 @@ describe('SubscriptionManager', () => {
 
         expect(mockMcpServer.notification).toHaveBeenCalledWith({ method: 'notifications/tools/list_changed' })
         expect(mockServer2.notification).toHaveBeenCalledWith({ method: 'notifications/tools/list_changed' })
+    })
+
+    it('fans out updates across canonical aliases and prefix families in O(1)', async () => {
+        manager.registerServer(mockSessionId, mockMcpInstance)
+        manager.subscribe('memory://journal/recent', mockSessionId)
+        manager.subscribe('memory://entries/recent', mockSessionId)
+        manager.subscribe('memory://journal/briefing', mockSessionId)
+        manager.subscribe('memory://journal/graph', mockSessionId)
+        manager.subscribe('memory://graph/my-repo?days=7', mockSessionId)
+        manager.subscribe('memory://staleness/5', mockSessionId)
+
+        await manager.notifyResourceUpdated('memory://recent')
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://journal/recent' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://entries/recent' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledTimes(2)
+
+        vi.mocked(mockMcpServer.sendResourceUpdated).mockClear()
+        await manager.notifyResourceUpdated('memory://briefing/my-repo')
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://journal/briefing' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledTimes(1)
+
+        vi.mocked(mockMcpServer.sendResourceUpdated).mockClear()
+        await manager.notifyResourceUpdated('memory://graph')
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://journal/graph' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://graph/my-repo?days=7' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledTimes(2)
+
+        vi.mocked(mockMcpServer.sendResourceUpdated).mockClear()
+        await manager.notifyResourceUpdated('memory://staleness')
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://staleness/5' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledTimes(1)
+
+        // Reverse direction: child update notifies root
+        manager.subscribe('memory://graph', mockSessionId)
+        vi.mocked(mockMcpServer.sendResourceUpdated).mockClear()
+        await manager.notifyResourceUpdated('memory://graph/other-repo')
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://graph' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledWith({ uri: 'memory://journal/graph' })
+        expect(mockMcpServer.sendResourceUpdated).toHaveBeenCalledTimes(2)
+    })
+
+    it('short-circuits O(1) when unrelated URIs are subscribed', async () => {
+        manager.registerServer(mockSessionId, mockMcpInstance)
+        manager.subscribe('memory://health', mockSessionId)
+
+        const microtaskSpy = vi.spyOn(globalThis, 'queueMicrotask')
+        try {
+            await manager.notifyResourceUpdated('memory://recent')
+            expect(microtaskSpy).not.toHaveBeenCalled()
+            expect(mockMcpServer.sendResourceUpdated).not.toHaveBeenCalled()
+        } finally {
+            microtaskSpy.mockRestore()
+        }
+    })
+
+    it('enforces MAX_TRACKED_URIS and cleans up prefixFamilyToSubUris on unsubscribe/disconnect', () => {
+        manager.registerServer(mockSessionId, mockMcpInstance)
+        manager.subscribe('memory://briefing/repo-a', mockSessionId)
+        expect(manager['prefixFamilyToSubUris'].get('memory://briefing')?.has('memory://briefing/repo-a')).toBe(true)
+
+        manager.unsubscribe('memory://briefing/repo-a', mockSessionId)
+        expect(manager['prefixFamilyToSubUris'].has('memory://briefing')).toBe(false)
+
+        manager.subscribe('memory://graph/repo-b', mockSessionId)
+        manager.unsubscribeSession(mockSessionId)
+        expect(manager['prefixFamilyToSubUris'].has('memory://graph')).toBe(false)
+
+        // Fill MAX_TRACKED_URIS (1000) across 10 sessions (100 per session)
+        for (let s = 0; s < 10; s++) {
+            const sid = `cap-sess-${String(s)}`
+            for (let u = 0; u < 100; u++) {
+                expect(manager.subscribe(`memory://entry/${String(s)}/${String(u)}`, sid)).toBe(true)
+            }
+        }
+        expect(manager.subscribe('memory://entry/overflow', 'cap-sess-extra')).toBe(false)
     })
 })

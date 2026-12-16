@@ -5,7 +5,8 @@ const HEX_CIPHER_KEY_RE = /^x'(?:[0-9a-fA-F]{2})+'$/i
 
 /** Resolve raw SQLCipher key from MJ_DB_ENCRYPTION_KEY or DB_ENCRYPTION_KEY. */
 export function resolveRawSqlCipherKey(): string | undefined {
-    const rawKey = process.env['MJ_DB_ENCRYPTION_KEY'] || process.env['DB_ENCRYPTION_KEY']
+    const mjKey = process.env['MJ_DB_ENCRYPTION_KEY']
+    const rawKey = mjKey !== undefined && mjKey !== '' ? mjKey : process.env['DB_ENCRYPTION_KEY']
     return rawKey !== undefined && rawKey !== '' ? rawKey : undefined
 }
 

@@ -12,6 +12,7 @@ import { ASSISTANT_FOCUSED, withCacheHints, withPriority } from '../../utils/res
 import type { InternalResourceDef, ResourceContext, ResourceResult } from './shared.js'
 import {
     getBaseUri,
+    parseAllowedResourceQuery,
     resolveScopedGitHubRepo,
     isResourceError,
     resourceWorkspace,
@@ -24,6 +25,7 @@ import { logger } from '../../utils/logger.js'
 import { ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/server'
 import { buildGraphNeighborhoodMarkdown } from './graph-neighborhood.js'
 import { sanitizeDisplayIdentifier } from './fencing-helpers.js'
+import { hasInvalidRepoPathSegments, isForbiddenProjectKey } from '../../utils/write-scope.js'
 
 /** memory://graph resources (static + dynamic repo template). */
 export function getGraphNeighborhoodResourceDefinitions(): InternalResourceDef[] {
@@ -58,6 +60,32 @@ export function getGraphNeighborhoodResourceDefinitions(): InternalResourceDef[]
     ]
 }
 
+const EMPTY_ACTIONS_QUERY_KEYS = new Set<string>()
+
+function parseRecentActionsTargetRepo(uri: string): string | undefined {
+    parseAllowedResourceQuery(uri, EMPTY_ACTIONS_QUERY_KEYS, 'memory://actions/recent')
+    const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
+    const decodedActionRepo =
+        match?.[1] !== undefined ? safeDecodeUriSegment(match[1]) : undefined
+    if (decodedActionRepo !== undefined && decodedActionRepo.length > 255) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            'Repository name exceeds maximum length of 255 characters for memory://actions/recent/{+repo}.'
+        )
+    }
+    if (
+        decodedActionRepo !== undefined &&
+        (isForbiddenProjectKey(decodedActionRepo) || hasInvalidRepoPathSegments(decodedActionRepo))
+    ) {
+        throw new ProtocolError(
+            ProtocolErrorCode.InvalidParams,
+            `Invalid repository name '${sanitizeDisplayIdentifier(decodedActionRepo.trim(), 64)}' for memory://actions/recent/{+repo}.`
+        )
+    }
+    const rawTarget = decodedActionRepo !== undefined ? decodedActionRepo.trim() : ''
+    return rawTarget !== '' ? rawTarget : undefined
+}
+
 /**
  * Get graph resource definitions
  */
@@ -72,10 +100,7 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
             icons: [ICON_GITHUB],
             annotations: withCacheHints(0, 'none', ASSISTANT_FOCUSED),
             handler: async (uri: string, context: ResourceContext): Promise<ResourceResult> => {
-                const match = /^memory:\/\/actions\/recent(?:\/(.+))?$/.exec(getBaseUri(uri))
-                const rawTarget =
-                    match?.[1] !== undefined ? safeDecodeUriSegment(match[1]).trim() : ''
-                const targetRepo = rawTarget !== '' ? rawTarget : undefined
+                const targetRepo = parseRecentActionsTargetRepo(uri)
 
                 try {
                     const resolved = await resolveScopedGitHubRepo(context, targetRepo)
@@ -94,7 +119,7 @@ export function getGraphResourceDefinitions(): InternalResourceDef[] {
                             workflowRunId: run.id,
                             workflowName: markUntrustedContentInline(run.name),
                             workflowStatus: markUntrustedContentInline(
-                                run.conclusion || run.status
+                                run.conclusion ?? run.status
                             ),
                         }))
 

@@ -68,6 +68,10 @@ import {
 } from './call-guards.js'
 import { getAuthContext } from '../../auth/auth-context.js'
 import { getRequestContext } from '../../utils/request-context.js'
+import {
+    resolveEffectiveProjectRegistry,
+    sanitizeScopeConfigForNetwork,
+} from '../../utils/workspace-resolver.js'
 
 // Re-export for backward compatibility
 export type { ToolHandlerConfig }
@@ -75,8 +79,6 @@ export {
     applyArgInterceptions,
     injectProjectNames,
 }
-
-// Public API
 
 function mapToolToRegistration(t: ToolDefinition): ToolRegistration {
     const reg: ToolRegistration = {
@@ -170,7 +172,6 @@ const filteredToolsCache = new WeakMap<
         result: ToolRegistration[]
     }
 >()
-/** Typed empty map for safe fallback */
 const EMPTY_TOOL_MAP = new Map<string, ToolDefinition>()
 let cachedContextRefs: CachedToolContextRefs | null = null
 
@@ -329,11 +330,12 @@ export async function callTool(
     db: IDatabaseAdapter,
     vectorManager?: VectorSearchManager,
     github?: GitHubIntegration,
-    config?: ToolHandlerConfig,
+    rawConfig?: ToolHandlerConfig,
     progress?: ProgressContext,
     teamDb?: IDatabaseAdapter,
     teamVectorManager?: VectorSearchManager
 ): Promise<unknown> {
+    const config = sanitizeScopeConfigForNetwork(rawConfig, rawConfig?.runtime)
     const elementLimitError = enforceToolInputElementBound(args, config)
     if (elementLimitError !== undefined) return elementLimitError
 
@@ -391,14 +393,18 @@ export async function callTool(
     const result = await runWithProgressContext(runTool, config, progress)
 
     if (!isProjectNamesInjected(result)) {
-        injectProjectNames(result, config?.projectRegistry)
+        injectProjectNames(
+            result,
+            resolveEffectiveProjectRegistry(
+                config?.projectRegistry,
+                config?.runtime,
+                config?.allowedIoRoots
+            )
+        )
     }
     return injectTokenEstimate(result)
 }
 
-/**
- * Compose all tool definitions from group modules
- */
 function getAllToolDefinitions(context: ToolContext): ToolDefinition[] {
     const primaryTools = [
         ...getCoreTools(context),

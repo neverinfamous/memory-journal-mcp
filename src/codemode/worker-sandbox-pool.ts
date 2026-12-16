@@ -51,7 +51,9 @@ export class WorkerSandboxPool {
             this.options.minInstances = this.options.maxInstances
         }
         this.warmPool()
-        this.lifecycleTimer = setInterval(() => this.lifecycleSweep(), LIFECYCLE_INTERVAL_MS)
+        this.lifecycleTimer = setInterval(() => {
+            this.lifecycleSweep()
+        }, LIFECYCLE_INTERVAL_MS)
         this.lifecycleTimer.unref()
     }
 
@@ -195,6 +197,16 @@ export class WorkerSandboxPool {
 
         if (!availableSandbox) {
             availableSandbox = await this.waitForAvailableSandbox(timeoutMs)
+            if (this.disposed) {
+                if (availableSandbox !== null) {
+                    this.reservedSandboxes.delete(availableSandbox)
+                }
+                return {
+                    success: false,
+                    error: 'Sandbox pool is disposed',
+                    metrics: { wallTimeMs: 0, cpuTimeMs: 0, memoryUsedMb: 0 },
+                }
+            }
             if (availableSandbox === null) {
                 return {
                     success: false,

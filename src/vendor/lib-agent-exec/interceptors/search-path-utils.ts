@@ -1,6 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
+import { endsWithUnescapedBackslash } from '../quote-fragment-match.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 
@@ -264,4 +265,29 @@ export function isLikelyDirectoryArg(arg: string, cwd?: string, cache?: Map<stri
   if (FILE_EXT_ALNUM_RE.test(arg)) return false;
   if (isExtensionlessKnownFile(arg)) return false;
   return arg.includes('/') || arg.includes('\\');
+}
+
+/**
+ * [INTENT]: Detect unhealed PowerShell quote-fragmentation artifacts in multi-token search patterns
+ * (e.g. `["from [\\", "][^\\\"", "]", "+[\\']"]`) where a non-final token ends with an unescaped
+ * trailing backslash. Joining such fragments with spaces turns `\` into `\ ` and silently corrupts
+ * the search regex into false negatives.
+ */
+export function hasFragmentedBackslashPatternParts(parts: readonly string[]): boolean {
+  for (let i = 0; i < parts.length - 1; i++) {
+    const part = parts[i];
+    if (part !== undefined && endsWithUnescapedBackslash(part)) return true;
+  }
+  return false;
+}
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
+
+export function formatFragmentedSearchPatternError(toolName: string): string {
+  const safeTool = toolName.replace(CONTROL_CHARS_RE, '');
+  return (
+    `\n   💡 AGENT HINT: '${safeTool}' received unhealed PowerShell quote-fragmented pattern tokens (a non-final token ends with an unescaped '\\'). Joining with spaces would silently corrupt the regex (e.g., '[\\ ]').\n` +
+    `\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking fragmented pattern to prevent silent false negatives. Wrap the regex in single quotes ('...') or use \\x22 / \\x27 escapes instead of \\" / \\' inside double quotes.\x1b[0m`
+  );
 }

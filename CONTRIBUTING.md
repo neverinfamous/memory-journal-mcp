@@ -207,6 +207,7 @@ Use our [Feature Request template](./.github/ISSUE_TEMPLATE/feature_request.md).
 - **Check tool responses** — Ensure JSON responses are well-formed
 - **Output schemas** — All tools have Zod output schemas; error responses must pass validation
 - **Dual-schema pattern** — Relaxed schemas for SDK validation, strict schemas inside handlers
+- **Tool annotations** — Use centralized frozen presets in `src/utils/annotations.ts` (all 5 hints: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, `sensitiveHint`), enforced across canonical and fallback tools by `tests/handlers/tool-annotations.test.ts`
 
 ### Architecture Overview
 
@@ -226,6 +227,7 @@ src/
 │   └── sqlite-adapter/         # Native SQLite operations (better-sqlite3)
 ├── filtering/                  # Tool group & shortcut meta-group filtering
 ├── github/
+│   ├── commit-references/      # Commit reference parsing and correlation helpers
 │   └── github-integration/     # GitHub API integration
 ├── handlers/
 │   ├── tools/                  # Modular tool group handlers (core, search, analytics, etc.)
@@ -240,7 +242,7 @@ src/
 │   └── subscription-manager.ts # Resource subscription management
 ├── transports/                 # HTTP/SSE transport
 ├── types/                      # TypeScript type definitions
-├── utils/                      # Path guard, ReDoS-safe regex, config resolver, logger, query helpers
+├── utils/                      # Annotation presets, path guard, ReDoS-safe regex, config resolver, logger, query helpers
 ├── vendor/                     # Vendored internal packages
 └── vector/                     # Semantic search (sqlite-vec + transformers)
 
@@ -268,7 +270,7 @@ skills/                         # Bundled agent skills (MCP & CLI, shipped with 
 Contributors are recognized in:
 
 - **Release notes** — Major contributions highlighted
-- **README** — Contributor acknowledgments
+- **GitHub Contributors** — Contributor acknowledgments via the repository Contributors graph
 - **Git history** — Your commits are permanent record
 
 Thank you for helping make Memory Journal MCP Server better for the developer community! 🚀

@@ -2,9 +2,7 @@
  * Project registry operations and configuration helpers for JournalApi.
  */
 
-import * as path from 'node:path'
 import type { ErrorCategory } from '../../types/error-types.js'
-import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { isRecord, safeString } from '../normalizers/shared-utils.js'
 import {
     readProjectRegistryFile,
@@ -14,27 +12,56 @@ import {
 import { mcpLogger } from '../../utils/mcp-logger.js'
 import {
     PROJECT_KEY_CONTROL_CHAR_RE,
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
 } from '../../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import { findCanonicalRegistryKey } from '../../utils/workspace-registry-match.js'
+import { isEffectiveNetworkTransport } from '../../utils/workspace-resolver.js'
 import {
+    checkHiddenNetworkRegistryConflict,
+    checkRegistryConflicts,
+    createGetProjectFn,
     parseProjectRegistry,
+    partitionDiskRegistryForNetwork,
+    recordProjectInitEntry,
+    resolveCanonicalDirPath,
+    syncDiskTopLevelDefaultsAndValidate,
+    toGuardRegistry,
     type GroupApiRecord,
     type ProjectRegistryProvider,
+    type RegistryKeyMutationChange,
     type RegistryOpsConfig,
 } from './types.js'
+import { shouldRedactNetworkProjectPaths } from '../../handlers/tools/admin/project-registry-merge.js'
+import { ValidationError } from '../../types/errors.js'
+
+export { createGetProjectFn }
+
+function isNetworkRegistryMode(configOpts?: RegistryOpsConfig): boolean {
+    return configOpts?.networkTransport === true || isEffectiveNetworkTransport()
+}
+
+function resolveAllowedRegistryConfigPath(configOpts?: RegistryOpsConfig): string | undefined {
+    const explicit = configOpts?.getConfigFilePath?.()?.trim()
+    if (explicit !== undefined && explicit !== '') return resolveRegistryConfigPath(explicit)
+    const envPath = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
+    if (envPath !== undefined && envPath !== '') return resolveRegistryConfigPath(envPath)
+    if (isNetworkRegistryMode(configOpts)) return undefined
+    return resolveRegistryConfigPath(undefined)
+}
 
 function readRegistryConfig(configOpts?: RegistryOpsConfig): {
-    configPath: string
+    configPath: string | undefined
     config: Record<string, unknown>
     registry: Record<string, unknown>
 } {
-    const configPath = resolveRegistryConfigPath(configOpts?.getConfigFilePath?.())
+    const configPath = resolveAllowedRegistryConfigPath(configOpts)
+    if (configPath === undefined) {
+        const registry: Record<string, unknown> = {}
+        return { configPath: undefined, config: { projectRegistry: registry }, registry }
+    }
     const { config, registry } = readProjectRegistryFile(configPath)
     return { configPath, config, registry }
 }
@@ -80,127 +107,101 @@ function saveRegistryConfig(configPath: string, config: Record<string, unknown>)
     writeProjectRegistryFile(configPath, config)
 }
 
-/** Live registry first (config provider), then the startup PROJECT_REGISTRY snapshot. */
-function resolveRegistry(provider?: ProjectRegistryProvider): unknown[] | undefined {
-    if (provider !== undefined) {
-        const live = provider()
-        if (live !== undefined && live !== null) {
-            return parseProjectRegistry(live)
-        }
-    }
-    return parseProjectRegistry()
-}
-
-export function createGetConfigFn(
-    provider?: ProjectRegistryProvider
-): () => Promise<{ PROJECT_REGISTRY: unknown[] | undefined; dbPath: string }> {
-    return (): Promise<{ PROJECT_REGISTRY: unknown[] | undefined; dbPath: string }> =>
-        Promise.resolve({
-            PROJECT_REGISTRY: resolveRegistry(provider),
-            dbPath: 'memory://internal',
-        })
-}
-
-function toGuardRegistry(
-    registry: Record<string, unknown>
-): Record<string, { path?: string; project_number?: number }> {
-    const out = createNullProtoRecord<{ path?: string; project_number?: number }>()
-    for (const [k, v] of Object.entries(registry)) {
-        if (isRecord(v)) {
-            out[k] = {
-                ...(typeof v['path'] === 'string' ? { path: v['path'] } : {}),
-                ...(typeof v['project_number'] === 'number'
-                    ? { project_number: v['project_number'] }
-                    : {}),
-            }
-        }
+function sanitizeRegistryItemsForNetwork(
+    items: unknown[] | undefined,
+    configOpts?: RegistryOpsConfig
+): unknown[] | undefined {
+    if (items === undefined || !isNetworkRegistryMode(configOpts)) return items
+    const roots = configOpts?.allowedIoRoots ?? []
+    const redactPaths = shouldRedactNetworkProjectPaths({ networkTransport: true })
+    const out: unknown[] = []
+    for (const item of items) {
+        if (!isRecord(item)) continue
+        const p = typeof item['path'] === 'string' ? item['path'] : ''
+        if (p !== '' && !isValidProjectPath(p, roots)) continue
+        out.push(redactPaths && p.trim() !== '' ? { ...item, path: '<registered>' } : item)
     }
     return out
 }
 
-function resolveCanonicalDirPath(dirPath: string): string {
-    if (/^[A-Za-z]:[\\/]/.test(dirPath)) return path.win32.resolve(dirPath)
-    if (dirPath.startsWith('/')) return path.posix.resolve(dirPath)
-    return path.resolve(dirPath)
-}
-
-function checkRegistryConflicts(
-    registry: Record<string, unknown>,
-    targetName: string,
-    projectNumber: number | undefined,
-    existingName?: string
-): string | undefined {
-    const guardReg = toGuardRegistry(registry)
-    if (existingName !== undefined && targetName !== existingName && Object.hasOwn(registry, targetName)) {
-        return `Project '${targetName}' already exists; refusing to overwrite it.`
-    }
-    const keyConflict = findCaseInsensitiveKeyConflict(guardReg, targetName, existingName ?? targetName)
-    if (keyConflict !== undefined) {
-        return `Project '${keyConflict}' already exists (conflicts with '${targetName}').`
-    }
-    if (projectNumber !== undefined) {
-        const ignoreKeys = existingName !== undefined ? [existingName, targetName] : [targetName]
-        const numConflict = findProjectNumberConflict(guardReg, projectNumber, ignoreKeys)
-        if (numConflict !== undefined) {
-            return `Project number ${String(projectNumber)} is already assigned to project '${numConflict}'.`
+/** Live registry first (config provider), then the startup PROJECT_REGISTRY snapshot. */
+function resolveRegistry(
+    provider?: ProjectRegistryProvider,
+    configOpts?: RegistryOpsConfig
+): unknown[] | undefined {
+    if (provider !== undefined) {
+        const live = provider()
+        if (live !== undefined && live !== null) {
+            return sanitizeRegistryItemsForNetwork(parseProjectRegistry(live), configOpts)
         }
     }
-    return undefined
+    if (isNetworkRegistryMode(configOpts)) return undefined
+    return parseProjectRegistry()
 }
 
-async function recordProjectInitEntry(
-    coreApi: GroupApiRecord,
-    name: string,
-    projectNumber: number | undefined
-): Promise<{ success: boolean; message?: string; warning?: string }> {
-    const createEntryFn = coreApi['createEntry']
-    if (!createEntryFn) {
-        return {
-            success: true,
-            warning: 'createEntry tool is missing. DB init skipped.',
-            message: `Project '${name}' registered, but createEntry tool is missing. DB init skipped.`,
-        }
+export function createGetConfigFn(
+    provider?: ProjectRegistryProvider,
+    configOpts?: RegistryOpsConfig
+): () => Promise<{ PROJECT_REGISTRY: unknown[] | undefined; dbPath: string }> {
+    return (): Promise<{ PROJECT_REGISTRY: unknown[] | undefined; dbPath: string }> =>
+        Promise.resolve({
+            PROJECT_REGISTRY: resolveRegistry(provider, configOpts),
+            dbPath: 'memory://internal',
+        })
+}
+
+function resolveEffectiveAllowedRoots(
+    allowedIoRoots: string[] | undefined,
+    configOpts: RegistryOpsConfig | undefined
+): string[] | undefined {
+    const merged = allowedIoRoots ?? configOpts?.allowedIoRoots
+    if (isNetworkRegistryMode(configOpts)) return merged ?? []
+    return merged
+}
+
+function validateAndPersistRegistryMutation(params: {
+    configPath: string | undefined
+    config: Record<string, unknown>
+    hiddenRegistry: Record<string, unknown>
+    nextVisibleRegistry: Record<string, unknown>
+    configOpts?: RegistryOpsConfig | undefined
+    change?: RegistryKeyMutationChange | undefined
+}): RegistryOpResult | undefined {
+    const { configPath, config, hiddenRegistry, nextVisibleRegistry, configOpts, change } = params
+    const isNetwork = isNetworkRegistryMode(configOpts)
+    // [INVARIANT] Preserve hidden out-of-sandbox entries when persisting network-mode registry mutations.
+    const fullNextRegistry = { ...hiddenRegistry, ...nextVisibleRegistry }
+    config['projectRegistry'] = fullNextRegistry
+    let diskDefaultsChanged: boolean
+    try {
+        diskDefaultsChanged = syncDiskTopLevelDefaultsAndValidate(config, fullNextRegistry, change, isNetwork)
+        configOpts?.validateBeforeSave?.(nextVisibleRegistry, config, change)
+    } catch (err) {
+        const isVal = err instanceof ValidationError
+        return registryFail(
+            registryError(err),
+            isVal ? 'VALIDATION_ERROR' : 'CONFIGURATION_ERROR',
+            isVal ? 'validation' : 'configuration',
+            isVal
+        )
+    }
+    if (configPath === undefined && configOpts?.onRegistryUpdate === undefined) {
+        return registryFail(
+            'Project registry persistence requires an explicit config file in network transport mode.',
+            'CONFIGURATION_ERROR',
+            'configuration',
+            false
+        )
     }
     try {
-        const res: unknown = await createEntryFn({
-            entryType: 'project_decision',
-            significanceType: 'architecture',
-            content: `Initialized project ${name}`,
-            tags: ['project-initialization', 'setup'],
-            workspaceId: name,
-            ...(projectNumber !== undefined ? { projectNumber } : {}),
-            trustScore: 1.0,
-            impactScore: 0.8,
-            autoContext: JSON.stringify({ action: 'register_project', target: name }),
-        })
-        if (isRecord(res) && res['success'] === false) {
-            const dbInitError =
-                typeof res['error'] === 'string' && res['error'] !== ''
-                    ? res['error']
-                    : 'createEntry returned failure'
-            mcpLogger.warning('codemode', 'Project initialization entry failed', {
-                project: name,
-                error: dbInitError,
-            })
-            return {
-                success: true,
-                warning: dbInitError,
-                message: `Project '${name}' registered, but the initialization journal entry failed: ${dbInitError}`,
-            }
+        if (configPath !== undefined) {
+            saveRegistryConfig(configPath, config)
         }
-        return { success: true, message: `Project '${name}' successfully registered.` }
+        configOpts?.onRegistryUpdate?.({ ...nextVisibleRegistry }, config, change, diskDefaultsChanged)
     } catch (err) {
-        const dbInitError = registryError(err)
-        mcpLogger.warning('codemode', 'Project initialization entry failed', {
-            project: name,
-            error: dbInitError,
-        })
-        return {
-            success: true,
-            warning: dbInitError,
-            message: `Project '${name}' registered, but the initialization journal entry failed: ${dbInitError}`,
-        }
+        return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
     }
+    return undefined
 }
 
 export function createRegisterProjectFn(
@@ -209,7 +210,8 @@ export function createRegisterProjectFn(
     configOpts?: RegistryOpsConfig
 ): (...args: unknown[]) => Promise<RegistryOpResult> {
     return async (...args: unknown[]): Promise<RegistryOpResult> => {
-        const name = safeString(args[0] ?? '').trim()
+        const rawName = safeString(args[0] ?? '')
+        const name = rawName.trim()
         const absolutePath = safeString(args[1] ?? '').trim()
         const rawProjectNumber = args[2]
         const projectNumber =
@@ -220,39 +222,55 @@ export function createRegisterProjectFn(
         if (rawProjectNumber !== undefined && rawProjectNumber !== null && projectNumber === undefined) {
             return registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true)
         }
-        if (isForbiddenProjectKey(name)) {
-            return invalidRegistryNameError(name)
+        if (isForbiddenProjectKey(rawName)) {
+            return invalidRegistryNameError(rawName)
         }
-        if (!isValidProjectPath(absolutePath, allowedIoRoots)) {
+        const effectiveRoots = resolveEffectiveAllowedRoots(allowedIoRoots, configOpts)
+        if (!isValidProjectPath(absolutePath, effectiveRoots)) {
             return invalidRegistryPathError(absolutePath, ' Must be a local absolute path.')
         }
 
-        let configPath: string
+        let configPath: string | undefined
         let config: Record<string, unknown>
-        let registry: Record<string, unknown>
+        let rawRegistry: Record<string, unknown>
         try {
             const loaded = readRegistryConfig(configOpts)
             configPath = loaded.configPath
             config = loaded.config
-            registry = loaded.registry
+            rawRegistry = loaded.registry
         } catch (err) {
             return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
         }
-        const conflict = checkRegistryConflicts(registry, name, projectNumber)
+        const { visibleRegistry, hiddenRegistry } = partitionDiskRegistryForNetwork(
+            rawRegistry,
+            isNetworkRegistryMode(configOpts),
+            effectiveRoots
+        )
+        const conflict =
+            configOpts?.findHiddenNetworkConflict?.(name, projectNumber) ??
+            checkRegistryConflicts(visibleRegistry, name, projectNumber) ??
+            checkHiddenNetworkRegistryConflict(hiddenRegistry, name, projectNumber)
         if (conflict !== undefined) {
             return registryFail(conflict, 'CONFLICT', 'conflict', true)
         }
-        const entry: Record<string, unknown> = { path: resolveCanonicalDirPath(absolutePath) }
-        if (projectNumber !== undefined) {
-            entry['project_number'] = projectNumber
+        const existingEntry =
+            Object.hasOwn(visibleRegistry, name) && isRecord(visibleRegistry[name])
+                ? visibleRegistry[name]
+                : undefined
+        const entry: Record<string, unknown> = {
+            ...(existingEntry ?? {}),
+            path: resolveCanonicalDirPath(absolutePath),
         }
-        registry[name] = entry
-        try {
-            saveRegistryConfig(configPath, config)
-            configOpts?.onRegistryUpdate?.({ ...registry })
-        } catch (err) {
-            return registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false)
-        }
+        if (projectNumber !== undefined) entry['project_number'] = projectNumber
+        const nextVisibleRegistry = { ...visibleRegistry, [name]: entry }
+        const persistErr = validateAndPersistRegistryMutation({
+            configPath,
+            config,
+            hiddenRegistry,
+            nextVisibleRegistry,
+            configOpts,
+        })
+        if (persistErr !== undefined) return persistErr
 
         return recordProjectInitEntry(coreApi, name, projectNumber)
     }
@@ -263,104 +281,124 @@ export function createUpdateProjectFn(
     configOpts?: RegistryOpsConfig
 ): (...args: unknown[]) => Promise<RegistryOpResult> {
     return (...args: unknown[]): Promise<RegistryOpResult> => {
-        const name = safeString(args[0] ?? '').trim()
-        const newName = typeof args[1] === 'string' && args[1].trim() !== '' ? args[1].trim() : undefined
-        const absolutePath =
-            typeof args[2] === 'string' && args[2].trim() !== '' ? args[2].trim() : undefined
+        const rawName = safeString(args[0] ?? '')
+        const name = rawName.trim()
+        const rawNewName = typeof args[1] === 'string' ? args[1] : undefined
+        const newName = rawNewName !== undefined && rawNewName.trim() !== '' ? rawNewName.trim() : undefined
+        const absolutePath = typeof args[2] === 'string' && args[2].trim() !== '' ? args[2].trim() : undefined
         const rawProjectNumber = args[3]
         const projectNumber =
-            rawProjectNumber !== undefined && rawProjectNumber !== null
-                ? parsePositiveProjectNumber(rawProjectNumber)
-                : undefined
+            rawProjectNumber !== undefined && rawProjectNumber !== null ? parsePositiveProjectNumber(rawProjectNumber) : undefined
 
         if (rawProjectNumber !== undefined && rawProjectNumber !== null && projectNumber === undefined) {
             return Promise.resolve(registryFail('Invalid project_number: expected a positive integer.', 'VALIDATION_ERROR', 'validation', true))
         }
-        if (isForbiddenProjectKey(name) || (newName !== undefined && isForbiddenProjectKey(newName))) {
+        if (isForbiddenProjectKey(rawName) || (rawNewName !== undefined && rawNewName !== '' && isForbiddenProjectKey(rawNewName))) {
             return Promise.resolve(registryFail('Invalid project name.', 'VALIDATION_ERROR', 'validation', true))
         }
-        if (absolutePath !== undefined && !isValidProjectPath(absolutePath, allowedIoRoots)) {
+        const effectiveRoots = resolveEffectiveAllowedRoots(allowedIoRoots, configOpts)
+        if (absolutePath !== undefined && !isValidProjectPath(absolutePath, effectiveRoots)) {
             return Promise.resolve(invalidRegistryPathError(absolutePath))
         }
 
-        let configPath: string
-        let config: Record<string, unknown>
-        let registry: Record<string, unknown>
+        let loaded: ReturnType<typeof readRegistryConfig>
         try {
-            const loaded = readRegistryConfig(configOpts)
-            configPath = loaded.configPath
-            config = loaded.config
-            registry = loaded.registry
+            loaded = readRegistryConfig(configOpts)
         } catch (err) {
             return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
         }
-        const guardReg = toGuardRegistry(registry)
-        const existingKey = Object.hasOwn(registry, name)
+        const { visibleRegistry, hiddenRegistry } = partitionDiskRegistryForNetwork(
+            loaded.registry, isNetworkRegistryMode(configOpts), effectiveRoots
+        )
+        const existingKey = Object.hasOwn(visibleRegistry, name)
             ? name
-            : findCanonicalRegistryKey(name, guardReg)
-        const rawProject = existingKey !== undefined ? registry[existingKey] : undefined
+            : findCanonicalRegistryKey(name, toGuardRegistry(visibleRegistry))
+        const rawProject = existingKey !== undefined ? visibleRegistry[existingKey] : undefined
         if (existingKey === undefined || !isRecord(rawProject)) {
             return Promise.resolve(registryFail(`🛠️ AUTONOMOUS HEALING: Project not found: '${name}'`, 'RESOURCE_NOT_FOUND', 'resource', true))
         }
         const targetName = newName ?? existingKey
-        const conflict = checkRegistryConflicts(registry, targetName, projectNumber, existingKey)
+        const conflict =
+            configOpts?.findHiddenNetworkConflict?.(targetName, projectNumber) ??
+            checkRegistryConflicts(visibleRegistry, targetName, projectNumber, existingKey) ??
+            checkHiddenNetworkRegistryConflict(hiddenRegistry, targetName, projectNumber)
         if (conflict !== undefined) {
             return Promise.resolve(registryFail(conflict, 'CONFLICT', 'conflict', true))
         }
 
+        const prevProjNum = typeof rawProject['project_number'] === 'number' ? rawProject['project_number'] : undefined
         const updatedProject: Record<string, unknown> = { ...rawProject }
         if (absolutePath !== undefined) updatedProject['path'] = resolveCanonicalDirPath(absolutePath)
         if (projectNumber !== undefined) updatedProject['project_number'] = projectNumber
-
-        const rest = Object.fromEntries(Object.entries(registry).filter(([key]) => key !== existingKey))
-        const nextRegistry = { ...rest, [targetName]: updatedProject }
-        config['projectRegistry'] = nextRegistry
-        try {
-            saveRegistryConfig(configPath, config)
-            configOpts?.onRegistryUpdate?.(nextRegistry)
-        } catch (err) {
-            return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
+        const effProjNum = typeof updatedProject['project_number'] === 'number' ? updatedProject['project_number'] : undefined
+        const change: RegistryKeyMutationChange | undefined =
+            targetName !== existingKey || effProjNum !== prevProjNum
+                ? {
+                      from: existingKey,
+                      to: targetName,
+                      ...(effProjNum !== undefined ? { projectNumber: effProjNum } : {}),
+                      ...(prevProjNum !== undefined ? { previousProjectNumber: prevProjNum } : {}),
+                  }
+                : undefined
+        const nextVisibleRegistry = {
+            ...Object.fromEntries(Object.entries(visibleRegistry).filter(([key]) => key !== existingKey)),
+            [targetName]: updatedProject,
         }
-
-        return Promise.resolve({ success: true, message: `Project '${targetName}' updated.` })
+        const persistErr = validateAndPersistRegistryMutation({
+            configPath: loaded.configPath, config: loaded.config, hiddenRegistry, nextVisibleRegistry, configOpts, change,
+        })
+        return Promise.resolve(persistErr ?? { success: true, message: `Project '${targetName}' updated.` })
     }
 }
 
 export function createDeleteProjectFn(configOpts?: RegistryOpsConfig): (...args: unknown[]) => Promise<RegistryOpResult> {
     return (...args: unknown[]): Promise<RegistryOpResult> => {
-        const name = safeString(args[0] ?? '').trim()
-        if (isForbiddenProjectKey(name)) {
-            return Promise.resolve(invalidRegistryNameError(name))
+        const rawName = safeString(args[0] ?? '')
+        const name = rawName.trim()
+        if (isForbiddenProjectKey(rawName)) {
+            return Promise.resolve(invalidRegistryNameError(rawName))
         }
-        let configPath: string
+        let configPath: string | undefined
         let config: Record<string, unknown>
-        let registry: Record<string, unknown>
+        let rawRegistry: Record<string, unknown>
         try {
             const loaded = readRegistryConfig(configOpts)
             configPath = loaded.configPath
             config = loaded.config
-            registry = loaded.registry
+            rawRegistry = loaded.registry
         } catch (err) {
             return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
         }
+        const effectiveRoots = resolveEffectiveAllowedRoots(undefined, configOpts)
+        const { visibleRegistry, hiddenRegistry } = partitionDiskRegistryForNetwork(
+            rawRegistry,
+            isNetworkRegistryMode(configOpts),
+            effectiveRoots
+        )
 
-        const existingKey = Object.hasOwn(registry, name)
+        const existingKey = Object.hasOwn(visibleRegistry, name)
             ? name
-            : findCanonicalRegistryKey(name, toGuardRegistry(registry))
-        if (existingKey === undefined || !isRecord(registry[existingKey])) {
+            : findCanonicalRegistryKey(name, toGuardRegistry(visibleRegistry))
+        const rawExisting = existingKey !== undefined ? visibleRegistry[existingKey] : undefined
+        if (existingKey === undefined || !isRecord(rawExisting)) {
             return Promise.resolve(registryFail(`🛠️ AUTONOMOUS HEALING: Project not found: '${name}'`, 'RESOURCE_NOT_FOUND', 'resource', true))
         }
-
-        const nextRegistry = Object.fromEntries(
-            Object.entries(registry).filter(([key]) => key !== existingKey)
+        const prevProjNum = typeof rawExisting['project_number'] === 'number' ? rawExisting['project_number'] : undefined
+        const nextVisibleRegistry = Object.fromEntries(
+            Object.entries(visibleRegistry).filter(([key]) => key !== existingKey)
         )
-        config['projectRegistry'] = nextRegistry
-        try {
-            saveRegistryConfig(configPath, config)
-            configOpts?.onRegistryUpdate?.(nextRegistry)
-        } catch (err) {
-            return Promise.resolve(registryFail(registryError(err), 'CONFIGURATION_ERROR', 'configuration', false))
-        }
+        const persistErr = validateAndPersistRegistryMutation({
+            configPath,
+            config,
+            hiddenRegistry,
+            nextVisibleRegistry,
+            configOpts,
+            change: {
+                from: existingKey,
+                ...(prevProjNum !== undefined ? { previousProjectNumber: prevProjNum } : {}),
+            },
+        })
+        if (persistErr !== undefined) return Promise.resolve(persistErr)
 
         return Promise.resolve({ success: true, message: `Project '${existingKey}' deleted.` })
     }
@@ -372,25 +410,29 @@ export function createListProjectsFn(
 ): () => Promise<unknown> {
     return (): Promise<unknown> => {
         if (provider !== undefined) {
-            const live = resolveRegistry(provider)
+            const live = resolveRegistry(provider, configOpts)
             if (live !== undefined) return Promise.resolve(live)
         }
 
         try {
-            const { registry: reg } = readRegistryConfig(configOpts)
+            const { registry: rawReg } = readRegistryConfig(configOpts)
+            const { visibleRegistry: reg } = partitionDiskRegistryForNetwork(
+                rawReg,
+                isNetworkRegistryMode(configOpts),
+                resolveEffectiveAllowedRoots(undefined, configOpts)
+            )
             const entries = Object.entries(reg)
             if (entries.length > 0) {
-                return Promise.resolve(
-                    entries.map(([name, val]) => {
-                        const info = isRecord(val) ? val : {}
-                        return {
-                            name,
-                            projectNumber: info['project_number'] ?? info['id'],
-                            project_number: info['project_number'] ?? info['id'],
-                            ...info,
-                        }
-                    })
-                )
+                const mapped = entries.map(([name, val]) => {
+                    const info = isRecord(val) ? val : {}
+                    return {
+                        name,
+                        projectNumber: info['project_number'] ?? info['id'],
+                        project_number: info['project_number'] ?? info['id'],
+                        ...info,
+                    }
+                })
+                return Promise.resolve(sanitizeRegistryItemsForNetwork(mapped, configOpts))
             }
         } catch (err) {
             mcpLogger.warning('codemode', 'Registry read failed', {
@@ -398,62 +440,10 @@ export function createListProjectsFn(
             })
             return Promise.resolve(registryFail(registryError(err), 'REGISTRY_UNAVAILABLE', 'configuration', false))
         }
-        const startup = parseProjectRegistry()
-        if (startup !== undefined && startup.length > 0) return Promise.resolve(startup)
-        return Promise.resolve(registryFail('Project registry is unavailable', 'REGISTRY_UNAVAILABLE', 'configuration', false))
-    }
-}
-
-export function createGetProjectFn(
-    listProjectsFn: () => Promise<unknown>
-): (params?: unknown) => Promise<unknown> {
-    return async (params?: unknown): Promise<unknown> => {
-        try {
-            let searchVal: string | number | undefined
-            if (typeof params === 'number' || typeof params === 'string') {
-                searchVal = params
-            } else if (isRecord(params)) {
-                const candidate =
-                    params['project_number'] ??
-                    params['projectNumber'] ??
-                    params['id'] ??
-                    params['entry_id'] ??
-                    params['entryId'] ??
-                    params['name'] ??
-                    params['workspace_id'] ??
-                    params['workspaceId'] ??
-                    params['project'] ??
-                    params['query']
-                if (typeof candidate === 'number' || typeof candidate === 'string') {
-                    searchVal = candidate
-                }
-            }
-
-            if (searchVal !== undefined) {
-                const numVal = parsePositiveProjectNumber(searchVal)
-                const strVal = String(searchVal).trim().toLowerCase()
-
-                const projects = await listProjectsFn()
-                if (Array.isArray(projects)) {
-                    const exactMatch: unknown = projects.find((p: unknown) => {
-                        if (!isRecord(p)) return false
-                        if (
-                            numVal !== undefined &&
-                            (p['project_number'] === numVal || p['projectNumber'] === numVal)
-                        ) {
-                            return true
-                        }
-                        if (typeof p['name'] === 'string') {
-                            return p['name'].toLowerCase() === strVal
-                        }
-                        return false
-                    })
-                    if (exactMatch !== undefined) return exactMatch
-                }
-            }
-        } catch (err) {
-            throw new Error(`Project lookup failed: ${registryError(err)}`, { cause: err })
+        if (!isNetworkRegistryMode(configOpts)) {
+            const startup = parseProjectRegistry()
+            if (startup !== undefined && startup.length > 0) return Promise.resolve(startup)
         }
-        throw new Error(`Project not found: ${JSON.stringify(typeof params === 'string' || typeof params === 'number' ? params : '[object]')}`)
+        return Promise.resolve(registryFail('Project registry is unavailable', 'REGISTRY_UNAVAILABLE', 'configuration', false))
     }
 }

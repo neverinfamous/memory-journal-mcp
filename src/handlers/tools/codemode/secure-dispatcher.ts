@@ -3,9 +3,11 @@
  */
 
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
+import { createNullProtoRecord } from '../../../utils/type-guards.js'
 import { isRecord } from '../../../codemode/normalizers/shared-utils.js'
 import { classifyUseTestDbKey, isUseTestDbKey } from '../../../utils/use-test-db-key.js'
 import { markFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
+import { enrichEntryParamsAndBatch } from '../../../codemode/api/cross-group-aliases.js'
 import { injectProjectNames } from '../index.js'
 import { VERSION_AWARE_TOOL_NAMES } from './schemas.js'
 import { wrapWithMetrics } from '../../../observability/index.js'
@@ -13,9 +15,8 @@ import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import { ValidationError } from '../../../types/errors.js'
 import { enforceTeamToolRbac } from '../team/rbac.js'
-import { globalSubscriptionManager } from '../../../server/subscription-manager.js'
-import { logger } from '../../../utils/logger.js'
-import { activeProjectRegistry, uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
+import { resolveEffectiveProjectRegistry } from '../../../utils/workspace-resolver.js'
+import { uniqueWorkspaceForProject } from '../../../utils/write-scope.js'
 import { getRpcExecutionOverrides } from '../../../codemode/rpc-context.js'
 import { getRequestContext, requestContextStorage } from '../../../utils/request-context.js'
 import {
@@ -27,64 +28,14 @@ import {
 import { normalizeDispatchParams } from './dispatch-scope.js'
 import { resolveEffectiveRpcScope, validateRpcOverrideBounds } from './dispatch-rpc-bounds.js'
 import { getCodemodeInvocationState } from './invocation-store.js'
+import { notifySubscriptionsIfMutated } from './sandbox-user-context.js'
 
 export { resolveCodeModeSessionContext } from './session-context.js'
 export { checkSchemaAcceptsKey, deepCamelToSnake } from './dispatch-scope.js'
 
-const MUTATING_TOOL_NAMES = new Set([
-    'create_entry', 'update_entry', 'delete_entry', 'restore_entry',
-    'batch_create_entries', 'batch_update_entries', 'batch_delete_entries',
-    'team_add_member', 'team_update_member_role', 'team_remove_member',
+const ENTRY_CREATOR_TOOLS = new Set([
+    'create_entry', 'team_create_entry', 'batch_create_entries', 'team_batch_create_entries',
 ])
-
-function notifySubscriptionsIfMutated(
-    tool: ToolDefinition,
-    argsRecord: Record<string, unknown>,
-    result: unknown,
-    sessionContext: ToolContext
-): void {
-    if (!isRecord(result) || result['success'] !== true) return
-    if (
-        argsRecord['dry_run'] === true ||
-        result['simulated'] === true ||
-        result['dryRun'] === true ||
-        result['dry_run'] === true
-    ) {
-        return
-    }
-    const isMutation =
-        tool.annotations?.readOnlyHint === false ||
-        MUTATING_TOOL_NAMES.has(tool.name) ||
-        (tool.group === 'team' && tool.annotations?.readOnlyHint !== true)
-    if (!isMutation) return
-
-    const subMgr = sessionContext.config?.subscriptionManager ?? globalSubscriptionManager
-    const logSubErr = (err: unknown): void => {
-        logger.debug('Subscription notification failed', { error: err })
-    }
-    void subMgr.notifyResourceUpdated('memory://briefing').catch(logSubErr)
-    void subMgr.notifyResourceUpdated('memory://recent').catch(logSubErr)
-
-    const teamWriteSkipped =
-        result['sharedWithTeam'] === false || typeof result['teamSkippedReason'] === 'string'
-    const touchesTeamStore =
-        tool.group === 'team' ||
-        (!teamWriteSkipped &&
-            (argsRecord['share_with_team'] === true ||
-                argsRecord['target'] === 'team' ||
-                argsRecord['target'] === 'both' ||
-                result['sharedWithTeam'] === true ||
-                (typeof result['sharedWithTeamCount'] === 'number' &&
-                    result['sharedWithTeamCount'] > 0) ||
-                (Array.isArray(argsRecord['entries']) &&
-                    argsRecord['entries'].some(
-                        (e) => isRecord(e) && e['share_with_team'] === true
-                    ))))
-    if (touchesTeamStore) {
-        void subMgr.notifyResourceUpdated('memory://team/recent').catch(logSubErr)
-        void subMgr.notifyResourceUpdated('memory://team/statistics').catch(logSubErr)
-    }
-}
 
 export interface SecureDispatcherOptions {
     tools: ToolDefinition[]
@@ -145,8 +96,9 @@ function extractTestDbOverride(toolParams: unknown):
     if (!hasMatchedKey) {
         return { cleanToolParams: toolParams, callUseTestDb: false }
     }
-    const cloned: Record<string, unknown> = {}
+    const cloned = createNullProtoRecord()
     for (const key in toolParams) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
         if (Object.hasOwn(toolParams, key) && !isUseTestDbKey(key)) cloned[key] = toolParams[key]
     }
     const validatedMax = getValidatedToolInputMax(toolParams)
@@ -280,7 +232,8 @@ async function executeNormalizedDispatcherTool(
     normalizedParams: unknown,
     options: Pick<SecureDispatcherOptions, 'sessionContext' | 'autoVersion' | 'dryRun' | 'onMutatingDispatch'>,
     rpcOverrides: ReturnType<typeof getRpcExecutionOverrides>,
-    isSimulation: boolean | undefined
+    isSimulation: boolean | undefined,
+    effReg: ReturnType<typeof resolveEffectiveProjectRegistry>
 ): Promise<unknown> {
     const isReadOnly = tool.annotations?.readOnlyHint === true
     const forceDryRun = options.dryRun || rpcOverrides?.dryRun === true
@@ -288,7 +241,7 @@ async function executeNormalizedDispatcherTool(
     const isSim = !isReadOnly && (forceDryRun || isSimulation === true)
     const finalParams = isSim
         ? normalizedParams
-        : applyAutoVersion(tool, normalizedParams, effectiveAutoVersion, options.sessionContext)
+        : applyAutoVersion(tool, normalizedParams, effectiveAutoVersion, options.sessionContext, effReg)
     if (!isReadOnly && forceDryRun) {
         return {
             success: true,
@@ -301,7 +254,7 @@ async function executeNormalizedDispatcherTool(
         return { success: true, simulated: true, params: finalParams }
     }
     if (!isReadOnly) options.onMutatingDispatch?.()
-    return invokeToolWithGuards(tool, finalParams, options.sessionContext)
+    return invokeToolWithGuards(tool, finalParams, options.sessionContext, effReg)
 }
 
 async function executeDispatcherCall(
@@ -317,7 +270,11 @@ async function executeDispatcherCall(
     if ('errorResult' in testDbRes) return testDbRes.errorResult
     const { cleanToolParams, callUseTestDb } = testDbRes
     const rpcOverrides = getRpcExecutionOverrides()
-    const reg = activeProjectRegistry(sessionContext.config?.projectRegistry)
+    const reg = resolveEffectiveProjectRegistry(
+        sessionContext.config?.projectRegistry,
+        sessionContext.config?.runtime,
+        sessionContext.config?.allowedIoRoots
+    )
     const scopeRes = resolveEffectiveRpcScope({ workspaceId, projectId, explicitWorkspace, sessionId }, rpcOverrides, reg)
     if ('errorResult' in scopeRes) return scopeRes.errorResult
 
@@ -325,6 +282,14 @@ async function executeDispatcherCall(
         assertToolAccessAndMaintenance(tool, sessionContext)
         const modeBlockErr = checkDispatcherModeBlock(tool, sessionContext, rpcOverrides?.readonly)
         if (modeBlockErr !== undefined) return modeBlockErr
+        if (ENTRY_CREATOR_TOOLS.has(tool.name) && isRecord(cleanToolParams)) {
+            try {
+                if (tool.group === 'team') enforceTeamToolRbac(sessionContext, tool, cleanToolParams)
+                enrichEntryParamsAndBatch(cleanToolParams, () => reg)
+            } catch (err: unknown) {
+                return formatHandlerError(err)
+            }
+        }
 
         const normalized = await normalizeDispatchParams(tool, cleanToolParams, {
             sessionContext,
@@ -339,6 +304,7 @@ async function executeDispatcherCall(
             // [INVARIANT] Defer DB probes/side effects to `postRbacCheck()` so they execute only
             // after `validateRpcOverrideBounds` and `enforceTeamToolRbac` authorize the caller.
             deferSideEffects: true,
+            effectiveRegistry: reg,
         })
         if ('errorResult' in normalized) return normalized.errorResult
         const boundsErr = validateRpcOverrideBounds(tool, normalized.params, rpcOverrides, reg)
@@ -356,7 +322,7 @@ async function executeDispatcherCall(
             if (postErr !== undefined) return postErr
         }
 
-        return executeNormalizedDispatcherTool(tool, normalized.params, options, rpcOverrides, isSimulation)
+        return executeNormalizedDispatcherTool(tool, normalized.params, options, rpcOverrides, isSimulation, reg)
     }
 
     const maintenanceManager = sessionContext.config?.runtime?.maintenanceManager
@@ -432,7 +398,8 @@ function applyAutoVersion(
     tool: ToolDefinition,
     finalParams: unknown,
     autoVersion: boolean,
-    sessionContext: ToolContext
+    sessionContext: ToolContext,
+    effReg: ReturnType<typeof resolveEffectiveProjectRegistry>
 ): unknown {
     if (!(autoVersion && VERSION_AWARE_TOOL_NAMES.has(tool.name) && isRecord(finalParams))) return finalParams
     const paramsObj = { ...finalParams }
@@ -444,10 +411,7 @@ function applyAutoVersion(
         let lookupWorkspace =
             typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : undefined
         if (lookupWorkspace === undefined && typeof paramsObj['project_number'] === 'number') {
-            lookupWorkspace = uniqueWorkspaceForProject(
-                paramsObj['project_number'],
-                activeProjectRegistry(sessionContext.config?.projectRegistry)
-            )
+            lookupWorkspace = uniqueWorkspaceForProject(paramsObj['project_number'], effReg)
         }
         const existingEntry = targetDb?.getEntryById(entryId, lookupWorkspace)
         if (existingEntry !== null && existingEntry !== undefined && 'version' in existingEntry) {
@@ -457,12 +421,21 @@ function applyAutoVersion(
     return paramsObj
 }
 
+const REGISTRY_MUTATING_ADMIN_TOOLS = new Set([
+    'register_project',
+    'update_project',
+    'delete_project',
+    'update_configuration',
+])
+
 async function invokeToolWithGuards(
     tool: ToolDefinition,
     finalParams: unknown,
-    sessionContext: ToolContext
+    sessionContext: ToolContext,
+    effReg: ReturnType<typeof resolveEffectiveProjectRegistry>
 ): Promise<unknown> {
     const runtime = sessionContext.config?.runtime
+    const preRegRef = sessionContext.config?.projectRegistry
 
     const argsRecord = isRecord(finalParams) ? finalParams : {}
     const rawInvoke = (a: Record<string, unknown>): Promise<unknown> => Promise.resolve(tool.handler(a))
@@ -473,7 +446,15 @@ async function invokeToolWithGuards(
             ? await auditInterceptor.around(tool.name, argsRecord, () => metricsWrapped(argsRecord))
             : await metricsWrapped(argsRecord)
 
-    injectProjectNames(result, sessionContext.config?.projectRegistry)
+    const postReg =
+        sessionContext.config?.projectRegistry !== preRegRef || REGISTRY_MUTATING_ADMIN_TOOLS.has(tool.name)
+            ? resolveEffectiveProjectRegistry(
+                  sessionContext.config?.projectRegistry,
+                  runtime,
+                  sessionContext.config?.allowedIoRoots
+              )
+            : effReg
+    injectProjectNames(result, postReg)
     notifySubscriptionsIfMutated(tool, argsRecord, result, sessionContext)
     return result
 }

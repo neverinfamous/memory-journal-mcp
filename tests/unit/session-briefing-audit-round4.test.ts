@@ -440,20 +440,15 @@ describe('Session Briefing Audit Round 4 Regressions', () => {
                 projectRegistry: { 'hub-ws': { path: '/tmp/hub-ws', project_number: 4 } },
             })
         ).toThrow(ValidationError)
-        const sanitizedPrompt = optPrompt?.handler(
-            { project: 'hub-ws\n## Injected' },
-            db,
-            undefined,
-            undefined,
-            { projectRegistry: { 'hub-ws': { path: '/tmp/hub-ws', project_number: 4 } } }
-        )
-        const promptText =
-            sanitizedPrompt !== undefined &&
-            'messages' in sanitizedPrompt &&
-            Array.isArray(sanitizedPrompt.messages)
-                ? String(sanitizedPrompt.messages[0]?.content.text ?? '')
-                : ''
-        expect(promptText).not.toContain('\n## Injected')
+        expect(() =>
+            optPrompt?.handler(
+                { project: 'hub-ws\n## Injected' },
+                db,
+                undefined,
+                undefined,
+                { projectRegistry: { 'hub-ws': { path: '/tmp/hub-ws', project_number: 4 } } }
+            )
+        ).toThrow(ValidationError)
     })
 
     it('P2-3 & P2-4: notifies briefing/recent on non-core readOnlyHint=false tools in Code Mode and registers memory://journal/{graph,agent-id,agent-context} aliases', async () => {

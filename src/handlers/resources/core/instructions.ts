@@ -19,6 +19,9 @@ import { logger } from '../../../utils/logger.js'
 import { withCacheHints, withPriority, ASSISTANT_FOCUSED } from '../../../utils/resource-annotations.js'
 import { isRecord } from '../../../utils/type-guards.js'
 import type { InternalResourceDef, ResourceContext, ResourceResult } from '../shared.js'
+import { parseAllowedResourceQuery } from '../shared.js'
+
+const EMPTY_INSTRUCTIONS_QUERY_KEYS = new Set<string>()
 
 let cachedInstructionsToolDeps: Promise<
     [{ getTools: typeof getTools }, { getRuntimeWrapperConfig: typeof getRuntimeWrapperConfig }]
@@ -132,9 +135,10 @@ function resolveSandboxEnabledGroups(
 }
 
 async function handleInstructionsResource(
-    _uri: string,
+    uri: string,
     context: ResourceContext
 ): Promise<ResourceResult> {
+    parseAllowedResourceQuery(uri, EMPTY_INSTRUCTIONS_QUERY_KEYS, 'memory://instructions')
     const allToolNames = new Set(getAllToolNames())
     const filterRaw = context.filterConfig?.raw
     let enabledTools = context.filterConfig?.enabledTools ?? allToolNames

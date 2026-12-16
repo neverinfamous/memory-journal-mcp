@@ -2,6 +2,10 @@ import type { ToolContext } from '../../../../types/index.js'
 import { AuthorizationError, PermissionError, ValidationError } from '../../../../types/errors.js'
 import { formatHandlerError, sanitizeErrorMessageForResponse } from '../../../../utils/error-helpers.js'
 import { createNullProtoRecord, isRecord } from '../../../../utils/type-guards.js'
+import {
+    pickLoadBriefingDirectFallbackProject,
+    PROMPT_NAME_ARG_KEYS,
+} from '../../../../audit/audit-prompt-codemode-scope.js'
 import { normalizePromptAliasForScope } from '../../../../auth/scope-map.js'
 import { getPrompt, getPrompts } from '../../../prompts/index.js'
 import { isAutonomousShimBlockedByFilter } from '../../dummy-filter-helpers.js'
@@ -53,13 +57,7 @@ export async function handlePrompt(
 
     if (canonicalPromptName === 'load-briefing' || canonicalPromptName === 'briefing') {
         if (stringArgs['projects'] === undefined || stringArgs['projects'] === '') {
-            stringArgs['projects'] =
-                stringArgs['project'] ??
-                stringArgs['name'] ??
-                stringArgs['target'] ??
-                stringArgs['repo'] ??
-                stringArgs['workspace'] ??
-                ''
+            stringArgs['projects'] = pickLoadBriefingDirectFallbackProject(stringArgs) ?? ''
         }
     }
 
@@ -128,14 +126,14 @@ export async function handleGetPrompt(
     context?: ToolContext
 ): Promise<unknown> {
     const rawArgs = isRecord(params) ? params : {}
-    const explicitPromptName =
-        typeof rawArgs['name'] === 'string' && rawArgs['name'].trim() !== ''
-            ? rawArgs['name'].trim()
-            : typeof rawArgs['prompt'] === 'string' && rawArgs['prompt'].trim() !== ''
-              ? rawArgs['prompt'].trim()
-              : typeof rawArgs['prompt_name'] === 'string' && rawArgs['prompt_name'].trim() !== ''
-                ? rawArgs['prompt_name'].trim()
-                : undefined
+    let explicitPromptName: string | undefined
+    for (const key of PROMPT_NAME_ARG_KEYS) {
+        const val = rawArgs[key]
+        if (typeof val === 'string' && val.trim() !== '') {
+            explicitPromptName = val.trim()
+            break
+        }
+    }
     if (explicitPromptName === undefined && Object.keys(rawArgs).length > 0) {
         return {
             success: false,
@@ -152,8 +150,9 @@ export async function handleGetPrompt(
     if (blocked !== undefined) return blocked
     const nestedArgs = isRecord(rawArgs['arguments']) ? rawArgs['arguments'] : rawArgs
     const stringArgs = createNullProtoRecord<string>()
+    const excludedKeys = new Set<string>([...PROMPT_NAME_ARG_KEYS, 'arguments'])
     for (const [k, v] of Object.entries(nestedArgs)) {
-        if (k !== 'name' && k !== 'prompt' && k !== 'prompt_name' && k !== 'arguments') {
+        if (!excludedKeys.has(k)) {
             if (typeof v === 'string') stringArgs[k] = v
             else if (typeof v === 'number' || typeof v === 'boolean') stringArgs[k] = String(v)
         }

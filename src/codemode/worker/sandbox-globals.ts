@@ -11,6 +11,7 @@ import {
     VIRTUAL_NAMESPACE_LAZY_METHODS,
 } from '../proxy-namespaces.js'
 import { isCallable } from './result-proxy-aliases.js'
+import { DYNAMIC_GLOBAL_EVAL_RE } from './script-and-metadata-cache.js'
 import {
     buildMemoryAndFactoryShims,
     createChildProcessShims,
@@ -35,6 +36,7 @@ export interface BuildSandboxGlobalsOptions {
     healingEnabled?: boolean | undefined
     executionLifecycle?: ExecutionLifecycleState
     readonly bareGlobalCode?: string
+    readonly bareIdentSet?: ReadonlySet<string> | null
 }
 
 function createSafeTimerHelpers(
@@ -95,7 +97,6 @@ function isAllowedTeamGlobal(name: string): boolean {
 
 const TEAM_GLOBAL_METHODS_CACHE = new WeakMap<readonly unknown[], readonly string[]>()
 const ROOT_KEY_SET_CACHE = new WeakMap<readonly unknown[], ReadonlySet<string>>()
-const DYNAMIC_GLOBAL_EVAL_RE = /\b(?:eval|Function)\b|(?:this|globalThis)\s*\[/
 
 function getCachedRootKeySet(rootKeys: readonly unknown[]): ReadonlySet<string> {
     const cached = ROOT_KEY_SET_CACHE.get(rootKeys)
@@ -141,8 +142,12 @@ function getTeamGlobalMethods(lazyNames: readonly unknown[]): readonly string[] 
 }
 
 function buildBareLookupPredicate(
-    bareGlobalCode: string | undefined
+    bareGlobalCode: string | undefined,
+    cachedIdentSet?: ReadonlySet<string> | null
 ): ((name: string) => boolean) | undefined {
+    if (cachedIdentSet !== undefined) {
+        return cachedIdentSet === null ? undefined : (name: string): boolean => cachedIdentSet.has(name)
+    }
     if (bareGlobalCode === undefined || DYNAMIC_GLOBAL_EVAL_RE.test(bareGlobalCode)) {
         return undefined
     }
@@ -313,7 +318,9 @@ function createBlockedAndTimerGlobals(
         fetch: createFetchShim(),
         sleep: (ms: number) =>
             new Promise((resolve) => {
-                createSafeTimeout(() => resolve(undefined), ms)
+                createSafeTimeout(() => {
+                    resolve(undefined)
+                }, ms)
             }),
         setTimeout: createSafeTimeout,
         clearTimeout: clearSafeTimeout,
@@ -377,7 +384,7 @@ export function buildSandboxGlobals(
         )
         return Object.freeze(sandbox)
     }
-    const bareFilter = buildBareLookupPredicate(options.bareGlobalCode)
+    const bareFilter = buildBareLookupPredicate(options.bareGlobalCode, options.bareIdentSet)
     buildMemoryAndFactoryShims(shimMj, safeFsShim, updateMemoryFn, bareFilter, sandbox)
     Object.assign(sandbox, createChildProcessShims(), helpGlobal)
     assignSandboxAliases(

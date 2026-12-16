@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import type { ToolDefinition, ToolContext } from '../../../types/index.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
+import { OPEN_WORLD_READ } from '../../../utils/annotations.js'
 import { CopilotReviewsOutputSchema } from './schemas.js'
 import { coerceIntString, relaxedNumber } from '../schemas.js'
 import { githubOwnerRepoParseFields, githubScopeInputFields, resolveOwnerRepo } from './helpers.js'
@@ -19,8 +20,6 @@ function truncateCopilotCommentBody(body: string): string {
         ? `${body.slice(0, MAX_COPILOT_COMMENT_BODY_CHARS)}\n\n[Truncated... remaining ${String(body.length - MAX_COPILOT_COMMENT_BODY_CHARS)} chars]`
         : body
 }
-
-// Tool Definitions
 
 const GetCopilotReviewsInputSchema = z.object({
     ...githubScopeInputFields,
@@ -46,12 +45,7 @@ export function getCopilotReviewTools(context: ToolContext): ToolDefinition[] {
             group: 'github',
             inputSchema: GetCopilotReviewsInputSchema,
             outputSchema: CopilotReviewsOutputSchema,
-            annotations: {
-                readOnlyHint: true,
-                destructiveHint: false,
-                idempotentHint: true,
-                openWorldHint: true,
-            },
+            annotations: OPEN_WORLD_READ,
             handler: async (params: unknown) => {
                 try {
                     const input = GetCopilotReviewsStrictSchema.parse(params)
