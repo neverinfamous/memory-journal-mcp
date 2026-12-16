@@ -32,7 +32,9 @@ const REDACTED_FLAG_VALUE_RE =
     /(?<![A-Za-z0-9_-])(--?(?:[a-z0-9]{1,32}[-_]){0,4}(?:token|secret|password|passphrase|key|auth|webhook|issuer|credential|private|cookie|bearer|dsn|connectionstring)(?:[-_][a-z0-9]{1,32}){0,4}(?:=|\s+))("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"']+)/gi
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
+    // [INVARIANT] Truthiness (not `!== null`) excludes `typeof null === 'object'`; CodeQL
+    // js/comparison-between-incompatible-types flags the null comparison after Date narrowing upstream.
+    return typeof value === 'object' && Boolean(value) && !Array.isArray(value)
 }
 
 function redactScalarString(value: string, keySensitive: boolean): string {

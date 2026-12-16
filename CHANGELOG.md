@@ -7,7 +7,21 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 ### Bug Fixes
 
+- avoid null comparison in dump-config isRecord flagged by CodeQL by **Chris LeRoux** ([ffb606a](https://github.com/neverinfamous/memory-journal-mcp/commit/ffb606aea9425126ff71bfd5aad0639ddcfbe3d3))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+
+## [v10.4.1 - 2026-12-16]
+
+### Bug Fixes
+
 - bump base image to node 26.15.0-alpine3.25 to clear Node.js CVEs by **Chris LeRoux** ([79c70f8](https://github.com/neverinfamous/memory-journal-mcp/commit/79c70f861f62c040e8b21af7fbf1e1b490238d0c))
+
+### Other
+
+- v10.4.1 - Node.js 26.15.0 base image (#748) by **Chris LeRoux** ([c189fe6](https://github.com/neverinfamous/memory-journal-mcp/commit/c189fe60bf63b68313f390a654d098c4f334c014))
+
+_1 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v10.4.0 - 2026-12-16]
 
