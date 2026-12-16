@@ -168,7 +168,6 @@ function resolveLoadBriefingProjectsCandidate(
 }
 function extractLoadBriefingProjectsScope(
     projectsRaw: string,
-    existingProjectNumber: number | undefined,
     reg: Record<string, ProjectRegistryEntry> | undefined
 ): RawExtractedAuditScope | undefined {
     const tokens = projectsRaw
@@ -182,15 +181,7 @@ function extractLoadBriefingProjectsScope(
     if (single === '*') return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
     const matchedKey = exactRegistryKey(single, reg)
     if (matchedKey !== undefined) {
-        const regNum = reg?.[matchedKey]?.project_number
-        if (
-            existingProjectNumber !== undefined &&
-            regNum !== undefined &&
-            existingProjectNumber !== regNum
-        ) {
-            return CONFLICT_SCOPE
-        }
-        const proj = existingProjectNumber ?? regNum
+        const proj = reg?.[matchedKey]?.project_number
         return {
             workspaceId: matchedKey,
             ...(proj !== undefined ? { projectNumber: proj } : {}),
@@ -200,10 +191,7 @@ function extractLoadBriefingProjectsScope(
     }
     if (/^#?[+-]?\d+$/.test(single)) {
         const num = parsePositiveProjectNumber(single)
-        if (
-            num === undefined ||
-            (existingProjectNumber !== undefined && existingProjectNumber !== num)
-        ) {
+        if (num === undefined) {
             return CONFLICT_SCOPE
         }
         const ws = uniqueWorkspaceForProject(num, reg)
@@ -219,7 +207,6 @@ function extractLoadBriefingProjectsScope(
     if (cls === 'wildcard') return { explicitWildcardWorkspace: true, suppressSessionFallback: true }
     return {
         workspaceId: cls.workspaceId,
-        ...(existingProjectNumber !== undefined ? { projectNumber: existingProjectNumber } : {}),
         explicitWildcardWorkspace: false,
         suppressSessionFallback: true,
     }
@@ -411,7 +398,7 @@ export function extractRawPromptAuditScope(
         const { candidate: projectsRaw, hadBlankExplicitProjects } =
             resolveLoadBriefingProjectsCandidate(merged, mode)
         if (projectsRaw !== undefined) {
-            const projectsScope = extractLoadBriefingProjectsScope(projectsRaw, undefined, reg)
+            const projectsScope = extractLoadBriefingProjectsScope(projectsRaw, reg)
             if (projectsScope !== undefined) return projectsScope
         }
         const hasDecoyScope =

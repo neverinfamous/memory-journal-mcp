@@ -453,16 +453,13 @@ export function reconcileTopAndBatchAuditScope(params: {
         if (hasBatchProjectConflict(projectNumber, batchScope)) {
             return { workspaceId: undefined, projectNumber: undefined, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: true }
         }
-        if (!explicitWildcardWorkspace) {
-            explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
-            if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
-        }
-        return { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: batchScope.suppressFallback }
-    }
-    if (!explicitWildcardWorkspace) {
+        // [INVARIANT] explicitWildcardWorkspace is false here: the explicit-flag branch above returned already.
         explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
         if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
+        return { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: batchScope.suppressFallback }
     }
+    explicitWildcardWorkspace = batchScope.explicitWildcardWorkspace
+    if (!explicitWildcardWorkspace && batchScope.workspaceId !== undefined) workspaceId = batchScope.workspaceId
     explicitZeroProject = batchScope.explicitZeroProject
     if (!explicitZeroProject && batchScope.projectNumber !== undefined) projectNumber = batchScope.projectNumber
     return { workspaceId, projectNumber, explicitWildcardWorkspace, explicitZeroProject, suppressBatchFallback: batchScope.suppressFallback }

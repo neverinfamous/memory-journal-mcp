@@ -69,7 +69,7 @@ function validateExecScope(
     return { execWorkspaceId, explicitDefaultProject }
 }
 
-function prepareExecServerOptions(options: ExecOptions, command: Command): PreparedExecConfig | undefined {
+function prepareExecServerOptions(options: ExecOptions, command: Command): PreparedExecConfig {
     let resolver: ConfigResolver
     const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
     const configPath = options.config ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
@@ -203,7 +203,7 @@ async function cleanupExecResources(context: ServerContext): Promise<boolean> {
 
 export async function execAction(scriptPath: string, options: ExecOptions, command: Command): Promise<void> {
     const prepared = prepareExecServerOptions(options, command)
-    if (prepared === undefined || options.dumpConfig === true) return
+    if (options.dumpConfig === true) return
     const { serverOptions, execWorkspaceId, explicitDefaultProject } = prepared
     const scriptContent = readExecScriptOrExit(scriptPath)
     const context = await initializeDependencies(serverOptions)

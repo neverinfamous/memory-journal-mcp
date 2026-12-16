@@ -216,7 +216,6 @@ export function buildUnverifiedSnippet(
             }
             if (block.length > remaining) {
                 chunks.push(block.slice(0, remaining))
-                totalChars = MAX_OPTIMIZER_SNIPPET_CHARS
                 truncatedByBudget = true
                 break
             }

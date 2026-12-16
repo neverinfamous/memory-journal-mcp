@@ -64,8 +64,8 @@ function normalizeRootKey(root: string | null | undefined): string {
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
-async function hasGitDirAsync(root: string | null | undefined): Promise<boolean> {
-    if (root === null || root === undefined || root.trim() === '') return false
+async function hasGitDirAsync(root: string): Promise<boolean> {
+    if (root.trim() === '') return false
     return fsPromises.access(path.join(root, '.git')).then(
         () => true,
         () => false
