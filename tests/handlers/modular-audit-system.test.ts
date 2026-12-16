@@ -18,7 +18,10 @@ import {
 } from '../../src/handlers/resources/core/briefing/audit-section.js'
 import { getProjectTools } from '../../src/handlers/tools/admin/project-tools.js'
 import { getAuditTrustTools } from '../../src/handlers/tools/audit-trust.js'
-import { isDomainRelevantTouch } from '../../src/handlers/tools/audit-trust-domain-matchers.js'
+import {
+    isCriticalRunSuperseded,
+    isDomainRelevantTouch,
+} from '../../src/handlers/tools/audit-trust-domain-matchers.js'
 import { inferAndValidateTier } from '../../src/handlers/tools/audit-trust-paths.js'
 import { parseStructuralDiskRegistry } from '../../src/utils/config-manager-layers.js'
 import { areProjectRegistriesEqual } from '../../src/utils/config-manager-types.js'
@@ -382,5 +385,76 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
                 'cli-audit': ['bin'],
             })
         ).toBe(false)
+    })
+
+    it('classifies audit-trust-audit as a built-in domain audit disjoint from non-briefing audit-trust engine files', () => {
+        expect(inferAndValidateTier('audit-trust-audit')).toBe('domain')
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/tools/audit-trust-scoring.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'audit-trust-audit',
+                ['*'],
+                'src/database/migrations/039-add-audit-runs-extra.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/cli/commands/audit-trust-env.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/utils/project-registry-guards.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/tools/admin/project-tools.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'audit-trust-audit',
+                ['*'],
+                'src/handlers/tools/admin/schemas/project-schemas.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/codemode/api/project-registry-ops.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/prompts/onboard-audit.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'scripts/backfill-audit-runs.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/vendor/commit/commit-audit-trust.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'audit-trust-audit',
+                ['*'],
+                'src/handlers/resources/core/briefing/audit-section.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch(
+                'briefing-audit',
+                ['*'],
+                'src/handlers/resources/core/briefing/audit-section.ts',
+                false
+            )
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('briefing-audit', ['*'], 'src/handlers/tools/audit-trust-git.ts', false)
+        ).toBe(false)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/handlers/tools/audit-trust.ts', true)
+        ).toBe(false)
+        expect(isCriticalRunSuperseded({ scopePaths: [] }, [{ scopePaths: ['README.md'] }])).toBe(false)
+        expect(isCriticalRunSuperseded({ scopePaths: [] }, [{ scopePaths: ['*'] }])).toBe(true)
     })
 })

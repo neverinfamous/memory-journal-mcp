@@ -607,8 +607,19 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             isDomainRelevantTouch('briefing-audit', ['*'], 'src/utils/config-manager-reload.ts', false)
         ).toBe(true)
         expect(
-            isDomainRelevantTouch('briefing-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+            isDomainRelevantTouch(
+                'briefing-audit',
+                ['*'],
+                'src/handlers/resources/core/briefing/audit-section.ts',
+                false
+            )
         ).toBe(true)
+        expect(
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('briefing-audit', ['*'], 'src/database/sqlite-adapter/audit-runs.ts', false)
+        ).toBe(false)
     })
 
     it('Pass 2 A/B/C/D: preserves simple-git allowEnvironment, live>disk projectRegistry precedence, scoped audit-trust rename/new-file math, noise-proof supersession, and networkTransport IO/audit/resource guards', async () => {

@@ -136,12 +136,23 @@ describe('Pass 180 Code-Quality Audit Regressions', () => {
         expect(normalized['content']).toContain('hello')
     })
 
-    it('L8: isDomainRelevantTouch matches audit-trust-env.ts and audit-trust-record.ts for briefing-audit', () => {
+    it('L8: isDomainRelevantTouch routes audit-trust-env.ts and audit-trust-record.ts to audit-trust-audit while keeping briefing/audit-section.ts in briefing-audit', () => {
         expect(
-            isDomainRelevantTouch('briefing-audit', ['*'], 'src/cli/commands/audit-trust-env.ts', false)
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/cli/commands/audit-trust-env.ts', false)
         ).toBe(true)
         expect(
-            isDomainRelevantTouch('briefing-audit', ['*'], 'src/cli/commands/audit-trust-record.ts', false)
+            isDomainRelevantTouch('audit-trust-audit', ['*'], 'src/cli/commands/audit-trust-record.ts', false)
+        ).toBe(true)
+        expect(
+            isDomainRelevantTouch('briefing-audit', ['*'], 'src/cli/commands/audit-trust-env.ts', false)
+        ).toBe(false)
+        expect(
+            isDomainRelevantTouch(
+                'briefing-audit',
+                ['*'],
+                'src/handlers/resources/core/briefing/audit-section.ts',
+                false
+            )
         ).toBe(true)
     })
 })

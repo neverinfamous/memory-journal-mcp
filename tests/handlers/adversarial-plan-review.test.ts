@@ -179,6 +179,10 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).not.toContain('param-normalizer.ts')
         expect(text).not.toContain('invoke_subagent')
         expect(text).not.toContain('src/handlers/prompts')
+        expect(text).toContain('`stdio` stdout JSON-RPC purity')
+        expect(text).toContain('CLI/worker/sandbox bundle isolation')
+        expect(text).toContain('optional native/DB extension probes & degradation')
+        expect(text).toContain('`O_NOFOLLOW`/`0o600` JSONL rotation & snapshot pruning')
     })
 
     it('stays within <= 15,000 chars on empty DB across all AUDIT_LANGUAGES and <= 17,500 chars with 5 prior plans + fallback warning + 300-char topic', async () => {

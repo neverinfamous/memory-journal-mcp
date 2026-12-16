@@ -1,3 +1,9 @@
+/**
+ * [INTENT] Canonical Big Four / domain audit constants, POSIX repo-path normalizers, alias promoters,
+ * and monotonic outcome/tier guards for audit-driven trust.
+ * [INVARIANT] Must remain a Zod-free leaf module so lightweight CLI entrypoints (`audit-trust.ts`) and
+ * shared guards (`audit-profile-guards.ts`, prompt definitions) avoid heavy Zod startup imports and cycles.
+ */
 import type {
     AuditFindingCounts,
     AuditRunOutcome,
@@ -23,6 +29,7 @@ export const KNOWN_DOMAIN_AUDIT_SET: ReadonlySet<string> = new Set([
     'dynamic-audit',
     'observability-audit',
     'cli-audit',
+    'audit-trust-audit',
 ])
 
 export const DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE = ['doc-audit'] as const
@@ -196,7 +203,8 @@ function sameNonNegCount(a: unknown, b: unknown): boolean {
     return pa !== undefined && pb !== undefined && pa === pb
 }
 
-// [INTENT] Promote 'medium' -> 'moderate' in finding counts while failing closed on conflicting or non-integer values.
+// [INTENT] Promote 'medium' -> 'moderate' in finding counts; when both keys are present, fail closed via
+// sameNonNegCount on conflicting or non-integer values (single-key integer bounds are enforced by FindingCountsStrictSchema).
 export function normalizeFindingCountsAliases(raw: Record<string, unknown>): Record<string, unknown> {
     if (!Object.hasOwn(raw, 'medium')) return raw
     const out: Record<string, unknown> = { ...raw }

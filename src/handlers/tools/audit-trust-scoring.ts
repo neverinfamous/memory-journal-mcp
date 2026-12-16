@@ -154,7 +154,6 @@ export function evaluateDbOnlyAuditTrust(
     configuredProfile?: readonly string[]
 ): AuditTrustEvaluation {
     return buildDbOnlyAuditTrustSummary({
-        runs,
         profile: resolveEffectiveAuditProfile(configuredProfile),
         byKind: groupRunsByKind(runs),
         baselineScore: BASELINE_TRUST_SCORE,
@@ -176,11 +175,15 @@ function precomputeSupplementaryScores(
     return profile.map((slug) => {
         const rawCandidates = byKind.get(slug) ?? []
         const candidates = rawCandidates.map((run) => {
+            const runIdx = lookupRunIdx(snapshot, run.headSha, index)
+            const runTree = runIdx >= 0 ? getRunTree(snapshot, run, runIdx) : undefined
             const { outcomeWeight, criticalBlocker: outCrit } = computeOutcomeWeight(run)
             const evalRes = evaluateSupplementaryRun(run, snapshot, pendingModifiedPaths, index, auditMatchers)
             const crit = outCrit || evalRes.criticalBlocker
             return {
                 run,
+                runIdx,
+                ...(runTree !== undefined ? { runTree } : {}),
                 outcomeWeight,
                 commitsSince: evalRes.commitsSince,
                 freshness: evalRes.freshness,
@@ -404,6 +407,7 @@ export function evaluateGitAuditTrust(options: {
             coreEachWeight: CORE_AUDIT_EACH_WEIGHT,
             evaluateCoreFn: evaluateCoreRunForFile,
             computeOutcomeWeightFn: computeOutcomeWeight,
+            index,
             precomputedCoreStats: coreStats,
             precomputedSuppStats: suppStats,
         }),

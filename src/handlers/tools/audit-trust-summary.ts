@@ -1,3 +1,8 @@
+/**
+ * [INTENT] Per-kind Git-anchored and DB-only audit freshness, coverage, and critical-blocker summary builders.
+ * [INVARIANT] Receives `evaluateCoreFn` and `computeOutcomeWeightFn` via callback injection so this module
+ * never imports `audit-trust-domain-matchers.ts` or `audit-trust-scoring.ts` (strict acyclic DAG).
+ */
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import type { GitAncestrySnapshot } from './audit-trust-git.js'
@@ -13,7 +18,7 @@ import {
     findActiveCriticalCandidateForFile,
     recordKindStatMatch,
     selectDbOnlyDisplayRun,
-} from './audit-trust-domain-matchers.js'
+} from './audit-trust-critical-helpers.js'
 
 export {
     buildAncestryIndex,
@@ -57,6 +62,8 @@ export interface AuditTrustEvaluation {
 
 export interface PrecomputedSuppCandidate {
     run: AuditRunRecord
+    runIdx?: number
+    runTree?: ReadonlySet<string>
     outcomeWeight: number
     commitsSince: number
     freshness: number
@@ -90,7 +97,6 @@ function round4(val: number): number {
 }
 
 export function buildDbOnlyAuditTrustSummary(params: {
-    runs: readonly AuditRunRecord[]
     profile: string[]
     byKind: ReadonlyMap<string, AuditRunRecord[]>
     baselineScore: number
@@ -180,9 +186,10 @@ function buildEmptyTargetCoreKindSummary(
     candidates: readonly AuditRunRecord[],
     coreEachWeight: number,
     computeOutcomeWeightFn: OutcomeWeightFn,
-    snapshot?: GitAncestrySnapshot
+    snapshot?: GitAncestrySnapshot,
+    index?: AncestryIndex
 ): AuditKindEvaluation {
-    const { run: latest, activeCrit } = selectDbOnlyDisplayRun(candidates, snapshot)
+    const { run: latest, activeCrit } = selectDbOnlyDisplayRun(candidates, snapshot, index)
     return {
         audit_kind: kind,
         tier: 'core',
@@ -248,6 +255,7 @@ function summarizeCoreAuditKind(params: {
     coreEachWeight: number
     evaluateCoreFn: CoreRunEvalFn
     computeOutcomeWeightFn: OutcomeWeightFn
+    index?: AncestryIndex
 }): AuditKindEvaluation {
     if (params.candidates[0] === undefined || params.targetFiles.length === 0) {
         return buildEmptyTargetCoreKindSummary(
@@ -255,7 +263,8 @@ function summarizeCoreAuditKind(params: {
             params.candidates,
             params.coreEachWeight,
             params.computeOutcomeWeightFn,
-            params.snapshot
+            params.snapshot,
+            params.index
         )
     }
     const acc = accumulateFallbackCoreStats(params)
@@ -286,11 +295,11 @@ function summarizeSupplementarySlot(
     pre: CoreKindStatsAccumulator | undefined,
     denom: number,
     computeOutcomeWeightFn: OutcomeWeightFn,
-    snapshot?: GitAncestrySnapshot
+    snapshot?: GitAncestrySnapshot,
+    index?: AncestryIndex
 ): AuditKindEvaluation {
     if (s.candidates.length === 0 || denom === 0) {
-        const rawCands = s.candidates.map((c) => c.run)
-        const { run: latest, activeCrit } = selectDbOnlyDisplayRun(rawCands, snapshot)
+        const { run: latest, activeCrit } = selectDbOnlyDisplayRun(s.runs, snapshot, index)
         return {
             audit_kind: s.slug,
             tier: latest?.tier ?? 'supplementary',
@@ -335,6 +344,8 @@ function summarizeSupplementarySlot(
     }
 }
 
+// [INVARIANT] `sumFreshness` and `sumEarned` divide by total `targetFiles.length` (`denom`) so uncovered files
+// dilute per-kind scores, and any active critical blocker selects `primaryCritRun` and zeroes `earned_score`.
 export function buildByAuditKindSummary(params: {
     targetFiles: readonly string[]
     byKind: ReadonlyMap<string, AuditRunRecord[]>
@@ -344,6 +355,7 @@ export function buildByAuditKindSummary(params: {
     coreEachWeight: number
     evaluateCoreFn: CoreRunEvalFn
     computeOutcomeWeightFn: OutcomeWeightFn
+    index?: AncestryIndex
     precomputedCoreStats?: ReadonlyMap<string, CoreKindStatsAccumulator>
     precomputedSuppStats?: ReadonlyMap<string, CoreKindStatsAccumulator>
 }): Record<string, AuditKindEvaluation> {
@@ -363,6 +375,7 @@ export function buildByAuditKindSummary(params: {
                     coreEachWeight: params.coreEachWeight,
                     evaluateCoreFn: params.evaluateCoreFn,
                     computeOutcomeWeightFn: params.computeOutcomeWeightFn,
+                    ...(params.index !== undefined ? { index: params.index } : {}),
                 })
             } else if (pre.matchedFiles === 0 || pre.primaryRun === undefined) {
                 out[kind] = buildUnmatchedKindSummary(kind, 'core', params.coreEachWeight)
@@ -394,6 +407,7 @@ export function buildByAuditKindSummary(params: {
                 coreEachWeight: params.coreEachWeight,
                 evaluateCoreFn: params.evaluateCoreFn,
                 computeOutcomeWeightFn: params.computeOutcomeWeightFn,
+                ...(params.index !== undefined ? { index: params.index } : {}),
             })
         }
     }
@@ -404,7 +418,8 @@ export function buildByAuditKindSummary(params: {
             params.precomputedSuppStats?.get(s.slug),
             denom,
             params.computeOutcomeWeightFn,
-            params.snapshot
+            params.snapshot,
+            params.index
         )
     }
     return out

@@ -1,6 +1,6 @@
 /**
  * Memory Journal MCP Server - `adversarial-plan-review` prompt definition.
- * [INTENT] Portable shift-left design gates distilled from code-quality, performance, and security audits.
+ * [INTENT] Portable shift-left design gates distilled from Big Four (code-quality, comments, performance, and security) audits.
  */
 
 import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
@@ -96,7 +96,7 @@ export function buildDimensionsTable(depth: ReviewDepth): string {
 
 const MCP_SERVER_BLAST_RADIUS_GATE = `- **Conditional MCP Server Gate (MCP Targets Only)**:
   - *Activation*: Apply **only** when target manifests declare an MCP server (\`@modelcontextprotocol/*\`, \`mcp\`, \`rmcp\`, or MCP server entrypoints); skip with zero findings otherwise.
-  - *Blast-radius table*: Trace tool/group filters, annotations (\`openWorldHint\`), relaxed SDK vs. strict handler schemas & error-mixin \`outputSchema\`; zero-arg vs. \`.optional()\` prompt \`argsSchema\` & \`ResourceTemplate\` validation; sandbox bundle purity & readonly/RPC caps; stateful/stateless HTTP sessions, \`notifications/progress\` flush, \`resources/subscribe\` quotas, & cache/skill metadata; and instruction/code-map/test generators + metrics docs.`
+  - *Blast-radius table*: Trace tool/group filters, annotations (\`openWorldHint\`), relaxed SDK vs. strict handler schemas & error-mixin \`outputSchema\`; zero-arg vs. \`.optional()\` prompt \`argsSchema\` & \`ResourceTemplate\` validation; \`stdio\` stdout JSON-RPC purity, CLI/worker/sandbox bundle isolation & readonly/RPC caps; optional native/DB extension probes & degradation; stateful/stateless HTTP sessions, \`notifications/progress\` flush, \`resources/subscribe\` quotas, & cache/skill metadata; \`O_NOFOLLOW\`/\`0o600\` JSONL rotation & snapshot pruning; and instruction/code-map/test generators + metrics docs.`
 
 function buildShiftLeftDesignGates(depth: ReviewDepth): string {
     const coreGates = `#### Shift-Left Design Gates
