@@ -35,6 +35,8 @@ test.describe('E2E Prompts (via MCP SDK Client)', () => {
         expect(promptNames).toContain('pr-commander')
         expect(promptNames).toContain('actions-failure-digest')
         expect(promptNames).toContain('adversarial-plan-review')
+        expect(promptNames).toContain('adversarial-audit-comments')
+        expect(promptNames).toContain('onboard-audit')
     })
 
     test('should get a specific prompt (prepare-standup)', async () => {

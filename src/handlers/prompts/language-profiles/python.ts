@@ -4,7 +4,7 @@
 
 import type { LanguageAuditProfile } from './types.js'
 
-const FULL_MARKDOWN = `# Python Adversarial Audit Gates (\`code-quality\`, \`performance\`, \`security\`)
+const FULL_MARKDOWN = `# Python Adversarial Audit Gates (\`code-quality\`, \`comments\`, \`performance\`, \`security\`)
 
 ## 1. Parent Baseline & Complexity Scan (\`COMPLEXITY_OK\`)
 
@@ -48,7 +48,12 @@ const FULL_MARKDOWN = `# Python Adversarial Audit Gates (\`code-quality\`, \`per
    - Enforce request body byte caps, JSON depth/element caps, and rate/auth checks *before* Pydantic/JSON parsing; block \`re\` catastrophic backtracking on user patterns.
    - Use \`secrets\` (never \`random\`) for tokens, \`hmac.compare_digest\` for constant-time secret comparison, explicit \`timeout=\` + redirect disabling + DNS-resolved private-IP blocking on \`httpx\`/\`urllib\`, and \`SecretStr\` / logging filters so secrets never leak in tracebacks or \`repr()\`.
 4. **Shift-Left Mechanical Graduation Targets**:
-   - Graduate recurring Python defects into \`pyproject.toml\` \`[tool.ruff.lint]\` rules (\`S\` flake8-bandit, \`B\` bugbear, \`ASYNC\`, \`BLE\`, \`TRY\`, \`DTZ\`, \`PERF\`, \`PL\`, \`RUF\`), strict \`ty\` / \`mypy --strict\` / \`pyright\` checks, \`uv audit\`, and \`pytest\` invariant tests.`
+   - Graduate recurring Python defects into \`pyproject.toml\` \`[tool.ruff.lint]\` rules (\`S\` flake8-bandit, \`B\` bugbear, \`ASYNC\`, \`BLE\`, \`TRY\`, \`DTZ\`, \`PERF\`, \`PL\`, \`RUF\`), strict \`ty\` / \`mypy --strict\` / \`pyright\` checks, \`uv audit\`, and \`pytest\` invariant tests.
+
+## 5. Comment & Docstring Hygiene
+
+- **Scanner (\`COMMENT_SCAN_OK\`)**: Use Python's built-in \`tokenize\` module (plus \`ast.get_docstring\`) in a temporary scratch script outside the repo to separate \`COMMENT\` tokens and module/class/function docstrings from string literals.
+- **High-Signal Checks**: Flag docstrings (\`Args:\`/\`Returns:\`/\`Raises:\` or Sphinx/NumPy sections) contradicting signatures or runtime behavior, dead commented-out code, AST-restating narration, bare \`# type: ignore\`/\`# noqa\`/\`# ruff: ignore\` lacking rationale wording (presence stays owned by \`code-quality\`), and path leaks. Preserve \`# coding:\`, SPDX headers, and public docstrings; add concise AOC anchors only for non-obvious invariants/boundaries.`
 
 export const PYTHON_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'python',
@@ -62,6 +67,9 @@ export const PYTHON_AUDIT_PROFILE: LanguageAuditProfile = {
         'code-quality': `- **Active Language Overlay — Python** (full checklist: \`memory://help/audit/python\`; load host \`python\` skill if installed):
      - *AST Complexity*: Measure \`COMPLEXITY_OK\` (\`def\`/\`async def\` \`> 80\` lines, nesting \`> 4\`, counting \`elif\` as one) via a scratch \`ast\` script or \`ruff check --select C901,PLR0912,PLR0915\`.
      - *Python Traps*: Flag bare \`except:\` / \`except BaseException:\` (swallowing \`CancelledError\`/\`KeyboardInterrupt\`) / unchained \`raise\` without \`from err\`, mutable defaults (\`def f(x=[])\`), late-binding loop lambdas, \`bool("false")\` or \`Path("") -> "."\` CLI/Pydantic coercions, \`ConfigDict(extra="forbid")\` omissions, bare \`Any\` / \`# type: ignore\` / \`# ruff: ignore\`, unclosed \`open()\`/\`httpx\`/\`Popen\` outside \`with\`/\`async with\`, and unretained \`asyncio.create_task()\` references (prefer \`asyncio.TaskGroup\`).`,
+        comments: `- **Active Language Overlay — Python** (full checklist: \`memory://help/audit/python\`; load host \`python\` skill if installed):
+     - *Comment Probe*: Use Python \`tokenize\` + \`ast.get_docstring\` in a parent scratch script (or portable $O(N)$ triple-quote-aware lexer).
+     - *Python Comment Traps*: Flag docstring \`Args:\`/\`Returns:\`/\`Raises:\` signature drift, stale comments contradicting code, dead commented-out blocks, bare \`# type: ignore\`/\`# noqa\` rationale omissions (presence stays owned by \`code-quality\`), and path leaks. Preserve encoding cookies, SPDX headers, and public docstrings.`,
         performance: `- **Active Language Overlay — Python** (full checklist: \`memory://help/audit/python\`; load host \`python\` skill if installed):
      - *Async Event-Loop & ORM Hot Paths*: Flag blocking \`requests.*\`, \`time.sleep\`, sync \`open()\`/\`Path.read_text()\`, sync DB drivers, or \`subprocess.run\` inside \`async def\`; ORM lazy-load N+1 loops (\`selectinload\`/\`select_related\`); \`model_dump()\` + \`json.dumps()\` double-walks (prefer \`model_validate_json\`/\`model_dump_json\`); loop string \`+=\`; unhoisted \`re.compile\`/Pydantic models; unbounded \`@lru_cache(maxsize=None)\` on user keys; and eager heavy CLI imports (use \`lazy import\`). Verify via \`pytest-benchmark\` / \`timeit\` / Tachyon.`,
         security: `- **Active Language Overlay — Python** (full checklist: \`memory://help/audit/python\`; load host \`python\` skill if installed):

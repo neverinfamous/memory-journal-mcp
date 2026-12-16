@@ -203,6 +203,7 @@ export const READ_PROMPT_NAMES = new Set([
     'pr-retrospective',
     'adversarial-plan-review',
     'adversarial-audit-code-quality',
+    'adversarial-audit-comments',
     'adversarial-audit-security',
     'adversarial-audit-performance',
     'adversarial-audit-seo',
@@ -224,9 +225,11 @@ export const ADMIN_PROMPT_NAMES = new Set([
     'project-setup',
     'optimize-journal',
     'cms-rem-supervisor',
+    'onboard-audit',
     'project_setup',
     'optimize_journal',
     'cms_rem_supervisor',
+    'onboard_audit',
 ])
 
 export const ALL_KNOWN_PROMPT_NAMES = new Set([

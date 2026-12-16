@@ -4,7 +4,7 @@
 
 import type { LanguageAuditProfile } from './types.js'
 
-const FULL_MARKDOWN = `# Rust Adversarial Audit Gates (\`code-quality\`, \`performance\`, \`security\`)
+const FULL_MARKDOWN = `# Rust Adversarial Audit Gates (\`code-quality\`, \`comments\`, \`performance\`, \`security\`)
 
 ## 1. Parent Baseline & Complexity Scan (\`COMPLEXITY_OK\`)
 
@@ -57,7 +57,12 @@ const FULL_MARKDOWN = `# Rust Adversarial Audit Gates (\`code-quality\`, \`perfo
    - Outbound HTTP clients (\`reqwest::Client\`) missing connect/total timeouts, \`redirect::Policy::none()\` (or validated hops), and DNS-pinned private-CIDR SSRF blocks.
    - Secrets deriving \`Debug\`/\`Display\`/\`Serialize\` without redaction, lacking \`subtle::ConstantTimeEq\` comparison, or lacking \`zeroize::Zeroizing\` wipe-on-drop.
 5. **Shift-Left Mechanical Graduation Targets**:
-   - Graduate recurring Rust audit findings into \`[workspace.lints]\` + \`clippy.toml\` (\`cargo clippy --all-targets --all-features -- -D warnings\`), \`cargo deny check advisories bans licenses sources\`, \`cargo +nightly miri test\` (for \`unsafe\`), and \`cargo fuzz\`.`
+   - Graduate recurring Rust audit findings into \`[workspace.lints]\` + \`clippy.toml\` (\`cargo clippy --all-targets --all-features -- -D warnings\`), \`cargo deny check advisories bans licenses sources\`, \`cargo +nightly miri test\` (for \`unsafe\`), and \`cargo fuzz\`.
+
+## 5. Comment & Docstring Hygiene
+
+- **Scanner (\`COMMENT_SCAN_OK\`)**: Run a portable $O(N)$ lexer in a temporary scratch script outside the repo that handles raw strings (\`r#"..."#\`, \`br#"..."#\`) and **nested** \`/* /* ... */ */\` block comments, separating \`///\`/\`//!\` rustdoc from regular comments.
+- **High-Signal Checks**: Flag rustdoc \`# Panics\`/\`# Errors\`/\`# Safety\` sections contradicting actual code, stale doc-test examples, dead commented-out blocks, bare \`#[allow(...)]\`/\`#[expect(...)]\` rationale omissions (presence stays owned by \`code-quality\`), and path leaks. Preserve \`// SAFETY:\` proofs, SPDX headers, and public rustdoc contracts.`
 
 export const RUST_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'rust',
@@ -71,6 +76,9 @@ export const RUST_AUDIT_PROFILE: LanguageAuditProfile = {
         'code-quality': `- **Active Language Overlay — Rust** (full checklist: \`memory://help/audit/rust\`; load host \`rust\` skill if installed):
      - *Complexity & Test Splits*: Measure \`COMPLEXITY_OK\` (\`fn\` \`> 80\` lines, nesting \`> 4\`) via a scratch token-aware brace scanner or \`clippy::cognitive_complexity\`; extract oversized inline \`#[cfg(test)] mod tests\` blocks to \`tests.rs\` submodules rather than trimming tests.
      - *Rust Traps*: Flag \`let _ = fallible()\`/\`.ok()\` silent drops, \`let _ = guard\` immediate RAII drop bugs (use \`let _guard =\`), non-test \`.unwrap()\`/\`panic!()\`/\`todo!()\`/\`slice[i]\`/\`&str[a..b]\` UTF-8 panics, lossy integer \`as\` casts (use \`TryFrom\`), float \`as\` casts missing \`is_finite()\`/range checks, unchecked release-wrapping arithmetic (\`checked_*\`/\`saturating_*\`), crate-internal \`_ =>\` enum wildcards, bare \`#[allow]\` without \`#[expect(..., reason = "...")]\`, and sync \`std::sync::MutexGuard\` or blocking \`std::fs\` across \`.await\`.`,
+        comments: `- **Active Language Overlay — Rust** (full checklist: \`memory://help/audit/rust\`; load host \`rust\` skill if installed):
+     - *Comment Probe*: Run a portable $O(N)$ lexer in a parent scratch script aware of raw strings (\`r#"..."#\`) and nested \`/* */\` block comments.
+     - *Rust Comment Traps*: Flag rustdoc (\`///\`/\`//!\`) \`# Errors\`/\`# Panics\`/\`# Safety\` drift, dead commented-out code, bare \`#[allow(...)]\` rationale wording omissions (presence stays owned by \`code-quality\`), and path leaks. Preserve \`// SAFETY:\` proofs, SPDX headers, and public rustdoc contracts.`,
         performance: `- **Active Language Overlay — Rust** (full checklist: \`memory://help/audit/rust\`; load host \`rust\` skill if installed):
      - *Ownership, Allocation & Async Hot Paths*: Flag borrow-dodge \`.clone()\`/\`.to_string()\` in loops (prefer \`&str\`/\`&[T]\`/\`Cow\`/\`mem::take\`), \`&String\`/\`&Vec<T>\` params, loop \`Vec\`/\`HashMap\` without \`with_capacity\`, redundant intermediate \`.collect::<Vec<_>>()\`, \`serde_json::Value\` double-walks over typed \`Deserialize\`, per-item \`Arc<Mutex<_>>\` contention, unboxed huge \`Future\`/\`enum\` variants, and \`criterion\`/\`divan\` benchmarks missing \`black_box\` or serial isolation.`,
         security: `- **Active Language Overlay — Rust** (full checklist: \`memory://help/audit/rust\`; load host \`rust\` skill if installed):

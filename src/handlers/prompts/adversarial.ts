@@ -2,8 +2,9 @@
  * Memory Journal MCP Server - Adversarial Planning Prompt Definitions
  *
  * Prompts: adversarial-plan-review, adversarial-audit-code-quality,
- * adversarial-audit-security, adversarial-audit-performance,
- * adversarial-audit-seo, adversarial-audit-skill, adversarial-build-skill
+ * adversarial-audit-comments, adversarial-audit-security,
+ * adversarial-audit-performance, adversarial-audit-seo,
+ * adversarial-audit-skill, adversarial-build-skill
  */
 
 import type { InternalPromptDef } from './index.js'
@@ -15,6 +16,7 @@ import {
 } from './adversarial-audit-factory.js'
 import { getPlanReviewPromptDefinition } from './adversarial-plan-review.js'
 import { getCodeQualityAuditPromptDefinition } from './adversarial-code-quality.js'
+import { getCommentsAuditPromptDefinition } from './adversarial-comments.js'
 import { getPerformanceAuditPromptDefinition } from './adversarial-performance.js'
 import { getSecurityAuditPromptDefinition } from './adversarial-security.js'
 
@@ -105,6 +107,7 @@ export function getAdversarialPromptDefinitions(): InternalPromptDef[] {
     return [
         getPlanReviewPromptDefinition(),
         getCodeQualityAuditPromptDefinition(),
+        getCommentsAuditPromptDefinition(),
         getSecurityAuditPromptDefinition(),
         getPerformanceAuditPromptDefinition(),
         seoAudit,

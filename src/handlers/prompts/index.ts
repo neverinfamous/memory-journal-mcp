@@ -15,6 +15,7 @@ import type { BriefingConfig } from '../resources/shared.js'
 import type { GitHubIntegration } from '../../github/github-integration/index.js'
 
 import { getAdversarialPromptDefinitions } from './adversarial.js'
+import { getAuditOnboardingPromptDefinitions } from './onboard-audit.js'
 import { getOptimizerPromptDefinitions } from './optimizer.js'
 import { getLoadBriefingPromptDefinitions } from './load-briefing.js'
 import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
@@ -132,6 +133,7 @@ export function getAllPromptDefinitions(): InternalPromptDef[] {
             ...getGitHubPromptDefinitions(),
             ...getGitPromptDefinitions(),
             ...getAdversarialPromptDefinitions(),
+            ...getAuditOnboardingPromptDefinitions(),
             ...getOptimizerPromptDefinitions(),
             ...getLoadBriefingPromptDefinitions(),
         ]

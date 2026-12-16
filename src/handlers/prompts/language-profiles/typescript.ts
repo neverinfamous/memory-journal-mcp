@@ -4,7 +4,7 @@
 
 import type { LanguageAuditProfile } from './types.js'
 
-const FULL_MARKDOWN = `# TypeScript / Node.js / Bun Adversarial Audit Gates (\`code-quality\`, \`performance\`, \`security\`)
+const FULL_MARKDOWN = `# TypeScript / Node.js / Bun Adversarial Audit Gates (\`code-quality\`, \`comments\`, \`performance\`, \`security\`)
 
 ## 1. Parent Baseline & Complexity Scan (\`COMPLEXITY_OK\`)
 
@@ -42,7 +42,12 @@ const FULL_MARKDOWN = `# TypeScript / Node.js / Bun Adversarial Audit Gates (\`c
 3. **Path TOCTOU, Env Allowlisting, SSRF & Nonce Fencing**:
    - Use single-open \`O_NOFOLLOW\` + \`fstat\` + \`realpathSync.native\` containment (\`0o600\`/\`0o700\`, \`O_EXCL\`), sanitize subprocess \`process.env\`, compare secrets via SHA-256 \`timingSafeEqual\`, enforce DNS-pinned redirect-blocking private-CIDR guards on outbound JWKS/HTTP fetches, and strip C0/C1 + \`\\u2028\`/\`\\u2029\` before per-response 128-bit \`<untrusted_remote_content_<32-hex>>\` nonce fencing (never caching pre-fenced strings across requests).
 4. **Shift-Left Mechanical Graduation Targets**:
-   - Graduate recurring TS/JS defects into ESLint 10 flat-config AST selectors (\`no-restricted-syntax\`, \`@typescript-eslint\` type-checked rules), lifecycle hooks, or Vitest invariant tests.`
+   - Graduate recurring TS/JS defects into ESLint 10 flat-config AST selectors (\`no-restricted-syntax\`, \`@typescript-eslint\` type-checked rules), lifecycle hooks, or Vitest invariant tests.
+
+## 5. Comment & Docstring Hygiene
+
+- **Scanner (\`COMMENT_SCAN_OK\`)**: Prefer the TypeScript compiler API (\`ts.createScanner\` / \`ts.getLeadingCommentRanges\`) in a temporary scratch script outside the repo; fall back to a portable $O(N)$ string/template-literal-aware lexer when targeting TS 7 \`tsgo\` repos.
+- **High-Signal Checks**: Flag JSDoc \`@param\`/\`@returns\` drift against function signatures, comments contradicting runtime behavior, dead commented-out code, AST-restating narration, bare \`eslint-disable\`/\`@ts-expect-error\` lacking a rationale (escape-hatch presence stays owned by \`code-quality\`), and public/vendored path leaks. Preserve SPDX headers, \`/// <reference>\` directives, and exported API contracts; add concise \`[INTENT]\`/\`[INVARIANT]\`/\`[SIDE-EFFECT]\`/\`[BOUNDARY]\`/\`[AGENT-HINT]\` AOC anchors only where types/schemas cannot express the constraint.`
 
 export const TYPESCRIPT_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'typescript',
@@ -56,6 +61,9 @@ export const TYPESCRIPT_AUDIT_PROFILE: LanguageAuditProfile = {
         'code-quality': `- **Active Language Overlay — TypeScript / Node.js / Bun** (full checklist: \`memory://help/audit/typescript\`; load host \`typescript\` / \`zod\` skills if installed):
      - *AST & Worker Probe*: Measure \`COMPLEXITY_OK\` via a temporary scratch \`.mjs\` script (\`typescript\` AST, or string/comment-aware brace lexer on TS 7 \`tsgo\` repos); when bundled workers exist, verify \`node:module\` \`builtinModules\`-only imports and zero CJS \`__require\` shims.
      - *TS/Zod/Node Traps*: Flag \`any\`/\`as any\`/postfix \`!\`/\`as unknown as\`, explicit \`undefined\` on optional keys (\`exactOptionalPropertyTypes\`), unguarded \`z.coerce.number()\`/\`Number(val)\` (require \`/^[1-9]\\d*$/\` + \`Number.isSafeInteger\`), \`.default()\` masking aliases, \`!(k in obj)\` vs \`obj[k] === undefined\`, throwing in \`.transform()\`/\`.preprocess()\`, \`|| null\` vs \`?? null\`, \`path.win32\` / \`Object.create(null)\`/\`Object.hasOwn\` omissions, \`Promise.race\` without side-branch \`.catch()\`, \`opendir\`/\`fs.watch\`/timer leaks lacking \`unref()\`/\`finally\`, and \`Promise.all\` on parallel subprocesses (use \`Promise.allSettled\`).`,
+        comments: `- **Active Language Overlay — TypeScript / Node.js / Bun** (full checklist: \`memory://help/audit/typescript\`; load host \`typescript\` skill if installed):
+     - *Comment Probe*: Use the TS compiler API (\`ts.createScanner\` / comment ranges) in a parent scratch script (or portable $O(N)$ template-literal-aware lexer on TS 7 \`tsgo\` repos).
+     - *TS/JS Comment Traps*: Flag JSDoc \`@param\`/\`@returns\` signature drift, comments contradicting runtime behavior, dead commented-out code, bare \`eslint-disable\`/\`@ts-expect-error\` rationale omissions (presence stays owned by \`code-quality\`), and path leaks in public/vendored files. Preserve SPDX headers, \`/// <reference>\` pragmas, and public API docs.`,
         performance: `- **Active Language Overlay — TypeScript / Node.js / Bun** (full checklist: \`memory://help/audit/typescript\`; load host \`typescript\` skill if installed):
      - *V8, Async & Schema Hot Paths*: Flag duplicate \`JSON.stringify\`/\`JSON.parse\`, hot-path replacers, unguarded \`Buffer.byteLength(JSON.stringify(x))\`, hot-path \`delete\`/\`Reflect.deleteProperty\` (V8 dictionary mode), \`SlicedString\` buffer retention, \`Object.entries\`/\`Object.keys\` in hot loops, paired \`existsSync\`+\`fs.statSync\` (\`mtimeMs\`) double syscalls, \`db.inTransaction\` savepoint churn, \`AsyncLocalStorage.run()\` re-wrapping, ESM live-binding export-getter overhead, \`node:util/types\` misses, unhoisted \`z.object\`/\`new RegExp\`/\`Intl.Collator\` (hoist case-insensitive lookup exclusions into \`ReadonlySet\`), \`WeakMap\` identity drops, \`Object.keys()\` on lazy \`Proxy\` bindings, and sync \`fs.*Sync\`/\`execFileSync\`/\`execSync\` on async handlers. Run Vitest benchmarks with \`--no-file-parallelism\`.`,
         security: `- **Active Language Overlay — TypeScript / Node.js / Bun** (full checklist: \`memory://help/audit/typescript\`; load host \`typescript\` / \`zod\` skills if installed):

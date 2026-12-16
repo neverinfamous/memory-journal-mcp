@@ -4,7 +4,7 @@
 
 import type { LanguageAuditProfile } from './types.js'
 
-const FULL_MARKDOWN = `# Go Adversarial Audit Gates (\`code-quality\`, \`performance\`, \`security\`)
+const FULL_MARKDOWN = `# Go Adversarial Audit Gates (\`code-quality\`, \`comments\`, \`performance\`, \`security\`)
 
 ## 1. Parent Baseline & Complexity Scan (\`COMPLEXITY_OK\`)
 
@@ -57,7 +57,12 @@ const FULL_MARKDOWN = `# Go Adversarial Audit Gates (\`code-quality\`, \`perform
    - Outbound \`http.Client\` lacking a timeout, redirect policy (\`CheckRedirect\`), and DNS-resolved IP check (\`net.Dialer.Control\` calling \`addr.Unmap()\` before rejecting loopback, RFC1918, link-local \`169.254.0.0/16\`, and IPv6 ULA/link-local CIDRs).
    - \`math/rand\` (\`v1\`/\`v2\`) for secrets, \`==\` or unhashed variable-length \`subtle.ConstantTimeCompare\` (hash variable-length secrets with \`sha256.Sum256\` first, or \`hmac.Equal\` for MACs), or \`tls.Config{InsecureSkipVerify: true}\`.
 4. **Shift-Left Mechanical Graduation Targets**:
-   - Graduate recurring Go audit findings into \`.golangci.yml\` (\`golangci-lint\` v2: \`errcheck\`, \`errorlint\`, \`govet\`, \`staticcheck\`, \`bodyclose\`, \`sqlclosecheck\`, \`gosec\`, \`gocognit\`, \`copylocks\`, \`contextcheck\`, \`modernize\`), \`go tool govulncheck ./...\`, and \`go test -race ./...\`.`
+   - Graduate recurring Go audit findings into \`.golangci.yml\` (\`golangci-lint\` v2: \`errcheck\`, \`errorlint\`, \`govet\`, \`staticcheck\`, \`bodyclose\`, \`sqlclosecheck\`, \`gosec\`, \`gocognit\`, \`copylocks\`, \`contextcheck\`, \`modernize\`), \`go tool govulncheck ./...\`, and \`go test -race ./...\`.
+
+## 5. Comment & Docstring Hygiene
+
+- **Scanner (\`COMMENT_SCAN_OK\`)**: Parse comments via \`go/parser.ParseFile(..., parser.ParseComments)\` in a temporary scratch script outside the repo, skipping generated files carrying \`// Code generated .* DO NOT EDIT\\.\`.
+- **High-Signal Checks**: Flag godoc comments contradicting exported symbol names/behavior, stale parameter/error descriptions, dead commented-out blocks, bare \`//nolint\` directives lacking rationale wording (presence stays owned by \`code-quality\`), and path leaks. Preserve \`//go:build\`, \`//go:embed\`, \`//go:generate\`, \`// +build\`, \`// Code generated\`, and SPDX headers.`
 
 export const GO_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'go',
@@ -71,6 +76,9 @@ export const GO_AUDIT_PROFILE: LanguageAuditProfile = {
         'code-quality': `- **Active Language Overlay — Go** (full checklist: \`memory://help/audit/go\`; load host \`go\` skill if installed):
      - *AST Complexity*: Measure \`COMPLEXITY_OK\` (\`func\` \`> 80\` lines, nesting \`> 4\`, skipping \`*_test.go\` & generated \`*.pb.go\`) via a scratch \`go/parser\`+\`go/ast\` script or \`golangci-lint\`.
      - *Go Traps*: Flag blank \`_ = fn()\` error drops, bare \`defer f.Close()\` on writable files (require explicit close or named \`(err error)\` + \`errors.Join\`), concrete pointer error returns causing typed-\`nil\` non-nil \`error\` interfaces, \`context.Background()\` inside handlers, missing \`defer cancel()\`, fire-and-forget goroutines lacking \`ctx.Done()\`/\`WaitGroup\`/\`errgroup\`, uncopied boundary slices/maps, concurrent \`map\` access, copied \`sync.Mutex\` structs, and \`filepath.Clean("") -> "."\` blank-path fallbacks.`,
+        comments: `- **Active Language Overlay — Go** (full checklist: \`memory://help/audit/go\`; load host \`go\` skill if installed):
+     - *Comment Probe*: Use \`go/parser\` with \`parser.ParseComments\` in a parent scratch script (or portable $O(N)$ backtick-raw-string-aware lexer); skip \`// Code generated ... DO NOT EDIT.\` files.
+     - *Go Comment Traps*: Flag godoc symbol/behavior drift, dead commented-out code, bare \`//nolint\` rationale omissions (presence stays owned by \`code-quality\`), and path leaks. Preserve \`//go:build\`, \`//go:embed\`, \`//go:generate\`, and SPDX compiler directives.`,
         performance: `- **Active Language Overlay — Go** (full checklist: \`memory://help/audit/go\`; load host \`go\` skill if installed):
      - *Go Runtime, SQL & Escape Hot Paths*: Flag missing \`rows.Close()\` / \`rows.Err()\` / \`resp.Body.Close()\`, N+1 SQL loops, unallocated \`make([]T, 0, n)\` / \`make(map[K]V, n)\`, hot-path \`fmt.Sprintf\`/\`reflect\` (prefer \`strconv.Append*\`/\`strings.Builder\`), \`time.After\` in loops (use \`time.NewTimer\`), \`strings.Split\` over \`strings.SplitSeq\`, sub-slices pinning large buffers (\`slices.Clone\`), unbounded goroutine fan-out (\`errgroup.SetLimit\`), and benchmarks missing \`b.Loop()\`, \`-benchmem\`, serial \`-count=10\`, or \`benchstat\`.`,
         security: `- **Active Language Overlay — Go** (full checklist: \`memory://help/audit/go\`; load host \`go\` skill if installed):

@@ -85,7 +85,7 @@ function buildAuditProfilesOverview(): Record<string, unknown> {
     return {
         topic: 'audit',
         description:
-            'Language-specific adversarial audit checklists (COMPLEXITY_OK, Code Quality, Performance, Security, and Shift-Left graduation targets).',
+            'Language-specific adversarial audit checklists (COMPLEXITY_OK, Code Quality, Comments, Performance, Security, and Shift-Left graduation targets).',
         languages: CONCRETE_AUDIT_LANGUAGES.map((id) => {
             const profile = LANGUAGE_PROFILE_MAP.get(id)
             return {
@@ -302,7 +302,7 @@ export function getHelpResourceDefinitions(): InternalResourceDef[] {
             name: 'Help — Adversarial Audit Language Gates',
             title: 'Language-Specific Adversarial Audit Gates',
             description:
-                'Adversarial Code Quality, Performance, Security, and COMPLEXITY_OK audit gates for typescript, python, powershell, go, or rust.',
+                'Adversarial Code Quality, Comments, Performance, Security, and COMPLEXITY_OK audit gates for typescript, python, powershell, go, or rust.',
             mimeType: 'text/markdown',
             icons: [ICON_BRIEFING],
             annotations: withCacheHints(300_000, 'session', ASSISTANT_FOCUSED),

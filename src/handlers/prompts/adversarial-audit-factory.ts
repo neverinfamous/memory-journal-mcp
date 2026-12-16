@@ -10,6 +10,7 @@ import { ICON_PROMPT } from '../../constants/icons.js'
 import type { InternalPromptDef } from './index.js'
 import type { BriefingConfig } from '../resources/shared.js'
 import type { AuditLanguage } from './language-profiles/types.js'
+import type { BIG_FOUR_CORE_AUDITS } from '../tools/audit-trust-paths.js'
 import {
     auditArgsSchema,
     auditArgsNoLanguageSchema,
@@ -22,7 +23,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-15-audit-pass179'
+export const AUDIT_PROMPT_REVISION = '2026-12-16-audit-pass180'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -158,7 +159,7 @@ export function buildClosedLoopApplySentence(): string {
 
 export function buildAuditCommitAndRunStep(
     stepNumber: number,
-    auditKind: 'code-quality' | 'performance' | 'security'
+    auditKind: (typeof BIG_FOUR_CORE_AUDITS)[number]
 ): string {
     return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). Do not add an audit plan file to the repository. On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`0\` open for \`passed\`/\`converged\`], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
 }

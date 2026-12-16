@@ -16,7 +16,7 @@ export const AUDIT_LANGUAGES = ['auto', ...CONCRETE_AUDIT_LANGUAGES, 'polyglot']
 
 export type ConcreteAuditLanguage = (typeof CONCRETE_AUDIT_LANGUAGES)[number]
 export type AuditLanguage = (typeof AUDIT_LANGUAGES)[number]
-export type AuditPromptKind = 'code-quality' | 'performance' | 'security' | 'plan-review'
+export type AuditPromptKind = 'code-quality' | 'comments' | 'performance' | 'security' | 'plan-review'
 
 export interface LanguageAuditProfile {
     readonly id: ConcreteAuditLanguage

@@ -90,9 +90,11 @@ vi.mock('../../src/auth/scope-map.js', async (importOriginal: any) => {
             'project-setup',
             'optimize-journal',
             'cms-rem-supervisor',
+            'onboard-audit',
             'project_setup',
             'optimize_journal',
             'cms_rem_supervisor',
+            'onboard_audit',
         ]),
         getRequiredScope: vi.fn().mockImplementation((toolName: string) => {
             if (toolName.startsWith('fake_')) return 'core'

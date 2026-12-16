@@ -257,6 +257,8 @@ describe('Help Resource Handlers', () => {
             expect(res.mimeType).toBe('text/markdown')
             expect(res.data).toContain(expectedHeading)
             expect(res.data).toContain('COMPLEXITY_OK')
+            expect(res.data).toContain('Comment')
+            expect(res.data.length).toBeLessThanOrEqual(22_000)
         }
 
         expect(() =>

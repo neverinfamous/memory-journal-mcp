@@ -93,11 +93,11 @@ export function resolveRegistryMatchForTarget(
     return undefined
 }
 
-function emptyToUndefined(val: unknown): unknown {
+export function emptyToUndefined(val: unknown): unknown {
     return typeof val === 'string' && val.length <= 10_000 && val.trim() === '' ? undefined : val
 }
 
-function emptyWorkspaceToUndefined(val: unknown): unknown {
+export function emptyWorkspaceToUndefined(val: unknown): unknown {
     return typeof val === 'string' &&
         val.length <= 255 &&
         !PROJECT_KEY_CONTROL_CHAR_RE.test(val) &&
@@ -122,7 +122,7 @@ function preprocessCopilot(val: unknown): unknown {
     return val
 }
 
-function preprocessProjectNumber(val: unknown): unknown {
+export function preprocessProjectNumber(val: unknown): unknown {
     if (val === undefined) return undefined
     if (typeof val === 'number') return val
     if (typeof val !== 'string') return val

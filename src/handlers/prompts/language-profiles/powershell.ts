@@ -4,7 +4,7 @@
 
 import type { LanguageAuditProfile } from './types.js'
 
-const FULL_MARKDOWN = `# PowerShell Adversarial Audit Gates (\`code-quality\`, \`performance\`, \`security\`)
+const FULL_MARKDOWN = `# PowerShell Adversarial Audit Gates (\`code-quality\`, \`comments\`, \`performance\`, \`security\`)
 
 ## 1. Parent Baseline & Complexity Scan (\`COMPLEXITY_OK\`)
 
@@ -48,7 +48,12 @@ const FULL_MARKDOWN = `# PowerShell Adversarial Audit Gates (\`code-quality\`, \
    - Mechanical \`pwsh\`/\`powershell\` child invocations must pass \`-NoProfile -NonInteractive\` (and \`-File\` with explicit args rather than interpolated \`-Command\` strings).
    - Validate resolved paths stay within allowed roots via \`[System.IO.Path]::GetFullPath\` + case-insensitive separator-bounded prefix checks, rejecting ReparsePoints, UNC (\`\\\\\`), device (\`\\\\.\\\`, \`\\\\?\\\`), reserved Win32 names (\`CON\`, \`NUL\`, \`COM1\`), and ADS (\`:\`) streams.
 3. **Shift-Left Mechanical Graduation Targets**:
-   - Graduate recurring PowerShell defects into \`PSScriptAnalyzer\` (\`Invoke-ScriptAnalyzer\` + custom AST rules), \`#Requires\` / \`Set-StrictMode -Version Latest\`, and Pester v5 unit invariant tests.`
+   - Graduate recurring PowerShell defects into \`PSScriptAnalyzer\` (\`Invoke-ScriptAnalyzer\` + custom AST rules), \`#Requires\` / \`Set-StrictMode -Version Latest\`, and Pester v5 unit invariant tests.
+
+## 5. Comment & Docstring Hygiene
+
+- **Scanner (\`COMMENT_SCAN_OK\`)**: Extract \`Comment\` tokens via \`[System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)\` in a temporary scratch script outside the repo (separating \`#\` and \`<# ... #>\` comments from here-strings).
+- **High-Signal Checks**: Flag Comment-Based Help (\`.SYNOPSIS\`, \`.PARAMETER\`, \`.EXAMPLE\`) drifting from \`param(...)\` signatures, comments contradicting runtime behavior, dead commented-out pipeline blocks, bare \`SuppressMessageAttribute\` lacking \`Justification\` rationale wording (presence stays owned by \`code-quality\`), and hardcoded host path leaks. Preserve \`#Requires\` directives, SPDX headers, and valid Comment-Based Help.`
 
 export const POWERSHELL_AUDIT_PROFILE: LanguageAuditProfile = {
     id: 'powershell',
@@ -62,6 +67,9 @@ export const POWERSHELL_AUDIT_PROFILE: LanguageAuditProfile = {
         'code-quality': `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
      - *AST Complexity*: Measure \`COMPLEXITY_OK\` (\`function\` \`> 80\` lines, nesting \`> 4\`, zero parse errors) via \`[System.Management.Automation.Language.Parser]::ParseFile\`.
      - *PowerShell Traps*: Flag missing \`$ErrorActionPreference = 'Stop'\` / \`[CmdletBinding()]\` (non-terminating errors bypassing \`catch\`), unchecked or \`finally\`-clobbered \`$LASTEXITCODE\`, \`pwsh\`-7-only \`&&\`/\`||\`/\`??\`/\`?:\` in PS 5.1 scripts without \`#Requires -Version 7.0\`, \`-Path\` instead of \`-LiteralPath\` (breaking on \`[\`/\`]\`), \`$val -eq $null\` instead of \`$null -eq $val\`, \`switch\` fallthrough missing \`break\`/\`continue\`, uncaptured pipeline output corrupting return/JSON values, 1-item \`ConvertTo-Json\` unrolling, and cmdlet aliases.`,
+        comments: `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
+     - *Comment Probe*: Extract \`Comment\` tokens via \`[System.Management.Automation.Language.Parser]::ParseFile\` in a parent scratch script (or portable $O(N)$ here-string-aware lexer).
+     - *PowerShell Comment Traps*: Flag Comment-Based Help (\`.PARAMETER\`/\`.SYNOPSIS\`) drift against \`param(...)\`, stale comments, dead commented-out commands, \`SuppressMessageAttribute\` missing rationale wording (presence stays owned by \`code-quality\`), and host path leaks. Preserve \`#Requires\` directives and SPDX headers.`,
         performance: `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):
      - *Pipeline & Collection Hot Paths*: Flag \`$arr += $item\` ($O(N^2)$ array copies — use \`List[T]\` or \`$res = foreach (...)\`), \`$str += ...\` (use \`StringBuilder\`/\`-join\`), \`ForEach-Object\` over large in-memory arrays instead of \`foreach\`, \`Get-Content\` without \`-Raw\` or \`[IO.File]::ReadLines\`/ \`switch -File\`, post-pipeline \`Where-Object\` instead of provider \`-Filter\`, and missing \`ReparsePoint\` recursion guards.`,
         security: `- **Active Language Overlay — PowerShell** (full checklist: \`memory://help/audit/powershell\`; load host \`powershell\` skill if installed):

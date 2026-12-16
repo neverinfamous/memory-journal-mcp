@@ -5,6 +5,10 @@ import {
     getCodeQualityAuditPromptDefinition,
 } from '../../src/handlers/prompts/adversarial-code-quality.js'
 import {
+    COMMENTS_PROMPT_REVISION,
+    getCommentsAuditPromptDefinition,
+} from '../../src/handlers/prompts/adversarial-comments.js'
+import {
     PERFORMANCE_PROMPT_REVISION,
     getPerformanceAuditPromptDefinition,
 } from '../../src/handlers/prompts/adversarial-performance.js'
@@ -55,29 +59,35 @@ function renderPrompt(
 }
 
 describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
-    it('shares AUDIT_PROMPT_REVISION 2026-12-15-audit-pass179 across all 3 prompts', () => {
-        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
-        expect(SECURITY_PROMPT_REVISION).toBe('2026-12-15-audit-pass179')
+    it('shares AUDIT_PROMPT_REVISION 2026-12-16-audit-pass180 across all 4 prompts', () => {
+        expect(AUDIT_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(CODE_QUALITY_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(COMMENTS_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(PERFORMANCE_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
+        expect(SECURITY_PROMPT_REVISION).toBe('2026-12-16-audit-pass180')
     })
 
     it('stays compact under size ceilings and free of memory-journal-mcp-specific symbols across all language modes', () => {
         const cqDef = getCodeQualityAuditPromptDefinition()
+        const commentsDef = getCommentsAuditPromptDefinition()
         const perfDef = getPerformanceAuditPromptDefinition()
         const secDef = getSecurityAuditPromptDefinition()
 
         for (const language of AUDIT_LANGUAGES) {
             const cq = renderPrompt(cqDef, { target: 'example-repo', language })
+            const comments = renderPrompt(commentsDef, { target: 'example-repo', language })
             const perf = renderPrompt(perfDef, { target: 'example-repo', language })
             const sec = renderPrompt(secDef, { target: 'example-repo', language })
 
             expect(cq.length, `CQ length exceeded for ${language}`).toBeLessThanOrEqual(22_000)
+            expect(comments.length, `Comments length exceeded for ${language}`).toBeLessThanOrEqual(
+                15_000
+            )
             expect(perf.length, `Perf length exceeded for ${language}`).toBeLessThanOrEqual(15_000)
             expect(sec.length, `Sec length exceeded for ${language}`).toBeLessThanOrEqual(15_000)
 
-            for (const text of [cq, perf, sec]) {
-                expect(text).toContain('Prompt revision: 2026-12-15-audit-pass179')
+            for (const text of [cq, comments, perf, sec]) {
+                expect(text).toContain('Prompt revision: 2026-12-16-audit-pass180')
                 expect(text).toContain('mj.git.recordAuditRun')
                 expect(text).toContain('Shift-Left Graduation First')
                 expect(text).toContain('NEVER append repo-specific symbol names')
