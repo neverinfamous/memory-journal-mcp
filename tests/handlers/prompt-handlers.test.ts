@@ -100,16 +100,24 @@ describe('Prompt Handlers', () => {
 
     describe('getPrompt', () => {
         it('should return messages for each known prompt', async () => {
-            const prompts = getPrompts()
-            const names = prompts.map((p) => (p as { name: string }).name)
+            const prompts = getPrompts() as Array<{
+                name: string
+                arguments?: Array<{ name: string }>
+            }>
+            const sampleValues: Record<string, string> = {
+                pr_number: '42',
+                project_number: '42',
+            }
 
-            for (const name of names) {
-                const result = await getPrompt(
-                    name,
-                    { pr_number: '42', project_number: '42' },
-                    db,
-                    teamDb
-                )
+            for (const prompt of prompts) {
+                const args: Record<string, string> = {}
+                for (const arg of prompt.arguments ?? []) {
+                    const sample = sampleValues[arg.name]
+                    if (sample !== undefined) {
+                        args[arg.name] = sample
+                    }
+                }
+                const result = await getPrompt(prompt.name, args, db, teamDb)
                 expect(result.messages).toBeDefined()
                 expect(Array.isArray(result.messages)).toBe(true)
                 expect(result.messages.length).toBeGreaterThan(0)
