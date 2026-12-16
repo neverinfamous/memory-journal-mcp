@@ -516,6 +516,7 @@ src/
     │   │   ├── cache.ts                  # Bounded 60s LRU TTL cache for tree scans and per-root static metadata
     │   │   ├── scanner.ts                # Bounded filesystem scanner, realpath containment, secret exclusion
     │   │   ├── async-scanner.ts          # Async bounded filesystem scanner for memory://repo-map
+    │   │   ├── git-files.ts              # Git-aware .gitignore path filter (git ls-files) with non-git fallback
     │   │   ├── labels.ts                 # AGENT_README.md tree labels + deterministic header fallback extractor
     │   │   ├── git-recency.ts            # Single-pass cached git log recency overlay
     │   │   ├── renderer.ts               # Compact single-fenced Markdown tree renderer
