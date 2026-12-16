@@ -16,8 +16,10 @@ import {
   IS_WIN32,
   WIN_DRIVE_COLON_RE,
   isExistingDir,
+  isExistingGitPath,
   isKnownGitPath,
   isNonPathSeparatorArg,
+  isUnambiguousMissingGitPath,
   normalizeWinKey,
   prewarmGitPathCache,
   toHostDir,
@@ -169,7 +171,8 @@ function prewarmBackwardWindow(
 }
 
 function injectDiffPathSeparator(
-  ctx: ExecutionContext, cmd: string, knownPath: (value: string) => boolean, subcmdIdx = -1,
+  ctx: ExecutionContext, cmd: string, knownPath: (value: string) => boolean,
+  existingPath: (value: string) => boolean, subcmdIdx = -1,
   prewarmKnownPaths?: (candidates: readonly string[]) => void, preDdIdx = -1,
 ): void {
   if (!PATH_SEP_CMD_SET.has(cmd) || preDdIdx !== -1) return;
@@ -185,12 +188,12 @@ function injectDiffPathSeparator(
     lastFlagIdx = i;
     if (isSeparateValueFlag(arg, cmd)) i++;
   }
-  if (posItems.length < 2) return;
+  if (posItems.length === 0) return;
   const rightmost = posItems[posItems.length - 1];
   if (rightmost === undefined || lastFlagIdx > rightmost.idx || (rightmost.arg.includes(':') && !WIN_DRIVE_COLON_RE.test(rightmost.arg))) {
     return;
   }
-  if (prewarmKnownPaths !== undefined) prewarmBackwardWindow(posItems, posItems.length - 1, prewarmKnownPaths);
+  if (prewarmKnownPaths !== undefined && posItems.length >= 2) prewarmBackwardWindow(posItems, posItems.length - 1, prewarmKnownPaths);
   if (!knownPath(rightmost.arg)) return;
   let firstTrailingPathPos = posItems.length - 1;
   let prewarmedFloor = Math.max(0, posItems.length - MAX_PREWARM_WINDOW);
@@ -205,9 +208,26 @@ function injectDiffPathSeparator(
     if (!knownPath(item.arg)) break;
     firstTrailingPathPos--;
   }
-  if (firstTrailingPathPos === 0) return;
   const insertAt = posItems[firstTrailingPathPos]?.idx;
   if (insertAt === undefined || lastFlagIdx > insertAt) return;
+  if (firstTrailingPathPos === 0) {
+    if (cmd === 'show') return;
+    // [INVARIANT]: Even without a preceding revision, `git log`/`git diff` fail with
+    // `fatal: ambiguous argument` on deleted/moved paths absent from the working tree unless `--` precedes them.
+    // Require positive path evidence so bare slash-separated branch typos (e.g. `feat/typo`) still fail loudly.
+    let hasMissingWorktreePath = false;
+    let hasPositivePathEvidence = false;
+    for (const item of posItems) {
+      if (existingPath(item.arg)) {
+        hasPositivePathEvidence = true;
+      } else {
+        hasMissingWorktreePath = true;
+        if (isUnambiguousMissingGitPath(item.arg)) hasPositivePathEvidence = true;
+      }
+      if (hasMissingWorktreePath && hasPositivePathEvidence) break;
+    }
+    if (!hasMissingWorktreePath || !hasPositivePathEvidence) return;
+  }
   ctx.args.splice(insertAt, 0, '--');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
@@ -325,14 +345,17 @@ export function rewriteGitInspection(
     return (probeCwdVal = isExistingDir(hostTargetCwd) ? hostTargetCwd : (allowCwdFallback && isExistingDir(hostCwd) ? hostCwd : undefined));
   };
   let knownPathCache: Map<string, boolean> | undefined;
+  let existingPathCache: Map<string, boolean> | undefined;
   const getCache = (): Map<string, boolean> => (knownPathCache ??= new Map<string, boolean>());
+  const getExistingCache = (): Map<string, boolean> => (existingPathCache ??= new Map<string, boolean>());
   const knownPath = (argStr: string): boolean => {
     const cache = getCache();
     let resolved = cache.get(argStr);
-    if (resolved === undefined) { resolved = isKnownGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd); cache.set(argStr, resolved); }
+    if (resolved === undefined) { resolved = isKnownGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache()); cache.set(argStr, resolved); }
     return resolved;
   };
-  const prewarmKnownPaths = (candidates: readonly string[]): void => prewarmGitPathCache(candidates, getCache(), hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd);
+  const existingPath = (argStr: string): boolean => isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getExistingCache());
+  const prewarmKnownPaths = (candidates: readonly string[]): void => prewarmGitPathCache(candidates, getCache(), hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache());
   let leaveNative = isWsl2;
   if (!leaveNative && HISTORY_RANGE_CMD_SET.has(cmd)) {
     const collected = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx);
@@ -343,9 +366,9 @@ export function rewriteGitInspection(
       leaveNative = shouldLeaveNativeCollected(cmd, subcmdIdx, collected, knownPath);
     }
   }
-  if (leaveNative) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths, ddIdx); return; }
+  if (leaveNative) { injectDiffPathSeparator(ctx, cmd, knownPath, existingPath, subcmdIdx, prewarmKnownPaths, ddIdx); return; }
   const scriptCandidate = resolveHistoryScript(targetCwd, rawCwd, cwd);
-  if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, subcmdIdx, prewarmKnownPaths, ddIdx); return; }
+  if (scriptCandidate === null) { injectDiffPathSeparator(ctx, cmd, knownPath, existingPath, subcmdIdx, prewarmKnownPaths, ddIdx); return; }
   if (process.platform === 'win32') ctx.payload.target = 'windows';
   seedHistoryArgs(ctx, scriptCandidate, targetCwd, explicitCwd);
   const startIdx = subcmdIdx !== -1 ? subcmdIdx + 1 : 0;

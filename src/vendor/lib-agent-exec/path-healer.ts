@@ -282,6 +282,8 @@ export function formatHealedPath(originalArg: string, candidatePath: string, cwd
     formatted = path.relative(cwd, candidatePath);
     if (formatted.length === 0) formatted = '.';
     if (rawPath.includes('/') || !rawPath.includes('\\')) formatted = formatted.replace(/\\/g, '/');
+    // [INVARIANT]: Never emit a leading-hyphen relative path (e.g. `-delete`, `--pre`) that downstream CLIs would parse as a flag.
+    if (formatted.startsWith('-')) formatted = `${rawPath.includes('\\') && !rawPath.includes('/') ? '.\\' : './'}${formatted}`;
   }
   return preserveQuotes(originalArg, formatted);
 }

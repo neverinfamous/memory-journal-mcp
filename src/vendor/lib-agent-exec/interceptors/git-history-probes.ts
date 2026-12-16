@@ -14,6 +14,7 @@ const SEMVER_TAG_RE = /^v?\d+\.\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.
 const HEAD_REV_SUFFIX_RE = /^HEAD(?:[~^]\d*|@\{[^}]+\})*$/;
 const REMOTE_OR_REF_PREFIX_RE = /^(?:origin|upstream|refs\/(?:heads|tags|remotes))\//i;
 const EXTENSIONLESS_REPO_DOC_RE = /^(?:Dockerfile|Makefile|Containerfile|Procfile|LICENSE|README|AUTHORS|NOTICE|Brewfile|Vagrantfile|Gemfile)$/i;
+const FILE_EXT_PATH_RE = /(?:^|[\\/])[^\\/]+\.[A-Za-z][A-Za-z0-9]{0,7}$/;
 const WHITESPACE_RE = /\s/;
 const LINE_SPLIT_RE = /\r?\n/;
 const MAX_BATCH_PROBE = 256;
@@ -114,18 +115,39 @@ function batchProbeGitRefs(batchable: readonly string[], probeCwd: string): Map<
   return results;
 }
 
-export function isKnownGitPath(
-  argStr: string, hostTargetCwd: string, targetSafe: boolean, fallbackCwd: string | undefined, getProbeCwd: () => string | undefined,
+export function isUnambiguousMissingGitPath(argStr: string): boolean {
+  return argStr.includes('\\')
+    || argStr.startsWith('./')
+    || argStr.startsWith('../')
+    || FILE_EXT_PATH_RE.test(argStr)
+    || EXTENSIONLESS_REPO_DOC_RE.test(argStr);
+}
+
+export function isExistingGitPath(
+  argStr: string, hostTargetCwd: string, targetSafe: boolean, fallbackCwd: string | undefined, existingCache?: Map<string, boolean>,
 ): boolean {
-  if (HEAD_REV_SUFFIX_RE.test(argStr)) return false;
-  if (!hasUnsafeWin32PathSyntax(argStr)) {
-    const p1 = targetSafe ? path.resolve(hostTargetCwd, argStr) : '';
-    if (targetSafe && !hasUnsafeWin32PathSyntax(p1) && safeGitPathExists(p1)) return true;
-    if (fallbackCwd !== undefined) {
-      const p2 = path.resolve(fallbackCwd, argStr);
-      if ((!targetSafe || (IS_WIN32 ? p2.toLowerCase() !== p1.toLowerCase() : p2 !== p1)) && !hasUnsafeWin32PathSyntax(p2) && safeGitPathExists(p2)) return true;
+  if (argStr.length === 0 || hasUnsafeWin32PathSyntax(argStr)) return false;
+  const cached = existingCache?.get(argStr);
+  if (cached !== undefined) return cached;
+  let exists = false;
+  const p1 = targetSafe ? path.resolve(hostTargetCwd, argStr) : '';
+  if (targetSafe && !hasUnsafeWin32PathSyntax(p1) && safeGitPathExists(p1)) {
+    exists = true;
+  } else if (fallbackCwd !== undefined) {
+    const p2 = path.resolve(fallbackCwd, argStr);
+    if ((!targetSafe || (IS_WIN32 ? p2.toLowerCase() !== p1.toLowerCase() : p2 !== p1)) && !hasUnsafeWin32PathSyntax(p2) && safeGitPathExists(p2)) {
+      exists = true;
     }
   }
+  existingCache?.set(argStr, exists);
+  return exists;
+}
+
+export function isKnownGitPath(
+  argStr: string, hostTargetCwd: string, targetSafe: boolean, fallbackCwd: string | undefined, getProbeCwd: () => string | undefined, existingCache?: Map<string, boolean>,
+): boolean {
+  if (HEAD_REV_SUFFIX_RE.test(argStr)) return false;
+  if (isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, existingCache)) return true;
   if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr) || isGitDotDotRange(argStr)) return false;
   if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
     const probeCwd = getProbeCwd();
@@ -143,20 +165,14 @@ export function prewarmGitPathCache(
   targetSafe: boolean,
   fallbackCwd: string | undefined,
   getProbeCwd: () => string | undefined,
+  existingCache?: Map<string, boolean>,
 ): void {
   const needRefProbe: string[] = [];
   const seenProbe = new Set<string>();
   for (const argStr of candidates) {
     if (knownPathCache.has(argStr)) continue;
     if (HEAD_REV_SUFFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
-    if (!hasUnsafeWin32PathSyntax(argStr)) {
-      const p1 = targetSafe ? path.resolve(hostTargetCwd, argStr) : '';
-      if (targetSafe && !hasUnsafeWin32PathSyntax(p1) && safeGitPathExists(p1)) { knownPathCache.set(argStr, true); continue; }
-      if (fallbackCwd !== undefined) {
-        const p2 = path.resolve(fallbackCwd, argStr);
-        if ((!targetSafe || (IS_WIN32 ? p2.toLowerCase() !== p1.toLowerCase() : p2 !== p1)) && !hasUnsafeWin32PathSyntax(p2) && safeGitPathExists(p2)) { knownPathCache.set(argStr, true); continue; }
-      }
-    }
+    if (isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, existingCache)) { knownPathCache.set(argStr, true); continue; }
     if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr) || isGitDotDotRange(argStr)) { knownPathCache.set(argStr, false); continue; }
     if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
       if (hasControlChar(argStr)) knownPathCache.set(argStr, false);
