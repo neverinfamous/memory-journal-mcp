@@ -7,6 +7,7 @@ import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { getPrompt } from '../../src/handlers/prompts/index.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { PLAN_REVIEW_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-plan-review.js'
+import { AUDIT_LANGUAGES } from '../../src/handlers/prompts/language-profiles/index.js'
 import { buildPlanReviewPriorContextSection } from '../../src/handlers/prompts/adversarial-helpers.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 
@@ -49,6 +50,7 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).not.toContain('Comment, JSDoc & AOC hygiene')
         expect(text).not.toContain('Public/vendored path-neutrality & upstream SSoT')
         expect(text).not.toContain('Deep review extensions')
+        expect(text).not.toContain('Conditional MCP Server Gate')
         expect(text).not.toContain('generalPurpose')
     })
 
@@ -77,6 +79,8 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).toContain('Comment, JSDoc & AOC hygiene')
         expect(text).toContain('[INTENT]')
         expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
+        expect(text).toContain('Conditional MCP Server Gate (MCP Targets Only)')
+        expect(text).toContain('skip with zero findings otherwise')
         expect(text).toContain('Severity & Blocking Criteria')
         expect(text).toContain('any scored dimension `< 4`')
         expect(text).toContain('Agent B must re-score each dimension')
@@ -98,6 +102,7 @@ describe('adversarial-plan-review prompt', () => {
             expect(text).toContain('Max weighted score: 55 (11 total weight × 5 max)')
             expect(text).toContain('Comment, JSDoc & AOC hygiene')
             expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
+            expect(text).toContain('Conditional MCP Server Gate (MCP Targets Only)')
             expect(text).toContain('Deep review extensions:')
             expect(text).toContain('generalPurpose')
             expect(text).toContain('Subagent & Verification Protocol')
@@ -174,6 +179,53 @@ describe('adversarial-plan-review prompt', () => {
         expect(text).not.toContain('param-normalizer.ts')
         expect(text).not.toContain('invoke_subagent')
         expect(text).not.toContain('src/handlers/prompts')
+    })
+
+    it('stays within <= 15,000 chars on empty DB across all AUDIT_LANGUAGES and <= 17,500 chars with 5 prior plans + fallback warning + 300-char topic', async () => {
+        const emptyDir = path.join(os.tmpdir(), `mj-plan-review-budget-empty-${crypto.randomUUID()}`)
+        const populatedDir = path.join(os.tmpdir(), `mj-plan-review-budget-pop-${crypto.randomUUID()}`)
+        fs.mkdirSync(emptyDir, { recursive: true })
+        fs.mkdirSync(populatedDir, { recursive: true })
+        const emptyDb = new DatabaseAdapter(path.join(emptyDir, 'empty.db'))
+        const populatedDb = new DatabaseAdapter(path.join(populatedDir, 'populated.db'))
+        await emptyDb.initialize()
+        await populatedDb.initialize()
+
+        try {
+            for (const language of AUDIT_LANGUAGES) {
+                const res = await getPrompt(
+                    'adversarial-plan-review',
+                    { topic: 'budget-check', depth: 'deep', language },
+                    emptyDb
+                )
+                const text = res.messages[0]?.content.text ?? ''
+                expect(text.length, `empty-DB deep length exceeded for ${language}`).toBeLessThanOrEqual(
+                    15_000
+                )
+            }
+
+            for (let i = 0; i < 5; i++) {
+                populatedDb.createEntry({
+                    content: `Prior plan #${String(i + 1)} `.padEnd(180, 'x'),
+                    entryType: 'planning',
+                    tags: ['adversarial-planner'],
+                    workspaceId: 'default',
+                })
+            }
+            const maxTopic = 't'.repeat(300)
+            const worstRes = await getPrompt(
+                'adversarial-plan-review',
+                { topic: maxTopic, depth: 'deep', language: 'auto' },
+                populatedDb
+            )
+            const worstText = worstRes.messages[0]?.content.text ?? ''
+            expect(worstText.length).toBeLessThanOrEqual(17_500)
+        } finally {
+            emptyDb.close()
+            populatedDb.close()
+            fs.rmSync(emptyDir, { recursive: true, force: true })
+            fs.rmSync(populatedDir, { recursive: true, force: true })
+        }
     })
 
     it('supports explicit and target-inferred language profiles in Phase 1 grounding', async () => {

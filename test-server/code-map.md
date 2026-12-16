@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: December 14, 2026
+> Last updated: December 16, 2026
 
 ---
 
@@ -16,6 +16,24 @@ However, agents and developers must bridge into **WSL** (Linux) under the follow
 1. **Compilation Traps:** The SQLite dependencies (`better-sqlite3-multiple-ciphers`, `sqlite-vec`) use native C bindings. If `node-gyp` fails to build on Windows due to missing Visual Studio build tools, run the build/tests via `pnpm run test:wsl` / `pnpm run test:e2e:wsl`.
 2. **CRLF Isolation:** The server interfaces heavily with Git (`simple-git`) and provides CLI output. If tests fail mysteriously on Windows (especially string-matching or diffs), execute tests in WSL to isolate and identify Windows `\r\n` line-ending bugs.
 3. **Forensic Log Parsing:** If Playwright E2E tests generate massive trace logs that require complex Unix parsing (e.g., chained `grep` and `awk`), use a WSL shell rather than fighting PowerShell object pipelines.
+
+---
+
+## Blast-Radius & Change-Trigger Matrix
+
+<!-- BEGIN: BLAST_RADIUS -->
+> **Server-specific coupling deltas** (read before multi-file, schema, transport, or sandbox refactors).
+
+| Change Trigger | Coupled In-Repo Surfaces That Break If Missed | Required Regenerator / Verification Gate |
+| :--- | :--- | :--- |
+| **Add, rename, or remove an MCP tool or group** | `src/filtering/tool-constants.ts` (`TOOL_GROUPS`, `META_GROUPS`), `src/utils/annotations.ts` (`openWorldHint` on 100% of tools), `src/constants/icons.ts`, `src/auth/scope-map.ts`, `MUTATING_NON_EXEMPT_TOOLS` (if `readOnlyHint: false`), `team_*` mirror parity (`src/handlers/tools/team/`), `src/constants/instructions/markdown/*.md` + handwritten `src/constants/server-instructions.ts`, `test-server/scripts/tool-map.json` + `test-server/tool-reference.md` | `pnpm run generate:instructions` → `pnpm run generate:code-map` → `node test-server/scripts/standardize-prompts.mjs` + `validate-tools.mjs` + `check-counts.mjs` + `check-coverage.mjs` → `tool-annotations.test.ts` + `tool-output-schemas.test.ts` + `zod-sweep.spec.ts` |
+| **Modify input/output schemas or parameter aliases** | Dual-schema relaxation (`schema-relaxation.ts` `.partial().loose()`, never `.default()` on canonical keys when promoting aliases) + `call-interceptor.ts`, `ErrorFieldsMixin.shape` on all output schemas, `extractMemoryUriFromFileViewArgs` parity with `normalizeStrippedArgs`, `findPrimaryArrayKey` metadata exclusions (`suggested_links`, `audit_profile`, `drifted_files`), `TeamGetEntryByIdSchema` `session_id` + `auto_index` single/batch parity | `tests/handlers/tool-output-schemas.test.ts`, `tests/codemode-healing-guardrails.test.ts`, `tests/edge-cases.test.ts`, `tests/e2e/zod-sweep.spec.ts` |
+| **Touch `src/codemode/` or worker transitive imports** | Zero-dep `dist/worker-script.js` (`tsup.config.ts` `splitting: false`, `node:module` `builtinModules` only — zero npm deps or `__require` shims), line-1 `"use strict";`, pre-egress RPC bridge close + `ended = true`, frozen pooled-worker shims (`FROZEN_SANDBOX_PROCESS_OBJECT`, `FROZEN_CHILD_PROCESS_SHIMS`), `UnwrapBudget` (`25,000`) before `MessagePort.postMessage` | `pnpm run build` → `tests/codemode/` + worker bundle AST invariant check |
+| **Add or modify MCP prompts or resources** | Zero-arg `argsSchema` omission vs `.optional()` all-optional `argsSchema`, `src/auth/scope-map.ts` (`READ_PROMPT_NAMES` / `ADMIN_PROMPT_NAMES` + `capabilities.requiresAdminScope`), `<= 15 KB` / `<= 22 KB` prompt budgets across all 7 `AUDIT_LANGUAGES`, fail-closed unknown/duplicate query-key rejection (`assertNoHelpQueryParams`, `parsePinSessionOption`), stateless `memory://repo-map`, per-response 128-bit `<untrusted_remote_content_<32-hex>>` nonce fencing (never cached across requests) | `pnpm run generate:code-map` → `tests/unit/prompt-scope-registry-parity.test.ts`, `tests/handlers/adversarial-prompts-portable.test.ts`, `tests/handlers/resource-handlers.test.ts` |
+| **Modify `ConfigManager`, `projectRegistry`, or CLI entrypoints** | Pure 3-layer `ConfigManager` (`CliEnvLayer` / `DiskLayer` / `RuntimeOverrideLayer`), 10-surface `ProjectRegistryEntry` (`audit_profile` / `audit_matchers` across `codemode/api/types.ts`, `singleton-state.ts`, and `ASSURANCE_CACHE`), `audit-trust-env.ts` leaf isolation, `tsup.config.ts` 6 CLI entrypoints (`cli/commands/audit-trust`, `cli/commands/entry`, `vendor/commit/commit`), `DOCKER_README.md` (`< 25,000` UTF-8 bytes) & `skills/memory-journal-mcp/SKILL.md` | `tests/handlers/modular-audit-system.test.ts`, `tests/server/bundled-skills.test.ts`, `pnpm run build` |
+| **Modify HTTP/SSE transport, OAuth, or observability** | `BoundedInMemoryEventStore` (`512` FIFO, no `getStreamIdForEventId`), `LegacySSEServerTransport` (`legacy: 'stateless'` vs `'reject'`, `2026-07-28` routing, `/mcp`↔`/messages` `400` guard), `runtime.networkTransport === true` `process.cwd()` suppression across Git/GitHub/Code Mode/fs, `createPinnedJwksFetch` SSRF guard, `17` Prometheus metric families (`src/observability/prometheus-formatter.ts`, `:9465`) | `tests/transports/`, `tests/auth/`, `tests/observability/` |
+| **Touch SQLite migrations, `audit_runs`, or `src/vendor/`** | Shipped migrations (`001`–`038`) are immutable (add `039+`); `.immediate()` write tx, `wal_checkpoint(TRUNCATE)` (`busy === 0`), `from_entry_id != to_entry_id`, bucketed `IN (...)` (`<= 500` / `<= 240`), `AS MATERIALIZED` multi-ref CTEs, `UNION` anchor-prefix seeds; never hand-edit `src/vendor/` (`VENDOR.json`) | `EXPLAIN QUERY PLAN` pre/post-`ANALYZE`, `tests/database/`, `pnpm run sync:vendor:drift` / `pnpm run test:vendor` |
+<!-- END: BLAST_RADIUS -->
 
 ---
 
@@ -751,7 +769,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `adversarial-audit-comments` | Multi-pass adversarial comment, docstring, AOC tag, suppression-rationale, and s... |
 | `adversarial-audit-performance` | Multi-pass adversarial performance audit across TypeScript/JS, Python, PowerShel... |
 | `adversarial-audit-security` | Multi-pass adversarial security audit across TypeScript/JS, Python, PowerShell, ... |
-| `adversarial-audit-seo` | Adversarial SEO audit (technical, semantic HTML, ARIA, structured data, Core Web... |
+| `adversarial-audit-seo` | Deep multi-pass closed-loop adversarial SEO audit (technical, crawlability/index... |
 | `adversarial-audit-skill` | Multi-pass closed-loop adversarial skill audit (research, evaluate triggers, str... |
 | `adversarial-build-skill` | Adversarial skill authoring and trigger-tuning workflow (frontmatter, progressiv... |
 | `adversarial-plan-review` | Bootstrap an adversarial planning workflow with structured review dimensions, sc... |

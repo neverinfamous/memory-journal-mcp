@@ -149,15 +149,30 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
         expect(() => renderPrompt(cqDef, { target: 'repo', language: 'cobol' })).toThrow()
     })
 
-    it('embeds AP1 RBAC/scope classification and audit-attribution checklist in adversarial-plan-review', async () => {
+    it('embeds AP1 RBAC/scope classification, conditional MCP gate, and <= 15,000-char portability in adversarial-plan-review across all language modes', async () => {
         const mockDb = {
             searchEntries: vi.fn().mockReturnValue({ entries: [], total: 0 }),
             searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
         } as never
-        const res = await getPrompt('adversarial-plan-review', { topic: 'new-prompt' }, mockDb)
-        const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('verify RBAC/scope classification and audit-attribution allowlists include it')
-        expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+        for (const language of AUDIT_LANGUAGES) {
+            const res = await getPrompt(
+                'adversarial-plan-review',
+                { topic: 'new-prompt', language },
+                mockDb
+            )
+            const text = res.messages[0]?.content.text ?? ''
+            expect(text.length, `plan-review length exceeded for ${language}`).toBeLessThanOrEqual(
+                15_000
+            )
+            expect(text).toContain(
+                'verify RBAC/scope classification and audit-attribution allowlists include it'
+            )
+            expect(text).toContain('Conditional MCP Server Gate (MCP Targets Only)')
+            expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
+            for (const sym of REPO_SPECIFIC_SYMBOLS) {
+                expect(text).not.toContain(sym)
+            }
+        }
     })
 
     it('keeps non-language adversarial, optimizer, cms, and workflow prompts free of host-specific tokens', async () => {
