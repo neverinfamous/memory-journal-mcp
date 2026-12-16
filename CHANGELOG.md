@@ -5,6 +5,12 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 ## [Unreleased]
 
+### Bug Fixes
+
+- bump base image to node 26.15.0-alpine3.25 to clear Node.js CVEs by **Chris LeRoux** ([79c70f8](https://github.com/neverinfamous/memory-journal-mcp/commit/79c70f861f62c040e8b21af7fbf1e1b490238d0c))
+
+## [v10.4.0 - 2026-12-16]
+
 ### Features
 
 - add built-in cli-audit domain matcher and tier classification by **Chris LeRoux** ([73107f6](https://github.com/neverinfamous/memory-journal-mcp/commit/73107f64c9baadcd7d06c6d16174c0516fcfab95))
@@ -16,6 +22,9 @@ This changelog is auto-generated from Git history using lib-git-history.
 
 ### Bug Fixes
 
+- move DELETE /mcp rate-limit suppression to its own line by **Chris LeRoux** ([f97fd91](https://github.com/neverinfamous/memory-journal-mcp/commit/f97fd919742aa19411237c1c9f4b904882640c30))
+- keep app.delete('/mcp') suppression on a single line by **Chris LeRoux** ([784738c](https://github.com/neverinfamous/memory-journal-mcp/commit/784738ccf03f82f9106a0796fed8bdcbdbb97ed6))
+- remove dead conditionals, dead store, and impossible undefined checks flagged on PR 747 by **Chris LeRoux** ([e5995ec](https://github.com/neverinfamous/memory-journal-mcp/commit/e5995ec8680d69cf0fdda01ea1384db019fdeaa9))
 - preserve conflicting camelCase/snake_case aliases in call-arg-snake by **Chris LeRoux** ([2b9c188](https://github.com/neverinfamous/memory-journal-mcp/commit/2b9c1884841ea116cb3aa50a836e4f86ca97debb))
 - remediate Pass 183 code-quality findings M1-M8 and L1-L12 by **Chris LeRoux** ([2b4a259](https://github.com/neverinfamous/memory-journal-mcp/commit/2b4a25967877cb663c3d898a3940617a70bc3bea))
 - align file-view URI extractor precedence with handleViewFile by **Chris LeRoux** ([8f91ce2](https://github.com/neverinfamous/memory-journal-mcp/commit/8f91ce201ffef699e9455f1f84bb5e402ebff450))
@@ -115,7 +124,11 @@ This changelog is auto-generated from Git history using lib-git-history.
 - unify external disk-write sync and zero-egress restricted-slug queries by **Chris LeRoux** ([d337c79](https://github.com/neverinfamous/memory-journal-mcp/commit/d337c79021c00b1b38f469407087ce40019bf820))
 - cut over ConfigManager to pure 3-layer engine and fix HTTP boot CliEnvLayer by **Chris LeRoux** ([0b1c1c4](https://github.com/neverinfamous/memory-journal-mcp/commit/0b1c1c459d67c866c2e5e04b53441086581fd961))
 
-_95 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
+### Other
+
+- v10.4.0 - Audit trust ledger, config engine, HTTP hardening (#747) by **Chris LeRoux** ([54327b1](https://github.com/neverinfamous/memory-journal-mcp/commit/54327b1cc8d9efea75d54bad1f8966fa2f04996e))
+
+_100 housekeeping or low-impact commits omitted (docs/chore/ci/build/test/style, impact < 0.4)._
 
 ## [v10.3.0 - 2026-12-11]
 
