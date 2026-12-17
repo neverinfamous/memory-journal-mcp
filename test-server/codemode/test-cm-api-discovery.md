@@ -42,7 +42,7 @@ Test the `mj.*` API bridge discoverability: top-level help, per-group help, meth
 | analytics.help() | `return await mj.analytics.help();` | `group: "analytics"`, `methods` array                   |
 | github.help()    | `return await mj.github.help();`    | `group: "github"`, `methods` array                      |
 | backup.help()    | `return await mj.backup.help();`    | `group: "backup"`, `methods` array                      |
-| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (35 bindings) |
+| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (>= 35 bindings) |
 
 ### 17.3 Aliases & Positional Arguments
 

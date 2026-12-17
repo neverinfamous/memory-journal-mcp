@@ -6,7 +6,7 @@ This guide instructs the Coordinator agent on how to run the `memory-journal-mcp
 
 ## Goal
 
-Systematically execute all Code Mode tests in `test-server/codemode/` to verify sandbox isolation, workflow orchestration, payload optimization, and error handling. You will delegate testing to subagents, ensuring high-fidelity results and structured error handling, while compiling telemetry.
+Systematically execute all Code Mode tests in `test-server/codemode/` to verify sandbox isolation, workflow orchestration, payload optimization, and error handling. You will delegate testing to subagents, ensuring high-fidelity results and structured error handling.
 
 ## Workflow Rules
 
