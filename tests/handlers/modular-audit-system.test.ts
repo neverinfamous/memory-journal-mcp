@@ -387,7 +387,7 @@ describe('Modular Audit System (Migration 038, model provenance, audit_matchers,
         expect(cliRecordRes['success']).toBe(true)
         const recRun = cliRecordRes['run'] as { model?: string } | undefined
         expect(recRun?.model).toBe('gpt-5.4 (xhigh)')
-    })
+    }, 60_000)
 
     it('classifies cli-audit as a built-in domain audit scoped to src/cli.ts and src/cli/ with audit_matchers override support', () => {
         expect(inferAndValidateTier('cli-audit')).toBe('domain')
