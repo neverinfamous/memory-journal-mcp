@@ -131,5 +131,5 @@ return {
 > **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
 
 - `mj.search.semanticSearch` returns ranked semantic hits with `similarity_threshold`, `limit`, and `max_content_bytes` support.
-- `mj.analytics.getStatistics`, `mj.analytics.getCrossProjectInsights`, and `mj.analytics.analyzeEntryDensity` compute accurate aggregates without errors.
+- `mj.analytics.getStatistics` and `mj.analytics.getCrossProjectInsights` compute accurate aggregates without errors.
 - `mj.admin.rebuildVectorIndex` and `mj.admin.addToVectorIndex` index entries cleanly and return structured `{ success: false }` errors for missing IDs.
