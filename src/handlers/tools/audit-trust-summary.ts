@@ -3,10 +3,10 @@
  * [INVARIANT] Receives `evaluateCoreFn` and `computeOutcomeWeightFn` via callback injection so this module
  * never imports `audit-trust-domain-matchers.ts` or `audit-trust-scoring.ts` (strict acyclic DAG).
  */
-import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
+import type { AuditRunRecord, AuditRunTier } from '../../database/core/audit-runs-interfaces.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import type { GitAncestrySnapshot } from './audit-trust-git.js'
-import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
+import { BIG_FOUR_CORE_AUDITS, KNOWN_DOMAIN_AUDIT_SET } from './audit-trust-paths.js'
 import {
     buildAncestryIndex,
     resolveCommitIndex,
@@ -25,6 +25,10 @@ export {
     resolveCommitIndex,
     type AncestryIndex,
     type CoreKindStatsAccumulator,
+}
+
+function defaultTierForSlug(slug: string): AuditRunTier {
+    return KNOWN_DOMAIN_AUDIT_SET.has(slug) ? 'domain' : 'supplementary'
 }
 
 export interface AuditKindEvaluation {
@@ -140,7 +144,7 @@ export function buildDbOnlyAuditTrustSummary(params: {
     }
     for (const slug of profile) {
         const cands = byKind.get(slug) ?? []
-        populateRow(slug, cands[0]?.tier ?? 'supplementary', suppWeight, cands)
+        populateRow(slug, cands[0]?.tier ?? defaultTierForSlug(slug), suppWeight, cands)
     }
     return {
         mode: 'db_only',
@@ -302,7 +306,7 @@ function summarizeSupplementarySlot(
         const { run: latest, activeCrit } = selectDbOnlyDisplayRun(s.runs, snapshot, index)
         return {
             audit_kind: s.slug,
-            tier: latest?.tier ?? 'supplementary',
+            tier: latest?.tier ?? defaultTierForSlug(s.slug),
             weight: round4(s.weight),
             matched_run_id: latest?.id ?? null,
             head_sha: latest?.headSha ?? null,
@@ -322,7 +326,7 @@ function summarizeSupplementarySlot(
     if (pre === undefined || pre.matchedFiles === 0 || pre.primaryRun === undefined) {
         return buildUnmatchedKindSummary(
             s.slug,
-            s.candidates[0]?.run.tier ?? 'supplementary',
+            s.candidates[0]?.run.tier ?? defaultTierForSlug(s.slug),
             s.weight
         )
     }

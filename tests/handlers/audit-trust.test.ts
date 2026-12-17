@@ -10,10 +10,12 @@ import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } 
 import {
     buildGitAncestrySnapshotAsync,
     computeOutcomeWeight,
+    evaluateDbOnlyAuditTrust,
     evaluateGitAuditTrust,
     verifyGitCommitShaAsync,
     type GitAncestrySnapshot,
 } from '../../src/handlers/tools/audit-trust-scoring.js'
+import { KNOWN_DOMAIN_AUDIT_SET, normalizeScopePathsList } from '../../src/handlers/tools/audit-trust-paths.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
 import { getGitTools } from '../../src/handlers/tools/git.js'
 import type { ToolContext } from '../../src/types/index.js'
@@ -539,6 +541,93 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         await expect(buildGitAncestrySnapshotAsync(repoDir, [], -1)).rejects.toThrow(
             'maxCommits must be a positive safe integer'
         )
+    })
+
+    it('reports domain tier for 0-run KNOWN_DOMAIN_AUDIT_SET slugs, rejects trailing invalid scope paths, and scores narrow queryPaths via cat-file', () => {
+        const domainSlugs = Array.from(KNOWN_DOMAIN_AUDIT_SET)
+        const dbEval = evaluateDbOnlyAuditTrust([], domainSlugs)
+        for (const slug of domainSlugs) {
+            expect(dbEval.byAuditKind[slug]?.tier).toBe('domain')
+        }
+        const emptySnap: GitAncestrySnapshot = {
+            headSha: 'a'.repeat(40),
+            commits: [],
+            headTreeFiles: new Set(['README.md']),
+            treeBySha: new Map([['a'.repeat(40), new Set(['README.md'])]]),
+        }
+        const gitEval = evaluateGitAuditTrust({ runs: [], snapshot: emptySnap, configuredProfile: domainSlugs })
+        for (const slug of domainSlugs) {
+            expect(gitEval.byAuditKind[slug]?.tier).toBe('domain')
+        }
+        expect(() => normalizeScopePathsList(['*', '../escape'])).toThrow()
+    })
+
+    it('populates treeBySha accurately for narrow queryPaths across renames and brand-new files', async () => {
+        const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-narrow-snap-'))
+        try {
+            gitExec(repoDir, ['init', '-b', 'main'])
+            fs.writeFileSync(path.join(repoDir, 'old.ts'), 'export const x = 1\n', 'utf-8')
+            gitExec(repoDir, ['add', '.'])
+            gitCommit(repoDir, 'feat: initial old.ts')
+            const sha1 = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+            gitExec(repoDir, ['mv', 'old.ts', 'new.ts'])
+            gitCommit(repoDir, 'refactor: rename old.ts to new.ts')
+            const sha2 = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+            fs.writeFileSync(path.join(repoDir, 'brand-new.ts'), 'export const y = 2\n', 'utf-8')
+            gitExec(repoDir, ['add', '.'])
+            gitCommit(repoDir, 'feat: add brand-new.ts')
+            const sha3 = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+            const fakeRuns = [
+                {
+                    id: 1,
+                    workspaceId: 'sample',
+                    projectNumber: 1,
+                    auditKind: 'security',
+                    tier: 'core' as const,
+                    scopePaths: ['*'],
+                    headSha: sha1,
+                    passCount: 2,
+                    outcome: 'converged' as const,
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                    fixedCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                    entryId: null,
+                    auditedAt: '2026-12-17T00:00:00Z',
+                    model: null,
+                },
+                {
+                    id: 2,
+                    workspaceId: 'sample',
+                    projectNumber: 1,
+                    auditKind: 'code-quality',
+                    tier: 'core' as const,
+                    scopePaths: ['*'],
+                    headSha: sha2,
+                    passCount: 2,
+                    outcome: 'converged' as const,
+                    openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                    fixedCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+                    entryId: null,
+                    auditedAt: '2026-12-17T00:01:00Z',
+                    model: null,
+                },
+            ]
+            const narrowSnap = await buildGitAncestrySnapshotAsync(repoDir, fakeRuns, undefined, [
+                'new.ts',
+                'brand-new.ts',
+            ])
+            expect(narrowSnap.headSha).toBe(sha3)
+            expect(narrowSnap.treeBySha.get(sha1)?.has('old.ts')).toBe(true)
+            expect(narrowSnap.treeBySha.get(sha1)?.has('brand-new.ts')).toBe(false)
+            expect(narrowSnap.treeBySha.get(sha2)?.has('new.ts')).toBe(true)
+            expect(narrowSnap.treeBySha.get(sha2)?.has('brand-new.ts')).toBe(false)
+            expect(narrowSnap.treeBySha.get(sha3)?.has('new.ts')).toBe(true)
+            expect(narrowSnap.treeBySha.get(sha3)?.has('brand-new.ts')).toBe(true)
+        } finally {
+            fs.rmSync(repoDir, { recursive: true, force: true })
+        }
     })
     })
 })

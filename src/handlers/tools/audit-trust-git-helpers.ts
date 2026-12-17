@@ -215,3 +215,83 @@ export function createSanitizedGitSpawn(): typeof spawn {
         },
     })
 }
+
+const CAT_FILE_VALID_TYPES = new Set(['blob', 'commit'])
+
+/**
+ * [INVARIANT] Batch-probe `(sha, path)` membership in a single `git cat-file --batch-check`
+ * subprocess so narrow `queryPaths` probes avoid `O(distinctShas)` full-tree `ls-tree` spawns.
+ */
+export function checkGitTreeEntriesBatchAsync(
+    cwd: string,
+    shas: readonly string[],
+    paths: readonly string[]
+): Promise<Map<string, Set<string>> | null> {
+    if (shas.length === 0 || paths.length === 0) return Promise.resolve(new Map())
+    for (const p of paths) {
+        if (/[\r\n\0]/.test(p)) return Promise.resolve(null)
+    }
+    const queries: { sha: string; path: string }[] = []
+    for (const sha of shas) {
+        for (const p of paths) {
+            queries.push({ sha, path: p })
+        }
+    }
+    return new Promise((resolve) => {
+        const child = spawn(
+            'git',
+            ['--no-optional-locks', 'cat-file', '--batch-check=%(objecttype)'],
+            {
+                cwd,
+                windowsHide: true,
+                env: getSanitizedGitEnv(),
+                stdio: ['pipe', 'pipe', 'ignore'],
+            }
+        )
+        const chunks: Buffer[] = []
+        let settled = false
+        const finish = (val: Map<string, Set<string>> | null): void => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            resolve(val)
+        }
+        const timer = setTimeout(() => {
+            child.kill()
+            finish(null)
+        }, 8000)
+        timer.unref()
+        child.stdout.on('data', (chunk: Buffer) => {
+            chunks.push(chunk)
+        })
+        child.on('error', () => {
+            finish(null)
+        })
+        child.on('close', (code) => {
+            if (code !== 0) {
+                finish(null)
+                return
+            }
+            const lines = Buffer.concat(chunks).toString('utf-8').split(/\r?\n/)
+            if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+            if (lines.length !== queries.length) {
+                finish(null)
+                return
+            }
+            const result = new Map<string, Set<string>>()
+            for (const sha of shas) result.set(sha, new Set<string>())
+            for (let i = 0; i < queries.length; i++) {
+                const q = queries[i]
+                const out = lines[i]?.trim()
+                if (q !== undefined && out !== undefined && CAT_FILE_VALID_TYPES.has(out)) {
+                    result.get(q.sha)?.add(q.path)
+                }
+            }
+            finish(result)
+        })
+        child.stdin.on('error', () => {
+            finish(null)
+        })
+        child.stdin.end(queries.map((q) => `${q.sha}:${q.path}\n`).join(''), 'utf-8')
+    })
+}

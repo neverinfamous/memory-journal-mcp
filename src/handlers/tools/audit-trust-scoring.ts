@@ -26,7 +26,7 @@ import {
     scoreSuppSlotsForFile,
     walkTrackedPathAndTouches,
 } from './audit-trust-domain-matchers.js'
-import { BIG_FOUR_CORE_AUDITS } from './audit-trust-schemas.js'
+import { BIG_FOUR_CORE_AUDITS } from './audit-trust-paths.js'
 import {
     buildAncestryIndex,
     buildByAuditKindSummary,

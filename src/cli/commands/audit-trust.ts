@@ -1,14 +1,13 @@
 /**
  * Lightweight standalone Audit Trust Probe (`dist/cli/commands/audit-trust.js`).
  *
- * [BOUNDARY] Loaded in-process via `import()` on Node.js (`commit.ts`) and via a bounded `5s`
+ * [BOUNDARY] Loaded in-process via `import()` on Node.js (`commit.ts`) and via a bounded `15s`
  * `node .../dist/cli/commands/audit-trust.js --stdin-json` subprocess under Bun (since Bun cannot
- * load Node's native SQLCipher addon in-process). Zero ONNX, Commander, or MCP SDK imports.
+ * load Node's native SQLCipher addon in-process). Zero ONNX, Commander, Zod, or MCP SDK imports.
  */
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import { z } from 'zod'
 import { fileURLToPath } from 'node:url'
 import { DatabaseAdapter } from '../../database/sqlite-adapter/database-adapter.js'
 import { normalizeAuditRepoPath } from '../../handlers/tools/audit-trust-paths.js'
@@ -239,9 +238,14 @@ export async function resolveStagedAuditTrustInProcess(
                     }
                 }
                 const runs = db.getRecentAuditRunsByKind(workspaceId, 16)
-                const snapshot = await buildGitAncestrySnapshotAsync(cwd, runs)
                 const stagedPaths = safeNormalizeRelPaths(request.stagedPaths)
                 const modifiedPaths = safeNormalizeRelPaths(request.modifiedPaths)
+                const snapshot = await buildGitAncestrySnapshotAsync(
+                    cwd,
+                    runs,
+                    undefined,
+                    stagedPaths.length > 0 ? stagedPaths : undefined
+                )
                 const evalRes = evaluateGitAuditTrust({
                     runs,
                     snapshot,
@@ -269,35 +273,66 @@ export async function resolveStagedAuditTrustInProcess(
     }
 }
 
-const STDIN_AUDIT_TRUST_REQUEST_SCHEMA = z
-    .object({
-        cwd: z.string().trim().min(1).max(4096),
-        workspaceId: z.string().max(255).optional(),
-        projectNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-        configPath: z.string().max(4096).optional(),
-        stagedPaths: z.array(z.string().max(4096)).max(5000).optional(),
-        modifiedPaths: z.array(z.string().max(4096)).max(5000).optional(),
-    })
-    .strict()
+const STDIN_ALLOWED_KEYS = new Set([
+    'cwd',
+    'workspaceId',
+    'projectNumber',
+    'configPath',
+    'stagedPaths',
+    'modifiedPaths',
+])
+
+function isBoundedStringArray(val: unknown): val is string[] {
+    if (!Array.isArray(val) || val.length > 5000) return false
+    for (const item of val) {
+        if (typeof item !== 'string' || item.length > 4096) return false
+    }
+    return true
+}
+
+function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustRequest | null {
+    if (!isRecord(raw)) return null
+    for (const key of Object.keys(raw)) {
+        if (!STDIN_ALLOWED_KEYS.has(key)) return null
+    }
+    if (typeof raw['cwd'] !== 'string') return null
+    const cwd = raw['cwd'].trim()
+    if (cwd.length === 0 || cwd.length > 4096) return null
+    const out: StagedAuditTrustRequest = { cwd }
+    if (raw['workspaceId'] !== undefined) {
+        if (typeof raw['workspaceId'] !== 'string' || raw['workspaceId'].length > 255) return null
+        out.workspaceId = raw['workspaceId']
+    }
+    if (raw['projectNumber'] !== undefined) {
+        const num = raw['projectNumber']
+        if (typeof num !== 'number' || !Number.isSafeInteger(num) || num <= 0) return null
+        out.projectNumber = num
+    }
+    if (raw['configPath'] !== undefined) {
+        if (typeof raw['configPath'] !== 'string' || raw['configPath'].length > 4096) return null
+        out.configPath = raw['configPath']
+    }
+    if (raw['stagedPaths'] !== undefined) {
+        if (!isBoundedStringArray(raw['stagedPaths'])) return null
+        out.stagedPaths = raw['stagedPaths']
+    }
+    if (raw['modifiedPaths'] !== undefined) {
+        if (!isBoundedStringArray(raw['modifiedPaths'])) return null
+        out.modifiedPaths = raw['modifiedPaths']
+    }
+    return out
+}
 
 async function runStdinJsonCli(): Promise<void> {
     try {
         const raw = await readBoundedStdin()
         const parsedJson: unknown = JSON.parse(raw)
-        const validated = STDIN_AUDIT_TRUST_REQUEST_SCHEMA.safeParse(parsedJson)
-        if (!validated.success) {
+        const validated = parseStdinAuditTrustRequest(parsedJson)
+        if (validated === null) {
             process.stdout.write(`${JSON.stringify(fallbackResult())}\n`)
             return
         }
-        const p = validated.data
-        const res = await resolveStagedAuditTrustInProcess({
-            cwd: p.cwd,
-            ...(p.workspaceId !== undefined ? { workspaceId: p.workspaceId } : {}),
-            ...(p.projectNumber !== undefined ? { projectNumber: p.projectNumber } : {}),
-            ...(p.configPath !== undefined ? { configPath: p.configPath } : {}),
-            ...(p.stagedPaths !== undefined ? { stagedPaths: p.stagedPaths } : {}),
-            ...(p.modifiedPaths !== undefined ? { modifiedPaths: p.modifiedPaths } : {}),
-        })
+        const res = await resolveStagedAuditTrustInProcess(validated)
         process.stdout.write(`${JSON.stringify(res)}\n`)
     } catch {
         process.stdout.write(`${JSON.stringify(fallbackResult())}\n`)

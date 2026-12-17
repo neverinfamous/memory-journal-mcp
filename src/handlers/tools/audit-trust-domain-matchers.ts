@@ -7,7 +7,7 @@ import type { GitAncestrySnapshot } from './audit-trust-git.js'
 import {
     BIG_FOUR_CORE_AUDIT_SET,
     DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
-} from './audit-trust-schemas.js'
+} from './audit-trust-paths.js'
 import type { PrecomputedSuppScore } from './audit-trust-summary.js'
 import {
     matchesScopePaths,

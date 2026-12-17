@@ -100,15 +100,19 @@ export function normalizeScopePathsList(rawPaths: readonly string[] | undefined)
     }
     const deduped: string[] = []
     const seen = new Set<string>()
+    let hasWildcard = false
     for (const raw of rawPaths) {
         const norm = normalizeAuditRepoPath(raw, true)
-        if (norm === '*') return ['*']
+        if (norm === '*') {
+            hasWildcard = true
+            continue
+        }
         if (!seen.has(norm)) {
             seen.add(norm)
             deduped.push(norm)
         }
     }
-    return deduped
+    return hasWildcard ? ['*'] : deduped
 }
 
 export function normalizeQueryPathsList(rawPaths: readonly string[] | undefined): string[] | undefined {

@@ -24,6 +24,7 @@ export interface RegistryEntry {
     path?: string | undefined
     project_number?: number | undefined
     audit_profile?: readonly string[] | undefined
+    audit_matchers?: Readonly<Record<string, readonly string[]>> | undefined
 }
 
 export type ProjectRegistry = Record<string, Pick<ProjectRegistryEntry, 'project_number'>>

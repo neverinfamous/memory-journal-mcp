@@ -216,41 +216,30 @@ async function resolveUniqueCommitShasAsync(
     return resolved
 }
 
-async function collectCandidates(
-    adapter: DatabaseAdapter,
-    repoPaths: ReadonlyMap<string, string>,
-    options: CliOptions
-): Promise<{ candidates: CandidateBackfillRun[]; skipped: Array<{ entryId: number; reason: string }> }> {
-    const { entries } = adapter.searchByDateRange('1970-01-01', '2999-12-31', {
-        entryType: 'project_decision',
-        tags: ['convergence'],
-        limit: options.limit,
-        ...(options.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
-    })
-    const getExisting = createExistingWorkspaceLookup(adapter)
-    const validRepoRoots = new Map<string, string>()
-    for (const [ws, repoRoot] of repoPaths.entries()) {
-        if (fs.existsSync(repoRoot)) validRepoRoots.set(ws, repoRoot)
-    }
+interface PendingBackfillEntry {
+    entry: ReturnType<DatabaseAdapter['searchByDateRange']>['entries'][number]
+    ws: string
+    mappedKinds: string[]
+    rawSha: string
+    key: string
+}
 
-    const candidates: CandidateBackfillRun[] = []
-    const skipped: Array<{ entryId: number; reason: string }> = []
-    const pending: {
-        entry: (typeof entries)[number]
-        ws: string
-        mappedKinds: string[]
-        rawSha: string
-        key: string
-    }[] = []
+function collectPendingBackfillEntries(
+    entries: ReturnType<DatabaseAdapter['searchByDateRange']>['entries'],
+    validRepoRoots: ReadonlyMap<string, string>
+): {
+    pending: PendingBackfillEntry[]
+    uniqueShaPairs: Map<string, { key: string; repoRoot: string; rawSha: string }>
+    skipped: Array<{ entryId: number; reason: string }>
+} {
+    const pending: PendingBackfillEntry[] = []
     const uniqueShaPairs = new Map<string, { key: string; repoRoot: string; rawSha: string }>()
-
+    const skipped: Array<{ entryId: number; reason: string }> = []
     for (const entry of entries) {
         const mappedKinds: string[] = []
         for (const t of entry.tags) {
             const mapped = mapTagToAuditKind(t)
-            if (mapped !== null && !mappedKinds.includes(mapped)) {
-                mappedKinds.push(mapped)
-            }
+            if (mapped !== null && !mappedKinds.includes(mapped)) mappedKinds.push(mapped)
         }
         if (mappedKinds.length === 0) continue
         const ws = (entry.workspaceId ?? '').trim()
@@ -269,12 +258,31 @@ async function collectCandidates(
             continue
         }
         const key = `${repoRoot}\0${rawSha.toLowerCase()}`
-        if (!uniqueShaPairs.has(key)) {
-            uniqueShaPairs.set(key, { key, repoRoot, rawSha })
-        }
+        if (!uniqueShaPairs.has(key)) uniqueShaPairs.set(key, { key, repoRoot, rawSha })
         pending.push({ entry, ws, mappedKinds, rawSha, key })
     }
+    return { pending, uniqueShaPairs, skipped }
+}
 
+async function collectCandidates(
+    adapter: DatabaseAdapter,
+    repoPaths: ReadonlyMap<string, string>,
+    options: CliOptions
+): Promise<{ candidates: CandidateBackfillRun[]; skipped: Array<{ entryId: number; reason: string }> }> {
+    const { entries } = adapter.searchByDateRange('1970-01-01', '2999-12-31', {
+        entryType: 'project_decision',
+        tags: ['convergence'],
+        limit: options.limit,
+        ...(options.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
+    })
+    const getExisting = createExistingWorkspaceLookup(adapter)
+    const validRepoRoots = new Map<string, string>()
+    for (const [ws, repoRoot] of repoPaths.entries()) {
+        if (fs.existsSync(repoRoot)) validRepoRoots.set(ws, repoRoot)
+    }
+
+    const { pending, uniqueShaPairs, skipped } = collectPendingBackfillEntries(entries, validRepoRoots)
+    const candidates: CandidateBackfillRun[] = []
     const verifiedMap = await resolveUniqueCommitShasAsync(Array.from(uniqueShaPairs.values()))
     for (const item of pending) {
         const verifiedSha = verifiedMap.get(item.key) ?? null

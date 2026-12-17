@@ -2,8 +2,34 @@ import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { createRequire } from 'node:module'
 import { assertSafeConfigWriteTargetSync, readSafeRegularConfigTextSync } from './config-file-safety.js'
+
+interface YamlModule {
+    parse: (text: string) => unknown
+    stringify: (value: unknown) => string
+}
+
+let cachedYamlModule: YamlModule | undefined
+function getYamlModule(): YamlModule {
+    if (cachedYamlModule === undefined) {
+        const req = createRequire(import.meta.url)
+        const mod: unknown = req('yaml')
+        if (!isRecord(mod)) {
+            throw new RegistryConfigError('Failed to load yaml module.')
+        }
+        const parseFn = mod['parse']
+        const stringifyFn = mod['stringify']
+        if (typeof parseFn !== 'function' || typeof stringifyFn !== 'function') {
+            throw new RegistryConfigError('Failed to load yaml module.')
+        }
+        cachedYamlModule = {
+            parse: (text: string): unknown => Reflect.apply(parseFn, mod, [text]),
+            stringify: (value: unknown): string => String(Reflect.apply(stringifyFn, mod, [value])),
+        }
+    }
+    return cachedYamlModule
+}
 
 /**
  * Thrown when a project-registry file exists but cannot be trusted.
@@ -43,7 +69,7 @@ export function parseConfigObjectContent(configPath: string, raw: string): unkno
     const cleanRaw = raw.replace(/^\uFEFF/, '')
     const yamlMode = isYamlPath(configPath)
     try {
-        return yamlMode ? (parseYaml as (text: string) => unknown)(cleanRaw) : JSON.parse(cleanRaw)
+        return yamlMode ? getYamlModule().parse(cleanRaw) : JSON.parse(cleanRaw)
     } catch (err) {
         throw new RegistryConfigError(
             `Refusing to load project registry from ${configPath}: invalid ${yamlMode ? 'YAML' : 'JSON'}`,
@@ -141,7 +167,7 @@ export function writeProjectRegistryFile(configPath: string, config: Record<stri
     }
     fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 })
     const serialized = isYamlPath(resolved)
-        ? stringifyYaml(config)
+        ? getYamlModule().stringify(config)
         : JSON.stringify(config, null, 4)
     const tmpPath = `${resolved}.${String(process.pid)}.${randomBytes(8).toString('hex')}.tmp`
     let wroteTemp = false

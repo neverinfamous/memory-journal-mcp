@@ -2,7 +2,7 @@
  * Lightweight standalone `--record-stdin-json` recorder for `dist/cli/commands/audit-trust.js`.
  *
  * [BOUNDARY] Zero ONNX, Commander, or MCP SDK imports so Bun/external CLI bridges can persist
- * validated `audit_runs` rows into encrypted SQLCipher or plaintext SQLite databases in `< 100ms`
+ * validated `audit_runs` rows into encrypted SQLCipher or plaintext SQLite databases
  * with 100% validation parity against MCP `executeRecordAuditRun`.
  */
 

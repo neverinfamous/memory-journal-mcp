@@ -317,26 +317,24 @@ export class AuditRunsManager {
         }
     }
 
-    listAuditRuns(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number } {
-        const nativeDb = this.db.getNativeDb?.()
-        if (nativeDb === undefined) return { runs: [], total: 0 }
-
+    private buildListQuery(
+        options?: ListAuditRunsOptions
+    ): { limit: number; offset: number; whereSql: string; params: unknown[] } | null {
         const scopeId = effectiveWorkspace(options?.workspaceId)
         if (
             options?.limit !== undefined &&
             (!Number.isSafeInteger(options.limit) || options.limit <= 0)
         ) {
-            return { runs: [], total: 0 }
+            return null
         }
         const limit = options?.limit !== undefined ? Math.min(options.limit, 500) : 50
         if (
             options?.offset !== undefined &&
             (!Number.isSafeInteger(options.offset) || options.offset < 0)
         ) {
-            return { runs: [], total: 0 }
+            return null
         }
         const offset = options?.offset ?? 0
-
         const conds: string[] = []
         const params: unknown[] = []
         if (scopeId !== '*') {
@@ -345,7 +343,7 @@ export class AuditRunsManager {
         }
         if (options?.projectNumber !== undefined) {
             if (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0) {
-                return { runs: [], total: 0 }
+                return null
             }
             conds.push('project_number = ?')
             params.push(options.projectNumber)
@@ -367,7 +365,15 @@ export class AuditRunsManager {
             params.push(options.model.trim())
         }
         const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
+        return { limit, offset, whereSql, params }
+    }
 
+    listAuditRuns(options?: ListAuditRunsOptions): { runs: AuditRunRecord[]; total: number } {
+        const nativeDb = this.db.getNativeDb?.()
+        if (nativeDb === undefined) return { runs: [], total: 0 }
+        const query = this.buildListQuery(options)
+        if (query === null) return { runs: [], total: 0 }
+        const { limit, offset, whereSql, params } = query
         try {
             const countRow = nativeDb
                 .prepare<unknown[], { cnt: number }>(

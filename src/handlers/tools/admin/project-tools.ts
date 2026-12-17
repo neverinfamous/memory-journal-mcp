@@ -280,6 +280,40 @@ function buildUpdatedProjectEntry(
     }
 }
 
+function persistUpdatedProject(
+    regs: ReturnType<typeof resolveMutatingProjectRegistries>,
+    targetName: string,
+    resolvedName: string,
+    previousProjNum: number | undefined,
+    coercedUpdateNum: number | undefined,
+    project: ProjectRegistryEntry,
+    context: ToolContext
+): void {
+    const removedKeys = [resolvedName, targetName]
+    const removedNums = [previousProjNum, coercedUpdateNum]
+    const nextVisibleDisk = omitRegistryEntries(regs.visibleDiskRegistry, removedKeys, removedNums)
+    nextVisibleDisk[targetName] = project
+    regs.diskConfig['projectRegistry'] = regs.isNetwork
+        ? { ...nextVisibleDisk, ...regs.hiddenDiskRegistry }
+        : nextVisibleDisk
+
+    const nextVisibleLive = omitRegistryEntries(regs.visibleLiveRegistry, removedKeys, removedNums)
+    nextVisibleLive[targetName] = project
+    const keyChange: RegistryKeyChange | undefined =
+        targetName !== resolvedName || coercedUpdateNum !== undefined
+            ? {
+                  from: resolvedName,
+                  to: targetName,
+                  ...(typeof previousProjNum === 'number'
+                      ? { previousProjectNumber: previousProjNum }
+                      : {}),
+                  ...(coercedUpdateNum !== undefined ? { projectNumber: coercedUpdateNum } : {}),
+              }
+            : undefined
+
+    saveConfig(regs.diskConfig, context, keyChange, mergeLiveAndDiskRegistry(nextVisibleLive, nextVisibleDisk))
+}
+
 function handleUpdateProject(
     params: unknown,
     context: ToolContext,
@@ -322,43 +356,7 @@ function handleUpdateProject(
         profileCheck.profile,
         matchersCheck
     )
-
-    const removedUpdateKeys = [resolvedName, targetName]
-    const removedUpdateNums = [previousProjNum, coercedUpdateNum]
-    const nextVisibleDisk = omitRegistryEntries(
-        regs.visibleDiskRegistry,
-        removedUpdateKeys,
-        removedUpdateNums
-    )
-    nextVisibleDisk[targetName] = project
-    regs.diskConfig['projectRegistry'] = regs.isNetwork
-        ? { ...nextVisibleDisk, ...regs.hiddenDiskRegistry }
-        : nextVisibleDisk
-
-    const nextVisibleLive = omitRegistryEntries(
-        regs.visibleLiveRegistry,
-        removedUpdateKeys,
-        removedUpdateNums
-    )
-    nextVisibleLive[targetName] = project
-    const keyChange: RegistryKeyChange | undefined =
-        targetName !== resolvedName || coercedUpdateNum !== undefined
-            ? {
-                  from: resolvedName,
-                  to: targetName,
-                  ...(typeof previousProjNum === 'number'
-                      ? { previousProjectNumber: previousProjNum }
-                      : {}),
-                  ...(coercedUpdateNum !== undefined ? { projectNumber: coercedUpdateNum } : {}),
-              }
-            : undefined
-
-    saveConfig(
-        regs.diskConfig,
-        context,
-        keyChange,
-        mergeLiveAndDiskRegistry(nextVisibleLive, nextVisibleDisk)
-    )
+    persistUpdatedProject(regs, targetName, resolvedName, previousProjNum, coercedUpdateNum, project, context)
     return {
         success: true,
         message: `Project '${targetName}' updated.`,
