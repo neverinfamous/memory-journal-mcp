@@ -1,3 +1,10 @@
+/**
+ * memory-journal-mcp - Vector Search & Chunk Pooling Benchmarks
+ *
+ * [INTENT]: Measures VectorSearchManager KNN search, addEntry, and chunk-pooling overhead.
+ * Run: pnpm run bench
+ */
+
 import { test, beforeAll, afterAll } from 'vitest'
 import {
     meanPoolAndNormalize,
@@ -43,12 +50,13 @@ function removeDbFiles(dbPath: string): void {
             const p = `${dbPath}${suffix}`
             if (fs.existsSync(p)) fs.unlinkSync(p)
         } catch {
-            // ignore
+            // Best-effort temp DB cleanup; Windows may retain transient WAL/SHM locks.
         }
     }
 }
 
 beforeAll(async () => {
+    // [BOUNDARY]: Clears DB encryption keys and forces LOG_LEVEL=error for unencrypted, low-noise benchmark runs.
     savedEncKey = process.env['MJ_DB_ENCRYPTION_KEY']
     savedDbEncKey = process.env['DB_ENCRYPTION_KEY']
     savedLogLevel = process.env['LOG_LEVEL']
@@ -63,6 +71,7 @@ beforeAll(async () => {
     await writeDb.initialize()
 
     const queryVec = makeUnitVec(42)
+    // [BOUNDARY]: Stubs ONNX/HuggingFace embedding generation with deterministic unit vectors to isolate sqlite-vec.
     readVm = new VectorSearchManager(readDb)
     readVm.generateEmbedding = () => Promise.resolve(queryVec)
     await readVm.initialize()
@@ -100,6 +109,7 @@ beforeAll(async () => {
     writeDb.upsertVectors(writeItems)
 
     for (const targetDb of [readDb, writeDb]) {
+        // [BOUNDARY]: Reaches into private connection.getNativeDb() for ANALYZE and disables WAL autocheckpoint on writeDb.
         const nativeDb = (
             targetDb as unknown as {
                 connection: { getNativeDb: () => { exec: (sql: string) => void } }
@@ -138,10 +148,10 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-    await readVm.dispose()
-    await writeVm.dispose()
-    readDb.close()
-    writeDb.close()
+    await (readVm as VectorSearchManager | undefined)?.dispose()
+    await (writeVm as VectorSearchManager | undefined)?.dispose()
+    ;(readDb as DatabaseAdapter | undefined)?.close()
+    ;(writeDb as DatabaseAdapter | undefined)?.close()
     removeDbFiles(readDbPath)
     removeDbFiles(writeDbPath)
     if (savedEncKey !== undefined) process.env['MJ_DB_ENCRYPTION_KEY'] = savedEncKey
@@ -151,6 +161,7 @@ afterAll(async () => {
     logger.setLevel(savedLogLevel === 'debug' || savedLogLevel === 'info' || savedLogLevel === 'warning' || savedLogLevel === 'error' ? savedLogLevel : 'info')
 })
 
+// [INVARIANT]: Observable sink prevents V8 dead-code elimination of pure benchmark loops.
 let vectorBenchSink = 0
 let addCursor = 0
 
@@ -215,7 +226,7 @@ test('addEntry', async ({ bench }) => {
             await writeVm.addEntry(entry)
             vectorBenchSink ^= entry.id
         }
-    }).run()
+    }).run({ iterations: 50, warmupIterations: 5, time: 100, warmupTime: 20 })
     if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
@@ -232,6 +243,6 @@ test('splitIntoEmbeddingChunks + meanPoolAndNormalize (chunk pooling)', async ({
             if (chunks.length < 2) throw new Error('Expected multi-chunk split')
             vectorBenchSink ^= Math.round((meanPoolAndNormalize(SAMPLE_CHUNK_VECS, 384)[0] ?? 0) * 1000)
         }
-    }).run()
+    }).run({ time: 100, warmupTime: 20 })
     if (vectorBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })

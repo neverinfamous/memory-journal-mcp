@@ -1,3 +1,10 @@
+/**
+ * memory-journal-mcp - SQLite Adapter Benchmarks
+ *
+ * [INTENT]: Measures read/search/graph/importance/write operations on DatabaseAdapter.
+ * Run: pnpm run bench
+ */
+
 import { test, beforeAll, afterAll } from 'vitest'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { logger } from '../../src/utils/logger.js'
@@ -24,12 +31,13 @@ function removeDbFiles(dbPath: string): void {
             const p = `${dbPath}${suffix}`
             if (fs.existsSync(p)) fs.unlinkSync(p)
         } catch {
-            // Ignore cleanup errors
+            // Best-effort temp DB cleanup; Windows may retain transient WAL/SHM locks.
         }
     }
 }
 
 beforeAll(async () => {
+    // [BOUNDARY]: Clears DB encryption keys and forces LOG_LEVEL=error for unencrypted, low-noise benchmark runs.
     savedEncKey = process.env['MJ_DB_ENCRYPTION_KEY']
     savedDbEncKey = process.env['DB_ENCRYPTION_KEY']
     savedLogLevel = process.env['LOG_LEVEL']
@@ -73,6 +81,7 @@ beforeAll(async () => {
         })
     }
 
+    // [BOUNDARY]: Reaches into private connection.getNativeDb() for ANALYZE and disables WAL autocheckpoint on write DBs.
     const runAnalyzeAndDisableAutocheckpoint = (targetDb: DatabaseAdapter, disableAutoCheckpoint: boolean): void => {
         const nativeDb = (
             targetDb as unknown as {
@@ -139,9 +148,9 @@ beforeAll(async () => {
 })
 
 afterAll(() => {
-    readDb.close()
-    writeDb.close()
-    updateDb.close()
+    ;(readDb as DatabaseAdapter | undefined)?.close()
+    ;(writeDb as DatabaseAdapter | undefined)?.close()
+    ;(updateDb as DatabaseAdapter | undefined)?.close()
     removeDbFiles(readDbPath)
     removeDbFiles(writeDbPath)
     removeDbFiles(updateDbPath)
@@ -152,6 +161,7 @@ afterAll(() => {
     logger.setLevel(savedLogLevel === 'debug' || savedLogLevel === 'info' || savedLogLevel === 'warning' || savedLogLevel === 'error' ? savedLogLevel : 'info')
 })
 
+// [INVARIANT]: Observable sink prevents V8 dead-code elimination of pure benchmark loops.
 let benchSink = 0
 const PRECOMPUTED_IMPORTANCE_IDS = Array.from({ length: 256 }, (_, idx) => ((idx * 37) % 800) + 1)
 const PRECOMPUTED_UPDATE_IDS = Array.from({ length: 256 }, (_, idx) => ((idx * 41) % 1000) + 1)
@@ -252,13 +262,14 @@ test('searchEntries (filter-only anchor_path + excludeInvalidated)', async ({ be
 
 test('getNeighborSummariesForEntries (batch 20)', async ({ bench }) => {
     const sample20 = batch50Ids.slice(0, 20)
+    const neighborOpts = { workspaceId: 'default', maxPerEntry: 5 }
     await bench('getNeighborSummariesForEntries (batch 20)', () => {
         for (let i = 0; i < 200; i++) {
-            const size = readDb.getNeighborSummariesForEntries(sample20, { workspaceId: 'default', maxPerEntry: 5 }).size
+            const size = readDb.getNeighborSummariesForEntries(sample20, neighborOpts).size
             if (size === 0) throw new Error('getNeighborSummariesForEntries returned empty map')
             benchSink ^= size
         }
-    }).run()
+    }).run({ time: 100, warmupTime: 20 })
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
@@ -274,34 +285,40 @@ test('calculateImportance', async ({ bench }) => {
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
+const CREATE_PAYLOAD_RING = Array.from({ length: 64 }, (_, i) => ({
+    workspaceId: 'default',
+    projectNumber: 1,
+    content: `Benchmark test entry content that represents a typical journal entry size #${String(i)}.`,
+    entryType: 'project_decision' as const,
+    tags: ['benchmark', 'test'],
+}))
+const UPDATE_PAYLOAD_RING = Array.from({ length: 64 }, (_, i) => ({
+    content: `Updated benchmark content ${String(i)}`,
+}))
 let createBenchCursor = 0
 
 test('createEntry', async ({ bench }) => {
     await bench('createEntry', () => {
         for (let i = 0; i < 10; i++) {
-            const entry = writeDb.createEntry({
-                workspaceId: 'default',
-                projectNumber: 1,
-                content: `Benchmark test entry content that represents a typical journal entry size #${String(++createBenchCursor)}.`,
-                entryType: 'project_decision',
-                tags: ['benchmark', 'test'],
-            })
+            const payload = CREATE_PAYLOAD_RING[createBenchCursor++ & 63]
+            if (payload === undefined) continue
+            const entry = writeDb.createEntry(payload)
             benchSink ^= entry.id
         }
-    }).run({ iterations: 50, warmupIterations: 5 })
+    }).run({ iterations: 50, warmupIterations: 5, time: 0, warmupTime: 0 })
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })
 
 test('updateEntry', async ({ bench }) => {
     await bench('updateEntry', () => {
         for (let i = 0; i < 10; i++) {
-            const id = PRECOMPUTED_UPDATE_IDS[updateCursor++ & 255] ?? 1
-            const updated = updateDb.updateEntry(id, {
-                content: `Updated benchmark content ${String(updateCursor)}`,
-            })
+            const id = PRECOMPUTED_UPDATE_IDS[updateCursor & 255] ?? 1
+            const payload = UPDATE_PAYLOAD_RING[updateCursor++ & 63]
+            if (payload === undefined) continue
+            const updated = updateDb.updateEntry(id, payload)
             if (updated === null) throw new Error(`updateEntry bench returned null for id ${String(id)}`)
             benchSink ^= updated.version ?? 1
         }
-    }).run({ iterations: 50, warmupIterations: 5 })
+    }).run({ iterations: 50, warmupIterations: 5, time: 0, warmupTime: 0 })
     if (benchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
 })

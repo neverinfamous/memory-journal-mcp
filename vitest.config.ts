@@ -122,6 +122,27 @@ export default defineConfig({
                     setupFiles: ['./tests/vitest-env-reset.ts'],
                     include: ['tests/**/*.test.ts'],
                     exclude: ['**/node_modules/**', '**/dist/**', ...isolatedThreadTestFiles, ...chdirTestFiles],
+                    benchmark: { include: [] },
+                },
+            },
+            {
+                extends: true,
+                test: {
+                    name: 'benchmarks',
+                    // [BOUNDARY]: isolate: true + forks + maxWorkers: 1 prevent isolated-vm/SQLite contention across bench files;
+                    // suppressExportGetterWarnings silences Vite SSR module-runner getter notices.
+                    isolate: true,
+                    pool: 'forks' as const,
+                    fileParallelism: false,
+                    maxWorkers: 1,
+                    testTimeout: 60_000,
+                    include: [],
+                    benchmark: {
+                        include: ['tests/**/*.bench.ts'],
+                        exclude: ['**/dist/**'],
+                        reporters: ['default'],
+                        suppressExportGetterWarnings: true,
+                    },
                 },
             },
         ],
