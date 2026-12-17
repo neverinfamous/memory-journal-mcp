@@ -15,7 +15,7 @@ Test batch operations and audit telemetry via Code Mode.
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/server/mcp-server/tool-registration/call-interceptor-helpers.ts` or `src/codemode/normalizers/`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
@@ -32,8 +32,8 @@ Test batch operations and audit telemetry via Code Mode.
 // Batch Create
 const bCreated = await mj.admin.batchCreateEntries({
   entries: [
-    { workspace_id: "test-ws", content: 'CM4 batch entry 1' },
-    { workspace_id: "test-ws", content: 'CM4 batch entry 2' }
+    { workspace_id: "test-ws", project_number: 999, content: 'CM4 batch entry 1' },
+    { workspace_id: "test-ws", project_number: 999, content: 'CM4 batch entry 2' }
   ]
 })
 const [id1, id2] = bCreated.entryIds
@@ -58,7 +58,7 @@ const bDeleted = await mj.admin.batchDeleteEntries({
 // Verify Aliases (Hallucination Fallbacks)
 const bAliasCreated = await mj.admin.bulkCreate({
   entries: [
-    { workspace_id: "test-ws", content: 'CM4 alias entry 1' }
+    { workspace_id: "test-ws", project_number: 999, content: 'CM4 alias entry 1' }
   ]
 })
 await mj.admin.batchDelete({

@@ -977,7 +977,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `test-server/codemode/`                                | Deterministic Code Mode (`mj_execute_code`) test track (52 modular `test-*.md` files / 57 `.md` total incl. `coordinator-workflow.md` + `part-{1,2,3}`) |
 | `test-server/usability/`                               | Organic fuzzing & anti-hallucination test track (68 `test-usability-*.md` files / 70 `.md` total incl. `coordinator-workflow.md`)                    |
 | `test-server/scripts/`                                 | Testing SSoT (`tool-map.json`, `prompt-template.md`, `standardize-prompts.mjs`, `validate-tools.mjs`, `check-counts.mjs`, `check-coverage.mjs`)       |
-| `tests/`                                               | Vitest unit/integration tests (18 subdirectories)                                                                                                    |
+| `tests/`                                               | Vitest unit/integration tests (19 subdirectories)                                                                                                    |
 | `tests/e2e/`                                           | Playwright E2E tests — HTTP/SSE transport                                                                                                            |
 
 ### Test Subdirectories (`tests/`)
@@ -990,6 +990,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | `constants/`     | Server instructions, icons                                                                                                                                                                                             |
 | `database/`      | SQLite adapter, entry CRUD, search, tags, backup                                                                                                                                                                       |
 | `e2e/`           | Playwright end-to-end (HTTP/SSE transport parity, payload optimization: kanban throttling, body truncation, codemode cap)                                                                                              |
+| `examples/`      | Example configuration and automation template validation tests                                                                                                                                                         |
 | `filtering/`     | Tool filter parsing, group/shortcut resolution                                                                                                                                                                         |
 | `github/`        | GitHub integration, issues, PRs, milestones, kanban                                                                                                                                                                    |
 | `handlers/`      | Tool handlers, resource handlers, prompt handlers                                                                                                                                                                      |

@@ -62,7 +62,7 @@ export async function loadGitAllowedPathsAsync(
     } catch {
         return null
     }
-    const args = ['ls-files', '-z', '--cached', '--others', '--exclude-standard']
+    const args = ['--no-optional-locks', 'ls-files', '-z', '--cached', '--others', '--exclude-standard']
     if (relSubpath.length > 0) {
         args.push('--', relSubpath)
     }

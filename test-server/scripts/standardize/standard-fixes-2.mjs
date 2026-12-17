@@ -403,5 +403,16 @@ export function applyStandardFixes2(file, fixedContent) {
     ].join('\n');
     fixedContent = fixedContent.replace(/## Phase 3: Text Search[\s\S]*$/, searchFtsBody);
   }
+  if (file === 'test-errors-boundaries.md') {
+    fixedContent = fixedContent
+      .replace(
+        /\| Boolean where string\s*\|\s*`create_entry\(workspace_id: "test-ws", content: true\)`\s*\|\s*⚠️ SDK coerces to string `"true"` — accepted \(expected SDK behavior\)\s*\|/,
+        '| Boolean where string  | `create_entry(workspace_id: "test-ws", content: true)`              | `VALIDATION_ERROR`: structured, not raw `-32602`                     |'
+      )
+      .replace(
+        /\| Array where string\s*\|\s*`create_entry\(workspace_id: "test-ws", content: \["array"\]\)`\s*\|\s*⚠️ SDK coerces to `'?\["array"\]'?` — accepted \(expected SDK behavior\)\s*\|/,
+        '| Array where string    | `create_entry(workspace_id: "test-ws", content: ["array"])`         | `VALIDATION_ERROR`: structured, not raw `-32602`                     |'
+      );
+  }
   return fixedContent;
 }

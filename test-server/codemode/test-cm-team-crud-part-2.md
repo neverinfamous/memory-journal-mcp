@@ -15,7 +15,7 @@ Test team CRUD operations, error paths, and date range search through Code Mode.
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/server/mcp-server/tool-registration/call-interceptor-helpers.ts` or `src/codemode/normalizers/`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
@@ -41,7 +41,7 @@ Test team CRUD operations, error paths, and date range search through Code Mode.
 | Invalid date range | `return await mj.team.teamSearchByDateRange({ workspace_id: "test-ws", start_date: "Jan 1", end_date: "Jan 31" });`                          | `{ success: false, error: "..." }` |
 | Merge same tag     | `return await mj.team.teamMergeTags({ source_tag: "x", target_tag: "x", workspace_id: "test-ws" });`                                                            | `{ success: false, error: "..." }` |
 | Link nonexistent   | `return await mj.team.teamLinkEntries({ workspace_id: "test-ws", from_entry_id: 999999, to_entry_id: 1, relationship_type: "references" });` | `{ success: false, error: "..." }` |
-| `max_content_bytes` valid & bounds | `const ok = await mj.team.teamSearch({ workspace_id: "test-ws", max_content_bytes: 120 }); const low = await mj.team.teamSearch({ workspace_id: "test-ws", max_content_bytes: 10 }); const high = await mj.team.teamSearch({ workspace_id: "test-ws", max_content_bytes: 150001 }); return { ok: ok.success, lowErr: low.code, highErr: high.code };` | `ok: true`, `lowErr: "VALIDATION_ERROR"`, `highErr: "VALIDATION_ERROR"` |
+| `max_content_bytes` valid & bounds | `const ok = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999, max_content_bytes: 120 }); const low = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999, max_content_bytes: 10 }); const high = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999, max_content_bytes: 150001 }); return { ok: ok.success, lowErr: low.code, highErr: high.code };` | `ok: true`, `lowErr: "VALIDATION_ERROR"`, `highErr: "VALIDATION_ERROR"` |
 
 ### 28.3 Team Date Range Search
 
@@ -49,6 +49,7 @@ Test team CRUD operations, error paths, and date range search through Code Mode.
 // Test code:
 const results = await mj.team.teamSearchByDateRange({
   workspace_id: "test-ws",
+  project_number: 999,
   start_date: '2026-01-01',
   end_date: '2026-12-31',
 })
@@ -56,6 +57,7 @@ if (!results.success) return { hasEntries: false, error: results.error }
 
 const typed = await mj.team.teamSearchByDateRange({
   workspace_id: "test-ws",
+  project_number: 999,
   start_date: '2026-01-01',
   end_date: '2026-12-31',
   entry_type: 'standup',
@@ -64,6 +66,7 @@ if (!typed.success) return { typedFiltered: false, error: typed.error }
 
 const tagged = await mj.team.teamSearchByDateRange({
   workspace_id: "test-ws",
+  project_number: 999,
   start_date: '2026-01-01',
   end_date: '2026-12-31',
   tags: ['codemode4-team-test'],

@@ -11,7 +11,7 @@
 | [`usability/`](usability/README.md) | **Usability & Hallucination Tests** — Directory containing organic testing prompts to explicitly trigger agent hallucinations. See `usability/coordinator-workflow.md` for full list. | After standard tests  |
 | `test-preflight.md` | **Pre-flight check** — validates tiered instructions, resources, and tool-filter alignment in 5 steps | Before any test pass |
 | [`tool-reference.md`](tool-reference.md) | **Tool Reference** — Categorized list of all tools across 11 groups (`core`..`team` + `codemode`) | Reference |
-| [`prompts-reference.md`](prompts-reference.md) | **Prompts Reference** — All 31 built-in MCP prompts and their arguments | Reference |
+| [`prompts-reference.md`](prompts-reference.md) | **Prompts Reference** — All 33 built-in MCP prompts and their arguments | Reference |
 | [`code-map.md`](code-map.md) | **Source Code Map** — Directory tree, handler→tool mapping, type locations, error hierarchy, key constants, architecture patterns | When debugging source code or making changes |
 
 ## Automated Protocol & Transport Suites

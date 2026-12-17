@@ -1,8 +1,9 @@
 /**
  * [INTENT] Pure LRU, path/ref validation, loose/packed HEAD resolution, name-status
  * token parsing, and sanitized `spawn` proxy helpers for `audit-trust-git.ts`.
- * [INVARIANT] Zero subprocess spawns occur in this leaf module; all `.git/` probes
- * execute through `readContainedBoundedFileAsync` (`O_NOFOLLOW` + `realpath` + byte caps).
+ * [INVARIANT] `.git/` HEAD/ref probes execute without subprocesses through
+ * `readContainedBoundedFileAsync` (`O_NOFOLLOW` + `realpath` + byte caps); only
+ * `checkGitTreeEntriesBatchAsync` spawns bounded `git --no-optional-locks cat-file --batch-check`.
  */
 import { spawn } from 'node:child_process'
 import * as path from 'node:path'

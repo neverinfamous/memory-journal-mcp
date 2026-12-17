@@ -230,6 +230,153 @@ export function applyCodemodeFixes2(file, fixedContent) {
       /^- `cross_team_search` successfully aggregates entries across databases(?: \(supporting `max_content_bytes`\))?$/m,
       '- `cross_team_search` successfully aggregates entries across databases (supporting `max_content_bytes`)'
     );
+    fixedContent = fixedContent.replace(
+      /const ok = await mj\.team\.teamSearch\(\{ workspace_id: "test-ws", max_content_bytes: 120 \}\); const low = await mj\.team\.teamSearch\(\{ workspace_id: "test-ws", max_content_bytes: 10 \}\); const high = await mj\.team\.teamSearch\(\{ workspace_id: "test-ws", max_content_bytes: 150001 \}\);/,
+      'const ok = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999, max_content_bytes: 120 }); const low = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999, max_content_bytes: 10 }); const high = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999, max_content_bytes: 150001 });'
+    );
+    fixedContent = fixedContent.replace(
+      /await mj\.team\.teamSearchByDateRange\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/g,
+      'await mj.team.teamSearchByDateRange({\n  workspace_id: "test-ws",\n  project_number: 999,'
+    );
+  }
+  if (file === 'test-cm-team-crud-part-1.md') {
+    fixedContent = fixedContent
+      .replace(
+        /await mj\.team\.teamCreateEntry\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/g,
+        'await mj.team.teamCreateEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /await mj\.team\.teamSearch\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/g,
+        'await mj.team.teamSearch({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /await mj\.team\.teamSearch\(\{ workspace_id: "test-ws" \}\)/,
+        'await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999 })'
+      );
+  }
+  if (file === 'test-cm-team-batch.md') {
+    fixedContent = fixedContent.replace(
+      /const bCreated = await mj\.team\.teamBatchCreateEntries\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+      'const bCreated = await mj.team.teamBatchCreateEntries({\n  workspace_id: "test-ws",\n  project_number: 999,'
+    );
+  }
+  if (file === 'test-cm-admin-batch.md') {
+    fixedContent = fixedContent
+      .replace(
+        / {4}\{ workspace_id: "test-ws", content: 'CM4 batch entry 1' \},\r?\n {4}\{ workspace_id: "test-ws", content: 'CM4 batch entry 2' \}/,
+        "    { workspace_id: \"test-ws\", project_number: 999, content: 'CM4 batch entry 1' },\n    { workspace_id: \"test-ws\", project_number: 999, content: 'CM4 batch entry 2' }"
+      )
+      .replace(
+        / {4}\{ workspace_id: "test-ws", content: 'CM4 alias entry 1' \}/,
+        "    { workspace_id: \"test-ws\", project_number: 999, content: 'CM4 alias entry 1' }"
+      );
+  }
+  if (file === 'test-cm-session-summary-healing.md') {
+    fixedContent = fixedContent
+      .replace(
+        /Test that when an agent uses the `mj\.team\.(?:teamCreateEntry|createEntry)` alias \(instead of `teamCreateEntry`\), it works\./,
+        'Test that when an agent uses the `mj.team.createEntry` alias (instead of `teamCreateEntry`), it works.'
+      )
+      .replace(
+        /\/\/ Test 2: mj\.team\.(?:teamCreateEntry|createEntry) with NO headers\r?\nconst entry2 = await mj\.team\.(?:teamCreateEntry|createEntry)\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        '// Test 2: mj.team.createEntry with NO headers\nconst entry2 = await mj.team.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /const entry1 = await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const entry1 = await mj.core.createEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /- The `mj\.team\.(?:teamCreateEntry|createEntry)` alias resolves correctly to `teamCreateEntry`\./,
+        '- The `mj.team.createEntry` alias resolves correctly to `teamCreateEntry`.'
+      );
+  }
+  if (file === 'test-cm-search-advanced-part-1.md') {
+    fixedContent = fixedContent
+      .replace(
+        /await mj\.admin\.batchCreateEntries\(\{ entries: \[\{ content: "test", workspace_id: "test-ws" \}\], auto_index: false \}\)/,
+        'await mj.admin.batchCreateEntries({ entries: [{ content: "test", workspace_id: "test-ws", project_number: 999 }], auto_index: false })'
+      )
+      .replace(
+        /## Success Criteria\r?\n\r?\n> \*\*Important:\*\* Copy these success criteria into your internal task artifact and track your progress there\. Do not check off items in this file\.\r?\n*$/,
+        [
+          '## Success Criteria',
+          '',
+          '> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.',
+          '',
+          '- `mj.search.semanticSearch` returns ranked semantic hits with `similarity_threshold`, `limit`, and `max_content_bytes` support.',
+          '- `mj.analytics.getStatistics`, `mj.analytics.getCrossProjectInsights`, and `mj.analytics.analyzeEntryDensity` compute accurate aggregates without errors.',
+          '- `mj.admin.rebuildVectorIndex` and `mj.admin.addToVectorIndex` index entries cleanly and return structured `{ success: false }` errors for missing IDs.',
+          '',
+        ].join('\n')
+      );
+  }
+  if (file === 'test-cm-search-advanced-part-2b.md') {
+    fixedContent = fixedContent.replace(
+      /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: 'CM3 search archiving pagination test' \}\)/,
+      "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 search archiving pagination test' })"
+    );
+  }
+  if (file === 'test-cm-crud-part-1b.md') {
+    fixedContent = fixedContent.replace(
+      /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", {1,2}content: 'CM3 update test' \}\)/,
+      "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 update test' })"
+    );
+  }
+  if (file === 'test-cm-crud-part-2a.md') {
+    fixedContent = fixedContent.replace(
+      /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", {1,2}content: 'CM3 delete test' \}\)/,
+      "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 delete test' })"
+    );
+  }
+  if (file === 'test-cm-crud-part-2b.md') {
+    fixedContent = fixedContent
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "CM3 owner test", project_owner: "neverinfamous" \}\)/,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "CM3 owner test", project_owner: "neverinfamous" })'
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "CM3 explicit context",/,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "CM3 explicit context",'
+      );
+  }
+  if (file === 'test-cm-crud-advanced-part-1b.md') {
+    fixedContent = fixedContent
+      .replace(
+        /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", {1,2}content: 'CM3 recovery test' \}\)/,
+        "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 recovery test' })"
+      )
+      .replace(
+        /const created = await mj\.core\.createEntry\(\{ workspace_id: "test-ws", {1,2}content: 'CM3 locking test' \}\)/,
+        "const created = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM3 locking test' })"
+      );
+  }
+  if (file === 'test-cm-workflows.md') {
+    fixedContent = fixedContent
+      .replace(
+        /mj\.core\.createEntry\(\{ workspace_id: "test-ws", content: "Code Mode round-trip test"\}\)/,
+        'mj.core.createEntry({ workspace_id: "test-ws", project_number: 999, content: "Code Mode round-trip test"})'
+      )
+      .replace(
+        /mj\.core\.createEntry\(\{workspace_id: "test-ws", content: "CodeMode search marker XYZ789"/,
+        'mj.core.createEntry({workspace_id: "test-ws", project_number: 999, content: "CodeMode search marker XYZ789"'
+      );
+  }
+  if (file === 'test-cm-orchestration.md') {
+    fixedContent = fixedContent.replace(
+      /const entry = await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'Code Mode pipeline test/,
+      "const entry = await mj.core.createEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'Code Mode pipeline test"
+    );
+  }
+  if (file === 'test-cm-relationships.md') {
+    fixedContent = fixedContent
+      .replace(
+        /const a = await mj\.core\.createEntry\(\{ content: 'CM24 unlink source' \}\)/,
+        "const a = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink source' })"
+      )
+      .replace(
+        /const b = await mj\.core\.createEntry\(\{ content: 'CM24 unlink target' \}\)/,
+        "const b = await mj.core.createEntry({ workspace_id: \"test-ws\", project_number: 999, content: 'CM24 unlink target' })"
+      );
   }
   if (file === 'test-cm-config-reload.md') {
     fixedContent = fixedContent.replace(
@@ -238,9 +385,26 @@ export function applyCodemodeFixes2(file, fixedContent) {
     );
   }
   if (file === 'test-cm-admin-core.md') {
+    fixedContent = fixedContent
+      .replace(
+        /^- `markAnchorsStale` successfully marks anchors as stale[^\n]*$/m,
+        '- `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries'
+      )
+      .replace(
+        /await mj\.core\.createEntry\(\{\r?\n {2}workspace_id: "test-ws",\r?\n {2}content: 'CM4 merge test entry',/,
+        "await mj.core.createEntry({\n  workspace_id: \"test-ws\",\n  project_number: 999,\n  content: 'CM4 merge test entry',"
+      );
+  }
+  if (file === 'test-cm-search-part-1.md') {
     fixedContent = fixedContent.replace(
-      /^- `markAnchorsStale` successfully marks anchors as stale[^\n]*$/m,
-      '- `markAnchorsStale` successfully marks anchors as stale/invalidated (returning 1-hop `impacted_entries` on `invalidated` transitions) or safely ignores missing entries'
+      /> await mj\.core\.createEntry\(\{\r?\n> {3}workspace_id: "test-ws",(?!\r?\n> {3}project_number:)/,
+      '> await mj.core.createEntry({\n>   workspace_id: "test-ws",\n>   project_number: 999,'
+    );
+  }
+  if (file === 'test-cm-team-admin-core.md') {
+    fixedContent = fixedContent.replace(
+      /const toDelete = await mj\.team\.teamCreateEntry\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+      'const toDelete = await mj.team.teamCreateEntry({\n  workspace_id: "test-ws",\n  project_number: 999,'
     );
   }
   if (file === 'test-git.md') {
@@ -287,7 +451,7 @@ export function applyCodemodeFixes2(file, fixedContent) {
       )
       .replace(
         /\| git\.help\(\)\s*\| `return await mj\.git\.help\(\);`\s*\| `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns` \(9 methods\) \|/,
-        '| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (35 bindings) |'
+        '| git.help()       | `return await mj.git.help();`       | `group: "git"`, `methods` array including `recordAuditRun`, `getAuditTrust`, `listAuditRuns`, `markAnchorsStale` (>= 35 bindings) |'
       );
   }
   return fixedContent;

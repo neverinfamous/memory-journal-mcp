@@ -100,7 +100,7 @@ In Code Mode (\`mj_execute_code\`), you do NOT have native MCP tool schemas. You
 - \`getUnreleasedCommits(params)\`
 - \`analyzeCommitPatterns(params)\`
 - \`checkEntryStaleness(params)\`
-- \`recordAuditRun({ workspace_id, project_number, audit_kind, head_sha, pass_count, outcome, open_counts?, fixed_counts?, scope_paths?, entry_id?, model? })\` (\`open_counts\`/\`fixed_counts\` use \`{ critical, high, moderate, low }\`, with \`medium\` accepted as alias for \`moderate\`; use \`outcome: 'findings_open'\` whenever any open count > 0)
+- \`recordAuditRun({ workspace_id, project_number, audit_kind, head_sha, pass_count, outcome, tier?, scope_paths?, open_counts?, fixed_counts?, entry_id?, model?, audited_at? })\` (\`outcome\` must be \`'converged'\` [\`pass_count >= 2\`, \`0\` open] | \`'passed'\` [\`pass_count >= 1\`, \`0\` open] | \`'findings_open'\` [\`>= 1\` open]; \`open_counts\`/\`fixed_counts\` use \`{ critical, high, moderate, low }\`, with \`medium\` accepted as alias for \`moderate\`)
 - \`getAuditTrust({ workspace_id?, project_number?, paths? })\` (accepts only \`workspace_id\`, \`project_number\`, \`paths\` — never \`scope_paths\`, \`head_sha\`, \`audit_kind\`, or \`include_drifted_files\`; always evaluates live HEAD and returns \`drifted_files\` by default; use \`listAuditRuns\` for run history)
 - \`listAuditRuns({ workspace_id?, project_number?, audit_kind?, tier?, outcome?, model?, limit?, offset? })\`
 

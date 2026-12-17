@@ -15,7 +15,7 @@ Test team CRUD operations, error paths, and date range search through Code Mode.
 
 **Workflow after testing:**
 
-1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/filtering/tool-filter.ts`) so future agents succeed automatically.**
+1. Create a plan to fix any issues found or potential improvement opportunities, including changes to `src/constants/instructions/markdown/*.md` (then run `pnpm run generate:instructions`). **Do NOT edit this test prompt file directly.** **If you encounter parameter or tool hallucinations during testing, intercept them gracefully in the server code (e.g., `src/server/mcp-server/tool-registration/call-interceptor-helpers.ts` or `src/codemode/normalizers/`) so future agents succeed automatically.**
 2. Use `test-server/tool-reference.md` and `test-server/scripts/tool-map.json` as sources of truth and ensure fixes comply with the `mcp-builder` skill.
 3. **Local Verification**: If you or a subagent modifies the codebase, you MUST run the linter and typechecker (`pnpm run lint` and `pnpm run typecheck`) locally and fix any issues BEFORE committing. Pay strict attention to ESLint and TypeScript compiler outputs. You MUST fix all validation issues prior to committing. Do NOT ignore warnings or errors. Follow strict TypeScript guidelines: NEVER use `any` (use `unknown` with type guards), avoid unsafe typecasts, and ensure explicit return types.
    - DO NOT perform live server verification. DO NOT wait for a server restart. DO NOT pause or send a message asking the user to refresh the server.
@@ -36,6 +36,7 @@ Test team CRUD operations, error paths, and date range search through Code Mode.
 // Test code:
 const created = await mj.team.teamCreateEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM4 team entry test',
   tags: ['codemode4-team-test'],
   entry_type: 'standup',
@@ -44,6 +45,7 @@ if (!created.success) return { createSuccess: false, error: created.error }
 
 const withAuthor = await mj.team.teamCreateEntry({
   workspace_id: "test-ws",
+  project_number: 999,
   content: 'CM4 team explicit author',
   author: 'CM4Bot',
 })
@@ -52,26 +54,31 @@ if (!withAuthor.success) return { explicitAuthorSuccess: false, error: withAutho
 const recent = await mj.team.teamGetRecent({ workspace_id: "test-ws", limit: 5 })
 const search = await mj.team.teamSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'CM4 team entry test',
 })
 const tagSearch = await mj.team.teamSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   tags: ['codemode4-team-test'],
 })
 const combined = await mj.team.teamSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'team',
   tags: ['codemode4-team-test'],
 })
 const hybridAuto = await mj.team.teamSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'how did we fix performance',
 })
 const forcedFts = await mj.team.teamSearch({
   workspace_id: "test-ws",
+  project_number: 999,
   query: 'CM4',
 })
-const noArgs = await mj.team.teamSearch({ workspace_id: "test-ws" })
+const noArgs = await mj.team.teamSearch({ workspace_id: "test-ws", project_number: 999 })
 
 const crossTeam = await mj.search.crossTeamSearch({ query: 'CM4 team' })
 const crossTeamSpecific = await mj.search.crossTeamSearch({ query: 'CM4 team', team_dbs: ['primary'] })

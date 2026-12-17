@@ -228,7 +228,80 @@ const usabilityWorkflowOk = checkWorkflowParity(
     'test-server/usability',
     'usability'
 )
+function checkEmptySuccessCriteria() {
+    const violations = []
+    for (const track of ['standard', 'codemode']) {
+        const dir = join(projectDir, 'test-server', track)
+        const files = readdirSync(dir).filter((f) => f.startsWith('test-') && f.endsWith('.md'))
+        for (const file of files) {
+            const content = readFileSync(join(dir, file), 'utf8')
+            const idx = content.indexOf('## Success Criteria')
+            if (idx === -1) continue
+            const section = content.slice(idx)
+            const hasBullet = /^-\s+(?:\[[ x]\]\s+)?\S/m.test(section)
+            if (!hasBullet) {
+                violations.push(`${track}/${file}`)
+            }
+        }
+    }
+    if (violations.length > 0) {
+        console.error('Empty ## Success Criteria section detected:', violations)
+        return false
+    }
+    return true
+}
+
+const TEST_WS_SCOPE_SKIP_FILES = new Set([
+    'test-cm-readonly.md',
+    'test-cm-hallucination-smoothing-part-1.md',
+    'test-cm-hallucination-smoothing-part-2.md',
+])
+
+const TEST_WS_WRITE_CALL_RE =
+    /\bmj\.(?:core\.createEntry|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamSearch|teamSearchByDateRange))\s*\(/g
+
+function checkCodemodeTestWsProjectNumber() {
+    const violations = []
+    const dir = join(projectDir, 'test-server', 'codemode')
+    const files = readdirSync(dir).filter(
+        (f) =>
+            f.startsWith('test-') &&
+            f.endsWith('.md') &&
+            !f.includes('error-matrix') &&
+            !f.includes('-errors-') &&
+            !TEST_WS_SCOPE_SKIP_FILES.has(f)
+    )
+    for (const file of files) {
+        const content = readFileSync(join(dir, file), 'utf8')
+        for (const match of content.matchAll(TEST_WS_WRITE_CALL_RE)) {
+            const openIdx = match.index + match[0].length - 1
+            const body = extractParenBody(content, openIdx)
+            const lineStart = content.lastIndexOf('\n', match.index) + 1
+            const lineText = content.slice(lineStart, content.indexOf('\n', match.index))
+            if (lineText.startsWith('| Invalid ')) continue
+            if (
+                body !== null &&
+                /workspace_id\s*:\s*["']test-ws["']/.test(body) &&
+                !/\bproject_number\s*:/.test(body)
+            ) {
+                const line = content.slice(0, match.index).split('\n').length
+                violations.push(`codemode/${file}:${line}`)
+            }
+        }
+    }
+    if (violations.length > 0) {
+        console.error(
+            'Code Mode "test-ws" happy-path call missing project_number: 999:',
+            violations
+        )
+        return false
+    }
+    return true
+}
+
 const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
+const successCriteriaOk = checkEmptySuccessCriteria()
+const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber()
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)
@@ -276,7 +349,9 @@ if (
     !standardWorkflowOk ||
     !codemodeWorkflowOk ||
     !usabilityWorkflowOk ||
-    !githubKanbanParamsOk
+    !githubKanbanParamsOk ||
+    !successCriteriaOk ||
+    !codemodeTestWsProjectOk
 ) {
     process.exit(1)
 }

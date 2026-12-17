@@ -23,7 +23,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-16-audit-pass184'
+export const AUDIT_PROMPT_REVISION = '2026-12-17-audit-pass185'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -173,5 +173,5 @@ export function buildAuditCommitAndRunStep(
     stepNumber: number,
     auditKind: (typeof BIG_FOUR_CORE_AUDITS)[number]
 ): string {
-    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). Do not add an audit plan file to the repository. On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`0\` open for \`passed\`/\`converged\`], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
+    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). Do not add an audit plan file to the repository. On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`converged\` requires \`pass_count >= 2\` & \`0\` open; \`passed\` requires \`pass_count >= 1\` & \`0\` open; \`findings_open\` requires \`>= 1\` open], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
 }

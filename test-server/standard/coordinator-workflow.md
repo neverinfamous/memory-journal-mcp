@@ -6,7 +6,7 @@ This guide instructs the Coordinator agent on how to run the `memory-journal-mcp
 
 ## Goal
 
-Systematically execute all Standard tests in `test-server/standard/` to verify direct `callTool` operations via MCP. You will delegate testing to subagents, ensuring high-fidelity results, tracking token estimates, and maintaining codebase stability.
+Systematically execute all Standard tests in `test-server/standard/` to verify direct `callTool` operations via MCP. You will delegate testing to subagents, ensuring high-fidelity results and maintaining codebase stability.
 
 ## Workflow Rules
 
@@ -22,7 +22,7 @@ Systematically execute all Standard tests in `test-server/standard/` to verify d
    - The user will verify the live fixes in a completely new run/pass in a separate thread.
 4. **Commit**:
    - Once all local tests pass, the subagent MUST commit their codebase changes locally using the `pnpm exec tsx scripts/commit.ts` wrapper. If no modifications were needed, no commit is required. Do NOT use raw `git commit`.
-   - Once the subagent completes, record their final token estimate and metric telemetry, mark the task as done, and move to the next test in the queue.
+   - Once the subagent completes, mark the task as done and move to the next test in the queue.
    - **Tool Availability Warning**: If any tools are unavailable during testing for any reason, the subagent MUST immediately warn the user. We want to actively test the tools, not just their graceful degradation.
 5. **Coordinator Progress Reporting**:
    - The Coordinator MUST provide the user with clear, frequent progress reports. After each subagent finishes, emit a message like: "Test pass 4 out of X completed."

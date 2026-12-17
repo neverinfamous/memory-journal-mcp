@@ -109,7 +109,7 @@ The `memory-journal-mcp` project repository ships a ready-made Datadog setup (th
 | `stop_grace_period` | `30s` | Lets the agent flush buffers before SIGKILL |
 | `mem_limit` | `1536m` | A full-stack agent (APM + Process + eBPF + Logs + 5+ checks) approaches 1 GB under spikes |
 | `pid: host` | Required | Accurate host/container process collection |
-| `cgroupns_mode: host` | Daemon config only | Docker Compose v5+ rejects `cgroupns_mode` in Compose YAML; set `"default-cgroupns-mode": "host"` in `/etc/docker/daemon.json` |
+| `cgroupns_mode: host` | `cgroup: host` or Daemon config | Docker Compose v5+ rejects `cgroupns_mode` in Compose YAML; use `cgroup: host` in Compose YAML or set `"default-cgroupns-mode": "host"` in `/etc/docker/daemon.json` |
 | `DD_EXTRA_PERFORMANCE_METRICS` | `false` | Avoids unneeded profiling metric ingestion cost |
 
 - **Distroless & Slim Healthchecks**: `grafana/loki` 3.6+ is distroless (`healthcheck: { disable: true }` plus an external check); slim `grafana/alloy` lacks `wget`/`curl` (use `grep -q ':PORT_HEX' /proc/net/tcp /proc/net/tcp6 || exit 1`; Go services often bind IPv6 dual-stack).
