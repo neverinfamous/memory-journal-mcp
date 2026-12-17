@@ -37,8 +37,6 @@ import {
     createAuditedResourceCallback,
 } from './resource-query-registration.js'
 
-// Types
-
 /** Raw resource definition from getResources() */
 export interface ResourceDefinition {
     uri: string
@@ -88,8 +86,6 @@ export type ResourceReadHandler = (
         annotations?: Record<string, unknown>
     }[]
 }>
-
-// Resource Registration
 
 const resourceTemplateCache = new Map<string, ResourceTemplate>()
 const resourceMetaCache = new WeakMap<ResourceDefinition, Map<string, ResourceRegistrationMeta>>()
@@ -234,8 +230,6 @@ export function registerResources(
 
     attachResourceQueryHandler(server, runtime)
 }
-
-// Prompt Registration
 
 function extractPromptStringArgs(providedArgs: unknown): Record<string, string> {
     const args = createNullProtoRecord<string>()

@@ -215,6 +215,7 @@ function scoreSingleFile(
         }
     }
     const suppEarned = suppRes.suppEarned
+    // [INVARIANT] Non-Markdown files absent from every valid covering run's tree (created after audited commits) are flagged drifted.
     if (!drifted && !matchedCoveringRun && validExistenceRuns.length > 0 && !filePath.endsWith('.md')) {
         const existed = validExistenceRuns.some((r) =>
             fileExistedAtCoveringRun(filePath, r.run, snapshot, index, r.runIdx, r.runTree)

@@ -138,7 +138,7 @@ interface CachedRuleEntry {
     mtimeMs: number
 }
 const cachedRulesMap = new Map<string, CachedRuleEntry>()
-const RULES_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
+const RULES_CACHE_TTL_MS = 5 * 60 * 1000
 
 const RULES_CACHE_MAX = 100
 

@@ -467,7 +467,6 @@ export function assertSafeFilePath(filePath: string, providedRoots: string[]): v
         throw new PathTraversalError(filePath)
     }
     const pathMod: typeof path = WIN_DRIVE_PATH_RE.test(filePath) ? path.win32 : path
-    // First ensure the logical directory path is within boundaries
     const rawDir = pathMod.dirname(filePath)
     assertSafeDirectoryPath(rawDir, providedRoots)
 

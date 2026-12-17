@@ -97,6 +97,7 @@ export function emptyToUndefined(val: unknown): unknown {
     return typeof val === 'string' && val.length <= 10_000 && val.trim() === '' ? undefined : val
 }
 
+// [BOUNDARY] Leave overlong (>255) or control-char whitespace strings uncollapsed so assertValidAdversarialWorkspaceArg rejects them fail-closed.
 export function emptyWorkspaceToUndefined(val: unknown): unknown {
     return typeof val === 'string' &&
         val.length <= 255 &&

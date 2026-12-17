@@ -34,9 +34,6 @@ export class MembersManager {
         }
     }
 
-    /**
-     * Map a raw DB row to the TeamMember interface
-     */
     private mapToTeamMember(row: Record<string, unknown>): TeamMember {
         return {
             id: Number(row['id']),
@@ -297,18 +294,16 @@ export class MembersManager {
     }
 
     resolveRole(author: string, defaultRole: TeamRole | 'denied' = 'denied'): TeamRole | null {
-        // 1. If RBAC is not active (empty table), return 'admin' for legacy full access
+        // If RBAC is not active (empty table), return 'admin' for legacy full access
         if (!this.isRbacActive()) {
             return 'admin'
         }
 
-        // 2. Look up the author
         const member = this.getMember(author)
         if (member) {
             return member.role
         }
 
-        // 3. Fallback to default
         return defaultRole === 'denied' ? null : defaultRole
     }
 }

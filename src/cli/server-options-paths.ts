@@ -1,6 +1,4 @@
-/**
- * [BOUNDARY] Path-list and audit-log option builders extracted from `server-options-builder.ts`.
- */
+// [BOUNDARY] Path-list and audit-log option builders with whitespace-env and explicit-blank guards.
 
 import type { AuditConfig } from '../audit/index.js'
 import type { ConfigResolver } from '../utils/config-resolver.js'

@@ -282,7 +282,7 @@ export async function loadBriefingAuditAssuranceAsync(params: {
     const db = params.db
 
     try {
-        // [INVARIANT] O(1) synchronous SQLite fast-path BEFORE any registry/FS/git probe when 0 audit runs exist.
+        // [INVARIANT] When 0 audit runs exist, skip async FS/git probes after resolving configuredProfile for suppTotal.
         const latestRunId = db.getLatestAuditRunId?.(ws) ?? null
         const { configuredProfile, auditMatchers } = resolveConfiguredAuditSettings(
             ws,

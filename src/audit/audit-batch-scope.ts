@@ -302,7 +302,7 @@ function accumulateItemProject(item: Record<string, unknown>, state: BatchScopeA
 }
 
 /**
- * Extract uniform item scope from batch containers (`entries`, `items`, `updates`, `ids`)
+ * Extract uniform item scope from batch containers (`entries`, `items`, `updates`)
  * rather than at the top level, so audit logs record the actual target workspace/project.
  */
 export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsScopeResult {

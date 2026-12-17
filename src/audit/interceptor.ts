@@ -48,15 +48,9 @@ export interface AuditInterceptor {
     around<T>(toolName: string, args: unknown, fn: () => Promise<T>): Promise<T>
 }
 
-/**
- * Write/admin scopes are always audited.
- * Read scope is audited only when `auditReads` is enabled.
- */
+/** Non-read scopes are always audited; read scope is audited when auditReads is enabled or targeting a sensitive URI/prompt. */
 const ALWAYS_AUDITED_SCOPES = new Set(['write', 'admin', 'team', 'audit', 'full'])
 
-/**
- * Map a scope string to an AuditCategory.
- */
 function scopeToCategory(scope: string): AuditCategory {
     if (scope === 'admin' || scope === 'full') return 'admin'
     if (scope === 'team') return 'team'

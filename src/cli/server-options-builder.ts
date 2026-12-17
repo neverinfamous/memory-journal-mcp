@@ -356,6 +356,7 @@ export function buildServerOptions(
     const transport = resolveTransportOption(resolver, catchConfig)
     const statelessHttp = catchConfig(() => resolver.resolveBool('stateless', 'STATELESS') ?? false, false)
     const isNetworkTransport = transport === 'http' || statelessHttp
+    // [BOUNDARY] Network transports drop implicit config-file discovery unless --config is explicitly passed.
     const activeResolver =
         isNetworkTransport && !resolver.isExplicitConfig ? resolver.cloneWithoutConfigFile() : resolver
 

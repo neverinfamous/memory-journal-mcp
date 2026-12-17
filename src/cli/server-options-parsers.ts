@@ -94,6 +94,7 @@ export function validateProjectRegistryObject(
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
         const safeParsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+        // [INVARIANT] Reject forbidden raw keys before PROJECT_REGISTRY_SCHEMA.parse because Zod v4 z.record() silently strips own __proto__.
         assertNoForbiddenRawRegistryKeys(safeParsed)
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
         const seenLowerKeys = new Map<string, string>()

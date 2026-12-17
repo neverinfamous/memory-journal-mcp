@@ -176,7 +176,7 @@ function formatUnverifiedEntryBlock(entry: Record<string, unknown>): string {
     return `ID: ${idText} | Type: ${safeType} | Tags: ${safeTags}\nTrust: ${trustText} | Impact: ${impactText} | Validation: ${valText}\nContent:\n${body}\n---`
 }
 
-/** Build the list of recent entries that are unverified or low-trust. */
+/** Build the list of recent entries that are unverified or have invalid/out-of-range trust scores. */
 export function buildUnverifiedSnippet(
     db: IDatabaseAdapter,
     lookback: number,
