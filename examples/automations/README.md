@@ -25,6 +25,9 @@ Before copying a template into your local client configuration directory (for ex
 | `YOUR_PROJECT_NUMBER` | Linked GitHub Project v2 number (or omit if using local-only workspaces). |
 | `America/New_York` | Your local IANA timezone (`CRON_TZ=<tz>`). |
 
+> [!NOTE]
+> The hook scripts referenced by the skeleton `hooks.json` templates (`antigravity/lifecycle-hook.mjs` and Cursor's `session-start-hook.mjs`, `pre-shell-hook.mjs`, `stop-hook.mjs`) are user-authored placeholders; implement them for your workspace conventions following the [Automations Wiki Guide](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations).
+
 ## Windows `cmd.exe` Safety Note (Antigravity Sidecars)
 
 On Windows, Antigravity executes `sidecar.json` `args` through `cmd.exe`. Keep the final prompt element in `args`:
