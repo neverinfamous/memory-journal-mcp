@@ -70,6 +70,24 @@ const PROJECT_REGISTRY_SCHEMA = z.record(
 )
 const ADDITIONAL_TEAM_DBS_SCHEMA = z.record(z.string().min(1), z.string().min(1))
 
+function assertNoForbiddenRawRegistryKeys(safeParsed: unknown): void {
+    if (safeParsed === null || typeof safeParsed !== 'object' || Array.isArray(safeParsed)) return
+    for (const rawKey of Object.keys(safeParsed)) {
+        if (isForbiddenProjectKey(rawKey)) {
+            throw new Error(`Invalid project registry key: '${rawKey}'`)
+        }
+        const rawEntry: unknown = Reflect.get(safeParsed, rawKey)
+        if (rawEntry === null || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue
+        const rawMatchers: unknown = Reflect.get(rawEntry, 'audit_matchers')
+        if (rawMatchers === null || typeof rawMatchers !== 'object' || Array.isArray(rawMatchers)) continue
+        for (const matcherKey of Object.keys(rawMatchers)) {
+            if (isForbiddenProjectKey(matcherKey)) {
+                throw new Error(`Invalid audit_matchers key: '${matcherKey}'`)
+            }
+        }
+    }
+}
+
 /** Validate and normalise a project registry object without mutating process.env. */
 export function validateProjectRegistryObject(
     raw: unknown
@@ -79,13 +97,7 @@ export function validateProjectRegistryObject(
     try {
         const safeParsed: unknown =
             typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
-        if (safeParsed !== null && typeof safeParsed === 'object' && !Array.isArray(safeParsed)) {
-            for (const rawKey of Object.keys(safeParsed)) {
-                if (isForbiddenProjectKey(rawKey)) {
-                    throw new Error(`Invalid project registry key: '${rawKey}'`)
-                }
-            }
-        }
+        assertNoForbiddenRawRegistryKeys(safeParsed)
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {

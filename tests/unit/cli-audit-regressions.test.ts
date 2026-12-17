@@ -143,6 +143,10 @@ describe('CLI Audit Regressions & Static Invariants', () => {
         expect(() => validateProjectRegistryObject(payload)).toThrow(
             "Invalid project registry key: '__proto__'"
         )
+        const nestedMatchersPayload = `{"proj": {"path": ${JSON.stringify(path.resolve('/tmp/repo'))}, "audit_matchers": {"__proto__": ["src/"], "custom": ["src/"]}}}`
+        expect(() => validateProjectRegistryObject(nestedMatchersPayload)).toThrow(
+            "Invalid audit_matchers key: '__proto__'"
+        )
     })
 
     it('L1: buildServerOptions resolves metricsPort once and omits invalid envUpdates', () => {
