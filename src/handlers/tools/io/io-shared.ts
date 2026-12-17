@@ -1,6 +1,7 @@
 import { ValidationError } from '../../../types/errors.js'
 import type { ToolHandlerConfig } from '../../../types/index.js'
 import {
+    isEffectiveNetworkTransport,
     resolveProjectContext,
     resolveWorkspaceFromFilePath,
 } from '../../../utils/workspace-resolver.js'
@@ -16,7 +17,7 @@ export function assertAbsoluteIoPathOnNetworkTransport(
     fieldName: 'output_dir' | 'source_dir',
     config: ToolHandlerConfig | undefined
 ): void {
-    if (config?.runtime?.networkTransport === true && !isCrossPlatformAbsolutePath(dirPath.trim())) {
+    if (isEffectiveNetworkTransport(config?.runtime) && !isCrossPlatformAbsolutePath(dirPath.trim())) {
         throw new ValidationError(
             `Relative ${fieldName} '${dirPath}' is not allowed on network transport; pass an absolute directory path inside ALLOWED_IO_ROOTS.`
         )

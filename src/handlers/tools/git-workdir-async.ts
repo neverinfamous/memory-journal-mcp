@@ -72,7 +72,8 @@ async function assertConsistentGitScopeAsync(
     registry: ToolHandlerConfig['projectRegistry'],
     pNum: number | undefined,
     trimmedRawTarget: string | undefined,
-    target: string | undefined
+    target: string | undefined,
+    networkTransport = false
 ): Promise<void> {
     if (
         !registry ||
@@ -96,7 +97,7 @@ async function assertConsistentGitScopeAsync(
         )
     }
     if (target === undefined || target === '') return
-    const matchedKey = await findMatchedRegistryKeyAsync(registry, target)
+    const matchedKey = await findMatchedRegistryKeyAsync(registry, target, false, networkTransport)
     if (matchedKey !== undefined) {
         const registeredProj = registry[matchedKey]?.project_number
         if (registeredProj !== undefined && registeredProj !== pNum) {
@@ -405,7 +406,13 @@ export async function resolveGitWorkingDirAsync(
             ? undefined
             : trimmedRawTarget
     const pNum = parseGitProjectNumber(input.project_number)
-    await assertConsistentGitScopeAsync(registry, pNum, trimmedRawTarget, target)
+    await assertConsistentGitScopeAsync(
+        registry,
+        pNum,
+        trimmedRawTarget,
+        target,
+        isEffectiveNetworkTransport(config?.runtime)
+    )
     if (input.cwd !== undefined) {
         return validateExplicitGitCwdAsync(input.cwd, target, pNum, registry, config)
     }

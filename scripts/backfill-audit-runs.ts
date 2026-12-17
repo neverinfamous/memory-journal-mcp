@@ -415,13 +415,17 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
         throw new Error(`Database file does not exist: ${dbPath}`)
     }
     const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, process.cwd())
-    const adapter = new DatabaseAdapter(dbPath)
+    let adapter: DatabaseAdapter | undefined
     try {
-        try {
-            await adapter.initialize()
-        } finally {
-            restoreCipherEnv()
-        }
+        adapter = new DatabaseAdapter(dbPath)
+        await adapter.initialize()
+    } catch (err: unknown) {
+        adapter?.close()
+        throw err
+    } finally {
+        restoreCipherEnv()
+    }
+    try {
         const { candidates, skipped } = await collectCandidates(adapter, repoPaths, options)
         const insertedIds: number[] = []
         if (options.apply) {

@@ -158,6 +158,7 @@ function resolveAllowedRoots(rawRoots: string[]): string[] {
 
     const allowedRoots: string[] = []
     for (const root of rawRoots) {
+        if (root.trim() === '') continue
         const pathMod = selectPathModule(root)
         const normalizedRoot = pathMod === path.win32 ? root.replace(/\//g, '\\') : root
         const resolvedRoot = pathMod.resolve(normalizedRoot)

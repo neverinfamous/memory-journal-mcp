@@ -20,10 +20,25 @@ export function findForbiddenRawAuditMatcherKey(params: unknown): string | undef
     return undefined
 }
 
-const AuditMatchersSchemaMcp = z.record(
+const AuditMatchersRecordSchemaMcp = z.record(
     z.string().max(64),
     z.array(z.string().max(512)).max(32)
 )
+
+/**
+ * [INVARIANT] Reject own `__proto__`/`constructor`/`prototype` keys before Zod v4
+ * `z.record()` silently strips `'__proto__'` during MCP SDK pre-handler validation.
+ */
+const AuditMatchersSchemaMcp = z.preprocess((val: unknown) => {
+    if (isRecord(val)) {
+        for (const key of FORBIDDEN_RAW_MATCHER_KEY_LIST) {
+            if (Object.hasOwn(val, key)) {
+                return `Forbidden audit_matchers key: '${key}'`
+            }
+        }
+    }
+    return val
+}, AuditMatchersRecordSchemaMcp)
 
 export const RegisterProjectSchemaMcp = z
     .object({

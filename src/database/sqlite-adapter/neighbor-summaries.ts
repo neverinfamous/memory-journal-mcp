@@ -37,13 +37,13 @@ interface HydratedPeerRow {
     author?: string | null
 }
 
-const REL_PRIORITY: Readonly<Record<string, number>> = {
-    blocked_by: 0,
-    caused: 1,
-    resolved: 2,
-    implements: 3,
-    evolves_from: 4,
-}
+const REL_PRIORITY: ReadonlyMap<string, number> = new Map([
+    ['blocked_by', 0],
+    ['caused', 1],
+    ['resolved', 2],
+    ['implements', 3],
+    ['evolves_from', 4],
+])
 
 function buildNeighborUnionSql(
     peerProjClauseOut: string,
@@ -133,7 +133,7 @@ function compareNeighborEdges(
     b: RawNeighborEdgeRow,
     cnPeers: ReadonlySet<number>
 ): number {
-    const prioDiff = (REL_PRIORITY[a.relationship_type] ?? 5) - (REL_PRIORITY[b.relationship_type] ?? 5)
+    const prioDiff = (REL_PRIORITY.get(a.relationship_type) ?? 5) - (REL_PRIORITY.get(b.relationship_type) ?? 5)
     if (prioDiff !== 0) return prioDiff
     const cnDiff = (cnPeers.has(a.peer_id) ? 1 : 0) - (cnPeers.has(b.peer_id) ? 1 : 0)
     if (cnDiff !== 0) return cnDiff

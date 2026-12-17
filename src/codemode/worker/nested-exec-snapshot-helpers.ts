@@ -84,6 +84,13 @@ export function mergeNestedArgAndOptions(
 const MAX_SNAPSHOT_DEPTH = 12
 const MAX_SNAPSHOT_NODES = 2_000
 const MAX_SNAPSHOT_BYTES = 128 * 1024
+const MAX_SNAPSHOT_BIGINT_ABS = 1n << 4096n
+
+function assertSafeSnapshotBigInt(val: bigint): void {
+    if (val > MAX_SNAPSHOT_BIGINT_ABS || val < -MAX_SNAPSHOT_BIGINT_ABS) {
+        throw new Error('Nested executeCode argument exceeds snapshot BigInt magnitude limit')
+    }
+}
 
 /** Unboxes boxed primitives via intrinsic slot accessors without invoking subclass `valueOf()` overrides. */
 function unboxPrimitiveSafely(
@@ -142,9 +149,6 @@ function guardBinaryOrBoxedSnapshotValue(
     budget: SnapshotBudget
 ): { handled: boolean; unboxed?: unknown } {
     if (ArrayBuffer.isView(val) || utilTypes.isAnyArrayBuffer(val)) {
-        if (val.byteLength > budget.remainingBytes || val.byteLength > budget.remaining) {
-            throw new Error('Nested executeCode argument exceeds snapshot bounds')
-        }
         throw new Error('Nested executeCode argument does not support binary buffers')
     }
     const boxed = unboxPrimitiveSafely(val)
@@ -153,6 +157,9 @@ function guardBinaryOrBoxedSnapshotValue(
             throw new Error(
                 'Nested executeCode arguments must be plain data (functions and symbols are not allowed)'
             )
+        }
+        if (typeof boxed.prim === 'bigint') {
+            assertSafeSnapshotBigInt(boxed.prim)
         }
         if (typeof boxed.prim === 'string') {
             budget.remainingBytes -= Buffer.byteLength(boxed.prim, 'utf8')
@@ -180,6 +187,10 @@ function snapshotUntrustedValue(
     }
     if (typeof val === 'function' || typeof val === 'symbol') {
         throw new Error('Nested executeCode arguments must be plain data (functions and symbols are not allowed)')
+    }
+    if (typeof val === 'bigint') {
+        assertSafeSnapshotBigInt(val)
+        return val
     }
     if (val === null || typeof val !== 'object') return val
     if (depth >= MAX_SNAPSHOT_DEPTH || budget.remaining <= 0) {
@@ -217,6 +228,10 @@ function snapshotUntrustedArg(arg: unknown): {
 } {
     if (typeof arg === 'function' || typeof arg === 'symbol') {
         throw new Error('Nested executeCode arguments must be plain data (functions and symbols are not allowed)')
+    }
+    if (typeof arg === 'bigint') {
+        assertSafeSnapshotBigInt(arg)
+        return { safeArg: arg, argRec: undefined }
     }
     if (typeof arg === 'string') {
         if (Buffer.byteLength(arg, 'utf8') > MAX_SNAPSHOT_BYTES) {

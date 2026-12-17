@@ -46,6 +46,7 @@ function createSafeTimerHelpers(
     createSafeTimeout: (cb: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => number
     clearSafeTimeout: (id: unknown) => void
 } {
+    const MAX_SANDBOX_TIMERS = 256
     const timerMap = new Map<number, NodeJS.Timeout>()
     let nextTimerId = 1
     const createSafeTimeout = (
@@ -59,6 +60,11 @@ function createSafeTimerHelpers(
         if (executionLifecycle?.ended === true) {
             executionLifecycle.postCloseActivity = true
             return 0
+        }
+        if (timerMap.size >= MAX_SANDBOX_TIMERS) {
+            throw new RangeError(
+                `Sandbox timer limit exceeded (maximum ${String(MAX_SANDBOX_TIMERS)} concurrent timers)`
+            )
         }
         const id = nextTimerId++
         const delay = Number.isFinite(ms) ? Math.min(Math.max(0, ms), 30_000) : 0
