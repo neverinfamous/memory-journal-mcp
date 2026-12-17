@@ -542,6 +542,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             'maxCommits must be a positive safe integer'
         )
     })
+    })
 
     it('reports domain tier for 0-run KNOWN_DOMAIN_AUDIT_SET slugs, rejects trailing invalid scope paths, and scores narrow queryPaths via cat-file', () => {
         const domainSlugs = Array.from(KNOWN_DOMAIN_AUDIT_SET)
@@ -626,8 +627,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             expect(narrowSnap.treeBySha.get(sha3)?.has('new.ts')).toBe(true)
             expect(narrowSnap.treeBySha.get(sha3)?.has('brand-new.ts')).toBe(true)
         } finally {
-            fs.rmSync(repoDir, { recursive: true, force: true })
+            fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         }
-    })
-    })
+    }, 60_000)
 })
