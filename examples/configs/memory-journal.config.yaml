@@ -25,6 +25,12 @@ projectRegistry:
     # Optional supplementary/domain audit slugs weighted into the 0.20 supplementary trust tier (default: ["doc-audit"])
     audit_profile:
       - doc-audit
+      - api-audit
+    # Optional repo-relative POSIX prefixes scoping custom audit_profile slugs
+    audit_matchers:
+      api-audit:
+        - src/api
+        - openapi.yaml
   other-repo:
     path: /path/to/projects/other-repo
     project_number: 2
