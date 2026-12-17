@@ -5,7 +5,7 @@ import { isRecord } from '../../../../utils/type-guards.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { relaxedNumber } from '../../schemas.js'
 
-const FORBIDDEN_RAW_MATCHER_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const FORBIDDEN_RAW_MATCHER_KEY_LIST = ['__proto__', 'constructor', 'prototype'] as const
 
 /**
  * [INVARIANT] Inspect raw `audit_matchers` keys before Zod v4 `z.record()` silently drops own `'__proto__'`.
@@ -14,8 +14,8 @@ export function findForbiddenRawAuditMatcherKey(params: unknown): string | undef
     if (!isRecord(params)) return undefined
     const rawMatchers = params['audit_matchers']
     if (!isRecord(rawMatchers)) return undefined
-    for (const key of Object.keys(rawMatchers)) {
-        if (FORBIDDEN_RAW_MATCHER_KEYS.has(key)) return key
+    for (const key of FORBIDDEN_RAW_MATCHER_KEY_LIST) {
+        if (Object.hasOwn(rawMatchers, key)) return key
     }
     return undefined
 }

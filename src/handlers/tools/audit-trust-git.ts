@@ -145,7 +145,15 @@ async function readGitTreeFilesAtShaAsync(cwd: string, sha: string): Promise<Rea
                     env: getSanitizedGitEnv(),
                 }
             )
-            const files = new Set<string>(stdout.split('\0').filter((s) => s !== ''))
+            const files = new Set<string>()
+            let start = 0
+            while (start < stdout.length) {
+                const end = stdout.indexOf('\0', start)
+                const entry = end === -1 ? stdout.slice(start) : stdout.slice(start, end)
+                if (entry.length > 0) files.add(entry)
+                if (end === -1) break
+                start = end + 1
+            }
             setBoundedLru(IMMUTABLE_TREE_CACHE, MAX_TREE_CACHE_ENTRIES, cacheKey, files)
             return files
         } catch (err) {
@@ -328,7 +336,20 @@ function resolveNarrowTargetPaths(
         if (headTree.has(qp)) matched.add(qp)
         else prefixSet.add(qp)
     }
-    if (prefixSet.size > 0) {
+    if (prefixSet.size === 1) {
+        const single = prefixSet.values().next().value
+        if (single !== undefined) {
+            const prefixSlash = `${single}/`
+            let hit = false
+            for (const tf of headTree) {
+                if (tf.startsWith(prefixSlash)) {
+                    matched.add(tf)
+                    hit = true
+                }
+            }
+            if (!hit) matched.add(single)
+        }
+    } else if (prefixSet.size > 0) {
         const hitPrefixes = new Set<string>()
         for (const tf of headTree) {
             let idx = tf.indexOf('/')

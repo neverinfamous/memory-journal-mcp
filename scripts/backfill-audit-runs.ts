@@ -6,6 +6,7 @@
  * prints reviewable `record_audit_run` payloads (persisting idempotently only when `--apply` is set).
  */
 
+import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,7 +20,7 @@ import {
     KNOWN_DOMAIN_AUDIT_SET,
     inferAndValidateTier,
 } from '../src/handlers/tools/audit-trust-paths.js'
-import { verifyGitCommitShaAsync } from '../src/handlers/tools/audit-trust-git.js'
+import { getSanitizedGitEnv } from '../src/handlers/tools/git-workdir.js'
 import { readCachedConfigObject, resolveRegistryConfigPath } from '../src/utils/registry-config-file.js'
 import { parseCanonicalPositiveInt } from '../src/utils/safe-positive-int.js'
 import { isRecord } from '../src/utils/type-guards.js'
@@ -196,21 +197,81 @@ function createExistingWorkspaceLookup(
     }
 }
 
+const BATCH_SHA_RE = /^[0-9a-f]{7,40}$/i
+
+async function batchVerifyRepoShasAsync(
+    repoRoot: string,
+    items: readonly { key: string; rawSha: string }[]
+): Promise<Map<string, string | null>> {
+    const out = new Map<string, string | null>()
+    const validItems = items.filter((item) => BATCH_SHA_RE.test(item.rawSha) || (out.set(item.key, null), false))
+    if (validItems.length === 0) return out
+    return await new Promise<Map<string, string | null>>((resolve) => {
+        const failAll = () => {
+            for (const item of validItems) out.set(item.key, null)
+            resolve(out)
+        }
+        const child = spawn(
+            'git',
+            ['--no-optional-locks', 'cat-file', '--batch-check=%(objecttype) %(objectname)'],
+            { cwd: repoRoot, env: getSanitizedGitEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
+        )
+        const chunks: Buffer[] = []
+        let settled = false
+        const timer = setTimeout(() => {
+            if (settled) return
+            settled = true
+            child.kill()
+            failAll()
+        }, 15_000)
+        timer.unref()
+        child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
+        child.on('error', () => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            failAll()
+        })
+        child.on('close', (code) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            if (code !== 0) return failAll()
+            const lines = Buffer.concat(chunks).toString('utf8').split(/\r?\n/)
+            for (let i = 0; i < validItems.length; i++) {
+                const item = validItems[i]
+                if (item === undefined) continue
+                const line = lines[i]?.trim() ?? ''
+                const sha = line.startsWith('commit ') ? line.slice(7).trim().toLowerCase() : ''
+                out.set(item.key, /^[0-9a-f]{40}$/.test(sha) ? sha : null)
+            }
+            resolve(out)
+        })
+        child.stdin.end(validItems.map((item) => `${item.rawSha}^{commit}\n`).join(''))
+    })
+}
+
 async function resolveUniqueCommitShasAsync(
     pairs: readonly { key: string; repoRoot: string; rawSha: string }[]
 ): Promise<Map<string, string | null>> {
     const resolved = new Map<string, string | null>()
-    const chunkSize = 8
-    for (let i = 0; i < pairs.length; i += chunkSize) {
-        const chunk = pairs.slice(i, i + chunkSize)
+    if (pairs.length === 0) return resolved
+    const byRepo = new Map<string, Array<{ key: string; rawSha: string }>>()
+    for (const p of pairs) {
+        const list = byRepo.get(p.repoRoot)
+        if (list !== undefined) list.push({ key: p.key, rawSha: p.rawSha })
+        else byRepo.set(p.repoRoot, [{ key: p.key, rawSha: p.rawSha }])
+    }
+    const repoEntries = Array.from(byRepo.entries())
+    const chunkSize = 4
+    for (let i = 0; i < repoEntries.length; i += chunkSize) {
+        const chunk = repoEntries.slice(i, i + chunkSize)
         const settled = await Promise.allSettled(
-            chunk.map((item) => verifyGitCommitShaAsync(item.repoRoot, item.rawSha))
+            chunk.map(([repoRoot, items]) => batchVerifyRepoShasAsync(repoRoot, items))
         )
-        for (let j = 0; j < chunk.length; j++) {
-            const item = chunk[j]
-            const outcome = settled[j]
-            if (item === undefined) continue
-            resolved.set(item.key, outcome?.status === 'fulfilled' ? outcome.value : null)
+        for (const outcome of settled) {
+            if (outcome.status !== 'fulfilled') continue
+            for (const [k, v] of outcome.value) resolved.set(k, v)
         }
     }
     return resolved
@@ -226,7 +287,8 @@ interface PendingBackfillEntry {
 
 function collectPendingBackfillEntries(
     entries: ReturnType<DatabaseAdapter['searchByDateRange']>['entries'],
-    validRepoRoots: ReadonlyMap<string, string>
+    validRepoRoots: ReadonlyMap<string, string>,
+    getExisting: (ws: string) => { keys: Set<string>; entryIds: Set<number> }
 ): {
     pending: PendingBackfillEntry[]
     uniqueShaPairs: Map<string, { key: string; repoRoot: string; rawSha: string }>
@@ -250,6 +312,10 @@ function collectPendingBackfillEntries(
         const repoRoot = validRepoRoots.get(ws)
         if (repoRoot === undefined) {
             skipped.push({ entryId: entry.id, reason: `No local repo path registered for '${ws}'` })
+            continue
+        }
+        if (getExisting(ws).entryIds.has(entry.id)) {
+            skipped.push({ entryId: entry.id, reason: 'Already recorded (entry_id)' })
             continue
         }
         const rawSha = extractCandidateSha(entry.autoContext ?? null, entry.content)
@@ -277,11 +343,25 @@ async function collectCandidates(
     })
     const getExisting = createExistingWorkspaceLookup(adapter)
     const validRepoRoots = new Map<string, string>()
-    for (const [ws, repoRoot] of repoPaths.entries()) {
-        if (fs.existsSync(repoRoot)) validRepoRoots.set(ws, repoRoot)
+    const repoEntries = Array.from(repoPaths.entries())
+    const accessResults = await Promise.allSettled(
+        repoEntries.map(async ([, repoRoot]) => {
+            await fs.promises.access(repoRoot)
+        })
+    )
+    for (let i = 0; i < repoEntries.length; i++) {
+        const pair = repoEntries[i]
+        const outcome = accessResults[i]
+        if (pair !== undefined && outcome?.status === 'fulfilled') {
+            validRepoRoots.set(pair[0], pair[1])
+        }
     }
 
-    const { pending, uniqueShaPairs, skipped } = collectPendingBackfillEntries(entries, validRepoRoots)
+    const { pending, uniqueShaPairs, skipped } = collectPendingBackfillEntries(
+        entries,
+        validRepoRoots,
+        getExisting
+    )
     const candidates: CandidateBackfillRun[] = []
     const verifiedMap = await resolveUniqueCommitShasAsync(Array.from(uniqueShaPairs.values()))
     for (const item of pending) {
@@ -329,7 +409,9 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
     }
     const { dbPath: cfgDbPath, repoPaths } = loadConfigAndRegistry(options.configPath)
     const dbPath = options.dbPath ?? cfgDbPath
-    if (!fs.existsSync(dbPath)) {
+    try {
+        await fs.promises.access(dbPath)
+    } catch {
         throw new Error(`Database file does not exist: ${dbPath}`)
     }
     const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, process.cwd())

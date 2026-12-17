@@ -42,15 +42,17 @@ export function parseGitAllowedPathsOutput(
     const dirs = new Set<string>()
     for (const rawEntry of raw.split('\0')) {
         if (rawEntry.length === 0) continue
-        const normalized = rawEntry.replace(/\\/g, '/')
-        const segments = normalized.split('/')
-        if (normalized.startsWith('/') || segments.includes('..')) continue
+        const normalized = rawEntry.includes('\\') ? rawEntry.replace(/\\/g, '/') : rawEntry
+        if (normalized.startsWith('/')) continue
+        if (normalized.includes('..') && normalized.split('/').includes('..')) continue
         const key = caseInsensitive ? normalized.toLowerCase() : normalized
         files.add(key)
-        let slashIdx = key.indexOf('/')
+        let slashIdx = key.lastIndexOf('/')
         while (slashIdx !== -1) {
-            dirs.add(key.slice(0, slashIdx))
-            slashIdx = key.indexOf('/', slashIdx + 1)
+            const prefix = key.slice(0, slashIdx)
+            if (dirs.has(prefix)) break
+            dirs.add(prefix)
+            slashIdx = key.lastIndexOf('/', slashIdx - 1)
         }
     }
     return { files, dirs, caseInsensitive }

@@ -212,6 +212,9 @@ function resolveProbeDbAndWorkspace(request: StagedAuditTrustRequest): {
             : path.resolve(request.cwd, defaultDbPath)
     const dbStat = fs.lstatSync(candidateDb, { throwIfNoEntry: false })
     const dbPath = dbStat !== undefined && !dbStat.isSymbolicLink() && dbStat.isFile() ? candidateDb : null
+    if (dbPath === null) {
+        return { dbPath: null, workspaceId: null, auditProfile: undefined, auditMatchers: undefined }
+    }
 
     const rawReg =
         (!hasExplicitConfig ? parseEnvProjectRegistry() : undefined) ??

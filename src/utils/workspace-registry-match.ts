@@ -273,15 +273,18 @@ export function matchRegistryByTagsOrContent(
             }
         }
     }
-    const contentLower = hasContent && input.content !== undefined ? input.content.toLowerCase() : ''
+    let contentLower: string | undefined
 
     for (const [key, entry] of sortedEntries) {
         const matchedAliases = collectAliasesForKey(key)
-        if (
-            matchedAliases.some((a) => tagTokens.has(a)) ||
-            contentMatchesAnyAlias(contentLower, matchedAliases)
-        ) {
+        if (matchedAliases.some((a) => tagTokens.has(a))) {
             return { workspaceId: key, projectNumber: entry.project_number ?? input.project_number }
+        }
+        if (hasContent && input.content !== undefined) {
+            contentLower ??= input.content.toLowerCase()
+            if (contentMatchesAnyAlias(contentLower, matchedAliases)) {
+                return { workspaceId: key, projectNumber: entry.project_number ?? input.project_number }
+            }
         }
     }
     return undefined
@@ -335,15 +338,18 @@ export function uniqueWorkspaceForProject(
     projectNumber: number,
     registry: ProjectRegistry | undefined
 ): string | undefined {
-    const matches = workspacesForProject(projectNumber, registry)
-    return matches.length === 1 ? matches[0] : undefined
+    if (registry === undefined) return undefined
+    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projectNumber)
+    return matches?.length === 1 ? matches[0] : undefined
 }
 
 export function workspaceForProject(
     projectNumber: number,
     registry: ProjectRegistry | undefined
 ): string | undefined {
-    const matches = workspacesForProject(projectNumber, registry)
+    if (registry === undefined) return undefined
+    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projectNumber)
+    if (matches === undefined || matches.length === 0) return undefined
     if (matches.length > 1) {
         throw new ValidationError(
             `project_number ${String(projectNumber)} is registered to more than one workspace.`,

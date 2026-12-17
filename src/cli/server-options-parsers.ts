@@ -14,8 +14,6 @@ import {
     MAX_AUDIT_MATCHER_KEYS,
     MAX_AUDIT_MATCHER_PREFIXES,
     MAX_AUDIT_PROFILE_ITEMS,
-    findCaseInsensitiveKeyConflict,
-    findProjectNumberConflict,
     isForbiddenProjectKey,
     isValidProjectPath,
     parseAuditMatchersRecord,
@@ -95,18 +93,21 @@ export function validateProjectRegistryObject(
     if (raw === undefined || raw === null || raw === '') return undefined
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('PROJECT_REGISTRY environment variable exceeds size limit (50KB)')
     try {
-        const safeParsed: unknown =
-            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
+        const safeParsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
         assertNoForbiddenRawRegistryKeys(safeParsed)
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
+        const seenLowerKeys = new Map<string, string>()
+        const seenProjectNumbers = new Map<number, string>()
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {
                 throw new Error(`Invalid project registry key: '${key}'`)
             }
-            const keyConflict = findCaseInsensitiveKeyConflict(validated, key, key)
+            const lowerKey = key.toLowerCase()
+            const keyConflict = seenLowerKeys.get(lowerKey)
             if (keyConflict !== undefined) {
                 throw new Error(`Duplicate project registry key '${key}' conflicts with '${keyConflict}'`)
             }
+            seenLowerKeys.set(lowerKey, key)
             const entry = validated[key]
             if (entry === undefined) continue
             if (entry.audit_profile !== undefined) {
@@ -131,10 +132,11 @@ export function validateProjectRegistryObject(
                 if (parsePositiveProjectNumber(entry.project_number) === undefined) {
                     throw new Error(`Invalid project_number for project '${key}': expected a positive safe integer`)
                 }
-                const numConflict = findProjectNumberConflict(validated, entry.project_number, [key])
+                const numConflict = seenProjectNumbers.get(entry.project_number)
                 if (numConflict !== undefined) {
                     throw new Error(`Duplicate project_number ${String(entry.project_number)} in project '${key}' conflicts with '${numConflict}'`)
                 }
+                seenProjectNumbers.set(entry.project_number, key)
             }
             if (!entry.path) continue
             if (!path.isAbsolute(entry.path)) throw new Error(`Project registry path must be an absolute path: ${entry.path}`)
@@ -188,8 +190,7 @@ export function parseAdditionalTeamDbsOption(
     }
     if (typeof raw === 'string' && raw.length > 51200) throw new Error('ADDITIONAL_TEAM_DBS exceeds size limit')
     try {
-        const safeParsed: unknown =
-            typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
+        const safeParsed: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
         if (typeof safeParsed === 'object' && safeParsed !== null && !Array.isArray(safeParsed)) {
             for (const rawKey of Object.keys(safeParsed)) {
                 if (isForbiddenProjectKey(rawKey) || rawKey.trim() === '') {

@@ -17,6 +17,7 @@ import {
     hasActiveCriticalInCandidates,
     isDomainRelevantTouch,
     lookupRunIdx,
+    precomputeSupplementaryScores,
     recordKindStatMatch,
     resolveEffectiveAuditProfile,
     resolveTargetFiles,
@@ -67,15 +68,35 @@ function round4(val: number): number {
     return Math.round(val * 10_000) / 10_000
 }
 
+interface PrecomputedCoreCandidate {
+    ci: number
+    run: AuditRunRecord
+    runIdx: number
+    runTree: ReadonlySet<string> | undefined
+    preTruncated: boolean
+    outcomeWeight: number
+    criticalBlocker: boolean
+}
+
+interface ValidExistenceRun {
+    run: AuditRunRecord
+    runIdx: number
+    runTree: ReadonlySet<string>
+}
+
 function evaluateCoreRunForFile(
     run: AuditRunRecord,
     filePath: string,
     snapshot: GitAncestrySnapshot,
     pendingModifiedSet: ReadonlySet<string>,
-    index?: AncestryIndex
+    index?: AncestryIndex,
+    precomputedRunIdx?: number,
+    precomputedRunTree?: ReadonlySet<string>,
+    precomputedPreTruncated?: boolean
 ): { matched: boolean; commitsSince: number; freshness: number; criticalBlocker: boolean } {
-    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
-    const preTruncated = index !== undefined && runIdx >= 0 && index.earliestTruncatedIdx < runIdx
+    const runIdx = precomputedRunIdx ?? lookupRunIdx(snapshot, run.headSha, index)
+    const preTruncated =
+        precomputedPreTruncated ?? (index !== undefined && runIdx >= 0 && index.earliestTruncatedIdx < runIdx)
     if (run.openCounts.critical > 0) {
         return runCoversCriticalTargetForFile(run, filePath, snapshot, pendingModifiedSet, index)
             ? { matched: true, commitsSince: 0, freshness: 0, criticalBlocker: true }
@@ -89,62 +110,35 @@ function evaluateCoreRunForFile(
             ? { matched: true, commitsSince: 4, freshness: 0, criticalBlocker: false }
             : { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
     }
+    const hasRename = index === undefined || index.renamedFiles.has(filePath)
+    if (!hasRename) {
+        if (!runCoversFilePath(run, filePath)) {
+            return { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
+        }
+        const tree = precomputedRunIdx !== undefined ? precomputedRunTree : getRunTree(snapshot, run, runIdx)
+        if (tree?.has(filePath) !== true) {
+            return { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
+        }
+    }
     const walked = walkTrackedPathAndTouches(filePath, runIdx, snapshot, pendingModifiedSet, index)
     if (walked.truncated) {
         return runCoversFilePath(run, walked.trackedPath)
             ? { matched: true, commitsSince: 4, freshness: 0, criticalBlocker: false }
             : { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
     }
-    if (!runCoversFilePath(run, walked.trackedPath)) {
-        return { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
-    }
-    if (getRunTree(snapshot, run, runIdx)?.has(walked.trackedPath) !== true) {
-        return { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
+    if (hasRename) {
+        if (!runCoversFilePath(run, walked.trackedPath)) {
+            return { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
+        }
+        const tree = precomputedRunIdx !== undefined ? precomputedRunTree : getRunTree(snapshot, run, runIdx)
+        if (tree?.has(walked.trackedPath) !== true) {
+            return { matched: false, commitsSince: 0, freshness: 0, criticalBlocker: false }
+        }
     }
     return {
         matched: true,
         commitsSince: walked.semanticTouches,
         freshness: freshnessFromSemanticCommits(walked.semanticTouches),
-        criticalBlocker: false,
-    }
-}
-
-function evaluateSupplementaryRun(
-    run: AuditRunRecord,
-    snapshot: GitAncestrySnapshot,
-    pendingModifiedPaths: readonly string[],
-    index?: AncestryIndex,
-    auditMatchers?: Readonly<Record<string, readonly string[]>>
-): { commitsSince: number; freshness: number; criticalBlocker: boolean } {
-    if (run.openCounts.critical > 0) return { commitsSince: 0, freshness: 0, criticalBlocker: true }
-    const runIdx = lookupRunIdx(snapshot, run.headSha, index)
-    if (runIdx < 0) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
-    if (index !== undefined && index.earliestTruncatedIdx < runIdx) {
-        return { commitsSince: 4, freshness: 0, criticalBlocker: false }
-    }
-    let domainTouches = pendingModifiedPaths.some((p) =>
-        isDomainRelevantTouch(run.auditKind, run.scopePaths, p, false, auditMatchers)
-    )
-        ? 1
-        : 0
-    for (let i = 0; i < runIdx; i++) {
-        const commit = snapshot.commits[i]
-        if (commit === undefined) continue
-        if (commit.isFilesTruncated) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
-        if (
-            commit.files.some(
-                (f) =>
-                    isDomainRelevantTouch(run.auditKind, run.scopePaths, f.file, commit.nonSemantic, auditMatchers) ||
-                    (f.oldFile !== undefined &&
-                        isDomainRelevantTouch(run.auditKind, run.scopePaths, f.oldFile, commit.nonSemantic, auditMatchers))
-            )
-        ) {
-            domainTouches++
-        }
-    }
-    return {
-        commitsSince: domainTouches,
-        freshness: freshnessFromSemanticCommits(domainTouches),
         criticalBlocker: false,
     }
 }
@@ -163,44 +157,12 @@ export function evaluateDbOnlyAuditTrust(
     })
 }
 
-function precomputeSupplementaryScores(
-    profile: readonly string[],
-    byKind: ReadonlyMap<string, AuditRunRecord[]>,
-    snapshot: GitAncestrySnapshot,
-    pendingModifiedPaths: readonly string[],
-    index: AncestryIndex,
-    auditMatchers?: Readonly<Record<string, readonly string[]>>
-): PrecomputedSuppScore[] {
-    const suppWeight = SUPPLEMENTARY_TOTAL_WEIGHT / profile.length
-    return profile.map((slug) => {
-        const rawCandidates = byKind.get(slug) ?? []
-        const candidates = rawCandidates.map((run) => {
-            const runIdx = lookupRunIdx(snapshot, run.headSha, index)
-            const runTree = runIdx >= 0 ? getRunTree(snapshot, run, runIdx) : undefined
-            const { outcomeWeight, criticalBlocker: outCrit } = computeOutcomeWeight(run)
-            const evalRes = evaluateSupplementaryRun(run, snapshot, pendingModifiedPaths, index, auditMatchers)
-            const crit = outCrit || evalRes.criticalBlocker
-            return {
-                run,
-                runIdx,
-                ...(runTree !== undefined ? { runTree } : {}),
-                outcomeWeight,
-                commitsSince: evalRes.commitsSince,
-                freshness: evalRes.freshness,
-                earned: crit ? 0 : suppWeight * outcomeWeight * evalRes.freshness,
-                criticalBlocker: crit,
-            }
-        })
-        return { slug, weight: suppWeight, runs: rawCandidates, candidates }
-    })
-}
-
 function scoreSingleFile(
     filePath: string,
     byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    precomputedCoreByKind: ReadonlyMap<string, readonly PrecomputedCoreCandidate[]>,
     suppScores: readonly PrecomputedSuppScore[],
-    outcomeWeightByRun: ReadonlyMap<AuditRunRecord, { outcomeWeight: number; criticalBlocker: boolean }>,
-    allRuns: readonly AuditRunRecord[],
+    validExistenceRuns: readonly ValidExistenceRun[],
     snapshot: GitAncestrySnapshot,
     pendingSet: ReadonlySet<string>,
     index: AncestryIndex,
@@ -213,8 +175,9 @@ function scoreSingleFile(
     let drifted = false
     let matchedCoveringRun = suppRes.matchedCoveringRun
     for (const kind of BIG_FOUR_CORE_AUDITS) {
+        const candidates = byKind.get(kind)
+        if (candidates === undefined || candidates.length === 0) continue
         const stats = coreStats.get(kind)
-        const candidates = byKind.get(kind) ?? []
         const activeCrit = findActiveCriticalCandidateForFile(
             candidates,
             filePath,
@@ -227,25 +190,35 @@ function scoreSingleFile(
             recordKindStatMatch(stats, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
             continue
         }
-        for (let ci = 0; ci < candidates.length; ci++) {
-            const run = candidates[ci]
-            if (run === undefined || run.openCounts.critical > 0) continue
-            const ev = evaluateCoreRunForFile(run, filePath, snapshot, pendingSet, index)
+        const preCandidates = precomputedCoreByKind.get(kind)
+        if (preCandidates === undefined) continue
+        for (const pc of preCandidates) {
+            const ev = evaluateCoreRunForFile(
+                pc.run,
+                filePath,
+                snapshot,
+                pendingSet,
+                index,
+                pc.runIdx,
+                pc.runTree,
+                pc.preTruncated
+            )
             if (!ev.matched) continue
             matchedCoveringRun = true
-            const { outcomeWeight, criticalBlocker } = outcomeWeightByRun.get(run) ?? computeOutcomeWeight(run)
-            const earned = CORE_AUDIT_EACH_WEIGHT * outcomeWeight * ev.freshness
-            const isCrit = ev.criticalBlocker || criticalBlocker
+            const earned = CORE_AUDIT_EACH_WEIGHT * pc.outcomeWeight * ev.freshness
+            const isCrit = ev.criticalBlocker || pc.criticalBlocker
             if (isCrit) critical = true
             if (ev.commitsSince > 0) drifted = true
             coreEarned += earned
-            recordKindStatMatch(stats, ci, run, ev.freshness, earned, ev.commitsSince, isCrit)
+            recordKindStatMatch(stats, pc.ci, pc.run, ev.freshness, earned, ev.commitsSince, isCrit)
             break
         }
     }
     const suppEarned = suppRes.suppEarned
-    if (!drifted && !matchedCoveringRun && allRuns.length > 0 && !filePath.endsWith('.md')) {
-        const existed = allRuns.some((r) => fileExistedAtCoveringRun(filePath, r, snapshot, index))
+    if (!drifted && !matchedCoveringRun && validExistenceRuns.length > 0 && !filePath.endsWith('.md')) {
+        const existed = validExistenceRuns.some((r) =>
+            fileExistedAtCoveringRun(filePath, r.run, snapshot, index, r.runIdx, r.runTree)
+        )
         if (!existed) drifted = true
     }
     const total = critical ? 0 : Math.min(1, BASELINE_TRUST_SCORE + coreEarned + suppEarned)
@@ -266,6 +239,56 @@ function hasEmptyTreeActiveCritical(
             hasActiveCriticalInCandidates(s.candidates.map((c) => c.run), snapshot, index)
         )
     )
+}
+
+function precomputeCoreAndExistenceRuns(
+    runs: readonly AuditRunRecord[],
+    byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    snapshot: GitAncestrySnapshot,
+    index: AncestryIndex
+): {
+    precomputedCoreByKind: Map<string, PrecomputedCoreCandidate[]>
+    validExistenceRuns: ValidExistenceRun[]
+} {
+    const runMetaByRun = new Map<
+        AuditRunRecord,
+        { runIdx: number; runTree: ReadonlySet<string> | undefined; preTruncated: boolean }
+    >()
+    const validExistenceRuns: ValidExistenceRun[] = []
+    for (const r of runs) {
+        const runIdx = lookupRunIdx(snapshot, r.headSha, index)
+        const preTruncated = runIdx >= 0 && index.earliestTruncatedIdx < runIdx
+        const runTree = runIdx >= 0 && !preTruncated ? getRunTree(snapshot, r, runIdx) : undefined
+        runMetaByRun.set(r, { runIdx, runTree, preTruncated })
+        if (runIdx >= 0 && !preTruncated && runTree !== undefined) {
+            validExistenceRuns.push({ run: r, runIdx, runTree })
+        }
+    }
+    const precomputedCoreByKind = new Map<string, PrecomputedCoreCandidate[]>()
+    for (const kind of BIG_FOUR_CORE_AUDITS) {
+        const candidates = byKind.get(kind)
+        if (candidates === undefined || candidates.length === 0) continue
+        const list: PrecomputedCoreCandidate[] = []
+        for (let ci = 0; ci < candidates.length; ci++) {
+            const run = candidates[ci]
+            if (run === undefined || run.openCounts.critical > 0) continue
+            const meta = runMetaByRun.get(run)
+            const runIdx = meta?.runIdx ?? lookupRunIdx(snapshot, run.headSha, index)
+            if (runIdx < 0) continue
+            const { outcomeWeight, criticalBlocker } = computeOutcomeWeight(run)
+            list.push({
+                ci,
+                run,
+                runIdx,
+                runTree: meta?.runTree,
+                preTruncated: meta?.preTruncated ?? index.earliestTruncatedIdx < runIdx,
+                outcomeWeight,
+                criticalBlocker,
+            })
+        }
+        precomputedCoreByKind.set(kind, list)
+    }
+    return { precomputedCoreByKind, validExistenceRuns }
 }
 
 function accumulateFileAuditScores(params: {
@@ -292,8 +315,12 @@ function accumulateFileAuditScores(params: {
     let coreSum = 0
     let suppSum = 0
     let totalSum = 0
-    const outcomeWeightByRun = new Map<AuditRunRecord, { outcomeWeight: number; criticalBlocker: boolean }>()
-    for (const r of runs) outcomeWeightByRun.set(r, computeOutcomeWeight(r))
+    const { precomputedCoreByKind, validExistenceRuns } = precomputeCoreAndExistenceRuns(
+        runs,
+        byKind,
+        snapshot,
+        index
+    )
     let anyCritical =
         !hasQueryFilter && targetFiles.length === 0 && hasEmptyTreeActiveCritical(byKind, suppScores, snapshot, index)
     const driftedFiles: string[] = []
@@ -304,9 +331,9 @@ function accumulateFileAuditScores(params: {
             const res = scoreSingleFile(
                 fp,
                 byKind,
+                precomputedCoreByKind,
                 suppScores,
-                outcomeWeightByRun,
-                runs,
+                validExistenceRuns,
                 snapshot,
                 pendingSet,
                 index,

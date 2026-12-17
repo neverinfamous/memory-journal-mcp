@@ -179,15 +179,18 @@ async function cleanupExecResources(context: ServerContext): Promise<boolean> {
     runStep('configManager.close', () => {
         context.configManager.close()
     })
+    const asyncTeardown: Promise<void>[] = [flushAgentIssues().catch(() => undefined)]
     if (context.runtime.auditLogger) {
         const auditLogger = context.runtime.auditLogger
-        await runAsyncStep('auditLogger.close', () => auditLogger.close())
+        asyncTeardown.push(runAsyncStep('auditLogger.close', () => auditLogger.close()))
     }
     if (context.activeMetricsPath) {
         const metricsPath = context.activeMetricsPath
-        await runAsyncStep('metrics.saveToFile', () => context.runtime.metrics.saveToFile(metricsPath))
+        asyncTeardown.push(
+            runAsyncStep('metrics.saveToFile', () => context.runtime.metrics.saveToFile(metricsPath))
+        )
     }
-    await flushAgentIssues().catch(() => undefined)
+    await Promise.all(asyncTeardown)
     runStep('disposeCodemodeResources', () => {
         disposeCodemodeResources()
     })

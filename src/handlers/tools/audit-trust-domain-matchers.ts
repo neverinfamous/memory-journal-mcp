@@ -11,6 +11,7 @@ import {
 import type { PrecomputedSuppScore } from './audit-trust-summary.js'
 import {
     matchesScopePaths,
+    scopePathsHasWildcard,
     walkInvertedFileTouches,
     type AncestryIndex,
     type CoreKindStatsAccumulator,
@@ -303,4 +304,160 @@ export function scoreSuppSlotsForFile(
         }
     }
     return { suppEarned, critical, matchedCoveringRun }
+}
+
+const WILDCARD_SCOPE_SENTINEL: readonly string[] = ['*']
+
+function buildWildcardSuppPrefixTouches(
+    slug: string,
+    maxRunIdx: number,
+    snapshot: GitAncestrySnapshot,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
+): { prefixTouches: Int32Array; firstTruncatedIdx: number } {
+    const prefixTouches = new Int32Array(maxRunIdx + 1)
+    let firstTruncatedIdx = Number.POSITIVE_INFINITY
+    let running = 0
+    for (let i = 0; i < maxRunIdx; i++) {
+        prefixTouches[i] = running
+        const commit = snapshot.commits[i]
+        if (commit === undefined) continue
+        if (commit.isFilesTruncated) {
+            if (firstTruncatedIdx === Number.POSITIVE_INFINITY) firstTruncatedIdx = i
+            continue
+        }
+        if (slug !== 'doc-audit' && commit.nonSemantic) continue
+        if (
+            commit.files.some(
+                (f) =>
+                    isDomainRelevantTouch(slug, WILDCARD_SCOPE_SENTINEL, f.file, commit.nonSemantic, auditMatchers) ||
+                    (f.oldFile !== undefined &&
+                        isDomainRelevantTouch(slug, WILDCARD_SCOPE_SENTINEL, f.oldFile, commit.nonSemantic, auditMatchers))
+            )
+        ) {
+            running++
+        }
+    }
+    prefixTouches[maxRunIdx] = running
+    return { prefixTouches, firstTruncatedIdx }
+}
+
+function evaluateSupplementaryRun(
+    run: AuditRunRecord,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedPaths: readonly string[],
+    index?: AncestryIndex,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>,
+    precomputedRunIdx?: number
+): { commitsSince: number; freshness: number; criticalBlocker: boolean } {
+    if (run.openCounts.critical > 0) return { commitsSince: 0, freshness: 0, criticalBlocker: true }
+    const runIdx = precomputedRunIdx ?? lookupRunIdx(snapshot, run.headSha, index)
+    if (runIdx < 0) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+    if (index !== undefined && index.earliestTruncatedIdx < runIdx) {
+        return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+    }
+    let domainTouches = pendingModifiedPaths.some((p) =>
+        isDomainRelevantTouch(run.auditKind, run.scopePaths, p, false, auditMatchers)
+    )
+        ? 1
+        : 0
+    for (let i = 0; i < runIdx; i++) {
+        const commit = snapshot.commits[i]
+        if (commit === undefined) continue
+        if (commit.isFilesTruncated) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
+        if (run.auditKind !== 'doc-audit' && commit.nonSemantic) continue
+        if (
+            commit.files.some(
+                (f) =>
+                    isDomainRelevantTouch(run.auditKind, run.scopePaths, f.file, commit.nonSemantic, auditMatchers) ||
+                    (f.oldFile !== undefined &&
+                        isDomainRelevantTouch(run.auditKind, run.scopePaths, f.oldFile, commit.nonSemantic, auditMatchers))
+            )
+        ) {
+            domainTouches++
+        }
+    }
+    return {
+        commitsSince: domainTouches,
+        freshness: freshnessFromSemanticCommits(domainTouches),
+        criticalBlocker: false,
+    }
+}
+
+export function precomputeSupplementaryScores(
+    profile: readonly string[],
+    byKind: ReadonlyMap<string, AuditRunRecord[]>,
+    snapshot: GitAncestrySnapshot,
+    pendingModifiedPaths: readonly string[],
+    index: AncestryIndex,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
+): PrecomputedSuppScore[] {
+    const suppWeight = 0.2 / profile.length
+    return profile.map((slug) => {
+        const rawCandidates = byKind.get(slug) ?? []
+        let maxWildcardRunIdx = 0
+        let wildcardValidCount = 0
+        const runIndices = rawCandidates.map((run) => {
+            const runIdx = lookupRunIdx(snapshot, run.headSha, index)
+            if (
+                run.openCounts.critical === 0 &&
+                runIdx > 0 &&
+                index.earliestTruncatedIdx >= runIdx &&
+                scopePathsHasWildcard(run.scopePaths)
+            ) {
+                wildcardValidCount++
+                if (runIdx > maxWildcardRunIdx) maxWildcardRunIdx = runIdx
+            }
+            return runIdx
+        })
+        const prefixData =
+            wildcardValidCount >= 2 && maxWildcardRunIdx > 0
+                ? buildWildcardSuppPrefixTouches(slug, maxWildcardRunIdx, snapshot, auditMatchers)
+                : undefined
+        const wildcardPendingTouch =
+            prefixData !== undefined
+                ? pendingModifiedPaths.some((p) =>
+                      isDomainRelevantTouch(slug, WILDCARD_SCOPE_SENTINEL, p, false, auditMatchers)
+                  )
+                    ? 1
+                    : 0
+                : 0
+        const candidates = rawCandidates.map((run, idx) => {
+            const runIdx = runIndices[idx] ?? -1
+            const runTree = runIdx >= 0 ? getRunTree(snapshot, run, runIdx) : undefined
+            const { outcomeWeight, criticalBlocker: outCrit } = computeOutcomeWeight(run)
+            let evalRes: { commitsSince: number; freshness: number; criticalBlocker: boolean }
+            if (
+                prefixData !== undefined &&
+                run.openCounts.critical === 0 &&
+                runIdx >= 0 &&
+                index.earliestTruncatedIdx >= runIdx &&
+                scopePathsHasWildcard(run.scopePaths)
+            ) {
+                if (prefixData.firstTruncatedIdx < runIdx) {
+                    evalRes = { commitsSince: 4, freshness: 0, criticalBlocker: false }
+                } else {
+                    const domainTouches = wildcardPendingTouch + (prefixData.prefixTouches[runIdx] ?? 0)
+                    evalRes = {
+                        commitsSince: domainTouches,
+                        freshness: freshnessFromSemanticCommits(domainTouches),
+                        criticalBlocker: false,
+                    }
+                }
+            } else {
+                evalRes = evaluateSupplementaryRun(run, snapshot, pendingModifiedPaths, index, auditMatchers, runIdx)
+            }
+            const crit = outCrit || evalRes.criticalBlocker
+            return {
+                run,
+                runIdx,
+                ...(runTree !== undefined ? { runTree } : {}),
+                outcomeWeight,
+                commitsSince: evalRes.commitsSince,
+                freshness: evalRes.freshness,
+                earned: crit ? 0 : suppWeight * outcomeWeight * evalRes.freshness,
+                criticalBlocker: crit,
+            }
+        })
+        return { slug, weight: suppWeight, runs: rawCandidates, candidates }
+    })
 }

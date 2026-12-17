@@ -46,17 +46,20 @@ const PROJECT_ARG_KEYS = [
     'ProjectId',
 ] as const
 const BATCH_CONTAINER_KEYS = ['entries', 'updates', 'items'] as const
+const NUMERIC_PROJECT_ALIAS_RE = /^#?[+-]?\d+$/
+const WS_CONTROL_CHAR_RE = /[\p{Cc}\u2028\u2029]/u
+const CANONICAL_DELETE_ID_RE = /^[1-9]\d*$/
 
 function isNumericProjectAliasValue(val: unknown): boolean {
     if (typeof val === 'number') return true
     if (typeof val !== 'string') return false
-    return parsePositiveProjectNumber(val) !== undefined || /^#?[+-]?\d+$/.test(val.trim())
+    return parsePositiveProjectNumber(val) !== undefined || NUMERIC_PROJECT_ALIAS_RE.test(val.trim())
 }
 
 function classifyToolArgWorkspace(
     raw: string
 ): 'invalid' | 'blank' | 'wildcard' | { workspaceId: string; overlong: boolean } {
-    if (/[\p{Cc}\u2028\u2029]/u.test(raw)) return 'invalid'
+    if (WS_CONTROL_CHAR_RE.test(raw)) return 'invalid'
     const trimmed = raw.trim()
     if (trimmed.length === 0) return 'blank'
     if (trimmed === '*') return raw.length > 255 ? 'invalid' : 'wildcard'
@@ -92,11 +95,14 @@ function collectRawWorkspaceCandidateVals(
             }
         }
     }
-    const targetVals: unknown[] = []
+    let targetVals: unknown[] | undefined
     for (const k of TARGET_WORKSPACE_KEYS) {
-        if (Object.hasOwn(rec, k) && rec[k] !== undefined) targetVals.push(rec[k])
+        if (Object.hasOwn(rec, k) && rec[k] !== undefined) {
+            targetVals ??= []
+            targetVals.push(rec[k])
+        }
     }
-    if (targetVals.length > 0) {
+    if (targetVals !== undefined) {
         if (presentVals.length === 0) return 'invalid'
         presentVals.push(...targetVals)
     }
@@ -216,7 +222,7 @@ function isCanonicalDeleteIdValue(val: unknown): boolean {
     if (typeof val !== 'string') return false
     const trimmed = val.trim()
     const clean = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed
-    return /^[1-9]\d*$/.test(clean) && parsePositiveProjectNumber(clean) !== undefined
+    return CANONICAL_DELETE_ID_RE.test(clean) && parsePositiveProjectNumber(clean) !== undefined
 }
 
 function resolveBatchItemsCandidate(
@@ -240,6 +246,7 @@ function resolveBatchItemsCandidate(
  */
 interface BatchScopeAccumulator {
     firstWs: string | undefined
+    firstWsLower: string | undefined
     anyItemHasWs: boolean
     allItemsHaveWs: boolean
     hasMixedWs: boolean
@@ -270,8 +277,12 @@ function accumulateItemWorkspace(item: Record<string, unknown>, state: BatchScop
         return
     }
     if (wsClass.overlong === true) state.anyInvalidWs = true
-    if (state.firstWs === undefined) state.firstWs = wsClass.workspaceId
-    else if (state.firstWs.toLowerCase() !== wsClass.workspaceId.toLowerCase()) state.hasMixedWs = true
+    if (state.firstWs === undefined) {
+        state.firstWs = wsClass.workspaceId
+        state.firstWsLower = wsClass.workspaceId.toLowerCase()
+    } else if (!state.hasMixedWs && state.firstWsLower !== wsClass.workspaceId.toLowerCase()) {
+        state.hasMixedWs = true
+    }
 }
 
 function accumulateItemProject(item: Record<string, unknown>, state: BatchScopeAccumulator): void {
@@ -301,7 +312,7 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
     if (resolved.isIdDeleteList) return EMPTY_BATCH_SCOPE
 
     const state: BatchScopeAccumulator = {
-        firstWs: undefined, anyItemHasWs: false, allItemsHaveWs: true, hasMixedWs: false,
+        firstWs: undefined, firstWsLower: undefined, anyItemHasWs: false, allItemsHaveWs: true, hasMixedWs: false,
         anyWildcardWs: false, anyInvalidWs: false, firstProj: undefined, anyItemHasProj: false,
         allItemsHaveProj: true, hasMixedProj: false, anyInvalidProj: false,
     }

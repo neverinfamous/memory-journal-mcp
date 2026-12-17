@@ -87,16 +87,20 @@ export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void 
     const dbDir = path.dirname(path.resolve(dbPath))
     const dbParentDir = path.dirname(dbDir)
     const home = os.homedir()
-    const found = readCipherKeyFromEnvFiles([
-        path.resolve(cwd, '.env'),
-        path.resolve(cwd, 'secrets.env'),
-        path.resolve(dbDir, 'secrets.env'),
-        path.resolve(dbDir, '.env'),
-        path.resolve(dbParentDir, 'secrets.env'),
-        path.resolve(dbParentDir, '.env'),
-        path.resolve(home, '.gemini', 'config', 'secrets.env'),
-        path.resolve(home, '.gemini', 'config', '.env'),
-    ])
+    const found = readCipherKeyFromEnvFiles(
+        Array.from(
+            new Set([
+                path.resolve(cwd, '.env'),
+                path.resolve(cwd, 'secrets.env'),
+                path.resolve(dbDir, 'secrets.env'),
+                path.resolve(dbDir, '.env'),
+                path.resolve(dbParentDir, 'secrets.env'),
+                path.resolve(dbParentDir, '.env'),
+                path.resolve(home, '.gemini', 'config', 'secrets.env'),
+                path.resolve(home, '.gemini', 'config', '.env'),
+            ])
+        )
+    )
     if (found === undefined) {
         return () => undefined
     }

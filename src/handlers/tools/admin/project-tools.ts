@@ -334,12 +334,11 @@ function handleUpdateProject(
     const badMatcherErr = rejectForbiddenRawAuditMatcherKey(params)
     if (badMatcherErr !== undefined) return badMatcherErr
     const parsed = UpdateProjectSchemaMcp.parse(params)
-    const regs = resolveMutatingProjectRegistries(context)
-
     const profileCheck = validateOptionalAuditProfile(parsed.audit_profile)
     if (profileCheck.error !== undefined) return profileCheck.error
     const matchersCheck = validateOptionalAuditMatchers(parsed.audit_matchers)
     if (matchersCheck.error !== undefined) return matchersCheck.error
+    const regs = resolveMutatingProjectRegistries(context)
     const effectiveRoots = resolveEffectiveProjectToolRoots(context, allowedRoots)
     const validation = validateUpdateProjectInputs(
         parsed,

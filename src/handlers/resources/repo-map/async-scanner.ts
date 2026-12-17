@@ -35,6 +35,24 @@ import {
 interface WalkBudget {
     visited: number
     truncated: boolean
+    activeReaddirs: number
+    waiters: (() => void)[]
+}
+
+async function withScanSlot<T>(budget: WalkBudget, fn: () => Promise<T>): Promise<T> {
+    if (budget.activeReaddirs >= SUBDIR_SCAN_CONCURRENCY) {
+        await new Promise<void>((resolve) => {
+            budget.waiters.push(resolve)
+        })
+    }
+    budget.activeReaddirs += 1
+    try {
+        return await fn()
+    } finally {
+        budget.activeReaddirs -= 1
+        const next = budget.waiters.shift()
+        if (next !== undefined) next()
+    }
 }
 
 export async function resolveSafeSubpathAsync(
@@ -134,18 +152,16 @@ export async function readSmallRegularFileAsync(
 export async function detectCodeMapSummaryAsync(
     canonicalRoot: string
 ): Promise<CodeMapSummary | null> {
+    const verifiedDirs = new Map<string, Promise<boolean>>()
     const results = await Promise.all(
         CODE_MAP_CANDIDATES.map(async (relPath) => {
-            const segments = relPath.split('/')
-            if (segments.length > 1) {
-                const dirsOk = await verifyPrefixSegmentsAsync(
-                    canonicalRoot,
-                    segments.slice(0, -1)
-                ).catch(() => false)
-                if (!dirsOk) return null
-            }
-            const fullPath = path.join(canonicalRoot, ...segments)
-            const content = await readSmallRegularFileAsync(canonicalRoot, fullPath, 65_536)
+            const fullPath = path.join(canonicalRoot, ...relPath.split('/'))
+            const content = await readSmallRegularFileAsync(
+                canonicalRoot,
+                fullPath,
+                65_536,
+                verifiedDirs
+            )
             return content !== null ? parseCodeMapSummaryContent(relPath, content) : null
         })
     )
@@ -208,7 +224,9 @@ async function drainCountDirBatchAsync(
         const lists = await Promise.all(
             batch.map(async (item) => {
                 try {
-                    const entries = await fs.promises.readdir(item.dirPath, { withFileTypes: true })
+                    const entries = await withScanSlot(budget, () =>
+                        fs.promises.readdir(item.dirPath, { withFileTypes: true })
+                    )
                     return { item, entries }
                 } catch {
                     return null
@@ -311,7 +329,9 @@ async function walkDirectoryLevelAsync(
 ): Promise<{ nodes: RepoMapNode[]; fileCount: number }> {
     let entries: fs.Dirent[]
     try {
-        entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
+        entries = await withScanSlot(budget, () =>
+            fs.promises.readdir(dirPath, { withFileTypes: true })
+        )
     } catch {
         return { nodes: [], fileCount: 0 }
     }
@@ -409,7 +429,7 @@ export async function scanRepositoryTreeAsync(
     }
     const gitRoot = canonicalRoot ?? (relSubpath === '' ? targetDir : '')
     const gitAllowed = await loadGitAllowedPathsAsync(gitRoot, relSubpath)
-    const budget: WalkBudget = { visited: 0, truncated: false }
+    const budget: WalkBudget = { visited: 0, truncated: false, activeReaddirs: 0, waiters: [] }
     const result = await walkDirectoryLevelAsync(
         targetDir,
         relSubpath,

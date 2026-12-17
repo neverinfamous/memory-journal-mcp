@@ -86,7 +86,8 @@ export type CoreRunEvalFn = (
     run: AuditRunRecord,
     filePath: string,
     snapshot: GitAncestrySnapshot,
-    pendingModifiedSet: ReadonlySet<string>
+    pendingModifiedSet: ReadonlySet<string>,
+    index?: AncestryIndex
 ) => { matched: boolean; commitsSince: number; freshness: number; criticalBlocker: boolean }
 
 export type OutcomeWeightFn = (
@@ -222,6 +223,7 @@ function accumulateFallbackCoreStats(params: {
     coreEachWeight: number
     evaluateCoreFn: CoreRunEvalFn
     computeOutcomeWeightFn: OutcomeWeightFn
+    index?: AncestryIndex
 }): CoreKindStatsAccumulator {
     const acc = createEmptyKindStats()
     for (const fp of params.targetFiles) {
@@ -229,7 +231,8 @@ function accumulateFallbackCoreStats(params: {
             params.candidates,
             fp,
             params.snapshot,
-            params.pendingSet
+            params.pendingSet,
+            params.index
         )
         if (activeCrit !== undefined) {
             recordKindStatMatch(acc, activeCrit.ci, activeCrit.run, 0, 0, 0, true)
@@ -238,7 +241,7 @@ function accumulateFallbackCoreStats(params: {
         for (let ci = 0; ci < params.candidates.length; ci++) {
             const run = params.candidates[ci]
             if (run === undefined || run.openCounts.critical > 0) continue
-            const ev = params.evaluateCoreFn(run, fp, params.snapshot, params.pendingSet)
+            const ev = params.evaluateCoreFn(run, fp, params.snapshot, params.pendingSet, params.index)
             if (!ev.matched) continue
             const ow = params.computeOutcomeWeightFn(run)
             const earned = params.coreEachWeight * ow.outcomeWeight * ev.freshness

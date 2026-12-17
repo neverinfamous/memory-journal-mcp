@@ -218,10 +218,9 @@ function resolveAuditedToolTarget(
                 toolName === 'read_resource' ||
                 toolName === 'get_prompt' ||
                 getToolGroup(toolName) === undefined))
-    const isNamedProj =
-        isPotentialSensitiveRead || ALWAYS_AUDITED_SCOPES.has(scope) || auditReads
-            ? isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
-            : false
+    const isNamedProj = isPotentialSensitiveRead
+        ? isProjectRegistryNamedCall(isRecord(args) ? args : {}, toolName)
+        : false
     const canTargetSensitiveResourceOrPrompt = !isNamedProj && isPotentialSensitiveRead
     const sensitiveTarget = canTargetSensitiveResourceOrPrompt ? extractSensitiveTargetFromArgs(toolName, args) : undefined
     const shouldAudit = ALWAYS_AUDITED_SCOPES.has(scope) || auditReads || sensitiveTarget !== undefined
@@ -427,15 +426,15 @@ export async function auditOperation<T>(
     fn: () => Promise<T> | T,
     options?: AuditOperationOptions
 ): Promise<T> {
+    if (!auditLogger?.config.enabled) {
+        return Promise.resolve(fn())
+    }
     const target = options?.resourceUri ?? name
-    const isSensitiveResource =
-        options?.forceAudit === true ||
-        options?.capabilities?.requiresAdminScope === true ||
-        isSensitiveAuditTarget(target, options?.capabilities, operationType)
     if (
-        !auditLogger ||
-        !auditLogger.config.enabled ||
-        (!auditLogger.config.auditReads && !isSensitiveResource)
+        !auditLogger.config.auditReads &&
+        options?.forceAudit !== true &&
+        options?.capabilities?.requiresAdminScope !== true &&
+        !isSensitiveAuditTarget(target, options?.capabilities, operationType)
     ) {
         return Promise.resolve(fn())
     }
