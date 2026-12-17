@@ -219,8 +219,56 @@ const lokiStatus = await checkHttpEndpoint(
     'mj-prometheus',
     ['wget', '-qO-', 'http://loki:3100/ready']
 );
-if (!promStatus.ok || !grafStatus.ok || !lokiStatus.ok) {
+const lokiQueryStatus = await checkHttpEndpoint(
+    'Loki Query (:3102)',
+    'http://localhost:3102/loki/api/v1/labels',
+    'mj-prometheus',
+    ['wget', '-qO-', 'http://loki:3100/loki/api/v1/labels']
+);
+if (!promStatus.ok || !grafStatus.ok || !lokiStatus.ok || !lokiQueryStatus.ok) {
     allUp = false;
+}
+
+const alloyInfo = runningContainers['mj-alloy'];
+if (alloyInfo && alloyInfo.state === 'running') {
+    const alloyMetrics = execDocker(
+        ['exec', 'mj-prometheus', 'wget', '-qO-', 'http://alloy:12345/metrics'],
+        true
+    );
+    if (alloyMetrics) {
+        const readBytesByPath = new Map();
+        const fileBytesByPath = new Map();
+        const metricRe = /^(loki_source_file_(?:read|file)_bytes_total)\{([^}]*)\}\s+([^\s]+)$/gm;
+        let match;
+        while ((match = metricRe.exec(alloyMetrics)) !== null) {
+            const [, metricName, labels, rawValue] = match;
+            const pathMatch = labels.match(/path="([^"]+)"/);
+            const val = Number(rawValue);
+            if (!pathMatch || !Number.isFinite(val)) continue;
+            if (metricName === 'loki_source_file_read_bytes_total') {
+                readBytesByPath.set(pathMatch[1], val);
+            } else {
+                fileBytesByPath.set(pathMatch[1], val);
+            }
+        }
+        const loopedPaths = [];
+        for (const [filePath, readBytes] of readBytesByPath) {
+            const fileBytes = fileBytesByPath.get(filePath);
+            if (fileBytes !== undefined && readBytes > fileBytes) {
+                loopedPaths.push(`${filePath}: read ${readBytes} > size ${fileBytes}`);
+            }
+        }
+        if (loopedPaths.length > 0) {
+            console.log(
+                `❌ ${'Alloy Tailer'.padEnd(24)} : Rotated-inode 9p loop detected (${loopedPaths.join('; ')}) — run: docker compose up -d --force-recreate alloy loki`
+            );
+            allUp = false;
+        } else if (fileBytesByPath.size > 0) {
+            console.log(
+                `✅ ${'Alloy Tailer'.padEnd(24)} : ${fileBytesByPath.size} file(s) synced (no 9p re-read loop)`
+            );
+        }
+    }
 }
 
 if (promStatus.ok) {
