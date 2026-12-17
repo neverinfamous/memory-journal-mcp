@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import * as os from 'node:os'
 import * as path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -6,9 +7,14 @@ import { Command } from 'commander'
 import { createProgram } from '../../src/cli/program.js'
 import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { buildServerOptions } from '../../src/cli/server-options-builder.js'
-import { parseAdditionalTeamDbsOption } from '../../src/cli/server-options-parsers.js'
+import {
+    parseAdditionalTeamDbsOption,
+    validateProjectRegistryObject,
+} from '../../src/cli/server-options-parsers.js'
 import { safeCoerceValidationStatus } from '../../src/cli/schemas.js'
 import { readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
+import { pruneAction, rebuildIndexAction } from '../../src/cli/commands/admin.js'
+import { createEntryAction } from '../../src/cli/commands/entry.js'
 
 describe('CLI Audit Regressions & Static Invariants', () => {
     afterEach(() => {
@@ -130,5 +136,74 @@ describe('CLI Audit Regressions & Static Invariants', () => {
 
     it('M6: safeCoerceValidationStatus fails closed on blank strings', () => {
         expect(() => safeCoerceValidationStatus.parse('')).toThrow()
+    })
+
+    it('M1: validateProjectRegistryObject rejects own __proto__ keys before z.record drops them', () => {
+        const payload = `{"__proto__": {"path": ${JSON.stringify(path.resolve('/tmp/repo'))}}}`
+        expect(() => validateProjectRegistryObject(payload)).toThrow(
+            "Invalid project registry key: '__proto__'"
+        )
+    })
+
+    it('L1: buildServerOptions resolves metricsPort once and omits invalid envUpdates', () => {
+        const cmd = new Command()
+        cmd.option('--metrics-port <port>')
+        cmd.parse(['node', 'cli', '--metrics-port', '70000'], { from: 'node' })
+        const resolver = new ConfigResolver(cmd, cmd.opts(), undefined, {
+            skipConfigFile: true,
+            skipEnvFiles: true,
+            env: {},
+        })
+        const errors: string[] = []
+        const built = buildServerOptions(resolver, cmd.opts(), cmd, errors, { applyEnvUpdates: false })
+        expect(errors.length).toBe(1)
+        expect(built.serverOptions.metricsPort).toBeUndefined()
+        expect(built.envUpdates['MJ_METRICS_PORT']).toBeUndefined()
+    })
+
+    it('M2 + M3 + L5: pruneAction, rebuildIndexAction, and entry create validate scope before opening SQLite', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-cli-vbo-'))
+        const stderrChunks: string[] = []
+        vi.spyOn(process.stderr, 'write').mockImplementation((c: string | Uint8Array) => {
+            stderrChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
+            return true
+        })
+        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            throw new Error(`EXIT_${String(code)}`)
+        }) as never)
+        try {
+            const pruneDb = path.join(tmpDir, 'prune-never-created.db')
+            const pruneCmd = new Command()
+            pruneCmd.setOptionValueWithSource('db', pruneDb, 'cli')
+            pruneCmd.setOptionValueWithSource('allWorkspaces', true, 'cli')
+            await expect(
+                pruneAction({ db: pruneDb, allWorkspaces: true }, pruneCmd)
+            ).rejects.toThrow('EXIT_1')
+            expect(fs.existsSync(pruneDb)).toBe(false)
+
+            const rebuildDb = path.join(tmpDir, 'rebuild-never-created.db')
+            const rebuildCmd = new Command()
+            rebuildCmd.setOptionValueWithSource('db', rebuildDb, 'cli')
+            rebuildCmd.setOptionValueWithSource('workspace', '*', 'cli')
+            await expect(
+                rebuildIndexAction({ db: rebuildDb, workspace: '*' }, rebuildCmd)
+            ).rejects.toThrow('EXIT_1')
+            expect(fs.existsSync(rebuildDb)).toBe(false)
+
+            const entryDb = path.join(tmpDir, 'entry-never-created.db')
+            const entryCmd = new Command('create')
+            entryCmd.setOptionValueWithSource('db', entryDb, 'cli')
+            entryCmd.setOptionValueWithSource('workspace', '*', 'cli')
+            await expect(
+                createEntryAction(
+                    ['hello world'],
+                    { db: entryDb, workspace: '*' },
+                    entryCmd
+                )
+            ).rejects.toThrow('EXIT_1')
+            expect(fs.existsSync(entryDb)).toBe(false)
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
     })
 })

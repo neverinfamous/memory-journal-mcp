@@ -659,31 +659,35 @@ describe('CLI Entry & Exec Commands', () => {
     })
 
     describe('execAction (src/cli/commands/exec.ts)', () => {
-        it('should execute a Code Mode script file and exit(0)', async () => {
+        it('should execute a Code Mode script file and set process.exitCode = 0', async () => {
             const scriptFile = path.join(tmpDir, 'test-script.js')
             const cfgFile = path.join(tmpDir, 'exec-config.json')
             fs.writeFileSync(scriptFile, 'return 21 * 2;', 'utf-8')
             fs.writeFileSync(cfgFile, '{}', 'utf-8')
 
             stdoutOutput = []
-            await expect(
-                execAction(scriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
-            ).rejects.toThrow('PROCESS_EXIT_0')
+            process.exitCode = undefined
+            try {
+                await execAction(scriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
+                expect(process.exitCode).toBe(0)
 
-            const output = JSON.parse(stdoutOutput.join('')) as {
-                success: boolean
-                result: number
+                const output = JSON.parse(stdoutOutput.join('')) as {
+                    success: boolean
+                    result: number
+                }
+                expect(output.success).toBe(true)
+                expect(output.result).toBe(42)
+
+                // Failing Code Mode script should set process.exitCode = 1 (H19)
+                const failScriptFile = path.join(tmpDir, 'fail-script.js')
+                fs.writeFileSync(failScriptFile, 'throw new Error("boom");', 'utf-8')
+                stdoutOutput = []
+                process.exitCode = undefined
+                await execAction(failScriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
+                expect(process.exitCode).toBe(1)
+            } finally {
+                process.exitCode = undefined
             }
-            expect(output.success).toBe(true)
-            expect(output.result).toBe(42)
-
-            // Failing Code Mode script should exit(1) (H19)
-            const failScriptFile = path.join(tmpDir, 'fail-script.js')
-            fs.writeFileSync(failScriptFile, 'throw new Error("boom");', 'utf-8')
-            stdoutOutput = []
-            await expect(
-                execAction(failScriptFile, { db: dbPath, config: cfgFile }, dummyCmd)
-            ).rejects.toThrow('PROCESS_EXIT_1')
         }, 30_000)
     })
 

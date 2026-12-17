@@ -5,7 +5,7 @@ import { type z } from 'zod'
 import { ConfigResolver } from '../../utils/config-resolver.js'
 import { buildServerOptions } from '../server-options-builder.js'
 import { dumpConfigAndExit } from '../dump-config.js'
-import { enforceCliTeamRbac, getCliCommandDb as getDb } from './db-helper.js'
+import { enforceCliTeamRbac, getCliCommandDb as getDb, resolveCliServerOptions } from './db-helper.js'
 import { resolveAutoPruneScope } from '../../utils/workspace-resolver.js'
 import { parseCanonicalPositiveInt } from '../../utils/safe-positive-int.js'
 import { 
@@ -40,7 +40,7 @@ export async function backupAction(options: z.infer<typeof backupSchema>, comman
     let exitCode = 0
     try {
         const result = await db.exportToFile(dest)
-        if (options.json === true) {
+        if (options.json !== false) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
             process.stdout.write(`Backup successful: ${stripAnsiAndControlChars(result.path, { preserveNewlines: false })} (${String(result.sizeBytes)} bytes)\n`)
@@ -65,7 +65,7 @@ export async function restoreAction(file: string, options: z.infer<typeof restor
     let exitCode = 0
     try {
         const result = await db.restoreFromFile(file)
-        if (options.json === true) {
+        if (options.json !== false) {
             process.stdout.write(JSON.stringify(result) + '\n')
         } else {
             process.stdout.write(`Restore successful from ${stripAnsiAndControlChars(result.restoredFrom, { preserveNewlines: false })}. Previous entries: ${String(result.previousEntryCount)}, New entries: ${String(result.newEntryCount)}\n`)
@@ -87,7 +87,7 @@ export async function vacuumAction(options: z.infer<typeof vacuumSchema>, comman
     try {
         db.pragma('optimize')
         db.flushSave()
-        if (options.json === true) {
+        if (options.json !== false) {
             process.stdout.write(JSON.stringify({ status: 'success', action: 'vacuum' }) + '\n')
         } else {
             process.stdout.write("Vacuum and optimize successful.\n")
@@ -185,7 +185,7 @@ function printCliPruneResult(
     result: Awaited<ReturnType<typeof runAutoPrune>>,
     jsonOutput: boolean | undefined
 ): void {
-    if (jsonOutput === true) {
+    if (jsonOutput !== false) {
         process.stdout.write(JSON.stringify(result) + '\n')
         return
     }
@@ -202,7 +202,17 @@ function printCliPruneResult(
 }
 
 export async function pruneAction(options: z.infer<typeof pruneSchema>, command: Command): Promise<void> {
-    const { db, serverOptions } = await getDb(options, command)
+    const preResolved = resolveCliServerOptions(options, command)
+    let pruneScope: { workspaceId: string; projectNumber?: number } | undefined
+    if (options.dumpConfig !== true) {
+        try {
+            pruneScope = resolveCliPruneScope(options, preResolved.serverOptions)
+        } catch (e) {
+            process.stderr.write(`Prune failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
+    }
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let exitCode = 0
 
     try {
@@ -214,10 +224,10 @@ export async function pruneAction(options: z.infer<typeof pruneSchema>, command:
                       .map((tag) => tag.trim())
                       .filter((tag) => tag !== '')
                 : (serverOptions.pruneExcludeTags ?? [])
-        const pruneScope = resolveCliPruneScope(options, serverOptions)
+        const resolvedPruneScope = pruneScope ?? resolveCliPruneScope(options, serverOptions)
         const result = await runAutoPrune(
             db,
-            buildCliPruneConfig(options, serverOptions, command, parsedExcludeTags, pruneScope)
+            buildCliPruneConfig(options, serverOptions, command, parsedExcludeTags, resolvedPruneScope)
         )
         printCliPruneResult(result, options.json)
         if (result.aborted === true) {
@@ -386,11 +396,21 @@ function resolveCliRebuildScope(
 }
 
 export async function rebuildIndexAction(options: z.infer<typeof rebuildIndexSchema>, command: Command): Promise<void> {
-    const { db, serverOptions } = await getDb(options, command)
+    const preResolved = resolveCliServerOptions(options, command)
+    let preValidatedScope: { workspaceId: string; projectNumber?: number } | undefined
+    if (options.dumpConfig !== true) {
+        try {
+            preValidatedScope = resolveCliRebuildScope(options, preResolved.serverOptions)
+        } catch (e) {
+            process.stderr.write(`Rebuild index failed: ${formatCliError(e)}\n`)
+            process.exit(1)
+        }
+    }
+    const { db, serverOptions } = await getDb(options, command, { preResolved })
     let exitCode = 0
     let vectorManager: { dispose(): Promise<void> } | undefined
     try {
-        const rebuildScope = resolveCliRebuildScope(options, serverOptions)
+        const rebuildScope = preValidatedScope ?? resolveCliRebuildScope(options, serverOptions)
         if (options.team === true) {
             enforceCliTeamRbac(db, serverOptions, 'admin', rebuildScope.workspaceId)
         }

@@ -404,13 +404,16 @@ describe('Pass 91 Audit — Pass 12 Remediations', () => {
         const stdoutChunks: string[] = []
         vi.spyOn(process.stdout, 'write').mockImplementation((c: string | Uint8Array) => { stdoutChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString()); return true })
         vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-        const exitCodes: (number | undefined)[] = []
-        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => { exitCodes.push(code); return undefined as never }) as never)
         vi.spyOn(VectorSearchManager.prototype, 'initialize').mockResolvedValue(undefined)
         const lifecycleSpy = vi.spyOn(DatabaseAdapter.prototype, 'executeDataLifecycle')
 
-        await execAction(scriptFile, { db: path.join(tmpDir, 'exec.db'), config: cfgFile, json: true }, makeCliCommand('exec', ['db', 'config', 'json']))
-        expect(exitCodes).toEqual([0])
+        process.exitCode = undefined
+        try {
+            await execAction(scriptFile, { db: path.join(tmpDir, 'exec.db'), config: cfgFile, json: true }, makeCliCommand('exec', ['db', 'config', 'json']))
+            expect(process.exitCode).toBe(0)
+        } finally {
+            process.exitCode = undefined
+        }
         expect(lifecycleSpy).toHaveBeenCalledWith(expect.objectContaining({
             archiveOlderThanDays: 7, pruneOlderThanDays: 14, hardDeleteOlderThanDays: 30, importanceThreshold: 0.4, excludeTags: ['keep-me'], dryRun: true, workspaceId: '*',
         }))

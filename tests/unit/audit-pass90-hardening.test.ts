@@ -478,23 +478,23 @@ describe('Pass 90 Audit — Pass 11 Remediations', () => {
             return true
         })
         vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-        const exitCodes: (number | undefined)[] = []
-        vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-            exitCodes.push(code)
-            return undefined as never
-        }) as never)
         vi.spyOn(VectorSearchManager.prototype, 'initialize').mockResolvedValue(undefined)
-        await execAction(
-            scriptFile,
-            {
-                db: path.join(tmpDir, 'exec.db'),
-                config: cfgFile,
-                workspace: 'unreg',
-                json: true,
-            },
-            makeCliCommand('exec', ['db', 'config', 'workspace', 'json'])
-        )
-        expect(exitCodes).toEqual([0])
+        process.exitCode = undefined
+        try {
+            await execAction(
+                scriptFile,
+                {
+                    db: path.join(tmpDir, 'exec.db'),
+                    config: cfgFile,
+                    workspace: 'unreg',
+                    json: true,
+                },
+                makeCliCommand('exec', ['db', 'config', 'workspace', 'json'])
+            )
+            expect(process.exitCode).toBe(0)
+        } finally {
+            process.exitCode = undefined
+        }
         const parsedOut = JSON.parse(stdoutChunks.join('')) as {
             success?: boolean
             result?: { pn?: number; ws?: string }

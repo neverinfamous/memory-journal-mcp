@@ -59,6 +59,7 @@ src/
 │   ├── server-env-keys.ts                # Canonical server environment variable keys
 │   ├── server-options-builder.ts         # Maps CLI options/env vars to ServerConfig
 │   ├── server-options-groups.ts          # Grouped briefing/auth/team server option resolvers
+│   ├── server-options-paths.ts           # Path-list and audit-log server option builders
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
 │   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-record.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)

@@ -152,6 +152,15 @@ export interface ReadBoundedStdinOptions {
 const DEFAULT_STDIN_IDLE_TIMEOUT_MS = 10_000
 const DEFAULT_STDIN_TOTAL_TIMEOUT_MS = 30_000
 
+function destroyReadableStream(stream: NodeJS.ReadableStream): void {
+    if ('destroy' in stream && typeof stream.destroy === 'function') {
+        const destroyFn: unknown = Reflect.get(stream, 'destroy')
+        if (typeof destroyFn === 'function') {
+            Reflect.apply(destroyFn, stream, [])
+        }
+    }
+}
+
 export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<string> {
     const stream: NodeJS.ReadableStream = options?.stream ?? process.stdin
     const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_STDIN_IDLE_TIMEOUT_MS
@@ -183,12 +192,7 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
             if (settled) return
             settled = true
             cleanup()
-            if ('destroy' in stream && typeof stream.destroy === 'function') {
-                const destroyFn: unknown = Reflect.get(stream, 'destroy')
-                if (typeof destroyFn === 'function') {
-                    Reflect.apply(destroyFn, stream, [])
-                }
-            }
+            destroyReadableStream(stream)
             reject(err)
         }
 

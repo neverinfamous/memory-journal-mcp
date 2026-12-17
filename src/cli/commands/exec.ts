@@ -266,6 +266,6 @@ export async function execAction(scriptPath: string, options: ExecOptions, comma
         }
     }
     if (!shuttingDown) {
-        process.exit(exitCode)
+        process.exitCode = exitCode
     }
 }

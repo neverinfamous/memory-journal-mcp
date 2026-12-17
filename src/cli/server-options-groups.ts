@@ -353,7 +353,11 @@ function resolveMetricsPathOption(resolver: ConfigResolver): string | undefined 
     return path.resolve(process.cwd(), trimmed)
 }
 
-export function buildLifecycleOptionsGroup(resolver: ConfigResolver, catchConfig: CatchConfig): {
+export function buildLifecycleOptionsGroup(
+    resolver: ConfigResolver,
+    catchConfig: CatchConfig,
+    preResolved?: { metricsPort: number | undefined }
+): {
     archiveOlderThanDays: number
     pruneOlderThanDays: number
     hardDeleteOlderThanDays: number
@@ -376,7 +380,10 @@ export function buildLifecycleOptionsGroup(resolver: ConfigResolver, catchConfig
         persistMetrics: catchConfig(() => resolver.resolveBool('persistMetrics', 'PERSIST_METRICS') ?? false, false),
         metricsPath: catchConfig(() => resolveMetricsPathOption(resolver), undefined),
         // [INTENT] Port 0 requests an OS-assigned ephemeral port.
-        metricsPort: catchConfig(() => resolver.resolveInt('metricsPort', 'MJ_METRICS_PORT', 0, 65535), undefined),
+        metricsPort:
+            preResolved !== undefined
+                ? preResolved.metricsPort
+                : catchConfig(() => resolver.resolveInt('metricsPort', 'MJ_METRICS_PORT', 0, 65535), undefined),
     }
 }
 

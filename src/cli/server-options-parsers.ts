@@ -79,6 +79,13 @@ export function validateProjectRegistryObject(
     try {
         const safeParsed: unknown =
             typeof raw === 'string' ? JSON.parse(raw) : JSON.parse(JSON.stringify(raw))
+        if (safeParsed !== null && typeof safeParsed === 'object' && !Array.isArray(safeParsed)) {
+            for (const rawKey of Object.keys(safeParsed)) {
+                if (isForbiddenProjectKey(rawKey)) {
+                    throw new Error(`Invalid project registry key: '${rawKey}'`)
+                }
+            }
+        }
         const validated: Record<string, ProjectRegistryEntry> = PROJECT_REGISTRY_SCHEMA.parse(safeParsed)
         for (const key of Object.keys(validated)) {
             if (isForbiddenProjectKey(key)) {

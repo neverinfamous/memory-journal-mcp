@@ -185,12 +185,7 @@ const CLI_CREATE_SCOPE_SCHEMA = z.object({
         .positive('project_number must be a positive project id.'),
 })
 
-async function resolveCliCreateScopeAndAuthor(
-    options: HealedEntryOptions,
-    payload: EntryPayload,
-    db: IDatabaseAdapter,
-    config: ToolHandlerConfig
-): Promise<{ resolvedWs: string; resolvedAuthor: string | undefined }> {
+function validateCliCreateScope(payload: EntryPayload): string {
     let resolvedWs = payload.workspaceId?.trim()
     // [INVARIANT] `*` is an admin read override and can never be a write target.
     if (resolvedWs === '*') {
@@ -206,19 +201,25 @@ async function resolveCliCreateScopeAndAuthor(
         workspace_id: resolvedWs,
         project_number: payload.projectNumber,
     })
-    let resolvedAuthor: string | undefined
-    if (options.team === true) {
-        const [{ resolveTeamCreateAuthor }, { canonicalizeTeamAuthor }] = await Promise.all([
-            import('../../handlers/tools/team/admin-tools/create-author-helper.js'),
-            import('../../handlers/tools/team/rbac.js'),
-        ])
-        const authorResult = resolveTeamCreateAuthor(undefined, db, config, parsedScope.workspace_id)
-        if ('errorResponse' in authorResult) {
-            throw new AuthorizationError(String(authorResult.errorResponse['error']))
-        }
-        resolvedAuthor = canonicalizeTeamAuthor(db, authorResult.author, parsedScope.workspace_id)
+    return parsedScope.workspace_id
+}
+
+async function resolveCliCreateAuthor(
+    options: HealedEntryOptions,
+    resolvedWs: string,
+    db: IDatabaseAdapter,
+    config: ToolHandlerConfig
+): Promise<string | undefined> {
+    if (options.team !== true) return undefined
+    const [{ resolveTeamCreateAuthor }, { canonicalizeTeamAuthor }] = await Promise.all([
+        import('../../handlers/tools/team/admin-tools/create-author-helper.js'),
+        import('../../handlers/tools/team/rbac.js'),
+    ])
+    const authorResult = resolveTeamCreateAuthor(undefined, db, config, resolvedWs)
+    if ('errorResponse' in authorResult) {
+        throw new AuthorizationError(String(authorResult.errorResponse['error']))
     }
-    return { resolvedWs: parsedScope.workspace_id, resolvedAuthor }
+    return canonicalizeTeamAuthor(db, authorResult.author, resolvedWs)
 }
 
 async function runCreateEntry(
@@ -239,10 +240,11 @@ async function runCreateEntry(
             )
         }
         const { content, payload } = await loadCliEntryContentAndPayload(options, preResolved.serverOptions)
+        const resolvedWs = validateCliCreateScope(payload)
         const loaded = await getDb(options, command, { throwOnExit: inProcess, preResolved })
         db = loaded.db
         const { config } = loaded
-        const { resolvedWs, resolvedAuthor } = await resolveCliCreateScopeAndAuthor(options, payload, db, config)
+        const resolvedAuthor = await resolveCliCreateAuthor(options, resolvedWs, db, config)
         const resolvedAnchors = await resolveEntryAnchors(
             payload.anchors,
             payload.autoContextStr,
