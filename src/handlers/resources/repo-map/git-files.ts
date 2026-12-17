@@ -16,36 +16,44 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 
+import { logger } from '../../../utils/logger.js'
 import { getSanitizedGitEnv } from '../../tools/git-workdir.js'
 
 const execFileAsync = promisify(execFile)
 
 const GIT_LS_FILES_TIMEOUT_MS = 3_000
 const GIT_LS_FILES_MAX_BUFFER = 4 * 1024 * 1024
+const IS_WIN32 = process.platform === 'win32'
 
 export interface GitAllowedPathSet {
     readonly files: ReadonlySet<string>
     readonly dirs: ReadonlySet<string>
+    readonly caseInsensitive: boolean
 }
 
 /**
  * Parse NUL-delimited `git ls-files -z` output into visible file paths and ancestor directories.
  */
-export function parseGitAllowedPathsOutput(raw: string): GitAllowedPathSet {
+export function parseGitAllowedPathsOutput(
+    raw: string,
+    caseInsensitive = IS_WIN32
+): GitAllowedPathSet {
     const files = new Set<string>()
     const dirs = new Set<string>()
     for (const rawEntry of raw.split('\0')) {
         if (rawEntry.length === 0) continue
         const normalized = rawEntry.replace(/\\/g, '/')
-        if (normalized.startsWith('/') || normalized.includes('..')) continue
-        files.add(normalized)
-        let slashIdx = normalized.indexOf('/')
+        const segments = normalized.split('/')
+        if (normalized.startsWith('/') || segments.includes('..')) continue
+        const key = caseInsensitive ? normalized.toLowerCase() : normalized
+        files.add(key)
+        let slashIdx = key.indexOf('/')
         while (slashIdx !== -1) {
-            dirs.add(normalized.slice(0, slashIdx))
-            slashIdx = normalized.indexOf('/', slashIdx + 1)
+            dirs.add(key.slice(0, slashIdx))
+            slashIdx = key.indexOf('/', slashIdx + 1)
         }
     }
-    return { files, dirs }
+    return { files, dirs, caseInsensitive }
 }
 
 /**
@@ -76,7 +84,12 @@ export async function loadGitAllowedPathsAsync(
             encoding: 'utf8',
         })
         return parseGitAllowedPathsOutput(stdout)
-    } catch {
+    } catch (err: unknown) {
+        logger.debug('git ls-files failed; falling back to readdir', {
+            module: 'RESOURCES',
+            operation: 'repo-map-git-files',
+            error: err instanceof Error ? err.message : String(err),
+        })
         return null
     }
 }

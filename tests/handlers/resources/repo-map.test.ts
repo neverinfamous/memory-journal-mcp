@@ -1793,13 +1793,24 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
         expect(isSecretFileName('oauth_creds.json')).toBe(true)
         expect(isSecretFileName('google_accounts.json')).toBe(true)
 
-        const parsed = parseGitAllowedPathsOutput('README.md\0config/sidecars/a/sidecar.json\0../escape\0')
+        const parsed = parseGitAllowedPathsOutput(
+            'README.md\0config/sidecars/a/sidecar.json\0docs/v1..v2-migration.md\0../escape\0a/../b\0',
+            false
+        )
         expect(parsed.files.has('README.md')).toBe(true)
         expect(parsed.files.has('config/sidecars/a/sidecar.json')).toBe(true)
+        expect(parsed.files.has('docs/v1..v2-migration.md')).toBe(true)
         expect(parsed.files.has('../escape')).toBe(false)
+        expect(parsed.files.has('a/../b')).toBe(false)
         expect(parsed.dirs.has('config')).toBe(true)
         expect(parsed.dirs.has('config/sidecars')).toBe(true)
         expect(parsed.dirs.has('config/sidecars/a')).toBe(true)
+        expect(parsed.dirs.has('docs')).toBe(true)
+
+        const winParsed = parseGitAllowedPathsOutput('src/App.ts\0', true)
+        expect(winParsed.caseInsensitive).toBe(true)
+        expect(winParsed.files.has('src/app.ts')).toBe(true)
+        expect(winParsed.dirs.has('src')).toBe(true)
 
         const gitRepo = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-git-${crypto.randomUUID()}-`))
         try {

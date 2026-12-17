@@ -281,4 +281,38 @@ describe('Phase 3 — Briefing Assurance section & standalone CLI audit-trust pr
             else Reflect.deleteProperty(process.env, 'DB_ENCRYPTION_KEY')
         }
     }, 45_000)
+
+    it('does not negative-cache db_only fallback when buildGitAncestrySnapshotAsync throws transiently', async () => {
+        const headSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        db.recordAuditRun({
+            workspaceId: 'sample-repo',
+            projectNumber: 5,
+            auditKind: 'code-quality',
+            tier: 'core',
+            scopePaths: ['*'],
+            headSha,
+            passCount: 2,
+            outcome: 'converged',
+        })
+
+        const spy = vi
+            .spyOn(auditGitMod, 'buildGitAncestrySnapshotAsync')
+            .mockRejectedValueOnce(new Error('transient git lock'))
+
+        const degraded = await loadBriefingAuditAssuranceAsync({
+            db,
+            workspaceId: 'sample-repo',
+            repoRoot: repoDir,
+        })
+        expect(degraded.mode).toBe('db_only')
+        expect(spy).toHaveBeenCalledTimes(1)
+
+        spy.mockRestore()
+        const recovered = await loadBriefingAuditAssuranceAsync({
+            db,
+            workspaceId: 'sample-repo',
+            repoRoot: repoDir,
+        })
+        expect(recovered.mode).toBe('git')
+    })
 })

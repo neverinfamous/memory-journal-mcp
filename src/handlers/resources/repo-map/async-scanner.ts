@@ -332,8 +332,10 @@ async function walkDirectoryLevelAsync(
         budget.visited += 1
         if (entry.isSymbolicLink()) continue
         const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
+        const gitKey =
+            gitAllowed?.caseInsensitive === true ? relPath.toLowerCase() : relPath
         if (entry.isDirectory()) {
-            if (gitAllowed !== null && !gitAllowed.dirs.has(relPath)) continue
+            if (gitAllowed !== null && !gitAllowed.dirs.has(gitKey)) continue
             if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) {
                 continue
             }
@@ -355,7 +357,7 @@ async function walkDirectoryLevelAsync(
             })
         } else if (
             entry.isFile() &&
-            (gitAllowed === null || gitAllowed.files.has(relPath)) &&
+            (gitAllowed === null || gitAllowed.files.has(gitKey)) &&
             !isOsJunkFileName(entry.name) &&
             !isSecretFileName(entry.name)
         ) {

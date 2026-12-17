@@ -142,14 +142,16 @@ async function computeBriefingAuditAssuranceAsync(
     configuredProfile: readonly string[] | undefined,
     effectiveProfile: readonly string[],
     auditMatchers: Readonly<Record<string, readonly string[]>> | undefined
-): Promise<BriefingAuditAssurance> {
+): Promise<{ assurance: BriefingAuditAssurance; gitProbeFailed: boolean }> {
     const runs = db.getRecentAuditRunsByKind?.(ws, 16) ?? []
     const canUseGit = effectiveRoot !== null && (await hasGitDirAsync(effectiveRoot))
     let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
+    let gitProbeFailed = false
     if (canUseGit && effectiveRoot !== null) {
         try {
             snapshot = await buildGitAncestrySnapshotAsync(effectiveRoot, runs)
         } catch (err: unknown) {
+            gitProbeFailed = true
             logger.warning('Briefing Assurance git ancestry probe failed; degrading to db_only', {
                 module: 'BRIEFING',
                 operation: 'audit-assurance-git',
@@ -180,13 +182,16 @@ async function computeBriefingAuditAssuranceAsync(
     const suppActive = effectiveProfile.filter(isKindActive).length
 
     return {
-        trustScore: evalRes.trustScore,
-        coreActive,
-        suppActive,
-        suppTotal: effectiveProfile.length,
-        driftedFilesCount: evalRes.driftedFilesCount,
-        criticalBlocker: evalRes.criticalBlocker,
-        mode: evalRes.mode,
+        assurance: {
+            trustScore: evalRes.trustScore,
+            coreActive,
+            suppActive,
+            suppTotal: effectiveProfile.length,
+            driftedFilesCount: evalRes.driftedFilesCount,
+            criticalBlocker: evalRes.criticalBlocker,
+            mode: evalRes.mode,
+        },
+        gitProbeFailed,
     }
 }
 
@@ -244,7 +249,11 @@ async function resolveCachedOrComputeAssuranceAsync(params: {
         params.effectiveProfile,
         params.auditMatchers
     )
-        .then((res) => setCachedAssurance(params.db, cacheKey, res))
+        .then((res) =>
+            res.gitProbeFailed
+                ? res.assurance
+                : setCachedAssurance(params.db, cacheKey, res.assurance)
+        )
         .finally(() => {
             inflightMap.delete(cacheKey)
         })
