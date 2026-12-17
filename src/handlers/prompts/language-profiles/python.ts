@@ -24,6 +24,8 @@ const FULL_MARKDOWN = `# Python Adversarial Audit Gates (\`code-quality\`, \`com
 4. **Resource, File-Handle & Subprocess Teardown**:
    - \`open(...)\`, \`tempfile.NamedTemporaryFile\`, \`httpx.Client\`/\`AsyncClient\`, \`aiohttp.ClientSession\`, DB cursors/connections, or \`subprocess.Popen\` opened outside \`with\` / \`async with\` context managers.
    - \`asyncio.create_task(...)\` fire-and-forget tasks whose reference is not retained in a set (risking mid-flight garbage collection!) or \`asyncio.gather(..., return_exceptions=False)\` leaking sibling background tasks instead of \`asyncio.TaskGroup\` (\`Python 3.11+\`).
+5. **Structural Parsing Over Fragile Regex**:
+   - Reserve \`re\` strictly for flat, bounded, single-token checks; replace multi-token regexes over CLI args, shell quoting, SQL/JSON/YAML/HTML, URLs, or paths with \`argparse\`/\`shlex.split\`, \`ast\`/\`json\`/\`yaml.safe_load\`, \`urllib.parse\`, \`pathlib\`, or single-pass $O(N)$ lexers + typed \`match\`/\`case\` IRs.
 
 ## 3. Performance Gates
 

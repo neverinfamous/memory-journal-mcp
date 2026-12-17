@@ -28,6 +28,8 @@ const FULL_MARKDOWN = `# Go Adversarial Audit Gates (\`code-quality\`, \`comment
    - Concurrent \`map\` reads+writes without \`sync.RWMutex\` (unrecoverable runtime fatal crash), copying structs containing \`sync.Mutex\`/\`WaitGroup\`, or embedding exported \`sync.Mutex\`.
 5. **CLI & HTTP Flag/Param Drift**:
    - \`flag.FlagSet\` / Cobra flags or query params parsed with loose \`strconv.Atoi\` without positive/range checks, blank path flags falling back to \`.\` via \`filepath.Clean("")\` (\`filepath.Clean("") == "."\`!), or \`os.Exit(1)\` bypassing \`defer\` teardown in inner helpers.
+6. **Structural Parsing Over Fragile Regex**:
+   - Reserve \`regexp\` strictly for flat, bounded, single-token checks; replace multi-token regexes over CLI flags, SQL/JSON, URLs, or paths with \`flag\`/option-arity \`os.Args\` scanners, \`go/parser\`/\`encoding/json\`, \`net/url\`, \`os.OpenRoot\`/\`filepath\`, or single-pass $O(N)$ scanners + \`switch\` dispatch.
 
 ## 3. Performance Gates
 

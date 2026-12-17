@@ -27,6 +27,8 @@ const FULL_MARKDOWN = `# PowerShell Adversarial Audit Gates (\`code-quality\`, \
 4. **Path Wildcard (\`-Path\` vs. \`-LiteralPath\`) & Parameter Drift**:
    - Passing arbitrary file paths (which may contain \`[\` or \`]\` characters, e.g. \`app/[id]/page.tsx\`!) to \`-Path\` instead of \`-LiteralPath\` across \`Test-Path\`, \`Get-ChildItem\`, \`Get-Content\`, \`Copy-Item\`, \`Move-Item\`, and \`Remove-Item\`.
    - Accepted \`[Parameter()]\` arguments ignored in the body, blank \`[string]\` path parameters resolving to CWD without \`[ValidateNotNullOrEmpty()]\`, or missing \`SupportsShouldProcess\` (\`-WhatIf\` / \`-Confirm\`) on destructive functions.
+5. **Structural Parsing Over Fragile Regex**:
+   - Reserve \`-match\`/\`switch -Regex\` strictly for flat, bounded, single-token checks; replace multi-token regexes over PowerShell/CLI/JSON, URLs, or paths with \`[System.Management.Automation.Language.Parser]::ParseFile\`, \`ConvertFrom-Json\`, \`[uri]\`, \`[System.IO.Path]\`, or exact \`switch\`/\`Hashtable\` dispatch.
 
 ## 3. Performance Gates
 

@@ -27,6 +27,8 @@ const FULL_MARKDOWN = `# Rust Adversarial Audit Gates (\`code-quality\`, \`comme
 5. **Async Blocking & Deadlock Traps**:
    - Holding a synchronous \`std::sync::MutexGuard\` or \`RwLockReadGuard\` across an \`.await\` point (or re-acquiring a non-reentrant lock in the same call chain).
    - Calling blocking \`std::fs::*\`, \`std::net::*\`, \`std::thread::sleep\`, or CPU-intensive synchronous hashing/compression directly inside \`async fn\` instead of \`tokio::task::spawn_blocking\`.
+6. **Structural Parsing Over Fragile Regex**:
+   - Reserve \`regex\` strictly for flat, bounded, single-token checks; replace multi-token regexes over CLI args, shell/SQL/JSON, URLs, or paths with \`clap\`/option-arity \`argv\` slices, \`serde_json\`, \`url::Url\`, \`Path::components()\`, or single-pass $O(N)$ tokenizers + exhaustive \`enum\`/\`match\` IRs.
 
 ## 3. Performance Gates
 
