@@ -194,17 +194,21 @@ function buildToolAuditEntry(params: {
     }
 }
 
-async function executeAuditedTool<T>(
-    auditLogger: AuditLogger,
-    auditReads: boolean,
+interface AuditedToolTarget {
+    scope: ReturnType<typeof getRequiredScope>
+    canTargetSensitiveResourceOrPrompt: boolean
+    sensitiveTarget: string | undefined
+    shouldAudit: boolean
+}
+
+function resolveAuditedToolTarget(
     toolName: string,
     args: unknown,
-    fn: () => Promise<T>,
-    runtime?: object | null
-): Promise<T> {
+    auditReads: boolean,
+    reqCtx: ReturnType<typeof getRequestContext>
+): AuditedToolTarget {
     const scope = getRequiredScope(toolName)
     const isReadScope = scope === 'read'
-    const reqCtx = getRequestContext()
     const isEntryRewrite = extractEntryToResourceRewriteTarget(toolName, args, reqCtx?.agentHealing !== false) !== undefined
     const isPotentialSensitiveRead =
         DUMMY_FS_TOOL_SET.has(toolName) ||
@@ -220,9 +224,28 @@ async function executeAuditedTool<T>(
             : false
     const canTargetSensitiveResourceOrPrompt = !isNamedProj && isPotentialSensitiveRead
     const sensitiveTarget = canTargetSensitiveResourceOrPrompt ? extractSensitiveTargetFromArgs(toolName, args) : undefined
+    const shouldAudit = ALWAYS_AUDITED_SCOPES.has(scope) || auditReads || sensitiveTarget !== undefined
+    return { scope, canTargetSensitiveResourceOrPrompt, sensitiveTarget, shouldAudit }
+}
+
+async function executeAuditedTool<T>(
+    auditLogger: AuditLogger,
+    auditReads: boolean,
+    toolName: string,
+    args: unknown,
+    fn: () => Promise<T>,
+    runtime?: object | null
+): Promise<T> {
+    const reqCtx = getRequestContext()
+    const { scope, canTargetSensitiveResourceOrPrompt, sensitiveTarget, shouldAudit } = resolveAuditedToolTarget(
+        toolName,
+        args,
+        auditReads,
+        reqCtx
+    )
 
     // Read-scoped tools are only audited when --audit-reads is enabled or targeting a sensitive URI/prompt
-    if (!ALWAYS_AUDITED_SCOPES.has(scope) && !auditReads && sensitiveTarget === undefined) {
+    if (!shouldAudit) {
         return fn()
     }
 

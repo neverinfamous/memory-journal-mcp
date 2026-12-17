@@ -236,9 +236,63 @@ function resolveBatchItemsCandidate(
 
 /**
  * [INTENT] Batch tools (`batch_create_entries`, `batch_update_entries`, and their team mirrors)
- * often carry `workspace_id` / `project_number` only on individual items in `entries` / `updates`
- * rather than at the top level. Extract uniform item scope so audit logs record the actual target
- * workspace/project instead of falling back to an unrelated active session project.
+ * often carry `workspace_id` / `project_number` only on individual items in `entries` / `updates`.
+ */
+interface BatchScopeAccumulator {
+    firstWs: string | undefined
+    anyItemHasWs: boolean
+    allItemsHaveWs: boolean
+    hasMixedWs: boolean
+    anyWildcardWs: boolean
+    anyInvalidWs: boolean
+    firstProj: number | undefined
+    anyItemHasProj: boolean
+    allItemsHaveProj: boolean
+    hasMixedProj: boolean
+    anyInvalidProj: boolean
+}
+
+function accumulateItemWorkspace(item: Record<string, unknown>, state: BatchScopeAccumulator): void {
+    const wsClass = extractRawWorkspaceArgClass(item, true)
+    if (wsClass.kind === 'absent') {
+        state.allItemsHaveWs = false
+        return
+    }
+    state.anyItemHasWs = true
+    if (wsClass.kind === 'wildcard') {
+        state.anyWildcardWs = true
+        state.allItemsHaveWs = false
+        return
+    }
+    if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') {
+        state.anyInvalidWs = true
+        state.allItemsHaveWs = false
+        return
+    }
+    if (wsClass.overlong === true) state.anyInvalidWs = true
+    if (state.firstWs === undefined) state.firstWs = wsClass.workspaceId
+    else if (state.firstWs.toLowerCase() !== wsClass.workspaceId.toLowerCase()) state.hasMixedWs = true
+}
+
+function accumulateItemProject(item: Record<string, unknown>, state: BatchScopeAccumulator): void {
+    const projClass = extractRawProjectArgClass(item, true)
+    if (projClass.kind === 'absent') {
+        state.allItemsHaveProj = false
+        return
+    }
+    state.anyItemHasProj = true
+    if (projClass.kind === 'invalid') {
+        state.anyInvalidProj = true
+        state.allItemsHaveProj = false
+        return
+    }
+    if (state.firstProj === undefined) state.firstProj = projClass.projectNumber
+    else if (state.firstProj !== projClass.projectNumber) state.hasMixedProj = true
+}
+
+/**
+ * Extract uniform item scope from batch containers (`entries`, `items`, `updates`, `ids`)
+ * rather than at the top level, so audit logs record the actual target workspace/project.
  */
 export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsScopeResult {
     const resolved = resolveBatchItemsCandidate(args)
@@ -246,72 +300,39 @@ export function extractBatchArgsScope(args: Record<string, unknown>): BatchArgsS
     if (resolved === 'suppressed') return SUPPRESSED_BATCH_SCOPE
     if (resolved.isIdDeleteList) return EMPTY_BATCH_SCOPE
 
-    let firstWs: string | undefined
-    let anyItemHasWs = false
-    let allItemsHaveWs = true
-    let hasMixedWs = false
-    let anyWildcardWs = false
-    let anyInvalidWs = false
-    let firstProj: number | undefined
-    let anyItemHasProj = false
-    let allItemsHaveProj = true
-    let hasMixedProj = false
-    let anyInvalidProj = false
-
+    const state: BatchScopeAccumulator = {
+        firstWs: undefined, anyItemHasWs: false, allItemsHaveWs: true, hasMixedWs: false,
+        anyWildcardWs: false, anyInvalidWs: false, firstProj: undefined, anyItemHasProj: false,
+        allItemsHaveProj: true, hasMixedProj: false, anyInvalidProj: false,
+    }
     for (const item of resolved.rawItems) {
         if (!isRecord(item)) return SUPPRESSED_BATCH_SCOPE
-        const wsClass = extractRawWorkspaceArgClass(item, true)
-        if (wsClass.kind === 'absent') {
-            allItemsHaveWs = false
-        } else {
-            anyItemHasWs = true
-            if (wsClass.kind === 'wildcard') {
-                anyWildcardWs = true
-                allItemsHaveWs = false
-            } else if (wsClass.kind === 'blank' || wsClass.kind === 'invalid') {
-                anyInvalidWs = true
-                allItemsHaveWs = false
-            } else {
-                if (wsClass.overlong === true) anyInvalidWs = true
-                if (firstWs === undefined) firstWs = wsClass.workspaceId
-                else if (firstWs.toLowerCase() !== wsClass.workspaceId.toLowerCase()) hasMixedWs = true
-            }
-        }
-        const projClass = extractRawProjectArgClass(item, true)
-        if (projClass.kind === 'absent') {
-            allItemsHaveProj = false
-        } else {
-            anyItemHasProj = true
-            if (projClass.kind === 'invalid') {
-                anyInvalidProj = true
-                allItemsHaveProj = false
-            } else if (firstProj === undefined) firstProj = projClass.projectNumber
-            else if (firstProj !== projClass.projectNumber) hasMixedProj = true
-        }
+        accumulateItemWorkspace(item, state)
+        accumulateItemProject(item, state)
     }
 
-    const hasPartialWs = anyItemHasWs && !allItemsHaveWs
-    const hasPartialProj = anyItemHasProj && !allItemsHaveProj
-    const uniformWs = !hasMixedWs && allItemsHaveWs && !anyWildcardWs && !anyInvalidWs ? firstWs : undefined
+    const hasPartialWs = state.anyItemHasWs && !state.allItemsHaveWs
+    const hasPartialProj = state.anyItemHasProj && !state.allItemsHaveProj
+    const uniformWs = !state.hasMixedWs && state.allItemsHaveWs && !state.anyWildcardWs && !state.anyInvalidWs ? state.firstWs : undefined
     const uniformProj =
-        !hasMixedProj && !hasMixedWs && allItemsHaveProj && !anyInvalidProj && !anyInvalidWs && !hasPartialWs
-            ? firstProj
+        !state.hasMixedProj && !state.hasMixedWs && state.allItemsHaveProj && !state.anyInvalidProj && !state.anyInvalidWs && !hasPartialWs
+            ? state.firstProj
             : undefined
     return {
         ...(uniformWs !== undefined ? { workspaceId: uniformWs } : {}),
         ...(uniformProj !== undefined ? { projectNumber: uniformProj } : {}),
-        ...(firstWs !== undefined ? { firstItemWs: firstWs } : {}),
-        ...(firstProj !== undefined ? { firstItemProj: firstProj } : {}),
-        hasMixedWs,
-        hasMixedProj,
+        ...(state.firstWs !== undefined ? { firstItemWs: state.firstWs } : {}),
+        ...(state.firstProj !== undefined ? { firstItemProj: state.firstProj } : {}),
+        hasMixedWs: state.hasMixedWs,
+        hasMixedProj: state.hasMixedProj,
         hasPartialWs,
         hasPartialProj,
-        anyInvalidWs,
+        anyInvalidWs: state.anyInvalidWs,
         hasBatchContainer: true,
         suppressedMalformedOrOversized: false,
-        explicitWildcardWorkspace: anyWildcardWs,
-        explicitZeroProject: anyInvalidProj,
-        suppressFallback: hasMixedWs || hasMixedProj || anyInvalidWs || hasPartialWs || hasPartialProj,
+        explicitWildcardWorkspace: state.anyWildcardWs,
+        explicitZeroProject: state.anyInvalidProj,
+        suppressFallback: state.hasMixedWs || state.hasMixedProj || state.anyInvalidWs || hasPartialWs || hasPartialProj,
     }
 }
 

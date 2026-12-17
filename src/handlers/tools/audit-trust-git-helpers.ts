@@ -155,10 +155,11 @@ function parseSafeBranchRefSegments(refRel: string): string[] | null {
     return segs
 }
 
-function lookupPackedRefOid(packedContent: string, refRel: string): string {
+function lookupPackedRefOid(packedContent: string, refRel: string, mayBeTruncated = false): string {
     let idx = 0
     while (idx < packedContent.length) {
         const nlIdx = packedContent.indexOf('\n', idx)
+        if (nlIdx === -1 && mayBeTruncated) break
         const rawLine = nlIdx === -1 ? packedContent.slice(idx) : packedContent.slice(idx, nlIdx)
         idx = nlIdx === -1 ? packedContent.length : nlIdx + 1
         const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
@@ -194,7 +195,8 @@ export async function readLooseGitHeadOidAsync(cwd: string): Promise<string> {
         PACKED_REFS_MAX_BYTES,
         'prefix'
     )
-    return packed !== null ? lookupPackedRefOid(packed, refRel) : ''
+    const mayBeTruncated = packed !== null && Buffer.byteLength(packed, 'utf8') >= PACKED_REFS_MAX_BYTES
+    return packed !== null ? lookupPackedRefOid(packed, refRel, mayBeTruncated) : ''
 }
 
 // [BOUNDARY] Proxy wrapper injecting `getSanitizedGitEnv()` into vendored `streamGitRecords` across 2- and 3-arg `spawn` overloads.

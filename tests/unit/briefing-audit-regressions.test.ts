@@ -1,9 +1,13 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { extractMemoryUriFromFileViewArgs, extractSensitiveTargetFromArgs } from '../../src/audit/audit-filter-helpers.js'
 import { extractAuditScopeFromUriDetails, hasUriScopeFallbackSuppression } from '../../src/audit/audit-query-helpers.js'
 import { resolveToolCallAuditScope } from '../../src/audit/audit-file-helpers.js'
 import { parseToolFilter } from '../../src/filtering/tool-filter.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/index.js'
+import { readLooseGitHeadOidAsync } from '../../src/handlers/tools/audit-trust-git-helpers.js'
 import { handleViewFile } from '../../src/handlers/tools/core/dummy-healing/fs-fallbacks.js'
 import { resolvePromptOrResourceAccessTargets } from '../../src/server/mcp-server/tool-registration/call-interceptor-helpers.js'
 import { handleUnknownTool } from '../../src/server/mcp-server/tool-registration/call-unknown-fallback.js'
@@ -149,5 +153,34 @@ describe('Session Briefing & Graph-Pivot Audit Regressions', () => {
             'memory://briefing'
         )
         expect(extractMemoryUriFromFileViewArgs({ path: 'memory://audit' })).toBe('memory://audit')
+    })
+
+    it('F1-B1: readLooseGitHeadOidAsync ignores truncated trailing packed-refs line and preserves non-truncated final line', async () => {
+        const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'mj-packed-refs-'))
+        try {
+            await mkdir(path.join(tmpDir, '.git'), { recursive: true })
+            await writeFile(path.join(tmpDir, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+
+            const fakeSha = 'a'.repeat(40)
+            const otherSha = 'b'.repeat(40)
+            // Build >65,536-byte packed-refs where byte 65,536 cuts `refs/heads/main-feature\n` right after `refs/heads/main`
+            const fillerLine = `${otherSha} refs/heads/branch-00000000000000000000000000000000\n`
+            const targetPrefix = `${fakeSha} refs/heads/main`
+            const padNeeded = 65_536 - targetPrefix.length
+            const repeatCount = Math.floor(padNeeded / fillerLine.length)
+            const remainder = padNeeded - repeatCount * fillerLine.length
+            const padLine = remainder > 0 ? `${'c'.repeat(remainder - 1)}\n` : ''
+            const oversizedPacked = `${fillerLine.repeat(repeatCount)}${padLine}${targetPrefix}-feature\n`
+            expect(Buffer.byteLength(oversizedPacked.slice(0, 65_536), 'utf8')).toBe(65_536)
+
+            await writeFile(path.join(tmpDir, '.git', 'packed-refs'), oversizedPacked, 'utf8')
+            expect(await readLooseGitHeadOidAsync(tmpDir)).toBe('')
+
+            // Non-truncated packed-refs without trailing newline should still resolve refs/heads/main
+            await writeFile(path.join(tmpDir, '.git', 'packed-refs'), `${fakeSha} refs/heads/main`, 'utf8')
+            expect(await readLooseGitHeadOidAsync(tmpDir)).toBe(fakeSha)
+        } finally {
+            await rm(tmpDir, { recursive: true, force: true })
+        }
     })
 })
