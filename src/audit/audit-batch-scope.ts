@@ -351,13 +351,7 @@ function reconcileWithTopWorkspace(
     explicitZeroProject: boolean,
     batchScope: BatchArgsScopeResult
 ): ReconciledBatchScope {
-    const wsConflicts =
-        batchScope.hasMixedWs === true ||
-        batchScope.explicitWildcardWorkspace ||
-        batchScope.anyInvalidWs === true ||
-        (batchScope.firstItemWs !== undefined &&
-            batchScope.firstItemWs.toLowerCase() !== workspaceId.toLowerCase())
-    if (wsConflicts) {
+    if (hasBatchWorkspaceConflict(workspaceId, batchScope)) {
         return {
             workspaceId: undefined,
             projectNumber: undefined,

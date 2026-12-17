@@ -158,12 +158,7 @@ function matchKeyCaseInsensitive(
     candidate: string,
     registry: Record<string, RegistryEntry | undefined>
 ): string | undefined {
-    const idx = getRegistryLookupIndex(registry)
-    const candidateLower = candidate.toLowerCase()
-    const exact = idx.byLower.get(candidateLower)
-    if (exact !== undefined) return exact
-    const slugMatch = idx.bySlug.get(candidateLower.replace(/_/g, '-'))
-    return slugMatch ?? undefined
+    return exactRegistryKey(candidate, registry)
 }
 
 const KEYWORD_ALIAS_TO_CANONICAL: ReadonlyMap<string, string> = (() => {
@@ -296,15 +291,7 @@ export function findWorkspaceByProjectNumber(
     projNum: number,
     registry: Record<string, RegistryEntry> | undefined
 ): string | undefined {
-    if (registry === undefined) return undefined
-    const matches = getRegistryLookupIndex(registry).byProjectNumber.get(projNum)
-    if (matches !== undefined && matches.length > 1) {
-        throw new ValidationError(
-            `project_number ${String(projNum)} is registered to more than one workspace.`,
-            { projectNumber: projNum }
-        )
-    }
-    return matches?.[0]
+    return workspaceForProject(projNum, registry)
 }
 
 /** A named registry workspace. `*`, `default`, and blanks are not registry keys. */
@@ -324,7 +311,7 @@ function persistedWorkspace(workspaceId: string | undefined): string | undefined
 
 export function exactRegistryKey(
     workspaceId: string,
-    registry: ProjectRegistry | undefined
+    registry: Record<string, RegistryEntry | undefined> | undefined
 ): string | undefined {
     if (registry === undefined) return undefined
     const idx = getRegistryLookupIndex(registry)

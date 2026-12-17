@@ -3,6 +3,7 @@ import { ConfigManager } from '../../../utils/config-manager.js'
 import { formatHandlerError } from '../../../utils/error-helpers.js'
 import {
     RegisterProjectSchemaMcp, UpdateProjectSchemaMcp, DeleteProjectSchemaMcp, ProjectOutputSchema,
+    findForbiddenRawAuditMatcherKey,
 } from './schemas.js'
 import {
     applyDefaultsChange, getProjectReadTools, hasExplicitRegistryConfigFile, projectConflictError,
@@ -176,11 +177,22 @@ function resolveMutatingProjectRegistries(context: ToolContext): {
     }
 }
 
+function rejectForbiddenRawAuditMatcherKey(params: unknown): Record<string, unknown> | undefined {
+    const badMatcherKey = findForbiddenRawAuditMatcherKey(params)
+    if (badMatcherKey === undefined) return undefined
+    return projectValidationError(
+        `Invalid audit_matchers: forbidden key '${badMatcherKey}'.`,
+        'Use lowercase audit_profile slugs matching /^[a-z][a-z0-9-]{1,63}$/.'
+    )
+}
+
 function handleRegisterProject(
     params: unknown,
     context: ToolContext,
     allowedRoots?: string[]
 ): Record<string, unknown> {
+    const badMatcherErr = rejectForbiddenRawAuditMatcherKey(params)
+    if (badMatcherErr !== undefined) return badMatcherErr
     const parsed = RegisterProjectSchemaMcp.parse(params)
     const cleanName = parsed.name.trim()
     if (invalidProjectNumber(parsed.project_number)) {
@@ -319,6 +331,8 @@ function handleUpdateProject(
     context: ToolContext,
     allowedRoots?: string[]
 ): Record<string, unknown> {
+    const badMatcherErr = rejectForbiddenRawAuditMatcherKey(params)
+    if (badMatcherErr !== undefined) return badMatcherErr
     const parsed = UpdateProjectSchemaMcp.parse(params)
     const regs = resolveMutatingProjectRegistries(context)
 

@@ -18,6 +18,7 @@ import {
 } from '../../handlers/tools/audit-trust-scoring.js'
 import { logger } from '../../utils/logger.js'
 import {
+    findProjectNumberConflict,
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
@@ -134,14 +135,25 @@ function resolveProbeWorkspaceFromRegistry(
     })
     if (workspaceId !== null) {
         const canon = findCanonicalRegistryKey(workspaceId, cleanReg)
-        if (canon === undefined) return { workspaceId, auditProfile: undefined, auditMatchers: undefined }
-        if (
-            request.projectNumber !== undefined &&
-            cleanReg[canon]?.project_number !== undefined &&
-            cleanReg[canon].project_number !== request.projectNumber
-        ) {
-            return EMPTY_PROBE_WORKSPACE
+        if (request.projectNumber !== undefined) {
+            if (
+                canon !== undefined &&
+                cleanReg[canon]?.project_number !== undefined &&
+                cleanReg[canon].project_number !== request.projectNumber
+            ) {
+                return EMPTY_PROBE_WORKSPACE
+            }
+            if (
+                findProjectNumberConflict(
+                    cleanReg,
+                    request.projectNumber,
+                    canon !== undefined ? [canon] : []
+                ) !== undefined
+            ) {
+                return EMPTY_PROBE_WORKSPACE
+            }
         }
+        if (canon === undefined) return { workspaceId, auditProfile: undefined, auditMatchers: undefined }
         return fromKey(canon)
     }
     if (request.projectNumber !== undefined) {
@@ -290,7 +302,7 @@ function isBoundedStringArray(val: unknown): val is string[] {
     return true
 }
 
-function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustRequest | null {
+export function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustRequest | null {
     if (!isRecord(raw)) return null
     for (const key of Object.keys(raw)) {
         if (!STDIN_ALLOWED_KEYS.has(key)) return null
@@ -309,7 +321,13 @@ function parseStdinAuditTrustRequest(raw: unknown): StagedAuditTrustRequest | nu
         out.projectNumber = num
     }
     if (raw['configPath'] !== undefined) {
-        if (typeof raw['configPath'] !== 'string' || raw['configPath'].length > 4096) return null
+        if (
+            typeof raw['configPath'] !== 'string' ||
+            raw['configPath'].trim() === '' ||
+            raw['configPath'].length > 4096
+        ) {
+            return null
+        }
         out.configPath = raw['configPath']
     }
     if (raw['stagedPaths'] !== undefined) {

@@ -1,8 +1,24 @@
 import { z } from 'zod'
 import { PROJECT_KEY_CONTROL_CHAR_RE } from '../../../../utils/project-registry-guards.js'
 import { getRequestContext } from '../../../../utils/request-context.js'
+import { isRecord } from '../../../../utils/type-guards.js'
 import { ErrorFieldsMixin } from '../../error-fields-mixin.js'
 import { relaxedNumber } from '../../schemas.js'
+
+const FORBIDDEN_RAW_MATCHER_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/**
+ * [INVARIANT] Inspect raw `audit_matchers` keys before Zod v4 `z.record()` silently drops own `'__proto__'`.
+ */
+export function findForbiddenRawAuditMatcherKey(params: unknown): string | undefined {
+    if (!isRecord(params)) return undefined
+    const rawMatchers = params['audit_matchers']
+    if (!isRecord(rawMatchers)) return undefined
+    for (const key of Object.keys(rawMatchers)) {
+        if (FORBIDDEN_RAW_MATCHER_KEYS.has(key)) return key
+    }
+    return undefined
+}
 
 const AuditMatchersSchemaMcp = z.record(
     z.string().max(64),

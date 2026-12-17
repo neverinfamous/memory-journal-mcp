@@ -387,7 +387,7 @@ export async function isStillContainedDirectoryAsync(
 ): Promise<boolean> {
     try {
         const stat = await fs.promises.lstat(targetDir)
-        if (stat.isSymbolicLink()) return false
+        if (stat.isSymbolicLink() || !stat.isDirectory()) return false
         const real = await fs.promises.realpath(targetDir)
         return isPathContained(canonicalRoot, real)
     } catch {

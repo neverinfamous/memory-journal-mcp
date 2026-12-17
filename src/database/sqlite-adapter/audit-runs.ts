@@ -186,8 +186,13 @@ export class AuditRunsManager {
     }
 
     recordAuditRun(input: RecordAuditRunInput): AuditRunRecord {
+        if (isForbiddenProjectKey(input.workspaceId)) {
+            throw new ValidationError(
+                'record_audit_run requires a concrete non-wildcard workspace_id.'
+            )
+        }
         const workspaceId = input.workspaceId.trim()
-        if (workspaceId === '' || workspaceId === '*' || isForbiddenProjectKey(workspaceId)) {
+        if (workspaceId === '' || workspaceId === '*') {
             throw new ValidationError(
                 'record_audit_run requires a concrete non-wildcard workspace_id.'
             )
