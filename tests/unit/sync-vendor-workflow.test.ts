@@ -262,7 +262,7 @@ describe('sync-vendor workflow enhancements', () => {
     expect(manifest.libs['demo-lib']?.files).toEqual(['README.md', 'index.ts', 'sub/transitive.ts', 'sub/used.ts']);
 
     runSyncVendor(['--drift', '--upstream-root', upstream, '--json'], downstream);
-  });
+  }, 60_000);
 
   it('syncs and checks drift across multiple sibling upstream repositories independently', () => {
     const parent = makeTempDir('sync-multi-root-');

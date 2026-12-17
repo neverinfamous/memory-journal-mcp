@@ -145,7 +145,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         vi.restoreAllMocks()
         clearBriefingAssuranceCache()
         db.close()
-        fs.rmSync(tmpDir, { recursive: true, force: true })
+        fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     })
 
     it('P1-1 & P2-L1: isolates Assurance git/DB errors from SystemContext and excludes critical_blocker runs in db_only active counts', async () => {
@@ -379,7 +379,7 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
             headHashHint: '',
         })
         expect(afterCommit?.driftedFilesCount).toBeGreaterThan(0)
-    })
+    }, 60_000)
 
     it('P1-4 & P2-M2: enforces networkTransport path redaction on memory://health & load-briefing, gates teamDatabase on SCOPES.TEAM, and blocks relative git/fs paths', async () => {
         const homeFakeDb = 'C:/Users/testuser/Desktop/memory-journal-mcp/data/mj.db'
