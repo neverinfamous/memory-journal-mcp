@@ -35,7 +35,6 @@ export const DUMMY_FS_TOOL_SET = new Set<string>([
  */
 const toolScopeMap = new Map<string, StandardScope>()
 
-// Build the reverse map at module load
 for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
     if (!isToolGroup(group)) continue
     const scope = TOOL_GROUP_SCOPES[group]
@@ -44,7 +43,6 @@ for (const [group, tools] of Object.entries(TOOL_GROUPS)) {
     }
 }
 
-// Per-tool scope overrides
 for (const [toolName, scope] of Object.entries(TOOL_SCOPE_OVERRIDES)) {
     toolScopeMap.set(toolName, scope)
 }
