@@ -23,6 +23,7 @@ import {
   hasContainerLogsFollowFlag,
   hasDockerStartInteractiveFlag, hasDockerStatsNoStreamFlag,
   inspectLeadingDockerHelpAndFirstSub,
+  normalizeDockerScoutListFlags,
   splitDockerMultiTargets,
   stripShortBoolFlagCluster,
   walkSubcommands,
@@ -351,6 +352,7 @@ export function dockerInterceptor(ctx: ExecutionContext): void {
   }
 
   const isDockerScout = isDockerCmd && subCmd === 'scout';
+  if (isDockerScout) normalizeDockerScoutListFlags(args, firstInfo.idx, ctx);
   if (!lowerCmd.startsWith('podman')) {
     applyDockerWslRoutingAndTimeouts(ctx, isDockerBuild, isDockerScout, helpOrFirst.hasHostFlag);
   }

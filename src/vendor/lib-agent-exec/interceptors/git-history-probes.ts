@@ -115,12 +115,21 @@ function batchProbeGitRefs(batchable: readonly string[], probeCwd: string): Map<
   return results;
 }
 
+// [INVARIANT]: Git ref names forbid `*` and `?` (git-check-ref-format); exclude revision syntax
+// (`:`, `@{`, `^{`) so bare pathspec globs like `*secret*` or `foo?.ts` are classified as paths.
+function isGitPathspecGlob(argStr: string): boolean {
+  if (!argStr.includes('*') && !argStr.includes('?')) return false;
+  if (hasControlChar(argStr)) return false;
+  return !argStr.includes(':') && !argStr.includes('@{') && !argStr.includes('^{');
+}
+
 export function isUnambiguousMissingGitPath(argStr: string): boolean {
   return argStr.includes('\\')
     || argStr.startsWith('./')
     || argStr.startsWith('../')
     || FILE_EXT_PATH_RE.test(argStr)
-    || EXTENSIONLESS_REPO_DOC_RE.test(argStr);
+    || EXTENSIONLESS_REPO_DOC_RE.test(argStr)
+    || isGitPathspecGlob(argStr);
 }
 
 export function isExistingGitPath(
@@ -149,6 +158,7 @@ export function isKnownGitPath(
   if (HEAD_REV_SUFFIX_RE.test(argStr)) return false;
   if (isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, existingCache)) return true;
   if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr) || isGitDotDotRange(argStr)) return false;
+  if (isGitPathspecGlob(argStr)) return true;
   if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
     const probeCwd = getProbeCwd();
     if (probeCwd === undefined) return false;
@@ -174,6 +184,7 @@ export function prewarmGitPathCache(
     if (HEAD_REV_SUFFIX_RE.test(argStr)) { knownPathCache.set(argStr, false); continue; }
     if (isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, existingCache)) { knownPathCache.set(argStr, true); continue; }
     if (SEMVER_TAG_RE.test(argStr) || REMOTE_OR_REF_PREFIX_RE.test(argStr) || isGitDotDotRange(argStr)) { knownPathCache.set(argStr, false); continue; }
+    if (isGitPathspecGlob(argStr)) { knownPathCache.set(argStr, true); continue; }
     if (argStr.includes('/') || argStr.includes('\\') || argStr.includes('.')) {
       if (hasControlChar(argStr)) knownPathCache.set(argStr, false);
       else if (argStr.startsWith('-') || argStr.includes('\\')) knownPathCache.set(argStr, true);
