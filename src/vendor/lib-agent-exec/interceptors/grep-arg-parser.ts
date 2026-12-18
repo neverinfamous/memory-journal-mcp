@@ -99,7 +99,7 @@ function normalizeBundledGrepParserArgs(args: string[]): string[] {
 }
 
 function isCaseInsensitiveFlag(arg: string, lower: string): boolean {
-  if (lower === '-i' || lower === '-ri' || lower === '-ir' || lower === '--case-insensitive') return true;
+  if (arg === '-i' || arg === '-ri' || arg === '-ir' || lower === '--case-insensitive') return true;
   return arg.length <= 18 && GREP_SHORT_CLUSTER_RE.test(arg) && !arg.startsWith('--') && arg.includes('i');
 }
 

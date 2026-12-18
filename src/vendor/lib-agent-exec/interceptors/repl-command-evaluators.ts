@@ -5,7 +5,7 @@ import { PM2_VALUE_FLAGS, PM_WRAPPER_BASES, charSetFrom } from '../argv/tool-spe
 import { parseShortOptionCluster } from '../argv/argv-scanner.js';
 import { parseCmdExeSwitchArg } from '../path-convert.js';
 import { DB_CLIENT_BASE_NAMES } from './repl-db-ssh-parsers.js';
-import { NODE_VALUE_FLAGS, PY_VALUE_FLAGS, inspectJsShortCluster, isNodeShortEvalCluster } from './repl-runtime-parsers.js';
+import { NODE_VALUE_FLAGS, inspectJsShortCluster, isNodeShortEvalCluster } from './repl-runtime-parsers.js';
 import {
   type BodyInvocation,
   collectBodyInvocations,
@@ -54,6 +54,8 @@ const PM2_INTERACTIVE_SUBCMDS: ReadonlySet<string> = new Set(['logs', 'monit', '
 const PWSH_UI_CMDLETS_LOWER: ReadonlySet<string> = new Set([
   'get-credential', 'show-command', 'out-gridview', 'read-host', 'promptforchoice',
 ]);
+const PWSH_PROMPT_FOR_CHOICE_RE = /\.PromptForChoice\b/i;
+const PWSH_UI_STMT_RE = /(?:^|[;&|({=])\s*(?:\$[A-Za-z_]\w*\s*=\s*)?(?:Get-Credential|Show-Command|Out-GridView|Read-Host)\b/i;
 const PWSH_UI_TOKEN_RE = /\b(?:Get-Credential|Show-Command|Out-GridView|Read-Host|PromptForChoice)\b/i;
 
 function normalizeLongFlag(rawKey: string): string {
@@ -115,10 +117,6 @@ function checkPythonInteractiveFlags(args: readonly string[]): boolean {
       if (clusterRes === 'interactive') return true;
       if (clusterRes === 'stop-false') return false;
       if (clusterRes === 'consume-next') i += 1;
-      continue;
-    }
-    if (PY_VALUE_FLAGS.has(a)) {
-      i += 1;
       continue;
     }
     return false;
@@ -273,7 +271,14 @@ function isContainerLogsFollow(args: readonly string[]): boolean {
 }
 
 function hasActiveNodeWatchFlag(base: string, args: readonly string[]): boolean {
-  if (base !== 'node') return args.some(isActiveWatchLongFlag);
+  if (PM_WRAPPER_BASES.has(base)) return args.some(isActiveWatchLongFlag);
+  if (base !== 'node') {
+    for (const a of args) {
+      if (a === '--') return false;
+      if (isActiveWatchLongFlag(a)) return true;
+    }
+    return false;
+  }
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') return false;
@@ -363,7 +368,7 @@ function isInlineShellInvocation(inv: BodyInvocation): boolean {
   return false;
 }
 
-export function evaluateRuleOnInvocations(invocations: readonly BodyInvocation[], body: string, ruleId: ShellBodyRuleId): boolean {
+export function evaluateRuleOnInvocations(invocations: readonly BodyInvocation[], body: string, ruleId: ShellBodyRuleId, isPwsh = false): boolean {
   switch (ruleId) {
     case 'watch':
       return invocations.some((inv) => inv.base === 'watch');
@@ -396,7 +401,9 @@ export function evaluateRuleOnInvocations(invocations: readonly BodyInvocation[]
     case 'pwsh-no-exit':
       return invocations.some((inv) => PWSH_BASES.has(inv.base) && parsePwshShellInvocation(inv.args).hasNoExit);
     case 'pwsh-ui':
-      return invocations.some((inv) => PWSH_UI_CMDLETS_LOWER.has(inv.base)) || PWSH_UI_TOKEN_RE.test(body);
+      return invocations.some((inv) => PWSH_UI_CMDLETS_LOWER.has(inv.base))
+        || PWSH_PROMPT_FOR_CHOICE_RE.test(body)
+        || (isPwsh ? PWSH_UI_TOKEN_RE.test(body) : PWSH_UI_STMT_RE.test(body));
     case 'inline-shell':
       return invocations.some(isInlineShellInvocation);
     case 'implicit-pwsh':
@@ -458,9 +465,8 @@ export function findTriggeredShellBodyRule<T extends { readonly ruleId: ShellBod
   let invocations: readonly BodyInvocation[] | undefined;
   for (const rule of rules) {
     if ((rule.nonWslOnly === true && isWslTarget) || (rule.fastRe !== undefined && !rule.fastRe.test(watchBody)) || (rule.secondFastRe !== undefined && !rule.secondFastRe.test(watchBody))) continue;
-    if (rule.ruleId === 'pwsh-ui' && PWSH_UI_TOKEN_RE.test(watchBody)) return rule;
     invocations ??= resolveInvocations(watchBody, isPwsh);
-    if (evaluateRuleOnInvocations(invocations, watchBody, rule.ruleId)) return rule;
+    if (evaluateRuleOnInvocations(invocations, watchBody, rule.ruleId, isPwsh)) return rule;
   }
   return null;
 }

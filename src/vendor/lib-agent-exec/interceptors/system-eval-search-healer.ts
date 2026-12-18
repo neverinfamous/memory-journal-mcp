@@ -85,6 +85,7 @@ function extractEvalSearchPositionals(
       const consumesNext = valueFlags.has(tok) || (tok.length === shortPrefix.length && lastShort !== '' && valueFlags.has(lastShort));
       if (
         PATTERN_FLAG_SET.has(tok)
+        || (isRg && tok === '--files')
         || tok.startsWith('--regexp=')
         || tok.startsWith('--file=')
         || (!tok.startsWith('--') && (/^-[a-zA-Z]*[ef]/.test(shortPrefix) && (tok.length > shortPrefix.length || shortPrefix.endsWith('e') || shortPrefix.endsWith('f'))))

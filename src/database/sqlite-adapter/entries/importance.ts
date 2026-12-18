@@ -305,7 +305,7 @@ export function attachImportanceScoresToEntries(
     const validIds = entries.map((e) => e.id)
     const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
-    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
+    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3, usefulCount: 0, notUsefulCount: 0 }
 
     for (const entry of entries) {
         const stats = relData.get(entry.id) ?? defaultStats
@@ -371,7 +371,7 @@ export function getImportanceScoresByIds(
         scopeId !== '*' ? scopeId : undefined
     )
     const nowMs = Date.now()
-    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
+    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3, usefulCount: 0, notUsefulCount: 0 }
     for (const row of scalarRows) {
         result.set(
             row.id,
@@ -417,7 +417,7 @@ export function getEntriesByIdsWithImportance(
     }
     const relData = loadImportanceStats(db, validIds, scopeId !== '*', concreteWs)
     const nowMs = Date.now()
-    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3 }
+    const defaultStats: ImportanceStats = { relCount: 0, causalCount: 0, worstStatusRank: 3, usefulCount: 0, notUsefulCount: 0 }
 
     for (const [id, entry] of entriesMap.entries()) {
         const stats = relData.get(id) ?? defaultStats

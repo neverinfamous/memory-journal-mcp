@@ -51,22 +51,33 @@ function pickUniqueMatch(matches: string[], filename: string): string | null {
   return null;
 }
 
-const SUBDIR_CACHE = new WeakMap<readonly Dirent[], { all: Dirent[]; noSkills: Dirent[] }>();
+const SUBDIR_SEEN = new WeakSet<readonly Dirent[]>();
+const SUBDIR_CACHE = new WeakMap<readonly Dirent[], readonly Dirent[]>();
 
-function getCachedSubdirs(entries: readonly Dirent[], skipSkills: boolean): readonly Dirent[] {
-  let cached = SUBDIR_CACHE.get(entries);
-  if (cached === undefined) {
-    const all: Dirent[] = [];
-    const noSkills: Dirent[] = [];
-    for (const entry of entries) {
-      if (!entry.isDirectory() || isIgnoredEntryName(entry.name, false)) continue;
-      all.push(entry);
-      if (entry.name !== 'skills') noSkills.push(entry);
-    }
-    cached = { all, noSkills };
-    SUBDIR_CACHE.set(entries, cached);
+function collectNonIgnoredSubdirs(entries: readonly Dirent[]): Dirent[] {
+  const out: Dirent[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory() && !isIgnoredEntryName(entry.name, false) && entry.name !== 'skills') out.push(entry);
   }
-  return skipSkills ? cached.noSkills : cached.all;
+  return out;
+}
+
+function getCachedSubdirs(entries: readonly Dirent[]): readonly Dirent[] {
+  const cached = SUBDIR_CACHE.get(entries);
+  if (cached !== undefined) return cached;
+  const subdirs = collectNonIgnoredSubdirs(entries);
+  if (SUBDIR_SEEN.has(entries)) SUBDIR_CACHE.set(entries, subdirs);
+  else SUBDIR_SEEN.add(entries);
+  return subdirs;
+}
+
+function hasNonIgnoredSubdir(entries: readonly Dirent[]): boolean {
+  const cached = SUBDIR_CACHE.get(entries);
+  if (cached !== undefined) return cached.length > 0;
+  for (const entry of entries) {
+    if (entry.isDirectory() && !isIgnoredEntryName(entry.name, false) && entry.name !== 'skills') return true;
+  }
+  return false;
 }
 
 interface ShallowBudget {
@@ -93,7 +104,7 @@ function collectChildMatches(rootDir: string, filename: string, allowDirectories
   budget.visited += 1;
   const entries = cachedReaddirSync(rootDir, cache);
   if (entries === null) return matches;
-  for (const entry of getCachedSubdirs(entries, true)) {
+  for (const entry of getCachedSubdirs(entries)) {
     if (budget.visited >= budget.max) break;
     budget.visited += 1;
     const childDir = path.join(rootDir, entry.name);
@@ -277,7 +288,7 @@ function scanShallow(dir: string, depth: number, meta: ShallowTargetMeta, allowD
   const entries = preReadEntries ?? cachedReaddirSync(dir, cache);
   if (entries === null) return;
   const skipNorm = skipDir !== undefined ? (process.platform === 'win32' ? skipDir.toLowerCase() : skipDir) : undefined;
-  const list = depth < minFileDepth ? getCachedSubdirs(entries, true) : entries;
+  const list = depth < minFileDepth ? getCachedSubdirs(entries) : entries;
   for (const entry of list) {
     if (matches.length > 1 || budget.visited >= budget.max) return;
     if (depth >= minFileDepth && isIgnoredEntryName(entry.name, true)) continue;
@@ -342,7 +353,7 @@ function matchShallowScan(parentDir: string, grandparentDir: string, parentIsRoo
   let hasSubdir = false;
   for (const root of roots) {
     const entries = cachedReaddirSync(root, cache);
-    if (entries !== null && getCachedSubdirs(entries, true).length > 0) { hasSubdir = true; break; }
+    if (entries !== null && hasNonIgnoredSubdir(entries)) { hasSubdir = true; break; }
   }
   if (!hasSubdir) return null;
   const scannedParent = roots.includes(parentDir);

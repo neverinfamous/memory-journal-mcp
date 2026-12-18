@@ -8,6 +8,7 @@ import {
   systemInterceptor,
 } from './interceptors/index.js';
 import { CMD_EXT_STRIP_RE, customInterceptors, runCommandInterceptors } from './command-interceptor-runner.js';
+import { WRAPPER_OR_PM_CHAIN_SET } from './argv/tool-specs.js';
 import { isNestedAgentExecArgs } from './nested-agent-exec.js';
 import { WslEnvSanitizerError } from './wsl-env-sanitizer.js';
 import { BUILT_INS, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
@@ -278,6 +279,20 @@ function isNonHostPosixWslCwd(target?: string, rawCwd?: string): boolean {
     (rawCwd.startsWith('~') || (rawCwd.startsWith('/') && !/^\/mnt\/[a-zA-Z](?:\/|$)/i.test(rawCwd)));
 }
 
+function isPreQuoteStripDeferredCommand(cmdBaseLower: string): boolean {
+  const cmdNoExe = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
+  return cmdNoExe === 'wsl' || WRAPPER_OR_PM_CHAIN_SET.has(cmdNoExe);
+}
+
+function didArgsMutate(before: readonly string[] | undefined, after: readonly string[]): boolean {
+  if (before === undefined) return after.length > 0;
+  if (before.length !== after.length) return true;
+  for (let i = 0; i < before.length; i++) {
+    if (before[i] !== after[i]) return true;
+  }
+  return false;
+}
+
 function finalizeBuiltCommand(params: FinalizedCommandParams): {
   cmd: string;
   args: string[];
@@ -287,7 +302,7 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
 } {
   let { cmd, args } = params;
   const { tempScriptPath, payload, cwd, envOverrides, callerBypassedInterceptors, initialInterceptedBase, evalInterpreterDefaulted, exitWithError } = params;
-  const alreadyStrippedQuotes = params.alreadyStrippedQuotes === true;
+  let alreadyStrippedQuotes = params.alreadyStrippedQuotes === true;
 
   const wasWsl = payload.target === 'wsl2';
   const origCmdBeforeWinResolve = cmd;
@@ -315,10 +330,14 @@ function finalizeBuiltCommand(params: FinalizedCommandParams): {
   const preInterceptorCmd = cmd;
   const preInterceptorTarget = payload.target;
   const ctx: ExecutionContext = { cmdBasename, args, envOverrides, payload, cwd, evalInterpreterDefaulted };
+  const preRunArgs = alreadyStrippedQuotes ? [...ctx.args] : undefined;
   const isNestedAgentExec = payload.type === 'command' && !isNonHostPosixWslCwd(payload.target, payload.cwd) &&
     CMD_RUNNERS.has(cmdBasename) && isNestedAgentExecArgs(cmdBasename, args, cwd);
   runCommandInterceptors(ctx, callerBypassedInterceptors, isNestedAgentExec, initialInterceptedBase);
 
+  if (alreadyStrippedQuotes && (ctx.cmdBasename !== cmdBasename || didArgsMutate(preRunArgs, ctx.args))) {
+    alreadyStrippedQuotes = false;
+  }
   if (ctx.cmdBasename && ctx.cmdBasename !== cmdBasename && path.basename(cmd).toLowerCase() !== ctx.cmdBasename.toLowerCase()) {
     cmd = ctx.cmdBasename;
   }
@@ -370,6 +389,41 @@ function dispatchBuildPayload(
   }
 }
 
+function runInitialSystemInterceptor(
+  payload: ExecPayload,
+  cwd: string,
+  envOverrides: Record<string, string>,
+  cmdBaseLower: string,
+  alreadyStrippedQuotes: boolean,
+): { cmdBaseLower: string; initialInterceptedBase: string; alreadyStrippedQuotes: boolean } {
+  // [INVARIANT]: Clone caller args before interceptors mutate `ctx.args` in place, even when copy-on-write healers return the input array unchanged.
+  const ctxArgs = payload.args !== undefined ? [...payload.args] : [];
+  const preSystemArgs = alreadyStrippedQuotes ? [...ctxArgs] : undefined;
+  const initialCtx: ExecutionContext = { cmdBasename: cmdBaseLower, args: ctxArgs, envOverrides, payload, cwd };
+  const preBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
+  systemInterceptor(initialCtx);
+  let nextCmdBaseLower = cmdBaseLower;
+  let initialInterceptedBase = preBase;
+  let nextAlreadyStripped = alreadyStrippedQuotes;
+  if (payload.type === 'command') {
+    payload.args = initialCtx.args;
+    if (nextAlreadyStripped && (initialCtx.cmdBasename !== cmdBaseLower || didArgsMutate(preSystemArgs, initialCtx.args))) {
+      nextAlreadyStripped = false;
+    }
+    if (initialCtx.cmdBasename.length > 0 && initialCtx.cmdBasename !== cmdBaseLower) {
+      if (path.basename(payload.command).toLowerCase() !== initialCtx.cmdBasename.toLowerCase()) {
+        payload.command = initialCtx.cmdBasename;
+      }
+      nextCmdBaseLower = path.basename(payload.command).toLowerCase();
+      // [INTENT]: `systemInterceptor` already executed the full inner pipeline when unwrapping `wsl -e`.
+      if (preBase === 'wsl' && nextCmdBaseLower !== preBase) {
+        initialInterceptedBase = nextCmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
+      }
+    }
+  }
+  return { cmdBaseLower: nextCmdBaseLower, initialInterceptedBase, alreadyStrippedQuotes: nextAlreadyStripped };
+}
+
 export function buildCommand(
   payload: ExecPayload,
   cwd: string,
@@ -412,7 +466,8 @@ export function buildCommand(
     }
   }
   let cmdBaseLower = payload.type === 'command' ? path.basename(payload.command).toLowerCase() : '';
-  const alreadyStrippedQuotes = payload.type === 'command' && !callerBypassedInterceptors && !payload.templateOverride && payload.args !== undefined && payload.args.length > 0;
+  let alreadyStrippedQuotes = payload.type === 'command' && !callerBypassedInterceptors && !payload.templateOverride
+    && payload.args !== undefined && payload.args.length > 0 && !isPreQuoteStripDeferredCommand(cmdBaseLower);
   if (alreadyStrippedQuotes && payload.args !== undefined) {
     payload.args = stripRedundantArgQuotes(cmdBaseLower, payload.args, payload);
   }
@@ -421,25 +476,10 @@ export function buildCommand(
   const evalInterpreterDefaulted = payload.type === 'eval' && (payload.interpreter === undefined || payload.interpreter.trim().length === 0);
   let initialInterceptedBase = '';
   if (!callerBypassedInterceptors) {
-    // [INVARIANT]: Clone caller args before interceptors mutate `ctx.args` in place, even when copy-on-write healers return the input array unchanged.
-    const ctxArgs = payload.args !== undefined ? [...payload.args] : [];
-    const initialCtx: ExecutionContext = { cmdBasename: cmdBaseLower, args: ctxArgs, envOverrides, payload, cwd };
-    const preBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
-    systemInterceptor(initialCtx);
-    initialInterceptedBase = preBase;
-    if (payload.type === 'command') {
-      payload.args = initialCtx.args;
-      if (initialCtx.cmdBasename.length > 0 && initialCtx.cmdBasename !== cmdBaseLower) {
-        if (path.basename(payload.command).toLowerCase() !== initialCtx.cmdBasename.toLowerCase()) {
-          payload.command = initialCtx.cmdBasename;
-        }
-        cmdBaseLower = path.basename(payload.command).toLowerCase();
-        // [INTENT]: `systemInterceptor` already executed the full inner pipeline when unwrapping `wsl -e`.
-        if (preBase === 'wsl' && cmdBaseLower !== preBase) {
-          initialInterceptedBase = cmdBaseLower.replace(CMD_EXT_STRIP_RE, '');
-        }
-      }
-    }
+    const preResult = runInitialSystemInterceptor(payload, cwd, envOverrides, cmdBaseLower, alreadyStrippedQuotes);
+    cmdBaseLower = preResult.cmdBaseLower;
+    initialInterceptedBase = preResult.initialInterceptedBase;
+    alreadyStrippedQuotes = preResult.alreadyStrippedQuotes;
   }
   const built = dispatchBuildPayload(payload, cwd, envOverrides, callerBypassedInterceptors, replaceTemplates, exitWithError, cmdBaseLower, alreadyStrippedQuotes);
   const finalCmdBaseLower = payload.type === 'command' && !payload.templateOverride && built.cmd === payload.command ? cmdBaseLower : undefined;

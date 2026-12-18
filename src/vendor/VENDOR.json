@@ -138,6 +138,7 @@
         "interceptors/utils.ts",
         "interceptors/wsl-exec-unwrap.ts",
         "io-controller.ts",
+        "io-envelope-stream.ts",
         "io-utils.ts",
         "json-payload-healer.ts",
         "json-powershell-object.ts",
@@ -183,8 +184,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-17T08:25:47.894Z",
-      "syncedFromCommit": "c430e247cb2ef51d905b3027c84b282f90e6692c"
+      "syncedAt": "2026-12-18T02:02:41.935Z",
+      "syncedFromCommit": "22de720d2458b71199cd47fd54c122cd0cf096c2"
     },
     "commit": {
       "source": ".agents/scripts",

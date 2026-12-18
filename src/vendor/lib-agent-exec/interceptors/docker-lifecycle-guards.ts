@@ -444,6 +444,9 @@ function normalizeDockerScoutListValue(flag: string, rawVal: string): string | n
 export function normalizeDockerScoutListFlags(args: string[], scoutIdx: number, ctx?: ExecutionContext): void {
   const start = scoutIdx >= 0 ? scoutIdx + 1 : 0;
   let mutated = false;
+  const syncPayloadArgs = (): void => {
+    if (ctx?.payload.type === 'command') ctx.payload.args = args;
+  };
   for (let i = start; i < args.length; i++) {
     const a = args[i];
     if (a === undefined || a === '--') break;
@@ -456,6 +459,7 @@ export function normalizeDockerScoutListFlags(args: string[], scoutIdx: number, 
         if (healed !== null) {
           args[i + 1] = healed;
           mutated = true;
+          syncPayloadArgs();
           console.error(`\n   🛠️ AUTONOMOUS HEALING: Normalizing docker scout ${a} from ${JSON.stringify(val)} to ${JSON.stringify(healed)}... (Frictionless Recovery)`);
         }
       }
@@ -471,10 +475,11 @@ export function normalizeDockerScoutListFlags(args: string[], scoutIdx: number, 
         if (healed !== null) {
           args[i] = `${flag}=${healed}`;
           mutated = true;
+          syncPayloadArgs();
           console.error(`\n   🛠️ AUTONOMOUS HEALING: Normalizing docker scout ${flag} from ${JSON.stringify(val)} to ${JSON.stringify(healed)}... (Frictionless Recovery)`);
         }
       }
     }
   }
-  if (mutated && ctx?.payload.type === 'command') ctx.payload.args = args;
+  if (mutated) syncPayloadArgs();
 }

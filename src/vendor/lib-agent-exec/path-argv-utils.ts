@@ -267,7 +267,7 @@ export function shouldSkipArg(arg: string | undefined): boolean {
   const unquoted = stripEdgeQuotes(trimmed);
   if (trimmed.startsWith('!') || ((trimmed.startsWith("'") || trimmed.startsWith('"')) && trimmed.charCodeAt(1) === 33)) return true;
   if (unquoted === '~' || unquoted.startsWith('~/')) return true;
-  if (unquoted.startsWith('/') && (unquoted.length < 6 || !WSL_DRIVE_MNT_RE.test(unquoted))) return true;
+  if (process.platform === 'win32' && unquoted.startsWith('/') && (unquoted.length < 6 || !WSL_DRIVE_MNT_RE.test(unquoted))) return true;
   if (arg.includes('*') || arg.includes('?') || arg.includes('://')) return true;
   return looksLikeStructuredArg(trimmed);
 }
