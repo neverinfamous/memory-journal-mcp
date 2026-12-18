@@ -361,8 +361,9 @@ async function walkDirectoryLevelAsync(
     } catch {
         return { nodes: [], fileCount: 0 }
     }
-    if (entries.length === 0 || budget.visited >= MAX_WALK_ENTRIES) {
-        if (budget.visited >= MAX_WALK_ENTRIES) budget.truncated = true
+    if (entries.length === 0) return { nodes: [], fileCount: 0 }
+    if (budget.visited >= MAX_WALK_ENTRIES) {
+        budget.truncated = true
         return { nodes: [], fileCount: 0 }
     }
     entries.sort((a, b) => {
