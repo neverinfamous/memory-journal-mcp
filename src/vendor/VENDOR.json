@@ -43,6 +43,7 @@
         "argv/wrapper-helpers.ts",
         "argv/wrapper-unwrapper.ts",
         "cli-loader.ts",
+        "cli-telemetry-hook.ts",
         "command-builder.ts",
         "command-env-utils.ts",
         "command-interceptor-runner.ts",
@@ -143,6 +144,7 @@
         "io-controller.ts",
         "io-envelope-stream.ts",
         "io-utils.ts",
+        "issue-log.ts",
         "json-payload-healer.ts",
         "json-powershell-object.ts",
         "json-token-scan.ts",
@@ -162,6 +164,7 @@
         "process-controller.ts",
         "process-exit-helpers.ts",
         "process-manager.ts",
+        "process-telemetry.ts",
         "prompt-detector.ts",
         "quote-fragment-match.ts",
         "quote-healer.ts",
@@ -180,6 +183,7 @@
         "shell-ir/shell-subst.ts",
         "stream-manager.ts",
         "telemetry-datadog.ts",
+        "telemetry-otlp.ts",
         "utils.ts",
         "validation-lock-classifier.ts",
         "validation-lock.ts",
@@ -189,8 +193,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-18T17:53:11.969Z",
-      "syncedFromCommit": "1426ba5c5dd3d210e67f0d1d856c1c86113935f9"
+      "syncedAt": "2026-12-18T18:28:29.893Z",
+      "syncedFromCommit": "8a23064dfbff17cf4b5de8513ba5d3881b7aff22"
     },
     "commit": {
       "source": ".agents/scripts",

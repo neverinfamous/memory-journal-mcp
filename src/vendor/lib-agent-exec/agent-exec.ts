@@ -289,7 +289,35 @@ try {
   const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson);
   const finalEnv = mergeFinalEnvironment(payload.env, envOverrides);
 
-  await executeCommand(payload, resolvedCwd ?? cwd, cmd, args, finalEnv, tempScriptPath, isJson);
+  const [utilsMod, telemetryMod, redactionMod, hookMod, procTelMod] = await Promise.all([
+    import('./utils.js'),
+    import('./telemetry-datadog.js'),
+    import('./redaction.js'),
+    import('./cli-telemetry-hook.js'),
+    import('./process-telemetry.js'),
+  ]);
+  hookMod.installConsoleErrorHook(
+    {
+      recordAgentIssue: utilsMod.recordAgentIssue,
+      sendDatadogTelemetry: utilsMod.sendDatadogTelemetry,
+      classifyHealingMessage: utilsMod.classifyHealingMessage,
+      getLastStderrTail: utilsMod.getLastStderrTail,
+      hasPayloadChanged: redactionMod.hasPayloadChanged,
+      trackTelemetryPromise: telemetryMod.trackTelemetryPromise,
+    },
+    () => ({
+      currentPayload: payload,
+      activeExecPayload: payload,
+      preInterceptorSnapshot: undefined,
+      rawParseContext: undefined,
+    }),
+  );
+
+  try {
+    await executeCommand(payload, resolvedCwd ?? cwd, cmd, args, finalEnv, tempScriptPath, isJson);
+  } finally {
+    await procTelMod.flushTelemetryBounded();
+  }
 } catch (err) {
   if (err instanceof SyntaxError) {
     fatalError(`Invalid JSON in payload file. ${err.message}`);

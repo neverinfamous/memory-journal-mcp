@@ -7,9 +7,10 @@ import { untrackTempScript } from './inline-script-healer.js';
 import { IOController } from './io-controller.js';
 import { killProcessTree } from './process-manager.js';
 import { type ExecPayload } from './schema.js';
-import { sendWebhook, sendDatadogTelemetry, BUILT_INS, AUTONOMOUS_HEALING_MSG, setLastStderrTail, recordAgentIssue } from './utils.js';
+import { sendWebhook, BUILT_INS, AUTONOMOUS_HEALING_MSG, setLastStderrTail, recordAgentIssue } from './utils.js';
 import { ANSI_OK, ANSI_RESET, ANSI_WARN } from './ansi.js';
-import { flushPendingTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
+import { flushPendingTelemetry } from './telemetry-datadog.js';
+import { dispatchProcessTelemetry, flushTelemetryBounded, reportWslRetryTelemetry } from './process-telemetry.js';
 import { analyzeExitCode1, isGracefulExitAnalysis, type ExitCodeAnalysis } from './exit-code-policy.js';
 import { isErrnoException, logGracefulExitReason, printProcessSpawnHints, resolveFinalExitCode } from './process-exit-helpers.js';
 export { analyzeExitCode1 };
@@ -167,8 +168,9 @@ export class ProcessController {
       if (this.child) killProcessTree(this.child);
       this.cleanupTempScript();
       const finish = (): void => { if (this.isJson) console.log(JSON.stringify({ status: 'error', code: 1, message: `${label}: ${errMsg}` })); process.exit(1); };
-      if (this.ioController) this.ioController.closeFileStreams().then(finish, finish);
-      else finish();
+      const flushAndFinish = (): void => { void flushTelemetryBounded().then(finish, finish); };
+      if (this.ioController) this.ioController.closeFileStreams().then(flushAndFinish, flushAndFinish);
+      else flushAndFinish();
     };
     const onUncaught = (err: Error): void => crashShutdown('Uncaught Exception in agent-exec', err);
     const onUnhandled = (reason: unknown): void => crashShutdown('Unhandled Rejection in agent-exec', reason);
@@ -340,19 +342,7 @@ export class ProcessController {
     this.child = undefined;
     const ioCtrl = this.ioController;
     if (ioCtrl) { ioCtrl.flushAll(); ioCtrl.destroyStreams(); }
-    if (this.isJson) {
-      const healMsg = "🛠️ AUTONOMOUS HEALING: 'wsl.exe' exited with code 255; automatically retrying command in WSL2 after 500ms...";
-      recordAgentIssue('AUTONOMOUS_HEALING_TRIGGERED', healMsg, this.payload);
-      trackTelemetryPromise(
-        sendDatadogTelemetry(this.payload, this.cwd, 'agent_exec.healing.count', 'healed', null, '', healMsg, {
-          target: this.payload.target ?? 'windows',
-          healingType: 'AUTONOMOUS_HEALING_TRIGGERED',
-        }),
-      );
-    } else {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'wsl.exe' exited with code 255 (transient WSL VM startup/pipe issue).${ANSI_RESET}`);
-      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically retrying command in WSL2 after 500ms... (Frictionless Recovery)${ANSI_RESET}`);
-    }
+    reportWslRetryTelemetry(this.payload, this.cwd, this.isJson);
 
     const scheduleRetry = (): void => {
       const onRetryExit = (): void => this.cleanupTempScript();
@@ -375,13 +365,13 @@ export class ProcessController {
     return resolveFinalExitCode(this.timedOut || this.abortedInternally, code, signal, envData);
   }
 
-  private failFatal(label: string, err: unknown): never {
+  private failFatal(label: string, err: unknown): void {
     const msg = err instanceof Error ? err.message : String(err);
     if (this.isJson) {
       recordAgentIssue('EXECUTION_ERROR', `❌ ${label}: ${msg}`, this.payload);
       console.log(JSON.stringify({ status: 'error', code: 1, message: msg }));
     } else console.error(`❌ ${label}:`, err);
-    process.exit(1);
+    void flushTelemetryBounded().then(() => process.exit(1), () => process.exit(1));
   }
 
   private async dispatchWebhook(target: string | string[] | undefined, finalCode: number | null, signal: NodeJS.Signals | null, success: boolean, envData: Record<string, unknown> | null): Promise<void> {
@@ -461,21 +451,17 @@ export class ProcessController {
       if (asyncTelemetry && !hasWebhookTarget) {
         return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
       }
-      const telemetryPromise = sendDatadogTelemetry(
-        this.payload,
-        this.cwd,
-        'agent_exec.command.count',
-        telemetryCode === 0 ? 'success' : 'error',
-        telemetryCode,
-        this.ioController?.stdoutTail || '',
-        this.ioController?.stderrTail || '',
-        {
-          durationMs: Math.max(0, Date.now() - this.startTimeMs),
-          target: this.payload.target ?? 'windows',
-          command: this.cmd,
-          ...(this.timedOut ? { healingType: 'timeout' } : {}),
-        },
-      );
+      const telemetryPromise = dispatchProcessTelemetry({
+        payload: this.payload,
+        cwd: this.cwd,
+        cmd: this.cmd,
+        status: telemetryCode === 0 ? 'success' : 'error',
+        exitCode: telemetryCode,
+        stdoutTail: this.ioController?.stdoutTail || '',
+        stderrTail: this.ioController?.stderrTail || '',
+        durationMs: Math.max(0, Date.now() - this.startTimeMs),
+        timedOut: this.timedOut,
+      });
       if (asyncTelemetry) {
         await this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData);
       } else {

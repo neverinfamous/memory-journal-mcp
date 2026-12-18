@@ -2,15 +2,15 @@
 import { type ExecPayload } from './schema.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { hasUnsafeWin32PathSyntax, safeLstatSync } from './path-safety.js';
 export { safeLstatSync };
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
-import { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
 import { sendWebhookWithReporter, type WebhookVars } from './webhook-client.js';
-export { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload };
+import { recordAgentIssue } from './issue-log.js';
+export { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
+export { appendExecutionEventLog, recordAgentIssue } from './issue-log.js';
 export {
   isBlockedWebhookIp, replaceIntegrationContext, resolveAndValidateWebhookUrl, resolvePinnedWebhookTarget,
   sendPinnedWebhookRequest, validateWebhookUrl, type PinnedWebhookRequestInit, type PinnedWebhookResponse, type PinnedWebhookTarget,
@@ -35,86 +35,7 @@ export function emitInterceptBanner(message: string): void {
   }
 }
 
-const THIS_FILENAME = fileURLToPath(import.meta.url);
-const THIS_PARENT_DIR = path.resolve(path.dirname(THIS_FILENAME), '..');
-const THIS_AGENTS_DIR = path.resolve(THIS_PARENT_DIR, '..');
-
 export { sendDatadogTelemetry } from './telemetry-datadog.js';
-
-const MAX_ISSUES_LOG_BYTES = 10 * 1024 * 1024;
-
-function resolveIssuesFilePath(): string | null {
-  const envLog = process.env['AGENT_EXEC_ISSUES_LOG']?.trim();
-  if (envLog !== undefined && envLog.length > 0) {
-    if (envLog.includes('\0') || hasUnsafeWin32PathSyntax(envLog)) return null;
-    const parent = path.dirname(envLog);
-    let pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
-    if (pStat === undefined && path.basename(parent) === 'logs') {
-      const grand = fs.lstatSync(path.dirname(parent), { throwIfNoEntry: false });
-      if (grand !== undefined && !grand.isSymbolicLink() && grand.isDirectory()) {
-        fs.mkdirSync(parent, { recursive: true });
-        pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
-      }
-    }
-    return pStat !== undefined && !pStat.isSymbolicLink() && pStat.isDirectory() ? envLog : null;
-  }
-  const targetDir = path.basename(THIS_AGENTS_DIR) === '.agents' ? THIS_AGENTS_DIR : path.join(THIS_PARENT_DIR, 'logs');
-  let dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
-  if (dirStat === undefined && path.basename(targetDir) === 'logs') {
-    fs.mkdirSync(targetDir, { recursive: true });
-    dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
-  }
-  return dirStat !== undefined && !dirStat.isSymbolicLink() && dirStat.isDirectory()
-    ? path.join(targetDir, 'agent-exec-issues.jsonl')
-    : null;
-}
-
-export function recordAgentIssue(issueType: string, message: string, payload?: unknown, extra?: Record<string, unknown>): void {
-  if (process.env['NODE_ENV'] === 'test' || process.env['BUN_ENV'] === 'test' || process.env['AGENT_EXEC_SILENT'] === '1') return;
-  try {
-    const issuesFilePath = resolveIssuesFilePath();
-    if (issuesFilePath === null) return;
-    const issuesStat = fs.lstatSync(issuesFilePath, { throwIfNoEntry: false });
-    if (issuesStat !== undefined && (issuesStat.isSymbolicLink() || !issuesStat.isFile())) return;
-    const { safePayload, internalStallBypass } = sanitizeLoggedIssuePayload(payload, extra);
-    const safeExtra = extra !== undefined ? redactPayloadForLog(extra) : undefined;
-
-    const safeMessage = redactTelemetryText(message);
-    const timestamp = new Date().toISOString();
-    const record: Record<string, unknown> = {
-      ...(safeExtra !== null && typeof safeExtra === 'object' ? safeExtra : {}),
-      timestamp,
-      issueType,
-      message: safeMessage,
-      payload: safePayload,
-    };
-    if (internalStallBypass) {
-      record['internalStallBypass'] = true;
-    }
-    const entry = JSON.stringify(record) + '\n';
-    const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
-    const fd = fs.openSync(
-      issuesFilePath,
-      fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY | noFollow,
-      0o600,
-    );
-    try {
-      const fst = fs.fstatSync(fd);
-      if (!fst.isFile()) return;
-      if (fst.size > MAX_ISSUES_LOG_BYTES) {
-        fs.ftruncateSync(fd, 0);
-      }
-      fs.writeSync(fd, entry, undefined, 'utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ELOOP') {
-      console.error(`⚠️ Issue log write failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-}
 
 export function errorCodeOf(err: unknown): string | undefined {
   return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
