@@ -2,6 +2,7 @@
 import { classifyJsInlineShortFlag } from '../argv/shell-cli-parsers.js';
 import { normalizeToolBasename } from '../argv/tool-specs.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 import {
   BODY_BATCH_REPLS, MYSQL_VALUE_FLAGS, NODE_VALUE_FLAGS, PSQL_VALUE_FLAGS, SQLITE_TWO_ARG_FLAGS, SQLITE_VALUE_FLAGS, TUI_COMMANDS,
   hasLuaInteractiveFlag, hasMongoInteractivePasswordPrompt, hasMongoNonInteractiveExec, hasPreDashSuCommand, inspectDbShortCluster,
@@ -34,15 +35,15 @@ const ALL_CONTAINER_REPLS: ReadonlySet<string> = new Set([
   ...CONTAINER_PERL, ...CONTAINER_PHP, ...CONTAINER_OTHER_REPLS, ...CONTAINER_DB_REPLS,
 ]);
 
-const SQLITE_OK_FLAGS = ['-cmd', '--cmd', '-batch', '--batch', '-version', '--version', '-help', '--help'] as const;
-const REDIS_OK_FLAGS = ['--eval', '-v', '--version', '--help'] as const;
-const PSQL_OK_FLAGS = ['-c', '--command', '-f', '--file', '-V', '--version', '--help'] as const;
-const MYSQL_OK_FLAGS = ['-e', '--execute', '-V', '--version', '--help'] as const;
-const JS_RUNTIME_OK_FLAGS = ['-e', '--eval', '--print', '-p', '-v', '--version', '-h', '--help'] as const;
-const RUBY_OK_FLAGS = ['-e', '-v', '--version', '-h', '--help'] as const;
-const PERL_OK_FLAGS = ['-e', '-E', '-v', '--version', '-h', '--help'] as const;
-const PHP_OK_FLAGS = ['-r', '-f', '--file', '-v', '--version', '--ini', '-h', '--help'] as const;
-const GENERIC_OK_FLAGS = ['-e', '-v', '--version', '-h', '--help'] as const;
+const SQLITE_OK_FLAGS: ReadonlySet<string> = new Set(['-cmd', '--cmd', '-batch', '--batch', '-version', '--version', '-help', '--help']);
+const REDIS_OK_FLAGS: ReadonlySet<string> = new Set(['--eval', '-v', '--version', '--help']);
+const PSQL_OK_FLAGS: ReadonlySet<string> = new Set(['-c', '--command', '-f', '--file', '-V', '--version', '--help']);
+const MYSQL_OK_FLAGS: ReadonlySet<string> = new Set(['-e', '--execute', '-V', '--version', '--help']);
+const JS_RUNTIME_OK_FLAGS: ReadonlySet<string> = new Set(['-e', '--eval', '--print', '-p', '-v', '--version', '-h', '--help']);
+const RUBY_OK_FLAGS: ReadonlySet<string> = new Set(['-e', '-v', '--version', '-h', '--help']);
+const PERL_OK_FLAGS: ReadonlySet<string> = new Set(['-e', '-E', '-v', '--version', '-h', '--help']);
+const PHP_OK_FLAGS: ReadonlySet<string> = new Set(['-r', '-f', '--file', '-v', '--version', '--ini', '-h', '--help']);
+const GENERIC_OK_FLAGS: ReadonlySet<string> = new Set(['-e', '-v', '--version', '-h', '--help']);
 const MONGO_URI_PREFIX_RE = /^mongodb(?:\+srv)?:\/\//i;
 const JS_MODULE_EXT_RE = /\.(?:[cm]?js)$/i;
 
@@ -80,16 +81,12 @@ function collectNonConnDbPositionals(baseCmd: string, args: readonly string[]): 
   return pos;
 }
 
-function matchesContainerFlagOrPrefix(arg: string, exactFlags: readonly string[], allowShortPrefix = true): boolean {
+function matchesContainerFlagOrPrefix(arg: string, exactFlags: ReadonlySet<string>, allowShortPrefix = true): boolean {
   if (!arg.startsWith('-')) return false;
-  for (const flag of exactFlags) {
-    if (arg === flag) return true;
-    if (arg.length > flag.length && arg.startsWith(flag)) {
-      if (arg[flag.length] === '=') return true;
-      if (allowShortPrefix && flag.length === 2 && !flag.startsWith('--')) return true;
-    }
-  }
-  return false;
+  if (exactFlags.has(arg)) return true;
+  const eqIdx = arg.indexOf('=');
+  if (eqIdx > 1 && exactFlags.has(arg.slice(0, eqIdx))) return true;
+  return allowShortPrefix && arg.length > 2 && arg.charCodeAt(1) !== 45 && exactFlags.has(arg.slice(0, 2));
 }
 
 const EMPTY_FLAG_SET: ReadonlySet<string> = new Set();
@@ -97,7 +94,7 @@ const REDIS_OK_VALUE_FLAGS: ReadonlySet<string> = new Set([...(DB_CONN_VALUE_FLA
 
 function hasDbOkFlagBeforeDash(
   args: readonly string[],
-  okFlags: readonly string[],
+  okFlags: ReadonlySet<string>,
   valueFlags: ReadonlySet<string>,
   twoArgFlags: ReadonlySet<string>,
   normalizeLongDash = false,
@@ -289,7 +286,7 @@ function isContainerJsRuntimeNonInteractive(baseCmd: string, containerCmdArgs: r
 
 function hasContainerOkFlagBeforeDash(
   args: readonly string[],
-  okFlags: readonly string[],
+  okFlags: ReadonlySet<string>,
   valueFlags: ReadonlySet<string>,
   shortValueClusterMatcher?: (arg: string) => boolean,
 ): boolean {
@@ -342,16 +339,16 @@ export function guardContainerCommandTarget(containerCmd: string, containerCmdAr
     const preDd = ddIdx === -1 ? effectiveCmdArgs : effectiveCmdArgs.slice(0, ddIdx);
     // [INVARIANT]: -h is a numeric scrollback option (not help) for less/screen, so it must not bypass the TUI hang block.
     if (!preDd.some(a => CONTAINER_META_HELP_FLAGS.has(a) && !(a === '-h' && (baseCmd === 'less' || baseCmd === 'screen')))) {
-      console.error(`\n   💡 AGENT HINT: '${label} ${containerCmd}' launches an interactive TUI application inside the container.\n${AUTONOMOUS_HEALING_MSG}`);
-      console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${label} ${containerCmd}' launches an interactive TUI application inside the container.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      logWarn(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
       process.exit(1);
     }
     return;
   }
   if (ALL_CONTAINER_REPLS.has(baseCmd) && !isContainerCmdNonInteractive(baseCmd, effectiveCmdArgs, hasStdin)) {
-    console.error(`\n   💡 AGENT HINT: '${label} ${containerCmd}' targets an interactive shell/REPL inside the container.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Without execution flags (e.g., -c 'command') or a script file or stdin, it will hang indefinitely.`);
-    console.error(`   Please provide a command or script to execute: e.g., ${label} <target> ${containerCmd} -c 'your command'`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${label} ${containerCmd}' targets an interactive shell/REPL inside the container.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Without execution flags (e.g., -c 'command') or a script file or stdin, it will hang indefinitely.`);
+    logWarn(`   Please provide a command or script to execute: e.g., ${label} <target> ${containerCmd} -c 'your command'`);
     process.exit(1);
   }
 }

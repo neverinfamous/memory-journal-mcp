@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export interface GitEditorScope {
   cmd: string | undefined;
@@ -111,17 +112,17 @@ export function applyEditorGitHeals(scope: GitEditorScope): void {
     if (ddIdx !== -1) args.splice(ddIdx, 0, '--no-edit');
     else args.push('--no-edit');
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-edit' into 'git ${cmd}' to prevent interactive editor prompt... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if ((cmd === 'cherry-pick' || cmd === 'revert') && !hasFlagBeforeDoubleDash(args, (arg) => NO_EDIT_BYPASS_FLAGS.has(arg), flagScanStart)) {
     insertNoEditFlag(args, flagScanStart);
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git ${cmd}' may open an interactive editor. Automatically injecting '--no-edit'.... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'git ${cmd}' may open an interactive editor. Automatically injecting '--no-edit'... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if (cmd === 'branch' && hasFlagBeforeDoubleDash(args, matchesEditDescFlag, flagScanStart)) {
-    console.error(`\n   💡 AGENT HINT: 'git branch --edit-description' opens an interactive editor. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git branch --edit-description' opens an interactive editor. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
 }

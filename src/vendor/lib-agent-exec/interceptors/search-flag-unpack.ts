@@ -8,6 +8,7 @@ import {
 } from '../argv/tool-specs.js';
 import { inspectCombinedShortFlag, tokenizeArgs } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const BUNDLED_SHORT_FLAG = /^-[a-zA-Z0-9]+$/;
 const BUNDLED_LONG_FLAG = /^--[a-zA-Z0-9-]+$/;
@@ -86,6 +87,6 @@ export function unbundleSearchCommandArgs(ctx: ExecutionContext): boolean {
   if (!unbundledFlags) return false;
   ctx.args = unpackedArgs;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected bundled search flags and pattern in a single argument. Unpacking arguments... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected bundled search flags and pattern in a single argument. Unpacking arguments... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }

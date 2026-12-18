@@ -23,6 +23,7 @@ export function findCmdExeCommandSwitchIndex(args: readonly string[]): number {
 }
 
 const BATCH_CMD_EXT_RE = /\.(?:bat|cmd)$/i;
+export const WIN_BATCH_TOOLS: ReadonlySet<string> = new Set(['pnpm', 'npm', 'yarn', 'npx', 'pnpx']);
 
 export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[] {
   const switchIdx = findCmdExeCommandSwitchIndex(args);
@@ -38,7 +39,8 @@ export function formatForCmdExe(args: string[], forBatchFile?: boolean): string[
   const inlineFirst = parsed !== null ? parsed.rest : '';
   const originalCmdAndArgs = inlineFirst.length > 0 ? [inlineFirst, ...tail] : tail;
   const targetCmd = stripEdgeDoubleQuotes(originalCmdAndArgs[0] ?? '');
-  const isBatchTarget = forBatchFile ?? BATCH_CMD_EXT_RE.test(targetCmd);
+  const targetCmdBase = targetCmd.slice(Math.max(targetCmd.lastIndexOf('/'), targetCmd.lastIndexOf('\\')) + 1).toLowerCase();
+  const isBatchTarget = forBatchFile ?? (BATCH_CMD_EXT_RE.test(targetCmd) || WIN_BATCH_TOOLS.has(targetCmdBase));
   const crtJoined = originalCmdAndArgs.map(arg => {
     let crtArg = arg;
     if (/[ \t\v"]/.test(arg) || arg.length === 0) {

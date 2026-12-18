@@ -4,6 +4,7 @@ import path from 'node:path';
 import { hasUnsafeWin32PathSyntax, isPathContained, readSmallNoFollowFile } from '../path-safety.js';
 import { deleteCachedDotGitKind, getCachedDotGitKind, setCachedDotGitKind } from './git-add-broad-scan.js';
 import { STALE_INDEX_LOCK_MS } from './git-add-guards.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const MAX_DOT_GIT_FILE_BYTES = 4096;
 
@@ -164,7 +165,7 @@ export function cleanupStaleGitIndexLock(lockRoot: string): void {
   if (ageMs <= STALE_INDEX_LOCK_MS) return;
   try {
     fs.unlinkSync(lockPath);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected stale '.git/index.lock' (age: ${Math.round(ageMs / 1000)}s). Removing lock to prevent exit 128... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected stale '.git/index.lock' (age: ${Math.round(ageMs / 1000)}s). Removing lock to prevent exit 128... (Frictionless Recovery)${ANSI_RESET}`);
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT') {

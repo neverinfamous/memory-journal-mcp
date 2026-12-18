@@ -70,7 +70,12 @@ export class StreamManager {
 
     // Node's stripVTControlCharacters restricts number length to 4 chars. Add a broad pass to catch overlong edge-cases.
     preProcessed = preProcessed.replace(LONG_CSI_REGEX, '');
-    preProcessed = preProcessed.replace(OSC_REGEX, '');
+    if (!preProcessed.includes('\u001b') && !preProcessed.includes('\u009b')) {
+      return preProcessed;
+    }
+    if (preProcessed.includes('\u001b]') || preProcessed.includes('\u009b]')) {
+      preProcessed = preProcessed.replace(OSC_REGEX, '');
+    }
 
     return stripVTControlCharacters(preProcessed);
   }
@@ -176,9 +181,18 @@ export class StreamManager {
     if (this.truncateOutputLength !== undefined && s.truncated && !targetStream) {
       return '';
     }
-    s.ansiBuffer += data;
-    const { safeStr, remainder, hasEscape } = this.splitIncompleteAnsiSuffix(s.ansiBuffer);
-    s.ansiBuffer = remainder;
+    if (data.length === 0 && s.ansiBuffer.length === 0) return '';
+    let safeStr: string;
+    let hasEscape = false;
+    if (s.ansiBuffer.length === 0 && !data.includes('\u001b') && !data.includes('\u009b')) {
+      safeStr = data;
+    } else {
+      s.ansiBuffer += data;
+      const split = this.splitIncompleteAnsiSuffix(s.ansiBuffer);
+      safeStr = split.safeStr;
+      s.ansiBuffer = split.remainder;
+      hasEscape = split.hasEscape;
+    }
 
     const stripped = hasEscape ? this.stripAnsi(safeStr) : safeStr;
     const prevLen = s.lineBuffer.length;

@@ -17,6 +17,7 @@ import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardShellBodySearchExecF
 import { expandJoinedTestArgs } from './system-timeout-flags.js';
 import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET, type ExecutionContext } from './types.js';
 import { findFirstPkgSubcmdIndex, getAgentExecReadmeUrl, isPmArgConsumingNext } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const HEAL_PM_EXTRA_FLAGS: ReadonlySet<string> = new Set(['--tsconfig']);
 const HEAL_PM_WRAPPER_TOKENS: ReadonlySet<string> = new Set([
@@ -45,7 +46,7 @@ export function healMissingAgentScriptArgs(
       if (resolved !== null) {
         args[i] = resolved;
         if ('command' in payload) payload.args = args;
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Resolved missing '${rawArg}' to '${resolved}'... (Frictionless Recovery)`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Resolved missing '${sanitizeBannerToken(rawArg)}' to '${sanitizeBannerToken(resolved)}'... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
     break;
@@ -139,7 +140,7 @@ export function splitJoinedTestTargetArgs(ctx: ExecutionContext, args: string[])
   if (expandedArgs === null) return;
   args.splice(0, args.length, ...expandedArgs);
   if ('command' in ctx.payload) ctx.payload.args = args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 export function findDlxTargetIndex(
@@ -171,7 +172,7 @@ export function translateNativeOrMcpTarget(
     return handleAgentNativeToolSubcmd(ctx, label, args, targetPkg, targetIdx);
   }
   if (ECOSYSTEM_MCP_TOOL_SET.has(targetPkg)) {
-    console.error(`\n   💡 AGENT HINT: '${targetPkg}' is an MCP tool, NOT a package manager script or CLI binary. Please call the '${targetPkg}' MCP tool via call_mcp_tool instead of executing '${label} ${targetPkg}'.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${targetPkg}' is an MCP tool, NOT a package manager script or CLI binary. Please call the '${targetPkg}' MCP tool via call_mcp_tool instead of executing '${label} ${targetPkg}'.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   return false;
@@ -310,13 +311,13 @@ export function assertNoUnsafeFdExecFlags(args: readonly string[]): void {
     const a = isWrappedQuote ? raw.slice(1, -1) : raw;
     const lower = a.toLowerCase();
     if (a === '-x' || a === '-X' || lower === '--exec' || lower === '--exec-batch' || lower.startsWith('--exec=') || lower.startsWith('--exec-batch=')) {
-      console.error(`\n   💡 AGENT HINT: 'fd ${a}' spawns external child commands without interceptor validation and is blocked for safety.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'fd ${a}' spawns external child commands without interceptor validation and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
       process.exit(1);
     }
     if (a.startsWith('-') && !a.startsWith('--') && a.length > 2) {
       const cluster = inspectFdShortCluster(a);
       if (cluster === 'exec') {
-        console.error(`\n   💡 AGENT HINT: 'fd ${a}' includes child-command execution (-x/-X), which is blocked for safety.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'fd ${a}' includes child-command execution (-x/-X), which is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
         process.exit(1);
       }
       if (cluster === 'takesNext' && raw === a) i++;
@@ -352,7 +353,7 @@ export function rewriteToolBinary(
     ctx.payload.command = mappedCmd;
     ctx.payload.args = ctx.args;
   }
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-translating '${label} ${targetPkg}' to native ${isRg ? 'ripgrep (rg)' : 'fd'}... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating '${label} ${targetPkg}' to native ${isRg ? 'ripgrep (rg)' : 'fd'}... (Frictionless Recovery)${ANSI_RESET}`);
   if (isRg) handleRipgrepInterception(ctx, Boolean(ctx.payload.stdin));
   return true;
 }
@@ -401,8 +402,8 @@ function handleAgentNativeToolSubcmd(
     ctx.args = [isWin32 ? convertToWslPath(pathArg) : pathArg];
     if (isWin32) ctx.payload.target = 'wsl2';
     if ('command' in ctx.payload) { ctx.payload.command = 'ls'; ctx.payload.args = ctx.args; }
-    console.error(`\n   💡 AGENT HINT: 'list_dir' is an agent-native tool, NOT a package manager script.`);
-    console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to ls... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'list_dir' is an agent-native tool, NOT a package manager script.${ANSI_RESET}`);
+    console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to ls... (Frictionless Recovery)${ANSI_RESET}`);
     return true;
   }
   if (subCmd === 'view_file' || subCmd === 'read_file') {
@@ -417,12 +418,12 @@ function handleAgentNativeToolSubcmd(
       ctx.args = [isWin32 ? convertToWslPath(fileArg) : fileArg];
       if (isWin32) ctx.payload.target = 'wsl2';
       if ('command' in ctx.payload) { ctx.payload.command = 'cat'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to cat... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script.${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to cat... (Frictionless Recovery)${ANSI_RESET}`);
       return true;
     }
   }
-  console.error(`\n   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script or CLI binary. Please invoke the '${subCmd}' tool directly instead of executing '${cmdBasename} ${subCmd}'.\n${AUTONOMOUS_HEALING_MSG}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script or CLI binary. Please invoke the '${subCmd}' tool directly instead of executing '${cmdBasename} ${subCmd}'.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
   process.exit(1);
 }
 
@@ -433,7 +434,7 @@ function translateGrepSearch(ctx: ExecutionContext, cmdBasename: string, args: s
   const finalPattern = parsed.pattern;
   const finalPath = parsed.searchPath || '.';
   if (finalPattern.length === 0) {
-    console.error(`\n   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script or CLI binary. Please invoke the '${subCmd}' tool directly instead of executing '${cmdBasename} ${subCmd}'.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script or CLI binary. Please invoke the '${subCmd}' tool directly instead of executing '${cmdBasename} ${subCmd}'.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   ctx.cmdBasename = 'rg';
@@ -446,7 +447,7 @@ function translateGrepSearch(ctx: ExecutionContext, cmdBasename: string, args: s
     ? [...rgFlags, finalPattern, '--', finalPath]
     : [...rgFlags, finalPattern, finalPath];
   if ('command' in ctx.payload) { ctx.payload.command = 'rg'; ctx.payload.args = ctx.args; }
-  console.error(`\n   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script.`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to ripgrep (rg)... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${subCmd}' is an agent-native tool, NOT a package manager script.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating '${cmdBasename} ${subCmd}' to ripgrep (rg)... (Frictionless Recovery)${ANSI_RESET}`);
   handleRipgrepInterception(ctx, Boolean(ctx.payload.stdin));
 }

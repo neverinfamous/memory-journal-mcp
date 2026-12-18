@@ -132,6 +132,12 @@ function getOrBuildDirentMap(curParent: string, isWin: boolean, probeCache: Real
   return built;
 }
 
+function classifyLstatKind(st: fs.Stats): 'file' | 'dir' | 'symlink' {
+  if (st.isSymbolicLink()) return 'symlink';
+  if (st.isDirectory()) return 'dir';
+  return st.isFile() ? 'file' : 'symlink';
+}
+
 function lstatCached(curPath: string, probeCache: RealPathProbeCache): 'file' | 'dir' | 'symlink' | null {
   const lstats = (probeCache.lstats ??= new Map());
   const cached = lstats.get(curPath);
@@ -139,9 +145,7 @@ function lstatCached(curPath: string, probeCache: RealPathProbeCache): 'file' | 
   let kind: 'file' | 'dir' | 'symlink' | null = null;
   try {
     const st = fs.lstatSync(curPath, { throwIfNoEntry: false });
-    if (st !== undefined) {
-      kind = st.isSymbolicLink() ? 'symlink' : (st.isDirectory() ? 'dir' : (st.isFile() ? 'file' : 'symlink'));
-    }
+    if (st !== undefined) kind = classifyLstatKind(st);
   } catch {
     kind = 'symlink';
   }
@@ -362,6 +366,22 @@ export function hasUnsafeControlChars(
 /**
  * [INTENT]: Safely open an output redirect file (`0o600`, `O_NOFOLLOW`, regular file check, optional root containment).
  */
+const EXPECTED_LSTAT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
+
+/** [INTENT]: Bounded lstat helper that rejects NUL/unsafe Win32 paths and swallows expected FS probe errors. */
+export function safeLstatSync(targetPath: string): fs.Stats | undefined {
+  if (targetPath.length === 0 || targetPath.includes('\0') || hasUnsafeWin32PathSyntax(targetPath)) return undefined;
+  try {
+    return fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (typeof code !== 'string' || !EXPECTED_LSTAT_CODES.has(code)) {
+      console.error(`⚠️ FS lstat probe warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return undefined;
+  }
+}
+
 export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string): number {
   if (hasUnsafeWin32PathSyntax(outPath) || (containmentRoot !== undefined && hasUnsafeWin32PathSyntax(containmentRoot))) {
     throw new Error(`Unsafe output file path syntax: ${outPath}`);

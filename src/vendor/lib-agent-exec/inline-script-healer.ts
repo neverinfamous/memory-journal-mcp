@@ -9,6 +9,7 @@ import { healEvalCodePathHallucinations } from './path-eval-healer.js';
 import { ensureSafeTempDir, getScopedTempDirPath } from './path-safety.js';
 import { RESOLVER_IMPORT_FLAG, RESOLVER_MODULE_PATH, RESOLVER_MODULE_URL } from './resolver-flag.js';
 import { emitInterceptBanner } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 export { RESOLVER_IMPORT_FLAG };
 let resolverModuleExists: boolean | undefined;
@@ -170,7 +171,7 @@ export function healStrippedStringRawLiterals(code: string, deferredLogs?: strin
   if (healedCount === 0) return code;
 
   result += code.slice(lastCopied);
-  const banner = `\n   🛠️ AUTONOMOUS HEALING: Detected unquoted String.raw path from PowerShell backtick stripping. Restoring template literal... (Frictionless Recovery)\x1b[0m`;
+  const banner = `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected unquoted String.raw path from PowerShell backtick stripping. Restoring template literal... (Frictionless Recovery)${ANSI_RESET}`;
   if (deferredLogs !== undefined) deferredLogs.push(banner);
   else console.error(banner);
   return result;

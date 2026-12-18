@@ -27,6 +27,7 @@ import { buildSystemCommandContext, resolveInlineCommand, SHELL_NAME_SET } from 
 import { guardShellBodySearchExecFlags, hasSplitIdentifierToken, hasSubstAbutOrLineCont } from './system-eval-aliases.js';
 import { type ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const FIND_CONTAINER_TARGET_SET: ReadonlySet<string> = new Set([
   'docker', 'docker.exe', 'docker.bat',
@@ -44,7 +45,7 @@ function runFindTargetInterceptors(targetCtx: ExecutionContext, targetBase: stri
   if (targetBase === 'git' || targetBase === 'git.exe') {
     gitInterceptor(targetCtx);
     if (targetCtx.cmdBasename.toLowerCase().replace(/\.exe$/, '') !== 'git' && targetCtx.args.some(a => /(?:^|[/\\])commit(?:-journal)?\.[cm]?[jt]s$/i.test(a))) {
-      console.error(`\n   💡 AGENT HINT: 'git commit' cannot be invoked through 'find -exec'. Use the designated commit.ts wrapper directly.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' cannot be invoked through 'find -exec'. Use the designated commit.ts wrapper directly.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
       process.exit(1);
     }
   } else if (normSearch === 'rg' || normSearch === 'ripgrep') {
@@ -55,7 +56,7 @@ function runFindTargetInterceptors(targetCtx: ExecutionContext, targetBase: stri
     dockerInterceptor(targetCtx);
   } else if (targetBase === 'find' || targetBase === 'find.exe') {
     if (depth >= 8) {
-      console.error(`\n   💡 AGENT HINT: Nested 'find -exec find' exceeded maximum inspection depth (8).\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Nested 'find -exec find' exceeded maximum inspection depth (8).\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
       process.exit(1);
     }
     guardFindActions(targetCtx, depth + 1);
@@ -104,7 +105,7 @@ function dispatchFindExecTarget(
     : undefined;
   const targetBase = unwrapped !== undefined ? unwrapped.cmdBasename : subBase;
   if (unwrapped?.truncated === true || targetBase.includes('{}') || targetBase.length === 0) {
-    console.error(`\n   💡 AGENT HINT: Dynamic or overly nested 'find -exec' command target '${execCmd}' cannot be statically validated and is blocked for safety.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Dynamic or overly nested 'find -exec' command target '${sanitizeBannerToken(execCmd)}' cannot be statically validated and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
     process.exit(1);
   }
   const isPassThrough = unwrapped === undefined || (!unwrapped.wasUnwrapped && targetBase === subBase);
@@ -160,7 +161,7 @@ export function guardFindActions(ctx: ExecutionContext, depth = 0): void {
     if (a === '-fprintf') { i += 2; continue; }
     if (FIND_ONE_ARG_PREDICATES.has(a) || FIND_NEWER_XY_RE.test(a)) { i += 1; continue; }
     if (a === '-ok' || a === '-okdir') {
-      console.error(`\n   💡 AGENT HINT: 'find ${a}' prompts interactively for confirmation on every match and will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'find ${sanitizeBannerToken(a)}' prompts interactively for confirmation on every match and will hang indefinitely.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
       process.exit(1);
     }
     if ((a === '-exec' || a === '-execdir') && i + 1 < args.length) {
@@ -172,7 +173,7 @@ export function guardFindActions(ctx: ExecutionContext, depth = 0): void {
       ) endIdx++;
       const execCmd = args[i + 1];
       if (execCmd !== undefined && (execCmd.includes('{}') || FIND_EXEC_PLACEHOLDER_SET.has(execCmd))) {
-        console.error(`\n   💡 AGENT HINT: Dynamic 'find ${a}' command target '${execCmd}' cannot be statically validated and is blocked for safety.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Dynamic 'find ${sanitizeBannerToken(a)}' command target '${sanitizeBannerToken(execCmd)}' cannot be statically validated and is blocked for safety.\n   🛠️ AUTONOMOUS HEALING: Execution blocked (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
         process.exit(1);
       }
       if (execCmd !== undefined && execCmd !== ';' && execCmd !== '+') {
@@ -196,16 +197,15 @@ function hasPotentialFindAction(text: string): boolean {
   return FIND_CMD_HEAD_FAST_RE.test(text) && FIND_ACT_FLAG_FAST_RE.test(text);
 }
 
-function shouldParseFindBody(text: string, isPwsh: boolean): { hasDollarQuote: boolean; shouldParse: boolean } {
+function shouldParseFindBody(text: string, isPwsh: boolean, lineContinuationsStripped = false): { hasDollarQuote: boolean; shouldParse: boolean } {
   const hasDollarQuote = !isPwsh && (text.includes("$'") || text.includes('$"'));
   if (hasDollarQuote || hasPotentialFindAction(text)) return { hasDollarQuote, shouldParse: true };
-  const hasSplitCheck = isPwsh ? text.includes('`') : (text.includes('$') || text.includes('\\'));
+  const hasSplitCheck = text.includes('-') && (isPwsh ? text.includes('`') : (text.includes('$') || text.includes('\\')));
   const hasFastNormTrigger = hasSubstAbutOrLineCont(text, isPwsh, true)
     || (hasSplitCheck && hasSplitIdentifierToken(text, isPwsh, true) && hasPotentialFindAction(text.replace(isPwsh ? FIND_DEOBF_PWSH_RE : FIND_DEOBF_POSIX_RE, '')));
   if (!hasFastNormTrigger) return { hasDollarQuote: false, shouldParse: false };
-  const quickNorm = isPwsh
-    ? stripPwshNonDelimBacktickEscapes(stripPwshLineContinuations(text))
-    : normalizePosixParamExpansions(stripPosixLineContinuations(text));
+  const contStripped = lineContinuationsStripped ? text : (isPwsh ? stripPwshLineContinuations(text) : stripPosixLineContinuations(text));
+  const quickNorm = isPwsh ? stripPwshNonDelimBacktickEscapes(contStripped) : normalizePosixParamExpansions(contStripped);
   return { hasDollarQuote: false, shouldParse: hasPotentialFindAction(quickNorm) };
 }
 
@@ -216,8 +216,9 @@ export function guardFindCommandsInShellBody(
   _spans?: readonly { start: number; end: number }[],
   isPwsh = false,
   irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
+  lineContinuationsStripped = false,
 ): void {
-  const gate = shouldParseFindBody(rawBody, isPwsh);
+  const gate = shouldParseFindBody(rawBody, isPwsh, lineContinuationsStripped);
   if (!gate.shouldParse) return;
   const ir = typeof irOrProvider === 'function' ? irOrProvider() : (irOrProvider ?? parseShellProgram(rawBody, isPwsh ? 'pwsh' : 'posix'));
   if (!gate.hasDollarQuote && !hasPotentialFindAction(ir.normalizedBody)) return;

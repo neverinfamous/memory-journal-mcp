@@ -4,6 +4,7 @@ import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { RESOLVER_IMPORT_FLAG } from './resolver-flag.js';
 import type { ExecPayload } from './schema.js';
 import { recordAgentIssue, stripEdgeDoubleQuotes } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 
 export const DEFAULT_ENV_VARS: Record<string, string> = {
@@ -168,7 +169,8 @@ const UNSAFE_NODE_OPTION_EXACT: ReadonlySet<string> = new Set([
   '-e', '--eval', '-p', '--print', '--openssl-config',
   '--experimental-policy', '--policy-integrity', '--redirect-warnings',
   '--snapshot-blob', '--tls-keylog', '--localstorage-file', '--experimental-package-map', '--experimental-vfs',
-  '--test-global-setup', '--test-reporter', '--test-reporter-destination',
+  '--test-global-setup', '--test-reporter', '--test-reporter-destination', '--test-rerun-failures',
+  '--icu-data-dir', '--no-permission',
   '--experimental-bench', '--bench-reporter', '--bench-reporter-destination',
   '--diagnostic-dir', '--cpu-prof-dir', '--cpu-prof-name', '--heap-prof-dir', '--heap-prof-name',
   '--report-dir', '--report-directory', '--report-filename', '--trace-event-file-pattern',
@@ -214,7 +216,7 @@ function isUnsafeNodeOptionToken(tok: string): boolean {
   const eqIdx = tok.indexOf('=');
   const rawFlag = (eqIdx === -1 ? tok : tok.slice(0, eqIdx)).toLowerCase();
   const normFlag = rawFlag.startsWith('--') ? `--${rawFlag.slice(2).replaceAll('_', '-')}` : rawFlag;
-  return UNSAFE_NODE_OPTION_EXACT.has(normFlag) || normFlag.startsWith('--inspect-') || normFlag.startsWith('--watch-');
+  return UNSAFE_NODE_OPTION_EXACT.has(normFlag) || normFlag.startsWith('--inspect-') || normFlag.startsWith('--watch-') || normFlag.startsWith('--allow-');
 }
 
 export function hasUnsafeNodeOptions(val: string, allowedExactToken?: string): boolean {
@@ -234,13 +236,64 @@ export function hasUnsafeNodeOptions(val: string, allowedExactToken?: string): b
   return false;
 }
 
+function applyPayloadEnvOverrides(
+  payloadEnv: Record<string, string | number | boolean | undefined>,
+  env: Record<string, string | undefined>,
+  upperKeysMap: Map<string, string> | undefined,
+  isWin: boolean,
+  setEnv: (key: string, value: string | undefined, preUpper?: string) => string,
+): void {
+  for (const key in payloadEnv) {
+    if (!Object.hasOwn(payloadEnv, key)) continue;
+    const value = payloadEnv[key];
+    const upper = key.toUpperCase();
+    if (IMMUTABLE_ENV_OVERRIDES.has(upper) || isBlockedPayloadEnvKey(upper)) {
+      const label = IMMUTABLE_ENV_OVERRIDES.has(upper) ? 'immutable to prevent hanging' : 'protected';
+      recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to override ${label} env var: ${key}`, { envVar: key });
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: The environment variable '${key}' is ${label} and cannot be overridden.${ANSI_RESET}`);
+      continue;
+    }
+
+    const actualKey = upperKeysMap === undefined ? key : (upperKeysMap.get(upper) || key);
+    if (value === undefined) {
+      delete env[actualKey];
+      continue;
+    }
+    const valStr = String(value);
+    const isNodeOpts = isWin ? upper === 'NODE_OPTIONS' : actualKey === 'NODE_OPTIONS';
+    const isPath = isWin ? upper === 'PATH' : actualKey === 'PATH';
+
+    if (isNodeOpts && hasUnsafeNodeOptions(valStr)) {
+      recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to inject unsafe NODE_OPTIONS loader flag`, { envVar: key });
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Unsafe NODE_OPTIONS loader flags (--require/-r/--import/--loader/-e/-p) cannot be set via payload.env.${ANSI_RESET}`);
+      continue;
+    }
+    if (isNodeOpts && env[actualKey] && valStr) {
+      setEnv(actualKey, `${env[actualKey]} ${valStr}`, upper);
+    } else if (isPath) {
+      const sanitizedPath = isWin
+        ? valStr.split(path.delimiter).filter(s => { const clean = stripEdgeDoubleQuotes(s.trim()); return clean.length > 0 && !hasUnsafeWin32PathSyntax(clean); }).join(path.delimiter)
+        : valStr;
+      if (sanitizedPath.length === 0) continue;
+      if (env[actualKey]) setEnv(actualKey, `${sanitizedPath}${path.delimiter}${env[actualKey]}`, upper);
+      else setEnv(actualKey, sanitizedPath, upper);
+    } else {
+      setEnv(actualKey, valStr, upper);
+    }
+  }
+}
+
+const DEFAULT_ENV_UPPER_SET: ReadonlySet<string> = new Set(DEFAULT_ENV_ENTRIES.map(([, , upper]) => upper));
+
 export function buildEnvironmentWithIndex(
   payloadEnv?: Record<string, string | number | boolean | undefined>,
+  needUpperIndex = true,
 ): BuiltEnvironmentWithIndex {
   const env: Record<string, string | undefined> = {};
   Object.setPrototypeOf(env, null);
   const isWin = process.platform === 'win32';
-  const upperKeysMap = isWin ? new Map<string, string>() : undefined;
+  const upperKeysMap = isWin && (needUpperIndex || payloadEnv !== undefined) ? new Map<string, string>() : undefined;
+  let hasDefaultCollision = false;
 
   const setEnv = (key: string, value: string | undefined, preUpper?: string): string => {
     if (upperKeysMap === undefined) {
@@ -254,85 +307,64 @@ export function buildEnvironmentWithIndex(
     if (cached === undefined) upperKeysMap.set(upper, actualKey);
     return actualKey;
   };
-  
-  for (const key in process.env) {
-    if (!Object.hasOwn(process.env, key)) continue;
-    const value = process.env[key];
+
+  for (const [key, value] of Object.entries(process.env)) {
     // [INTENT]: Strip the host dummy GITHUB_TOKEN so native `git` and `gh` fall back to the user's keychain.
     const upper = key.toUpperCase();
     if (upper === 'GITHUB_TOKEN' && value === 'github_pat_antigravitydummytoken') {
       continue;
     }
+    if (!hasDefaultCollision && DEFAULT_ENV_UPPER_SET.has(upper)) {
+      hasDefaultCollision = true;
+    }
     setEnv(key, value, upper);
   }
 
-  for (const [key, value, upper] of DEFAULT_ENV_ENTRIES) {
-    setEnv(key, value, upper);
+  if (!hasDefaultCollision) {
+    Object.assign(env, DEFAULT_ENV_VARS);
+    if (upperKeysMap !== undefined && (needUpperIndex || payloadEnv !== undefined)) {
+      for (const [key, , upper] of DEFAULT_ENV_ENTRIES) {
+        if (!upperKeysMap.has(upper)) upperKeysMap.set(upper, key);
+      }
+    }
+  } else {
+    for (const [key, value, upper] of DEFAULT_ENV_ENTRIES) {
+      setEnv(key, value, upper);
+    }
   }
 
   if (payloadEnv) {
-    for (const key in payloadEnv) {
-      if (!Object.hasOwn(payloadEnv, key)) continue;
-      const value = payloadEnv[key];
-      const upper = key.toUpperCase();
-      if (IMMUTABLE_ENV_OVERRIDES.has(upper) || isBlockedPayloadEnvKey(upper)) {
-        const label = IMMUTABLE_ENV_OVERRIDES.has(upper) ? 'immutable to prevent hanging' : 'protected';
-        recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to override ${label} env var: ${key}`, { envVar: key });
-        console.error(`\n   💡 AGENT HINT: The environment variable '${key}' is ${label} and cannot be overridden.`);
-        continue;
-      }
-
-      const actualKey = upperKeysMap === undefined ? key : (upperKeysMap.get(upper) || key);
-      if (value === undefined) {
-        delete env[actualKey];
-        continue;
-      }
-      const valStr = String(value);
-      const isNodeOpts = isWin ? upper === 'NODE_OPTIONS' : actualKey === 'NODE_OPTIONS';
-      const isPath = isWin ? upper === 'PATH' : actualKey === 'PATH';
-
-      if (isNodeOpts && hasUnsafeNodeOptions(valStr)) {
-        recordAgentIssue('IMMUTABLE_ENV_OVERRIDE', `Agent attempted to inject unsafe NODE_OPTIONS loader flag`, { envVar: key });
-        console.error(`\n   💡 AGENT HINT: Unsafe NODE_OPTIONS loader flags (--require/-r/--import/--loader/-e/-p) cannot be set via payload.env.`);
-        continue;
-      }
-      if (isNodeOpts && env[actualKey] && valStr) {
-        setEnv(actualKey, `${env[actualKey]} ${valStr}`, upper);
-      } else if (isPath) {
-        const sanitizedPath = isWin
-          ? valStr.split(path.delimiter).filter(s => { const clean = stripEdgeDoubleQuotes(s.trim()); return clean.length > 0 && !hasUnsafeWin32PathSyntax(clean); }).join(path.delimiter)
-          : valStr;
-        if (sanitizedPath.length === 0) continue;
-        if (env[actualKey]) setEnv(actualKey, `${sanitizedPath}${path.delimiter}${env[actualKey]}`, upper);
-        else setEnv(actualKey, sanitizedPath, upper);
-      } else {
-        setEnv(actualKey, valStr, upper);
-      }
-    }
+    applyPayloadEnvOverrides(payloadEnv, env, upperKeysMap, isWin, setEnv);
   }
 
   return { env, upperKeysMap };
 }
 
 export function buildEnvironment(payloadEnv?: Record<string, string | number | boolean | undefined>): Record<string, string | undefined> {
-  return buildEnvironmentWithIndex(payloadEnv).env;
+  return buildEnvironmentWithIndex(payloadEnv, false).env;
 }
 
 export function mergeFinalEnvironment(
   payloadEnv: ExecPayload['env'],
   envOverrides: Record<string, string> | undefined,
 ): Record<string, string | undefined> {
-  const { env: finalEnv, upperKeysMap: upperKeyMap } = buildEnvironmentWithIndex(payloadEnv);
+  const { env: finalEnv, upperKeysMap: upperKeyMap } = buildEnvironmentWithIndex(payloadEnv, true);
   if (!envOverrides) return finalEnv;
 
   const isWin = process.platform === 'win32';
-  const explicitKeys = new Set<string>();
-  if (payloadEnv !== undefined) {
-    for (const k in payloadEnv) {
-      if (!Object.hasOwn(payloadEnv, k)) continue;
-      if (payloadEnv[k] !== undefined) explicitKeys.add(isWin ? k.toUpperCase() : k);
+  let explicitKeys: Set<string> | undefined;
+  const getExplicitKeys = (): Set<string> => {
+    if (explicitKeys !== undefined) return explicitKeys;
+    const keys = new Set<string>();
+    if (payloadEnv !== undefined) {
+      for (const k in payloadEnv) {
+        if (!Object.hasOwn(payloadEnv, k)) continue;
+        if (payloadEnv[k] !== undefined) keys.add(isWin ? k.toUpperCase() : k);
+      }
     }
-  }
+    explicitKeys = keys;
+    return keys;
+  };
 
   for (const k in envOverrides) {
     if (!Object.hasOwn(envOverrides, k)) continue;
@@ -346,7 +378,7 @@ export function mergeFinalEnvironment(
       continue;
     }
     const normalized = isWin ? upper : k;
-    const isExplicitPayload = explicitKeys.has(normalized) && !IMMUTABLE_ENV_OVERRIDES.has(upper);
+    const isExplicitPayload = payloadEnv !== undefined && !IMMUTABLE_ENV_OVERRIDES.has(upper) && getExplicitKeys().has(normalized);
     if (isExplicitPayload && upper !== 'NODE_OPTIONS' && upper !== 'NODE_PATH' && !upper.startsWith('AGENT_EXEC_')) {
       continue;
     }

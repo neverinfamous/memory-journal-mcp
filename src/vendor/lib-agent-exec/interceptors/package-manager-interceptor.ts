@@ -15,6 +15,7 @@ import {
 import { PNPM_SHELL_MODE_FLAGS, guardPmCallFlagValues, guardShellBodySearchExecFlags } from './system-eval-aliases.js';
 import { nestedAgentExec } from './system-timeout-flags.js';
 import { PKG_VALUE_FLAGS, isPmArgConsumingNext } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const CORE_JS_PM_CMDS = new Set(['npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bun', 'bun.cmd', 'bun.exe']);
 const RUNNER_CMDS = new Set(['npx', 'npx.cmd', 'npx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe', 'bunx', 'bunx.cmd', 'bunx.exe']);
@@ -112,23 +113,23 @@ function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, arg
     if (!hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, '-y', '--yes')) {
       args.unshift('-y');
       syncPmPayloadArgs(ctx, args);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into apt/apt-get command to prevent prompt hanging.... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into apt/apt-get command to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
     }
     return;
   }
   if (cmdBasename === 'apk') {
     const ddIdx = args.indexOf('--');
     if (hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, 'add', 'del')) {
-      ensureSystemPreDashFlag(ctx, args, ddIdx, '--no-interactive', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-interactive' into apk command.... (Frictionless Recovery)`);
+      ensureSystemPreDashFlag(ctx, args, ddIdx, '--no-interactive', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-interactive' into apk command... (Frictionless Recovery)${ANSI_RESET}`);
     }
     return;
   }
   if (cmdBasename === 'pacman' || cmdBasename === 'pacman.exe') {
-    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '--noconfirm', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--noconfirm' into pacman command.... (Frictionless Recovery)`);
+    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '--noconfirm', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '--noconfirm' into pacman command... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if (cmdBasename === 'yum' || cmdBasename === 'dnf') {
-    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '-y', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command.... (Frictionless Recovery)`);
+    ensureSystemPreDashFlag(ctx, args, args.indexOf('--'), '-y', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if (CONDA_CLI_SET.has(cmdBasename)) {
@@ -136,7 +137,7 @@ function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, arg
     if (!hasPreDashArg(args, ddIdx === -1 ? args.length : ddIdx, '-y', '--yes')) {
       const subCmd = getCorePmPositionals(cmdBasename, args).positionals[0];
       if (subCmd !== undefined && CONDA_INTERACTIVE_SUBCMDS.has(subCmd)) {
-        ensureSystemPreDashFlag(ctx, args, ddIdx, '-y', `\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
+        ensureSystemPreDashFlag(ctx, args, ddIdx, '-y', `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
     return;
@@ -150,7 +151,7 @@ function applySystemPackageFlags(ctx: ExecutionContext, cmdBasename: string, arg
     if (findPipSubcommand(pipArgs) === 'uninstall' && !hasPreDashArg(pipArgs, pipDdIdx === -1 ? pipArgs.length : pipDdIdx, '-y', '--yes')) {
       pushFlagBeforeDoubleDash(args, '-y');
       syncPmPayloadArgs(ctx, args);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into pip uninstall to prevent prompt hanging.... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into pip uninstall to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
 }
@@ -211,6 +212,18 @@ function hasTestRunnerInvocation(subCmd: string | undefined, nonFlagArgs: readon
   return (subCmd === 'exec' || subCmd === 'run') && nonFlagArgs[1] !== undefined && TEST_RUNNER_ARG_RE.test(nonFlagArgs[1]);
 }
 
+function resolveInitialCorePmPositionals(
+  rawCmd: string, args: readonly string[], isYarn: boolean, isPnpm: boolean, origIsBun: boolean,
+  rewrittenNonFlagArgs: readonly string[], rewrittenFirstPosIdx: number, argsMutated: boolean,
+): { positionals: readonly string[]; firstPosIdx: number } {
+  if (!rawCmd.startsWith('npm') && !isYarn && !isPnpm) return getCorePmPositionals(rawCmd, args, origIsBun);
+  if (!argsMutated) return { positionals: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx };
+  const rewrittenCmd = rewrittenFirstPosIdx >= 0 ? args[rewrittenFirstPosIdx] : undefined;
+  return rewrittenNonFlagArgs.length > 0 && rewrittenCmd !== undefined
+    ? { positionals: [rewrittenCmd, ...rewrittenNonFlagArgs.slice(1)], firstPosIdx: rewrittenFirstPosIdx }
+    : getCorePmPositionals(rawCmd, args, origIsBun);
+}
+
 function handleCoreJsPm(
   ctx: ExecutionContext,
   rawCmd: string,
@@ -225,9 +238,7 @@ function handleCoreJsPm(
 
   const origIsBun = !(rawCmd.startsWith('npm') || isYarn || isPnpm) && cmdBasename.startsWith('bun');
   const isYarnOrPnpm = isYarn || isPnpm || cmdBasename.includes('yarn') || cmdBasename.includes('pnpm') || cmdBasename.startsWith('bun');
-  const { positionals: initialPositionals, firstPosIdx } = (!argsMutated && (rawCmd.startsWith('npm') || isYarn || isPnpm))
-    ? { positionals: rewrittenNonFlagArgs, firstPosIdx: rewrittenFirstPosIdx }
-    : getCorePmPositionals(rawCmd, args, origIsBun);
+  const { positionals: initialPositionals, firstPosIdx } = resolveInitialCorePmPositionals(rawCmd, args, isYarn, isPnpm, origIsBun, rewrittenNonFlagArgs, rewrittenFirstPosIdx, argsMutated);
   stripScopedInteractiveFlags(args, cmdBasename, isYarnOrPnpm, ctx, initialPositionals);
 
   const nonFlagArgs = initialPositionals;
@@ -236,7 +247,7 @@ function handleCoreJsPm(
   if (translateNativeOrDlxTool(ctx, cmdBasename, args, subCmd, targetIdx !== -1 ? targetIdx : undefined)) return;
 
   if (subCmd === 'upgrade-interactive') {
-    console.error(`\n   💡 AGENT HINT: 'yarn upgrade-interactive' is a TUI tool and will hang. Use 'yarn upgrade' instead.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'yarn upgrade-interactive' is a TUI tool and will hang. Use 'yarn upgrade' instead.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   if (
@@ -249,7 +260,7 @@ function handleCoreJsPm(
     if (!hasPreDashArg(args, limit, '-y', '--yes')) {
       insertFlagAtLimit(args, ddIdx, '-y');
       syncPmPayloadArgs(ctx, args);
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging.... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} ${subCmd} command to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
     }
   } else if (subCmd !== undefined && PM_INSTALL_UPGRADE_SET.has(subCmd) && cmdBasename.startsWith('npm')) {
     let ddIdx = args.indexOf('--');
@@ -265,7 +276,7 @@ function handleCoreJsPm(
     const envObj = ctx.payload.env;
     const hasPublishToken = Boolean(envObj?.['NPM_TOKEN'] || envObj?.['NODE_AUTH_TOKEN'] || process.env['NPM_TOKEN'] || process.env['NODE_AUTH_TOKEN']);
     if (!(subCmd === 'publish' && hasPublishToken)) {
-      console.error(`\n   💡 AGENT HINT: '${cmdBasename} ${subCmd}' may be highly interactive (e.g., OTP prompts, auth) and will hang. Please configure token-based authentication non-interactively.\n${AUTONOMOUS_HEALING_MSG}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmdBasename} ${subCmd}' may be highly interactive (e.g., OTP prompts, auth) and will hang. Please configure token-based authentication non-interactively.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
       process.exit(1);
     }
   }
@@ -405,7 +416,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
     const resolvedHostDir = preResolvedHostDir ?? toHostFsPathIfWin32(resolvePackageProjectDir(args, projectDir, ctx.cmdBasename));
     rewriteTsxInvocation(ctx, 'tsx', args, tsxStartIdx, resolvedHostDir);
     applyPackageManagerTimeouts(ctx, ctx.cmdBasename, args, false, 'tsx', 'exec', resolvedHostDir);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'npx tsx' to 'pnpm exec tsx' to prevent interactive installation prompts... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'npx tsx' to 'pnpm exec tsx' to prevent interactive installation prompts... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   ctx.envOverrides['CI'] = '1';
@@ -421,7 +432,7 @@ function handleRunnerPm(ctx: ExecutionContext, cmdBasename: string, args: string
     if (!hasYes) {
       args.unshift('-y');
       if ('command' in ctx.payload) ctx.payload.args = args;
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command to prevent installation prompts from hanging.... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-y' into ${cmdBasename} command to prevent installation prompts from hanging... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
 }
@@ -449,7 +460,7 @@ function scanJsPmArgHints(args: readonly string[]): { hasLeadingFlag: boolean; h
     if (!hasAgentExec && PM_AGENT_EXEC_RE.test(a)) hasAgentExec = true;
     if (!hasAgentsScript && a.includes('.agents')) hasAgentsScript = true;
     if (!hasCommit && PM_COMMIT_HINT_RE.test(a)) hasCommit = true;
-    if (!hasHelpOrVer && (a === 'help' || a.startsWith('-h') || a.startsWith('--help') || a.startsWith('-v') || a.startsWith('-V') || a.startsWith('--version'))) hasHelpOrVer = true;
+    if (!hasHelpOrVer && (a === 'help' || (a.charCodeAt(0) === 45 && (a.startsWith('-h') || a.startsWith('--help') || a.startsWith('-v') || a.startsWith('-V') || a.startsWith('--version'))))) hasHelpOrVer = true;
   }
   return { hasLeadingFlag, hasAgentExec, hasAgentsScript, hasCommit, hasHelpOrVer };
 }

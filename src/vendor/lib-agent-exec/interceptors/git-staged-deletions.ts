@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 import {
   PATHSPEC_FROM_FILE_RE,
   extractGitDirWorkTreeFlags,
@@ -150,7 +151,7 @@ export function healGitRmStagedDeletions(ctx: ExecutionContext, gitCwd: string, 
   if (paths.length > 0 && findAlreadyStagedGitDeletions(gitCwd, paths, gitOverrideFlags, ctx.payload.env).size > 0) {
     ctx.args.splice(rmIdx + 1, 0, '--ignore-unmatch');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Injecting '--ignore-unmatch' into 'git rm' for already-staged deletion(s)... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Injecting '--ignore-unmatch' into 'git rm' for already-staged deletion(s)... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -201,12 +202,12 @@ export function healGitAddStagedDeletions(
       if (item !== undefined) ctx.args.splice(item.argIndex, 1);
     }
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Omitting already-staged deletion(s) from 'git add' pathspecs to prevent exit 128... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Omitting already-staged deletion(s) from 'git add' pathspecs to prevent exit 128... (Frictionless Recovery)${ANSI_RESET}`);
     return false;
   }
   const prefixFlags = ctx.args.slice(0, addIdx);
   ctx.args.splice(0, ctx.args.length, ...prefixFlags, 'ls-files', '--stage', '--', ...stagedDeleted.map(s => s.value));
   syncGitPayloadArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Pathspec(s) passed to 'git add' are already staged as deleted; treating as idempotent no-op to prevent exit 128... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Pathspec(s) passed to 'git add' are already staged as deleted; treating as idempotent no-op to prevent exit 128... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }

@@ -8,6 +8,7 @@ import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from '../path-safety.
 import { buildNonCodeSpans, isIndexInSpans } from '../quote-spans.js';
 import { type ShellProgramIR, parseShellProgram } from '../shell-ir/shell-parser.js';
 import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const NETWORK_ALIAS_SET: ReadonlySet<string> = new Set(['curl', 'wget', 'invoke-webrequest', 'iwr']);
 const SHELL_INTERPRETER_SET: ReadonlySet<string> = new Set([
@@ -34,7 +35,7 @@ function routeNetworkCommandString(payload: ExecPayload): void {
   const firstTokenBase = path.basename(firstToken).replace(/\.exe$/, '');
   if (!NETWORK_ALIAS_SET.has(firstTokenBase) || firstToken.endsWith('.exe') || payload.target === 'wsl2') return;
   payload.target = 'wsl2';
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Network request command '${firstToken}' detected in command string. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Network request command '${firstToken}' detected in command string. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 type PayloadSpans = NonNullable<Parameters<typeof isJavaScriptOrTypeScriptCode>[1]>;
@@ -407,7 +408,7 @@ function switchShellToolTarget(payload: ExecPayload, scriptContent: string, clas
   if (payload.interpreter === undefined || payload.interpreter.length === 0 || WINDOWS_INTERPRETER_SET.has(normalizeInterpreterBase(payload.interpreter))) {
     payload.interpreter = 'bash';
   }
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Shell command/script using '${detected}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Shell command/script using '${detected}' detected. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 const CODE_INTERPRETERS: ReadonlySet<string> = new Set(['node', 'nodejs', 'bun', 'tsx', 'ts-node', 'js', 'ts', 'javascript', 'typescript', 'python', 'python3', 'py']);

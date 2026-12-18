@@ -63,8 +63,19 @@ function matchesLongPrefix(flag: string, full: string, minPrefix: string): boole
   return flag.startsWith(minPrefix) && full.startsWith(flag);
 }
 
+const LONG_VALUE_OPTIONS_BY_PREFIX = new Map<string, typeof LONG_VALUE_OPTIONS[number][]>();
+for (const spec of LONG_VALUE_OPTIONS) {
+  const key = spec.full.slice(0, 3);
+  const bucket = LONG_VALUE_OPTIONS_BY_PREFIX.get(key);
+  if (bucket !== undefined) bucket.push(spec);
+  else LONG_VALUE_OPTIONS_BY_PREFIX.set(key, [spec]);
+}
+
 function resolveLongValueFlag(flag: string): string | null {
-  for (const spec of LONG_VALUE_OPTIONS) {
+  if (flag.length < 3) return null;
+  const bucket = LONG_VALUE_OPTIONS_BY_PREFIX.get(flag.slice(0, 3));
+  if (bucket === undefined) return null;
+  for (const spec of bucket) {
     if (matchesLongPrefix(flag, spec.full, spec.minPrefix)) {
       return spec.full;
     }
@@ -277,6 +288,14 @@ export function parseGitCommitArgs(args: readonly string[]): ParsedGitCommitArgs
     }
     if (arg === '--') {
       pastDoubleDash = true;
+      continue;
+    }
+    if (!arg.startsWith('--')) {
+      if (arg.startsWith('-') && arg.length > 1) {
+        i = parseShortCluster(arg, args, i, state);
+      } else {
+        state.pathspecs.push(arg);
+      }
       continue;
     }
     if (isLongInteractiveOrPatchFlag(arg)) {

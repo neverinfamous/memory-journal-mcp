@@ -26,6 +26,7 @@ import {
 } from './git-history-probes.js';
 import { parseRewritableGitStatus, rewriteGitStatus } from './git-status-rewrite.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const HISTORY_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -230,7 +231,7 @@ function injectDiffPathSeparator(
   }
   ctx.args.splice(insertAt, 0, '--');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '--' before file path in 'git ${cmd}' to prevent ambiguous argument error... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 interface PrewarmCandidateResult {
@@ -310,6 +311,53 @@ function shouldLeaveNativeCollected(cmd: string, subcmdIdx: number, collected: P
   return false;
 }
 
+function createHistoryPathProbes(targetCwd: string, cwd: string, isWsl2: boolean, explicitCwd: string | undefined): {
+  knownPath: (argStr: string) => boolean;
+  existingPath: (argStr: string) => boolean;
+  prewarmKnownPaths: (candidates: readonly string[]) => void;
+} {
+  let cachedEnvInitialized = false;
+  let hostTargetCwd = '';
+  let hostCwd = '';
+  let targetSafe = false;
+  let allowCwdFallback = false;
+  let fallbackCwd: string | undefined;
+  const ensureHostEnv = (): void => {
+    if (cachedEnvInitialized) return;
+    cachedEnvInitialized = true;
+    hostTargetCwd = toHostDir(targetCwd);
+    hostCwd = toHostDir(cwd);
+    targetSafe = !hasUnsafeWin32PathSyntax(hostTargetCwd);
+    allowCwdFallback = !isWsl2 && explicitCwd === undefined;
+    fallbackCwd = allowCwdFallback && normalizeWinKey(hostCwd) !== normalizeWinKey(hostTargetCwd) && !hasUnsafeWin32PathSyntax(hostCwd) ? hostCwd : undefined;
+  };
+  let probeCwdChecked = false;
+  let probeCwdVal: string | undefined;
+  const getProbeCwd = (): string | undefined => {
+    if (probeCwdChecked) return probeCwdVal;
+    probeCwdChecked = true;
+    ensureHostEnv();
+    return (probeCwdVal = isExistingDir(hostTargetCwd) ? hostTargetCwd : (allowCwdFallback && isExistingDir(hostCwd) ? hostCwd : undefined));
+  };
+  let knownPathCache: Map<string, boolean> | undefined;
+  let existingPathCache: Map<string, boolean> | undefined;
+  const getCache = (): Map<string, boolean> => (knownPathCache ??= new Map<string, boolean>());
+  const getExistingCache = (): Map<string, boolean> => (existingPathCache ??= new Map<string, boolean>());
+  const knownPath = (argStr: string): boolean => {
+    const cache = getCache();
+    let resolved = cache.get(argStr);
+    if (resolved === undefined) { ensureHostEnv(); resolved = isKnownGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache()); cache.set(argStr, resolved); }
+    return resolved;
+  };
+  const existingPath = (argStr: string): boolean => { ensureHostEnv(); return isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getExistingCache()); };
+  const prewarmKnownPaths = (candidates: readonly string[]): void => {
+    if (knownPathCache !== undefined && candidates.every((c) => knownPathCache?.has(c) === true)) return;
+    ensureHostEnv();
+    prewarmGitPathCache(candidates, getCache(), hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache());
+  };
+  return { knownPath, existingPath, prewarmKnownPaths };
+}
+
 export function rewriteGitInspection(
   ctx: ExecutionContext, args: string[], cmd: string, targetCwd: string, rawCwd: string, explicitCwd: string | undefined, preSubcmdIdx?: number,
 ): void {
@@ -328,34 +376,11 @@ export function rewriteGitInspection(
   const isWsl2 = ctx.payload.target === 'wsl2';
   let ddIdx = -1;
   if (isWsl2) {
-    if (!PATH_SEP_CMD_SET.has(cmd) || (IS_WIN32 && targetCwd.startsWith('/') && !HISTORY_MNT_PATH_RE.test(targetCwd))) return;
+    if (!PATH_SEP_CMD_SET.has(cmd) || (IS_WIN32 && ((targetCwd.startsWith('/') && !HISTORY_MNT_PATH_RE.test(targetCwd)) || targetCwd === '~' || targetCwd.startsWith('~/')))) return;
     ddIdx = findGitDoubleDashIndex(args, subcmdIdx === -1 ? 0 : subcmdIdx + 1, cmd);
     if (ddIdx !== -1) return;
   }
-  const hostTargetCwd = toHostDir(targetCwd);
-  const hostCwd = toHostDir(cwd);
-  const targetSafe = !hasUnsafeWin32PathSyntax(hostTargetCwd);
-  const allowCwdFallback = !isWsl2 && explicitCwd === undefined;
-  const fallbackCwd = allowCwdFallback && normalizeWinKey(hostCwd) !== normalizeWinKey(hostTargetCwd) && !hasUnsafeWin32PathSyntax(hostCwd) ? hostCwd : undefined;
-  let probeCwdChecked = false;
-  let probeCwdVal: string | undefined;
-  const getProbeCwd = (): string | undefined => {
-    if (probeCwdChecked) return probeCwdVal;
-    probeCwdChecked = true;
-    return (probeCwdVal = isExistingDir(hostTargetCwd) ? hostTargetCwd : (allowCwdFallback && isExistingDir(hostCwd) ? hostCwd : undefined));
-  };
-  let knownPathCache: Map<string, boolean> | undefined;
-  let existingPathCache: Map<string, boolean> | undefined;
-  const getCache = (): Map<string, boolean> => (knownPathCache ??= new Map<string, boolean>());
-  const getExistingCache = (): Map<string, boolean> => (existingPathCache ??= new Map<string, boolean>());
-  const knownPath = (argStr: string): boolean => {
-    const cache = getCache();
-    let resolved = cache.get(argStr);
-    if (resolved === undefined) { resolved = isKnownGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache()); cache.set(argStr, resolved); }
-    return resolved;
-  };
-  const existingPath = (argStr: string): boolean => isExistingGitPath(argStr, hostTargetCwd, targetSafe, fallbackCwd, getExistingCache());
-  const prewarmKnownPaths = (candidates: readonly string[]): void => prewarmGitPathCache(candidates, getCache(), hostTargetCwd, targetSafe, fallbackCwd, getProbeCwd, getExistingCache());
+  const { knownPath, existingPath, prewarmKnownPaths } = createHistoryPathProbes(targetCwd, cwd, isWsl2, explicitCwd);
   let leaveNative = isWsl2;
   if (!leaveNative && HISTORY_RANGE_CMD_SET.has(cmd)) {
     const collected = collectPrewarmHistoryCandidates(cmd, args, subcmdIdx);
@@ -380,5 +405,5 @@ export function rewriteGitInspection(
     else ctx.args.push('--path', forwarded.pathArg);
   }
   syncGitCommandPayload(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${cmd}' to '${scriptCandidate}' to prevent text dumps... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git ${cmd}' to '${scriptCandidate}' to prevent text dumps... (Frictionless Recovery)${ANSI_RESET}`);
 }

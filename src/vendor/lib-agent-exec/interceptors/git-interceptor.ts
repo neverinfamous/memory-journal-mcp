@@ -12,6 +12,7 @@ import {
 import { GIT_BOOLEAN_M_CMDS, applyEarlyGitGuards, applyEditorGitHeals, applyInteractiveGitBlocks, isDangerousTransportOrExecArg } from './git-guards.js';
 import { syncGitPayloadArgs } from './git-add-guards.js';
 import { healGitLineRangeArgs } from './git-history-args.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { assertValidGitConfigVal, extractCloneInlineConfig };
 
@@ -173,7 +174,7 @@ function scanGitPrefixAndHelp(args: readonly string[]): GitPrefixScan {
     }
     // [INVARIANT]: Bare `git --exec-path` (no subcommand) prints the path safely; `--exec-path=<dir>` or subcommand overrides are blocked.
     if (a.startsWith('--exec-path=') || (a === '--exec-path' && (hasNonFlagCache ??= hasAnyNonFlagGitToken(args, i)))) {
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe git '${sanitizeGitDiagLabel(a)}' binary-directory override.`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked unsafe git '${sanitizeGitDiagLabel(a)}' binary-directory override.${ANSI_RESET}`);
       process.exit(1);
     }
     if (rawTok === '-C' || (rawTok.startsWith('-C') && rawTok.length > 2)) hasCFlag = true;
@@ -337,7 +338,7 @@ export function gitInterceptor(ctx: ExecutionContext): void {
   if (prefix.benignNoPagerSpans !== undefined) {
     removedNoPagerTokens = stripBenignNoPagerSpans(args, prefix.benignNoPagerSpans);
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripping redundant '-c core.pager' (non-interactive paging is already enforced). Proceeding seamlessly... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripping redundant '-c core.pager' (non-interactive paging is already enforced). Proceeding seamlessly... (Frictionless Recovery)${ANSI_RESET}`);
   }
 
   const baseCwdCandidate = ctx.payload.cwd !== undefined && ctx.payload.cwd.length > 0
@@ -370,7 +371,7 @@ export function gitInterceptor(ctx: ExecutionContext): void {
     && healGitLineRangeArgs(args, gitSubCmd, subcmdIdx)
   ) {
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Normalizing PowerShell space-separated 'git ${gitSubCmd} -L' line range to comma-separated syntax... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Normalizing PowerShell space-separated 'git ${gitSubCmd} -L' line range to comma-separated syntax... (Frictionless Recovery)${ANSI_RESET}`);
   }
   const scope = { cmd: gitSubCmd, ...(subcmdIdx !== -1 ? { subcmdIdx } : {}), args, ctx, targetCwd, rawCwd, explicitCwd };
   // [INVARIANT]: applyEarlyGitGuards must precede --no-pager injection (rewrites may switch cmdBasename to bun); unshifting --no-pager must increment scope.subcmdIdx.

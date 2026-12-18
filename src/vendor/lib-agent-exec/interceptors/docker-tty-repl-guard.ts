@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { guardContainerCommandTarget, isContainerCmdNonInteractive } from './container-repl-classifier.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 export { guardContainerCommandTarget, isContainerCmdNonInteractive };
 
@@ -129,9 +130,9 @@ export function stripDockerTtyFlags(
   args.length = 0;
   args.push(...newArgs);
   onSync?.();
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: You attempted to run a Docker command with a TTY flag. Because 'agent-exec.ts' uses \`shell: false\` and pipes stdio, TTY allocation is NOT supported. Automatically stripping TTY flags (-t, --tty) to prevent process hanging... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: You attempted to run a Docker command with a TTY flag. Because 'agent-exec.ts' uses \`shell: false\` and pipes stdio, TTY allocation is NOT supported. Automatically stripping TTY flags (-t, --tty) to prevent process hanging... (Frictionless Recovery)${ANSI_RESET}`);
   if (!hasStdin) {
-    console.error(`   Also stripping interactive flags (-i, --interactive) since no stdin payload was provided.`);
+    logWarn(`   Also stripping interactive flags (-i, --interactive) since no stdin payload was provided.`);
   }
 }
 
@@ -221,7 +222,7 @@ export function guardDockerTtyAndRepl(
     if (targetIndex !== -1 && !hasComposeNoTtyBeforeService(args, targetIndex)) {
       args.splice(targetIndex + 1, 0, '-T');
       if (payload.type === 'command') payload.args = args;
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-T' into docker compose ${targetCmd} to forcefully disable TTY allocation... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-T' into docker compose ${targetCmd} to forcefully disable TTY allocation... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
 

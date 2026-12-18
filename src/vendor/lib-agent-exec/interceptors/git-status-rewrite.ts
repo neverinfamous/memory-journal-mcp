@@ -1,5 +1,6 @@
 // @ts-nocheck
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const NATIVE_GIT_STATUS_EXACT_FLAGS: ReadonlySet<string> = new Set([
   '-s', '--short', '-b', '--branch', '--show-stash', '--porcelain',
@@ -8,14 +9,15 @@ const NATIVE_GIT_STATUS_EXACT_FLAGS: ReadonlySet<string> = new Set([
   '--ignore-submodules', '--find-renames', '--column', '--no-column',
 ]);
 
-const NATIVE_GIT_STATUS_PREFIXES: readonly string[] = [
-  '--porcelain=', '--ignored=', '--untracked-files=', '--ignore-submodules=',
-  '--find-renames=', '--column=',
-];
+const NATIVE_GIT_STATUS_PREFIX_FLAGS: ReadonlySet<string> = new Set([
+  '--porcelain', '--ignored', '--untracked-files', '--ignore-submodules',
+  '--find-renames', '--column',
+]);
 
 function hasNativeOnlyStatusFlag(arg: string): boolean {
   if (NATIVE_GIT_STATUS_EXACT_FLAGS.has(arg)) return true;
-  if (NATIVE_GIT_STATUS_PREFIXES.some(prefix => arg.startsWith(prefix))) return true;
+  const eqIdx = arg.indexOf('=');
+  if (eqIdx > 2 && NATIVE_GIT_STATUS_PREFIX_FLAGS.has(arg.slice(0, eqIdx))) return true;
   if (!arg.startsWith('--') && arg.length > 1) {
     if (arg.startsWith('-u')) return true;
     const body = arg.slice(1);
@@ -72,6 +74,6 @@ export function rewriteGitStatus(
     else ctx.args.push('--path', parsed.pathspec);
   }
   syncGitCommandPayload(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${scriptToInvoke} --uncommitted --stats'... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git status' to '${scriptToInvoke} --uncommitted --stats'... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }

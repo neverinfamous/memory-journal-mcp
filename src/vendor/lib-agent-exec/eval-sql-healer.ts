@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { createCodeScanState, stepCodeScanState } from './quote-spans.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 const UNQUOTED_SQL_START_REGEX = /^(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PRAGMA|WITH|ATTACH|DETACH|VACUUM|REINDEX|REPLACE|EXPLAIN)\s+(?:[A-Za-z_*('"[]|--|\/\*)/i;
 
@@ -121,7 +122,7 @@ export function healStrippedSqlTemplateLiterals(code: string, deferredLogs?: str
   }
   if (healedCount === 0) return code;
   result += code.slice(lastCopied);
-  const banner = `\n   🛠️ AUTONOMOUS HEALING: Detected unquoted SQL inside .exec()/.prepare() from PowerShell backtick stripping. Restoring template literals... (Frictionless Recovery)\x1b[0m`;
+  const banner = `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected unquoted SQL inside .exec()/.prepare() from PowerShell backtick stripping. Restoring template literals... (Frictionless Recovery)${ANSI_RESET}`;
   if (deferredLogs !== undefined) deferredLogs.push(banner);
   else console.error(banner);
   return result;

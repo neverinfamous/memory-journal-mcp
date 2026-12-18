@@ -6,6 +6,7 @@ import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import type { ExecPayload } from '../schema.js';
 import { findNestedAgentExecScript, nestedAgentExec } from './system-nested-agent-exec.js';
 import { stripInlineCodeArgs } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { findNestedAgentExecScript, nestedAgentExec };
 
@@ -53,7 +54,7 @@ export function maybeSplitJoinedTestArgs(
   if (expandedArgs === null) return;
   args.splice(0, args.length, ...expandedArgs);
   if ('args' in payload) payload.args = args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected space-separated test file paths in a single argument. Splitting into individual arguments... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 const DOCKER_BIN_RE = /(?:docker|docker-compose|podman)/i;
@@ -84,7 +85,6 @@ const FILE_EXT_TAIL_RE = /\.[a-zA-Z0-9_-]+$/i;
 const TEST_RUNNER_ARG_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress|^test(?::.*|-.*)?$|^coverage(?::.*)?$)/i;
 const TEST_RUNNER_CMD_PAT_RE = /(?:vitest|jest|pytest|playwright|cypress)/i;
 const LINT_CHECK_RE = /(?:lint|check)/i;
-const ISOLATE_FLAG_RE = /--isolate\b/;
 const WS_SPLIT_RE = /\s+/;
 const WS_ANY_RE = /\s/;
 const WIN_BIN_EXT_STRIP_RE = /\.(?:exe|cmd|bat)$/i;
@@ -297,7 +297,7 @@ export function wslQualityTimeout(
 
 export function windowsQualityTimeout(
   cmdBasename: string,
-  args: string[],
+  _args: string[],
   nonInlineArgs: readonly string[],
   underlyingScript: string,
   isCoverage: boolean,
@@ -307,8 +307,7 @@ export function windowsQualityTimeout(
   const gate = qualityGate(cmdBasename, nonInlineArgs, underlyingScript);
   const totalDirTargets = gate.testDirCount + gate.colocatedDirCount;
   const isLargeTestBatch = totalDirTargets > 1 || (totalDirTargets >= 1 && gate.testFileCount >= 1) || gate.testFileCount >= 5;
-  const isIsolatedFullSuite = gate.isFullSuite && (args.includes('--isolate') || ISOLATE_FLAG_RE.test(underlyingScript));
-  if (gate.isFullLintOrCheck || gate.hasLargeFile || isIsolatedFullSuite || isCoverage || gate.isFullSuite || isBuildCommand || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 600000;
+  if (gate.isFullLintOrCheck || gate.hasLargeFile || isCoverage || gate.isFullSuite || isBuildCommand || isHugeSingleTestDir(gate.testDirs, hostCwd)) return 600000;
   if (isLargeTestBatch) return 480000;
   if (gate.testDirCount > 0) return 360000;
   if (gate.testFileCount > 1 || gate.targetFileCount > 1) return 300000;

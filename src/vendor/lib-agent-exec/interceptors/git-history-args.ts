@@ -213,6 +213,60 @@ export function healGitLineRangeArgs(args: string[], cmd: string, subcmdIdx: num
   return healed;
 }
 
+function consumeClusteredHistoryShortFlag(
+  args: string[],
+  index: number,
+  arg: string,
+  cmd: string,
+  out: string[],
+  state: { sawPatchFlag: boolean; sawDiffContextFlag: boolean; sawFixedStrings: boolean; limit: string; hasExplicitLimit: boolean },
+): number | undefined {
+  if (arg.length < 3 || arg.charCodeAt(0) !== 45 || arg.charCodeAt(1) === 45) return undefined;
+  const isLog = cmd === 'log' || cmd === 'shortlog';
+  for (let k = 1; k < arg.length; k++) {
+    const code = arg.charCodeAt(k);
+    if (!isAsciiLetterCode(code)) return undefined;
+    if (code === 83 || code === 71 || code === 85 || (isLog && (code === 110 || code === 79))) {
+      for (let j = 1; j < k; j++) {
+        const prefixCh = arg.charAt(j);
+        if (prefixCh === 'p' || prefixCh === 'u') state.sawPatchFlag = true;
+        else if (prefixCh === 'F') state.sawFixedStrings = true;
+        else if (prefixCh === 'E' || prefixCh === 'P') state.sawFixedStrings = false;
+      }
+      const tailCh = arg.charAt(k);
+      const attached = arg.slice(k + 1);
+      if (tailCh === 'n') {
+        const val = attached.length > 0 ? attached : args[index + 1];
+        if (val !== undefined && GIT_DIGITS_RE.test(val)) { state.limit = val; state.hasExplicitLimit = true; }
+        return attached.length > 0 ? index : (index + 1 < args.length ? index + 1 : index);
+      }
+      if (tailCh === 'S' || tailCh === 'G' || tailCh === 'U') {
+        const dest = tailCh === 'S' ? '--pickaxe' : (tailCh === 'G' ? '--patch-search' : '--diff-context');
+        if (tailCh === 'U') state.sawDiffContextFlag = true;
+        const val = attached.length > 0 ? attached : args[index + 1];
+        if (val !== undefined) pushFlagValue(out, dest, val);
+        return attached.length > 0 ? index : (index + 1 < args.length ? index + 1 : index);
+      }
+      return attached.length > 0 ? index : (index + 1 < args.length ? index + 1 : index);
+    }
+  }
+  if (arg.includes('p') || arg.includes('u')) state.sawPatchFlag = true;
+  if (arg.includes('F')) state.sawFixedStrings = true;
+  if (arg.includes('E') || arg.includes('P')) state.sawFixedStrings = false;
+  return undefined;
+}
+
+function applyFixedStringsToGrepFlags(forwardedFlags: string[], grepFlagIndices: number[] | null): void {
+  if (grepFlagIndices === null) return;
+  for (const idx of grepFlagIndices) {
+    const entry = forwardedFlags[idx];
+    if (entry === '--grep') forwardedFlags[idx] = '--search';
+    else if (entry !== undefined && entry.startsWith('--grep=')) {
+      forwardedFlags[idx] = `--search=${entry.slice('--grep='.length)}`;
+    }
+  }
+}
+
 /**
  * [INTENT]: Translate git history/diff/show flags into mutually-exclusive `get-git-history-json.ts`
  * flags so `--stats` is never combined with `--include-patch` (which silently suppresses patches).
@@ -224,12 +278,7 @@ export function processHistoryArgs(
   knownPath: (value: string) => boolean,
   startIdx: number,
 ): { rangeArg?: string; pathArg?: string } {
-  let limit = cmd === 'show' ? '1' : '10';
-  let hasExplicitLimit = false;
-  let sawPatchFlag = false;
-  let sawStatFlag = false;
-  let sawDiffContextFlag = false;
-  let sawFixedStrings = false;
+  const state = { limit: cmd === 'show' ? '1' : '10', hasExplicitLimit: false, sawPatchFlag: false, sawStatFlag: false, sawDiffContextFlag: false, sawFixedStrings: false };
   const forwardedFlags: string[] = [];
   let grepFlagIndices: number[] | null = null;
   let rangeArg: string | undefined;
@@ -245,32 +294,28 @@ export function processHistoryArgs(
     if (arg.startsWith('-')) {
       if (arg === '-n' || arg === '--max-count') {
         const next = args[i + 1];
-        if (next !== undefined && GIT_DIGITS_RE.test(next)) { limit = next; hasExplicitLimit = true; }
+        if (next !== undefined && GIT_DIGITS_RE.test(next)) { state.limit = next; state.hasExplicitLimit = true; }
         i += 1;
         continue;
       }
-      if (arg === '-p' || arg === '--patch' || arg === '-u') { sawPatchFlag = true; continue; }
-      if (arg === '-F' || arg === '--fixed-strings') { sawFixedStrings = true; continue; }
-      if (arg === '-E' || arg === '--extended-regexp' || arg === '--basic-regexp' || arg === '-P' || arg === '--perl-regexp') {
-        sawFixedStrings = false;
-        continue;
-      }
-      if (isGitStatFlag(arg)) { sawStatFlag = true; continue; }
+      if (arg === '-p' || arg === '--patch' || arg === '-u') { state.sawPatchFlag = true; continue; }
+      if (arg === '-F' || arg === '--fixed-strings') { state.sawFixedStrings = true; continue; }
+      if (arg === '-E' || arg === '--extended-regexp' || arg === '--basic-regexp' || arg === '-P' || arg === '--perl-regexp') { state.sawFixedStrings = false; continue; }
+      if (isGitStatFlag(arg)) { state.sawStatFlag = true; continue; }
       const beforeLen = forwardedFlags.length;
       const consumed = consumePairedFlag(args, i, forwardedFlags);
       if (consumed !== undefined) {
-        if (consumed.dest === '--diff-context') sawDiffContextFlag = true;
-        if (consumed.dest === '--grep' && forwardedFlags.length > beforeLen) {
-          grepFlagIndices ??= [];
-          grepFlagIndices.push(beforeLen);
-        }
+        if (consumed.dest === '--diff-context') state.sawDiffContextFlag = true;
+        if (consumed.dest === '--grep' && forwardedFlags.length > beforeLen) { grepFlagIndices ??= []; grepFlagIndices.push(beforeLen); }
         i = consumed.nextIdx;
         continue;
       }
+      const clusteredNextIdx = consumeClusteredHistoryShortFlag(args, i, arg, cmd, forwardedFlags, state);
+      if (clusteredNextIdx !== undefined) { i = clusteredNextIdx; continue; }
       if (arg === '--first-parent' || arg === '--all' || arg === '--reverse') { forwardedFlags.push(arg); continue; }
       if (HISTORY_VALUE_FLAG_SET.has(arg)) { i += 1; continue; }
       const attached = parseAttachedHistoryLimit(arg);
-      if (attached !== undefined) { limit = attached; hasExplicitLimit = true; }
+      if (attached !== undefined) { state.limit = attached; state.hasExplicitLimit = true; }
       continue;
     }
     const kind = classifyPositional(arg, knownPath);
@@ -279,19 +324,11 @@ export function processHistoryArgs(
       else if (cmd === 'diff' && !rangeArg.includes('..') && !arg.includes('..')) rangeArg = `${rangeArg}..${arg}`;
     } else if (kind === 'path') pathArg = arg;
   }
-  if (sawFixedStrings && grepFlagIndices !== null) {
-    for (const idx of grepFlagIndices) {
-      const entry = forwardedFlags[idx];
-      if (entry === '--grep') forwardedFlags[idx] = '--search';
-      else if (entry !== undefined && entry.startsWith('--grep=')) {
-        forwardedFlags[idx] = `--search=${entry.slice('--grep='.length)}`;
-      }
-    }
-  }
-  const wantPatch = sawPatchFlag || sawDiffContextFlag || (cmd === 'diff' && !sawStatFlag);
-  const wantStats = !wantPatch && (sawStatFlag || cmd === 'show');
+  if (state.sawFixedStrings) applyFixedStringsToGrepFlags(forwardedFlags, grepFlagIndices);
+  const wantPatch = state.sawPatchFlag || state.sawDiffContextFlag || (cmd === 'diff' && !state.sawStatFlag);
+  const wantStats = !wantPatch && (state.sawStatFlag || cmd === 'show');
   if (wantStats) ctx.args.push('--stats');
-  if (cmd !== 'diff' || hasExplicitLimit) ctx.args.push('--limit', limit);
+  if (cmd !== 'diff' || state.hasExplicitLimit) ctx.args.push('--limit', state.limit);
   if (wantPatch) ctx.args.push('--include-patch');
   if (forwardedFlags.length > 0) ctx.args.push(...forwardedFlags);
   return { ...(rangeArg !== undefined ? { rangeArg } : {}), ...(pathArg !== undefined ? { pathArg } : {}) };

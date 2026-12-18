@@ -9,6 +9,7 @@ import {
 } from './ripgrep-hyphen-heal.js';
 import { type ExecutionContext } from './types.js';
 import { KNOWN_POSIX_ROOT_DIRS_REGEX, formatFragmentedSearchPatternError, hasBackslashRegexEscape, hasFragmentedBackslashPatternParts, hasUnambiguousRegexMeta, hasUnmistakableStructuredPathPrefix, hasUriOrNonDriveColon, isGlobPathArg, isLikelyDirectoryArg, isObviousDirectoryArg, isSecondExistingTargetOnly, statPathKindOnDisk } from './search-path-utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { KNOWN_RG_LONG_FLAGS };
 
@@ -199,7 +200,7 @@ function swapRipgrepReversedArgs(
   ctx.args[idx0] = secondVal;
   ctx.args[idx1] = tmp;
   syncCommandArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)${ANSI_RESET}`);
   return [second, first];
 }
 
@@ -212,7 +213,7 @@ function injectRipgrepFilesForGlobs(
     ctx.args.unshift('--files');
     ctx.args.push('.');
     syncCommandArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag but no search pattern. Auto-injecting '--files' and '.' to search filenames... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag but no search pattern. Auto-injecting '--files' and '.' to search filenames... (Frictionless Recovery)${ANSI_RESET}`);
     return ['.'];
   }
   const cwd = resolveCtxCwd(ctx);
@@ -221,13 +222,13 @@ function injectRipgrepFilesForGlobs(
   if (positionalArgs.length === 1 && onlyConfirmedDirs) {
     ctx.args.unshift('--files');
     syncCommandArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and target path but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and target path but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)${ANSI_RESET}`);
     return positionalArgs;
   }
   if (positionalArgs.length >= 2 && onlyConfirmedDirs) {
     ctx.args.unshift('--files');
     syncCommandArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and directory targets but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected 'rg' with glob flag and directory targets but no search pattern. Auto-injecting '--files' to search filenames... (Frictionless Recovery)${ANSI_RESET}`);
   }
   return positionalArgs;
 }
@@ -275,7 +276,7 @@ function recombineIndexedPattern(ctx: ExecutionContext, candidateIdxs: readonly 
   const removeSet = new Set(candidateIdxs.slice(1));
   ctx.args = ctx.args.map((arg, idx) => (idx === firstIdx ? combinedPattern : arg)).filter((_arg, idx) => !removeSet.has(idx));
   syncCommandArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected unquoted multi-word search pattern in 'rg'. Recombining into a single pattern... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected unquoted multi-word search pattern in 'rg'. Recombining into a single pattern... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function recombineRipgrepNonFlagPattern(
@@ -375,7 +376,7 @@ function promoteMixedPositionalPatternBeforeE(
   }
   ctx.args = nextArgs;
   syncCommandArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected positional search pattern before '-e'/'--regexp' in 'rg'. Prefixing with '-e' so it is not treated as a file path... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected positional search pattern before '-e'/'--regexp' in 'rg'. Prefixing with '-e' so it is not treated as a file path... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -426,7 +427,7 @@ function stripConflictingRipgrepFilesFlag(
   if (nextArgs.length === ctx.args.length) return false;
   ctx.args = nextArgs;
   syncCommandArgs(ctx);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected '--files' combined with a content-search pattern/flag in 'rg'. Removing conflicting '--files' flag so content search runs... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected '--files' combined with a content-search pattern/flag in 'rg'. Removing conflicting '--files' flag so content search runs... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 

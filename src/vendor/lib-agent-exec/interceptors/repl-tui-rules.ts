@@ -128,7 +128,7 @@ export function summarizeBodyFastFlags(
   const bodyBits = scanBodyFastFlags(body);
   // [INVARIANT]: `dbSanitized` only replaces quoted spans in `sanitized` with `__arg__`, which cannot set any fast-flag bit.
   const dbBits = (dbSanitized === body || (body === sanitized && !hasBslash)) ? bodyBits : scanBodyFastFlags(dbSanitized);
-  const unwrappedDbBits = (dbBits & (BODY_FAST_BIT_TUI | BODY_FAST_BIT_REPL | BODY_FAST_BIT_WATCH_SHELL)) !== 0 || (!hasBslash && body === sanitized)
+  const unwrappedDbBits = (dbBits & (BODY_FAST_BIT_TUI | BODY_FAST_BIT_REPL | BODY_FAST_BIT_WATCH_SHELL)) !== 0 || !hasBslash
     ? dbBits
     : (getUnwrappedDb() === dbSanitized ? dbBits : scanBodyFastFlags(getUnwrappedDb()));
   const checkTui = ((bodyBits | dbBits | unwrappedDbBits) & BODY_FAST_BIT_TUI) !== 0

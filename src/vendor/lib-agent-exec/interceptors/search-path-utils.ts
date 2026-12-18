@@ -4,6 +4,7 @@ import path from 'node:path';
 import { endsWithUnescapedBackslash } from '../quote-fragment-match.js';
 import { convertToWindowsPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const EXTENSIONLESS_FILENAMES_REGEX = /^(?:Makefile|Dockerfile|Containerfile|Procfile|Gemfile|Rakefile|Brewfile|Vagrantfile|Jenkinsfile|Justfile|LICENSE|README|CHANGELOG|AUTHORS|CODEOWNERS|OWNERS)$/i;
 
@@ -287,7 +288,7 @@ const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
 export function formatFragmentedSearchPatternError(toolName: string): string {
   const safeTool = toolName.replace(CONTROL_CHARS_RE, '');
   return (
-    `\n   💡 AGENT HINT: '${safeTool}' received unhealed PowerShell quote-fragmented pattern tokens (a non-final token ends with an unescaped '\\'). Joining with spaces would silently corrupt the regex (e.g., '[\\ ]').\n` +
-    `\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking fragmented pattern to prevent silent false negatives. Wrap the regex in single quotes ('...') or use \\x22 / \\x27 escapes instead of \\" / \\' inside double quotes.\x1b[0m`
+    `\n${ANSI_WARN}   💡 AGENT HINT: '${safeTool}' received unhealed PowerShell quote-fragmented pattern tokens (a non-final token ends with an unescaped '\\'). Joining with spaces would silently corrupt the regex (e.g., '[\\ ]').\n` +
+    `   🛠️ AUTONOMOUS HEALING: Blocking fragmented pattern to prevent silent false negatives. Wrap the regex in single quotes ('...') or use \\x22 / \\x27 escapes instead of \\" / \\' inside double quotes.${ANSI_RESET}`
   );
 }

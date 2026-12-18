@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizeToolBasename } from './argv/tool-specs.js';
 import { convertToWslPath } from './command-utils.js';
 import { emitInterceptBanner } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import { BARREL_CANDIDATES, CANDIDATE_EXTENSIONS, cachedDirentMap, createPathProbeCache, isFilePath, logPathHeal, normalizeMntPathForHost, statPathKind, type PathProbeCache } from './path-healer.js';
 import { isPathContained, isRealPathContained } from './path-safety.js';
 import { findNeighborFilePath } from './path-neighbor.js';
@@ -220,13 +221,13 @@ function emitModuleHealBanners(state: ModuleHealState, deferredLogs?: string[]):
   if (state.healedRequires.length > 0) {
     const hint = `Relative require (${state.healedRequires.join(', ')}) resolved against cwd.`;
     const action = 'Auto-correcting relative require path to absolute... (Frictionless Recovery)';
-    if (deferredLogs !== undefined) deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+    if (deferredLogs !== undefined) deferredLogs.push(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: ${action}${ANSI_RESET}`);
     else logPathHeal(hint, action);
   }
   if (state.healedImports.length > 0) {
     const hint = `Relative import/export (${state.healedImports.join(', ')}) resolved against cwd.`;
     const action = 'Auto-correcting relative import path to file URL... (Frictionless Recovery)';
-    if (deferredLogs !== undefined) deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+    if (deferredLogs !== undefined) deferredLogs.push(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: ${action}${ANSI_RESET}`);
     else logPathHeal(hint, action);
   }
 }

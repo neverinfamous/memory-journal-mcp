@@ -29,6 +29,24 @@ interface PendingHeredocEntry {
 const COMMENT_BOUNDARY_PREV_RE = /[\s;(|&)]/;
 const HEREDOC_DELIM_STOP_RE = /[\s;|&()<>]/;
 
+function readDoubleQuotedHeredocDelim(source: string, openIdx: number): { chunk: string; nextIdx: number } {
+  let chunk = '';
+  let k = openIdx + 1;
+  while (k < source.length) {
+    const dc = source.charAt(k);
+    if (dc === '\\' && k + 1 < source.length) {
+      const next = source.charAt(k + 1);
+      chunk += (next === '"' || next === '\\' || next === '$' || next === '`' || next === '\n') ? next : `\\${next}`;
+      k += 2;
+      continue;
+    }
+    if (dc === '"') { k++; break; }
+    chunk += dc;
+    k++;
+  }
+  return { chunk, nextIdx: k };
+}
+
 function readPosixHeredocDelim(source: string, start: number): { delim: string; quoted: boolean; nextIdx: number } {
   let i = start;
   let delim = '';
@@ -52,20 +70,9 @@ function readPosixHeredocDelim(source: string, start: number): { delim: string; 
     }
     if (ch === '"') {
       quoted = true;
-      let k = i + 1;
-      while (k < source.length) {
-        const dc = source.charAt(k);
-        if (dc === '\\' && k + 1 < source.length) {
-          const next = source.charAt(k + 1);
-          delim += (next === '"' || next === '\\' || next === '$' || next === '`' || next === '\n') ? next : `\\${next}`;
-          k += 2;
-          continue;
-        }
-        if (dc === '"') { k++; break; }
-        delim += dc;
-        k++;
-      }
-      i = k;
+      const dq = readDoubleQuotedHeredocDelim(source, i);
+      delim += dq.chunk;
+      i = dq.nextIdx;
       continue;
     }
     delim += ch;

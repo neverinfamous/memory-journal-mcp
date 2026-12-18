@@ -6,6 +6,7 @@ import type { ExecPayload } from '../schema.js';
 import { SHELL_BODY_CONTROL_PREFIXES, isWrapperConsumingShortCluster } from './repl-shell-quote-utils.js';
 import { isKnownSearchLongFlagForTool } from './search-flag-unpack.js';
 import { getCachedPayloadShellIr, isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript } from './system-shell-routing.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 type EvalPayload = Extract<ExecPayload, { type: 'eval' }>;
 
@@ -130,5 +131,5 @@ export function unbundleQuotedSearchFlags(payload: EvalPayload): void {
     last = sp.end;
   }
   payload.code = `${updated}${code.slice(last)}`;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected bundled search flags and pattern inside quotes in eval code. Unbundling flags... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected bundled search flags and pattern inside quotes in eval code. Unbundling flags... (Frictionless Recovery)${ANSI_RESET}`);
 }

@@ -26,11 +26,7 @@ export const SHELL_NAME_SET: ReadonlySet<string> = new Set(SHELL_NAMES);
 export const INLINE_FLAGS: readonly string[] = [
   '-c', '-command', '--command', '/c', '/r', '-ec', '-encodedcommand', '-en', '-e', '--eval', '--exec', '-execute', '--execute',
 ];
-const INLINE_POSIX_O_CLUSTER_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
-const INLINE_SHORT_FLAG_ALPHA_RE = /^-[a-zA-Z]+$/;
 const INLINE_PWSH_VERSION_VAL_RE = /^\d+(?:\.\d+)*$/;
-const POSIX_REDIR_TARGETED_RE = /^(?:&>>?|(?:\d+|\{[a-zA-Z_]\w*\})?(?:<<<|<<-?|>>?\||<>|[<>]{1,2}&?))\S+$/;
-const POSIX_REDIR_BARE_RE = /^(?:&>>?|(?:\d+|\{[a-zA-Z_]\w*\})?(?:<<<|<<-?|>>?\||<>|[<>]{1,2}&?))$/;
 
 export const INLINE_FLAG_SET: ReadonlySet<string> = new Set(INLINE_FLAGS);
 
@@ -139,49 +135,12 @@ import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInli
 
 export { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag };
 
+import { findPosixShellCAndBody } from '../argv/shell-cli-parsers.js';
+export { findPosixShellCAndBody };
+
 const WSL_VALUE_FLAGS = new Set(['-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
 const POSIX_SHELL_NAMES = new Set(['bash', 'bash.exe', 'sh', 'sh.exe', 'zsh', 'zsh.exe', 'ash', 'ash.exe', 'dash', 'dash.exe']);
 const PWSH_SHELL_NAMES = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe']);
-
-export function findPosixShellCAndBody(args: readonly string[], allowRedirs = false): { flagIdx: number; bodyIdx: number; attachedBody?: string } {
-  let flagIdx = -1;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === undefined) continue;
-    if (a === '--') {
-      return flagIdx !== -1
-        ? { flagIdx, bodyIdx: i + 1 < args.length ? i + 1 : -1 }
-        : { flagIdx: -1, bodyIdx: -1 };
-    }
-    if (a === '--rcfile' || a === '--init-file') {
-      i++;
-      continue;
-    }
-    if (!a.startsWith('--') && INLINE_POSIX_O_CLUSTER_RE.test(a)) {
-      if (flagIdx === -1 && a.startsWith('-') && a.slice(1).includes('c')) flagIdx = i;
-      i++;
-      continue;
-    }
-    if (a.startsWith('--command=') && flagIdx === -1) {
-      if (a.length > '--command='.length) {
-        return { flagIdx: i, bodyIdx: -1, attachedBody: a.slice('--command='.length) };
-      }
-      flagIdx = i;
-      continue;
-    }
-    if (a === '-c' || a === '--command' || (INLINE_SHORT_FLAG_ALPHA_RE.test(a) && a.includes('c'))) {
-      if (flagIdx === -1) flagIdx = i;
-      continue;
-    }
-    if (allowRedirs && !a.startsWith('<(') && !a.startsWith('>(')) {
-      if (POSIX_REDIR_BARE_RE.test(a)) { i++; continue; }
-      if (POSIX_REDIR_TARGETED_RE.test(a)) continue;
-    }
-    if (a.startsWith('-') || a.startsWith('+')) continue;
-    return flagIdx !== -1 ? { flagIdx, bodyIdx: i } : { flagIdx: -1, bodyIdx: -1 };
-  }
-  return { flagIdx, bodyIdx: -1 };
-}
 
 function resolvePosixInlineCommand(args: readonly string[]): InlineCommand {
   const { flagIdx, bodyIdx, attachedBody } = findPosixShellCAndBody(args);

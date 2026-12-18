@@ -2,6 +2,7 @@
 import { convertToWslPath } from '../command-utils.js';
 import { GREP_EXCLUDE_DIRS } from './grep-exclusions.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 export const FIND_NAME_FLAG_SET: ReadonlySet<string> = new Set([
   '-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex', '-lname', '-ilname',
@@ -60,13 +61,25 @@ function findFindTargetPath(args: string[], filterIdx: number): string {
 }
 
 export function rewritePowerShellFindFilter(ctx: ExecutionContext): boolean {
-  const execStopIdx = ctx.args.findIndex((arg) => FIND_EXEC_STOP_SET.has(arg));
-  const scanArgs = execStopIdx === -1 ? ctx.args : ctx.args.slice(0, execStopIdx);
-  const filterIdx = scanArgs.findIndex((arg) => PS_FILTER_FLAG_SET.has(arg.toLowerCase()));
-  if (filterIdx === -1 || filterIdx + 1 >= scanArgs.length) return false;
-  const pattern = scanArgs[filterIdx + 1];
+  let execStopIdx = -1;
+  let filterIdx = -1;
+  let hasRecurse = false;
+  for (let i = 0; i < ctx.args.length; i++) {
+    const arg = ctx.args[i];
+    if (arg === undefined) continue;
+    if (FIND_EXEC_STOP_SET.has(arg)) { execStopIdx = i; break; }
+    const c0 = arg.charCodeAt(0);
+    if ((c0 === 45 && (arg.length === 2 || arg.length >= 7)) || (c0 === 47 && arg.length === 2)) {
+      const low = arg.toLowerCase();
+      if (filterIdx === -1 && PS_FILTER_FLAG_SET.has(low)) filterIdx = i;
+      else if (!hasRecurse && PS_RECURSE_FLAG_SET.has(low)) hasRecurse = true;
+    }
+  }
+  const scanLen = execStopIdx === -1 ? ctx.args.length : execStopIdx;
+  if (filterIdx === -1 || filterIdx + 1 >= scanLen) return false;
+  const pattern = ctx.args[filterIdx + 1];
   if (pattern === undefined) return false;
-  const hasRecurse = scanArgs.some((arg) => PS_RECURSE_FLAG_SET.has(arg.toLowerCase()));
+  const scanArgs = execStopIdx === -1 ? ctx.args : ctx.args.slice(0, execStopIdx);
   const newArgs = [findFindTargetPath(scanArgs, filterIdx)];
   if (!hasRecurse) newArgs.push('-maxdepth', '1');
   newArgs.push('-name', pattern);
@@ -77,7 +90,7 @@ export function rewritePowerShellFindFilter(ctx: ExecutionContext): boolean {
 
 function stripFindTrailingWildcard(targetPath: string, banners: string[]): string {
   if (!targetPath.endsWith('/*') && !targetPath.endsWith('\\*')) return targetPath;
-  banners.push(`\n   🛠️ AUTONOMOUS HEALING: Stripping trailing wildcard from find root path '${targetPath}' to prevent literal glob failure... (Frictionless Recovery)\x1b[0m`);
+  banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripping trailing wildcard from find root path '${sanitizeBannerToken(targetPath)}' to prevent literal glob failure... (Frictionless Recovery)${ANSI_RESET}`);
   return targetPath.slice(0, -2) || '.';
 }
 
@@ -207,7 +220,7 @@ export function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
       else if (typeVal !== undefined && !FIND_TYPE_SPEC_RE.test(typeVal)) {
         args[i] = '-name';
         mutated = true;
-        healingBanners.push(`\n   🛠️ AUTONOMOUS HEALING: 'find -type ${typeVal}' is invalid. Rewriting to '-name ${typeVal}'... (Frictionless Recovery)\x1b[0m`);
+        healingBanners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'find -type ${sanitizeBannerToken(typeVal)}' is invalid. Rewriting to '-name ${sanitizeBannerToken(typeVal)}'... (Frictionless Recovery)${ANSI_RESET}`);
       }
       continue;
     }
@@ -219,14 +232,14 @@ export function healFindPrePrunePasses(ctx: ExecutionContext): boolean {
     }
   }
   if (hasEmptyExecArg) {
-    healingBanners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected empty argument in 'find -exec' (PowerShell {} scriptblock conversion). Rewriting to '{}'... (Frictionless Recovery)\x1b[0m`);
+    healingBanners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected empty argument in 'find -exec' (PowerShell {} scriptblock conversion). Rewriting to '{}'... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (missingNameIdx !== -1) {
     const pat = args[missingNameIdx];
     if (pat !== undefined) {
       args.splice(missingNameIdx, 1, '-name', pat);
       mutated = true;
-      healingBanners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected wildcard pattern '${pat}' without -name flag. Auto-injecting '-name' flag... (Frictionless Recovery)\x1b[0m`);
+      healingBanners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected wildcard pattern '${sanitizeBannerToken(pat)}' without -name flag. Auto-injecting '-name' flag... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
   if (mutated) syncFindPayloadArgs(ctx);
@@ -250,7 +263,7 @@ function applyBroadFindPrune(
   if (ctx.payload.timeoutMs === undefined || (ctx.payload.timeoutMs > 0 && ctx.payload.timeoutMs <= 30000)) {
     ctx.payload.timeoutMs = 60000;
   }
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Recursive find on mounted filesystem detected. Auto-injecting directory pruning for node_modules, .git, and cache dirs to prevent timeouts... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive find on mounted filesystem detected. Auto-injecting directory pruning for node_modules, .git, and cache dirs to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 export function injectFindDirectoryPruning(ctx: ExecutionContext): void {

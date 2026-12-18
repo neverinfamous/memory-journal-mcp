@@ -8,6 +8,7 @@ import { buildNonCodeSpans } from './quote-spans.js';
 import { healModuleImports, type HealModuleImportOptions } from './path-module-healer.js';
 import { healSingleEvalPathResult } from './path-eval-path.js';
 import { createPathProbeCache, type PathProbeCache } from './path-healer.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import { scanPosixHeredocSpans } from './shell-ir/shell-heredoc.js';
 import { type ShellDialect, findDoubleQuotedEndWithSubst } from './shell-ir/shell-subst.js';
 import {
@@ -62,7 +63,7 @@ function isShellRedirectToken(trimmed: string): boolean {
 function healEvalMcpConfig(code: string, deferredLogs?: string[]): string {
   if (!code.includes('.gemini/mcp_config.json') && !code.includes('.gemini\\mcp_config.json')) return code;
   if (code.includes('antigravity-ide') || code.includes('.gemini/config')) return code;
-  const msg = `\n   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-correcting path in eval code to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)\x1b[0m`;
+  const msg = `\n${ANSI_WARN}   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n   🛠️ AUTONOMOUS HEALING: Auto-correcting path in eval code to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)${ANSI_RESET}`;
   if (deferredLogs !== undefined) deferredLogs.push(msg);
   else console.error(msg);
   return code.replace(MCP_CONFIG_SLASH_RE, '.gemini/antigravity-ide/mcp_config.json');

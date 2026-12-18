@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 import {
   GH_VALUE_FLAGS,
   collectCliSubcommands,
@@ -29,7 +30,7 @@ const TF_VALUE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 function exitBlocked(hint: string): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n${AUTONOMOUS_HEALING_MSG}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
   process.exit(1);
 }
 
@@ -55,10 +56,10 @@ const TF_APPLY_DESTROY_SET: ReadonlySet<string> = new Set(['apply', 'destroy']);
 const AZ_IDENTITY_FLAGS: ReadonlySet<string> = new Set(['--service-principal', '--identity', '--managed-identity', '-i']);
 
 const CLOUD_LOGIN_PREFIX_RE = /^login:/i;
-const TRACKER_TOKEN_FLAGS: readonly string[] = ['--token'];
+const TRACKER_TOKEN_FLAGS: ReadonlySet<string> = new Set(['--token']);
 const ANSIBLE_SHORT_J_RE = /^-[v]*J[v]*$/;
-const ANSIBLE_VAULT_PASS_FLAGS: readonly string[] = ['--vault-password-file', '--vault-id'];
-const ANSIBLE_REKEY_PASS_FLAGS: readonly string[] = ['--new-vault-password-file', '--new-vault-id'];
+const ANSIBLE_VAULT_PASS_FLAGS: ReadonlySet<string> = new Set(['--vault-password-file', '--vault-id']);
+const ANSIBLE_REKEY_PASS_FLAGS: ReadonlySet<string> = new Set(['--new-vault-password-file', '--new-vault-id']);
 
 function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: string[], onSync?: () => void): void {
   if (CLOUD_CLI_BASE_CMDS.has(baseCmd)) {
@@ -74,7 +75,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
         if (ddIdx !== -1) args.splice(ddIdx, 0, '-y');
         else args.push('-y');
         onSync?.();
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} ${sub0}' is highly interactive. Automatically injecting '-y' to prevent hanging... (Frictionless Recovery)`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: '${cmdBasename} ${sub0}' is highly interactive. Automatically injecting '-y' to prevent hanging... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
     return;
@@ -129,7 +130,7 @@ function handleCloudAndPackageAuth(cmdBasename: string, baseCmd: string, args: s
     if (!hasTruthyAutoApprove) {
       args.splice(ddIdx === -1 ? args.length : ddIdx, 0, '-auto-approve');
       onSync?.();
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-auto-approve' into ${cmdBasename} ${subCmd} to prevent prompt hanging... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-auto-approve' into ${cmdBasename} ${subCmd} to prevent prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
 }
@@ -139,8 +140,12 @@ function sliceBeforeDoubleDash(args: readonly string[]): readonly string[] {
   return ddIdx === -1 ? args : args.slice(0, ddIdx);
 }
 
-function hasAnyFlagOrPrefix(flags: readonly string[], names: readonly string[]): boolean {
-  return flags.some(a => names.some(f => a === f || a.startsWith(`${f}=`)));
+function hasAnyFlagOrPrefix(flags: readonly string[], names: ReadonlySet<string>): boolean {
+  for (const a of flags) {
+    const eqIdx = a.indexOf('=');
+    if (names.has(eqIdx === -1 ? a : a.slice(0, eqIdx))) return true;
+  }
+  return false;
 }
 
 const AZ_VALUE_FLAGS: ReadonlySet<string> = new Set(['--subscription', '--output', '-o', '--query']);
@@ -398,7 +403,7 @@ export function healFragmentedGhApiPlaceholders(args: string[], onSync?: () => v
     const orig = args.slice(i, endIdx + 1).join(' ');
     args.splice(i, endIdx - i + 1, merged);
     onSync?.();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Reassembling PowerShell-split 'gh api' placeholder path '${orig}' to '${merged}'... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Reassembling PowerShell-split 'gh api' placeholder path '${sanitizeBannerToken(orig)}' to '${sanitizeBannerToken(merged)}'... (Frictionless Recovery)${ANSI_RESET}`);
     return true;
   }
   return false;

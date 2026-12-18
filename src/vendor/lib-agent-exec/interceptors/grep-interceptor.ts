@@ -19,6 +19,7 @@ import {
 } from './search-path-utils.js';
 import { stripExeForWsl } from './system-command-context.js';
 import { type ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 function routeGrepToWsl(ctx: ExecutionContext, hasStdin: boolean): void {
   if (process.platform === 'win32' && ctx.payload.target !== 'wsl2') {
@@ -148,7 +149,7 @@ function recombineGrepStdinPattern(
   const combinedPattern = positionalArgs.join(' ');
   replacePositionalSlice(ctx, positionalArgs.length, combinedPattern);
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Grep with stdin detected multiple positional arguments. Recombining into single pattern to prevent file target misinterpretation... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Grep with stdin detected multiple positional arguments. Recombining into single pattern to prevent file target misinterpretation... (Frictionless Recovery)${ANSI_RESET}`);
   return [combinedPattern];
 }
 
@@ -193,7 +194,7 @@ function recombineGrepMultiwordPattern(
   const combinedPattern = patternParts.join(' ');
   replacePositionalSlice(ctx, patternParts.length, combinedPattern);
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected unquoted multi-word search pattern in '${ctx.cmdBasename}'. Recombining into a single pattern... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected unquoted multi-word search pattern in '${ctx.cmdBasename}'. Recombining into a single pattern... (Frictionless Recovery)${ANSI_RESET}`);
   return collectGrepPositionalIndices(ctx.cmdBasename, ctx.args).indices.map(idx => ctx.args[idx] ?? '');
 }
 
@@ -224,13 +225,13 @@ function swapGrepReversedArgs(
   ctx.args[idx0] = secondVal;
   ctx.args[idx1] = tmp;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in '${ctx.cmdBasename}' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in '${ctx.cmdBasename}' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)${ANSI_RESET}`);
   return [second, first];
 }
 
 function blockEmptyGrep(ctx: ExecutionContext, hasStdin: boolean, hasPatternFlag: boolean, positionalArgs: string[]): void {
   if (positionalArgs.length !== 0 || hasPatternFlag || hasStdin) return;
-  console.error(`\n   💡 AGENT HINT: '${ctx.cmdBasename.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${ctx.cmdBasename.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.${ANSI_RESET}`);
   process.exit(1);
 }
 
@@ -243,8 +244,8 @@ function injectGrepMissingTarget(ctx: ExecutionContext, isRecursive: boolean): b
     ctx.args.unshift('-r');
     ctx.args.push('.');
     if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-    console.error(`\n   💡 AGENT HINT: '${grepCommandName(ctx)}' called without file arguments and no recursive flag.`);
-    console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' and '.' to search current directory recursively... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${grepCommandName(ctx)}' called without file arguments and no recursive flag.${ANSI_RESET}`);
+    console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' and '.' to search current directory recursively... (Frictionless Recovery)${ANSI_RESET}`);
     return true;
   }
   ctx.args.push('.');
@@ -268,8 +269,8 @@ function ensureGrepRecursiveSearch(
   if (isRecursive || !targetFileArgs.some((arg) => isLikelyDirectoryArg(arg, cwd, kindCache))) return isRecursive;
   ctx.args.unshift('-r');
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   💡 AGENT HINT: '${grepCommandName(ctx)}' called with a directory target without recursive flag.`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${grepCommandName(ctx)}' called with a directory target without recursive flag.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -359,7 +360,7 @@ function applyRecursiveGrepGuards(ctx: ExecutionContext, isRecursive: boolean, t
   if (ctx.payload.target === 'wsl2' && (ctx.payload.timeoutMs === undefined || (ctx.payload.timeoutMs > 0 && ctx.payload.timeoutMs <= 30000))) {
     ctx.payload.timeoutMs = 60000;
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted filesystem detected. Auto-extending timeout to 60000ms to prevent premature aborts... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted filesystem detected. Auto-extending timeout to 60000ms to prevent premature aborts... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 

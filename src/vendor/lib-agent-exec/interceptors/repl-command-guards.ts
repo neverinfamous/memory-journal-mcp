@@ -22,6 +22,7 @@ import { checkPriorityWatchAndShellGuards, encodeInlinePwshInvocation } from './
 import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from './system-command-context.js';
 import type { ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 export { isHelpOrVersion };
 
@@ -30,8 +31,8 @@ const TUI_COMMAND_SET: ReadonlySet<string> = new Set(TUI_COMMANDS);
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 
 function blockExecution(hint: string, details: readonly string[] = []): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  for (const line of details) console.error(`   ${line}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  for (const line of details) logWarn(`   ${line}`);
   process.exit(1);
 }
 

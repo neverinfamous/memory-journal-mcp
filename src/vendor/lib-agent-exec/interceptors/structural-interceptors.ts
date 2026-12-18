@@ -7,6 +7,7 @@ import { isGrepMissingInputTarget, parseGrepSearchArgs } from './grep-arg-parser
 import { handleRipgrepInterception } from './ripgrep-interceptor.js';
 import { isPwshEncodedCommandFlag, isPwshFileFlag, isPwshInlineStopFlag, stripExeForWsl } from './system-command-context.js';
 import { tryUnwrapDirectWslExec, unwrapWslExecToInnerCommand } from './wsl-exec-unwrap.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 const EMBEDDED_WIN_SHELL_CMDS = new Set(['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe', 'cmd', 'cmd.exe']);
 
@@ -30,7 +31,7 @@ function tryRewriteWslPwshToBash(
 ): boolean {
   if (ctx.payload.target !== 'wsl2' || !hasInlineCmd) return false;
   if (!rewriteInlineShellToBashIfNeeded(ctx, originalCmd, inlineFlag, innerCmdStr)) return false;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Rewriting WSL2-targeted '${originalCmd}' inline command to 'bash -c'... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Rewriting WSL2-targeted '${originalCmd}' inline command to 'bash -c'... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -152,7 +153,7 @@ function switchEmbeddedShellToWsl(
     ctx.payload.target = 'wsl2';
     rewriteInlineShellToBashIfNeeded(ctx, originalCmd, inlineFlag, innerCmdStr);
   }
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: ${reason} Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${reason} Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -200,10 +201,10 @@ function rewriteEmbeddedShellTargetToWsl(
   if (tryUnwrapDirectWslExec(ctx, originalCmd, inlineFlag, args, STRUCTURAL_SHELL_SET)) return;
 
   const wrappedShell = (cmdBasename === 'wsl.exe' || cmdBasename === 'wsl') ? (args.find((a: string) => WRAPPED_SHELL_BASES.has(a.toLowerCase())) || cmdBasename) : cmdBasename;
-  console.error(`\n   💡 AGENT HINT: You attempted to run an inline shell command (${wrappedShell} ${inlineFlag}). This is an agent hallucination.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  console.error(`   This bypasses the agent-exec robustness interceptors and risks hanging the process.`);
-  console.error(`   Please use the proper execution payloads ('command', 'eval', or 'script') or native tools.`);
-  console.error(`   If you need shell pipes/redirects, write a script file to the scratch directory and use a 'script' payload.`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: You attempted to run an inline shell command (${wrappedShell} ${inlineFlag}). This is an agent hallucination.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  logWarn(`   This bypasses the agent-exec robustness interceptors and risks hanging the process.`);
+  logWarn(`   Please use the proper execution payloads ('command', 'eval', or 'script') or native tools.`);
+  logWarn(`   If you need shell pipes/redirects, write a script file to the scratch directory and use a 'script' payload.`);
   process.exit(1);
 }
 
@@ -221,8 +222,8 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       if (pattern.startsWith('-')) rgFlags.push('-e');
       ctx.args = [...rgFlags, pattern, ...(searchPath.startsWith('-') ? ['--', searchPath] : [searchPath])];
       if ('command' in ctx.payload) { ctx.payload.command = 'rg'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly as CLI command.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'grep_search' executed directly as CLI command.${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)${ANSI_RESET}`);
       handleRipgrepInterception(ctx, false);
       return;
     }
@@ -230,8 +231,8 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       ctx.cmdBasename = 'rg';
       ctx.args = ['--files', ...(searchPath.startsWith('-') ? ['--', searchPath] : [searchPath])];
       if ('command' in ctx.payload) { ctx.payload.command = 'rg'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly as CLI command without search pattern.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'grep_search' executed directly as CLI command without search pattern.${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)${ANSI_RESET}`);
       handleRipgrepInterception(ctx, false);
       return;
     }
@@ -242,8 +243,8 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
     ctx.args = [isWin32 ? convertToWslPath(pathArg) : pathArg];
     if (isWin32) ctx.payload.target = 'wsl2';
     if ('command' in ctx.payload) { ctx.payload.command = 'ls'; ctx.payload.args = ctx.args; }
-    console.error(`\n   💡 AGENT HINT: 'list_dir' executed directly as CLI command.`);
-    console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'list_dir' to ls... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'list_dir' executed directly as CLI command.${ANSI_RESET}`);
+    console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating 'list_dir' to ls... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if (toolName === 'view_file' || toolName === 'read_file') {
@@ -253,12 +254,12 @@ function translateNativeToolInvocation(ctx: ExecutionContext, originalCmd: strin
       ctx.args = [isWin32 ? convertToWslPath(fileArg) : fileArg];
       if (isWin32) ctx.payload.target = 'wsl2';
       if ('command' in ctx.payload) { ctx.payload.command = 'cat'; ctx.payload.args = ctx.args; }
-      console.error(`\n   💡 AGENT HINT: '${toolName}' executed directly as CLI command.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating '${toolName}' to cat... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${toolName}' executed directly as CLI command.${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating '${toolName}' to cat... (Frictionless Recovery)${ANSI_RESET}`);
       return;
     }
   }
-  console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an agent-native tool, NOT a terminal CLI binary. Please invoke the '${cmdBasename}' tool directly instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmdBasename}' is an agent-native tool, NOT a terminal CLI binary. Please invoke the '${cmdBasename}' tool directly instead of executing it via the terminal.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
   process.exit(1);
 }
 
@@ -299,8 +300,8 @@ function hasPwshNonImplicitFlag(args: readonly string[]): boolean {
 }
 
 function exitBlockedStructural(hint: string, ...details: string[]): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  for (const line of details) console.error(`   ${line}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  for (const line of details) logWarn(`   ${line}`);
   process.exit(1);
 }
 
@@ -392,15 +393,15 @@ function getToolValueFlags(cmdName: string): ReadonlySet<string> | undefined {
 function routeWin32AliasToWsl(ctx: ExecutionContext, originalCmd: string, isWin32: boolean): boolean {
   if (!isWin32 || ctx.payload.target === 'wsl2') return false;
   if (STRUCTURAL_CURL_SET.has(originalCmd)) {
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Network request command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Network request command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
   } else if (STRUCTURAL_GREP_EX_SET.has(originalCmd)) {
     if (hasPreDoubleDashHelpOrVersion(ctx.args, originalCmd, getToolValueFlags(originalCmd))) return true;
     const patternIdx = findPatternExprIndex(originalCmd, ctx.args);
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Search command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`, (a, idx) => idx === patternIdx ? a : convertToWslPath(a));
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Search command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`, (a, idx) => idx === patternIdx ? a : convertToWslPath(a));
   } else if (STRUCTURAL_LIST_SET.has(originalCmd)) {
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: Directory listing command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`, a => a.toLowerCase() === '-recurse' ? '-R' : convertToWslPath(a));
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Directory listing command '${originalCmd}' detected. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`, a => a.toLowerCase() === '-recurse' ? '-R' : convertToWslPath(a));
   } else if (STRUCTURAL_RM_SET.has(originalCmd)) {
-    routeWslWithMap(ctx, `\n   🛠️ AUTONOMOUS HEALING: File removal command '${originalCmd}' detected on Windows. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+    routeWslWithMap(ctx, `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: File removal command '${originalCmd}' detected on Windows. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
   } else {
     return false;
   }
@@ -446,13 +447,13 @@ function guardStdinAndRoutingTools(ctx: ExecutionContext, derived: StructuralDer
     return;
   }
   if (isCommand && !hasStdin && STRUCTURAL_GREP_SET.has(cmd) && derived.grepValidated !== true && !hasPreDoubleDashHelpOrVersion(ctx.args, cmd, getToolValueFlags(cmd)) && isGrepMissingInputTarget(ctx.args, derived.positionalArgs)) {
-    console.error(`\n   💡 AGENT HINT: '${cmd.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmd.replace(/\.exe$/, '')}' called without file arguments and no recursive flag. It will hang indefinitely.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or use grep_search.${ANSI_RESET}`);
     process.exit(1);
   }
   if (isCommand && routeWin32AliasToWsl(ctx, originalCmd, process.platform === 'win32')) return;
   if (AGENT_NATIVE_TOOL_SET.has(origBaseLower)) translateNativeToolInvocation(ctx, originalCmd, cmdBasename, args);
   else if (ECOSYSTEM_MCP_TOOL_SET.has(origBaseLower)) {
-    console.error(`\n   💡 AGENT HINT: '${cmdBasename}' is an MCP tool, NOT a terminal CLI binary. Please call the '${cmdBasename}' MCP tool via call_mcp_tool instead of executing it via the terminal.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmdBasename}' is an MCP tool, NOT a terminal CLI binary. Please call the '${cmdBasename}' MCP tool via call_mcp_tool instead of executing it via the terminal.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
     process.exit(1);
   }
 }

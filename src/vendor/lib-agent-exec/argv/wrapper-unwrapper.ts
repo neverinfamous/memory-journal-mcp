@@ -4,6 +4,9 @@
  * `timeout`, `wsl -e`, `taskset`, `chrt`, and `npm`/`pnpm`/`yarn`/`bun`/`npx`/`bunx` delegators).
  */
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
+import { tokenizeShellSegment } from '../shell-ir/shell-segment-tokenizer.js';
+import { parseShortOptionCluster } from './argv-scanner.js';
+import { classifyJsInlineShortFlag } from './shell-cli-parsers.js';
 import {
   classifyTasksetFlag,
   isDoasInteractiveFlag,
@@ -12,10 +15,7 @@ import {
   parseSuCommandShortFlag,
   resolveWrapperDoubleDashIndex,
   skipLeadingEnvOptionsAndAssigns,
-  tokenizeShellSegment,
-} from '../interceptors/repl-shell-quote-utils.js';
-import { parseShortOptionCluster } from './argv-scanner.js';
-import { classifyJsInlineShortFlag } from './shell-cli-parsers.js';
+} from './wrapper-helpers.js';
 import {
   ENV_ASSIGN_RE,
   PM_DELEGATE_SUBCOMMANDS,

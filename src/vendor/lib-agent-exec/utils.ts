@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
-import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { hasUnsafeWin32PathSyntax, safeLstatSync } from './path-safety.js';
+export { safeLstatSync };
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 import { redactTelemetryText, redactPayloadForLog, sanitizeLoggedIssuePayload } from './redaction.js';
 import { sendWebhookWithReporter, type WebhookVars } from './webhook-client.js';
@@ -46,18 +48,22 @@ function resolveIssuesFilePath(): string | null {
   if (envLog !== undefined && envLog.length > 0) {
     if (envLog.includes('\0') || hasUnsafeWin32PathSyntax(envLog)) return null;
     const parent = path.dirname(envLog);
-    if (fs.lstatSync(parent, { throwIfNoEntry: false }) === undefined && path.basename(parent) === 'logs') {
+    let pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
+    if (pStat === undefined && path.basename(parent) === 'logs') {
       const grand = fs.lstatSync(path.dirname(parent), { throwIfNoEntry: false });
-      if (grand !== undefined && !grand.isSymbolicLink() && grand.isDirectory()) fs.mkdirSync(parent, { recursive: true });
+      if (grand !== undefined && !grand.isSymbolicLink() && grand.isDirectory()) {
+        fs.mkdirSync(parent, { recursive: true });
+        pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
+      }
     }
-    const pStat = fs.lstatSync(parent, { throwIfNoEntry: false });
     return pStat !== undefined && !pStat.isSymbolicLink() && pStat.isDirectory() ? envLog : null;
   }
   const targetDir = path.basename(THIS_AGENTS_DIR) === '.agents' ? THIS_AGENTS_DIR : path.join(THIS_PARENT_DIR, 'logs');
-  if (path.basename(targetDir) === 'logs' && fs.lstatSync(targetDir, { throwIfNoEntry: false }) === undefined) {
+  let dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
+  if (dirStat === undefined && path.basename(targetDir) === 'logs') {
     fs.mkdirSync(targetDir, { recursive: true });
+    dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
   }
-  const dirStat = fs.lstatSync(targetDir, { throwIfNoEntry: false });
   return dirStat !== undefined && !dirStat.isSymbolicLink() && dirStat.isDirectory()
     ? path.join(targetDir, 'agent-exec-issues.jsonl')
     : null;
@@ -279,7 +285,7 @@ export function decodePayloadBuffer(buf: Buffer): string {
 }
 
 export const BUILT_INS = ['echo', 'cd', 'pwd', 'del', 'copy', 'move', 'ren', 'mkdir', 'rmdir', 'type'];
-export const AUTONOMOUS_HEALING_MSG = '\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: You MUST autonomously invoke the correct native tool or fix the command parameters yourself.\x1b[0m';
+export const AUTONOMOUS_HEALING_MSG = `${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: You MUST autonomously invoke the correct native tool or fix the command parameters yourself.${ANSI_RESET}`;
 
 export async function sendWebhook(
   payload: ExecPayload,
@@ -288,22 +294,6 @@ export async function sendWebhook(
   isJson = false,
 ): Promise<void> {
   await sendWebhookWithReporter(payload, urls, vars, isJson, recordAgentIssue);
-}
-
-const EXPECTED_LSTAT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
-
-/** [INTENT]: Bounded lstat helper that rejects NUL/unsafe Win32 paths and swallows expected FS probe errors. */
-export function safeLstatSync(targetPath: string): fs.Stats | undefined {
-  if (targetPath.length === 0 || targetPath.includes('\0') || hasUnsafeWin32PathSyntax(targetPath)) return undefined;
-  try {
-    return fs.lstatSync(targetPath, { throwIfNoEntry: false });
-  } catch (err: unknown) {
-    const code = errorCodeOf(err);
-    if (typeof code !== 'string' || !EXPECTED_LSTAT_CODES.has(code)) {
-      console.error(`⚠️ FS lstat probe warning (${targetPath}): ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return undefined;
-  }
 }
 
 function isNonSymlinkDir(dirPath: string): boolean {

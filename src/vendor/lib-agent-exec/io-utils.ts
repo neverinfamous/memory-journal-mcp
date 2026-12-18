@@ -5,6 +5,7 @@ import { Writable } from 'node:stream';
 import { hasUnsafeWin32PathSyntax, openSafeOutputStreamFd } from './path-safety.js';
 import { type ExecPayload } from './schema.js';
 import { renderWebhookTemplate } from './webhook-template.js';
+import { ANSI_OK, ANSI_RESET } from './ansi.js';
 import {
   recordAgentIssue,
   redactTelemetryText,
@@ -53,7 +54,7 @@ export function createConfiguredOutputStream(
       else console.error(`❌ ${kind} File Stream Error: ${errMsg}. Agent execution will continue, but output capturing to file may be incomplete.`);
       stream.destroy();
     });
-    if (!isJson) console.error(`\n✅ ${kind} successfully streaming to ${redactTelemetryText(expanded)}`);
+    if (!isJson) console.error(`\n${ANSI_OK}✅ ${kind} successfully streaming to ${redactTelemetryText(expanded)}${ANSI_RESET}`);
     return stream;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

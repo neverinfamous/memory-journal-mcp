@@ -6,6 +6,7 @@ import { GREP_EXCLUDE_DIRS, collectTargetPathSegments } from './grep-exclusions.
 import { splitFirstShellSegment } from './utils.js';
 import { isLikelyDirectoryArg, isSecondExistingTargetOnly } from './search-path-utils.js';
 import { unbundleQuotedSearchFlags } from './system-eval-search-unbundle.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { unbundleQuotedSearchFlags };
 
@@ -141,7 +142,7 @@ export function healEvalGrepSegment(
         nonFlagIndices,
         doubleDashIdx,
         isDir,
-        `\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval grep (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`,
+        `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval grep (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)${ANSI_RESET}`,
         true,
         cwd,
         banners,
@@ -189,7 +190,7 @@ export function healEvalRgSegment(
         nonFlagIndices,
         doubleDashIdx,
         isDir,
-        `\n   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)\x1b[0m`,
+        `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected reversed arguments in eval 'rg' (directory before pattern). Swapping arguments to place pattern first... (Frictionless Recovery)${ANSI_RESET}`,
         false,
         cwd,
         banners,
@@ -269,8 +270,8 @@ function rewriteRgExtendedFlag(segment: string, tokens: readonly string[], banne
     if (nextTokens === null) break;
     currentTokens = nextTokens;
   }
-  if (strippedAny) banners.push(`\n   🛠️ AUTONOMOUS HEALING: Stripped incomplete/ambiguous '-E' encoding flag in eval 'rg'... (Frictionless Recovery)\x1b[0m`);
-  if (rewroteAny) banners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' flag in eval 'rg'. Rewriting to '-e'... (Frictionless Recovery)\x1b[0m`);
+  if (strippedAny) banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped incomplete/ambiguous '-E' encoding flag in eval 'rg'... (Frictionless Recovery)${ANSI_RESET}`);
+  if (rewroteAny) banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' flag in eval 'rg'. Rewriting to '-e'... (Frictionless Recovery)${ANSI_RESET}`);
   return { segment: currentSegment, tokens: currentTokens };
 }
 
@@ -358,7 +359,7 @@ function injectEvalGrepRecursive(
   if (hasRecursiveFlag) return segment;
   const targetTokens = hasPatternFlag ? nonFlagTokens : nonFlagTokens.slice(1);
   if (!targetTokens.some(token => isDir(token))) return segment;
-  banners.push(`\n   🛠️ AUTONOMOUS HEALING: Detected directory target in eval grep without recursive flag. Auto-injecting '-r'... (Frictionless Recovery)\x1b[0m`);
+  banners.push(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected directory target in eval grep without recursive flag. Auto-injecting '-r'... (Frictionless Recovery)${ANSI_RESET}`);
   return segment.replace(/^(grep|egrep|fgrep)\b/i, '$1 -r');
 }
 
@@ -411,7 +412,7 @@ function injectMissingExcludeDirs(segment: string, targetPaths: readonly string[
   }
   if (excludeFlags.length === 0) return segment;
   banners.push(
-    `\n   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted Windows filesystem detected. Auto-injecting --exclude-dir for node_modules, .git, and dist (and artifact/cache dirs) to prevent timeouts... (Frictionless Recovery)\x1b[0m`,
+    `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted Windows filesystem detected. Auto-injecting --exclude-dir for node_modules, .git, and dist (and artifact/cache dirs) to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`,
   );
   return segment.replace(/^(grep|egrep|fgrep)\b/i, `$1 ${excludeFlags}`);
 }

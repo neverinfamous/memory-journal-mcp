@@ -26,6 +26,7 @@ export class IOController {
   private _tuiCheckedStderrTail = '';
   private readonly envelopeStream = new EnvelopeStreamState();
   private _lastDataTime = Date.now();
+  private _lastPromptRefreshMs = 0;
   
   public get stdoutTail(): string { return this._stdoutTail; }
   public get stderrTail(): string { return this._stderrTail; }
@@ -176,10 +177,15 @@ export class IOController {
     this._tuiCheckedStderrTail = this._stderrTail;
     if (this.payload.stdin && !this.isStdinClosed && !this.isStdinBroken) return;
     if (this.promptDebounceStage === 'debounce' && this.promptStallTimer !== null) {
-      this.promptStallTimer.refresh(); return;
+      if (this._lastDataTime > this._lastPromptRefreshMs) {
+        this._lastPromptRefreshMs = this._lastDataTime;
+        this.promptStallTimer.refresh();
+      }
+      return;
     }
     if (this.promptStallTimer) { clearTimeout(this.promptStallTimer); this.promptStallTimer = null; this.promptDebounceStage = 'idle'; }
     this.promptDebounceStage = 'debounce';
+    this._lastPromptRefreshMs = this._lastDataTime;
     this.promptStallTimer = setTimeout(() => {
       this.promptStallTimer = null; this.promptDebounceStage = 'idle';
       if (this.aborted || (this.stdoutEnded && this.stderrEnded)) return;
@@ -263,6 +269,13 @@ export class IOController {
     }
     let decoded = rawDecoded;
     if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(rawDecoded);
+    if (decoded.length === 0) {
+      this.evaluatePromptStall();
+      if (this.aborted) return;
+      this.resetStallTimer();
+      if (rawDecoded.length > 0) this.enforceBufferLimits();
+      return;
+    }
     if (isErr) {
       this._stderrTail = appendOutputTail(this._stderrTail, decoded);
       this._tuiCheckedStderrTail = this._stderrTail;

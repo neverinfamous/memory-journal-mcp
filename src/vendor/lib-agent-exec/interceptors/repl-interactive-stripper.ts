@@ -8,6 +8,7 @@ import { normalizePwshFlagToken } from '../argv/tool-specs.js';
 import { JS_SHORT_STOP_VAL_CHARS, isPwshValueFlag } from './repl-runtime-parsers.js';
 import { NODE_VALUE_FLAGS, PY_VALUE_FLAGS } from './repl-tui-constants.js';
 import { isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag } from './system-command-context.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export const SHELL_VALUE_FLAGS: ReadonlySet<string> = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file']);
 export const PHP_VALUE_FLAGS: ReadonlySet<string> = new Set(['-d', '-c', '-z', '--php-ini', '--define', '--zend-extension']);
@@ -165,6 +166,6 @@ export function stripNonSshInteractiveFlags(cmdBasename: string, args: string[])
   if (stripped && newArgs !== null) {
     args.length = 0;
     args.push(...newArgs);
-    console.error(`\n   💡 AGENT HINT: Stripping interactive/TTY flags from ${cmdBasename} to prevent hanging... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Stripping interactive/TTY flags from ${cmdBasename} to prevent hanging... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }

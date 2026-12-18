@@ -7,6 +7,7 @@ import { convertToWindowsPath, convertToWslPath } from '../command-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasJournalctlFollowFlag } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 import { sanitizeJqInvocation } from './jq-sanitizer.js';
 import { extractGitDirWorkTreeFlags } from './git-add-broad-scan.js';
 import { cleanupStaleGitIndexLock, resolveGitIndexLockPath } from './git-lock-cleanup.js';
@@ -215,9 +216,9 @@ function healGitMutatingCommand(ctx: ExecutionContext): void {
       cwd: gitCwd, stdio: 'ignore', timeout: 60000, windowsHide: true,
       env: { ...baseEnv, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_SSH_COMMAND: baseEnv['GIT_SSH_COMMAND'] ?? 'ssh -o BatchMode=yes' },
     });
-    console.error(`\n   💡 AGENT HINT: 'git branch -r' may return stale deleted branches.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Synchronously running 'git fetch -p' to prune the cache before executing branch listing.\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git branch -r' may return stale deleted branches.\n   🛠️ AUTONOMOUS HEALING: Synchronously running 'git fetch -p' to prune the cache before executing branch listing.${ANSI_RESET}`);
   } catch (err) {
-    console.error(`   ⚠️ git fetch -p failed before 'git branch -r': ${err instanceof Error ? err.message : String(err)}`);
+    logWarn(`   ⚠️ git fetch -p failed before 'git branch -r': ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -291,7 +292,7 @@ function healRmCommand(ctx: ExecutionContext): void {
   if (!hasForce || strippedInteractive) {
     if (!hasForce) ctx.args.unshift('-f');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically enforcing '-f' (non-interactive) on rm command to prevent interactive prompts and missing file errors.... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically enforcing '-f' (non-interactive) on rm command to prevent interactive prompts and missing file errors... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -307,7 +308,7 @@ function healSshCommand(ctx: ExecutionContext, cmdBasename: string, args: readon
   if (!hasSshOption(args, SSH_BATCH_MODE_YES_RE, isSftp, isScpOrSftp)) {
     ctx.args.unshift('-o', 'BatchMode=yes');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-o BatchMode=yes' into ${cmdBasename} command to prevent password prompt hanging.... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-o BatchMode=yes' into ${cmdBasename} command to prevent password prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
     return;
   }
   if (mutated) syncGitPayloadArgs(ctx);
@@ -320,13 +321,13 @@ function healPingCommand(ctx: ExecutionContext, cmd: string, args: readonly stri
       if (WIN_PING_T_RE.test(ctx.args[i] ?? '')) ctx.args.splice(i, 1);
     }
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'ping -t' runs indefinitely. Stripped '-t' (Frictionless Recovery). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'ping -t' runs indefinitely. Stripped '-t' (Frictionless Recovery). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
     return;
   }
   if (!args.some(a => a === '-c' || UNIX_PING_C_RE.test(a))) {
     ctx.args.unshift('-c', '4');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'ping' on Unix runs indefinitely without '-c'. Injecting '-c 4'.... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'ping' on Unix runs indefinitely without '-c'. Injecting '-c 4'... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -340,12 +341,12 @@ function healJournalctlCommand(ctx: ExecutionContext, cmdBasename: string, args:
       effectiveCmd = ctx.cmdBasename;
       if (ctx.payload.type === 'command') ctx.payload.command = ctx.cmdBasename;
     }
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'journalctl' requires Linux systemd. Switching execution target to WSL2... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'journalctl' requires Linux systemd. Switching execution target to WSL2... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (!args.includes('--no-pager')) {
     ctx.args.unshift('--no-pager');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-pager' into ${effectiveCmd} command to prevent pager hanging... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '--no-pager' into ${effectiveCmd} command to prevent pager hanging... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -376,7 +377,7 @@ export function runMutatingInterceptors(
       if ((process.platform !== 'win32' || ctx.payload.target === 'wsl2') && !hasSudoNonInteractiveFlag(args)) {
         ctx.args.unshift('-n');
         syncGitPayloadArgs(ctx);
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-n' (non-interactive) into sudo command to prevent password prompt hanging.... (Frictionless Recovery)`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-n' (non-interactive) into sudo command to prevent password prompt hanging... (Frictionless Recovery)${ANSI_RESET}`);
       }
       return;
     case 'journalctl':

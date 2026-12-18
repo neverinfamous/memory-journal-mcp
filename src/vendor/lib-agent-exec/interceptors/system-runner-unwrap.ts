@@ -15,6 +15,7 @@ import { isNestedAgentExecArgs } from '../windows-wrapper-utils.js';
 import { NODE_VALUE_FLAGS, isNodeShortEvalCluster } from './repl-runtime-parsers.js';
 import { findNestedAgentExecScript, nestedAgentExec } from './system-timeout-flags.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const PACKAGE_RUNNER_SET: ReadonlySet<string> = new Set(['bun', 'pnpm', 'npm', 'npx', 'yarn', 'bunx', 'pnpx', 'node', 'tsx', 'ts-node']);
 const DIRECT_SHELL_SET: ReadonlySet<string> = new Set(['pwsh', 'powershell', 'cmd', 'bash', 'sh', 'zsh', 'ash', 'dash', 'wsl']);
@@ -30,7 +31,7 @@ export function healFragmentedQuoteArgs(ctx: ExecutionContext): void {
   if ('args' in ctx.payload && Array.isArray(ctx.payload.args)) {
     ctx.payload.args = [...ctx.args];
   }
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected fragmented quotes from PowerShell tokenization. Reassembling arguments... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected fragmented quotes from PowerShell tokenization. Reassembling arguments... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 const JS_RUNTIME_SKIP_VALUE_FLAGS = new Set([
@@ -131,8 +132,8 @@ function rebindPackageRunnerToShell(ctx: ExecutionContext, possibleShell: string
   if (ctx.payload.type === 'command') {
     ctx.payload.args = ctx.args;
   }
-  console.error(`\n   💡 AGENT HINT: Shell '${possibleShell}' invoked through package runner '${originalRunner}'.`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Unwrapping package runner to execute shell directly with safety interceptors... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Shell '${possibleShell}' invoked through package runner '${originalRunner}'.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Unwrapping package runner to execute shell directly with safety interceptors... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function isMissingSyntheticStub(resolvedStub: string): boolean {

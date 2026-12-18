@@ -35,10 +35,12 @@
       "files": [
         "AGENT_README.md",
         "agent-exec.ts",
+        "ansi.ts",
         "arg-quote-stripper.ts",
         "argv/argv-scanner.ts",
         "argv/shell-cli-parsers.ts",
         "argv/tool-specs.ts",
+        "argv/wrapper-helpers.ts",
         "argv/wrapper-unwrapper.ts",
         "cli-loader.ts",
         "command-builder.ts",
@@ -56,6 +58,7 @@
         "exit-code-policy.ts",
         "help.ts",
         "inline-script-healer.ts",
+        "interceptors/cloud-cli-gh-json.ts",
         "interceptors/cloud-cli-gh.ts",
         "interceptors/cloud-cli-interceptor.ts",
         "interceptors/container-repl-classifier.ts",
@@ -173,10 +176,12 @@
         "shell-ir/shell-lexer.ts",
         "shell-ir/shell-parser.ts",
         "shell-ir/shell-quote-strip.ts",
+        "shell-ir/shell-segment-tokenizer.ts",
         "shell-ir/shell-subst.ts",
         "stream-manager.ts",
         "telemetry-datadog.ts",
         "utils.ts",
+        "validation-lock-classifier.ts",
         "validation-lock.ts",
         "webhook-client.ts",
         "webhook-template.ts",
@@ -184,8 +189,8 @@
         "wsl-command-wrapper.ts",
         "wsl-env-sanitizer.ts"
       ],
-      "syncedAt": "2026-12-18T08:22:25.685Z",
-      "syncedFromCommit": "6805bab0236b7c581f0db323c915dbd17bd50cff"
+      "syncedAt": "2026-12-18T17:53:11.969Z",
+      "syncedFromCommit": "1426ba5c5dd3d210e67f0d1d856c1c86113935f9"
     },
     "commit": {
       "source": ".agents/scripts",

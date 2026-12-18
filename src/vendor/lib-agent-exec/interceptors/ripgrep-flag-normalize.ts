@@ -3,6 +3,7 @@ import { RG_VALUE_FLAGS as RG_VALUE_FLAGS_LIST, extractLeadingShortFlags, healFr
 import { rejoinSplitRipgrepGlobFlags, stripRipgrepPsCommonParams } from './ripgrep-ps-params.js';
 import { unbundleSearchCommandArgs } from './search-flag-unpack.js';
 import { type ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export const RG_KNOWN_ENCODINGS = new Set([
   'utf8', 'utf16', 'utf16le', 'utf16be', 'ascii', 'usascii', 'latin1',
@@ -412,26 +413,26 @@ export function normalizeRipgrepInvocation(
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
   if (splitGlob !== null && splitGlob.rejoined.length > 0) {
     for (const pair of splitGlob.rejoined) {
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Recombining PowerShell-split 'rg' glob flag '${sanitizeLogToken(pair.from)}' into '${sanitizeLogToken(pair.to)}'... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recombining PowerShell-split 'rg' glob flag '${sanitizeLogToken(pair.from)}' into '${sanitizeLogToken(pair.to)}'... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
   if (psCleaned?.stripped === true) {
     const msgSuffix = psCleaned.injectedNoMessages ? " and injecting '--no-messages'" : '';
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripping PowerShell common parameter(s) from 'rg'${msgSuffix}... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripping PowerShell common parameter(s) from 'rg'${msgSuffix}... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (stripped?.stripped === true) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'rg' searches recursively by default. Stripping redundant recursive flag (-r/-R) to prevent argument parsing errors... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'rg' searches recursively by default. Stripping redundant recursive flag (-r/-R) to prevent argument parsing errors... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (healed !== null) {
     for (const reason of healed.extReasons) {
       if (reason === 'strip') {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Stripping '-E' as ripgrep uses extended regex by default... (Frictionless Recovery)\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Stripping '-E' as ripgrep uses extended regex by default... (Frictionless Recovery)${ANSI_RESET}`);
       } else {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Rewriting to '-e' to treat as regex pattern instead of encoding... (Frictionless Recovery)\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected grep-style '-E' (extended regex) flag in 'rg'. Rewriting to '-e' to treat as regex pattern instead of encoding... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
     if (healed.convertedGlob) {
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: 'rg' does not accept grep-style '--include/--exclude'. Normalizing to ripgrep '-g' (glob) flags... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'rg' does not accept grep-style '--include/--exclude'. Normalizing to ripgrep '-g' (glob) flags... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
   return unbundledFlags;

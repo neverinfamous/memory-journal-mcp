@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { decodePayloadBuffer } from './utils.js';
 import { readBoundedNoFollowBuffer, hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { getAgentExecReadmeUrl } from './resolver-flag.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import {
   getMaxPayloadBytes,
   hasTopLevelCliFlag,
@@ -47,7 +47,7 @@ interface ReadPayloadResult {
   preParsed?: unknown;
 }
 
-function readPayloadInput(rawArg: string): ReadPayloadResult {
+async function readPayloadInput(rawArg: string): Promise<ReadPayloadResult> {
   const maxPayloadSize = getMaxPayloadBytes();
   const unwrapped = unwrapQuotedJsonInput(rawArg);
   if (unwrapped.startsWith('base64:')) {
@@ -55,6 +55,7 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
     if (rawB64.length > Math.ceil(maxPayloadSize * 4 / 3) + 4) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
     const buf = Buffer.from(rawB64, 'base64');
     if (buf.length > maxPayloadSize) fatalError(`Payload exceeds ${maxPayloadSize} bytes limit.`);
+    const { decodePayloadBuffer } = await import('./utils.js');
     return { content: decodePayloadBuffer(buf), isFileOnDisk: false };
   }
   if (unwrapped.startsWith('{') || unwrapped.startsWith('```')) {
@@ -85,7 +86,7 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
     if (hasExplicitPayloadFlag || !positionals[0] || path.extname(rawArg).toLowerCase() === '.json') {
       fatalError(`Payload file not found: ${rawArg}`);
     }
-    console.error(`\n   💡 AGENT HINT: You passed a raw command directly to agent-exec.ts instead of a payload file.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping command into JSON payload... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: You passed a raw command directly to agent-exec.ts instead of a payload file.\n   🛠️ AUTONOMOUS HEALING: Auto-wrapping command into JSON payload... (Frictionless Recovery)${ANSI_RESET}`);
     return { content: '', isFileOnDisk: false, preParsed: { type: 'command', target: 'windows', command: positionals[0], args: positionals.slice(1) } };
   }
   if (stats.isSymbolicLink() || !stats.isFile()) fatalError(`Payload path must be a regular file.`);
@@ -97,6 +98,7 @@ function readPayloadInput(rawArg: string): ReadPayloadResult {
     fatalError(`Failed to read payload file: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (payloadBuf.length > maxPayloadSize) fatalError(`Payload file exceeds ${maxPayloadSize} bytes limit.`);
+  const { decodePayloadBuffer } = await import('./utils.js');
   return { content: decodePayloadBuffer(payloadBuf), isFileOnDisk: true };
 }
 
@@ -128,7 +130,7 @@ try {
     if (msg.includes('Unknown option')) {
       const text = isJson
         ? `You passed a CLI flag to 'agent-exec.ts' (${msg}). 'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.`
-        : `\n   \x1b[38;5;208m🛠️ AUTONOMOUS HEALING: You passed a CLI flag to 'agent-exec.ts' (${msg}).\n   'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.\n   Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`;
+        : `\n   ${ANSI_WARN}🛠️ AUTONOMOUS HEALING: You passed a CLI flag to 'agent-exec.ts' (${msg}).\n   'agent-exec.ts' ONLY accepts a JSON payload file. Put your command and arguments INSIDE the JSON payload file.\n   Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`;
       fatalError(text);
     }
     throw err;
@@ -216,7 +218,7 @@ async function parseOrHealRawPayload(payloadStr: string, isFile: boolean, absPay
     const { tryHealJsonPayload } = await import('./command-utils.js');
     const healed: unknown = tryHealJsonPayload(payloadStr);
     if (healed !== null && healed !== undefined) {
-      console.error(`\n   💡 AGENT HINT: Malformed JSON payload detected.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Malformed JSON payload detected.\n   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)${ANSI_RESET}`);
       return healed;
     }
     throw parseErr;
@@ -224,7 +226,7 @@ async function parseOrHealRawPayload(payloadStr: string, isFile: boolean, absPay
 }
 
 try {
-  const { content: payloadStr, isFileOnDisk: isFile, preParsed } = readPayloadInput(payloadPath);
+  const { content: payloadStr, isFileOnDisk: isFile, preParsed } = await readPayloadInput(payloadPath);
   const absPayloadForExt = isFile ? path.resolve(payloadPath) : '';
   const rawPayload: unknown = preParsed !== undefined
     ? preParsed

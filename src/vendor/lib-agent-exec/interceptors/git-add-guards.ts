@@ -24,6 +24,7 @@ import {
   stripGitPathspecMagic,
 } from './git-add-broad-scan.js';
 import { collectGitPathspecs, syncGitPayloadArgs } from './git-staged-deletions.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { blockGitAdd, findGitRepoRoot };
 export {
@@ -396,6 +397,8 @@ function createGitAddDirProbe(lstatCache: Map<string, fs.Stats | null>): (p: str
   };
 }
 
+const TRUTHY_ENV_VALS: ReadonlySet<string> = new Set(['1', 'true', 'yes', 'on']);
+
 export function healGitAddForceFlag(
   ctx: ExecutionContext, gitCwd: string, addIdx: number, preResolvedRepoRoot?: string,
   preOverrides?: ReturnType<typeof extractGitDirWorkTreeFlags>,
@@ -445,7 +448,7 @@ export function healGitAddForceFlag(
     getCachedIsDir: createGitAddDirProbe(lstatCache),
     ensureAgentsForceGuarded, broadScanTargets: [], agentsProbes: [],
     hasFullRepoScan: hasBroadAll || hasUpdateFlag,
-    hasIcasePathspecs: gitOverrideFlags.includes('--icase-pathspecs') || ['1', 'true', 'yes', 'on'].includes(((ctx.payload.env !== undefined && Object.hasOwn(ctx.payload.env, 'GIT_ICASE_PATHSPECS') ? ctx.payload.env['GIT_ICASE_PATHSPECS'] : process.env['GIT_ICASE_PATHSPECS']) ?? '').trim().toLowerCase()),
+    hasIcasePathspecs: gitOverrideFlags.includes('--icase-pathspecs') || TRUTHY_ENV_VALS.has(((ctx.payload.env !== undefined && Object.hasOwn(ctx.payload.env, 'GIT_ICASE_PATHSPECS') ? ctx.payload.env['GIT_ICASE_PATHSPECS'] : process.env['GIT_ICASE_PATHSPECS']) ?? '').trim().toLowerCase()),
     anyBroadOrWildcard: false, hasNonAgentsPath: false, hasPositivePath: false, hasExcludedPath: false,
   };
   for (const rawSpec of paths) processAddPathSpec(rawSpec, state);
@@ -462,7 +465,7 @@ export function healGitAddForceFlag(
     });
     ctx.args.splice(addIdx + 1, 0, '-f');
     syncGitPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Injecting '-f' to 'git add' for '.agents' path(s) that git check-ignore reports as ignored... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Injecting '-f' to 'git add' for '.agents' path(s) that git check-ignore reports as ignored... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 

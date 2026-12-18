@@ -292,14 +292,15 @@ export function resolveShellBodySpans(
     const heredocs = scanPosixHeredocSpans(body);
     if (outHeredocs !== undefined) outHeredocs.value = heredocs;
     if (heredocs.length > 0) {
-      let masked = '';
+      const parts: string[] = [];
       let last = 0;
       for (const hd of heredocs) {
-        masked += `${body.slice(last, hd.start)}${' '.repeat(hd.end - hd.start)}`;
+        if (hd.start > last) parts.push(body.slice(last, hd.start));
+        parts.push(' '.repeat(hd.end - hd.start));
         last = hd.end;
       }
-      masked += body.slice(last);
-      return mergeHeredocSpans(buildNonCodeSpans(masked, spanOpts), heredocs);
+      if (last < body.length) parts.push(body.slice(last));
+      return mergeHeredocSpans(buildNonCodeSpans(parts.join(''), spanOpts), heredocs);
     }
   }
   return buildNonCodeSpans(body, spanOpts);

@@ -24,6 +24,7 @@ import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax } fro
 import { buildNonCodeSpans, findSpanContaining, isIndexInSpans, replaceOutsideQuotes } from './quote-spans.js';
 import type { ExecPayload } from './schema.js';
 import { resolveAgentScriptFallback } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from './ansi.js';
 
 const PIPE_EXEMPT_TOOLS = new Set([
   'rg', 'rg.exe', 'grep', 'grep.exe', 'egrep', 'egrep.exe', 'fgrep', 'fgrep.exe',
@@ -65,7 +66,7 @@ export function rejectUnsafePosixPipes(payload: ExecPayload, isJson: boolean, ex
   if (isJson) {
     exitWithError(`Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.`);
   }
-  console.error(`\n   \x1b[38;5;208m🛠️ AUTONOMOUS HEALING: Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.\x1b[0m`);
+  console.error(`\n   ${ANSI_WARN}🛠️ AUTONOMOUS HEALING: Native PowerShell does NOT support '&&', '||', or POSIX pipelines. You MUST use "target": "wsl2" in your JSON payload to execute POSIX shell pipelines.${ANSI_RESET}`);
   process.exit(1);
 }
 
@@ -187,7 +188,7 @@ export function buildScriptPayload(
         const origScriptPath = p.scriptPath;
         scriptFile = path.resolve(cwd, fallbackScript);
         p.scriptPath = scriptFile;
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Resolved missing '${origScriptPath}' to '${fallbackScript}'... (Frictionless Recovery)`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Resolved missing '${sanitizeBannerToken(origScriptPath)}' to '${sanitizeBannerToken(fallbackScript)}'... (Frictionless Recovery)${ANSI_RESET}`);
         scriptStat = fs.statSync(scriptFile, { throwIfNoEntry: false });
       }
     }
@@ -429,16 +430,31 @@ function prepareEvalCodeContent(
     if (healedChanged ? hasTopLevelReturn(codeToExecute) : (hasTopLevelReturnHint ?? hasTopLevelReturn(codeToExecute))) {
       codeToExecute = wrapCodeInAsyncIife(codeToExecute);
       p.code = codeToExecute;
-      console.error(`\n   💡 AGENT HINT: Code Mode style top-level 'return' detected in eval payload.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping code in async IIFE to capture returned output... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Code Mode style top-level 'return' detected in eval payload.\n   🛠️ AUTONOMOUS HEALING: Auto-wrapping code in async IIFE to capture returned output... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
   return codeToExecute;
 }
 
+let verifiedScratchDir: string | null = null;
+
 function writeScratchEvalFile(scriptFilePath: string, scratchDir: string, preparedCode: string, exitWithError: (message: string) => never): void {
   try {
-    ensureSafeTempDir(scratchDir);
-    fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
+    if (verifiedScratchDir !== scratchDir) {
+      ensureSafeTempDir(scratchDir);
+      verifiedScratchDir = scratchDir;
+    }
+    try {
+      fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
+    } catch (writeErr: unknown) {
+      if (writeErr !== null && typeof writeErr === 'object' && 'code' in writeErr && writeErr.code === 'ENOENT') {
+        ensureSafeTempDir(scratchDir);
+        verifiedScratchDir = scratchDir;
+        fs.writeFileSync(scriptFilePath, preparedCode, { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
+      } else {
+        throw writeErr;
+      }
+    }
     trackTempPayloadScript(scriptFilePath);
   } catch (err) {
     exitWithError(`Failed to write eval code to temporary file ${scriptFilePath}: ${err instanceof Error ? err.message : String(err)}`);
@@ -451,10 +467,16 @@ export function buildEvalPayload(
   const scratchDir = getScopedTempDirPath('agent-exec-scratch');
   const { effectiveInterpreter, ext, hasTopLevelReturnHint } = resolveEvalExecutionTarget(p);
   let effectiveEvalCwd = cwd;
-  if (p.target !== 'wsl2' && typeof p.cwd === 'string' && p.cwd.trim().length > 0) {
+  if (p.target !== 'wsl2' && typeof p.cwd === 'string' && !(p.cwd === cwd && path.isAbsolute(cwd)) && p.cwd.trim().length > 0) {
     const trimmedWinCwd = p.cwd.trim().replace(/^['"]|['"]$/g, '').trim();
+    if (trimmedWinCwd.length > 0 && hasUnsafeWin32PathSyntax(trimmedWinCwd)) {
+      exitWithError(`Invalid cwd '${trimmedWinCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+    }
     const rawWinCwd = process.platform === 'win32' && /^\/?mnt\/[a-zA-Z](?:\/|$)/i.test(trimmedWinCwd) ? convertToWindowsPath(trimmedWinCwd) : trimmedWinCwd;
     const candidateWinCwd = path.resolve(cwd, rawWinCwd);
+    if (hasUnsafeWin32PathSyntax(candidateWinCwd)) {
+      exitWithError(`Invalid cwd '${candidateWinCwd}': must not use UNC/device prefixes, alternate data streams, or reserved DOS device names.`);
+    }
     if (candidateWinCwd !== cwd) {
       const st = fs.statSync(candidateWinCwd, { throwIfNoEntry: false });
       if (st === undefined || !st.isDirectory()) exitWithError(`Resolved Windows cwd '${candidateWinCwd}' for eval target does not exist or is not a directory.`);

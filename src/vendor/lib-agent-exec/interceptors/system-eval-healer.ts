@@ -11,6 +11,7 @@ import { AGENT_NATIVE_TOOL_SET, ECOSYSTEM_MCP_TOOL_SET } from './types.js';
 import { type EvalPayload, guardShellBodySearchExecFlags, healEvalToolAliases, shellTokens, stripWrappingQuotes } from './system-eval-aliases.js';
 import { healEvalGrepSegment, healEvalRgSegment, unbundleQuotedSearchFlags } from './system-eval-search-healer.js';
 import { getCachedPayloadShellIr, isCachedJsOrTsCode, isCachedPythonCode, isCachedShellCommandScript, markEvalSearchExecChecked } from './system-shell-routing.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 type SplitSegment = { firstSegment: string; remainder: string };
 const PRUNE_TARGET_DIRS = ['node_modules', '.git', 'dist', '.cache', 'coverage'] as const;
@@ -214,8 +215,8 @@ function healGitInspectEval(
   if (process.platform === 'win32') payload.target = 'windows';
   payload.interpreter = 'bun';
   payload.code = gitHistorySpawn(script.replace(/\\/g, '/'), baseCwd.replace(/\\/g, '/'), extraArgs);
-  console.error(`\n   💡 AGENT HINT: 'git ${gitSubCmd}' inside eval payload detected.`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'git ${gitSubCmd}' in eval to get-git-history-json.ts... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${gitSubCmd}' inside eval payload detected.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating 'git ${gitSubCmd}' in eval to get-git-history-json.ts... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function gitHistorySpawn(scriptPathEscaped: string, cwdEscaped: string, extraArgs: readonly string[]): string {
@@ -243,8 +244,8 @@ function healFindMissingName(
   const rest = tokens.slice(2).join(' ').trim();
   const rewrittenFirst = `find ${escapeUnixArg(searchPath)} -name ${quoteShellWord(pattern)} ${rest}`.trim();
   payload.code = `${rewrittenFirst}${remainder}`;
-  console.error(`\n   💡 AGENT HINT: 'find' without '-name' flag detected in eval code.`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '-name' flag for pattern '${pattern}'... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'find' without '-name' flag detected in eval code.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '-name' flag for pattern '${sanitizeBannerToken(pattern)}'... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function isBroadFindRootPath(rootPath: string): boolean {
@@ -289,7 +290,7 @@ function healBroadFindEval(payload: EvalPayload, getSplit: (code: string) => Spl
   const printSuffix = hasFindActionToken(restTokens) ? '' : ' -print';
   const body = [ ...leadFlags, ...rootPaths, pruneClause, groupedRest ].filter(s => s.length > 0).join(' ');
   payload.code = `find ${body}${printSuffix}${remainder}`;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Broad find in eval payload detected. Auto-injecting directory pruning for node_modules, .git, and dist to prevent timeouts... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Broad find in eval payload detected. Auto-injecting directory pruning for node_modules, .git, and dist to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 const FILE_EXT_LIKE_RE = /\.(?:[cm]?[jt]sx?|py|go|rs|java|json|md|txt|ya?ml|sql|ps1|sh|css|html|xml|log|toml|ini|lock)$/i;
@@ -377,7 +378,7 @@ function healUnquotedRgPattern(
   if (!wordTokens.every((w) => RG_PLAIN_WORD_RE.test(w)) || hasFileOrPathLikeWord(wordTokens, getCwd)) return tokens;
   const flags = flagTokens.length > 0 ? `${flagTokens.join(' ')} ` : '';
   payload.code = `rg ${flags}"${wordTokens.join(' ')}" ${targetPath}${remainder}`;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Unquoted search pattern in eval 'rg' detected. Recombining into single quoted pattern... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Unquoted search pattern in eval 'rg' detected. Recombining into single quoted pattern... (Frictionless Recovery)${ANSI_RESET}`);
   return undefined;
 }
 
@@ -385,11 +386,11 @@ function blockNativeEvalTools(trimmedCode: string): void {
   const headMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)(?=$|\s|\()/.exec(trimmedCode);
   const headIdent = headMatch?.[1];
   if (headIdent !== undefined && AGENT_NATIVE_TOOL_SET.has(headIdent)) {
-    console.error(`\n   💡 AGENT HINT: '${headIdent}' is an agent-native tool, NOT executable code or a shell script. Please invoke the '${headIdent}' tool directly.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${headIdent}' is an agent-native tool, NOT executable code or a shell script. Please invoke the '${headIdent}' tool directly.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
     process.exit(1);
   }
   if (headIdent !== undefined && ECOSYSTEM_MCP_TOOL_SET.has(headIdent)) {
-    console.error(`\n   💡 AGENT HINT: '${headIdent}' is an MCP tool, NOT executable code or a shell script. Please call the '${headIdent}' MCP tool via call_mcp_tool.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${headIdent}' is an MCP tool, NOT executable code or a shell script. Please call the '${headIdent}' MCP tool via call_mcp_tool.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Call MCP tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
     process.exit(1);
   }
 }

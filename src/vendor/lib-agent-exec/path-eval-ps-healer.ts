@@ -4,6 +4,7 @@ import type { ShellDialect } from './shell-ir/shell-subst.js';
 import { type buildNonCodeSpans, findSpanContaining, isIndexInSpans } from './quote-spans.js';
 import { healSingleEvalPath, isPosixSystemPath } from './path-eval-path.js';
 import { logPathHeal, type PathProbeCache } from './path-healer.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 export type EvalHealTarget = 'windows' | 'wsl2';
 export type EvalNonCodeSpans = ReturnType<typeof buildNonCodeSpans>;
@@ -18,7 +19,7 @@ const PWSH_SMART_DOUBLE_QUOTES_RE = /[\u201c-\u201e]/;
 
 export function emitEvalPathHeal(hint: string, action: string, deferredLogs?: string[]): void {
   if (deferredLogs !== undefined) {
-    deferredLogs.push(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+    deferredLogs.push(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: ${action}${ANSI_RESET}`);
     return;
   }
   logPathHeal(hint, action);

@@ -8,7 +8,8 @@ import { IOController } from './io-controller.js';
 import { killProcessTree } from './process-manager.js';
 import { type ExecPayload } from './schema.js';
 import { sendWebhook, sendDatadogTelemetry, BUILT_INS, AUTONOMOUS_HEALING_MSG, setLastStderrTail, recordAgentIssue } from './utils.js';
-import { flushPendingTelemetry } from './telemetry-datadog.js';
+import { ANSI_OK, ANSI_RESET, ANSI_WARN } from './ansi.js';
+import { flushPendingTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
 import { analyzeExitCode1, isGracefulExitAnalysis, type ExitCodeAnalysis } from './exit-code-policy.js';
 import { isErrnoException, logGracefulExitReason, printProcessSpawnHints, resolveFinalExitCode } from './process-exit-helpers.js';
 export { analyzeExitCode1 };
@@ -282,7 +283,7 @@ export class ProcessController {
         recordAgentIssue('TIMEOUT', `❌ Execution timed out after ${timeoutMs}ms. Attempting graceful shutdown...`, this.payload);
       } else {
         console.error(`\n❌ Execution timed out after ${timeoutMs}ms. Attempting graceful shutdown...`);
-        console.error(`   💡 AGENT HINT: If you intended to start a long-running process (like a dev server), you must send it to the background by configuring your tool payload (e.g., using 'WaitMsBeforeAsync') AND set 'timeoutMs' to a large value (e.g. 86400000) in the JSON payload.`);
+        console.error(`${ANSI_WARN}   💡 AGENT HINT: If you intended to start a long-running process (like a dev server), you must send it to the background by configuring your tool payload (e.g., using 'WaitMsBeforeAsync') AND set 'timeoutMs' to a large value (e.g. 86400000) in the JSON payload.${ANSI_RESET}`);
       }
       try {
         if (this.child?.pid !== undefined) {
@@ -340,14 +341,17 @@ export class ProcessController {
     const ioCtrl = this.ioController;
     if (ioCtrl) { ioCtrl.flushAll(); ioCtrl.destroyStreams(); }
     if (this.isJson) {
-      recordAgentIssue(
-        'AUTONOMOUS_HEALING_TRIGGERED',
-        `🛠️ AUTONOMOUS HEALING: 'wsl.exe' exited with code 255; automatically retrying command in WSL2 after 500ms...`,
-        this.payload,
+      const healMsg = "🛠️ AUTONOMOUS HEALING: 'wsl.exe' exited with code 255; automatically retrying command in WSL2 after 500ms...";
+      recordAgentIssue('AUTONOMOUS_HEALING_TRIGGERED', healMsg, this.payload);
+      trackTelemetryPromise(
+        sendDatadogTelemetry(this.payload, this.cwd, 'agent_exec.healing.count', 'healed', null, '', healMsg, {
+          target: this.payload.target ?? 'windows',
+          healingType: 'AUTONOMOUS_HEALING_TRIGGERED',
+        }),
       );
     } else {
-      console.error(`\n   💡 AGENT HINT: 'wsl.exe' exited with code 255 (transient WSL VM startup/pipe issue).`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically retrying command in WSL2 after 500ms... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'wsl.exe' exited with code 255 (transient WSL VM startup/pipe issue).${ANSI_RESET}`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically retrying command in WSL2 after 500ms... (Frictionless Recovery)${ANSI_RESET}`);
     }
 
     const scheduleRetry = (): void => {
@@ -404,16 +408,16 @@ export class ProcessController {
 
   private finishTextMode(code: number | null, _signal: NodeJS.Signals | null, _envData: Record<string, unknown> | null, isDaemon: boolean, analysis: ExitCodeAnalysis | null): never {
     if (code === 0) {
-      if (!this.isJson) console.error(`\n✅ Command succeeded${isDaemon ? ' (background process detached)' : ''}.`);
-      process.exit(0);
+      if (!this.isJson) console.error(`\n${ANSI_OK}✅ Command succeeded${isDaemon ? ' (background process detached)' : ''}.${ANSI_RESET}`);
+      return process.exit(0);
     }
     if (code === null) {
       if (_signal && !this.isJson) console.error(`\n${this.timedOut ? 'ℹ️' : '❌'} Command was terminated by signal ${_signal}`);
-      process.exit(1);
+      return process.exit(1);
     }
     if (analysis !== null && isGracefulExitAnalysis(analysis)) {
       this.logGracefulReason(code, analysis);
-      process.exit(0);
+      return process.exit(0);
     }
     const rawCmdBase = this.payload.type === 'command' && typeof this.payload.command === 'string'
       ? path.basename(this.payload.command).replace(/\.(cmd|exe)$/i, '').toLowerCase() : '';
@@ -421,7 +425,7 @@ export class ProcessController {
     setLastStderrTail(this.ioController?.stderrTail || '');
     if (!this.isJson && !suppressRedundantExit && !this.spawnFailed && !this.timedOut) console.error(`\n❌ Command exited with code ${code}`);
     if (process.platform === 'win32' && BUILT_INS.includes(this.cmd.toLowerCase()) && !this.isJson) {
-      console.error(`\n   💡 AGENT HINT: '${this.cmd}' is a shell built-in, not an executable file. It should be routed through a system shell.\n${AUTONOMOUS_HEALING_MSG}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${this.cmd}' is a shell built-in, not an executable file. It should be routed through a system shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     }
     process.exit(code);
   }

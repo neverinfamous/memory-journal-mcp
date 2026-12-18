@@ -7,6 +7,7 @@ import { getAgentExecReadmeUrl } from './resolver-flag.js';
 import { convertToWindowsPath } from './path-convert.js';
 import { hasUnsafeWin32PathSyntax, isPathContained } from './path-safety.js';
 import type { ExecutionContext } from './interceptors/types.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 const CLI_SCRIPT_FILE_EXTS = new Set(['.ts', '.js', '.mjs', '.cjs', '.py', '.sh', '.bash', '.ps1', '.bat', '.cmd']);
 const CLI_NON_EXEC_FILE_EXTS = new Set(['.sql', '.txt', '.md', '.jsonl', '.log', '.csv', '.xml', '.html', '.yaml', '.yml', '.env']);
@@ -55,17 +56,17 @@ export function healDiskFileFallback(
   onBlockText: (msg: string) => never,
 ): unknown {
   if (CLI_SCRIPT_FILE_EXTS.has(ext)) {
-    console.error(`\n   💡 AGENT HINT: You passed a script file directly to agent-exec.ts instead of a JSON payload.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping script into JSON payload... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: You passed a script file directly to agent-exec.ts instead of a JSON payload.\n   🛠️ AUTONOMOUS HEALING: Auto-wrapping script into JSON payload... (Frictionless Recovery)${ANSI_RESET}`);
     return { type: 'script', scriptPath: absPayloadPath, args: positionals.slice(1) };
   }
   if (CLI_NON_EXEC_FILE_EXTS.has(ext)) {
     const msg = `'${payloadPath}' is a data/text file, not an executable binary or JSON payload.`;
     if (isJson) onBlockText(msg);
-    console.error(`\n   💡 AGENT HINT: ${msg}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Use 'read_file' to view file contents or an appropriate database tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${msg}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Use 'read_file' to view file contents or an appropriate database tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
     process.exit(1);
   }
   if (ext !== '.json' && positionals[0] !== undefined) {
-    console.error(`\n   💡 AGENT HINT: You passed a non-JSON file directly to agent-exec.ts instead of a payload file.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-wrapping into command payload... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: You passed a non-JSON file directly to agent-exec.ts instead of a payload file.\n   🛠️ AUTONOMOUS HEALING: Auto-wrapping into command payload... (Frictionless Recovery)${ANSI_RESET}`);
     return { type: 'command', command: positionals[0], args: positionals.slice(1) };
   }
   return undefined;
@@ -357,8 +358,8 @@ export function resolveAndValidateCwd(payload: ExecPayload, onInvalidCwd: (cwd: 
       } else {
         const origCwd = payload.cwd;
         payload.cwd = converted;
-        console.error(`\n   💡 AGENT HINT: Provided cwd '${origCwd}' is a WSL mount path.`);
-        console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-converting WSL cwd to Windows path... (Frictionless Recovery)\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Provided cwd '${origCwd}' is a WSL mount path.${ANSI_RESET}`);
+        console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-converting WSL cwd to Windows path... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
   }

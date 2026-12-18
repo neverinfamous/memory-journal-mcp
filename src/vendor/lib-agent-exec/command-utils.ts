@@ -68,7 +68,13 @@ function parseNodeCmdShimContent(content: string, shimDir: string): NodeCmdShimR
   const nodeExe = findShimNodeExe(shimDir);
   if (nodeExe === null) return null;
   const nodePathMatch = /@?SET\s+"NODE_PATH=([^"\r\n]+)"/i.exec(content);
-  const rawNodePath = nodePathMatch?.[1]?.replace(/%NODE_PATH%/gi, '').replace(/;+$/, '');
+  const rawNodePath = nodePathMatch?.[1]
+    ?.replace(/%NODE_PATH%/gi, '')
+    .replace(/%(?:~dp0|dp0%)/gi, shimDir)
+    .split(';')
+    .map(seg => seg.trim())
+    .filter(seg => seg.length > 0 && !seg.includes('%'))
+    .join(';');
   return rawNodePath !== undefined && rawNodePath.length > 0
     ? { cmd: nodeExe, argsPrefix: [resolvedScript], nodePath: rawNodePath }
     : { cmd: nodeExe, argsPrefix: [resolvedScript] };

@@ -6,6 +6,7 @@ import { convertToWindowsPath, convertToWslPath, getPositionalArgIndices } from 
 import { ensureSafeTempDir, getScopedTempDirPath, hasUnsafeWin32PathSyntax, readBoundedNoFollowBuffer } from '../path-safety.js';
 import type { ExecutionContext } from './types.js';
 import { hasJqFromFileFlag, hasJqShortOrLongFlag } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, sanitizeBannerToken } from '../ansi.js';
 
 const sanitizedJqTempFiles = new Set<string>();
 let jqExitCleanupRegistered = false;
@@ -162,11 +163,11 @@ function sanitizeJqStdin(ctx: ExecutionContext): void {
   if (result.reason === null || result.cleaned === ctx.payload.stdin) return;
   ctx.payload.stdin = result.cleaned;
   if (result.reason === 'tags') {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags (<${result.tagName}>) from jq stdin... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags (<${sanitizeBannerToken(result.tagName ?? 'unknown')}>) from jq stdin... (Frictionless Recovery)${ANSI_RESET}`);
   } else if (result.reason === 'fence') {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped markdown code fences from jq stdin... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped markdown code fences from jq stdin... (Frictionless Recovery)${ANSI_RESET}`);
   } else if (result.reason === 'warning') {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped warning preambles from jq stdin... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped warning preambles from jq stdin... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -191,8 +192,8 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
     if (ctx.payload.type === 'command') {
       ctx.payload.args = [...ctx.args];
     }
-    console.error(`\n   💡 AGENT HINT: 'jq' requires a filter argument when reading from stdin.`);
-    console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '.' filter... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'jq' requires a filter argument when reading from stdin.${ANSI_RESET}`);
+    console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '.' filter... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (hasJqRawInputFlag(ctx.args)) return;
   sanitizeJqStdin(ctx);
@@ -249,7 +250,7 @@ export function sanitizeJqInvocation(ctx: ExecutionContext, args: string[]): voi
       if (ctx.payload.type === 'command') {
         ctx.payload.args = [...ctx.args];
       }
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags / warning preambles from jq input file '${fileArg}'... (Frictionless Recovery)\x1b[0m`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped untrusted wrapper tags / warning preambles from jq input file '${sanitizeBannerToken(fileArg)}'... (Frictionless Recovery)${ANSI_RESET}`);
     } catch (err: unknown) {
       console.error(`⚠️  Failed to prepare sanitized jq input file '${fileArg}': ${err instanceof Error ? err.message : String(err)}`);
     }

@@ -8,6 +8,7 @@ import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { tryRealpath } from './git-add-broad-scan.js';
 import { parseGitCommitArgs, readCommitMessage } from './git-commit-args.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 export { readCommitMessage };
 
@@ -271,14 +272,14 @@ function applyCommitWrapper(
     ctx.payload.command = ctx.cmdBasename;
     ctx.payload.args = ctx.args;
   }
-  console.error(`\n   💡 AGENT HINT: 'git commit' is intercepted for safety.`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' is intercepted for safety.${ANSI_RESET}`);
   if (ignoredFlags.hasAll) {
-    console.error(`   ⚠️ AUTONOMOUS HEALING: '-a/--all' is not forwarded by commit.ts; pass explicit '--add <path>' flags if modified files need staging.`);
+    console.error(`${ANSI_WARN}   ⚠️ AUTONOMOUS HEALING: '-a/--all' is not forwarded by commit.ts; pass explicit '--add <path>' flags if modified files need staging.${ANSI_RESET}`);
   }
   if (ignoredFlags.hasMessageFile) {
-    console.error(`   ⚠️ AUTONOMOUS HEALING: '-F/--file' is not forwarded when rewriting with '-m'; pass '--history-file <path>' or inline '--msg' directly to commit.ts.`);
+    console.error(`${ANSI_WARN}   ⚠️ AUTONOMOUS HEALING: '-F/--file' is not forwarded when rewriting with '-m'; pass '--history-file <path>' or inline '--msg' directly to commit.ts.${ANSI_RESET}`);
   }
-  console.error(`   🛠️ AUTONOMOUS HEALING: Transparently rewriting to '${script}' with default scores... (Frictionless Recovery)`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting to '${script}' with default scores... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 export function rewriteGitCommit(
@@ -291,8 +292,8 @@ export function rewriteGitCommit(
   const spawnCwd = ctx.payload.cwd || ctx.cwd || process.cwd();
   const parsed = parseGitCommitArgs(args);
   if (parsed.hasInteractiveOrPatch) {
-    console.error(`\n   💡 AGENT HINT: 'git commit -p'/'-i' (interactive patch commit) will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, interactive commit flags are blocked.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit -p'/'-i' (interactive patch commit) will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, interactive commit flags are blocked.`);
     process.exit(1);
   }
   if (parsed.isDryRun) return;
@@ -306,13 +307,13 @@ export function rewriteGitCommit(
   const nextSpawnCwd = switchedToWorkTree ? effectiveTargetCwd : spawnCwd;
   const commitScript = resolveCommitScript(effectiveTargetCwd, rawCwd, nextSpawnCwd, effectiveWorkTree);
   if (parsed.hasAmend && commitScript !== null) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git commit --amend' is forbidden when using the commit.ts wrapper because it breaks the Memory Journal tracking.`);
-    console.error(`   Because 'agent-exec.ts' requires strict tracking, this is blocked. Please create a new commit or bypass the interceptor if you must amend.`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'git commit --amend' is forbidden when using the commit.ts wrapper because it breaks the Memory Journal tracking.${ANSI_RESET}`);
+    logWarn(`   Because 'agent-exec.ts' requires strict tracking, this is blocked. Please create a new commit or bypass the interceptor if you must amend.`);
     process.exit(1);
   }
   if (parsed.hasPathspecFromFile && commitScript !== null) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'git commit --pathspec-from-file' is not supported by the commit.ts wrapper because reading pathspecs externally can omit or mis-stage files.`);
-    console.error(`   Use '${commitScript}' with explicit '--add <path>' flags instead.`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'git commit --pathspec-from-file' is not supported by the commit.ts wrapper because reading pathspecs externally can omit or mis-stage files.${ANSI_RESET}`);
+    logWarn(`   Use '${commitScript}' with explicit '--add <path>' flags instead.`);
     process.exit(1);
   }
   if (parsed.message !== undefined && commitScript !== null) {
@@ -333,11 +334,11 @@ export function rewriteGitCommit(
   }
   if (commitScript === null && (parsed.message !== undefined || parsed.hasMessageFile || parsed.hasNonInteractiveMsgSource)) return;
   if (commitScript !== null) {
-    console.error(`\n   💡 AGENT HINT: 'git commit' is strictly forbidden via the shell.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   You must use the designated wrapper instead: bun ${commitScript}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' is strictly forbidden via the shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   You must use the designated wrapper instead: bun ${commitScript}`);
     process.exit(1);
   }
-  console.error(`\n   💡 AGENT HINT: 'git commit' without '-m' will open an interactive editor and hang.\n${AUTONOMOUS_HEALING_MSG}`);
-  console.error(`   Because 'agent-exec.ts' is non-interactive, you MUST provide '-m' or '--message'.`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git commit' without '-m' will open an interactive editor and hang.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+  logWarn(`   Because 'agent-exec.ts' is non-interactive, you MUST provide '-m' or '--message'.`);
   process.exit(1);
 }

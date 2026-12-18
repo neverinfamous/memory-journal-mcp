@@ -2,6 +2,7 @@
 import { KNOWN_RG_LONG_FLAGS, RG_VALUE_FLAG_SET } from '../argv/tool-specs.js';
 import { inspectCombinedShortFlag } from '../command-utils.js';
 import { type ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { KNOWN_RG_LONG_FLAGS, RG_VALUE_FLAG_SET };
 
@@ -95,7 +96,7 @@ function applyRipgrepHyphenSeparator(ctx: ExecutionContext, candidateIdx: number
   const sep = hasTrailingFlag ? '-e' : '--';
   ctx.args.splice(candidateIdx, 0, sep);
   if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected hyphen-prefixed search pattern in 'rg'. Injecting '${sep}' separator to prevent flag parsing errors... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected hyphen-prefixed search pattern in 'rg'. Injecting '${sep}' separator to prevent flag parsing errors... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 export function healRipgrepHyphenPatterns(

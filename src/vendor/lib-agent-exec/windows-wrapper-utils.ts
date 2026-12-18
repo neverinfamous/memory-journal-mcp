@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
   convertToWindowsPath,
@@ -232,7 +233,7 @@ function rewriteWindowsFindWrapper(cmd: string, args: string[], payload: ExecPay
   if (process.platform === 'win32') {
     payload.target = 'wsl2';
   }
-  console.error(`\n   💡 AGENT HINT: Detected Unix-style 'find' command. Forwarding to 'sh -c' to bypass Windows find.exe limits.`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Detected Unix-style 'find' command. Forwarding to 'sh -c' to bypass Windows find.exe limits.${ANSI_RESET}`);
   return { cmd: 'sh', args: ['-c', `find ${originalArgs}`] };
 }
 
@@ -297,8 +298,8 @@ function wrapUnixGlobThroughShell(
     payload.command = wrapped.cmd;
     payload.args = wrapped.args;
   }
-  console.error(`\n   💡 AGENT HINT: Detected Unix utility '${cmdBase}' with glob patterns (* or ?).`);
-  console.error(`   🛠️ AUTONOMOUS HEALING: Because 'shell: false' is used, globs are not expanded automatically. Routing through 'sh -c' to expand globs...`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Detected Unix utility '${cmdBase}' with glob patterns (* or ?).${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Because 'shell: false' is used, globs are not expanded automatically. Routing through 'sh -c' to expand globs...${ANSI_RESET}`);
   return wrapped;
 }
 
@@ -356,7 +357,7 @@ export function handleWindowsUnixCommandWrappers(
   }
   if (expansion.expandedCount > 0) {
     if (payload.type === 'command') payload.args = resolvedArgs;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Expanded glob argument(s) in-process for '${cmdBasenameForGlob}' (${expansion.expandedCount} glob(s), ${expansion.matchCount} match(es)); unmatched globs kept literal... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Expanded glob argument(s) in-process for '${cmdBasenameForGlob}' (${expansion.expandedCount} glob(s), ${expansion.matchCount} match(es)); unmatched globs kept literal... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (cmdBasenameForGlob === 'rg' && payload.target !== 'wsl2' && expansion.expandedCount < globIdxs.length) {
     const rewritten = rewriteUnmatchedRgWinGlobs(resolvedArgs, resolvedCmd, expansion.overflowedGlobs);
@@ -367,10 +368,10 @@ export function handleWindowsUnixCommandWrappers(
       resolvedArgs = rewritten.args;
       if (payload.type === 'command') payload.args = resolvedArgs;
       if (rewritten.rewrittenCount > 0) {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Converted ${rewritten.rewrittenCount} unmatched Win32 rg target glob(s) to '-g' filter(s) to prevent OS error 123... (Frictionless Recovery)`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Converted ${rewritten.rewrittenCount} unmatched Win32 rg target glob(s) to '-g' filter(s) to prevent OS error 123... (Frictionless Recovery)${ANSI_RESET}`);
       }
       if (rewritten.droppedCount > 0) {
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: Dropped ${rewritten.droppedCount} unmatched Win32 rg target glob(s) matching 0 files so search proceeds cleanly across remaining targets... (Frictionless Recovery)`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Dropped ${rewritten.droppedCount} unmatched Win32 rg target glob(s) matching 0 files so search proceeds cleanly across remaining targets... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
   }

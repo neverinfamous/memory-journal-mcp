@@ -11,37 +11,28 @@ import {
   unescapeDoubleQuotedInner,
 } from '../shell-ir/shell-subst.js';
 
+import {
+  type HerestrPrefixTokens,
+  type ShellSegmentToken,
+  consumeAnsiCSingleQuoted,
+  tokenizeHerestrPrefix,
+  tokenizeShellSegment,
+  tokenizeShellSegmentDetailed,
+} from '../shell-ir/shell-segment-tokenizer.js';
+
 export {
   decodeAnsiCString,
   findDoubleQuotedBacktickEnd,
   findPwshDoubleQuotedParenSubstEnd,
   stripPwshLineContinuations,
   unescapeDoubleQuotedInner,
+  consumeAnsiCSingleQuoted,
+  tokenizeHerestrPrefix,
+  tokenizeShellSegment,
+  tokenizeShellSegmentDetailed,
+  type HerestrPrefixTokens,
+  type ShellSegmentToken,
 };
-
-function consumeAnsiCSingleQuoted(seg: string, contentStart: number): { decoded: string; nextIdx: number } {
-  let esc = false;
-  let end = seg.length;
-  for (let i = contentStart; i < seg.length; i++) {
-    const ch = seg.charAt(i);
-    if (esc) { esc = false; continue; }
-    if (ch === '\\') { esc = true; continue; }
-    if (ch === "'") { end = i; break; }
-  }
-  return { decoded: decodeAnsiCString(seg.slice(contentStart, end)), nextIdx: end < seg.length ? end : seg.length - 1 };
-}
-
-const REDIR_FD_PREFIX_RE = /^(?:\d+|&)$/;
-
-export interface ShellSegmentToken {
-  readonly text: string;
-  readonly hasUnquotedRedir: boolean;
-}
-
-export interface HerestrPrefixTokens {
-  readonly tokens: ShellSegmentToken[];
-  readonly endsWithUnescapedWs: boolean;
-}
 
 export const POSIX_SHELL_SPAN_OPTS = {
   includeHashComments: true,
@@ -110,76 +101,6 @@ export function splitPwshUnquotedSegments(
   return out;
 }
 
-export function tokenizeHerestrPrefix(seg: string, isPwsh = false): HerestrPrefixTokens {
-  const escCh = isPwsh ? '`' : '\\';
-  const tokens: ShellSegmentToken[] = [];
-  let cur = '';
-  let quote = '';
-  let esc = false;
-  let hasToken = false;
-  let hasUnquotedRedir = false;
-  let parenDepth = 0;
-  let paramDepth = 0;
-  for (let i = 0; i < seg.length; i++) {
-    const ch = seg.charAt(i);
-    if (esc) { cur += ch; esc = false; hasToken = true; continue; }
-    if (quote === '"') {
-      if (ch === escCh) { esc = true; continue; }
-      if (isPwsh && ch === '"' && seg[i + 1] === '"') { cur += '"'; i++; continue; }
-      if (ch === '"') { quote = ''; continue; }
-      cur += ch;
-      continue;
-    }
-    if (quote === "'") {
-      if (isPwsh && ch === "'" && seg[i + 1] === "'") { cur += "'"; i++; continue; }
-      if (ch === "'") { quote = ''; continue; }
-      cur += ch;
-      continue;
-    }
-    if (ch === escCh) { esc = true; hasToken = true; continue; }
-    if (!isPwsh && ch === '$' && seg[i + 1] === "'") {
-      const { decoded, nextIdx } = consumeAnsiCSingleQuoted(seg, i + 2);
-      cur += decoded;
-      hasToken = true;
-      i = nextIdx;
-      continue;
-    }
-    if (!isPwsh && ch === '$' && seg[i + 1] === '"') { quote = '"'; hasToken = true; i++; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; hasToken = true; continue; }
-    if (!isPwsh && (ch === '$' || parenDepth > 0 || paramDepth > 0)) {
-      if (ch === '$' && seg[i + 1] === '(') { parenDepth++; cur += '$('; hasToken = true; i++; continue; }
-      if (ch === '$' && seg[i + 1] === '{') { paramDepth++; cur += '${'; hasToken = true; i++; continue; }
-      if (ch === '(' && parenDepth > 0) parenDepth++;
-      else if (ch === ')' && parenDepth > 0) parenDepth--;
-      else if (ch === '{' && paramDepth > 0) paramDepth++;
-      else if (ch === '}' && paramDepth > 0) paramDepth--;
-      if (parenDepth > 0 || paramDepth > 0 || ch === ')' || ch === '}') { cur += ch; hasToken = true; continue; }
-    }
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
-      if (hasToken) { tokens.push({ text: cur, hasUnquotedRedir }); cur = ''; hasToken = false; hasUnquotedRedir = false; }
-      continue;
-    }
-    if (ch === '<' || ch === '>') {
-      if (!hasUnquotedRedir && hasToken && !REDIR_FD_PREFIX_RE.test(cur)) {
-        tokens.push({ text: cur, hasUnquotedRedir: false });
-        cur = '';
-      }
-      hasUnquotedRedir = true;
-      cur += ch;
-      hasToken = true;
-      continue;
-    }
-    cur += ch;
-    hasToken = true;
-  }
-  if (hasToken) tokens.push({ text: cur, hasUnquotedRedir });
-  return { tokens, endsWithUnescapedWs: !hasToken };
-}
-
-export function tokenizeShellSegmentDetailed(seg: string, isPwsh = false): ShellSegmentToken[] {
-  return tokenizeHerestrPrefix(seg, isPwsh).tokens;
-}
-
 const RAW_HERESTR_FD_PREFIX_RE = /^(?:\d*|(?:[0-9]+|&)?(?:>>?|<>|<&|>&)\S*)$/;
 
 export function resolveRawHerestrPrefix(
@@ -205,10 +126,6 @@ export function resolveRawHerestrPrefix(
     }
   }
   return null;
-}
-
-export function tokenizeShellSegment(seg: string, isPwsh = false): string[] {
-  return tokenizeShellSegmentDetailed(seg, isPwsh).map(tok => tok.text);
 }
 
 const HERESTR_TAIL_STOP_RE = /^[\s;|&(){}<>]$/;
@@ -335,6 +252,34 @@ function isStandaloneBraceToken(text: string, i: number, ch: string): boolean {
   return next === undefined || BRACE_CLOSE_NEXT_RE.test(next);
 }
 
+function stepDoubleQuotedSegment(
+  text: string,
+  i: number,
+  dqStart: number,
+  segments: string[],
+  depth: number,
+): { nextIdx: number; closed: boolean; esc: boolean } {
+  const ch = text.charAt(i);
+  if (ch === '\\') return { nextIdx: i, closed: false, esc: true };
+  if (ch === '$' && text[i + 1] === '(') {
+    const end = findDoubleQuotedParenSubstEnd(text, i + 2);
+    return { nextIdx: end < text.length ? end : text.length - 1, closed: false, esc: false };
+  }
+  if (ch === '$' && text[i + 1] === '{') {
+    const end = findDoubleQuotedParamSubstEnd(text, i + 2);
+    return { nextIdx: end < text.length ? end : text.length - 1, closed: false, esc: false };
+  }
+  if (ch === '`') {
+    const end = findDoubleQuotedBacktickEnd(text, i + 1);
+    return { nextIdx: end < text.length ? end : text.length - 1, closed: false, esc: false };
+  }
+  if (ch === '"') {
+    flushDoubleQuotedSubstitutions(text, dqStart, i, segments, depth);
+    return { nextIdx: i, closed: true, esc: false };
+  }
+  return { nextIdx: i, closed: false, esc: false };
+}
+
 function splitShellSegmentsInto(text: string, segments: string[], depth: number): void {
   let segStart = 0;
   let quote = '';
@@ -342,47 +287,38 @@ function splitShellSegmentsInto(text: string, segments: string[], depth: number)
   let dqStart = -1;
   let esc = false;
   for (let i = 0; i <= text.length; i++) {
-    const ch = i < text.length ? text.charAt(i) : ';';
-    if (i < text.length) {
-      if (esc) { esc = false; continue; }
-      if (quote === "'") {
-        if (inAnsiC && ch === '\\') { esc = true; continue; }
-        if (ch === "'") { quote = ''; inAnsiC = false; }
-        continue;
-      }
-      if (quote === '"') {
-        if (ch === '\\') esc = true;
-        else if (ch === '$' && text[i + 1] === '(') {
-          const end = findDoubleQuotedParenSubstEnd(text, i + 2);
-          i = end < text.length ? end : text.length - 1;
-        } else if (ch === '$' && text[i + 1] === '{') {
-          const end = findDoubleQuotedParamSubstEnd(text, i + 2);
-          i = end < text.length ? end : text.length - 1;
-        } else if (ch === '`') {
-          const end = findDoubleQuotedBacktickEnd(text, i + 1);
-          i = end < text.length ? end : text.length - 1;
-        } else if (ch === '"') {
-          flushDoubleQuotedSubstitutions(text, dqStart, i, segments, depth);
-          quote = '';
-          dqStart = -1;
-        }
-        continue;
-      }
-      if (ch === '\\') { esc = true; continue; }
-      if (ch === '$' && text[i + 1] === "'") { quote = "'"; inAnsiC = true; i++; continue; }
-      if (ch === '$' && text[i + 1] === '"') { quote = '"'; dqStart = i + 1; i++; continue; }
-      if (ch === "'" || ch === '"') { quote = ch; if (ch === '"') dqStart = i; continue; }
-      if (ch === '$' && text[i + 1] === '{') {
-        const end = findDoubleQuotedParamSubstEnd(text, i + 2, 0, false);
-        i = end < text.length ? end : text.length - 1;
-        continue;
-      }
-      if (ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<' || text[i + 1] === '>')) continue;
-      if ((ch === '{' || ch === '}') && !isStandaloneBraceToken(text, i, ch)) continue;
-      if (ch !== ';' && ch !== '\n' && ch !== '&' && ch !== '|' && ch !== '{' && ch !== '}' && ch !== '(' && ch !== ')' && ch !== '`' && !(ch === '$' && text[i + 1] === '(')) continue;
-    } else if (quote === '"') {
-      flushDoubleQuotedSubstitutions(text, dqStart, text.length, segments, depth);
+    if (i === text.length) {
+      if (quote === '"') flushDoubleQuotedSubstitutions(text, dqStart, text.length, segments, depth);
+      const tail = text.slice(segStart).trim();
+      if (tail.length > 0) segments.push(tail);
+      break;
     }
+    const ch = text.charAt(i);
+    if (esc) { esc = false; continue; }
+    if (quote === "'") {
+      if (inAnsiC && ch === '\\') { esc = true; continue; }
+      if (ch === "'") { quote = ''; inAnsiC = false; }
+      continue;
+    }
+    if (quote === '"') {
+      const step = stepDoubleQuotedSegment(text, i, dqStart, segments, depth);
+      i = step.nextIdx;
+      esc = step.esc;
+      if (step.closed) { quote = ''; dqStart = -1; }
+      continue;
+    }
+    if (ch === '\\') { esc = true; continue; }
+    if (ch === '$' && text[i + 1] === "'") { quote = "'"; inAnsiC = true; i++; continue; }
+    if (ch === '$' && text[i + 1] === '"') { quote = '"'; dqStart = i + 1; i++; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; if (ch === '"') dqStart = i; continue; }
+    if (ch === '$' && text[i + 1] === '{') {
+      const end = findDoubleQuotedParamSubstEnd(text, i + 2, 0, false);
+      i = end < text.length ? end : text.length - 1;
+      continue;
+    }
+    if (ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<' || text[i + 1] === '>')) continue;
+    if ((ch === '{' || ch === '}') && !isStandaloneBraceToken(text, i, ch)) continue;
+    if (ch !== ';' && ch !== '\n' && ch !== '&' && ch !== '|' && ch !== '{' && ch !== '}' && ch !== '(' && ch !== ')' && ch !== '`' && !(ch === '$' && text[i + 1] === '(')) continue;
     const piece = text.slice(segStart, i).trim();
     if (piece.length > 0) segments.push(piece);
     if (ch === '$' && text[i + 1] === '(') i++;

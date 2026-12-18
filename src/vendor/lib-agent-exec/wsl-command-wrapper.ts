@@ -10,6 +10,7 @@ import {
 } from './arg-quote-stripper.js';
 import { hasBalancedWrappingQuotes } from './regex-healer.js';
 import { BUILT_INS } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import { isWslEnvCommand, sanitizeInnerWslEnvArgs } from './wsl-env-sanitizer.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
@@ -276,7 +277,7 @@ export function normalizeWslCommandArgs(cmd: string, args: string[], alreadyStri
     finalCmd = escapeWslRegexLineEndings(wslCmd, outArgs, patternExprIdx);
   }
 
-  return { cmd: finalCmd, args: outArgs ?? [...args] };
+  return { cmd: finalCmd, args: outArgs ?? args };
 }
 
 const SHELL_OPERATORS = ['&&', '||', '|', '|&', '>', '>>', '<', '<<', '<<<', ';', '2>', '1>', '2>&1', '&'];
@@ -331,8 +332,8 @@ export function wrapBuiltinOrShellCommand(localCmd: string, localArgs: string[],
     return (SHELL_OPERATORS_SET.has(trimmed) || matchAttachedRedirection(trimmed) !== null) && !isShellWrapExemptArg(idx, trimmed, firstFindExecIdx, localArgs, getExemptIndices());
   });
   if (!BUILT_INS_SET.has(localCmdLower) && !(target === 'wsl2' && (hasCmdMeta || hasArgMeta))) return { cmd: localCmd, args: localArgs };
-  console.error(`\n   💡 AGENT HINT: '${localCmd}' is a shell built-in or contains shell metacharacters.`);
-  console.error(`   🛠️ AUTONOMOUS HEALING: Automatically routing through system shell to prevent execution failure...`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${localCmd}' is a shell built-in or contains shell metacharacters.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically routing through system shell to prevent execution failure...${ANSI_RESET}`);
   if (process.platform === 'win32' && target !== 'wsl2') return buildPwshWrapper(localCmd, localArgs);
   const exemptIndices = getExemptIndices();
   const renderedArgs = localArgs.map((a, idx) => {

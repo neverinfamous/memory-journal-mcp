@@ -2,6 +2,7 @@
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
 import { guardContainerCommandTarget } from './container-repl-classifier.js';
 import type { ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const KUBECTL_GLOBAL_VALUE_FLAGS: ReadonlySet<string> = new Set([
   '-n', '--namespace', '--context', '--kubeconfig', '-l', '--selector',
@@ -220,7 +221,7 @@ function guardKubectlExecOrRun(args: string[], subCmd: string, subIdx: number, c
     args.length = 0;
     args.push(...scanned.strippedArgs);
     if (ctx?.payload.type === 'command') ctx.payload.args = args;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripped interactive TTY flags from 'kubectl ${subCmd}' to prevent hanging... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripped interactive TTY flags from 'kubectl ${subCmd}' to prevent hanging... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (scanned.containerCmd !== undefined) {
     guardContainerCommandTarget(scanned.containerCmd, scanned.containerCmdArgs, hasStdin, `kubectl ${subCmd}`);
@@ -263,7 +264,13 @@ function hasKubectlExecRunHelpFlag(args: readonly string[], subCmd: string, subI
 }
 
 export function hasKubectlHelpFlag(args: readonly string[], sub: { subCmd: string; idx: number } | undefined): boolean {
-  if (!args.includes('--help') && !args.includes('-h')) return false;
+  let hasAnyHelp = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') break;
+    if (a === '--help' || a === '-h') { hasAnyHelp = true; break; }
+  }
+  if (!hasAnyHelp) return false;
   if (sub !== undefined && (sub.subCmd === 'exec' || sub.subCmd === 'run')) {
     return hasKubectlExecRunHelpFlag(args, sub.subCmd, sub.idx);
   }
@@ -288,7 +295,7 @@ export function handleKubectlInterception(args: string[], ctx?: ExecutionContext
   const sub = extractKubectlSubcommand(args);
   if (hasKubectlHelpFlag(args, sub)) return;
   if (sub !== undefined && KUBECTL_INTERACTIVE_SUBCMDS.has(sub.subCmd)) {
-    console.error(`\n   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is highly interactive and will hang. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is highly interactive and will hang. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   if (sub !== undefined && (sub.subCmd === 'exec' || sub.subCmd === 'run')) {
@@ -304,7 +311,7 @@ export function handleKubectlInterception(args: string[], ctx?: ExecutionContext
   const { stripped: strippedFollow, removedCount } = stripFollowFlag(args, startIdx, endIdx);
   if (strippedFollow) {
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'kubectl logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'kubectl logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)${ANSI_RESET}`);
   }
 
   const postEnd = endIdx - removedCount;
@@ -319,6 +326,6 @@ export function handleKubectlInterception(args: string[], ctx?: ExecutionContext
   if (!hasTailOrLimit) {
     args.splice(startIdx, 0, '--tail', '1000');
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'kubectl logs' called without a limit. Automatically appending '--tail 1000' to prevent output from exceeding maxBuffer... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'kubectl logs' called without a limit. Automatically appending '--tail 1000' to prevent output from exceeding maxBuffer... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }

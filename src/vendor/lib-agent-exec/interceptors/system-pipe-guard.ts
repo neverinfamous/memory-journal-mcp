@@ -19,6 +19,7 @@ import {
   isPwshInlineStopFlag,
 } from './system-command-context.js';
 import { getAgentExecReadmeUrl, getUnquoted } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 const PKG_MANAGER_SET: ReadonlySet<string> = new Set([
   'npm', 'npm.cmd', 'npm.exe', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'yarn', 'yarn.cmd', 'yarn.exe',
@@ -83,6 +84,12 @@ const GIT_ARGV_SPEC = getToolArgvSpec('git');
 
 function isGitPatternOperand(derived: SystemCommandDerived): boolean {
   if ((derived.cmd !== 'git' && derived.cmd !== 'git.exe') || GIT_ARGV_SPEC === undefined) return false;
+  let hasCandidateSub = false;
+  for (let i = 0; i < derived.args.length; i++) {
+    const low = (derived.args[i] ?? '').toLowerCase();
+    if (low === 'grep' || low === 'log' || low === 'diff') { hasCandidateSub = true; break; }
+  }
+  if (!hasCandidateSub) return false;
   for (const tok of scanArgv(derived.args, GIT_ARGV_SPEC)) {
     if (tok.kind === 'double-dash') break;
     if (tok.kind === 'positional') {
@@ -119,15 +126,14 @@ function resolvePnpmShellModeStartIdx(args: readonly string[], cmdLower: string)
 export function blockUnsafePipes(derived: SystemCommandDerived): void {
   if (derived.payload.type !== 'command' || derived.payload.target === 'wsl2') return;
   const cmdLower = derived.cmd;
+  if (PATTERN_TOOL_SET.has(cmdLower)) return;
   const isShell = SHELL_CMD_SET.has(cmdLower);
   const opRe = isShell ? SHELL_OP_OR_SUB_RE : SHELL_OP_ANY_RE;
   if (!derived.args.some((arg) => opRe.test(arg))) return;
   const isPkgMgr = PKG_MANAGER_SET.has(cmdLower);
   const pkgSubcommand = isPkgMgr ? resolvePkgDelegatedTool(derived.args, cmdLower) : undefined;
   const isInvokingPatternTool = pkgSubcommand !== undefined && PATTERN_TOOL_SET.has(pkgSubcommand);
-  const shouldCheckPipes = !PATTERN_TOOL_SET.has(derived.cmd)
-    && !isInvokingPatternTool
-    && !isGitPatternOperand(derived);
+  const shouldCheckPipes = !isInvokingPatternTool && !isGitPatternOperand(derived);
   if (!shouldCheckPipes) return;
   let posixBodyIdx = -1;
   if (POSIX_SHELL_CMDS.has(cmdLower)) {
@@ -137,9 +143,9 @@ export function blockUnsafePipes(derived: SystemCommandDerived): void {
   const pmShellStartIdx = isPkgMgr ? resolvePnpmShellModeStartIdx(derived.args, cmdLower) : -1;
   const hasUnsafe = derived.args.some((arg, index) => argumentHasUnsafeShell(arg, index, derived.args, isShell, isPkgMgr, cmdLower, posixBodyIdx, pmShellStartIdx));
   if (!hasUnsafe) return;
-  console.error(`\n   💡 AGENT HINT: Standalone shell operators (|, >, <, &&, ||, ;) detected in arguments.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  console.error(`   Because 'agent-exec.ts' uses \`shell: false\`, these operators are treated as literal strings and will fail.`);
-  console.error(`   To use shell features, please use a 'script' payload type or pipe natively in PowerShell.`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Standalone shell operators (|, >, <, &&, ||, ;) detected in arguments.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  logWarn(`   Because 'agent-exec.ts' uses \`shell: false\`, these operators are treated as literal strings and will fail.`);
+  logWarn(`   To use shell features, please use a 'script' payload type or pipe natively in PowerShell.`);
   process.exit(1);
 }
 

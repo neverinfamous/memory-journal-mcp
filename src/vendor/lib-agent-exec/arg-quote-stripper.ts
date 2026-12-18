@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { scanArgv } from './argv/argv-scanner.js';
-import { findPwshInlineScriptStartIndexFromArgs } from './argv/shell-cli-parsers.js';
+import { findPosixShellCAndBody, findPwshInlineScriptStartIndexFromArgs } from './argv/shell-cli-parsers.js';
 import { getToolArgvSpec, normalizeToolBasename } from './argv/tool-specs.js';
 import {
   FLAGS_WITH_ARG_SET_BY_TOOL,
@@ -9,9 +9,9 @@ import {
   isPwsh,
   scanSearchMatcherFlags,
 } from './command-utils.js';
-import { findPosixShellCAndBody } from './interceptors/system-command-context.js';
 import type { ExecPayload } from './schema.js';
 import { recordAgentIssue } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from './ansi.js';
 
 const EMPTY_INDEX_SET: ReadonlySet<number> = new Set();
 const POSIX_INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'ash', 'dash']);
@@ -168,8 +168,8 @@ export function stripRedundantArgQuotes(cmd: string, args: string[], payload?: E
   }
   if (cleaned !== null) {
     recordAgentIssue('UNNECESSARY_QUOTES', 'Arguments wrapped in quotes were detected', payload ?? { args });
-    console.error(`\n   💡 AGENT HINT: Arguments wrapped in quotes were detected.`);
-    console.error(`   Because 'shell: false' is used, quotes are NOT needed for spaces. Auto-healing by stripping wrapping quotes...`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Arguments wrapped in quotes were detected.${ANSI_RESET}`);
+    logWarn(`   Because 'shell: false' is used, quotes are NOT needed for spaces. Auto-healing by stripping wrapping quotes...`);
     return cleaned;
   }
   return args;

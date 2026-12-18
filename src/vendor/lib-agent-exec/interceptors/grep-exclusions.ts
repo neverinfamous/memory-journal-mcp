@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+
 export const GREP_EXCLUDE_DIRS = [
   'node_modules',
   '.git',
@@ -70,6 +72,7 @@ function collectExistingGrepFlags(args: readonly string[]): {
   let excludePatterns: Set<string> | null = null;
   let hasBinaryFilesFlag = false;
   for (const rawArg of args) {
+    if (rawArg === '--') break;
     if (!hasBinaryFilesFlag && rawArg.startsWith('--binary-files=')) hasBinaryFilesFlag = true;
     const arg = (rawArg.startsWith("'") || rawArg.startsWith('"')) ? unquoteShellFlagArg(rawArg) : rawArg;
     if (arg.startsWith('--exclude-dir=')) (excludeDirs ??= new Set()).add(arg.slice('--exclude-dir='.length));
@@ -109,7 +112,7 @@ export function injectRecursiveGrepExclusions(
   }
   if (addedExcludeDir) {
     console.error(
-      `\n   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted Windows filesystem detected. Auto-injecting --exclude-dir for node_modules, .git, and dist (and artifact/cache dirs) to prevent timeouts... (Frictionless Recovery)`
+      `\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Recursive grep on mounted Windows filesystem detected. Auto-injecting --exclude-dir for node_modules, .git, and dist (and artifact/cache dirs) to prevent timeouts... (Frictionless Recovery)${ANSI_RESET}`
     );
   }
 }

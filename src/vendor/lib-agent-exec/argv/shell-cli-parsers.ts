@@ -267,3 +267,49 @@ export function findPwshInlineScriptStartIndexFromArgs(args: readonly string[]):
   const parsed = parsePwshShellInvocationDetailed(args);
   return parsed.kind === 'inline-cmd' ? parsed.inlineStartIdx : -1;
 }
+
+const INLINE_POSIX_O_CLUSTER_RE = /^[-+][a-np-zA-NP-Z]*[oO][a-zA-Z]*$/;
+const INLINE_SHORT_FLAG_ALPHA_RE = /^-[a-zA-Z]+$/;
+const POSIX_REDIR_TARGETED_RE = /^(?:&>>?|(?:\d+|\{[a-zA-Z_]\w*\})?(?:<<<|<<-?|>>?\||<>|[<>]{1,2}&?))\S+$/;
+const POSIX_REDIR_BARE_RE = /^(?:&>>?|(?:\d+|\{[a-zA-Z_]\w*\})?(?:<<<|<<-?|>>?\||<>|[<>]{1,2}&?))$/;
+
+/** [INTENT]: Locate POSIX shell `-c` / `--command` flag and inline body start index (or attached `--command=<body>`). */
+export function findPosixShellCAndBody(args: readonly string[], allowRedirs = false): { flagIdx: number; bodyIdx: number; attachedBody?: string } {
+  let flagIdx = -1;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === undefined) continue;
+    if (a === '--') {
+      return flagIdx !== -1
+        ? { flagIdx, bodyIdx: i + 1 < args.length ? i + 1 : -1 }
+        : { flagIdx: -1, bodyIdx: -1 };
+    }
+    if (a === '--rcfile' || a === '--init-file') {
+      i++;
+      continue;
+    }
+    if (!a.startsWith('--') && INLINE_POSIX_O_CLUSTER_RE.test(a)) {
+      if (flagIdx === -1 && a.startsWith('-') && a.slice(1).includes('c')) flagIdx = i;
+      i++;
+      continue;
+    }
+    if (a.startsWith('--command=') && flagIdx === -1) {
+      if (a.length > '--command='.length) {
+        return { flagIdx: i, bodyIdx: -1, attachedBody: a.slice('--command='.length) };
+      }
+      flagIdx = i;
+      continue;
+    }
+    if (a === '-c' || a === '--command' || (INLINE_SHORT_FLAG_ALPHA_RE.test(a) && a.includes('c'))) {
+      if (flagIdx === -1) flagIdx = i;
+      continue;
+    }
+    if (allowRedirs && !a.startsWith('<(') && !a.startsWith('>(')) {
+      if (POSIX_REDIR_BARE_RE.test(a)) { i++; continue; }
+      if (POSIX_REDIR_TARGETED_RE.test(a)) continue;
+    }
+    if (a.startsWith('-') || a.startsWith('+')) continue;
+    return flagIdx !== -1 ? { flagIdx, bodyIdx: i } : { flagIdx: -1, bodyIdx: -1 };
+  }
+  return { flagIdx, bodyIdx: -1 };
+}

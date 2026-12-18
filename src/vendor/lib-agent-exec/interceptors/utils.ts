@@ -402,12 +402,21 @@ export function hasXargsHelpOrVersionFlag(args: readonly string[]): boolean {
   return false;
 }
 
+function isJqShortValueFlagCluster(arg: string): boolean {
+  if (arg.length <= 2 || !arg.startsWith('-') || arg.startsWith('--')) return false;
+  for (let k = 1; k < arg.length; k++) {
+    const ch = arg.charAt(k);
+    if (ch === 'f' || ch === 'L') return k === arg.length - 1;
+  }
+  return false;
+}
+
 export function findJqDoubleDashIndex(args: readonly string[]): number {
   for (let i = 0; i < args.length; i++) {
     const a = args[i] ?? '';
     if (a === '--') return i;
     if (JQ_TWO_ARG_FLAGS.has(a)) { i += 2; continue; }
-    if (a === '-f' || a === '--from-file' || a === '-L' || a === '--library-path') i += 1;
+    if (a === '-f' || a === '--from-file' || a === '-L' || a === '--library-path' || a === '--indent' || isJqShortValueFlagCluster(a)) i += 1;
   }
   return -1;
 }

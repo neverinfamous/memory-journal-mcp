@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { convertToWslPath } from './command-utils.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 export const CANDIDATE_EXTENSIONS = [
   '.ts',
@@ -253,8 +254,8 @@ export function preserveQuotes(original: string, updated: string): string {
 }
 
 export function logPathHeal(hint: string, action: string): void {
-  console.error(`\n   💡 AGENT HINT: ${hint}`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: ${action}\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${action}${ANSI_RESET}`);
 }
 
 function isIgnorablePathProbeError(err: unknown): boolean {

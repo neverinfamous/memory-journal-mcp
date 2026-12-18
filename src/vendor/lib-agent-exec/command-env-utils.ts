@@ -31,24 +31,11 @@ function getDefaultWslPathEnv(): string {
   }
   const wslUser = (wslUserRaw ?? path.basename(os.homedir())).trim() || 'ubuntu';
   const defaultWslPathsList = [
-    `/home/${wslUser}/.bun/bin`,
-    `/home/${wslUser}/.cargo/bin`,
-    `/home/${wslUser}/.local/bin`,
-    '/root/.bun/bin',
-    '/root/.cargo/bin',
-    '/root/.local/bin',
-    '/usr/local/sbin',
-    '/usr/local/bin',
-    '/usr/sbin',
-    '/usr/bin',
-    '/sbin',
-    '/bin',
+    `/home/${wslUser}/.bun/bin`, `/home/${wslUser}/.cargo/bin`, `/home/${wslUser}/.local/bin`,
+    '/root/.bun/bin', '/root/.cargo/bin', '/root/.local/bin',
+    '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin',
+    convertToWslPath(appData.length > 0 ? path.join(appData, 'npm') : path.join(os.homedir(), 'AppData', 'Roaming', 'npm')),
   ];
-  if (appData.length > 0) {
-    defaultWslPathsList.push(convertToWslPath(path.join(appData, 'npm')));
-  } else {
-    defaultWslPathsList.push(convertToWslPath(path.join(os.homedir(), 'AppData', 'Roaming', 'npm')));
-  }
   const value = `PATH=${defaultWslPathsList.join(':')}`;
   cachedWslUserRaw = wslUserRaw;
   cachedWslAppData = appData;
@@ -265,7 +252,12 @@ export function getUnderlyingPackageScript(cmdBasename: string, args: string[] |
 const WIN_CMD_SCRIPT_EXTS = new Set(['.exe', '.cmd', '.bat', '.com', '.ps1']);
 const WIN_RESOLVE_EXTS = ['.exe', '.cmd', '.bat', '.com', '.ps1'] as const;
 const WIN_REL_EXTS = ['.exe', '.cmd', '.bat', '.com'] as const;
-interface WindowsPathCacheEntry { dirs: string[] | null; dirExists: Map<string, boolean>; cmds: Map<string, string>; }
+interface WindowsPathCacheEntry {
+  dirs: string[] | null;
+  dirExists: Map<string, boolean>;
+  dirEntries: Map<string, ReadonlySet<string> | null>;
+  cmds: Map<string, string>;
+}
 const WINDOWS_CMD_CACHE = new Map<string, WindowsPathCacheEntry>();
 const WINDOWS_PATH_CACHE_LIMIT = 32;
 const WINDOWS_CMD_PER_PATH_LIMIT = 256;
@@ -275,23 +267,13 @@ let lastPathEnvKey: string | undefined;
 let lastPathCacheEntry: WindowsPathCacheEntry | undefined;
 
 function tryFallbackLstatFile(candidate: string): boolean {
-  try { const lst = fs.lstatSync(candidate, { throwIfNoEntry: false }); return lst !== undefined && !lst.isDirectory(); } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') console.error(`⚠️ lstat fallback warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
-    return false;
-  }
+  try { const lst = fs.lstatSync(candidate, { throwIfNoEntry: false }); return lst !== undefined && !lst.isDirectory(); }
+  catch (err: unknown) { const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined; if (code !== 'ENOENT' && code !== 'ENOTDIR' && code !== 'EACCES') console.error(`⚠️ lstat fallback warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`); return false; }
 }
 
 export function isExistingWindowsCommandFile(candidate: string): boolean {
-  try {
-    const st = fs.statSync(candidate, { throwIfNoEntry: false });
-    return st !== undefined && st.isFile();
-  } catch (err: unknown) {
-    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
-    if (code === 'EACCES' || code === 'EPERM') return tryFallbackLstatFile(candidate);
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') console.error(`⚠️ Command stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`);
-    return false;
-  }
+  try { const st = fs.statSync(candidate, { throwIfNoEntry: false }); return st !== undefined && st.isFile(); }
+  catch (err: unknown) { const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined; if (code === 'EACCES' || code === 'EPERM') return tryFallbackLstatFile(candidate); if (code !== 'ENOENT' && code !== 'ENOTDIR') console.error(`⚠️ Command stat warning (${candidate}): ${err instanceof Error ? err.message : String(err)}`); return false; }
 }
 
 function readCiPath(source: Record<string, unknown> | undefined): string | undefined {
@@ -315,7 +297,7 @@ function getWindowsPathCacheEntry(pathEnv: string): WindowsPathCacheEntry {
     return existing;
   }
   if (WINDOWS_CMD_CACHE.size >= WINDOWS_PATH_CACHE_LIMIT) WINDOWS_CMD_CACHE.clear();
-  const entry: WindowsPathCacheEntry = { dirs: null, dirExists: new Map(), cmds: new Map() };
+  const entry: WindowsPathCacheEntry = { dirs: null, dirExists: new Map(), dirEntries: new Map(), cmds: new Map() };
   WINDOWS_CMD_CACHE.set(pathEnv, entry);
   lastPathEnvKey = pathEnv;
   lastPathCacheEntry = entry;
@@ -350,21 +332,36 @@ function probeWindowsDirExists(dirPath: string): boolean {
   }
 }
 
+function getCachedWindowsDirEntries(dirPath: string, pathEntry: WindowsPathCacheEntry): ReadonlySet<string> | null {
+  const cached = pathEntry.dirEntries.get(dirPath);
+  if (cached !== undefined) return cached;
+  try {
+    const set = new Set<string>();
+    for (const name of fs.readdirSync(dirPath)) {
+      if (WIN_CMD_SCRIPT_EXTS.has(path.extname(name).toLowerCase())) set.add(name.toLowerCase());
+    }
+    pathEntry.dirExists.set(dirPath, true);
+    pathEntry.dirEntries.set(dirPath, set);
+    return set;
+  } catch (err: unknown) {
+    const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
+    if (code === 'ENOENT' || code === 'ENOTDIR') { pathEntry.dirExists.set(dirPath, false); pathEntry.dirEntries.set(dirPath, null); }
+    else if (code === 'EACCES' || code === 'EPERM' || code === 'EBUSY') { pathEntry.dirEntries.set(dirPath, null); }
+    else { console.error(`⚠️ PATH directory read warning (${dirPath}): ${err instanceof Error ? err.message : String(err)}`); }
+    return null;
+  }
+}
+
 function scanWindowsPathDirs(cmd: string, pathEnv: string, pathEntry: WindowsPathCacheEntry, extsToCheck: readonly string[]): string {
   const dirs = parseWindowsPathDirs(pathEnv, pathEntry);
-  const checkDirExists = extsToCheck.length > 1;
+  const cmdLower = cmd.toLowerCase();
   for (const p of dirs) {
-    if (checkDirExists) {
-      let exists = pathEntry.dirExists.get(p);
-      if (exists === undefined) {
-        exists = probeWindowsDirExists(p);
-        pathEntry.dirExists.set(p, exists);
-      }
-      if (!exists) continue;
-    } else if (pathEntry.dirExists.get(p) === false) {
-      continue;
-    }
+    let exists = pathEntry.dirExists.get(p);
+    if (exists === undefined) { exists = probeWindowsDirExists(p); pathEntry.dirExists.set(p, exists); }
+    if (!exists) continue;
+    const entries = getCachedWindowsDirEntries(p, pathEntry);
     for (const ext of extsToCheck) {
+      if (entries !== null && !entries.has(cmdLower + ext)) continue;
       const fullPath = path.join(p, cmd + ext);
       if (isExistingWindowsCommandFile(fullPath)) return fullPath;
     }
@@ -418,27 +415,24 @@ export function resolveWindowsCommand(cmd: string, cwd: string, payloadEnv?: Rec
   if (cached !== undefined) return cached;
 
   const hasExt = WIN_CMD_SCRIPT_EXTS.has(path.extname(cmdLower));
+  const extsToCheck: readonly string[] = hasExt ? [''] : WIN_RESOLVE_EXTS;
   let resolved = cmd;
-  let triedBunWhich = false;
-  let bunHitRejected = false;
-  if (!cmdLower.endsWith('.ps1') && typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
-    triedBunWhich = true;
-    const whichPath = pathEnv.includes('"') ? parseWindowsPathDirs(pathEnv, pathEntry).join(path.delimiter) : pathEnv;
-    const bunHit = Bun.which(cmd, { PATH: whichPath });
-    if (
-      bunHit !== null
-      && WIN_CMD_SCRIPT_EXTS.has(path.extname(bunHit).toLowerCase())
-      && !hasUnsafeWin32PathSyntax(bunHit)
-      && isExistingWindowsCommandFile(bunHit)
-    ) {
-      resolved = bunHit;
-    } else if (bunHit !== null) {
-      bunHitRejected = true;
-    }
-  }
-  if (resolved === cmd && (bunHitRejected || !(triedBunWhich && hasExt))) {
-    const extsToCheck: readonly string[] = hasExt ? [''] : ((triedBunWhich && !bunHitRejected) ? ['.ps1'] : WIN_RESOLVE_EXTS);
+  if (pathEntry.dirEntries.size > 0) {
     resolved = scanWindowsPathDirs(cmd, pathEnv, pathEntry, extsToCheck);
+  } else {
+    let triedBunWhich = false;
+    let bunHitRejected = false;
+    if (!cmdLower.endsWith('.ps1') && typeof Bun !== 'undefined' && typeof Bun.which === 'function') {
+      triedBunWhich = true;
+      const whichPath = pathEnv.includes('"') ? parseWindowsPathDirs(pathEnv, pathEntry).join(path.delimiter) : pathEnv;
+      const bunHit = Bun.which(cmd, { PATH: whichPath });
+      if (bunHit !== null && WIN_CMD_SCRIPT_EXTS.has(path.extname(bunHit).toLowerCase()) && !hasUnsafeWin32PathSyntax(bunHit) && isExistingWindowsCommandFile(bunHit)) resolved = bunHit;
+      else if (bunHit !== null) bunHitRejected = true;
+    }
+    if (resolved === cmd && (bunHitRejected || !(triedBunWhich && hasExt))) {
+      const fallbackExts: readonly string[] = hasExt ? [''] : ((triedBunWhich && !bunHitRejected) ? ['.ps1'] : WIN_RESOLVE_EXTS);
+      resolved = scanWindowsPathDirs(cmd, pathEnv, pathEntry, fallbackExts);
+    }
   }
   if (pathEntry.cmds.size >= WINDOWS_CMD_PER_PATH_LIMIT) pathEntry.cmds.clear();
   pathEntry.cmds.set(cmdLower, resolved);

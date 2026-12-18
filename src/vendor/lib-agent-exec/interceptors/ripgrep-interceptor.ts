@@ -33,6 +33,7 @@ import {
 import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
 import { hasUnambiguousRegexMeta, statPathKindOnDisk } from './search-path-utils.js';
 import { type ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { containsPcre2Lookaround, containsRipgrepLiteralNewline, needsPcre2ForFlatCharClass };
 
@@ -387,8 +388,8 @@ function pruneNonExistentMultiTargets(
   }
   ctx.args = kept;
   if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-  console.error(`\n   💡 AGENT HINT: Search target(s) ${missingNames.map(n => `'${n}'`).join(', ')} do not exist on disk.`);
-  console.error(`   🛠️ AUTONOMOUS HEALING: Skipping non-existent 'rg' target(s) so search proceeds cleanly against ${existingCount} existing target(s)... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Search target(s) ${missingNames.map(n => `'${n}'`).join(', ')} do not exist on disk.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Skipping non-existent 'rg' target(s) so search proceeds cleanly against ${existingCount} existing target(s)... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -400,7 +401,7 @@ export function assertNoUnsafeRipgrepExecFlags(args: readonly string[]): void {
         return;
       case 'flag':
         if (tok.canonicalKey === '--pre' || tok.canonicalKey === '--hostname-bin') {
-          console.error(`\n   💡 AGENT HINT: 'rg ${tok.canonicalKey}' invokes an external preprocessor/command outside interceptors (to search for literal '${tok.canonicalKey}', pass '-e ${tok.canonicalKey}' or '-- ${tok.canonicalKey}').\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+          console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'rg ${tok.canonicalKey}' invokes an external preprocessor/command outside interceptors (to search for literal '${tok.canonicalKey}', pass '-e ${tok.canonicalKey}' or '-- ${tok.canonicalKey}').\n   🛠️ AUTONOMOUS HEALING: Blocking external execution flag (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
           process.exit(1);
         }
         break;

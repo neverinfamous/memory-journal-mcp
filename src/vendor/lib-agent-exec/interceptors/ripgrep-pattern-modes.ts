@@ -2,6 +2,7 @@
 import { inspectCombinedShortFlag } from '../command-utils.js';
 import { RG_VALUE_FLAG_SET } from './ripgrep-hyphen-heal.js';
 import { type ExecutionContext } from './types.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const POSIX_CLASS_STICKY_RE = /:\^?[a-zA-Z]{1,16}:]/y;
 
@@ -323,13 +324,13 @@ export function healRipgrepPatternModes(
       : needsFlatClass
         ? "Detected PCRE2-style unescaped '[' inside character class in 'rg' pattern"
         : "Detected backslash-escaped non-ASCII character in 'rg' pattern";
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: ${reason}. Automatically injecting '--pcre2'... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: ${reason}. Automatically injecting '--pcre2'... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (mayNewline && !modeFlags.multiline && patterns.some((pat) => containsRipgrepLiteralNewline(pat, effectivePcre2))) {
     ctx.args.unshift('--multiline');
     shifted++;
     if (ctx.payload.type === 'command') ctx.payload.args = [...ctx.args];
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected literal newline in 'rg' regex pattern. Automatically injecting '--multiline'... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected literal newline in 'rg' regex pattern. Automatically injecting '--multiline'... (Frictionless Recovery)${ANSI_RESET}`);
   }
   return shifted;
 }

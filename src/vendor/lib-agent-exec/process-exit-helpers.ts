@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { type ExitCodeAnalysis } from './exit-code-policy.js';
 import { AUTONOMOUS_HEALING_MSG, BUILT_INS } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from './ansi.js';
 
 export function isErrnoException(e: Error): e is NodeJS.ErrnoException {
   return 'code' in e || 'syscall' in e;
@@ -47,33 +48,33 @@ export function printProcessSpawnHints(
   errSyscall: string | undefined,
 ): void {
   if (errCode !== 'ENOENT' && errCode !== 'EUNKNOWN' && errSyscall !== 'uv_spawn') return;
-  console.error(`   Executable '${cmd}' was not found in PATH or working directory.`);
+  logWarn(`   Executable '${cmd}' was not found in PATH or working directory.`);
   if (process.platform === 'win32') {
     if (BUILT_INS.includes(cmd.toLowerCase())) {
-      console.error(`\n   💡 AGENT HINT: '${cmd}' is a shell built-in, not an executable file. It should be routed through a system shell.\n${AUTONOMOUS_HEALING_MSG}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmd}' is a shell built-in, not an executable file. It should be routed through a system shell.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     }
     if (cmd === 'npm' || cmd === 'npx' || cmd === 'tsc') {
-      console.error(`\n   💡 AGENT HINT: On Windows, '${cmd}' is usually a .cmd or .ps1 script, not an .exe.\n${AUTONOMOUS_HEALING_MSG}`);
-      console.error(`   You may need to specify the extension (e.g. '${cmd}.cmd') or run it via 'pwsh.exe'.`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: On Windows, '${cmd}' is usually a .cmd or .ps1 script, not an .exe.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      logWarn(`   You may need to specify the extension (e.g. '${cmd}.cmd') or run it via 'pwsh.exe'.`);
     }
     if (cwd && cwd.length >= 260) {
-      console.error(`\n   💡 AGENT HINT: Your working directory path exceeds the Windows MAX_PATH limit (260 characters).\n${AUTONOMOUS_HEALING_MSG}`);
-      console.error(`   This causes libuv to fail to spawn the process with an ENOENT error.`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Your working directory path exceeds the Windows MAX_PATH limit (260 characters).${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      logWarn(`   This causes libuv to fail to spawn the process with an ENOENT error.`);
     }
   }
   if (cmd.includes('-') && /^[A-Z][a-z]+-[A-Z][a-zA-Z]+$/.test(cmd)) {
-    console.error(`\n   💡 AGENT HINT: '${cmd}' appears to be a PowerShell cmdlet (e.g. Get-Item, Write-Host).\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   You cannot execute cmdlets directly as files. Please wrap them using: {"command": "pwsh", "args": ["-c", "${cmd}"]}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${cmd}' appears to be a PowerShell cmdlet (e.g. Get-Item, Write-Host).${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   You cannot execute cmdlets directly as files. Please wrap them using: {"command": "pwsh", "args": ["-c", "${cmd}"]}`);
   } else if (/\.(?:sh|ps1|bat|cmd)$/i.test(cmd)) {
-    console.error(`\n   💡 AGENT HINT: You attempted to run a script file ('${cmd}') as a direct command.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Please use the {"type": "script", "scriptPath": "${cmd}"} payload type instead.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: You attempted to run a script file ('${cmd}') as a direct command.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Please use the {"type": "script", "scriptPath": "${cmd}"} payload type instead.`);
   } else if (cmd.includes(' ')) {
     const parts = cmd.split(' ');
     const errArgs = parts.slice(1).map((s: string) => `"${s}"`).join(', ');
-    console.error(`\n   💡 AGENT HINT: Your command contains spaces. Because shell: false is used,\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   you MUST pass arguments in the 'args' array, not in the 'command' string.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Your command contains spaces. Because shell: false is used,${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   you MUST pass arguments in the 'args' array, not in the 'command' string.`);
     console.error(`   ❌ BAD: {"command": "${cmd}"}`);
-    console.error(`   ✅ GOOD: {"command": "${parts[0]}", "args": [${errArgs}]}`);
+    logWarn(`   ✅ GOOD: {"command": "${parts[0]}", "args": [${errArgs}]}`);
   }
 }
 

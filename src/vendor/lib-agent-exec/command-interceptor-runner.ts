@@ -13,6 +13,7 @@ import {
 import { pmExecRewrittenToBunPayloads } from './interceptors/package-manager-js-rewrites.js';
 import { unwrapShellWrapperChain } from './interceptors/repl-tui-constants.js';
 import type { ExecPayload } from './schema.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 export const customInterceptors: Array<(ctx: ExecutionContext) => void> = [];
 
@@ -38,7 +39,7 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
   if (!WRAPPER_OR_PM_CHAIN_SET.has(origBase)) return;
   const unwrapped = unwrapShellWrapperChain(origBase, ctx.args, pmExecRewrittenToBunPayloads.has(ctx.payload) ? true : 'exec-only');
   if (unwrapped.truncated === true) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked excessively nested command wrapper chain (>16 levels). Simplify the invocation.`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked excessively nested command wrapper chain (>16 levels). Simplify the invocation.${ANSI_RESET}`);
     process.exit(1);
   }
   if (unwrapped.cmdBasename === origBase || unwrapped.cmdBasename.length === 0) return;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildEnvironment } from '../environment.js';
 import { getAgentExecReadmeUrl } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export const AGENTS_PATH_RE = /(?:^|[\\/])\.agents(?:[\\/]|$)/i;
 export const PRIVATE_PATH_RE = /(?:^|[\\/])\.agents[\\/](?:scratch|cache)(?:[\\/]|$)|issues\.jsonl$/i;
@@ -21,7 +22,7 @@ const PRIVATE_KEY_NAMES: ReadonlySet<string> = new Set(['id_rsa', 'id_ed25519', 
 const SECRET_GLOB_RE = /^(?:\*\.env(?:\.[^/]*)?|\*?\.env\*|\*?\.env\.[^*]*\*|\*?secrets\.env\*?|\*?id_(?:rsa|ed25519|ecdsa|dsa)\*?|\*\.(?:pem|key|p12|pfx)\*?)$/;
 
 export function blockGitAdd(hint: string, fix: string): void {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. ${fix} Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. ${fix} Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
   process.exit(1);
 }
 
@@ -127,6 +128,11 @@ export function deleteCachedDotGitKind(dotGitPath: string): void {
   DOT_GIT_KIND_CACHE.delete(dotGitCacheKey(dotGitPath));
 }
 
+function classifyDotGitKind(st: fs.Stats): 'dir' | 'file' | 'none' {
+  if (st.isDirectory()) return 'dir';
+  return st.isFile() ? 'file' : 'none';
+}
+
 export function findGitRepoRoot(startDir: string): string {
   const bypassCache = !shouldUseGitRootCache();
   const startResolved = path.resolve(startDir);
@@ -142,9 +148,7 @@ export function findGitRepoRoot(startDir: string): string {
     const dotGitPath = path.join(current, '.git');
     const st = fs.lstatSync(dotGitPath, { throwIfNoEntry: false });
     if (st !== undefined) {
-      if (!st.isSymbolicLink()) {
-        setCachedDotGitKind(dotGitPath, st.isDirectory() ? 'dir' : (st.isFile() ? 'file' : 'none'));
-      }
+      if (!st.isSymbolicLink()) setCachedDotGitKind(dotGitPath, classifyDotGitKind(st));
       foundRoot = current;
       break;
     }

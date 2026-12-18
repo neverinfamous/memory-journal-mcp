@@ -196,6 +196,7 @@ export function validateWebhookUrl(rawUrl: string): URL | null {
     const parsed = new URL(rawUrl);
     const proto = parsed.protocol.toLowerCase();
     if (proto !== 'http:' && proto !== 'https:') return null;
+    if (parsed.username.length > 0 || parsed.password.length > 0) return null;
     const host = normalizeWebhookHost(parsed.hostname);
     if (host.length === 0 || isBlockedWebhookIp(host)) return null;
     return parsed;

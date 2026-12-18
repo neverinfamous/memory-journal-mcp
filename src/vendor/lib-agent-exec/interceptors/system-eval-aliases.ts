@@ -10,6 +10,7 @@ import { parseGrepSearchArgs } from './grep-arg-parser.js';
 import { assertNoUnsafeFdExecFlags, normalizeSearchPackageSpec } from './package-manager-tool-rewrites.js';
 import { assertNoUnsafeRipgrepExecFlags, unwrapShellSegmentTokens } from './ripgrep-interceptor.js';
 import { shellTokens } from './system-eval-search-healer.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 export { shellTokens };
 
@@ -59,7 +60,7 @@ function healGrepSearchFunction(payload: EvalPayload, trimmedCode: string): void
   if (isWin32) payload.target = 'wsl2';
   payload.interpreter = 'bash';
   payload.code = `rg ${flags.join(' ')} ${escapeUnixArg(pattern, false)} ${formatSafePathOperand(searchPath, isWin32)}`;
-  console.error(`\n   💡 AGENT HINT: 'grep_search' called as a function inside eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating grep_search function call to ripgrep (rg) command... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'grep_search' called as a function inside eval code.\n   🛠️ AUTONOMOUS HEALING: Auto-translating grep_search function call to ripgrep (rg) command... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function writeGrepSearchRg(
@@ -74,7 +75,7 @@ function writeGrepSearchRg(
   if (!isRegex) rgFlags.push('-F');
   if (pattern.startsWith('-')) rgFlags.push('-e');
   payload.code = `rg ${rgFlags.join(' ')} ${escapeUnixArg(pattern, false)} ${formatSafePathOperand(searchPath, isWin32)}`;
-  console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly in eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'grep_search' executed directly in eval code.\n   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg)... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function healGrepSearchCli(payload: EvalPayload, trimmedCode: string, getCwd: () => string): boolean {
@@ -95,7 +96,7 @@ function healGrepSearchCli(payload: EvalPayload, trimmedCode: string, getCwd: ()
     if (isWin32) payload.target = 'wsl2';
     payload.interpreter = 'bash';
     payload.code = `rg --files ${formatSafePathOperand(parsed.searchPath, isWin32)}`;
-    console.error(`\n   💡 AGENT HINT: 'grep_search' executed directly in eval code without pattern.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'grep_search' executed directly in eval code without pattern.\n   🛠️ AUTONOMOUS HEALING: Auto-translating 'grep_search' to ripgrep (rg) --files... (Frictionless Recovery)${ANSI_RESET}`);
     return true;
   }
   return false;
@@ -115,7 +116,7 @@ function healListDirEval(payload: EvalPayload, trimmedCode: string): boolean {
   if (isWin32) payload.target = 'wsl2';
   payload.interpreter = 'bash';
   payload.code = `ls ${formatSafePathOperand(targetPath, isWin32)}`;
-  console.error(`\n   💡 AGENT HINT: 'list_dir' executed directly in eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating 'list_dir' to ls... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'list_dir' executed directly in eval code.\n   🛠️ AUTONOMOUS HEALING: Auto-translating 'list_dir' to ls... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -136,7 +137,7 @@ function healViewFileEval(payload: EvalPayload, trimmedCode: string): boolean {
   if (isWin32) payload.target = 'wsl2';
   payload.interpreter = 'bash';
   payload.code = `cat ${formatSafePathOperand(targetPath, isWin32)}`;
-  console.error(`\n   💡 AGENT HINT: 'view_file/read_file' executed directly in eval code.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating to cat... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'view_file/read_file' executed directly in eval code.\n   🛠️ AUTONOMOUS HEALING: Auto-translating to cat... (Frictionless Recovery)${ANSI_RESET}`);
   return true;
 }
 
@@ -341,12 +342,11 @@ function hasSearchOrPmLiteralOrSplitCandidate(text: string, isPwsh: boolean): bo
   return false;
 }
 
-function shouldParseSearchOrPmBody(text: string, isPwsh: boolean): boolean {
+function shouldParseSearchOrPmBody(text: string, isPwsh: boolean, lineContinuationsStripped = false): boolean {
   if (hasSearchOrPmLiteralOrSplitCandidate(text, isPwsh)) return true;
   if (!hasSubstAbutOrLineCont(text, isPwsh)) return false;
-  const quickNorm = isPwsh
-    ? stripPwshNonDelimBacktickEscapes(stripPwshLineContinuations(text))
-    : normalizePosixParamExpansions(stripPosixLineContinuations(text));
+  const contStripped = lineContinuationsStripped ? text : (isPwsh ? stripPwshLineContinuations(text) : stripPosixLineContinuations(text));
+  const quickNorm = isPwsh ? stripPwshNonDelimBacktickEscapes(contStripped) : normalizePosixParamExpansions(contStripped);
   return hasSearchOrPmLiteralOrSplitCandidate(quickNorm, isPwsh);
 }
 
@@ -356,8 +356,9 @@ export function guardShellBodySearchExecFlags(
   isPwsh = false,
   depth = 0,
   irOrProvider?: ShellProgramIR | (() => ShellProgramIR),
+  lineContinuationsStripped = false,
 ): void {
-  if (depth >= 4 || !shouldParseSearchOrPmBody(code, isPwsh)) return;
+  if (depth >= 4 || !shouldParseSearchOrPmBody(code, isPwsh, lineContinuationsStripped)) return;
   const ir = typeof irOrProvider === 'function'
     ? irOrProvider()
     : (irOrProvider ?? parseShellProgram(code, isPwsh ? 'pwsh' : 'posix'));
@@ -434,8 +435,8 @@ function healPackageRunnerSearch(payload: EvalPayload, trimmedCode: string): voi
   if (process.platform === 'win32') payload.target = 'wsl2';
   payload.interpreter = 'bash';
   payload.code = `${toolName} ${rest}`.trim();
-  console.error(`\n   💡 AGENT HINT: '${toolName}' executed via package runner in eval code.`);
-  console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating package runner ${toolName} to native ${toolName}... (Frictionless Recovery)\x1b[0m`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${toolName}' executed via package runner in eval code.${ANSI_RESET}`);
+  console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating package runner ${toolName} to native ${toolName}... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 export function healEvalToolAliases(payload: EvalPayload, trimmedCode: string, getCwd: () => string): void {

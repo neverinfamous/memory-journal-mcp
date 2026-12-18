@@ -5,6 +5,7 @@ import { rewriteGitCommit } from './git-commit-rewrite.js';
 import { applyEditorGitHeals, hasFlagBeforeDoubleDash, isInteractiveRebaseFlag } from './git-editor-guards.js';
 import { rewriteGitInspection } from './git-history-rewrite.js';
 import { assertValidGitConfigVal, extractCloneInlineConfig } from './git-interceptor.js';
+import { ANSI_RESET, ANSI_WARN, logWarn, sanitizeBannerToken } from '../ansi.js';
 
 export { applyEditorGitHeals };
 
@@ -92,7 +93,6 @@ function matchesLongFlagOrPrefix(arg: string, longFlags: readonly string[], minP
 }
 
 const MESSAGE_FLAG_LIST: readonly string[] = ['--message'];
-const INLINE_F_RE = /F/;
 const INLINE_DEFAULT_MF_RE = /[mF]/;
 const STASH_REF_EXACT_RE = /^stash@\{\d+\}$/;
 const DIGITS_ONLY_RE = /^\d+$/;
@@ -255,7 +255,7 @@ function scanShortClusterGitFlags(
   checkInteractive: boolean,
   checkPatch: boolean,
 ): { hasEdit: boolean; hasInteractive: boolean; hasPatch: boolean; consumesNext: boolean } | null {
-  const reqValIdx = a.search(booleanM ? INLINE_F_RE : (INLINE_VAL_RE_BY_CMD.get(cmd) ?? (cmd === 'clone' ? CLONE_INLINE_VAL_RE : INLINE_DEFAULT_MF_RE)));
+  const reqValIdx = booleanM ? a.indexOf('F') : a.search(INLINE_VAL_RE_BY_CMD.get(cmd) ?? (cmd === 'clone' ? CLONE_INLINE_VAL_RE : INLINE_DEFAULT_MF_RE));
   const optValRe = booleanM ? undefined : INLINE_OPT_VAL_RE_BY_CMD.get(cmd);
   const optValIdx = optValRe !== undefined ? a.search(optValRe) : -1;
   const optWins = optValIdx !== -1 && (reqValIdx === -1 || optValIdx < reqValIdx);
@@ -275,7 +275,7 @@ function scanShortClusterGitFlags(
   return { hasEdit, hasInteractive, hasPatch, consumesNext };
 }
 
-function scanGitSubcmdFlags(cmd: string | undefined, args: readonly string[], preSubcmdIdx?: number): GitSubcmdFlagScan {
+export function scanGitSubcmdFlags(cmd: string | undefined, args: readonly string[], preSubcmdIdx?: number): GitSubcmdFlagScan {
   if (cmd === undefined) return { hasEdit: false, hasInteractive: false, hasPatch: false };
   const startIdx = preSubcmdIdx !== undefined && preSubcmdIdx !== -1 ? preSubcmdIdx + 1 : findGitSubcmdFlagStart(args, cmd);
   const booleanM = GIT_BOOLEAN_M_CMDS.has(cmd);
@@ -305,7 +305,7 @@ function scanGitSubcmdFlags(cmd: string | undefined, args: readonly string[], pr
       if (checkPatch && matchesLongFlagOrPrefix(a, PATCH_FLAG_LIST)) scan.hasPatch = true;
       continue;
     }
-    if (checkEdit && a === '-e') scan.hasEdit = true;
+    if (checkShortE && a === '-e') scan.hasEdit = true;
     const sc = scanShortClusterGitFlags(a, cmd, booleanM, checkShortE, checkInteractive, checkPatch);
     if (sc !== null) {
       if (sc.hasEdit) scan.hasEdit = true;
@@ -322,23 +322,23 @@ export function applyEarlyGitGuards(scope: GitScope): boolean {
   const scanned = scanGitSubcmdFlags(cmd, args, subcmdIdx);
   scope._scannedFlags = scanned;
   if (scanned.dangerousArg !== undefined && cmd !== undefined) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe git '${cmd}' command-execution option '${scanned.dangerousArg}'.`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git '${cmd}' command-execution option '${sanitizeBannerToken(scanned.dangerousArg)}'.${ANSI_RESET}`);
     process.exit(1);
   }
   if (cmd === 'difftool' || cmd === 'mergetool') {
-    console.error(`\n   💡 AGENT HINT: 'git ${cmd}' launches interactive UI tools and will hang.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
-    console.error(`   Please use standard 'git diff' or 'git merge' instead.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd}' launches interactive UI tools and will hang.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
+    logWarn(`   Please use standard 'git diff' or 'git merge' instead.`);
     process.exit(1);
   }
   if (scanned.hasEdit) {
-    console.error(`\n   💡 AGENT HINT: 'git ${cmd} -e / --edit' requires an interactive editor and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd} -e / --edit' requires an interactive editor and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
     process.exit(1);
   }
   if (cmd === 'bisect') {
-    console.error(`\n   💡 AGENT HINT: 'git bisect' requires interactive input at each step and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git bisect' requires interactive input at each step and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
     process.exit(1);
   }
   if (cmd === 'commit') {
@@ -361,23 +361,23 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
       const prefix = globalPrefix.includes('--no-pager') ? globalPrefix : [...globalPrefix, '--no-pager'];
       ctx.args = [...prefix, 'diff', stash.ref, '--stat'];
       if (ctx.payload.type === 'command') ctx.payload.args = ctx.args;
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git stash show' to non-interactive 'git diff ${stash.ref} --stat'... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting 'git stash show' to non-interactive 'git diff ${sanitizeBannerToken(stash.ref)} --stat'... (Frictionless Recovery)${ANSI_RESET}`);
       return true;
     }
   }
   if (cmd === 'tag' && tagNeedsAnnotationMessage(args, subcmdIdx)) {
-    console.error(`\n   💡 AGENT HINT: 'git tag -a / -s / -u' requires an interactive editor without '-m' or '-F'. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git tag -a / -s / -u' requires an interactive editor without '-m' or '-F'. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   const scanned = scope._scannedFlags ?? scanGitSubcmdFlags(cmd, args, subcmdIdx);
   if ((cmd === 'clean' || cmd === 'add' || cmd === 'stage') && scanned.hasInteractive) {
-    console.error(`\n   💡 AGENT HINT: 'git ${cmd} -i' is interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd} -i' is interactive and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked.`);
     process.exit(1);
   }
   if (cmd !== undefined && PATCH_MODE_CMDS.has(cmd) && scanned.hasPatch) {
-    console.error(`\n   💡 AGENT HINT: 'git ${cmd} -p' (patch selection) is highly interactive and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Do not use patch mode for this command.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd} -p' (patch selection) is highly interactive and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Do not use patch mode for this command.`);
     process.exit(1);
   }
   const flagScanStart = subcmdIdx !== undefined && subcmdIdx !== -1 ? subcmdIdx + 1 : 0;
@@ -385,8 +385,8 @@ export function applyInteractiveGitBlocks(scope: GitScope): boolean {
     (cmd === 'rebase' || cmd === 'pull') &&
     (scanned.hasInteractive || hasFlagBeforeDoubleDash(args, isInteractiveRebaseFlag, flagScanStart))
   ) {
-    console.error(`\n   💡 AGENT HINT: 'git ${cmd}' with interactive mode requires an interactive editor and will hang indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Use non-interactive ${cmd} or specific commands.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'git ${cmd}' with interactive mode requires an interactive editor and will hang indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, this is blocked. Use non-interactive ${cmd} or specific commands.`);
     process.exit(1);
   }
   return false;

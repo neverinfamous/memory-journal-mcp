@@ -12,12 +12,13 @@ import { WRAPPER_OR_PM_CHAIN_SET } from './argv/tool-specs.js';
 import { isNestedAgentExecArgs } from './nested-agent-exec.js';
 import { WslEnvSanitizerError } from './wsl-env-sanitizer.js';
 import { BUILT_INS, replaceIntegrationContext, emitInterceptBanner, recordAgentIssue } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import {
   isCmd, buildPwshWrapper, resolveNodeCmdShim, applyTemplateOverride,
   convertToWindowsPath, formatForCmdExe, sanitizeWslRegex, resolveWindowsCommand,
   findPatternExprIndex, scanSearchMatcherFlags,
 } from './command-utils.js';
-import { findCmdExeCommandSwitchIndex } from './path-convert.js';
+import { findCmdExeCommandSwitchIndex, WIN_BATCH_TOOLS } from './path-convert.js';
 import { applyDefaultEnvOverrides } from './command-env-utils.js';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { handleWindowsUnixCommandWrappers } from './windows-wrapper-utils.js';
@@ -85,7 +86,6 @@ function expandIntegrationTemplates(payload: ExecPayload, exitWithError: (messag
 
 const BUILT_IN_SET: ReadonlySet<string> = new Set(BUILT_INS);
 const BUNX_NAMES = new Set(['bunx', 'bunx.cmd', 'bunx.exe']);
-const WIN_BATCH_TOOLS = new Set(['pnpm', 'npm', 'yarn', 'npx', 'pnpx']);
 const CMD_RUNNERS = new Set(['bun', 'bun.exe', 'node', 'node.exe', 'tsx', 'tsx.cmd', 'ts-node', 'ts-node.cmd', 'pnpm', 'pnpm.cmd', 'pnpm.exe', 'npm', 'npm.cmd', 'npm.exe', 'npx', 'npx.cmd', 'npx.exe', 'yarn', 'yarn.cmd', 'yarn.exe', 'bunx', 'bunx.cmd', 'bunx.exe', 'pnpx', 'pnpx.cmd', 'pnpx.exe']);
 
 function splitEmbeddedCommandTokens(payload: ExecPayload, cwd: string): void {
@@ -231,11 +231,11 @@ function wrapWindowsBatchOrPs1(
     return { cmd: shimResolved.cmd, args: [...shimResolved.argsPrefix, ...args] };
   }
   if (lowerCmd.endsWith('.ps1')) {
-    emitInterceptBanner(`\n   💡 AGENT HINT: Intercepted PowerShell script execution. Routing through pwsh to prevent spawn failures and quote vulnerabilities.`);
+    emitInterceptBanner(`\n${ANSI_WARN}   💡 AGENT HINT: Intercepted PowerShell script execution. Routing through pwsh to prevent spawn failures and quote vulnerabilities.${ANSI_RESET}`);
     return buildPwshWrapper(cmd, args);
   }
-  emitInterceptBanner(`\n   💡 AGENT HINT: Intercepted Windows batch file execution. Routing directly through cmd.exe with safe argument escaping.`);
-  return { cmd: resolveWindowsCommand('cmd.exe', cwd), args: formatForCmdExe(['/c', cmd, ...args]) };
+  emitInterceptBanner(`\n${ANSI_WARN}   💡 AGENT HINT: Intercepted Windows batch file execution. Routing directly through cmd.exe with safe argument escaping.${ANSI_RESET}`);
+  return { cmd: resolveWindowsCommand('cmd.exe', cwd), args: formatForCmdExe(['/c', cmd, ...args], true) };
 }
 
 function resolvePostBuildCwd(payload: ExecPayload, cwd: string, exitWithError: (message: string) => never): string {
@@ -454,6 +454,7 @@ export function buildCommand(
     : IDENTITY_TEMPLATE;
 
   expandIntegrationTemplates(payload, exitWithError);
+  assertSafePayloadCwd(payload, exitWithError);
   splitEmbeddedCommandTokens(payload, cwd);
   if (payload.type === 'command') {
     const trimmedCmd = payload.command.trim();

@@ -14,6 +14,7 @@ import { isNodeShortEvalCluster, stripPwshBacktickEscapes } from './repl-runtime
 import { stripCommentAndQuoteSpansForShellScan } from './repl-script-scanner.js';
 import type { ExecutionContext } from './types.js';
 import { getAgentExecReadmeUrl, hasTailFollowFlag } from './utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 
 const WIN_EXT_RE = /\.(?:exe|cmd|bat)$/i;
 const WATCH_NODE_BIN_SET: ReadonlySet<string> = new Set([
@@ -44,8 +45,8 @@ const RUNNER_PRE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 function blockWatchExecution(hint: string, details: readonly string[] = []): never {
-  console.error(`\n   💡 AGENT HINT: ${hint}\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})\x1b[0m`);
-  for (const line of details) console.error(`   ${line}`);
+  console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${hint}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Fix parameters or invoke the appropriate native tool (logged for CMS-03). Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+  for (const line of details) logWarn(`   ${line}`);
   process.exit(1);
 }
 
@@ -239,7 +240,7 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
     args.splice(cIndex, args.length - cIndex, '-EncodedCommand', encoded);
     payload.args = args;
     flagBoundary = cIndex;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Intercepted inline PowerShell command. Converting to Base64 -EncodedCommand to prevent quote parsing failures... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Intercepted inline PowerShell command. Converting to Base64 -EncodedCommand to prevent quote parsing failures... (Frictionless Recovery)${ANSI_RESET}`);
   }
   let hasEp = false;
   let hasNonInteractive = false;
@@ -263,6 +264,6 @@ export function encodeInlinePwshInvocation(ctx: ExecutionContext): void {
   if (newArgs.length > 0) {
     args.unshift(...newArgs);
     payload.args = args;
-    console.error(`\n   💡 AGENT HINT: Automatically injected [${newArgs.join(', ')}] into ${cmdBasename} command to prevent hanging.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Automatically injected [${newArgs.join(', ')}] into ${cmdBasename} command to prevent hanging.${ANSI_RESET}`);
   }
 }

@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { z } from 'zod';
 import { hasUnsafeControlChars } from './path-safety.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import {
   FORBIDDEN_ENV_KEYS,
   INT32_MAX,
@@ -132,7 +133,7 @@ function stripMetadataAndWarnArgs(obj: Record<string, unknown>, keys: readonly s
       item => item === null || item === undefined || typeof item === 'number' || typeof item === 'boolean'
     );
     if (hasInvalidItem) {
-      emitOrBufferHealingLog(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)\x1b[0m`, deferredLogs);
+      emitOrBufferHealingLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)${ANSI_RESET}`, deferredLogs);
     }
   }
   if (Object.hasOwn(obj, 'target') && typeof obj['target'] === 'string') {
@@ -166,8 +167,8 @@ function tryTranslateSearchPayload(obj: Record<string, unknown>, keys: readonly 
     obj['command'] = 'rg';
     obj['target'] = 'wsl2';
     obj['args'] = rgArgs;
-    emitOrBufferHealingLog(`\n   💡 AGENT HINT: Search parameters passed directly as JSON payload.`, deferredLogs);
-    emitOrBufferHealingLog(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)\x1b[0m`, deferredLogs);
+    emitOrBufferHealingLog(`\n${ANSI_WARN}   💡 AGENT HINT: Search parameters passed directly as JSON payload.${ANSI_RESET}`, deferredLogs);
+    emitOrBufferHealingLog(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-translating search payload to ripgrep (rg) command... (Frictionless Recovery)${ANSI_RESET}`, deferredLogs);
   }
   if (hasSearchCleanupKey) {
     for (const k of keys) {
@@ -363,7 +364,7 @@ function preprocessPayloadInput(val: unknown, deferredLogs: string[]): unknown {
     (rawTarget === undefined || rawTarget === 'windows' || rawTarget === 'wsl2')
   ) {
     if (hasInvalidArgs) {
-      deferredLogs.push(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)\x1b[0m`);
+      deferredLogs.push(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Sanitizing args array (filtering null/undefined and coercing primitives to strings)... (Frictionless Recovery)${ANSI_RESET}`);
     }
     return val;
   }

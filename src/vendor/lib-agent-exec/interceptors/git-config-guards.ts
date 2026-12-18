@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
+
 const DANGEROUS_CORE_CONFIG_NAMES: ReadonlySet<string> = new Set([
   'hookspath', 'fsmonitor', 'sshcommand', 'gitproxy',
   'alternaterefscommand', 'askpass', 'editor', 'pager',
@@ -61,7 +63,7 @@ function isDangerousGitConfigKey(rawKey: string): boolean {
 function blockIfDangerousGitConfigKey(rawKey: string): void {
   if (!isDangerousGitConfigKey(rawKey)) return;
   const safeLabel = sanitizeGitDiagLabel(rawKey);
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${safeLabel}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Blocked unsafe inline git config '-c ${safeLabel}' (cannot override aliases, hooks, fsmonitor, sshCommand, or credential helpers).${ANSI_RESET}`);
   process.exit(1);
 }
 

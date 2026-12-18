@@ -1,9 +1,8 @@
 // @ts-nocheck
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile } from './path-safety.js';
+import { hasUnsafeWin32PathSyntax, readSmallNoFollowFile, safeLstatSync } from './path-safety.js';
 import { redactTelemetryText } from './redaction.js';
 import type { ExecPayload } from './schema.js';
 
@@ -12,16 +11,8 @@ const MAX_ENV_FILE_BYTES = 65_536;
 const ddApiKeyCache = new Map<string, string | null>();
 const ENV_DD_API_KEY_RE = /^[ \t]*(?:export[ \t]+)?DD_API_KEY[ \t]*=[ \t]*(.*)$/;
 
-function safeLstat(targetPath: string): fs.Stats | undefined {
-  try {
-    return fs.lstatSync(targetPath, { throwIfNoEntry: false });
-  } catch {
-    return undefined;
-  }
-}
-
 function isNonSymlinkDir(dirPath: string): boolean {
-  const st = safeLstat(dirPath);
+  const st = safeLstatSync(dirPath);
   return st !== undefined && !st.isSymbolicLink() && st.isDirectory();
 }
 
@@ -29,7 +20,7 @@ function findScriptRoot(startDir: string): string | null {
   let current = path.resolve(startDir);
   while (true) {
     if (isNonSymlinkDir(path.join(current, '.agents'))) return current;
-    if (safeLstat(path.join(current, '.git')) !== undefined) break;
+    if (safeLstatSync(path.join(current, '.git')) !== undefined) break;
     const parent = path.dirname(current);
     if (parent === current) break;
     current = parent;
@@ -44,8 +35,10 @@ function extractEnvVarFromText(rawContent: string): string | null {
     if (m?.[1] === undefined) continue;
     let val = m[1].trim();
     if (val.length === 0) return null;
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
-    else {
+    if (val.startsWith('"') || val.startsWith("'")) {
+      const closeIdx = val.indexOf(val[0] ?? '"', 1);
+      val = closeIdx !== -1 ? val.slice(1, closeIdx) : val.slice(1);
+    } else {
       const c = val.indexOf(' #');
       if (c !== -1) val = val.slice(0, c).trimEnd();
     }
@@ -118,7 +111,7 @@ export function resolveRepoTag(cwd: string): string {
   let current = resolved;
   let result: string | undefined;
   for (let depth = 0; depth < 6; depth++) {
-    if (safeLstat(path.join(current, '.git')) !== undefined) {
+    if (safeLstatSync(path.join(current, '.git')) !== undefined) {
       result = sanitizeTagValue(path.basename(current), 'unknown');
       break;
     }

@@ -6,6 +6,7 @@ import {
 } from '../shell-ir/shell-parser.js';
 import { stripPosixLineContinuations, stripPwshLineContinuations } from '../shell-ir/shell-heredoc.js';
 import { AUTONOMOUS_HEALING_MSG } from '../utils.js';
+import { ANSI_RESET, ANSI_WARN, logWarn } from '../ansi.js';
 import {
   COMPOSE_GLOBAL_VALUE_FLAGS,
   DOCKER_CMD_SET,
@@ -109,7 +110,7 @@ function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: Execution
   const { stripped: strippedFollow, removedCount } = stripFollowFromLogsArgs(args, startIdx, endIdx);
   if (strippedFollow) {
     if (ctx.payload.type === 'command') ctx.payload.args = args;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs -f' runs indefinitely and will cause a timeout. Automatically stripping '-f / --follow' flag... (Frictionless Recovery)${ANSI_RESET}`);
   }
   const postLogsEnd = endIdx - removedCount;
   let hasTailOrLimit = false;
@@ -126,7 +127,7 @@ function handleDockerLogsCmd(cmdBasename: string, args: string[], ctx: Execution
     if (logsIdx !== -1) args.splice(logsIdx + 1, 0, '--tail', '1000');
     else args.push('--tail', '1000');
     if (ctx.payload.type === 'command') ctx.payload.args = args;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs' called without a limit. Automatically appending '--tail 1000' to prevent output from exceeding maxBuffer... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: '${cmdBasename} logs' called without a limit. Automatically appending '--tail 1000' to prevent output from exceeding maxBuffer... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -177,26 +178,26 @@ function guardDockerComposeSubcmd(
       if (ddIdx !== -1) args.splice(ddIdx, 0, '-d');
       else args.push('-d');
       syncArgs();
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose up' was called without '-d' or '--detach'. Automatically appending '-d' flag to prevent indefinite blocking... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'docker compose up' was called without '-d' or '--detach'. Automatically appending '-d' flag to prevent indefinite blocking... (Frictionless Recovery)${ANSI_RESET}`);
     }
     if (hasWatchCandidate) {
       const postDdIdx = hasDetach ? ddIdx : (ddIdx === -1 ? -1 : ddIdx + 1);
       const endIdx = postDdIdx === -1 ? args.length : postDdIdx;
       if (stripWatchFromComposeUpArgs(args, composeSubIdx, endIdx)) {
         syncArgs();
-        console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose up --watch' runs indefinitely and will cause a timeout. Automatically stripping '--watch / -w' flag... (Frictionless Recovery)`);
+        console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'docker compose up --watch' runs indefinitely and will cause a timeout. Automatically stripping '--watch / -w' flag... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
     return;
   }
   if (composeSubCmd === 'watch') {
-    console.error(`\n   💡 AGENT HINT: 'docker compose watch' runs indefinitely.\n${AUTONOMOUS_HEALING_MSG}`);
-    console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
-    console.error(`   Please run this command manually in a separate terminal if you need live syncing.`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker compose watch' runs indefinitely.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+    logWarn(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);
+    logWarn(`   Please run this command manually in a separate terminal if you need live syncing.`);
     process.exit(1);
   }
   if (composeSubCmd === 'wait' || composeSubCmd === 'attach' || composeSubCmd === 'events') {
-    console.error(`\n   💡 AGENT HINT: 'docker compose ${composeSubCmd}' blocks or streams indefinitely. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker compose ${composeSubCmd}' blocks or streams indefinitely. Blocking execution to prevent hanging.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   if (composeSubCmd === 'stats' || composeSubCmd === 'rm') {
@@ -204,14 +205,14 @@ function guardDockerComposeSubcmd(
     const subScanEnd = subDdIdx === -1 ? args.length : subDdIdx;
     const postSubArgs = composeSubIdx >= 0 ? args.slice(composeSubIdx + 1, subScanEnd) : args.slice(0, subScanEnd);
     if (composeSubCmd === 'stats' && !hasDockerStatsNoStreamFlag(postSubArgs)) {
-      console.error(`\n   💡 AGENT HINT: 'docker compose stats' blocks or streams indefinitely. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker compose stats' blocks or streams indefinitely. Blocking execution to prevent hanging.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
       process.exit(1);
     }
     if (composeSubCmd === 'rm' && !postSubArgs.some(a => a === '--force' || SHORT_FOLLOW_CLUSTER_RE.test(a))) {
       if (subDdIdx !== -1) args.splice(subDdIdx, 0, '-f');
       else args.push('-f');
       syncArgs();
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker compose rm' asks for confirmation. Automatically appending '-f' flag to prevent indefinite blocking... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'docker compose rm' asks for confirmation. Automatically appending '-f' flag to prevent indefinite blocking... (Frictionless Recovery)${ANSI_RESET}`);
     }
   }
 }
@@ -234,7 +235,7 @@ function guardDockerPrune(
   else args.push('-f');
   syncArgs();
   const label = needsSubPrune ? subCmd : 'buildx';
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker ${label} prune' asks for confirmation. Automatically injecting '-f' to prevent hanging... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'docker ${label} prune' asks for confirmation. Automatically injecting '-f' to prevent hanging... (Frictionless Recovery)${ANSI_RESET}`);
 }
 
 function guardNonInteractiveDockerSubcmds(
@@ -261,17 +262,17 @@ function guardNonInteractiveDockerSubcmds(
     const hasPasswordStdin = args.includes('--password-stdin');
     const hasPasswordFlag = args.some(a => a === '-p' || a === '--password' || a.startsWith('--password=') || a.startsWith('-p=') || (a.startsWith('-p') && !a.startsWith('--') && a.length > 2));
     if (!hasUsername && !hasPasswordStdin) {
-      console.error(`\n   💡 AGENT HINT: 'docker login' called without credentials (-u or --password-stdin).\n${AUTONOMOUS_HEALING_MSG}`);
-      console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang waiting for a username. Blocking execution.`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker login' called without credentials (-u or --password-stdin).${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      logWarn(`   Because 'agent-exec.ts' is non-interactive, this will hang waiting for a username. Blocking execution.`);
       process.exit(1);
     }
     if (hasPasswordStdin && (stdin === undefined || stdin.trim().length === 0)) {
-      console.error(`\n   💡 AGENT HINT: 'docker login --password-stdin' requires credentials via stdin.\n${AUTONOMOUS_HEALING_MSG}`);
-      console.error(`   You provided the flag but no valid 'stdin' payload. Blocking execution to prevent hanging.`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker login --password-stdin' requires credentials via stdin.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
+      logWarn(`   You provided the flag but no valid 'stdin' payload. Blocking execution to prevent hanging.`);
       process.exit(1);
     }
     if (!hasPasswordStdin && !hasPasswordFlag) {
-      console.error(`\n   💡 AGENT HINT: 'docker login' without --password or --password-stdin will prompt for a password interactively. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker login' without --password or --password-stdin will prompt for a password interactively. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
       process.exit(1);
     }
   }
@@ -285,18 +286,18 @@ function guardNonInteractiveDockerSubcmds(
     if (ddIdx !== -1) args.splice(ddIdx, 0, '--grant-all-permissions');
     else args.push('--grant-all-permissions');
     syncArgs();
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: 'docker plugin install' asks for confirmation. Automatically injecting '--grant-all-permissions'... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: 'docker plugin install' asks for confirmation. Automatically injecting '--grant-all-permissions'... (Frictionless Recovery)${ANSI_RESET}`);
   }
   if (isDockerCmd && targetSub === 'start' && hasDockerStartInteractiveFlag(args, resolvedLogsIdx)) {
-    console.error(`\n   💡 AGENT HINT: 'docker start' with interactive/attach flags will hang indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker start' with interactive/attach flags will hang indefinitely. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   if (isDockerCmd && targetSub === 'attach') {
-    console.error(`\n   💡 AGENT HINT: 'docker attach' inherently connects stdio to the container and hangs in non-interactive modes. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker attach' inherently connects stdio to the container and hangs in non-interactive modes. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   if (isDockerCmd && !isComposePlugin && (targetSub === 'events' || targetSub === 'wait' || (subCmd === 'system' && secondSubPos === 'events') || (targetSub === 'stats' && !hasDockerStatsNoStreamFlag(getPreArgs())))) {
-    console.error(`\n   💡 AGENT HINT: 'docker ${targetSub}' runs indefinitely or blocks execution. Blocking execution to prevent hanging.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'docker ${targetSub}' runs indefinitely or blocks execution. Blocking execution to prevent hanging.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
 
@@ -433,7 +434,7 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
     if (sub === undefined) return;
     if (hasKubectlHelpFlag(segArgs, sub)) return;
     if (KUBECTL_INTERACTIVE_SUBCMDS.has(sub.subCmd) || (sub.subCmd === 'logs' && hasContainerLogsFollowFlag(segArgs, KUBECTL_LOGS_VALUE_FLAGS, sub.idx + 1))) {
-      console.error(`\n   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is interactive or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'kubectl ${sub.subCmd}' is interactive or streams indefinitely. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
       process.exit(1);
     }
     if (sub.subCmd === 'exec' || sub.subCmd === 'run') {
@@ -451,7 +452,7 @@ function guardSingleContainerSegment(tokens: readonly string[], hasStdin: boolea
   const effSub = isComposePlugin || isComposeCmd ? composeSub.sub : (containerSub?.sub ?? firstSub);
   const logsSubIdx = isComposePlugin || isComposeCmd ? composeSub.idx : (containerSub?.idx ?? firstIdx);
   if (effSub === 'attach' || effSub === 'events' || effSub === 'wait' || ((isComposeCmd || isComposePlugin) && effSub === 'watch') || (effSub === 'stats' && !hasDockerStatsNoStreamFlag(segArgs)) || (effSub === 'logs' && hasContainerLogsFollowFlag(segArgs, DOCKER_LOGS_VALUE_FLAGS, logsSubIdx + 1))) {
-    console.error(`\n   💡 AGENT HINT: '${base} ${effSub}' blocks or streams indefinitely. Blocking execution.\n${AUTONOMOUS_HEALING_MSG}`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: '${base} ${effSub}' blocks or streams indefinitely. Blocking execution.${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`);
     process.exit(1);
   }
   guardShellBodyDockerSubcmds(base, segArgs, firstSub, firstIdx, isComposeCmd, isComposePlugin, composeSub, effSub, hasStdin, containerSub?.idx);

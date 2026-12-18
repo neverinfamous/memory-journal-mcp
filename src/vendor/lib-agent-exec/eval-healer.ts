@@ -4,6 +4,7 @@ import { normalizeToolBasename } from './argv/tool-specs.js';
 import { isPwsh, isCmd } from './command-utils.js';
 import { buildNonCodeSpans, createCodeScanState, isIndexInSpans, stepCodeScanState, type CodeScanState } from './quote-spans.js';
 import type { ExecPayload } from './schema.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
 export { createCodeScanState, stepCodeScanState, type CodeScanState };
 export { healStrippedSqlTemplateLiterals } from './eval-sql-healer.js';
@@ -406,15 +407,15 @@ export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval
       const orig = effectiveInterpreter ?? (p.target === 'wsl2' ? 'bash' : 'bun');
       if (classified.isPs && (p.target === 'wsl2' || currentInterp === 'bash' || currentInterp === 'sh')) {
         effectiveInterpreter = 'pwsh'; p.interpreter = 'pwsh'; p.target = 'windows';
-        console.error(`\n   💡 AGENT HINT: PowerShell cmdlet/code detected in eval payload with shell interpreter '${orig}'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'pwsh' and target to 'windows'... (Frictionless Recovery)\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: PowerShell cmdlet/code detected in eval payload with shell interpreter '${orig}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'pwsh' and target to 'windows'... (Frictionless Recovery)${ANSI_RESET}`);
       } else if (!classified.isPs && !(p.target !== 'wsl2' && isPwsh(p.interpreter ?? '')) && (classified.isJs || (checkedTopLevelReturn = hasTopLevelReturn(p.code)))) {
         const needsWindowsTarget = p.target === 'wsl2' && (/\bbetter-sqlite3\b|(?<![A-Za-z0-9_:])[a-zA-Z]:[/\\]/.test(p.code));
         effectiveInterpreter = 'bun'; p.interpreter = 'bun';
         if (needsWindowsTarget) p.target = 'windows';
-        console.error(`\n   💡 AGENT HINT: JavaScript/TypeScript code detected in eval payload with shell interpreter '${orig}'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bun'${needsWindowsTarget ? " and target to 'windows'" : ''}... (Frictionless Recovery)\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: JavaScript/TypeScript code detected in eval payload with shell interpreter '${orig}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bun'${needsWindowsTarget ? " and target to 'windows'" : ''}... (Frictionless Recovery)${ANSI_RESET}`);
       } else if (classified.isPy) {
         effectiveInterpreter = 'python'; p.interpreter = 'python';
-        console.error(`\n   💡 AGENT HINT: Python code detected in eval payload with shell interpreter '${orig}'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)\x1b[0m`);
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Python code detected in eval payload with shell interpreter '${orig}'.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'python'... (Frictionless Recovery)${ANSI_RESET}`);
       }
     }
   } else if (effectiveInterpreter === undefined && p.target !== 'wsl2' && hasLeadingShellCommandOrShebang(p.code)) {
@@ -422,7 +423,7 @@ export function resolveEvalExecutionTarget(p: Extract<ExecPayload, { type: 'eval
     p.interpreter = 'bash';
     const switchedToWsl = process.platform === 'win32';
     if (switchedToWsl) p.target = 'wsl2';
-    console.error(`\n   💡 AGENT HINT: Shell command script detected in eval payload without an explicit interpreter.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bash'${switchedToWsl ? " and target to 'wsl2'" : ''}... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Shell command script detected in eval payload without an explicit interpreter.\n   🛠️ AUTONOMOUS HEALING: Automatically switching interpreter to 'bash'${switchedToWsl ? " and target to 'wsl2'" : ''}... (Frictionless Recovery)${ANSI_RESET}`);
   }
   const defaultExt = p.target === 'wsl2' ? '.sh' : '.ts';
   const ext = effectiveInterpreter !== undefined ? mapInterpreterExtension(effectiveInterpreter, defaultExt) : defaultExt;

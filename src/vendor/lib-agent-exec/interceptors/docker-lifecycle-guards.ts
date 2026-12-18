@@ -1,6 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import { AUTONOMOUS_HEALING_MSG, emitInterceptBanner } from '../utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 import { DOCKER_VALUE_FLAG_SET, absorbsNextDockerShortValue } from './docker-tty-repl-guard.js';
 import {
   KUBECTL_INTERACTIVE_SUBCMDS,
@@ -96,7 +97,7 @@ export function applyDockerWslRoutingAndTimeouts(
       }
       normalizeWslDockerBinaryName(ctx);
       emitInterceptBanner(`\n   💡 AGENT INTERCEPT: 'docker scout' on Windows Docker CLI experiences proxy timeouts while indexing images.`);
-      console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Switching execution target to WSL2 with 1800s timeout... (Frictionless Recovery)\x1b[0m`);
+      console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Switching execution target to WSL2 with 1800s timeout... (Frictionless Recovery)${ANSI_RESET}`);
       return;
     }
     const hasExplicitHost = (preHasHostFlag ?? hasExplicitDockerHostFlag(args)) || hasEnvDockerHost(payload.env);
@@ -160,7 +161,7 @@ export function splitDockerMultiTargets(args: string[], subCmd: string, ctx?: Ex
     args.length = 0;
     args.push(...expandedArgs);
     if (ctx?.payload.type === 'command') ctx.payload.args = args;
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Detected whitespace-joined target IDs in 'docker ${subCmd}'. Splitting into ${splitCount} individual arguments... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Detected whitespace-joined target IDs in 'docker ${subCmd}'. Splitting into ${splitCount} individual arguments... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -288,7 +289,7 @@ export function guardShellBodyDockerSubcmds(
 ): void {
   const ddIdx = segArgs.indexOf('--');
   const preEnd = ddIdx === -1 ? segArgs.length : ddIdx;
-  const blockSub = (msg: string): never => { console.error(`\n   💡 AGENT HINT: ${msg}\n${AUTONOMOUS_HEALING_MSG}`); process.exit(1); };
+  const blockSub = (msg: string): never => { console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${msg}${ANSI_RESET}\n${AUTONOMOUS_HEALING_MSG}`); process.exit(1); };
   if ((isComposeCmd || isComposePlugin) && effSub === 'up') {
     const afterUpStart = Math.max(0, composeSub.idx + 1);
     if (!somePreRange(segArgs, afterUpStart, preEnd, isHelpArg)) {
@@ -460,7 +461,7 @@ export function normalizeDockerScoutListFlags(args: string[], scoutIdx: number, 
           args[i + 1] = healed;
           mutated = true;
           syncPayloadArgs();
-          console.error(`\n   🛠️ AUTONOMOUS HEALING: Normalizing docker scout ${a} from ${JSON.stringify(val)} to ${JSON.stringify(healed)}... (Frictionless Recovery)`);
+          console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Normalizing docker scout ${a} from ${JSON.stringify(val)} to ${JSON.stringify(healed)}... (Frictionless Recovery)${ANSI_RESET}`);
         }
       }
       i++;
@@ -476,7 +477,7 @@ export function normalizeDockerScoutListFlags(args: string[], scoutIdx: number, 
           args[i] = `${flag}=${healed}`;
           mutated = true;
           syncPayloadArgs();
-          console.error(`\n   🛠️ AUTONOMOUS HEALING: Normalizing docker scout ${flag} from ${JSON.stringify(val)} to ${JSON.stringify(healed)}... (Frictionless Recovery)`);
+          console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Normalizing docker scout ${flag} from ${JSON.stringify(val)} to ${JSON.stringify(healed)}... (Frictionless Recovery)${ANSI_RESET}`);
         }
       }
     }

@@ -8,6 +8,7 @@ import { lookupCachedPackageScript } from '../command-env-utils.js';
 import { hasUnsafeWin32PathSyntax } from '../path-safety.js';
 import { type ExecutionContext } from './types.js';
 import { isPmArgConsumingNext, scanPkgPositionals } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const LOCKFILE_DIR_FLAGS = PM_RUNNER_DIR_FLAGS;
 const LOCKFILE_DIR_EQ_RE = /^(?:--dir|--cwd|--prefix|-C)=(.+)$/;
@@ -256,7 +257,7 @@ export function rewriteJsPackageManager(
         ctx.payload.command = nextCmd;
         ctx.payload.args = args;
       }
-      console.error(`\n   🛠️ AUTONOMOUS HEALING: Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to pnpm... (Frictionless Recovery)`);
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to pnpm... (Frictionless Recovery)${ANSI_RESET}`);
     }
   } else if (
     isBunProject
@@ -274,7 +275,7 @@ export function rewriteJsPackageManager(
       ctx.payload.command = nextCmd;
       ctx.payload.args = args;
     }
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Bun project detected. Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to bun... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Bun project detected. Transparently rewriting '${`${cmdBasename} ${subCmd ?? ''}`.trim()}' to bun... (Frictionless Recovery)${ANSI_RESET}`);
   }
 
   return { cmdBasename: nextCmd, isYarn, isPnpm, hostEffectiveDir, nonFlagArgs, firstPosIdx, argsMutated };
@@ -338,5 +339,5 @@ export function stripScopedInteractiveFlags(
 
   args.splice(0, stopIdx, ...rewritten);
   if (ctx?.payload.type === 'command') ctx.payload.args = args;
-  console.error(`\n   🛠️ AUTONOMOUS HEALING: Stripping interactive flag from ${cmdBasename} command... (Frictionless Recovery)`);
+  console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Stripping interactive flag from ${cmdBasename} command... (Frictionless Recovery)${ANSI_RESET}`);
 }

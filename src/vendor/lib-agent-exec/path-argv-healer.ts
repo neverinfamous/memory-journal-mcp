@@ -26,6 +26,7 @@ import { hasUnsafeWin32PathSyntax, isPathContained, isRealPathContained } from '
 import { findNeighborFilePath } from './path-neighbor.js';
 import { resolveBuildSrcSwap, resolvePathWithDirectorySynonyms } from './path-synonym.js';
 import { healEvalCodePathHallucinations } from './path-eval-healer.js';
+import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 import {
   CODE_MODULE_EXTENSIONS,
   FILE_TOOLS,
@@ -101,7 +102,7 @@ function healBackupPaths(args: string[], skip: ReadonlySet<number>, cwd: string,
     if (!isPathContained(candidateResolved, cwd) || statPathKind(candidateResolved, cache) === null || !isRealPathContained(candidateResolved, cwd, cache.realpaths, cache)) continue;
     args[index] = preserveQuotes(arg, candidateRaw);
     syncArgs();
-    console.error(`\n   💡 AGENT HINT: 'backups' directory was found at 'data/backups'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-correcting path to data/backups.\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'backups' directory was found at 'data/backups'.\n   🛠️ AUTONOMOUS HEALING: Auto-correcting path to data/backups.${ANSI_RESET}`);
   }
 }
 
@@ -118,7 +119,7 @@ function healMcpConfigPaths(args: string[], skip: ReadonlySet<number>, cwd: stri
     const sep = arg.includes('\\') && !arg.includes('/') ? '\\' : '/';
     args[index] = arg.replace(MCP_CONFIG_SEP_RE, `.gemini${sep}antigravity-ide${sep}mcp_config.json`);
     syncArgs();
-    console.error(`\n   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-correcting path to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'mcp_config.json' is located in '.gemini/antigravity-ide/mcp_config.json', not directly under '.gemini'.\n   🛠️ AUTONOMOUS HEALING: Auto-correcting path to .gemini/antigravity-ide/mcp_config.json... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -356,7 +357,7 @@ function healFileToolArgs(args: string[], base: string, cwd: string, skip: Set<n
     args.unshift('-r');
     syncArgs();
     if (recurseDirArg !== null) logPathHeal(`'grep' called on directory '${recurseDirArg}' without recursive flag.`, `Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)`);
-    else console.error(`\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)\x1b[0m`);
+    else console.error(`${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Auto-injecting '-r' to search directory recursively... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 

@@ -25,6 +25,7 @@ import { PM_EVAL_WRAPPER_BASES, guardPmSegmentCallAndShellMode, guardShellBodySe
 import { handleListArm } from './system-list-arm.js';
 import type { ExecutionContext } from './types.js';
 import { findJqDoubleDashIndex, hasPreDoubleDashHelpOrVersion, scanJqExternalFlags } from './utils.js';
+import { ANSI_RESET, ANSI_WARN } from '../ansi.js';
 
 const WRAPPER_SHELL_SET: ReadonlySet<string> = new Set(['sh', 'bash', 'pwsh', 'powershell', 'cmd']);
 const CAT_ORIG_SET: ReadonlySet<string> = new Set(['cat', 'cat.exe', 'get-content']);
@@ -128,7 +129,7 @@ function handleCatArm(ctx: ExecutionContext, cmd: string, hasStdin: boolean, act
   stripExeForWsl(ctx);
   if (hasPreDoubleDashHelpOrVersion(ctx.args)) return;
   if (!hasStdin && activePositionalArgs.length === 0) {
-    console.error(`\n   💡 AGENT HINT: 'cat' called without file arguments and no stdin. It will hang indefinitely.\n\x1b[38;5;208m   🛠️ AUTONOMOUS HEALING: Execution blocked. Provide a file argument or use view_file.\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   💡 AGENT HINT: 'cat' called without file arguments and no stdin. It will hang indefinitely.\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Provide a file argument or use view_file.${ANSI_RESET}`);
     process.exit(1);
   }
   if (ctx.payload.target === 'wsl2') {
@@ -266,7 +267,7 @@ function convertWslCommandArgs(ctx: ExecutionContext, cmdBasename: string): void
   const exempt = collectWslPathExemptIndices(cmdBasename, ctx.args);
   const isJq = cmdBasename.toLowerCase().replace(/\.exe$/, '') === 'jq';
   const jqValueFlags = isJq ? FLAGS_WITH_ARG_SET_BY_TOOL['jq'] : undefined;
-  const ddIdx = ctx.args.indexOf('--');
+  const ddIdx = isJq ? findJqDoubleDashIndex(ctx.args) : ctx.args.indexOf('--');
   let out: string[] | null = null;
   for (let i = 0; i < ctx.args.length; i++) {
     const arg = ctx.args[i] ?? '';
@@ -443,7 +444,7 @@ function healSedPowerShellRangeArgs(ctx: ExecutionContext): void {
   if (out !== null) {
     ctx.args = out;
     syncCtxPayloadArgs(ctx);
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Restored comma in PowerShell-split sed address range... (Frictionless Recovery)\x1b[0m`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Restored comma in PowerShell-split sed address range... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }
 
@@ -493,6 +494,6 @@ function handlePwshArm(ctx: ExecutionContext, cmdBasename: string, matchedArgs: 
   if (needsNoProfile) ctx.args.unshift('-NoProfile');
   syncCtxPayloadArgs(ctx);
   if (needsNonInteractive) {
-    console.error(`\n   🛠️ AUTONOMOUS HEALING: Automatically injecting '-NonInteractive' into ${cmdBasename} command to prevent hanging.... (Frictionless Recovery)`);
+    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Automatically injecting '-NonInteractive' into ${cmdBasename} command to prevent hanging... (Frictionless Recovery)${ANSI_RESET}`);
   }
 }

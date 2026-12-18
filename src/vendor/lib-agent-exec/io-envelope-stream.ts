@@ -95,10 +95,32 @@ export class EnvelopeStreamState {
       outParts.push(`${completed}\n`);
       return;
     }
-    for (const line of completed.split('\n')) {
-      if (this.tryConsumeEnvelopeLine(line)) continue;
-      if ((this.consumedEnvelopeIsLatest || this._lastParsedEnvelope !== null) && firstNonWhitespaceCharCode(line) !== -1) this.clearLastEnvelope();
-      outParts.push(`${line}\n`);
+    const firstNl = completed.indexOf('\n');
+    if (firstNl === -1) {
+      if (this.tryConsumeEnvelopeLine(completed)) return;
+      if (hasEnvelopeState && firstNonWhitespaceCharCode(completed) !== -1) this.clearLastEnvelope();
+      outParts.push(`${completed}\n`);
+      return;
+    }
+    let lineStart = 0;
+    let copiedUntil = 0;
+    while (lineStart <= completed.length) {
+      const nlIdx = completed.indexOf('\n', lineStart);
+      const lineEnd = nlIdx === -1 ? completed.length : nlIdx;
+      const line = completed.slice(lineStart, lineEnd);
+      if (this.tryConsumeEnvelopeLine(line)) {
+        if (lineStart > copiedUntil) outParts.push(completed.slice(copiedUntil, lineStart));
+        copiedUntil = nlIdx === -1 ? completed.length : nlIdx + 1;
+      } else if ((this.consumedEnvelopeIsLatest || this._lastParsedEnvelope !== null) && firstNonWhitespaceCharCode(line) !== -1) {
+        this.clearLastEnvelope();
+      }
+      if (nlIdx === -1) break;
+      lineStart = nlIdx + 1;
+    }
+    if (copiedUntil < completed.length) {
+      outParts.push(`${completed.slice(copiedUntil)}\n`);
+    } else if (copiedUntil === 0) {
+      outParts.push(`${completed}\n`);
     }
   }
 
@@ -123,7 +145,8 @@ export class EnvelopeStreamState {
       return this.drainPendingStdout() + decoded;
     }
     const outParts: string[] = [];
-    this.consumeCompletedEnvelopeLines(this.drainPendingStdout() + decoded.slice(0, chunkLastNl), outParts);
+    if (chunkLastNl > 0) this.pendingStdoutChunks.push(decoded.slice(0, chunkLastNl));
+    this.consumeCompletedEnvelopeLines(this.drainPendingStdout(), outParts);
     const trailing = decoded.slice(chunkLastNl + 1);
     if (trailing.length > 0) {
       const firstCh = firstNonWhitespaceCharCode(trailing);
