@@ -1,8 +1,7 @@
 // @ts-nocheck
 /**
  * [INTENT]: Linear O(N) CLI option parsers for POSIX shells (`bash`/`sh`/`zsh`/`ash`/`dash`)
- * and PowerShell (`pwsh`/`powershell`), replacing nested regex lookaheads (`POSIX_PRE_C_FLAGS`,
- * `PWSH_PRE_C_FLAGS`, `IMPLICIT_PWSH_REGEX`).
+ * and PowerShell (`pwsh`/`powershell`).
  */
 import { parseShortOptionCluster } from './argv-scanner.js';
 import { charSetFrom, isPwshCommandFlag, isPwshEncodedCommandFlag, isPwshFileFlag, isPwshValueFlag, normalizePwshFlagToken } from './tool-specs.js';

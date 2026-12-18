@@ -180,6 +180,10 @@ function getParsedTemplateAst(templateStr: string): unknown {
   return parsed;
 }
 
+/**
+ * [INTENT]: Renders webhook payload templates via cached JSON-AST substitution with quote-aware raw fallback.
+ * [INVARIANT]: Null-prototype objects and depth cap (32) prevent prototype pollution and recursion DoS.
+ */
 export function renderWebhookTemplate(templateStr: string, integrationContext: unknown, vars: Record<string, unknown>): string {
   const ast = getParsedTemplateAst(templateStr);
   if (ast === TEMPLATE_AST_FALLBACK) {

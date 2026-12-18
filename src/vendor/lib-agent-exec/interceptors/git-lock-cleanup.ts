@@ -35,6 +35,7 @@ function isPathChainNoSymlinks(leafDir: string, rootDir: string): boolean {
   return false;
 }
 
+// [BOUNDARY]: Validates .git pointer files (bounded no-follow read, lexical/symlink-free ancestors, realpath containment, non-symlink HEAD) before callers unlinkSync.
 export function resolveGitIndexLockPath(lockRoot: string, preStat?: fs.Stats): string | null {
   if (lockRoot.length === 0 || lockRoot.includes('\0') || (process.platform === 'win32' && hasUnsafeWin32PathSyntax(lockRoot))) return null;
   const dotGitPath = path.join(lockRoot, '.git');

@@ -263,6 +263,7 @@ function scanGhInvocation(args: readonly string[]): GhInvocationScan {
     if (arg === '--help') return { posArgs, ...state, hasHelp: true, ddIdx };
     const isRepoHomeNow = isGhHomepageShortFlag('-h', posArgs);
     const isRunListNow = posArgs[0] === 'run' && posArgs[1] === 'list';
+    // [INVARIANT]: Defer -h/-w classification until both subcommand tokens are collected (e.g., `gh repo create -h <url>`, `gh run list -w`).
     if (arg === '-h') {
       if (posArgs.length < 2) { state.sawEarlyShortH = true; continue; }
       if (!isRepoHomeNow) return { posArgs, ...state, hasHelp: true, ddIdx };

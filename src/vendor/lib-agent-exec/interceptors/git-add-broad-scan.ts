@@ -79,6 +79,7 @@ export function resolveAddRealpath(
   let resolved: string | null;
   if (lst === null) {
     resolved = null;
+  // [INVARIANT]: Windows 8.3 short paths (~) bypass the cached-parent fast path so realpathSync.native expands the basename before secret/private path checks.
   } else if (lst !== undefined && !lst.isSymbolicLink() && !(process.platform === 'win32' && p.includes('~'))) {
     const realParent = tryRealpathCachedParent(path.dirname(p), parentRealpathCache);
     resolved = realParent !== null ? path.join(realParent, path.basename(p)) : tryRealpath(p);
@@ -441,6 +442,7 @@ export function scanBroadGitAddForBlockedPaths(opts: BroadGitAddScanOptions): vo
       if (isPrivateRuntimePath(filepath) || isSensitiveSecretPath(filepath) || (!allowIgnoredAgents && isIgnoredForce && AGENTS_PATH_RE.test(filepath))) {
         blockGitAdd(`Refusing broad 'git add': matches sensitive or private path '${filepath}'.`, 'Add secrets/scratch to .gitignore and stage explicit tracked paths only.');
       }
+      // [INVARIANT]: git status -z --ignored=traditional collapses ignored dirs to trailing-slash '!! dir/' (needing ls-files expansion) and emits two NUL records for R/C.
       if (isIgnoredForce && filepath.endsWith('/')) ignoredDirs.push(filepath);
     }
     i += idxSt === 'R' || idxSt === 'C' || wtSt === 'R' || wtSt === 'C' ? 2 : 1;

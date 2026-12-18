@@ -146,6 +146,7 @@ function scanKubectlExecOrRun(
     const a = args[i];
     if (a === undefined) continue;
     if (i === subIdx) { newArgs?.push(a); continue; }
+    // [INVARIANT]: `kubectl exec -f <file>` omits the pod-name positional, shifting the container command from index 1 to 0.
     const cmdPosIdx = subCmd === 'exec' && usedFilenameFlag ? 0 : 1;
     if (i > subIdx && (subCmd === 'exec' || hasCommandFlag) && postSubPos.length > cmdPosIdx) {
       newArgs?.push(a);

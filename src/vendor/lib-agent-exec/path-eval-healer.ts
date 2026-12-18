@@ -356,6 +356,7 @@ export function healEvalCodePathHallucinations(code: string, cwd: string, target
           findSubstDoubleQuoteEnd: (s: string, openIdx: number): number => findDoubleQuotedEndWithSubst(s, openIdx, false),
         };
         const heredocs = updated.includes('<<') ? scanPosixHeredocSpans(updated) : [];
+        // [INVARIANT]: Equal-length space masking preserves character offsets while preventing unclosed quotes/# in heredocs from desynchronizing buildNonCodeSpans.
         if (heredocs.length > 0) {
           let masked = '';
           let last = 0;

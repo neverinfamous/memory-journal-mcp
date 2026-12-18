@@ -65,6 +65,7 @@ function runWrappedInnerInterceptors(ctx: ExecutionContext): void {
   const cmdChanged = shadowCtx.cmdBasename !== unwrapped.cmdBasename;
   const cwdChanged = shadowPayload.cwd !== ctx.payload.cwd;
   const hasOuterDirFlag = innerOffset >= 2 && ctx.args.slice(0, innerOffset - 1).some(a => OUTER_DIR_FLAG_RE.test(a));
+  // [INVARIANT]: Skip splicing shadow-rewritten inner args when an outer dir flag or WSL boundary shifts cwd semantics.
   const skipCwdSplice = cwdChanged && ((isWslWrapper && ctx.payload.target !== 'wsl2') || hasOuterDirFlag);
   const canReplaceCmd = cmdChanged && innerMatchesSlice && !skipCwdSplice;
   if (innerMatchesSlice && !skipCwdSplice && (!cmdChanged || canReplaceCmd)) {

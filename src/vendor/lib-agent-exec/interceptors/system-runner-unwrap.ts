@@ -170,6 +170,7 @@ function extendNestedAgentExec(ctx: ExecutionContext): void {
       }
     }
   }
+  // [BOUNDARY]: Missing canonical .agents/{scripts,dist/agent-exec}/agent-exec.{ts,js} stubs without --package/unsafe syntax bypass interceptors for synthetic test stubs.
   if (isCanon || allowSyntheticStub) {
     ctx.payload.bypassInterceptors = true;
   }

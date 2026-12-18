@@ -26,6 +26,7 @@ export function isGhHomepageShortFlag(flag: string, posArgs: readonly string[]):
   return flag === '-h' && posArgs[0] === 'repo' && (posArgs[1] === 'create' || posArgs[1] === 'edit');
 }
 
+// [INVARIANT]: Short flags in GH_VALUE_FLAGS act as booleans in these subcommand pairs and must not consume the next positional token.
 export function isGhBooleanOverlap(arg: string, pos: readonly string[]): boolean {
   const [s1, s2] = pos;
   if (arg === '-d') return (s1 === 'run' && s2 === 'rerun') || (s1 === 'pr' && (s2 === 'merge' || s2 === 'create' || s2 === 'list' || s2 === 'ls' || s2 === 'close')) || (s1 === 'release' && s2 === 'create');

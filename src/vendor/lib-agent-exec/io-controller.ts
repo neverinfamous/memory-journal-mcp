@@ -41,6 +41,11 @@ export class IOController {
   private finalizeStdout(decoded: string): string {
     return this.envelopeStream.finalizeStdout(decoded, Boolean(this.payload.expectJsonEnvelope));
   }
+
+  // [BOUNDARY]: Compatibility delegator for direct test harness calls (`ioCtrl.processEnvelopeStreaming(...)`).
+  private processEnvelopeStreaming(decoded: string): string {
+    return this.envelopeStream.processStreaming(decoded);
+  }
   
   private outStream?: fs.WriteStream | Writable | undefined;
   private errStream?: fs.WriteStream | Writable | undefined;
@@ -257,7 +262,7 @@ export class IOController {
       else this._stdoutAnsiTail = nextRawTail;
     }
     let decoded = rawDecoded;
-    if (!isErr && this.payload.expectJsonEnvelope) decoded = this.envelopeStream.processStreaming(rawDecoded);
+    if (!isErr && this.payload.expectJsonEnvelope) decoded = this.processEnvelopeStreaming(rawDecoded);
     if (isErr) {
       this._stderrTail = appendOutputTail(this._stderrTail, decoded);
       this._tuiCheckedStderrTail = this._stderrTail;

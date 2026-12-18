@@ -42,6 +42,7 @@ export function createConfiguredOutputStream(
         throw new Error(`Unsafe ${kind} path syntax.`);
       }
       const outPath = path.resolve(cwd, expanded);
+      // [BOUNDARY]: Static stdoutFile/stderrFile paths may target outside cwd; {{...}}-interpolated paths derive from integrationContext and must stay confined to cwd.
       const interpolated = rawPath.includes('{{') && expanded !== rawPath;
       const fd = openSafeOutputStreamFd(outPath, interpolated ? cwd : undefined);
       stream = fs.createWriteStream('', { fd });

@@ -31,7 +31,7 @@ import {
   normalizeShellCmdToken,
 } from './repl-shell-quote-utils.js';
 import { isWrapperOrPmCommand, unwrapShellWrapperChain } from './repl-tui-constants.js';
-import { statPathKindOnDisk } from './search-path-utils.js';
+import { hasUnambiguousRegexMeta, statPathKindOnDisk } from './search-path-utils.js';
 import { type ExecutionContext } from './types.js';
 
 export { containsPcre2Lookaround, containsRipgrepLiteralNewline, needsPcre2ForFlatCharClass };
@@ -368,6 +368,7 @@ function pruneNonExistentMultiTargets(
     const target = ctx.args[idx];
     if (target === undefined || target.length === 0) continue;
     if (target.includes('*') || target.includes('?') || target === '~' || target.startsWith('~/')) continue;
+    if (hasFiles && hasUnambiguousRegexMeta(target)) continue;
     if (process.platform === 'win32' && target.startsWith('/') && !WIN_MNT_PREFIX_RE.test(target)) continue;
     if (statPathKindOnDisk(target, hostCwd, kindCache) !== 'none') existingCount += 1;
     else {

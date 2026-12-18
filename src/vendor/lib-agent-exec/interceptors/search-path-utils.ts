@@ -281,7 +281,7 @@ export function hasFragmentedBackslashPatternParts(parts: readonly string[]): bo
   return false;
 }
 
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- strips ASCII control chars before formatting terminal banner
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
 
 export function formatFragmentedSearchPatternError(toolName: string): string {

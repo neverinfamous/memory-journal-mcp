@@ -340,6 +340,7 @@ export function guardContainerCommandTarget(containerCmd: string, containerCmdAr
   if (CONTAINER_TUI_COMMANDS.has(baseCmd)) {
     const ddIdx = effectiveCmdArgs.indexOf('--');
     const preDd = ddIdx === -1 ? effectiveCmdArgs : effectiveCmdArgs.slice(0, ddIdx);
+    // [INVARIANT]: -h is a numeric scrollback option (not help) for less/screen, so it must not bypass the TUI hang block.
     if (!preDd.some(a => CONTAINER_META_HELP_FLAGS.has(a) && !(a === '-h' && (baseCmd === 'less' || baseCmd === 'screen')))) {
       console.error(`\n   💡 AGENT HINT: '${label} ${containerCmd}' launches an interactive TUI application inside the container.\n${AUTONOMOUS_HEALING_MSG}`);
       console.error(`   Because 'agent-exec.ts' is non-interactive, this will hang indefinitely.`);

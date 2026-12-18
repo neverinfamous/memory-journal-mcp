@@ -2,8 +2,6 @@
 /**
  * [INTENT]: Unified CLI & shell wrapper-chain unwrapper (`sudo`, `env`, `env -S`, `su`, `doas`,
  * `timeout`, `wsl -e`, `taskset`, `chrt`, and `npm`/`pnpm`/`yarn`/`bun`/`npx`/`bunx` delegators).
- * Consolidates previously diverging unwrappers across `repl-tui-constants`, `system-runner-unwrap`,
- * `system-pipe-guard`, and `wsl-exec-unwrap`.
  */
 import { tokenizeEnvSplitString } from '../wsl-env-sanitizer.js';
 import {

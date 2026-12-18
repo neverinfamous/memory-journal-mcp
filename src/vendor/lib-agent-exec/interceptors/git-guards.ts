@@ -210,6 +210,7 @@ function tagNeedsAnnotationMessage(args: readonly string[], subcmdIdx?: number):
 const UPLOAD_PACK_SUBCMDS: ReadonlySet<string> = new Set(['clone', 'fetch', 'fetch-pack', 'ls-remote', 'pull', 'archive']);
 const RECEIVE_PACK_SUBCMDS: ReadonlySet<string> = new Set(['push', 'send-pack']);
 
+// [INVARIANT]: Enforces Git parse_options minimum unambiguous long prefixes (--u/--upl, --rec/--rece) and stops short-cluster scan at inline value chars.
 export function isDangerousTransportOrExecArg(arg: string, cmd: string): boolean {
   if (!arg.startsWith('-')) return false;
   if (arg.startsWith('--')) {

@@ -59,6 +59,7 @@ function isLongValueFlagPrefix(arg: string, buckets: ReadonlyMap<string, readonl
   const bucket = buckets.get(arg.slice(0, 3));
   if (bucket === undefined) return false;
   for (const flag of bucket) {
+    // [INVARIANT]: Require --inter- so --int/--inte are not misclassified as value-consuming instead of boolean --interactive.
     if (flag === '--inter-hunk-context' && !arg.startsWith('--inter-')) continue;
     if (flag.startsWith(arg)) return true;
   }
@@ -170,6 +171,7 @@ function scanGitPrefixAndHelp(args: readonly string[]): GitPrefixScan {
       if (i + 1 < args.length) { cmd = args[i + 1]; subcmdIdx = i + 1; }
       break;
     }
+    // [INVARIANT]: Bare `git --exec-path` (no subcommand) prints the path safely; `--exec-path=<dir>` or subcommand overrides are blocked.
     if (a.startsWith('--exec-path=') || (a === '--exec-path' && (hasNonFlagCache ??= hasAnyNonFlagGitToken(args, i)))) {
       console.error(`\n   🛠️ AUTONOMOUS HEALING: Blocked unsafe git '${sanitizeGitDiagLabel(a)}' binary-directory override.`);
       process.exit(1);

@@ -274,6 +274,7 @@ export function healEvalPathFlag(
   if (target === 'wsl2') return code;
   if (interpreter !== undefined && !PS_INTERP_BASENAME_RE.test(normalizeToolBasename(interpreter.trim()))) return code;
   if (!code.includes('-Path') && !code.includes('-path') && !/-path\s/i.test(code)) return code;
+  // [BOUNDARY]: POSIX find -path <glob> uses -path as a glob predicate rather than a PowerShell -Path parameter, so find statements bypass -Path healing.
   if (FIND_STMT_RE.test(code)) return code;
   let spans: EvalNonCodeSpans | null = null;
   PATH_FLAG_RE.lastIndex = 0;

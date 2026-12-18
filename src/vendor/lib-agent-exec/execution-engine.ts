@@ -84,7 +84,7 @@ function pruneExpiredMutexDir(mutexPath: string): void {
 async function tryAcquireMutex(mutexPath: string, deadlineMs: number, ownerToken = ''): Promise<boolean> {
   return runAsyncUntil<boolean>(async () => {
     try {
-      fs.mkdirSync(mutexPath, { mode: 0o700 }); // Atomic operation
+      fs.mkdirSync(mutexPath, { mode: 0o700 });
       try {
         const ownerPath = `${mutexPath}.owner`;
         try { fs.unlinkSync(ownerPath); } catch (unlinkErr: unknown) {
