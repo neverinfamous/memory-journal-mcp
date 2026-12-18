@@ -35,7 +35,7 @@ pnpm run test:prompts
 
 | Test                         | Expected Result                                                     |
 | ---------------------------- | ------------------------------------------------------------------- |
-| List all prompts             | All registered prompts listed (workflow, analytics, GitHub, git, adversarial, onboard-audit, optimizer, load-briefing) |
+| List all prompts             | All registered prompts listed (workflow, analytics, GitHub, git, adversarial, maintain-code-map, onboard-audit, optimizer, load-briefing) |
 | All named prompt calls       | 100% PASS with non-empty `messages[0].content.text`                 |
 | `nonexistent-prompt`         | MCP error returned (code `-32602`)                                  |
 | `load-briefing` (unknown)    | Graceful response noting project not found                          |

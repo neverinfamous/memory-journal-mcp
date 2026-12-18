@@ -2,13 +2,18 @@
  * Repo Map — Static Tree Label Parser & Deterministic File Header Extractor
  *
  * [INTENT] Hydrates human-curated `# purpose` labels from `AGENT_README.md` / `REPO_MAP.md`
- * first, then fills unlabeled visible files from bounded `# H1`, `[INTENT]`, JSDoc, or
- * `package.json` headers so newly added files are self-describing immediately.
+ * first, then fills unlabeled visible files from bounded `# H1`, `[INTENT]`, polyglot source
+ * headers (TS/JS, Python, Go, Rust, PowerShell/Shell), and manifest descriptions (`package.json`,
+ * `pyproject.toml`, `Cargo.toml`) via `labels-polyglot.ts` so files are self-describing immediately.
  */
 
 import * as path from 'node:path'
 
 import { readSmallRegularFileAsync } from './async-scanner.js'
+import {
+    classifyPolyglotHeaderLabel,
+    isHeaderExtractablePath,
+} from './labels-polyglot.js'
 import { trimTrailingSlashes } from './scanner.js'
 import {
     MAX_HEADER_BYTES,
@@ -17,19 +22,18 @@ import {
     type RepoMapNode,
 } from './types.js'
 
+export { isHeaderExtractablePath }
+
 const STATIC_LABEL_FILES = ['AGENT_README.md', 'REPO_MAP.md'] as const
 const MAX_STATIC_DOC_BYTES = 65_536
 const REPO_TREE_OPEN_RE = /<!--\s*(?:BEGIN:\s*REPO_TREE|REPO_TREE:START)\s*-->/i
 const REPO_TREE_CLOSE_RE = /<!--\s*(?:END:\s*REPO_TREE|REPO_TREE:END)\s*-->/i
 const COUNT_INNER_RE = /^\d+\s+files?$/i
 const TODO_LABEL_RE = /^TODO(?:\s*:|\b)/i
-const MD_H1_RE = /^#[ \t]+([^ \t\r\n][^\r\n]*)$/m
-const INTENT_TAG_RE = /\[INTENT\]:?[ \t]*([^ \t\r\n][^\r\n]*)/i
-const JSDOC_BLOCK_RE = /^\/\*\*([\s\S]*?)\*\//
-const PKG_DESC_RE = /"description"\s*:\s*"((?:[^"\\\r\n]|\\.)+)"/
-const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
+const MD_H1_LINE_RE = /^#[ \t]+([^ \t\r\n][^\r\n]*)$/
 const CONTROL_CHARS_RE = /[\r\n\u2028\u2029\p{Cc}]+/gu
 const FENCE_OR_COMMENT_RE = /`{3,}|<!--|--!?>/g
+const WHITESPACE_COLLAPSE_RE = /\s+/g
 
 function sliceSurrogateSafe(text: string, maxUnits: number): string {
     if (maxUnits <= 0) return ''
@@ -46,7 +50,7 @@ function sanitizeLabel(raw: string): string | null {
     const cleaned = raw
         .replace(CONTROL_CHARS_RE, ' ')
         .replace(FENCE_OR_COMMENT_RE, ' ')
-        .replace(/\s+/g, ' ')
+        .replace(WHITESPACE_COLLAPSE_RE, ' ')
         .trim()
     if (cleaned === '') return null
     if (cleaned.length <= MAX_LABEL_LEN) return cleaned
@@ -270,7 +274,8 @@ function trimTrailingHorizontalSpace(value: string): string {
 }
 
 function stripLeadingYamlFrontmatter(text: string): string {
-    const clean = text.replace(/^\uFEFF/, '')
+    const clean = text.startsWith('\uFEFF') ? text.slice(1) : text
+    if (!clean.startsWith('---')) return clean
     const lines = clean.split(/\r?\n/)
     if (lines.length < 2 || trimTrailingHorizontalSpace(lines[0] ?? '') !== '---') return clean
     for (let i = 1; i < lines.length; i += 1) {
@@ -279,83 +284,37 @@ function stripLeadingYamlFrontmatter(text: string): string {
             return lines.slice(i + 1).join('\n')
         }
     }
-    return clean
+    // [BOUNDARY] Unclosed YAML frontmatter within the 1 KB header slice returns empty so YAML `#` comments never match as `# H1`.
+    return ''
 }
 
 function extractMarkdownTitle(head: string): string | null {
     const withoutFrontmatter = stripLeadingYamlFrontmatter(head)
+    if (withoutFrontmatter === '') return null
     const stripped = stripHtmlComments(withoutFrontmatter)
-    const match = MD_H1_RE.exec(stripped)
-    return match?.[1] !== undefined ? sanitizeLabel(match[1]) : null
-}
-
-function stripTrailingBlockCommentCloser(text: string): string {
-    const trimmed = text.trimEnd()
-    if (!trimmed.endsWith('/')) return trimmed
-    let starIdx = trimmed.length - 1
-    while (starIdx > 0 && trimmed[starIdx - 1] === '*') {
-        starIdx -= 1
-    }
-    if (starIdx === trimmed.length - 1) return trimmed
-    return trimmed.slice(0, starIdx).trimEnd()
-}
-
-function extractCodeHeader(head: string): string | null {
-    const trimmed = head.replace(/^\uFEFF/, '').replace(/^#![^\r\n]*\r?\n/, '').trimStart()
-    const intentMatch = INTENT_TAG_RE.exec(trimmed)
-    if (intentMatch?.[1] !== undefined) {
-        const intentBody = stripTrailingBlockCommentCloser(intentMatch[1])
-        const label = sanitizeLabel(intentBody)
-        if (label !== null) return label
-    }
-    const jsdocMatch = JSDOC_BLOCK_RE.exec(trimmed)
-    if (jsdocMatch?.[1] !== undefined) {
-        for (const rawLine of jsdocMatch[1].split(/\r?\n/)) {
-            const line = rawLine.replace(/^[ \t]*\*?[ \t]?/, '').trim()
-            if (
-                line === '' ||
-                line.startsWith('@') ||
-                /^[=\-*#]+$/.test(line) ||
-                /^\[INTENT\]:?$/i.test(line)
-            ) {
-                continue
+    let activeFence: { char: '`' | '~'; len: number } | null = null
+    for (const rawLine of stripped.split(/\r?\n/)) {
+        if (activeFence !== null) {
+            if (isFenceClose(rawLine, activeFence.char, activeFence.len)) {
+                activeFence = null
             }
-            return sanitizeLabel(line)
+            continue
+        }
+        const opened = parseFenceOpen(rawLine)
+        if (opened !== null) {
+            activeFence = opened
+            continue
+        }
+        const match = MD_H1_LINE_RE.exec(rawLine)
+        if (match?.[1] !== undefined) {
+            return sanitizeLabel(match[1])
         }
     }
     return null
 }
 
-function extractPackageJsonDescription(head: string): string | null {
-    const descMatch = PKG_DESC_RE.exec(head)
-    return descMatch?.[1] !== undefined
-        ? sanitizeLabel(descMatch[1].replace(/\\(["\\/])/g, '$1'))
-        : null
-}
-
-export function isHeaderExtractablePath(relPosix: string): boolean {
-    const lower = relPosix.toLowerCase()
-    return (
-        lower === 'package.json' ||
-        lower.endsWith('/package.json') ||
-        lower.endsWith('.md') ||
-        CODE_EXT_RE.test(lower)
-    )
-}
-
 function classifyHeaderLabel(relPosix: string, head: string): string | null {
-    if (head.trim() === '') return null
-    const lower = relPosix.toLowerCase()
-    if (lower === 'package.json' || lower.endsWith('/package.json')) {
-        return extractPackageJsonDescription(head)
-    }
-    if (lower.endsWith('.md')) {
-        return extractMarkdownTitle(head)
-    }
-    if (CODE_EXT_RE.test(lower)) {
-        return extractCodeHeader(head)
-    }
-    return null
+    return classifyPolyglotHeaderLabel(relPosix, head, sanitizeLabel, extractMarkdownTitle)
 }
 
 export async function extractDeterministicFileLabelAsync(

@@ -189,6 +189,7 @@ const DOMAIN_PATH_MATCHERS: Record<string, (p: string) => boolean> = {
     'repo-map-audit': (p) =>
         p.startsWith('src/handlers/resources/repo-map/') ||
         p === 'src/database/sqlite-adapter/repo-map-anchors.ts' ||
+        p === 'src/handlers/prompts/maintain-code-map.ts' ||
         p.startsWith('src/cli/commands/admin-repo-map'),
     'prompt-resource-audit': (p) =>
         p.startsWith('src/handlers/prompts/') ||

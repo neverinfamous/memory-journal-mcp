@@ -31,7 +31,7 @@ memory-journal-mcp project create <project-name> --path <absolute-path-to-repo> 
 *Note: The CLI now AUTOMATICALLY initializes the project database entry under the hood. You no longer need to run a secondary \`memory-journal-mcp entry create\` command unless you explicitly pass the \`--skip-init\` flag.*
 
 ## Verify
-Once the command or Code Mode execution succeeds, the project is officially registered and you may proceed with any further initialization tasks (e.g., scaffolding files, setting up CI/CD).`
+Once the command or Code Mode execution succeeds, the project is officially registered and you may proceed with any further initialization tasks (e.g., reading \`memory://repo-map/<project-name>\` for live structural orientation, invoking the \`maintain-code-map\` prompt to generate an archetype-adaptive \`docs/code-map.md\` architecture map, or onboarding audit kinds via \`onboard-audit\`).`
 
 export function getWorkflowMaintenancePromptDefinitions(): InternalPromptDef[] {
     return [

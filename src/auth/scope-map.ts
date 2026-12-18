@@ -110,24 +110,31 @@ function scopeForCoreMethod(toolName: string): StandardScope {
     return SCOPES.ADMIN
 }
 
+const ASCII_PERCENT_ESCAPE_RE = /%([0-7][0-9A-Fa-f])/g
+const PROMPT_MJ_PREFIX_RE = /^mj[_-]/i
+const PROMPT_CAMEL_BOUNDARY_RE = /([a-z])([A-Z])/g
+const PROMPT_UNDERSCORE_RE = /_/g
+
+function safeDecodeUriPart(raw: string): string {
+    try {
+        return decodeURIComponent(raw)
+    } catch {
+        // [BOUNDARY] When malformed multi-byte `%FF` escapes appear alongside valid ASCII `%74`/`%2F`
+        // escapes, still decode valid 7-bit ASCII escapes so restricted `/team` or `/audit` prefixes cannot be masked.
+        return raw.replace(ASCII_PERCENT_ESCAPE_RE, (_m, hex: string) =>
+            String.fromCharCode(Number.parseInt(hex, 16))
+        )
+    }
+}
+
 /** Canonicalize a `memory://` URI (strip WHATWG URL-ignored `[\t\r\n]`, trim, lowercase scheme/host, decode percent escapes, collapse dot segments, strip fragment). */
 export function canonicalizeMemoryResourceUri(rawUri: string): string {
     const trimmed = rawUri.replace(/[\t\r\n]+/g, '').trim().replace(/#.*$/, '')
     if (!/^memory:\/\//i.test(trimmed)) return trimmed
     try {
         const parsed = new URL(trimmed)
-        let decodedPath = parsed.pathname
-        try {
-            decodedPath = decodeURIComponent(parsed.pathname)
-        } catch {
-            // Keep raw pathname if percent-encoding is malformed
-        }
-        let decodedHost = parsed.hostname
-        try {
-            decodedHost = decodeURIComponent(parsed.hostname)
-        } catch {
-            // Keep raw hostname if percent-encoding is malformed
-        }
+        const decodedPath = safeDecodeUriPart(parsed.pathname)
+        const decodedHost = safeDecodeUriPart(parsed.hostname)
         const normalizedHost = decodedHost.toLowerCase()
         const normalizedSegments: string[] = []
         for (const seg of decodedPath.split('/')) {
@@ -149,9 +156,9 @@ export function canonicalizeMemoryResourceUri(rawUri: string): string {
 export function normalizePromptAliasForScope(name: string): string {
     return name
         .trim()
-        .replace(/^mj[_-]/i, '')
-        .replace(/([a-z])([A-Z])/g, '$1-$2')
-        .replace(/_/g, '-')
+        .replace(PROMPT_MJ_PREFIX_RE, '')
+        .replace(PROMPT_CAMEL_BOUNDARY_RE, '$1-$2')
+        .replace(PROMPT_UNDERSCORE_RE, '-')
         .toLowerCase()
 }
 
@@ -212,6 +219,7 @@ export const READ_PROMPT_NAMES = new Set([
     'adversarial-audit-seo',
     'adversarial-audit-skill',
     'adversarial-build-skill',
+    'maintain-code-map',
 ])
 
 export const TEAM_PROMPT_NAMES = new Set([
@@ -264,16 +272,13 @@ export function getRequiredScope(toolName: string): StandardScope {
     if (/^memory:\/\//i.test(trimmedName)) {
         return scopeForResourceUri(trimmedName)
     }
+    if (TEAM_PROMPT_NAMES.has(trimmedName)) return SCOPES.TEAM
+    if (ADMIN_PROMPT_NAMES.has(trimmedName)) return SCOPES.ADMIN
+    if (READ_PROMPT_NAMES.has(trimmedName)) return SCOPES.READ
     const normalizedPrompt = normalizePromptAliasForScope(trimmedName)
-    if (TEAM_PROMPT_NAMES.has(trimmedName) || TEAM_PROMPT_NAMES.has(normalizedPrompt)) {
-        return SCOPES.TEAM
-    }
-    if (ADMIN_PROMPT_NAMES.has(trimmedName) || ADMIN_PROMPT_NAMES.has(normalizedPrompt)) {
-        return SCOPES.ADMIN
-    }
-    if (READ_PROMPT_NAMES.has(trimmedName) || READ_PROMPT_NAMES.has(normalizedPrompt)) {
-        return SCOPES.READ
-    }
+    if (TEAM_PROMPT_NAMES.has(normalizedPrompt)) return SCOPES.TEAM
+    if (ADMIN_PROMPT_NAMES.has(normalizedPrompt)) return SCOPES.ADMIN
+    if (READ_PROMPT_NAMES.has(normalizedPrompt)) return SCOPES.READ
     if (
         DUMMY_HEALING_TOOL_NAMES.has(trimmedName) ||
         projectAliasTarget(trimmedName) !== undefined

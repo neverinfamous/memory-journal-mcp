@@ -578,7 +578,9 @@ src/
     │   │   ├── scanner.ts                # Bounded filesystem scanner, realpath containment, secret exclusion
     │   │   ├── async-scanner.ts          # Async bounded filesystem scanner for memory://repo-map
     │   │   ├── git-files.ts              # Git-aware .gitignore path filter (git ls-files) with non-git fallback
-    │   │   ├── labels.ts                 # AGENT_README.md tree labels + deterministic header fallback extractor
+    │   │   ├── labels.ts                 # AGENT_README.md tree labels + deterministic header fallback coordinator
+    │   │   ├── labels-polyglot.ts        # Polyglot TS/JS/Py/Go/Rust/PS/Shell & manifest header label extractors
+    │   │   ├── labels-polyglot-helpers.ts # Zero-split line-cursor, slash-block, and manifest helpers for labels-polyglot
     │   │   ├── git-recency.ts            # Single-pass cached git log recency overlay
     │   │   ├── renderer.ts               # Compact single-fenced Markdown tree renderer
     │   │   └── types.ts                  # Traversal, cache, and rendering constants/types
@@ -636,6 +638,7 @@ src/
         ├── adversarial-scan-snippets.ts  # Shared polyglot SCAN_OK / COMPLEXITY_OK / COMMENT_SCAN_OK snippets
         ├── adversarial-security.ts       # adversarial-audit-security prompt definition
         ├── onboard-audit.ts              # onboard-audit admin-scoped audit onboarding prompt
+        ├── maintain-code-map.ts          # maintain-code-map archetype-adaptive architecture code-map prompt
         ├── language-profiles/            # Modular language audit profiles (index.ts, types.ts, typescript.ts, python.ts, powershell.ts, go.ts, rust.ts)
         ├── optimizer.ts                  # Optimizer prompt (optimize-journal with full/autoRun NREM consolidation mode)
         ├── optimizer-snippets.ts         # Reusable SQL/Code Mode snippets for optimize-journal
@@ -825,6 +828,7 @@ The `memory://briefing` resource is modular — each section is a separate file:
 | `goal-tracker` | Milestone and achievement tracking |
 | `issue-commander` | Issue triage, milestone sprinting, and roadmap kickoff with HITL checkpoints. Op... |
 | `load-briefing` | Load one or more project briefings to initialize your session context. Pass proj... |
+| `maintain-code-map` | Workflow to bootstrap or refresh a token-budgeted, archetype-adaptive architectu... |
 | `onboard-audit` | Admin-scoped workflow to classify and onboard core, domain, or custom supplement... |
 | `optimize-journal` | Guided database pruning, graph verification, episodic-to-semantic compaction, an... |
 | `pr-commander` | Pull request summary, review prep, and dependency updates with validation gates.... |

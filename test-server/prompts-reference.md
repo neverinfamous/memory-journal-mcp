@@ -226,6 +226,14 @@ These prompts execute deep, parallelized audits using subagents.
 
 These prompts focus on maintaining system health, consolidating memory (`CMS-02`), and supervising autonomous passes (`CMS-04`).
 
+### `maintain-code-map`
+**Description**: READ-scoped workflow to bootstrap or refresh an archetype-adaptive architecture code map (`docs/code-map.md` with `ARCH_FLOW` Mermaid & `BLAST_RADIUS` matrix) discovered automatically by `memory://briefing/{+repo}` and `memory://repo-map/{+repo}` without duplicating the live directory tree.
+- **Arguments**:
+  - `mode` (optional) - `'auto'` | `'bootstrap'` | `'refresh'` (default: `'auto'`).
+  - `archetype` (optional) - `'auto'` | `'web-api'` | `'cli'` | `'library'` | `'monorepo'` | `'mcp-server'` (aliases: `web`/`api`/`fullstack`/`service`, `lib`/`sdk`/`package`, `mcp`; default: `'auto'`).
+  - `workspace_id` (optional) - Registered `workspace_id` in `projectRegistry`.
+  - `project_number` (optional) - GitHub/registry project number pair-validated with `workspace_id`.
+
 ### `onboard-audit` *(Admin)*
 **Description**: Admin-scoped workflow (`requiresAdminScope: true`) to classify and onboard core, built-in domain, or custom supplementary audit kinds into `projectRegistry` (`get_project` → merge → `update_project` → `get_audit_trust`) and `record_audit_run`.
 - **Arguments**:

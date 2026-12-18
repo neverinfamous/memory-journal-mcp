@@ -16,6 +16,7 @@ import type { GitHubIntegration } from '../../github/github-integration/index.js
 
 import { getAdversarialPromptDefinitions } from './adversarial.js'
 import { getAuditOnboardingPromptDefinitions } from './onboard-audit.js'
+import { getMaintainCodeMapPromptDefinitions } from './maintain-code-map.js'
 import { getOptimizerPromptDefinitions } from './optimizer.js'
 import { getLoadBriefingPromptDefinitions } from './load-briefing.js'
 import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
@@ -74,7 +75,7 @@ let cachedPublicPrompts: readonly object[] | null = null
  * Get all prompt definitions for MCP list
  */
 export function getPrompts(): object[] {
-    cachedPublicPrompts ??= getAllPromptDefinitions().map((def) => ({
+    cachedPublicPrompts ??= ensurePromptDefs().map((def) => ({
         name: def.name,
         description: def.description,
         ...(def.arguments !== undefined ? { arguments: def.arguments } : {}),
@@ -97,7 +98,9 @@ export function getPrompt(
     runtime?: object | null
 ): Promise<{ messages: PromptMessage[] }> {
     if (args !== null && args !== undefined && typeof args === 'object') {
-        for (const [key, val] of Object.entries(args)) {
+        for (const key in args) {
+            if (!Object.hasOwn(args, key)) continue
+            const val = args[key]
             if (typeof val === 'string' && val.length > 10_000) {
                 throw new ValidationError(
                     `Prompt argument '${key}' exceeds maximum length of 10000 characters`
@@ -105,7 +108,7 @@ export function getPrompt(
             }
         }
     }
-    getAllPromptDefinitions()
+    ensurePromptDefs()
     const prompt = cachedPromptMap?.get(name)
 
     if (!prompt) {
@@ -122,10 +125,7 @@ export function getPrompt(
     )
 }
 
-/**
- * Get all prompt definitions by composing sub-module definitions
- */
-export function getAllPromptDefinitions(): InternalPromptDef[] {
+function ensurePromptDefs(): readonly InternalPromptDef[] {
     if (cachedAllPromptDefs === null) {
         cachedAllPromptDefs = [
             ...getWorkflowPromptDefinitions(),
@@ -134,10 +134,18 @@ export function getAllPromptDefinitions(): InternalPromptDef[] {
             ...getGitPromptDefinitions(),
             ...getAdversarialPromptDefinitions(),
             ...getAuditOnboardingPromptDefinitions(),
+            ...getMaintainCodeMapPromptDefinitions(),
             ...getOptimizerPromptDefinitions(),
             ...getLoadBriefingPromptDefinitions(),
         ]
         cachedPromptMap = new Map(cachedAllPromptDefs.map((p) => [p.name, p]))
     }
-    return [...cachedAllPromptDefs]
+    return cachedAllPromptDefs
+}
+
+/**
+ * Get all prompt definitions by composing sub-module definitions
+ */
+export function getAllPromptDefinitions(): InternalPromptDef[] {
+    return [...ensurePromptDefs()]
 }

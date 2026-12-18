@@ -583,7 +583,7 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 
 ### 🎯 Workflow Prompts
 
-Specialized workflow prompts cover session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, journal optimization, and audit onboarding (`onboard-audit`). Additional prompts support CMS REM supervision, adversarial plan reviews, multi-language code/comments/security/performance audits (`typescript`, `python`, `powershell`, `go`, `rust`), secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
+Specialized workflow prompts cover session briefing, standup & retro prep, goal tracking, PR & issue command, session summaries, journal optimization, architecture code-map maintenance (`maintain-code-map`), and audit onboarding (`onboard-audit`). Additional prompts support CMS REM supervision, adversarial plan reviews, multi-language code/comments/security/performance audits (`typescript`, `python`, `powershell`, `go`, `rust`), secure commit workflows, and anti-hallucination healing. **[Complete prompts guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Prompts)** • **[Automations guide →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)**
 
 ### 📡 Resources
 

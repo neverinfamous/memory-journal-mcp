@@ -29,6 +29,7 @@ describe('Prompt scope registry parity (SP1)', () => {
         }
 
         expect(READ_PROMPT_NAMES.has('adversarial-audit-comments')).toBe(true)
+        expect(READ_PROMPT_NAMES.has('maintain-code-map')).toBe(true)
         expect(ADMIN_PROMPT_NAMES.has('onboard-audit')).toBe(true)
     })
 

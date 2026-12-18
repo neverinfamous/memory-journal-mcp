@@ -26,7 +26,9 @@ Set up `memory-journal-mcp` for this environment and repository:
 4. Reload or refresh MCP servers in your client UI/session so `memory-journal-mcp` connects.
 5. Verify orientation and persistent recall:
    - Read `memory://briefing/<repo-name>` once to confirm workspace resolution and database health.
-   - Read `memory://repo-map/<repo-name>` for structural repository orientation.
+   - Read `memory://repo-map/<repo-name>` for live polyglot structural repository orientation.
+6. *(Optional)* Bootstrap an agent-optimized Architecture Code Map (`docs/code-map.md`):
+   - Invoke the `maintain-code-map` MCP prompt (`mode: "bootstrap"`, `archetype: "auto"`) to generate a path-grounded `ARCH_FLOW` Mermaid diagram, `BLAST_RADIUS` change-trigger matrix, and project-specific contract sections automatically surfaced in `memory://briefing/<repo-name>` and `memory://repo-map/<repo-name>`.
 ```
 
 ---
