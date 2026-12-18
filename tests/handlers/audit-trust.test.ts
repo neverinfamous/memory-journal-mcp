@@ -15,7 +15,12 @@ import {
     verifyGitCommitShaAsync,
     type GitAncestrySnapshot,
 } from '../../src/handlers/tools/audit-trust-scoring.js'
-import { KNOWN_DOMAIN_AUDIT_SET, normalizeScopePathsList } from '../../src/handlers/tools/audit-trust-paths.js'
+import {
+    KNOWN_DOMAIN_AUDIT_SET,
+    assertMonotonicOutcomeCounts,
+    normalizeScopePathsList,
+} from '../../src/handlers/tools/audit-trust-paths.js'
+import { applyStalenessRepoInterception } from '../../src/codemode/normalizers/staleness-repo-interceptions.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
 import { getGitTools } from '../../src/handlers/tools/git.js'
 import type { ToolContext } from '../../src/types/index.js'
@@ -630,4 +635,62 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         }
     }, 60_000)
+
+    it('heals getAuditTrust scope_paths/include_drifted_files and mitigates unsupported keys + recordAuditRun outcome:clean', () => {
+        // 1. Prevent: scope_paths -> paths when paths is absent
+        const scopeArgs: unknown[] = [{ workspace_id: 'test-ws', scope_paths: ['src/auth.ts'] }]
+        expect(applyStalenessRepoInterception('getAuditTrust', scopeArgs, false)).toBeUndefined()
+        expect(scopeArgs[0]).toEqual({ workspace_id: 'test-ws', paths: ['src/auth.ts'] })
+
+        // Conflicting scope_paths + paths stays intact so strict schema fails closed
+        const conflictArgs: unknown[] = [
+            { workspace_id: 'test-ws', paths: ['src/a.ts'], scope_paths: ['src/b.ts'] },
+        ]
+        expect(applyStalenessRepoInterception('getAuditTrust', conflictArgs, false)).toBeUndefined()
+        expect(conflictArgs[0]).toEqual({
+            workspace_id: 'test-ws',
+            paths: ['src/a.ts'],
+            scope_paths: ['src/b.ts'],
+        })
+
+        // 2. Prevent: strip no-op include_drifted_files: true, preserve false
+        const driftedTrue: unknown[] = [{ workspace_id: 'test-ws', include_drifted_files: true }]
+        expect(applyStalenessRepoInterception('get_audit_trust', driftedTrue, false)).toBeUndefined()
+        expect(driftedTrue[0]).toEqual({ workspace_id: 'test-ws' })
+
+        const driftedFalse: unknown[] = [{ workspace_id: 'test-ws', include_drifted_files: false }]
+        expect(applyStalenessRepoInterception('get_audit_trust', driftedFalse, false)).toBeUndefined()
+        expect(driftedFalse[0]).toEqual({ workspace_id: 'test-ws', include_drifted_files: false })
+
+        // 3. Mitigate: include_runs / audit_kind on get_audit_trust
+        const includeRunsRes = applyStalenessRepoInterception(
+            'getAuditTrust',
+            [{ workspace_id: 'test-ws', include_runs: true }],
+            false
+        )
+        expect(includeRunsRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
+        expect(includeRunsRes?.error['suggestion']).toContain('listAuditRuns')
+
+        const auditKindRes = applyStalenessRepoInterception(
+            'get_audit_trust',
+            [{ workspace_id: 'test-ws', audit_kind: 'security' }],
+            false
+        )
+        expect(auditKindRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
+        expect(auditKindRes?.error['error']).toContain("'audit_kind'")
+
+        // 4. Mitigate: outcome: 'clean' on record_audit_run
+        const cleanOutcomeRes = applyStalenessRepoInterception(
+            'recordAuditRun',
+            [{ workspace_id: 'test-ws', outcome: 'clean', pass_count: 2 }],
+            false
+        )
+        expect(cleanOutcomeRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
+        expect(cleanOutcomeRes?.error['error']).toContain("outcome: 'clean'")
+
+        // 5. Monotonic outcome error includes 'passed' hint for pass_count < 2
+        expect(() =>
+            assertMonotonicOutcomeCounts('converged', 1, { critical: 0, high: 0, moderate: 0, low: 0 })
+        ).toThrow("use outcome: 'passed'")
+    })
 })

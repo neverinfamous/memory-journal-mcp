@@ -117,6 +117,63 @@ function normalizeStalenessRepoKey(
     return undefined
 }
 
+const GET_AUDIT_TRUST_METHODS = new Set(['get_audit_trust', 'getAuditTrust'])
+const RECORD_AUDIT_RUN_METHODS = new Set(['record_audit_run', 'recordAuditRun'])
+const GET_AUDIT_TRUST_UNSUPPORTED_KEYS = [
+    'include_runs',
+    'includeRuns',
+    'audit_kind',
+    'auditKind',
+    'kind',
+] as const
+
+// [INTENT] Prevent-first + Mitigate healing for recurring audit-trust Code Mode hallucinations
+// observed in logs/agent-issues.jsonl (scope_paths, include_drifted_files, include_runs, audit_kind, outcome:'clean').
+function normalizeAuditTrustArgs(
+    methodName: string,
+    obj: Record<string, unknown>
+): { error: Record<string, unknown> } | undefined {
+    if (GET_AUDIT_TRUST_METHODS.has(methodName)) {
+        const hasSnakeScope = Object.hasOwn(obj, 'scope_paths') && obj['scope_paths'] !== undefined
+        const hasCamelScope = Object.hasOwn(obj, 'scopePaths') && obj['scopePaths'] !== undefined
+        if (
+            (hasSnakeScope !== hasCamelScope) &&
+            obj['paths'] === undefined &&
+            obj['path'] === undefined
+        ) {
+            const rawScope = hasSnakeScope ? obj['scope_paths'] : obj['scopePaths']
+            obj['paths'] = Array.isArray(rawScope) ? rawScope : [rawScope]
+            Reflect.deleteProperty(obj, 'scope_paths')
+            Reflect.deleteProperty(obj, 'scopePaths')
+        }
+        if (Object.hasOwn(obj, 'include_drifted_files') && obj['include_drifted_files'] === true) {
+            Reflect.deleteProperty(obj, 'include_drifted_files')
+        }
+        if (Object.hasOwn(obj, 'includeDriftedFiles') && obj['includeDriftedFiles'] === true) {
+            Reflect.deleteProperty(obj, 'includeDriftedFiles')
+        }
+        const unsupported = GET_AUDIT_TRUST_UNSUPPORTED_KEYS.filter(
+            (k) => Object.hasOwn(obj, k) && obj[k] !== undefined
+        )
+        if (unsupported.length > 0) {
+            return stalenessRepoErr(
+                `🛠️ AUTONOMOUS HEALING: get_audit_trust does not accept ${unsupported.map((k) => `'${k}'`).join(', ')} (accepts only workspace_id, project_number, and paths; by_audit_kind and drifted_files are returned by default).`,
+                "Omit 'include_runs'/'audit_kind' for trust scores, or call mj.git.listAuditRuns({ workspace_id, audit_kind, limit }) for individual audit run history."
+            )
+        }
+        return undefined
+    }
+    if (RECORD_AUDIT_RUN_METHODS.has(methodName)) {
+        if (typeof obj['outcome'] === 'string' && obj['outcome'].trim().toLowerCase() === 'clean') {
+            return stalenessRepoErr(
+                "🛠️ AUTONOMOUS HEALING: record_audit_run does not accept outcome: 'clean'. Expected 'converged' (pass_count >= 2, 0 open), 'passed' (pass_count >= 1, 0 open), or 'findings_open' (>= 1 open).",
+                "Use outcome: 'converged' for >= 2 consecutive clean passes with 0 open findings, or outcome: 'passed' for a single clean pass."
+            )
+        }
+    }
+    return undefined
+}
+
 export function applyStalenessRepoInterception(
     methodName: string,
     args: unknown[],
@@ -131,6 +188,8 @@ export function applyStalenessRepoInterception(
     const obj = targetIdx === 0 && alreadyCloned ? rawTarget : { ...rawTarget }
     const repoErr = normalizeStalenessRepoKey(obj)
     if (repoErr !== undefined) return repoErr
+    const auditErr = normalizeAuditTrustArgs(methodName, obj)
+    if (auditErr !== undefined) return auditErr
     args[targetIdx] = obj
     return undefined
 }

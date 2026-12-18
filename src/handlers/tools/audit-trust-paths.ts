@@ -243,7 +243,11 @@ export function assertMonotonicOutcomeCounts(
 ): void {
     const totalOpen = open.critical + open.high + open.moderate + open.low
     if (outcome === 'converged') {
-        if (passCount < 2) throw new ValidationError("Outcome 'converged' requires pass_count >= 2.")
+        if (passCount < 2) {
+            throw new ValidationError(
+                "Outcome 'converged' requires pass_count >= 2 (use outcome: 'passed' for a single clean pass)."
+            )
+        }
         if (totalOpen !== 0) throw new ValidationError("Outcome 'converged' requires 0 open findings.")
         return
     }
