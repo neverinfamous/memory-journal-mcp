@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { createFastGitRepo } from '../helpers/git-test-repo.js'
 import BetterSqlite3 from 'better-sqlite3'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { MigrationManager } from '../../src/database/migrations/migration-manager.js'
@@ -288,15 +288,14 @@ describe('Pass 95 Adversarial Performance Remediations', () => {
     it('D-H1 & R-1: prefetches lightweight commit files with renames and fetches GitHub repoInfo when cached is null', async () => {
         const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-pass95-git-'))
         try {
-            const gitOpts = { cwd: tmpRepo, stdio: 'ignore' as const }
-            execFileSync('git', ['init'], gitOpts)
-            execFileSync('git', ['config', 'user.email', 'test@example.com'], gitOpts)
-            execFileSync('git', ['config', 'user.name', 'Test'], gitOpts)
-            fs.writeFileSync(path.join(tmpRepo, 'a.txt'), 'hello\n')
-            execFileSync('git', ['add', 'a.txt'], gitOpts)
-            execFileSync('git', ['commit', '-m', 'feat: init'], gitOpts)
-            execFileSync('git', ['mv', 'a.txt', 'b.txt'], gitOpts)
-            execFileSync('git', ['commit', '-m', 'refactor: rename'], gitOpts)
+            createFastGitRepo(
+                tmpRepo,
+                [
+                    { message: 'feat: init', files: { 'a.txt': 'hello\n' } },
+                    { message: 'refactor: rename', deletes: ['a.txt'], files: { 'b.txt': 'hello\n' } },
+                ],
+                { checkout: false }
+            )
 
             const prefetched = await prefetchCommitFilesSince('2020-01-01T00:00:00.000Z', tmpRepo, 10)
             expect(prefetched.length).toBe(2)

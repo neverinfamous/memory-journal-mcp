@@ -208,13 +208,14 @@ memory-journal-mcp/
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
 │   ├── handlers/ (96 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── helpers/ (1 file)                    # Shared fast Git repository test fixture helpers
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (7 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (271 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
+│   ├── unit/ (272 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

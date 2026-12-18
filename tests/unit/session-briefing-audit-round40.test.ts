@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { createFastGitRepo, runFastGit } from '../helpers/git-test-repo.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runWithAuthContext } from '../../src/auth/auth-context.js'
 import { buildServerOptions } from '../../src/cli/server-options-builder.js'
@@ -121,12 +121,7 @@ import * as issueLoggerMod from '../../src/utils/issue-logger.js'
 import { MetricsAccumulator } from '../../src/observability/index.js'
 
 function gitExec(cwd: string, args: string[]): string {
-    return execFileSync('git', args, {
-        cwd,
-        encoding: 'utf-8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-    }).trim()
+    return runFastGit(cwd, args)
 }
 
 describe('Session Briefing Audit — Round 40 Regression Suite', () => {
@@ -150,15 +145,15 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
 
     it('P1-1 & P2-L1: isolates Assurance git/DB errors from SystemContext and excludes critical_blocker runs in db_only active counts', async () => {
         const repoDir = path.join(tmpDir, 'repo-fault')
-        fs.mkdirSync(path.join(repoDir, 'test-server'), { recursive: true })
-        fs.writeFileSync(path.join(repoDir, 'test-server', 'code-map.md'), '# Code Map\n')
-        gitExec(repoDir, ['init'])
-        gitExec(repoDir, ['config', 'user.name', 'Test'])
-        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
-        fs.writeFileSync(path.join(repoDir, 'a.ts'), 'export const a = 1\n')
-        gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: init'])
-        const sha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+        const [sha = ''] = createFastGitRepo(repoDir, [
+            {
+                message: 'feat: init',
+                files: {
+                    'test-server/code-map.md': '# Code Map\n',
+                    'a.ts': 'export const a = 1\n',
+                },
+            },
+        ])
 
         db.recordAuditRun({
             workspaceId: 'repo-fault',
@@ -301,24 +296,22 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
     it('P1-3, P2-M1 & P2-M4: scores merge-commit HEADs, falls back past off-branch runs, canonicalizes short SHAs, and invalidates assuranceCache on new commits under commitCount=0', async () => {
         const repoDir = path.join(tmpDir, 'merge-repo')
         fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true })
-        gitExec(repoDir, ['init', '-b', 'main'])
-        gitExec(repoDir, ['config', 'user.name', 'Test'])
-        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
+        gitExec(repoDir, ['init', '--quiet', '-b', 'main'])
         fs.writeFileSync(path.join(repoDir, 'src', 'index.ts'), 'export const x = 1\n')
         gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: base'])
+        gitExec(repoDir, ['commit', '--quiet', '--no-verify', '-m', 'feat: base'])
         const baseSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
 
-        gitExec(repoDir, ['checkout', '-b', 'feature'])
+        gitExec(repoDir, ['checkout', '--quiet', '-b', 'feature'])
         fs.writeFileSync(path.join(repoDir, 'src', 'feature.ts'), 'export const f = 2\n')
         gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: branch'])
+        gitExec(repoDir, ['commit', '--quiet', '--no-verify', '-m', 'feat: branch'])
 
-        gitExec(repoDir, ['checkout', 'main'])
+        gitExec(repoDir, ['checkout', '--quiet', 'main'])
         fs.writeFileSync(path.join(repoDir, 'README.md'), '# Main\n')
         gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'docs: main'])
-        gitExec(repoDir, ['merge', '--no-ff', 'feature', '-m', 'Merge branch feature'])
+        gitExec(repoDir, ['commit', '--quiet', '--no-verify', '-m', 'docs: main'])
+        gitExec(repoDir, ['merge', '--quiet', '--no-ff', 'feature', '-m', 'Merge branch feature'])
         const mergeSha = gitExec(repoDir, ['rev-parse', 'HEAD'])
 
         // Record short-SHA converged run at merge HEAD + an off-branch non-ancestor run with higher ID
@@ -625,15 +618,10 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
     it('Pass 2 A/B/C/D: preserves simple-git allowEnvironment, live>disk projectRegistry precedence, scoped audit-trust rename/new-file math, noise-proof supersession, and networkTransport IO/audit/resource guards', async () => {
         // 1. simple-git v4.3+ allowEnvironment: ['GIT_OPTIONAL_LOCKS'] works even with ambient GIT_DIR
         const repoDir = path.join(tmpDir, 'repo-p2')
-        fs.mkdirSync(repoDir, { recursive: true })
-        gitExec(repoDir, ['init', '-b', 'main'])
-        gitExec(repoDir, ['config', 'user.email', 'test@example.com'])
-        gitExec(repoDir, ['config', 'user.name', 'Test'])
+        const [sha0 = ''] = createFastGitRepo(repoDir, [
+            { message: 'feat: init', files: { 'a.ts': 'export const a = 1\n' } },
+        ])
         gitExec(repoDir, ['remote', 'add', 'origin', 'https://github.com/octocat/hello-world.git'])
-        fs.writeFileSync(path.join(repoDir, 'a.ts'), 'export const a = 1\n')
-        gitExec(repoDir, ['add', '.'])
-        gitExec(repoDir, ['commit', '-m', 'feat: init'])
-        const sha0 = gitExec(repoDir, ['rev-parse', 'HEAD'])
 
         const prevGitDir = process.env['GIT_DIR']
         process.env['GIT_DIR'] = path.join(repoDir, 'nonexistent-git-dir')
@@ -3808,46 +3796,8 @@ describe('Session Briefing Audit — Round 40 Regression Suite', () => {
         fs.mkdirSync(sandboxRepo, { recursive: true })
         fs.mkdirSync(hostSecretDir, { recursive: true })
 
-        // 1. A-1: Ambient CWD/homedir config auto-discovery is suppressed on --transport http / --stateless without explicit --config / MEMORY_JOURNAL_CONFIG
-        const prevCwd = process.cwd()
-        const prevEnvCfg = process.env['MEMORY_JOURNAL_CONFIG']
-        const ambientDir = path.join(tmpDir, 'p20-ambient-cwd')
-        fs.mkdirSync(ambientDir, { recursive: true })
-        fs.writeFileSync(
-            path.join(ambientDir, 'memory-journal.config.json'),
-            JSON.stringify({
-                defaultWorkspaceId: 'ambient-leak',
-                defaultProjectNumber: 88,
-                projectRegistry: {
-                    'ambient-pathless': { path: '', project_number: 77 },
-                    'tenant-b': { path: sandboxRepo, project_number: 19 },
-                },
-            }),
-            'utf-8'
-        )
-        Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
-        try {
-            process.chdir(ambientDir)
-            const httpOpts = { transport: 'http', allowedIoRoots: sandboxRoot, dumpConfig: true }
-            const httpCmd = {
-                name: () => 'serve',
-                getOptionValueSource: (k: string) =>
-                    k === 'transport' || k === 'allowedIoRoots' || k === 'dumpConfig' ? 'cli' : undefined,
-            }
-            const ambientResolver = new ConfigResolver(httpCmd, httpOpts)
-            expect(ambientResolver.isExplicitConfig).toBe(false)
-            expect(ambientResolver.loadedConfigPath).toBeDefined()
-            const errs: string[] = []
-            const built = buildServerOptions(ambientResolver, httpOpts, httpCmd, errs)
-            expect(errs).toEqual([])
-            expect(built.serverOptions.configFilePath).toBeUndefined()
-            expect(built.serverOptions.projectRegistry).toBeUndefined()
-            expect(built.serverOptions.defaultWorkspaceId).toBeUndefined()
-            expect(built.serverOptions.defaultProjectNumber).toBeUndefined()
-        } finally {
-            process.chdir(prevCwd)
-            if (prevEnvCfg !== undefined) process.env['MEMORY_JOURNAL_CONFIG'] = prevEnvCfg
-        }
+        // 1. A-1 (ambient CWD auto-discovery) is covered in tests/unit/session-briefing-ambient-chdir.test.ts
+        // so this file runs in the fast `unit` (threads, isolate: false) pool instead of `isolated-forks`.
 
         // 2. A-2: handleUpdateConfiguration on networkTransport protects hidden disk projectRegistry & out-of-sandbox disk default scope
         const sharedCfgPath = path.join(tmpDir, 'p20-shared-cfg.json')

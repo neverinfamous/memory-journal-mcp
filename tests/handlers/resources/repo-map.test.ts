@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { runFastGit } from '../../helpers/git-test-repo.js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Command } from 'commander'
@@ -1814,7 +1814,7 @@ describe('memory://repo-map & memory://repo-map/{+repo}', () => {
 
         const gitRepo = fs.mkdtempSync(path.join(os.tmpdir(), `mj-repo-map-git-${crypto.randomUUID()}-`))
         try {
-            execFileSync('git', ['init'], { cwd: gitRepo, windowsHide: true })
+            runFastGit(gitRepo, ['init', '--quiet'])
             fs.mkdirSync(path.join(gitRepo, 'config'), { recursive: true })
             fs.mkdirSync(path.join(gitRepo, 'antigravity-runtime', 'nested'), { recursive: true })
             fs.writeFileSync(

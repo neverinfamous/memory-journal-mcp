@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { createFastGitRepo } from '../helpers/git-test-repo.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { AUDIT_PROMPT_REVISION } from '../../src/handlers/prompts/adversarial-audit-factory.js'
 import { getCodeQualityAuditPromptDefinition } from '../../src/handlers/prompts/adversarial-code-quality.js'
@@ -10,20 +10,6 @@ import {
     prefetchBatchCommitFiles,
     resolveEntryAnchors,
 } from '../../src/handlers/tools/core/entry-anchors.js'
-
-const TEST_GIT_ENV: NodeJS.ProcessEnv = {
-    ...process.env,
-    GIT_AUTHOR_NAME: 'Test',
-    GIT_AUTHOR_EMAIL: 'test@example.com',
-    GIT_COMMITTER_NAME: 'Test',
-    GIT_COMMITTER_EMAIL: 'test@example.com',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
-    GIT_TERMINAL_PROMPT: '0',
-    GIT_CONFIG_COUNT: '1',
-    GIT_CONFIG_KEY_0: 'commit.gpgsign',
-    GIT_CONFIG_VALUE_0: 'false',
-}
 
 describe('Pass 61 Commit Pipeline Prompts & NUL-Delimited Anchor Extraction', () => {
     let savedEncKey: string | undefined
@@ -68,16 +54,14 @@ describe('Pass 61 Commit Pipeline Prompts & NUL-Delimited Anchor Extraction', ()
         })
         try {
             await adapter.initialize()
-            execFileSync('git', ['init', '--quiet'], { cwd: tmpRepo, stdio: 'ignore', windowsHide: true, env: TEST_GIT_ENV })
-            fs.writeFileSync(path.join(tmpRepo, 'initial.ts'), 'export const a = 1;\n', 'utf-8')
-            execFileSync('git', ['add', 'initial.ts'], { cwd: tmpRepo, stdio: 'ignore', windowsHide: true, env: TEST_GIT_ENV })
-            execFileSync('git', ['commit', '--quiet', '--no-verify', '-m', 'chore: root'], { cwd: tmpRepo, stdio: 'ignore', windowsHide: true, env: TEST_GIT_ENV })
-            const sha1 = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tmpRepo, encoding: 'utf-8', windowsHide: true, env: TEST_GIT_ENV }).trim()
-
-            fs.writeFileSync(path.join(tmpRepo, 'café.ts'), 'export const c = 2;\n', 'utf-8')
-            execFileSync('git', ['add', 'café.ts'], { cwd: tmpRepo, stdio: 'ignore', windowsHide: true, env: TEST_GIT_ENV })
-            execFileSync('git', ['commit', '--quiet', '--no-verify', '-m', 'feat: add non-ascii file'], { cwd: tmpRepo, stdio: 'ignore', windowsHide: true, env: TEST_GIT_ENV })
-            const sha2 = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: tmpRepo, encoding: 'utf-8', windowsHide: true, env: TEST_GIT_ENV }).trim()
+            const [sha1 = '', sha2 = ''] = createFastGitRepo(
+                tmpRepo,
+                [
+                    { message: 'chore: root', files: { 'initial.ts': 'export const a = 1;\n' } },
+                    { message: 'feat: add non-ascii file', files: { 'café.ts': 'export const c = 2;\n' } },
+                ],
+                { checkout: false }
+            )
 
             const context = {
                 db: adapter,
