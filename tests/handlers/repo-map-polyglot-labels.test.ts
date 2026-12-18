@@ -196,6 +196,11 @@ describe('repo-map polyglot Tier 2 file-header & manifest labels', () => {
                 'utf8'
             )
             fs.writeFileSync(
+                path.join(root, 'edge', 'license-inner-doc.rs'),
+                '/*\n * Copyright 2026 Acme\n */\n//! Crate summary after block license header\npub fn run() {}\n',
+                'utf8'
+            )
+            fs.writeFileSync(
                 path.join(root, 'Cargo.toml'),
                 '[package]\nname = "esc"\ndescription = "Alpha\\fBeta\\bGamma"\n',
                 'utf8'
@@ -229,6 +234,9 @@ describe('repo-map polyglot Tier 2 file-header & manifest labels', () => {
             expect(await extractDeterministicFileLabelAsync(root, 'edge/attr-block.rs')).toBe(
                 'Crate summary after inner attribute'
             )
+            expect(
+                await extractDeterministicFileLabelAsync(root, 'edge/license-inner-doc.rs')
+            ).toBe('Crate summary after block license header')
             expect(await extractDeterministicFileLabelAsync(root, 'Cargo.toml')).toBe(
                 'Alpha Beta Gamma'
             )

@@ -208,28 +208,17 @@ function extractGoHeader(head: string, sanitize: SanitizeLabelFn): string | null
 
 function extractRustHeader(head: string, sanitize: SanitizeLabelFn): string | null {
     const body = stripBomAndShebang(head)
-    const { intent, firstBlockBody } = scanSlashHeaderComments(body, sanitize, '/*!')
+    const { intent, firstBlockBody, firstInnerLineDoc } = scanSlashHeaderComments(
+        body,
+        sanitize,
+        '/*!'
+    )
     if (intent !== null) return intent
     if (firstBlockBody !== null) {
         const blockSummary = firstBlockSummaryLine(firstBlockBody, sanitize)
         if (blockSummary !== null) return blockSummary
     }
-    let cursor = 0
-    for (;;) {
-        const step = readNextLine(body, cursor)
-        if (step === null) break
-        cursor = step.nextCursor
-        const line = step.line.trim()
-        if (line === '' || line.startsWith('#![')) continue
-        if (line.startsWith('//!')) {
-            const comment = line.slice(3).trim()
-            if (isMeaningfulProseLine(comment)) return sanitize(comment)
-            continue
-        }
-        if (line.startsWith('//')) continue
-        break
-    }
-    return null
+    return firstInnerLineDoc
 }
 
 function extractPowerShellBlockSummary(blockBody: string, sanitize: SanitizeLabelFn): string | null {

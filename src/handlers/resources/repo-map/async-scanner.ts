@@ -319,6 +319,10 @@ async function runWalkChildBatchAsync(
     return total
 }
 
+function makeWalkNode(name: string, relPath: string, isDirectory: boolean): RepoMapNode {
+    return { name, relPath, isDirectory, fileCount: isDirectory ? 0 : 1, children: [], label: null, labelSource: null }
+}
+
 async function walkDirectoryLevelAsync(
     dirPath: string,
     relPrefix: string,
@@ -353,22 +357,11 @@ async function walkDirectoryLevelAsync(
         budget.visited += 1
         if (entry.isSymbolicLink()) continue
         const relPath = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`
-        const gitKey =
-            gitAllowed?.caseInsensitive === true ? relPath.toLowerCase() : relPath
+        const gitKey = gitAllowed?.caseInsensitive === true ? relPath.toLowerCase() : relPath
         if (entry.isDirectory()) {
             if (gitAllowed !== null && !gitAllowed.dirs.has(gitKey)) continue
-            if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) {
-                continue
-            }
-            const node: RepoMapNode = {
-                name: entry.name,
-                relPath,
-                isDirectory: true,
-                fileCount: 0,
-                children: [],
-                label: null,
-                labelSource: null,
-            }
+            if (IGNORED_DIR_NAMES.has(entry.name.toLowerCase()) || isIgnoredRelPath(relPath)) continue
+            const node = makeWalkNode(entry.name, relPath, true)
             nodes.push(node)
             dirTasks.push({
                 node,
@@ -382,15 +375,7 @@ async function walkDirectoryLevelAsync(
             !isOsJunkFileName(entry.name) &&
             !isSecretFileName(entry.name)
         ) {
-            nodes.push({
-                name: entry.name,
-                relPath,
-                isDirectory: false,
-                fileCount: 1,
-                children: [],
-                label: null,
-                labelSource: null,
-            })
+            nodes.push(makeWalkNode(entry.name, relPath, false))
             regularFileCount += 1
         }
     }

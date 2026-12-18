@@ -98,9 +98,10 @@ export function scanSlashHeaderComments(
     body: string,
     sanitize: SanitizeLabelFn,
     blockOpener: '/**' | '/*!'
-): { intent: string | null; firstBlockBody: string | null } {
+): { intent: string | null; firstBlockBody: string | null; firstInnerLineDoc: string | null } {
     let cursor = 0
     let firstBlockBody: string | null = null
+    let firstInnerLineDoc: string | null = null
     while (cursor < body.length) {
         const step = readNextLine(body, cursor)
         if (step === null) break
@@ -111,7 +112,13 @@ export function scanSlashHeaderComments(
         }
         if (trimmed.startsWith('//')) {
             const intent = extractIntentTag(trimmed, sanitize)
-            if (intent !== null) return { intent, firstBlockBody }
+            if (intent !== null) return { intent, firstBlockBody, firstInnerLineDoc }
+            if (blockOpener === '/*!' && firstInnerLineDoc === null && trimmed.startsWith('//!')) {
+                const comment = trimmed.slice(3).trim()
+                if (isMeaningfulProseLine(comment)) {
+                    firstInnerLineDoc = sanitize(comment)
+                }
+            }
             cursor = step.nextCursor
             continue
         }
@@ -123,7 +130,7 @@ export function scanSlashHeaderComments(
             const commentSlice =
                 closeInBody === -1 ? body.slice(innerStart) : body.slice(innerStart, closeInBody)
             const intent = extractIntentTag(commentSlice, sanitize)
-            if (intent !== null) return { intent, firstBlockBody }
+            if (intent !== null) return { intent, firstBlockBody, firstInnerLineDoc }
             if (firstBlockBody === null && body.startsWith(blockOpener, blockStartInBody)) {
                 firstBlockBody = commentSlice
             }
@@ -143,7 +150,7 @@ export function scanSlashHeaderComments(
         }
         break
     }
-    return { intent: null, firstBlockBody }
+    return { intent: null, firstBlockBody, firstInnerLineDoc }
 }
 
 export function extractPackageJsonDescription(
