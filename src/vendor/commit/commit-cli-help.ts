@@ -236,10 +236,6 @@ export function formatZodValidationIssue(
       () => `Missing required flag. You MUST append an impact score (e.g. '--impact 0.5').`
     )
     .with(
-      { code: 'invalid_type', path: ['confidence'], message: P.when((m: string) => /received undefined\b/i.test(m)) },
-      () => `Missing required flag. You MUST append a confidence score (e.g. '--confidence 1.0').`
-    )
-    .with(
       { code: 'invalid_type', message: P.when((m: string) => /received undefined\b/i.test(m)) },
       () => `Missing required flag.`
     )
