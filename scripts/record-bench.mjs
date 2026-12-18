@@ -19,6 +19,7 @@ compact JSON summary line to docs/benchmarks.jsonl.
 
 Options:
   --note <str>  Optional note attached to the recorded benchmark entry
+  --no-commit   Skip auto-committing docs/benchmarks.jsonl
   -h, --help    Show this help text and exit
 `);
 }
@@ -102,11 +103,37 @@ function printDeltaSummary(current) {
   }
 }
 
+function commitBenchmarkLog(note) {
+  const addResult = spawnSync('git', ['add', '--', 'docs/benchmarks.jsonl'], {
+    cwd: ROOT_DIR,
+    encoding: 'utf8',
+  });
+  if (addResult.status !== 0) {
+    const detail = (addResult.stderr || addResult.stdout || '').trim();
+    console.warn(`Warning: failed to stage docs/benchmarks.jsonl (${detail})`);
+    return;
+  }
+
+  const suffix = note && note.trim().length > 0 ? `: ${note.trim()}` : '';
+  const message = `chore(bench): record benchmark${suffix}`;
+  const commitResult = spawnSync('git', ['commit', '--only', 'docs/benchmarks.jsonl', '-m', message], {
+    cwd: ROOT_DIR,
+    encoding: 'utf8',
+  });
+  if (commitResult.status !== 0) {
+    const detail = (commitResult.stderr || commitResult.stdout || '').trim();
+    console.warn(`Warning: failed to commit docs/benchmarks.jsonl (${detail})`);
+    return;
+  }
+  console.log(`Committed docs/benchmarks.jsonl (${message})`);
+}
+
 function main() {
   const { values, positionals } = parseArgs({
     args: process.argv.slice(2),
     options: {
       note: { type: 'string' },
+      'no-commit': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
     allowPositionals: true,
@@ -152,6 +179,9 @@ function main() {
     fs.mkdirSync(path.dirname(BENCHMARK_LOG_PATH), { recursive: true });
     fs.appendFileSync(BENCHMARK_LOG_PATH, `${JSON.stringify(entry)}\n`, 'utf8');
     console.log(`\nRecorded ${count} benchmarks to docs/benchmarks.jsonl`);
+    if (values['no-commit'] !== true) {
+      commitBenchmarkLog(values.note);
+    }
     return 0;
   } finally {
     try { fs.rmSync(tmpJsonPath, { force: true }); } catch { /* ignore */ }
