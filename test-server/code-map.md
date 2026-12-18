@@ -19,6 +19,35 @@ However, agents and developers must bridge into **WSL** (Linux) under the follow
 
 ---
 
+## Architecture & Request Flow
+
+<!-- BEGIN: ARCH_FLOW -->
+```mermaid
+flowchart TD
+    Entry["src/cli/index.ts: stdio & CLI bootstrap"] --> Core["src/server/mcp-server/core.ts: McpServer & 3-layer ConfigManager"]
+    Http["src/transports/http/server/protocol-handlers.ts: Streamable HTTP & SSE"] --> Auth["src/auth/middleware.ts: OAuth 2.1 & JWKS scopes"]
+    Auth --> Ctx["src/utils/request-context.ts: AsyncLocalStorage & 128-bit fenceNonce"]
+    Core --> Reg["src/server/mcp-server/tool-registration/register-tools.ts: .partial().loose() SDK schemas"]
+    Ctx --> CallInt["src/server/mcp-server/tool-registration/call-interceptor.ts: arg normalization & -32602 catch"]
+    Reg --> CallInt
+    CallInt --> Guards["src/handlers/tools/call-guards.ts: 25k input cap, tool-filter & maintenance lock"]
+    Guards --> Audit["src/audit/interceptor.ts & src/observability/interceptor.ts: JSONL audit & OTel metrics"]
+    Audit --> ToolH["src/handlers/tools/: healAgentHallucinations -> strictSchema.parse -> formatHandlerError"]
+    Audit --> CM["src/handlers/tools/codemode/handler.ts: mj_execute_code"]
+    CM --> Pool["src/codemode/worker-sandbox-pool.ts <-> src/codemode/worker-script.ts: MessagePort RPC (32 cap)"]
+    Pool --> Disp["src/handlers/tools/codemode/secure-dispatcher.ts: monotonic scope -> callTool"]
+    Disp --> Guards
+    Ctx --> ResH["src/handlers/resources/index.ts: briefing, stateless repo-map & graph"]
+    ResH --> Fence["src/utils/untrusted-fencing.ts: per-response nonce fencing"]
+    ToolH --> Proxy["src/database/core/DatabaseAdapterProxy.ts: Personal, Team & Test DB routing"]
+    ResH --> Proxy
+    Proxy --> Sqlite["src/database/sqlite-adapter/: .immediate() tx, FTS5, audit_runs & repo-map-anchors"]
+    ToolH --> Ext["src/vector/ & src/github/: sqlite-vec ONNX & Octokit REST/GraphQL"]
+```
+<!-- END: ARCH_FLOW -->
+
+---
+
 ## Blast-Radius & Change-Trigger Matrix
 
 <!-- BEGIN: BLAST_RADIUS -->

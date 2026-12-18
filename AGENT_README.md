@@ -134,7 +134,8 @@ Development is optimized for **Windows Native Orchestration** using PowerShell. 
 ```text
 memory-journal-mcp/
 ├── .github/ (19 files)                      # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
-├── docs/ (1 file)                           # Zero-friction agent bootstrap & onboarding prompt (setup-prompt.md)
+├── docs/                                    # Zero-friction agent bootstrap & onboarding prompt (setup-prompt.md)
+│   └── setup-prompt.md                      # Zero-Friction Agent Setup Prompt (`memory-journal-mcp`)
 ├── examples/                                # Portable monitoring, Keycloak OAuth, YAML config, and CMS automation templates
 │   ├── automations/ (6 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates
 │   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
@@ -152,6 +153,7 @@ memory-journal-mcp/
 │   ├── print-summary.ts                     # Prints live session-summary prompt output from a temp DB
 │   ├── query.ts                             # Quick readonly SQLite inspection helper script
 │   ├── README.md                            # Repository scripts usage reference
+│   ├── record-bench.mjs                     # Runs Vitest benchmarks and appends JSONL history to docs/benchmarks.jsonl
 │   ├── run-checks.ts                        # Runs sequential lint, line-limit, and typecheck gates
 │   ├── sync-vendor-guards.ts                # Safety lock and path-neutrality checks for vendor sync
 │   ├── sync-vendor-workflow.ts              # Drift detection, manifest reconciliation, orphan pruning, and verify gates for vendor sync
@@ -181,7 +183,7 @@ memory-journal-mcp/
 │   ├── types/ (9 files)                     # Core journal, relationship, and protocol TypeScript types
 │   ├── utils/ (49 files)                    # Security, error formatting, token estimation, and path helpers
 │   ├── vector/ (12 files)                   # Embedding provider and hybrid vector similarity index
-│   ├── vendor/ (184 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
+│   ├── vendor/ (185 files)                  # Vendored commit/exec/git-history tooling (managed by sync-vendor)
 │   ├── index.ts                             # Library public API entrypoint (CLI/server startup is src/cli/index.ts)
 │   └── version.ts                           # Runtime package.json version loader
 ├── test-server/                             # Manual QA coordinators, Docker infra, and code maps
