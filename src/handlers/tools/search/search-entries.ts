@@ -16,6 +16,7 @@ import {
 } from './hybrid-branch.js'
 import { SearchEntriesSchema, SearchEntriesSchemaMcp } from './schemas.js'
 import { EntriesListOutputSchema } from '../schemas.js'
+import { computeStatelessQueryId } from './feedback.js'
 import { runSemanticSearch } from './semantic-branch.js'
 import { READ_ONLY } from '../../../utils/annotations.js'
 
@@ -305,7 +306,19 @@ export function getSearchEntriesTool(context: ToolContext): ToolDefinition[] {
                 try {
                     const input = SearchEntriesSchema.parse(params ?? {})
                     const prepared = buildSearchEntriesContext(context, input, params ?? {})
-                    return await dispatchSearchStrategy(context, input, prepared)
+                    const res = await dispatchSearchStrategy(context, input, prepared)
+                    if (prepared.query !== '' && res['success'] === true) {
+                        const modeLabel =
+                            typeof res['searchMode'] === 'string'
+                                ? res['searchMode']
+                                : prepared.effectiveMode
+                        res['query_id'] = computeStatelessQueryId(
+                            prepared.wsId,
+                            prepared.query,
+                            modeLabel
+                        )
+                    }
+                    return res
                 } catch (err) {
                     if (err instanceof PermissionError) throw err
                     const formatted = formatHandlerError(err)

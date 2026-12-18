@@ -383,7 +383,10 @@ export function isDbSourceSelector(
     if (
         obj['entry_id'] !== undefined ||
         obj['entryId'] !== undefined ||
-        obj['id'] !== undefined
+        obj['id'] !== undefined ||
+        obj['entry_ids'] !== undefined ||
+        obj['entryIds'] !== undefined ||
+        obj['ids'] !== undefined
     ) {
         return true
     }

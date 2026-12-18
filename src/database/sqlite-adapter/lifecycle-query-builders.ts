@@ -208,6 +208,7 @@ function buildPruneQuery(
                 ${fromClause}
                 LEFT JOIN rel_stats rs ON e.id = rs.entry_id
                 LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+                LEFT JOIN entry_feedback ef ON e.id = ef.entry_id
                 WHERE ${baseWhere}
                   ${age.sql}
                   AND e.significance_type IS NULL
@@ -252,6 +253,7 @@ function buildArchiveQuery(
                 ${fromClause}
                 LEFT JOIN rel_stats rs ON e.id = rs.entry_id
                 LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+                LEFT JOIN entry_feedback ef ON e.id = ef.entry_id
                 WHERE ${baseWhere}
                 ${age.sql}
                 ${tagExclusion}${scopeSql}

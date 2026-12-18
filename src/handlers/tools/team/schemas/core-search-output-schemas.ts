@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
     AnchorOutputSchema,
     EntryOutputSchema,
+    ImportanceBreakdownSchema,
     RelationshipOutputSchema,
     TagOutputSchema,
 } from '../../schemas.js'
@@ -55,15 +56,7 @@ export const TeamEntryDetailOutputSchema = z
         importance: z
             .object({
                 score: z.number(),
-                breakdown: z
-                    .object({
-                        significance: z.number(),
-                        relationships: z.number(),
-                        causal: z.number(),
-                        recency: z.number(),
-                        trustModifier: z.number().optional(),
-                    })
-                    .optional(),
+                breakdown: ImportanceBreakdownSchema.optional(),
             })
             .optional(),
         error: z.string().optional(),

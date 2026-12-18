@@ -43,7 +43,7 @@
 Memory Journal supports multi-tenancy out of the box via the `workspace_id` construct, acting as a strict isolation barrier for multiple journals sharing the same SQLite database file.
 
 - **Auto-Resolution:** When `workspace_id` is omitted, the server automatically resolves the target workspace by matching `project_number` against `PROJECT_REGISTRY` or inspecting `process.cwd()` (stdio only), before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
-- **Data Partitioning & Cross-Workspace Queries:** Core CRUD, soft-delete/restore, FTS5, semantic search, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` rejects `*` (`VALIDATION_ERROR`); `update_entry` (`*` + `target_workspace_id`) moves entries (set on creation); `delete_entry`/`restore_entry`/batch deletes match by ID when `*` is passed.
+- **Data Partitioning:** Core CRUD, soft-delete/restore, FTS5, semantic search, recall feedback, and analytics enforce `workspace_id` isolation. Read/search tools accept `workspace_id: "*"` across workspaces; `create_entry` and `record_search_feedback` reject `*`; `update_entry` (`*` + `target_workspace_id`) moves entries; `delete_entry`/`restore_entry`/batch deletes match by ID on `*`.
 - **Server Config:** Set `--default-workspace-id` (`DEFAULT_WORKSPACE_ID`) to override the default fallback (`default`).
 
 ---
@@ -107,7 +107,7 @@ Control which tools and tool groups are exposed using `MEMORY_JOURNAL_MCP_TOOL_F
 | --- | --- |
 | `codemode` | Code Mode (sandboxed code execution) 🌟 **Recommended** |
 | `core` | Entry creation/read/history, tags, anchor staleness, test |
-| `search` | Text search, date range, semantic, vector stats, deleted entries, cross-team |
+| `search` | Text search, date range, semantic, vector stats, deleted entries, cross-team, recall feedback (`record_search_feedback`) |
 | `analytics` | Statistics, cross-project insights |
 | `relationships` | Link/unlink entries, visualize graphs (`include_content: false` default, `source: "team"`) |
 | `io` | JSON/Markdown export, Markdown directory import/export, and external import (Notion, Obsidian, Logseq) |
@@ -307,7 +307,7 @@ docker run --rm -p 3000:3000 \
 
 #### Maintenance & Scheduled Automation
 
-Schedule nightly **[Agentic CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) in your MCP client, or run zero-token one-shot maintenance CLI commands (`memory-journal-mcp admin backup`, `admin vacuum`, `admin prune`, `admin rebuild-index [--team] --all-workspaces`) from container cron / Kubernetes `CronJob` / host schedulers. See the **[CLI Reference →](https://github.com/neverinfamous/memory-journal-mcp/wiki/CLI#admin)** for flags.
+Schedule nightly **[Agentic CMS Automations →](https://github.com/neverinfamous/memory-journal-mcp/wiki/Automations)** (`CMS-02` / `CMS-04`) in your MCP client, bootstrap local client configs via `npx -y memory-journal-mcp init --agent <client> [--register-project]`, or run zero-token one-shot maintenance CLI commands (`memory-journal-mcp admin backup`, `admin vacuum`, `admin prune`, `admin rebuild-index [--team] --all-workspaces`) from container cron / Kubernetes `CronJob` / host schedulers. See the **[CLI Reference →](https://github.com/neverinfamous/memory-journal-mcp/wiki/CLI#admin)**.
 
 ## 🔐 OAuth 2.1 Authentication
 

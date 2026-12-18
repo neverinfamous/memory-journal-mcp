@@ -24,7 +24,24 @@ export const UPDATE_CONFIG_CONFLICT_SNAKE_KEYS = new Set([
     'briefing_copilot',
     'briefing_graph',
     'cross_workspace_only',
+    'query_id',
+    'entry_id',
+    'entry_ids',
 ])
+
+function sameConfigSlotValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        const ai: unknown = a[i]
+        const bi: unknown = b[i]
+        if ((typeof ai === 'object' && ai !== null) || (typeof bi === 'object' && bi !== null)) {
+            return false
+        }
+        if (!Object.is(ai, bi)) return false
+    }
+    return true
+}
 
 export function shouldPreserveConflictingCamelAlias(
     key: string,
@@ -52,7 +69,7 @@ export function shouldPreserveConflictingCamelAlias(
         if (isScopeSlot && !sameScopeFieldValue(scopeKind, obj[snakeKey], value)) {
             return 'keep-camel'
         }
-        if (isConfigSlot && !Object.is(obj[snakeKey], value)) {
+        if (isConfigSlot && !sameConfigSlotValue(obj[snakeKey], value)) {
             return 'keep-camel'
         }
         return 'skip-camel'
@@ -68,7 +85,7 @@ export function shouldPreserveConflictingCamelAlias(
         if (isScopeSlot) {
             return !sameScopeFieldValue(scopeKind, existingResultVal, value) ? 'keep-camel' : 'skip-camel'
         }
-        return !Object.is(existingResultVal, value) ? 'keep-camel' : 'skip-camel'
+        return !sameConfigSlotValue(existingResultVal, value) ? 'keep-camel' : 'skip-camel'
     }
     return 'none'
 }

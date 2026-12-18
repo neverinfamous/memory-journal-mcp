@@ -72,8 +72,8 @@ function getRecentEntriesByImportance(
     params.push(fetchLimit, actualOffset)
 
     const topFromClause = hasWsCte
-        ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
-        : `FROM memory_journal e LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id`
+        ? `FROM ws_entries w CROSS JOIN memory_journal e ON e.id = w.id LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id LEFT JOIN entry_feedback ef ON e.id = ef.entry_id`
+        : `FROM memory_journal e LEFT JOIN rel_stats rs ON e.id = rs.entry_id LEFT JOIN anchor_stats ans ON e.id = ans.entry_id LEFT JOIN entry_feedback ef ON e.id = ef.entry_id`
     const topWhereSql = hasWsCte ? '' : 'WHERE e.deleted_at IS NULL'
 
     const stmt = db.prepare(`
@@ -371,6 +371,7 @@ function formatDateRangeSql(
             ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+            LEFT JOIN entry_feedback ef ON e.id = ef.entry_id
             ${whereSql}
             ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC
             LIMIT ? OFFSET ?

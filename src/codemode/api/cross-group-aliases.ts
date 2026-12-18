@@ -251,6 +251,7 @@ export function wireCrossGroupAliasesHelper(ctx: CrossGroupAliasesContext): void
         if (fn) ctx.core[adminKey] = fn
     }
     if (ctx.search['listDeletedEntries']) ctx.core['listDeletedEntries'] = ctx.search['listDeletedEntries']
+    if (ctx.search['recordSearchFeedback']) ctx.core['recordSearchFeedback'] = ctx.search['recordSearchFeedback']
 
     const semanticFn = ctx.search['semanticSearch']
     if (semanticFn) {

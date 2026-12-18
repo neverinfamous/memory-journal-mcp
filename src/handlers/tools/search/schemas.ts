@@ -373,6 +373,7 @@ export const SemanticEntryOutputSchema = EntryOutputSchema.extend({
 export const SemanticSearchOutputSchema = z
     .object({
         query: z.string().optional(),
+        query_id: z.string().optional(),
         entryId: z.number().optional(),
         entries: z.array(SemanticEntryOutputSchema).optional(),
         count: z.number().optional(),

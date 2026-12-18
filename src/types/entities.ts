@@ -194,6 +194,54 @@ export interface ImportanceBreakdown {
     recency: number
     /** Trust and anchor validity contribution (weight modifier) */
     trustModifier?: number
+    /** Recall feedback multiplier contribution in (0.85, 1.15) (1.0 neutral) */
+    feedbackModifier?: number
+}
+
+/**
+ * Per-entry recall feedback state hydrated on `get_entry_by_id` and returned by `record_search_feedback`
+ */
+export interface EntryFeedbackDetail {
+    entryId?: number | undefined
+    usefulCount: number
+    notUsefulCount: number
+    netScore: number
+    multiplier: number
+    lastQueryId?: string | null | undefined
+    lastFeedbackAt?: string | undefined
+}
+
+/**
+ * Workspace/project/date-scoped recall feedback aggregate attached to `get_statistics`
+ */
+export interface FeedbackSummary {
+    ratedEntries: number
+    totalUseful: number
+    totalNotUseful: number
+    netPositiveEntries: number
+    netNegativeEntries: number
+}
+
+/**
+ * Input payload for `IDatabaseAdapter.recordEntryFeedback`
+ */
+export interface RecordEntryFeedbackInput {
+    entryIds: readonly number[]
+    useful?: boolean | undefined
+    reset?: boolean | undefined
+    workspaceId: string
+    projectNumber?: number | undefined
+    queryId?: string | undefined
+}
+
+/**
+ * Result payload returned by `IDatabaseAdapter.recordEntryFeedback`
+ */
+export interface RecordEntryFeedbackResult {
+    action: 'recorded' | 'reset'
+    recordedCount: number
+    resetCount: number
+    entries: EntryFeedbackDetail[]
 }
 
 /**
@@ -204,6 +252,8 @@ export interface ImportanceResult {
     score: number
     /** Weighted component contributions */
     breakdown: ImportanceBreakdown
+    /** Optional hydrated recall feedback row (null when unrated) */
+    feedback?: EntryFeedbackDetail | null | undefined
 }
 
 /**

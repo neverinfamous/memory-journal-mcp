@@ -164,6 +164,7 @@ const FILE_GREP_SEARCH_METHODS = new Set([
 ])
 const NON_QUERY_SEARCH_METHODS = new Set([
     'search_by_date_range', 'searchByDateRange', 'team_search_by_date_range', 'teamSearchByDateRange', 'search_audit_log', 'searchAuditLog',
+    'record_search_feedback', 'recordSearchFeedback', 'searchFeedback', 'search_feedback', 'rateSearch', 'rate_search',
 ])
 const SEARCH_QUERY_ALIAS_KEYS = ['Query', 'pattern', 'text', 'search', 'q'] as const
 

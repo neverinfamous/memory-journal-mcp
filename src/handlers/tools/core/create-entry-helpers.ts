@@ -159,6 +159,13 @@ export function executeGetEntryById(params: unknown, context: ToolContext): unkn
         result['importance'] = importance.score
         result['importanceBreakdown'] = importance.breakdown
     }
+    const feedback =
+        importance?.feedback !== undefined
+            ? importance.feedback
+            : (context.db.getEntryFeedback?.(input.entry_id, wsId) ?? null)
+    if (feedback !== null) {
+        result['feedback'] = feedback
+    }
     return result
 }
 

@@ -10,7 +10,7 @@ import * as crypto from 'node:crypto'
 import { enforceAccessBoundary } from '../../../auth/validation.js'
 import { PermissionError, ValidationError } from '../../../types/errors.js'
 import type { AuditLogger } from '../../../audit/index.js'
-import type { ToolHandlerConfig } from '../../../types/index.js'
+import type { JournalEntry, ToolHandlerConfig } from '../../../types/index.js'
 import { activeProjectRegistry } from '../../../utils/write-scope.js'
 import {
     canReadTeamEntriesRbac,
@@ -86,6 +86,57 @@ export function probeMatchingTeamEntry(
         return false
     }
     return projectNumber === undefined || teamCandidate.projectNumber === projectNumber
+}
+
+/**
+ * Batched Team DB probe for missing Personal entry IDs:
+ * Excludes any IDs actually present as active entries in Personal DB (`context.db`) so colliding
+ * Personal/Team rowids are never misreported, then runs a single RBAC check and batched `getEntriesByIds`.
+ */
+export function probeMatchingTeamEntries(
+    context: {
+        db?: IDatabaseAdapter | undefined
+        teamDb?: IDatabaseAdapter | undefined
+        config?: ToolHandlerConfig | undefined
+    },
+    candidateIds: readonly number[],
+    wsId: string,
+    projectNumber?: number,
+    toolName = 'team_get_entry_by_id'
+): number[] {
+    const teamDb = context.teamDb
+    if (
+        candidateIds.length === 0 ||
+        !isTeamDbReady(teamDb) ||
+        !canAccessTeamSilently(toolName, { teamDb, config: context.config }, wsId)
+    ) {
+        return []
+    }
+    const uniqueIds: number[] = []
+    const seen = new Set<number>()
+    for (const id of candidateIds) {
+        if (!seen.has(id)) {
+            seen.add(id)
+            uniqueIds.push(id)
+        }
+    }
+    const personalFound =
+        context.db !== undefined
+            ? context.db.getEntriesByIds(uniqueIds, wsId)
+            : new Map<number, JournalEntry>()
+    const missingFromPersonal = uniqueIds.filter((id) => {
+        const p = personalFound.get(id)
+        if (p === undefined || (p.deletedAt !== undefined && p.deletedAt !== null)) return true
+        return projectNumber !== undefined && p.projectNumber !== projectNumber
+    })
+    if (missingFromPersonal.length === 0) return []
+
+    const teamFound = teamDb.getEntriesByIds(missingFromPersonal, wsId)
+    return missingFromPersonal.filter((id) => {
+        const t = teamFound.get(id)
+        if (t === undefined || (t.deletedAt !== undefined && t.deletedAt !== null)) return false
+        return projectNumber === undefined || t.projectNumber === projectNumber
+    })
 }
 
 /**

@@ -1,22 +1,46 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import type { Command } from 'commander'
 import { CANONICAL_SERVER_ENV_KEYS } from '../server-options-groups.js'
 import { ConfigurationError, ValidationError } from '../../types/errors.js'
+import { ConfigResolver } from '../../utils/config-resolver.js'
 import {
     parseFileDefaultProjectNumber,
     readFileDefaultProjectEntry,
     readFileDefaultWorkspaceEntry,
 } from '../../utils/config-manager-helpers.js'
 import {
+    findCaseInsensitiveKeyConflict,
+    findProjectNumberConflict,
     isForbiddenProjectKey,
+    isValidProjectPath,
     parseAuditMatchersRecord,
     parseAuditProfileArray,
 } from '../../utils/project-registry-guards.js'
-import { activeProjectRegistry, pairStoredScope } from '../../utils/write-scope.js'
+import {
+    readProjectRegistryFile,
+    writeProjectRegistryFile,
+} from '../../utils/registry-config-file.js'
+import {
+    activeProjectRegistry,
+    pairStoredScope,
+    PROJECT_KEY_CONTROL_CHAR_RE,
+} from '../../utils/write-scope.js'
 import type { ProjectRegistryEntry } from '../../types/index.js'
 import { isRecord } from '../../utils/type-guards.js'
+import { dumpConfigAndExit } from '../dump-config.js'
+import { buildServerOptions } from '../server-options-builder.js'
 import { formatCliError } from './cli-output.js'
+import {
+    hasTrailingDotOrSpaceSegment,
+    hasUncOrWinDevicePrefix,
+    hasUnsafeAdsColon,
+    hasWinReservedDeviceSegment,
+    PathTraversalError,
+    WIN_DRIVE_PATH_RE,
+    WIN_DRIVE_RELATIVE_RE,
+} from '../../utils/path-safety.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import { validateProjectRegistryObject } from '../server-options-parsers.js'
 
@@ -71,6 +95,32 @@ const DEFAULT_PROJECT_CONFIG_PATH = path.resolve(
 
 const AMBIENT_PROJECT_CONFIG_ENV_KEYS = CANONICAL_SERVER_ENV_KEYS
 
+function assertSafeCustomRegistryPath(rawPath: string): void {
+    if (
+        rawPath.includes('\0') ||
+        WIN_DRIVE_RELATIVE_RE.test(rawPath) ||
+        hasUncOrWinDevicePrefix(rawPath, []) ||
+        hasUnsafeAdsColon(rawPath) ||
+        hasWinReservedDeviceSegment(rawPath) ||
+        hasTrailingDotOrSpaceSegment(rawPath)
+    ) {
+        throw new PathTraversalError(`Unsafe project registry config path '${rawPath}'.`)
+    }
+}
+
+function pathsMatchForPlatform(pathA: string, pathB: string): boolean {
+    const resolvedA = path.resolve(pathA)
+    const resolvedB = path.resolve(pathB)
+    if (
+        process.platform === 'win32' ||
+        WIN_DRIVE_PATH_RE.test(resolvedA) ||
+        WIN_DRIVE_PATH_RE.test(resolvedB)
+    ) {
+        return resolvedA.toLowerCase() === resolvedB.toLowerCase()
+    }
+    return resolvedA === resolvedB
+}
+
 export function resolveProjectConfigPath(options?: Record<string, unknown>): string {
     const rawOpt = options?.['config']
     if (typeof rawOpt === 'string' && rawOpt.trim() === '') {
@@ -79,7 +129,11 @@ export function resolveProjectConfigPath(options?: Record<string, unknown>): str
     const cliConfig = typeof rawOpt === 'string' ? rawOpt.trim() : undefined
     const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
     const custom = cliConfig ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
-    return custom !== undefined ? path.resolve(custom) : DEFAULT_PROJECT_CONFIG_PATH
+    if (custom !== undefined) {
+        assertSafeCustomRegistryPath(custom)
+        return path.resolve(custom)
+    }
+    return DEFAULT_PROJECT_CONFIG_PATH
 }
 
 /**
@@ -206,4 +260,153 @@ export function loadAndValidateProjectRegistry(
     const registry = extractStoredProjectRegistry(rawRegistry)
     config['projectRegistry'] = registry
     return registry
+}
+
+/** Honor `--dump-config` on lightweight non-DB CLI subcommands (`project`, `init`) before executing mutations. */
+export function handleLightweightDumpConfig(
+    options: Record<string, unknown>,
+    command: Command
+): void {
+    if (options['dumpConfig'] !== true) return
+    const { dumpConfigPayload, configErrors } = withIsolatedProjectConfigEnv(
+        options,
+        (cliConfigPath) => {
+            let resolver: ConfigResolver
+            const errors: string[] = []
+            try {
+                resolver = new ConfigResolver(command, options, cliConfigPath)
+            } catch (err) {
+                errors.push(err instanceof Error ? err.message : String(err))
+                resolver = new ConfigResolver(command, {}, undefined, { skipConfigFile: true })
+            }
+            const { dumpConfigPayload: built } = buildServerOptions(
+                resolver,
+                options,
+                command,
+                errors
+            )
+            return { dumpConfigPayload: built, configErrors: errors }
+        }
+    )
+    if (configErrors.length > 0) {
+        process.stderr.write('Startup Configuration Errors:\n')
+        for (const err of configErrors) {
+            process.stderr.write(` - ${formatCliError(err)}\n`)
+        }
+        process.exit(1)
+    }
+    dumpConfigAndExit(dumpConfigPayload)
+}
+
+export interface PlannedProjectRegistration {
+    readonly status: 'registered' | 'already_registered'
+    readonly name: string
+    readonly path: string
+    readonly projectNumber?: number | undefined
+    readonly configPath: string
+    readonly nextConfig?: Record<string, unknown> | undefined
+}
+
+function validateRegistrationInputs(params: {
+    projectName?: string | undefined
+    projectPath?: string | undefined
+    projectNumber?: number | undefined
+}): { resolvedPath: string; trimmedName: string } {
+    const resolvedPath = path.resolve(params.projectPath ?? process.cwd())
+    if (!isValidProjectPath(resolvedPath)) {
+        throw new ValidationError(`Invalid project path '${resolvedPath}'.`)
+    }
+    const rawName = params.projectName ?? path.basename(resolvedPath)
+    const trimmedName = rawName.trim()
+    if (
+        trimmedName === '' ||
+        trimmedName.length > 128 ||
+        isForbiddenProjectKey(trimmedName) ||
+        PROJECT_KEY_CONTROL_CHAR_RE.test(rawName)
+    ) {
+        throw new ValidationError(`Invalid project registration name '${rawName}'.`)
+    }
+    if (
+        params.projectNumber !== undefined &&
+        (!Number.isSafeInteger(params.projectNumber) || params.projectNumber <= 0)
+    ) {
+        throw new ValidationError('project_number must be a positive safe integer.')
+    }
+    return { resolvedPath, trimmedName }
+}
+
+/**
+ * [INTENT] Pre-validate `init --register-project` without calling `process.exit()` or writing to `stdout`
+ * so `init` preserves validate-before-open, `--dry-run`, idempotency, and single-JSON stdout purity.
+ */
+export function planProjectRegistration(params: {
+    projectName?: string | undefined
+    projectPath?: string | undefined
+    projectNumber?: number | undefined
+    configOption?: string | undefined
+}): PlannedProjectRegistration {
+    const { resolvedPath, trimmedName } = validateRegistrationInputs(params)
+    const configPath = resolveProjectConfigPath(
+        params.configOption !== undefined ? { config: params.configOption } : undefined
+    )
+    const { config } = readProjectRegistryFile(configPath)
+    if (config['projectRegistry'] !== undefined) {
+        validateProjectRegistryObject(config['projectRegistry'])
+    }
+    const registry = extractStoredProjectRegistry(config['projectRegistry'])
+
+    const existingKey = findCaseInsensitiveKeyConflict(registry, trimmedName)
+    if (existingKey !== undefined) {
+        const existingEntry = registry[existingKey]
+        const samePath =
+            existingEntry !== undefined &&
+            pathsMatchForPlatform(existingEntry.path, resolvedPath)
+        const sameProj =
+            params.projectNumber === undefined ||
+            existingEntry?.project_number === params.projectNumber
+        if (existingEntry !== undefined && samePath && sameProj) {
+            return {
+                status: 'already_registered',
+                name: existingKey,
+                path: existingEntry.path,
+                projectNumber: existingEntry.project_number,
+                configPath,
+            }
+        }
+        throw new ConfigurationError(
+            `Project '${existingKey}' is already registered in ${configPath} with conflicting path or project_number.`
+        )
+    }
+
+    if (params.projectNumber !== undefined) {
+        const conflictingProjKey = findProjectNumberConflict(registry, params.projectNumber)
+        if (conflictingProjKey !== undefined) {
+            throw new ConfigurationError(
+                `Project number ${String(params.projectNumber)} is already assigned to '${conflictingProjKey}' in ${configPath}.`
+            )
+        }
+    }
+
+    const nextEntry: StoredProjectEntry = {
+        path: resolvedPath,
+        ...(params.projectNumber !== undefined ? { project_number: params.projectNumber } : {}),
+    }
+    const nextRegistry: Record<string, StoredProjectEntry> = { ...registry, [trimmedName]: nextEntry }
+    const nextConfig: Record<string, unknown> = { ...config, projectRegistry: nextRegistry }
+    assertValidCliProjectedFileScope(nextConfig, validateProjectRegistryObject(nextRegistry))
+
+    return {
+        status: 'registered',
+        name: trimmedName,
+        path: resolvedPath,
+        projectNumber: params.projectNumber,
+        configPath,
+        nextConfig,
+    }
+}
+
+export function applyProjectRegistration(plan: PlannedProjectRegistration): void {
+    if (plan.status === 'registered' && plan.nextConfig !== undefined) {
+        writeProjectRegistryFile(plan.configPath, plan.nextConfig)
+    }
 }

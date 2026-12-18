@@ -30,6 +30,7 @@ import {
     type ISearchFilters,
 } from './helpers.js'
 import { prefetchAnchorsForChunk } from './team-search-helpers.js'
+import { computeStatelessQueryId } from './feedback.js'
 import { SemanticSearchSchema } from './schemas.js'
 
 type SemanticSearchInput = z.infer<typeof SemanticSearchSchema>
@@ -350,9 +351,13 @@ function mergeAndFormatSemanticResponse(
               )
             : personalEntries.slice(0, input.limit)
     const hint = buildSemanticSearchHint(vectorManager, entries, input)
+    const hasTextQuery = typeof input.query === 'string' && input.query !== ''
     return {
         success: true,
         query: input.query,
+        ...(hasTextQuery
+            ? { query_id: computeStatelessQueryId(wsId, input.query ?? '', 'semantic_search') }
+            : {}),
         ...(input.entry_id !== undefined ? { entryId: input.entry_id } : {}),
         entries,
         count: entries.length,
@@ -370,13 +375,12 @@ export async function executeSemanticSearch(
     const { vectorManager } = context
     try {
         const rawInput = SemanticSearchSchema.parse(params ?? {})
-        const trimmedQuery = rawInput.query?.trim()
-        const input: SemanticSearchInput = { ...rawInput }
-        if (trimmedQuery !== undefined && trimmedQuery !== '') {
-            input.query = trimmedQuery
-        } else {
-            Reflect.deleteProperty(input, 'query')
-        }
+        const { query: rawQuery, ...restInput } = rawInput
+        const trimmedQuery = rawQuery?.trim()
+        const input: SemanticSearchInput =
+            trimmedQuery !== undefined && trimmedQuery !== ''
+                ? { ...restInput, query: trimmedQuery }
+                : restInput
         const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
         const projectNumber = alignedProjectFilter(
             wsId,

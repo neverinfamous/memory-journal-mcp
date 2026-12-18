@@ -28,6 +28,8 @@ _Note: Configuration is resolved using strict precedence: `CLI flags > Environme
 ### Configure Basics Quickly
 
 > [!TIP]
+> **One-Command Client Onboarding:** Run `npx -y memory-journal-mcp init --agent <client> --register-project` (`antigravity`, `claude-code`, `cursor`, `codex`, `vscode`, `copilot`, `gemini`, or `generic`) to merge a platform-aware MCP server entry (with automatic `.bak` backup on `--force` and `--dry-run` preview) or paste the agent-driven prompt from [`docs/setup-prompt.md`](./docs/setup-prompt.md).
+>
 > `npx memory-journal-mcp project create <name> --path <repo-path> [--number <project-number>]` writes `projectRegistry` to `memory-journal.config.json` (default `~/.gemini/config/memory-journal.config.json`, or `MEMORY_JOURNAL_CONFIG`). It does not edit the `PROJECT_REGISTRY` environment variable. A `PROJECT_REGISTRY` value in the MCP client overrides the file. Leave `PROJECT_REGISTRY` unset so the server loads that file.
 
 ```json
@@ -252,6 +254,7 @@ Startup auto-prune enforces two-stage data lifecycle hygiene automatically on bo
 
 | CLI Command | Purpose |
 | :--- | :--- |
+| `init` | Configure MCP client JSON/TOML settings across 8 AI agents (`--agent <client>`, `--dry-run`, `--register-project`) |
 | `serve` | Start the MCP server (`stdio` or `http` transport) |
 | `project` | Manage projects in the global registry (`list`, `create`, `update`, `delete`) |
 | `exec <file>` | Execute a Code Mode script locally without starting a server |
@@ -325,8 +328,8 @@ For production deployments, enable OAuth 2.1 authentication on the HTTP transpor
 
 | Scope   | Tool Groups                                                                                                                                                    |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | `core (read-only), search (except cross_team_search), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness, record_audit_run), admin (get_project, list_projects)` |
-| `write` | `github (+ all read groups and create_entry / link_entries / unlink_entries / mark_anchors_stale / check_entry_staleness / record_audit_run / import_external / import_markdown / export_markdown)` |
+| `read`  | `core (read-only), search (except cross_team_search, record_search_feedback), analytics, relationships (visualize_relationships), io (export_entries), git (except check_entry_staleness, record_audit_run), admin (get_project, list_projects)` |
+| `write` | `github (+ all read groups and create_entry / record_search_feedback / link_entries / unlink_entries / mark_anchors_stale / check_entry_staleness / record_audit_run / import_external / import_markdown / export_markdown)` |
 | `team`  | `team (non-admin), cross_team_search (dedicated team collaboration scope; combine with read/write for personal journal access)`                                |
 | `audit` | `memory://audit`, `search_audit_log`, `memory://metrics/users`, OAuth `GET /metrics`, and Prometheus per-user metrics (included in admin/full) |
 | `admin` | `admin (except get_project / list_projects / search_audit_log), backup, codemode, team admin tools (+ all read/write/team/audit groups)`                     |
@@ -566,7 +569,7 @@ Control which tools are exposed using any of the 3 configuration sources (preced
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `codemode`      | Code Mode (sandboxed code execution) 🌟 **Recommended**                                                                                                                                             |
 | `core`          | Entry creation/read/history, tags, anchor staleness, test                                                                                                                                           |
-| `search`        | Text search, date range, semantic, vector stats, deleted entries, cross-team                                                                                                                        |
+| `search`        | Text search, date range, semantic, vector stats, deleted entries, cross-team, recall feedback (`record_search_feedback` + stateless `query_id`)                                                      |
 | `analytics`     | Statistics, cross-project insights                                                                                                                                                                  |
 | `relationships` | Link/unlink entries, visualize graphs                                                                                                                                                               |
 | `io`            | JSON/Markdown export, Markdown directory import/export, and external knowledge base import (Notion, Obsidian, Logseq)                                                                               |

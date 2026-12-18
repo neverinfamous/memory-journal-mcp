@@ -16,6 +16,7 @@ import {
     healArchitectureAndDecisionType,
     postProcessNormalizedKeys,
     preserveControlFlagAlias,
+    STRING_ID_KEYS,
     toSnakeCaseKey,
     unwrapNestedEntryOrFilterRecord,
 } from './key-normalizer-postprocess.js'
@@ -32,14 +33,7 @@ const CONTENT_LIKE_KEYS = new Set(['message', 'msg', 'name', 'heading', 'subject
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const GITHUB_METHOD_TOKENS = new Set(['github', 'issue', 'issues', 'pr', 'prs', 'milestone', 'milestones'])
 const FRESH_NORMALIZED_RECORDS = new WeakSet()
-const FAST_STRING_ID_KEYS = new Set([
-    'workspace_id',
-    'target_workspace_id',
-    'session_id',
-    'item_id',
-    'node_id',
-    'client_id',
-])
+const FAST_STRING_ID_KEYS = STRING_ID_KEYS
 const FAST_BLOCKED_KEYS = new Set([
     'id',
     'type',

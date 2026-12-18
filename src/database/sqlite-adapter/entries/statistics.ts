@@ -7,6 +7,7 @@ import {
 import { validateDateFormatPattern } from '../../../utils/security-utils.js'
 import { logger } from '../../../utils/logger.js'
 import { createNullProtoRecord } from '../../../utils/type-guards.js'
+import { EMPTY_FEEDBACK_SUMMARY, getFeedbackSummary } from './feedback.js'
 
 /** Maximum number of period rows returned in the activity timeline */
 const MAX_PERIOD_ROWS = 52
@@ -326,6 +327,7 @@ export function getStatistics(
             activityTrend: { currentPeriod: '', previousPeriod: '', growthPercent: null },
             causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
             relationshipBreakdown: createNullProtoRecord<number>(),
+            feedbackSummary: { ...EMPTY_FEEDBACK_SUMMARY },
         }
         if (startDate || endDate) {
             empty['dateRange'] = { startDate: startDate ?? '', endDate: endDate ?? '' }
@@ -351,6 +353,7 @@ export function getStatistics(
     const { entriesByPeriod, decisionDensity, relationshipComplexity, activityTrend } =
         buildSummaryMetrics(periodRows, totalEntries, totalRelationships, linkedCount)
     const { causalMetrics, relationshipBreakdown } = buildRelationshipBreakdown(relTypeRows)
+    const feedbackSummary = getFeedbackSummary(db, scopeId, startDate, endDate, projectNumber)
 
     const result: Record<string, unknown> = {
         totalEntries,
@@ -361,6 +364,7 @@ export function getStatistics(
         activityTrend,
         causalMetrics,
         relationshipBreakdown,
+        feedbackSummary,
     }
 
     if (startDate || endDate) {

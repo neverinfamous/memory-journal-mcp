@@ -134,6 +134,7 @@ Development is optimized for **Windows Native Orchestration** using PowerShell. 
 ```text
 memory-journal-mcp/
 ├── .github/ (19 files)                      # GitHub Actions CI, Docker, CodeQL, and Dependabot workflows
+├── docs/ (1 file)                           # Zero-friction agent bootstrap & onboarding prompt (setup-prompt.md)
 ├── examples/                                # Portable monitoring, Keycloak OAuth, YAML config, and CMS automation templates
 │   ├── automations/ (6 files)               # Portable Antigravity CMS sidecar and Antigravity/Cursor hook starter templates
 │   ├── configs/ (2 files)                   # Annotated YAML configuration example and precedence guide
@@ -166,13 +167,13 @@ memory-journal-mcp/
 ├── src/                                     # Memory Journal MCP Server TypeScript source
 │   ├── audit/ (15 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
-│   ├── cli/ (41 files)                      # CLI option parsing, config loading, and subcommands (serve, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
+│   ├── cli/ (44 files)                      # CLI option parsing, config loading, and subcommands (serve, init, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
 │   ├── codemode/ (95 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (116 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (118 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (303 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (305 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
@@ -199,19 +200,19 @@ memory-journal-mcp/
 │   ├── auth/ (11 files)                     # OAuth 2.1 and scope middleware tests
 │   ├── codemode/ (11 files)                 # Code Mode sandbox isolation and mj.* tests
 │   ├── constants/ (1 file)                  # Instruction module and server-instructions tests
-│   ├── database/ (30 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
+│   ├── database/ (31 files)                 # SQLite adapter, migrations, FTS5, feedback, and Team DB tests
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── examples/ (1 file)                   # Example config and template validation tests
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
-│   ├── handlers/ (93 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (94 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
 │   ├── observability/ (7 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (270 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (271 files)                    # Focused unit tests including cli-init and vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

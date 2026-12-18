@@ -376,6 +376,7 @@ const MUTATING_NON_EXEMPT_TOOLS = new Set<string>([
     'team_add_author_alias',
     'team_remove_author_alias',
     'team_consolidate_authors',
+    'record_search_feedback',
 ])
 
 const EFFECTIVE_READONLY_CACHE = new WeakMap<

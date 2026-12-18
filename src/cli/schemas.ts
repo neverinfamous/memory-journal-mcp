@@ -400,4 +400,23 @@ export const projectDeleteOptionsSchema = coreOptionsSchema
     .extend(outputOptionsSchema.shape)
     .strict()
 
+export const initOptionsSchema = z
+    .object({
+        agent: z.string().optional(),
+        scope: z.enum(['project', 'user']).optional(),
+        runner: z.enum(['npx', 'global']).optional(),
+        toolFilter: z.string().optional(),
+        dbPath: z.string().optional(),
+        configPath: z.string().optional(),
+        registerProject: z.boolean().optional(),
+        projectName: z.string().optional(),
+        projectNumber: safeCoercePositiveInt,
+        dryRun: z.boolean().optional(),
+        force: z.boolean().optional(),
+    })
+    .extend(coreOptionsSchema.shape)
+    .extend(outputOptionsSchema.shape)
+    .strict()
+
+
 

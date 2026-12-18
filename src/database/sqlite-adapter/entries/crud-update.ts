@@ -313,8 +313,18 @@ export function performUpdateEntry(
             throw new NoRowsUpdatedError()
         }
 
+        // [SIDE-EFFECT] Content edits purge stale `entry_feedback` ratings; non-content cross-workspace moves keep `entry_feedback.workspace_id` in lockstep for `idx_entry_feedback_ws`.
         if (input.content !== undefined && input.content !== existing.content) {
             snapshotAndEvictRevisions(db, id, existing.content)
+            db.prepare('DELETE FROM entry_feedback WHERE entry_id = ?').run(id)
+        } else if (
+            writeInput.targetWorkspaceId !== undefined &&
+            writeInput.targetWorkspaceId !== existing.workspaceId
+        ) {
+            db.prepare('UPDATE entry_feedback SET workspace_id = ? WHERE entry_id = ?').run(
+                writeInput.targetWorkspaceId,
+                id
+            )
         }
 
         if (input.tags !== undefined) {

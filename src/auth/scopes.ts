@@ -92,6 +92,7 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     link_entries: SCOPES.WRITE,
     unlink_entries: SCOPES.WRITE,
     export_markdown: SCOPES.WRITE,
+    record_search_feedback: SCOPES.WRITE,
     cross_team_search: SCOPES.TEAM,
 
     // Synthetic & healing fallback tools
@@ -104,6 +105,15 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
     // Dotted Code Mode tools
     'mj.core.createEntry': SCOPES.WRITE,
     'mj.core.create_entry': SCOPES.WRITE,
+    'mj.core.recordSearchFeedback': SCOPES.WRITE,
+    'mj.core.record_search_feedback': SCOPES.WRITE,
+    'mj.search.recordSearchFeedback': SCOPES.WRITE,
+    'mj.search.record_search_feedback': SCOPES.WRITE,
+    'mj.search.feedback': SCOPES.WRITE,
+    'mj.search.searchFeedback': SCOPES.WRITE,
+    'mj.search.search_feedback': SCOPES.WRITE,
+    'mj.search.rateSearch': SCOPES.WRITE,
+    'mj.search.rate_search': SCOPES.WRITE,
     'mj.core.searchEntries': SCOPES.READ,
     'mj.core.search_entries': SCOPES.READ,
     'mj.core.getRecentEntries': SCOPES.READ,
@@ -137,6 +147,11 @@ export const TOOL_SCOPE_OVERRIDES: Record<string, StandardScope> = {
 
     // Prefixed Code Mode fallback tools
     mj_core_create_entry: SCOPES.WRITE,
+    mj_core_record_search_feedback: SCOPES.WRITE,
+    mj_search_record_search_feedback: SCOPES.WRITE,
+    mj_search_feedback: SCOPES.WRITE,
+    mj_search_search_feedback: SCOPES.WRITE,
+    mj_search_rate_search: SCOPES.WRITE,
     mj_core_search_entries: SCOPES.READ,
     mj_core_get_recent_entries: SCOPES.READ,
     mj_core_get_entry_by_id: SCOPES.READ,

@@ -215,8 +215,8 @@ describe('Tool Annotations Invariant', () => {
         else delete process.env['MJ_DB_ENCRYPTION_KEY']
     })
 
-    it('canonical tool inventory contains 115 tools', () => {
-        expect(canonicalTools).toHaveLength(115)
+    it('canonical tool inventory contains 116 tools', () => {
+        expect(canonicalTools).toHaveLength(116)
     })
 
     it('every registered tool has complete 5-hint annotations, unique name, and non-empty title', () => {

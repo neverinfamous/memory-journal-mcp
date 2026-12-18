@@ -17,6 +17,8 @@ export const JOURNAL_TABLES: readonly string[] = Object.freeze([
     'relationships',
     'entry_anchors',
     'entry_revisions',
+    'entry_feedback',
+    'audit_runs',
     'vec_embeddings',
     'team_flags',
 ])

@@ -1,12 +1,15 @@
 import type { ImportanceResult } from '../../../types/index.js'
 import type { EntriesSharedContext } from './shared.js'
 import { DUAL_IN_PARAM_BUCKETS, bucketInParams } from '../row-helpers.js'
+import { loadFeedbackStatsChunk } from './feedback.js'
 
-/** Per-entry relationship/anchor statistics feeding the importance score. */
+/** Per-entry relationship/anchor/feedback statistics feeding the importance score. */
 export interface ImportanceStats {
     relCount: number
     causalCount: number
     worstStatusRank: number
+    usefulCount: number
+    notUsefulCount: number
 }
 
 function loadRelStatsChunk(
@@ -88,7 +91,7 @@ function loadAnchorStatsChunk(
 }
 
 /**
- * Load relationship counts and worst anchor status for a set of entries using bucketed batched queries.
+ * Load relationship counts, worst anchor status, and `entry_feedback` usefulness counts for a set of entries using bucketed batched queries.
  * When `scopedPeerWorkspace` is true, foreign-workspace relationship peers are excluded.
  */
 export function loadImportanceStats(
@@ -99,13 +102,26 @@ export function loadImportanceStats(
 ): Map<number, ImportanceStats> {
     const relData = new Map<number, ImportanceStats>()
     for (const id of validIds) {
-        relData.set(id, { relCount: 0, causalCount: 0, worstStatusRank: 3 })
+        relData.set(id, {
+            relCount: 0,
+            causalCount: 0,
+            worstStatusRank: 3,
+            usefulCount: 0,
+            notUsefulCount: 0,
+        })
     }
     for (const { placeholders, params } of bucketInParams(validIds, DUAL_IN_PARAM_BUCKETS)) {
         loadRelStatsChunk(db, placeholders, params, relData, scopedPeerWorkspace, concreteWorkspaceId)
     }
     for (const { placeholders, params } of bucketInParams(validIds)) {
         loadAnchorStatsChunk(db, placeholders, params, relData)
+        loadFeedbackStatsChunk(db, placeholders, params, (entryId, usefulCount, notUsefulCount) => {
+            const d = relData.get(entryId)
+            if (d !== undefined) {
+                d.usefulCount = usefulCount
+                d.notUsefulCount = notUsefulCount
+            }
+        })
     }
     return relData
 }
@@ -129,6 +145,8 @@ export function computeBreakdownScore(
         relCount: number
         causalCount: number
         worstStatusRank: number
+        usefulCount: number
+        notUsefulCount: number
         nowMs: number
     }) => ImportanceResult
 ): ImportanceResult {
@@ -141,6 +159,8 @@ export function computeBreakdownScore(
         relCount: stats.relCount,
         causalCount: stats.causalCount,
         worstStatusRank: stats.worstStatusRank,
+        usefulCount: stats.usefulCount,
+        notUsefulCount: stats.notUsefulCount,
         nowMs,
     })
 }

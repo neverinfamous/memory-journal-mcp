@@ -133,6 +133,7 @@ return {
 | Inverted date range | `return await mj.search.searchByDateRange({ workspace_id: "test-ws", start_date: "2026-12-31", end_date: "2026-01-01" });` | `{ success: false, error: "..." }` start must be before end |
 | Query too long      | `return await mj.search.searchEntries({ workspace_id: "test-ws", query: "a".repeat(300) });`                               | `{ success: false, error: "..." }` with Zod validation hint |
 | `max_content_bytes` valid & bounds | `const ok = await mj.search.searchEntries({ workspace_id: "test-ws", max_content_bytes: 120 }); const low = await mj.search.searchEntries({ workspace_id: "test-ws", max_content_bytes: 10 }); const high = await mj.search.searchEntries({ workspace_id: "test-ws", max_content_bytes: 150001 }); return { ok: ok.success, lowErr: low.code, highErr: high.code };` | `ok: true`, `lowErr: "VALIDATION_ERROR"`, `highErr: "VALIDATION_ERROR"` |
+| Recall feedback & reset | `const s = await mj.search.searchEntries({ workspace_id: "test-ws", project_number: 999, query: "auth*" }); const pid = s.entries.find((e) => e.source !== "team").id; const fb = await mj.search.recordSearchFeedback({ workspace_id: "test-ws", project_number: 999, entry_ids: [pid], useful: true, query_id: s.query_id }); const rs = await mj.search.recordSearchFeedback({ workspace_id: "test-ws", project_number: 999, entry_ids: [pid], reset: true }); return { qidLen: s.query_id.length, fbOk: fb.success, rsOk: rs.success };` | `qidLen: 16`, `fbOk: true`, `rsOk: true` |
 
 ## Success Criteria
 
@@ -166,4 +167,5 @@ return {
 - rebuild_vector_index and add_to_vector_index work via Code Mode
 - get_statistics returns all 4 enhanced analytics metrics via Code Mode
 - get_cross_project_insights returns schema-compliant response
+- search_entries emits 16-hex query_id and record_search_feedback records/resets Personal DB recall feedback via Code Mode
 > **Note**: When updating schemas or validation logic, please refer to the /zod skill for best practices on Standard Schema and Safe Parsing.

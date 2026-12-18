@@ -114,6 +114,7 @@ Object.assign(METHOD_ALIASES, {
             deleteEntry: 'deleteEntry',
             update_entry: 'updateEntry',
             delete_entry: 'deleteEntry',
+            record_search_feedback: 'recordSearchFeedback',
         }
     ),
     search: nullProtoRecord(
@@ -138,7 +139,8 @@ Object.assign(METHOD_ALIASES, {
             get_vector_index_stats: 'getVectorIndexStats',
             list_deleted_entries: 'listDeletedEntries',
             cross_team_search: 'crossTeamSearch',
-        }
+        },
+        mapToTarget(['record_search_feedback', 'feedback', 'searchFeedback', 'search_feedback', 'rateSearch', 'rate_search'], 'recordSearchFeedback')
     ),
     analytics: nullProtoRecord(
         mapToTarget(

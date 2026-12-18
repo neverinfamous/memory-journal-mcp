@@ -42,7 +42,7 @@ Entry lifecycle — create, retrieve, tags, and test.
 | Tool                   | Description                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------- |
 | `create_entry`         | Create a new journal entry with context and tags. Supports `workspace_id` for multi-tenancy, `auto_link: true` for deterministic same-session/shared-anchor linking, and returns `suggested_links` when `relationships` is omitted. |
-| `get_entry_by_id`      | Get a specific journal entry by ID with full details, relationships, and persisted `anchors` (`source: "team"` queries Team DB; supports `compact`/`max_content_chars`). |
+| `get_entry_by_id`      | Get a specific journal entry by ID with full details, relationships, persisted `anchors`, `importanceBreakdown.feedbackModifier`, and optional recall `feedback` (`source: "team"` queries Team DB; supports `compact`/`max_content_chars`). |
 | `get_recent_entries`   | Get recent journal entries. Supports `sort_by` (timestamp or importance), `exclude_tags`, `compact`/`max_content_chars`/`max_content_bytes`, cursor pagination, and `workspace_id`. |
 | `get_entry_history`    | Get the revision history of a specific journal entry (capped at 10 revisions).     |
 | `test_simple`          | Simple test tool that just returns a message.                                      |
@@ -59,12 +59,13 @@ Full-text, date-range, and semantic/vector search.
 
 | Tool                     | Description                                                                                                                                                                                              |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`/`max_content_bytes`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
+| `search_entries`         | Search journal entries. Use `mode` (`auto`, `fts`, `semantic`, `hybrid`). Returns stateless 16-hex `query_id` on text queries. Supports `workspace_id`, trigram/relaxed cascade (`matchStrategy`), structural filters (`anchor_path`, `exclude_invalidated_anchors`, `min_trust_score`, `validation_status`, `session_id`), `compact`/`max_content_chars`/`max_content_bytes`, `include_neighbors`, `sort_by`, cursor pagination, facets, and universal highlights. |
 | `search_by_date_range`   | Search journal entries within a date range with optional filters, `workspace_id`, `sort_by`, `compact`/`max_content_chars`/`max_content_bytes`, and cursor pagination.                                                                                                |
-| `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings (chunk-pooled with anchor paths).                                                                                                              |
+| `semantic_search`        | Perform semantic/vector search on journal entries using AI embeddings (chunk-pooled with anchor paths; returns stateless 16-hex `query_id` on text queries).                                                                                                              |
 | `get_vector_index_stats` | Get statistics about the semantic search vector index (item count, model, dimensions, `formatVersionStale`, `rebuildInProgress`, `rebuildProgress`).                                                                                   |
 | `list_deleted_entries`   | List recently soft-deleted entries that can be restored.                                                                                                                                                 |
 | `cross_team_search`      | Search across multiple configured team databases simultaneously (supports structural filters, `compact`, `max_content_chars`, `max_content_bytes`, `include_neighbors`, `matchStrategy`). Returns results with `team_db` labels. Read-only and degrades gracefully. |
+| `record_search_feedback` | Record recall usefulness feedback (`useful: true \| false`) or clear feedback (`reset: true`) for 1–50 Personal DB entries returned by `search_entries` or `semantic_search`, calibrating bounded `(0.85, 1.15)` importance modifiers. |
 
 ---
 
@@ -74,7 +75,7 @@ Statistics, cross-project insights, and analytics.
 
 | Tool                         | Description                                                                 |
 | ---------------------------- | --------------------------------------------------------------------------- |
-| `get_statistics`             | Get journal statistics and analytics (supports `workspace_id` filtering). |
+| `get_statistics`             | Get journal statistics and analytics (supports `workspace_id` filtering and returns recall `feedbackSummary`). |
 | `get_cross_project_insights` | Analyze patterns across all GitHub Projects tracked in journal entries (plus `cross_project_bridges`, `cross_session_bridges`, and `shared_tags` on Personal unscoped wildcard calls). |
 
 ---

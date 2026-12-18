@@ -59,6 +59,42 @@ addAgentInstructions(program,
 
 registerProjectCommands(program)
 
+const initCmd = program
+    .command('init')
+    .description('Configure Memory Journal MCP for an AI coding client (idempotent, backup-first)')
+withGroup(initCmd, 'Onboarding Options', (cmd: Command) => {
+    cmd
+        .option(
+            '--agent <client>',
+            'Target MCP client: antigravity, claude-code, cursor, codex, vscode, copilot, gemini, generic'
+        )
+        .option('--scope <scope>', 'Configuration scope: project or user (client-specific default)')
+        .option('--runner <runner>', 'Command runner: npx (default) or global')
+        .option('--tool-filter <filter>', 'Optional --tool-filter value (e.g. codemode, starter)')
+        .option('--db-path <path>', 'Optional explicit --db-path forwarded to the server entry')
+        .option('--config-path <path>', 'Explicit MCP configuration file path override')
+        .option('--register-project', 'Also register the current repository in memory-journal.config.json')
+        .option('--project-name <name>', 'Optional workspace name for --register-project (defaults to current folder name)')
+        .option('--project-number <number>', 'Optional numeric GitHub Project ID for --register-project')
+        .option('--dry-run', 'Preview target path and config snippet without writing files')
+        .option('--force', 'Update an existing memory-journal-mcp server entry (creates .bak backup first)')
+})
+addOutputOptions(initCmd)
+addCoreOptions(initCmd)
+addAgentInstructions(
+    initCmd,
+    `
+🤖 AI AGENT INSTRUCTIONS:
+- ALWAYS pass \`--agent <client>\` explicitly in non-interactive shells or when \`--json\` is set.
+- Preview changes safely first with \`--dry-run\`; existing entries are preserved unless \`--force\` is passed.`
+)
+initCmd.action(
+    withValidation(
+        () => import('./schemas.js').then((m) => m.initOptionsSchema),
+        lazyAction(async () => (await import('./commands/init.js')).initAction)
+    )
+)
+
 const execCmd = program
     .command('exec <file>')
     .description('Execute a Code Mode script locally without starting a server')

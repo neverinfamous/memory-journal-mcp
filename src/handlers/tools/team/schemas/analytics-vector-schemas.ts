@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
     ENTRY_TYPES,
+    FeedbackSummaryOutputSchema,
     relaxedNumber,
     coerceFiniteNumberString,
     coerceIntString,
@@ -100,6 +101,7 @@ export const TeamStatisticsOutputSchema = z
             })
             .optional(),
         relationshipBreakdown: z.record(z.string(), z.number()).optional(),
+        feedbackSummary: FeedbackSummaryOutputSchema.optional(),
         authors: z.array(z.object({ author: z.string(), count: z.number() })).optional(),
         warning: z.string().optional(),
         error: z.string().optional(),

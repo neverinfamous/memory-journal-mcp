@@ -38,8 +38,8 @@ export function toSnakeCaseKey(key: string): string {
 
 const FORBIDDEN_DYNAMIC_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
-const STRING_ID_KEYS = new Set([
-    'workspace_id', 'target_workspace_id', 'session_id', 'item_id', 'node_id', 'client_id',
+export const STRING_ID_KEYS: ReadonlySet<string> = new Set([
+    'workspace_id', 'target_workspace_id', 'session_id', 'query_id', 'item_id', 'node_id', 'client_id', 'model_id',
 ])
 const ARCH_DECISION_SET = new Set([
     'architecture', 'architecture_decision', 'architecture-decision',
@@ -162,10 +162,17 @@ const REL_STRIP_ALIAS_SET: ReadonlySet<string> = new Set([
     ...RELATIONSHIP_TYPE_KEYS.filter((k) => k !== 'relationType'),
 ])
 
+function hasAnyOwnKeyInSet(rec: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
+    for (const k in rec) {
+        if (Object.hasOwn(rec, k) && keys.has(k)) return true
+    }
+    return false
+}
+
 function normalizeRelationshipItemRecord(rel: unknown): unknown {
     if (!isRecord(rel)) return rel
     const hasCanonicalTarget = typeof rel['targetId'] === 'number'
-    const hasStripAlias = Array.from(REL_STRIP_ALIAS_SET).some((k) => k in rel)
+    const hasStripAlias = hasAnyOwnKeyInSet(rel, REL_STRIP_ALIAS_SET)
     if (hasCanonicalTarget && !hasStripAlias) return rel
     const healedRel: Record<string, unknown> = {}
     for (const k in rel) {

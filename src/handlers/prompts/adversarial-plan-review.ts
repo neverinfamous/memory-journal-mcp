@@ -115,7 +115,7 @@ function buildShiftLeftDesignGates(depth: ReviewDepth): string {
 
     const standardAndDeepGates = `${coreGates}
 - **Performance**:
-  - *Query plans & indexes*: Name target indexes, SARGable predicates, partial-index alignment, \`AS MATERIALIZED\` on multi-ref CTEs, post-\`LIMIT\` deferral of wide columns, bucketed \`IN (...)\` binds, deterministic tie-breakers, narrow projections (no \`SELECT *\` / full-row \`INSERT OR REPLACE\`), and \`EXPLAIN QUERY PLAN\` (pre/post-\`ANALYZE\`) checks.
+  - *Query plans & indexes*: Name target indexes (verifying \`JOIN\` order and \`WHERE\` table aliases actually probe new indexes), SARGable predicates, partial-index alignment, \`AS MATERIALIZED\` on multi-ref CTEs, post-\`LIMIT\` deferral of wide columns, bucketed \`IN (...)\` binds, deterministic tie-breakers, narrow projections (no \`SELECT *\` / full-row \`INSERT OR REPLACE\`), and \`EXPLAIN QUERY PLAN\` (pre/post-\`ANALYZE\`) checks.
   - *N+1 & async I/O*: Ban DB/vector/subprocess calls inside loops; batch upfront, defer heavy enrichment post-\`LIMIT\`, bound concurrent I/O, and ban sync \`fs.*Sync\`/\`execSync\` on async handlers (and paired \`existsSync\`+\`statSync\`).
   - *Hot paths, caches & bundles*: Hoist schemas/regexes/collators, preserve \`WeakMap\`/\`WeakSet\` identity across normalizers, avoid hot-path \`delete\` and duplicate \`JSON.stringify\`, and keep lightweight CLI/worker entrypoints free of heavy transitive imports.
 - **Maintainability & Completeness**:

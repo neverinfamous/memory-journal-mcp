@@ -22,6 +22,13 @@ const FALLBACK_VALUE_FLAGS = new Set([
     '--transport',
     '--host',
     '--port',
+    '--agent',
+    '--scope',
+    '--runner',
+    '--tool-filter',
+    '--db-path',
+    '--config-path',
+    '--project-name',
 ])
 
 const COMMIT_VALUE_FLAGS = [
@@ -62,6 +69,26 @@ export function addCommandValueFlags(cmd: Command, targetSet: Set<string>): void
     }
 }
 
+function addCommandOptionalValueFlags(cmd: Command, targetSet: Set<string>): void {
+    for (const opt of cmd.options) {
+        if (opt.optional && !opt.required) {
+            if (opt.short !== undefined) targetSet.add(opt.short)
+            if (opt.long !== undefined) targetSet.add(opt.long)
+        }
+    }
+}
+
+// [INVARIANT] Required-value options consume leading-dash values (e.g., `--tool-filter -github`),
+// whereas optional-value options leave a following `--flag` unconsumed for normalization.
+function nextTokenConsumedAsFlagValue(
+    nextTok: string | undefined,
+    isOptionalValueFlag: boolean
+): boolean {
+    if (nextTok === undefined) return false
+    if (isOptionalValueFlag && nextTok.startsWith('-')) return false
+    return true
+}
+
 /**
  * Determine whether a short flag or combined short-flag cluster (`-abc`) consumes the next argv token.
  * If a value-taking flag appears before the last character, the remainder of the token is its attached value.
@@ -80,27 +107,37 @@ export function shortClusterExpectsValue(arg: string, valueFlags: ReadonlySet<st
 export function collectValueTakingFlags(argv: readonly string[], rootProgram?: Command): Set<string> {
     if (rootProgram === undefined) return FALLBACK_VALUE_FLAGS
     const flags = new Set<string>()
+    const optionalFlags = new Set<string>()
     const defaultFlags = new Set<string>()
+    const defaultOptionalFlags = new Set<string>()
     let currentCmd: Command = rootProgram
     addCommandValueFlags(currentCmd, flags)
+    addCommandOptionalValueFlags(currentCmd, optionalFlags)
     const refreshDefaultFlags = (cmd: Command): void => {
         defaultFlags.clear()
+        defaultOptionalFlags.clear()
         const def = getDefaultSubcommand(cmd)
-        if (def !== undefined) addCommandValueFlags(def, defaultFlags)
+        if (def !== undefined) {
+            addCommandValueFlags(def, defaultFlags)
+            addCommandOptionalValueFlags(def, defaultOptionalFlags)
+        }
     }
     refreshDefaultFlags(currentCmd)
 
-    const combinedHasValueFlag = (tok: string): boolean => {
-        if (!/^-[^-]+$/.test(tok)) return false
+    const combinedHasValueFlag = (tok: string): { hasValue: boolean; optional: boolean } => {
+        if (!/^-[^-]+$/.test(tok)) return { hasValue: false, optional: false }
         for (let i = 1; i < tok.length; i++) {
             const ch = tok[i]
             if (ch === undefined) continue
             const shortFlag = `-${ch}`
             if (flags.has(shortFlag) || defaultFlags.has(shortFlag)) {
-                return i === tok.length - 1
+                return {
+                    hasValue: i === tok.length - 1,
+                    optional: optionalFlags.has(shortFlag) || defaultOptionalFlags.has(shortFlag),
+                }
             }
         }
-        return false
+        return { hasValue: false, optional: false }
     }
 
     let expectValue = false
@@ -113,15 +150,20 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
         }
         if (tok === '--') break
         if (tok.startsWith('-')) {
+            const nextTok = argv[i + 1]
             if (tok.startsWith('--')) {
                 const eqIdx = tok.indexOf('=')
                 const rawFlag = eqIdx === -1 ? tok : tok.slice(0, eqIdx)
                 const normFlag = rawFlag.replace(/_/g, '-')
                 if (eqIdx === -1 && (flags.has(normFlag) || defaultFlags.has(normFlag))) {
-                    expectValue = true
+                    const isOpt = optionalFlags.has(normFlag) || defaultOptionalFlags.has(normFlag)
+                    expectValue = nextTokenConsumedAsFlagValue(nextTok, isOpt)
                 }
-            } else if (combinedHasValueFlag(tok)) {
-                expectValue = true
+            } else {
+                const shortMatch = combinedHasValueFlag(tok)
+                if (shortMatch.hasValue) {
+                    expectValue = nextTokenConsumedAsFlagValue(nextTok, shortMatch.optional)
+                }
             }
             continue
         }
@@ -131,6 +173,7 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
         if (sub !== undefined) {
             currentCmd = sub
             addCommandValueFlags(currentCmd, flags)
+            addCommandOptionalValueFlags(currentCmd, optionalFlags)
             if (sub.name() === 'commit') {
                 for (const f of COMMIT_VALUE_FLAGS) flags.add(f)
             }
@@ -141,16 +184,48 @@ export function collectValueTakingFlags(argv: readonly string[], rootProgram?: C
     return flags
 }
 
+function collectOptionalFlagsForArgv(
+    argv: readonly string[],
+    rootProgram?: Command
+): Set<string> {
+    const optionalFlags = new Set<string>()
+    if (rootProgram === undefined) return optionalFlags
+    addCommandOptionalValueFlags(rootProgram, optionalFlags)
+    const def = getDefaultSubcommand(rootProgram)
+    if (def !== undefined) addCommandOptionalValueFlags(def, optionalFlags)
+    let currentCmd: Command = rootProgram
+    for (let i = 2; i < argv.length; i++) {
+        const tok = argv[i]
+        if (tok === undefined || tok === '--') break
+        if (tok.startsWith('-')) continue
+        const sub = currentCmd.commands.find(
+            (c) => c.name() === tok || c.aliases().includes(tok)
+        )
+        if (sub !== undefined) {
+            currentCmd = sub
+            addCommandOptionalValueFlags(currentCmd, optionalFlags)
+            const subDef = getDefaultSubcommand(currentCmd)
+            if (subDef !== undefined) addCommandOptionalValueFlags(subDef, optionalFlags)
+        }
+    }
+    return optionalFlags
+}
+
 function applyJsonHelpLongFlag(
     tok: string,
+    nextTok: string | undefined,
     valueFlags: ReadonlySet<string>,
+    optionalFlags: ReadonlySet<string>,
     current: boolean
 ): { next: boolean; expectValue: boolean } {
     const eqIdx = tok.indexOf('=')
     const rawFlag = eqIdx === -1 ? tok : tok.slice(0, eqIdx)
     const normFlag = rawFlag.replace(/_/g, '-')
     if (eqIdx === -1 && valueFlags.has(normFlag)) {
-        return { next: current, expectValue: true }
+        return {
+            next: current,
+            expectValue: nextTokenConsumedAsFlagValue(nextTok, optionalFlags.has(normFlag)),
+        }
     }
     if (normFlag === '--no-json') {
         return { next: false, expectValue: false }
@@ -165,6 +240,7 @@ function applyJsonHelpLongFlag(
 
 export function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Command): boolean {
     const valueFlags = collectValueTakingFlags(argv, rootProgram)
+    const optionalFlags = collectOptionalFlagsForArgv(argv, rootProgram)
     let isJsonHelp = false
     let expectValue = false
     for (let i = 2; i < argv.length; i++) {
@@ -172,11 +248,15 @@ export function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Comman
         if (tok === undefined) break
         if (expectValue) { expectValue = false; continue }
         if (tok === '--') break
+        const nextTok = argv[i + 1]
         if (!tok.startsWith('--')) {
-            if (shortClusterExpectsValue(tok, valueFlags)) expectValue = true
+            if (shortClusterExpectsValue(tok, valueFlags)) {
+                const lastShort = `-${tok.slice(-1)}`
+                expectValue = nextTokenConsumedAsFlagValue(nextTok, optionalFlags.has(lastShort))
+            }
             continue
         }
-        const updated = applyJsonHelpLongFlag(tok, valueFlags, isJsonHelp)
+        const updated = applyJsonHelpLongFlag(tok, nextTok, valueFlags, optionalFlags, isJsonHelp)
         isJsonHelp = updated.next
         expectValue = updated.expectValue
     }
@@ -186,6 +266,7 @@ export function resolveJsonHelpFlag(argv: readonly string[], rootProgram: Comman
 /** Auto-heal snake_case flag names to kebab-case while preserving flag values and post-'--' arguments. */
 export function normalizeCliArgv(argv: readonly string[], rootProgram?: Command): string[] {
     const valueFlags = collectValueTakingFlags(argv, rootProgram)
+    const optionalFlags = collectOptionalFlagsForArgv(argv, rootProgram)
     let pastDoubleDash = false
     let expectValue = false
     return argv.map((arg, idx) => {
@@ -199,17 +280,22 @@ export function normalizeCliArgv(argv: readonly string[], rootProgram?: Command)
             pastDoubleDash = true
             return arg
         }
+        const nextTok = argv[idx + 1]
         if (arg.startsWith('--')) {
             const eqIdx = arg.indexOf('=')
             const normalizedFlag =
                 eqIdx === -1 ? arg.replace(/_/g, '-') : arg.slice(0, eqIdx).replace(/_/g, '-')
             if (eqIdx === -1 && valueFlags.has(normalizedFlag)) {
-                expectValue = true
+                expectValue = nextTokenConsumedAsFlagValue(
+                    nextTok,
+                    optionalFlags.has(normalizedFlag)
+                )
             }
             return eqIdx === -1 ? normalizedFlag : normalizedFlag + arg.slice(eqIdx)
         }
         if (shortClusterExpectsValue(arg, valueFlags)) {
-            expectValue = true
+            const lastShort = `-${arg.slice(-1)}`
+            expectValue = nextTokenConsumedAsFlagValue(nextTok, optionalFlags.has(lastShort))
         }
         return arg
     })

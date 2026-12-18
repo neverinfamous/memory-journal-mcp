@@ -27,6 +27,7 @@ export const GROUP_EXAMPLES: Record<string, string[]> = {
         'mj.search.searchByDateRange({ start_date: "2026-03-01", end_date: "2026-03-11" })',
         'mj.search.semanticSearch({ query: "authentication patterns" })',
         'mj.search.semanticSearch({ entry_id: 42 })',
+        'mj.search.recordSearchFeedback({ entry_ids: [1, 2], useful: true, query_id: "a1b2c3d4e5f60718" })',
     ],
     analytics: [
         'mj.analytics.getStatistics()',
@@ -122,6 +123,8 @@ export const POSITIONAL_PARAM_MAP: Record<string, string | string[]> = {
     semanticSearch: 'query',
     crossTeamSearch: 'query',
     listDeletedEntries: 'limit',
+    recordSearchFeedback: ['entry_ids', 'useful'],
+    record_search_feedback: ['entry_ids', 'useful'],
 
     // Relationships
     linkEntries: ['from_entry_id', 'to_entry_id', 'relationship_type'],

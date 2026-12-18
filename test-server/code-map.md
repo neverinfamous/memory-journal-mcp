@@ -35,7 +35,7 @@ However, agents and developers must bridge into **WSL** (Linux) under the follow
 | **Modify Repo Map (`memory://repo-map/{+repo}`) or `admin repo-map` CLI** | Stateless `src/handlers/resources/repo-map/**` (omit `pin_session`), `resolveSafeSubpathAsync` + `readSmallRegularFileAsync` (`O_NOFOLLOW`, unconditional leaf `realpath`, prefix `lstat`, post-`realpath` secret-basename & restricted-dir checks), `git-files.ts` `.gitignore` filtering + `git-recency.ts` 60s LRU (`SCAN_CACHE_MAX_ENTRIES = 32`, zero negative caching), `64 KB`/top-6-H2 `code-map.md` section scanner, `repo-map-anchors.ts` `LIMIT <= 1000`, `admin repo-map --no-anchors` | `tests/handlers/repo-map*.test.ts`, `tests/cli/` |
 | **Modify `audit-trust` engine, `audit_runs`, `projectRegistry`, or CLI entrypoints** | Acyclic `src/handlers/tools/audit-trust*.ts` DAG (`0.25 + 0.55 + 0.20/N` scoring, `audit-trust-git-helpers.ts` zero-subprocess `.git/HEAD` + loose/packed-refs OID probe & `0`-run `git log` bypass, bounded `win32`-normalized LRU/inflight caches, `501`-commit rename-walking ancestry + `git ls-tree --full-tree` new-file guard, open-Critical `0.00` override, `7` `KNOWN_DOMAIN_AUDIT_SET` built-in domain slugs incl. `audit-trust-audit` & expanded `observability-audit`), `src/database/sqlite-adapter/audit-runs.ts` (Migrations `036`–`038`), `briefing/audit-section.ts` `ASSURANCE_CACHE` (`serializeAuditMatchersCacheKey`), pure 3-layer `ConfigManager` + 10-surface `ProjectRegistryEntry`, `audit-trust-env.ts` leaf isolation for `dist/cli/commands/audit-trust.js` (`--stdin-json` / `--record-stdin-json`), `tsup.config.ts` 6 CLI entrypoints, `DOCKER_README.md` (`< 25,000` UTF-8 bytes) & `skills/memory-journal-mcp/SKILL.md` | `tests/handlers/audit-trust.test.ts`, `tests/handlers/briefing-assurance-and-probe.test.ts`, `tests/handlers/modular-audit-system.test.ts`, `tests/handlers/onboard-audit-prompt.test.ts`, `tests/unit/dynamic-audit-invariants.test.ts`, `tests/server/bundled-skills.test.ts`, `pnpm run build` |
 | **Modify HTTP/SSE transport, OAuth, JSONL rotation, or observability** | `BoundedInMemoryEventStore` (`512` FIFO, no `getStreamIdForEventId`), `LegacySSEServerTransport` (`legacy: 'stateless'` vs `'reject'`, `2026-07-28` routing, `/mcp`↔`/messages` `400` guard), `runtime.networkTransport === true` `process.cwd()` suppression across Git/GitHub/Code Mode/fs, `createPinnedJwksFetch` SSRF guard, `AuditLogger` `.1`–`.5` `O_NOFOLLOW` JSONL rotation (`audit-file-helpers.ts`), `logs/agent-issues.jsonl` (`DISABLE_ISSUE_LOGGING` + `use_test_db: true` suppression; truncate only via `fs.truncateSync`), `17` Prometheus metric families (`src/observability/prometheus-formatter.ts`, `:9465`) | `tests/transports/`, `tests/auth/`, `tests/audit/`, `tests/observability/` |
-| **Touch 3-DB Triad (`Personal` / `Team` / `Test`), native/ML extensions, migrations, or `src/vendor/`** | Isolated `DB_PATH` (`DB_ENCRYPTION_KEY`), `TEAM_DB_PATH` (`TEAM_DB_ENCRYPTION_KEY`), and temp `use_test_db: true` (`better-sqlite3-multiple-ciphers`); `sqlite-vec` v1→v2 single-flight background rebuilds (`MAINTENANCE_MODE` fail-closed guard); lazy `@huggingface/transformers` ONNX loading kept out of lightweight CLI bundles; FTS5/trigram triggers; `inFlightPruneAdapters` `WeakSet` `CONFLICT` guard on `run_auto_prune`; immutable shipped migrations (`001`–`038`, add `039+`), `.immediate()` write tx, `wal_checkpoint(TRUNCATE)` (`busy === 0`), `from_entry_id != to_entry_id`, bucketed `IN (...)` (`<= 500` / `<= 240`), `AS MATERIALIZED` multi-ref CTEs, `UNION` anchor-prefix seeds; never hand-edit `src/vendor/` (`VENDOR.json`) | `EXPLAIN QUERY PLAN` pre/post-`ANALYZE`, `tests/database/`, `tests/vector/`, `pnpm run sync:vendor:drift` / `pnpm run test:vendor` |
+| **Touch 3-DB Triad (`Personal` / `Team` / `Test`), native/ML extensions, migrations, or `src/vendor/`** | Isolated `DB_PATH` (`DB_ENCRYPTION_KEY`), `TEAM_DB_PATH` (`TEAM_DB_ENCRYPTION_KEY`), and temp `use_test_db: true` (`better-sqlite3-multiple-ciphers`); `sqlite-vec` v1→v2 single-flight background rebuilds (`MAINTENANCE_MODE` fail-closed guard); lazy `@huggingface/transformers` ONNX loading kept out of lightweight CLI bundles; FTS5/trigram triggers; `inFlightPruneAdapters` `WeakSet` `CONFLICT` guard on `run_auto_prune`; immutable shipped migrations (`001`–`039`, add `040+`), `.immediate()` write tx, `wal_checkpoint(TRUNCATE)` (`busy === 0`), `from_entry_id != to_entry_id`, bucketed `IN (...)` (`<= 500` / `<= 240`), `AS MATERIALIZED` multi-ref CTEs, `UNION` anchor-prefix seeds; never hand-edit `src/vendor/` (`VENDOR.json`) | `EXPLAIN QUERY PLAN` pre/post-`ANALYZE`, `tests/database/`, `tests/vector/`, `pnpm run sync:vendor:drift` / `pnpm run test:vendor` |
 | **Add or modify a CLI subcommand (`src/cli/`)** | `src/cli/index.ts` (or `register-{admin,entry}-commands.ts`), `src/cli/schemas.ts`, `src/cli/lazy-action.ts`, `src/cli/program.ts` (`--json` help tree & `addAgentInstructions`), `tsup.config.ts` (if standalone entrypoint), worker bundle isolation (`dist/worker-script.js` must not import CLI handlers), `README.md` / `DOCKER_README.md` (`< 25,000` UTF-8 bytes) | `pnpm run build` → `tests/cli/` + `memory-journal-mcp <cmd> --help --json` |
 <!-- END: BLAST_RADIUS -->
 
@@ -62,7 +62,7 @@ src/
 │   ├── server-options-paths.ts           # Path-list and audit-log server option builders
 │   ├── server-options-scope.ts           # Workspace/project startup scope resolution helpers
 │   ├── server-options-parsers.ts         # Structured option parsers (project registry, team DBs, IO roots)
-│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-record.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
+│   └── commands/                         # CLI subcommand handlers (admin.ts, admin-repo-map.ts, analytics.ts, audit-trust.ts, audit-trust-env.ts, audit-trust-record.ts, cli-input-reader.ts, cli-output.ts, db-core.ts, db-helper.ts, entry.ts, entry-link-helpers.ts, entry-payload.ts, entry-payload-helpers.ts, entry-payload-parsers.ts, entry-update-action.ts, entry-update-helpers.ts, exec.ts, init.ts, init-clients.ts, init-toml.ts, io.ts, io-external-helpers.ts, project.ts, project-config-helper.ts, search.ts, serve.ts, visualize.ts)
 ├── index.ts                              # Barrel re-export for library consumers
 ├── version.ts                            # Version SSoT — reads package.json, exports VERSION
 │
@@ -124,7 +124,7 @@ src/
 │   └── tool-constants.ts           # Tool group & shortcut metadata constants
 │
 ├── utils/
-│   ├── annotations.ts                    # Centralized frozen tool annotation presets (all 115 MCP tools)
+│   ├── annotations.ts                    # Centralized frozen tool annotation presets (all 116 MCP tools)
 │   ├── config-manager.ts                 # Runtime configuration manager (hot-reload, event emitter, capability queries)
 │   ├── config-manager-deriver.ts         # Pure memoized ConfigState selector & zero-egress hidden-registry queries
 │   ├── config-manager-helpers.ts         # Public type/parser facade & reload compatibility adapters
@@ -254,8 +254,8 @@ src/
 │   │   ├── interfaces.ts                 # IDatabaseAdapter interface (database contract)
 │   │   ├── vector-and-admin-interfaces.ts # Vector, insight, graph & backup interface contracts
 │   │   └── DatabaseAdapterProxy.ts       # Adapter instrumentation/scoping proxy
-│   ├── migrations/                       # Versioned database migrations (001-038)
-│   │   ├── 001-init.ts ... 038-add-audit-runs-model.ts
+│   ├── migrations/                       # Versioned database migrations (001-039)
+│   │   ├── 001-init.ts ... 039-add-entry-feedback.ts
 │   │   ├── legacy-commit-normalization.ts # Legacy commit hash normalization helper
 │   │   ├── migration.ts                  # Migration interface contract
 │   │   ├── migration-list.ts             # Sequential migration chain array registry
@@ -327,9 +327,10 @@ src/
 │           │   └── fts-sanitizer.ts      # FTS5 query sanitization (injection prevention)
 │           ├── digest.ts                 # Digest computation queries (project activity, trends)
 │           ├── digest-schema.ts          # Zod schema and TypeScript interfaces for digest snapshots
+│           ├── feedback.ts               # STRICT entry_feedback CRUD, bounded (0.85, 1.15) importance multiplier & stats summary
 │           ├── fuzzy-matcher.ts          # Fallback fuzzy string matching (Levenshtein)
 │           ├── importance.ts             # Importance scoring algorithm
-│           ├── importance-stats-helpers.ts # Batched relationship & anchor importance stats helpers
+│           ├── importance-stats-helpers.ts # Batched relationship, anchor & feedback importance stats helpers
 │           ├── statistics.ts             # Journal statistics and analytics
 │           └── shared.ts                 # Shared entry query helpers (ENTRY_COLUMNS, rowToEntry, rowsToEntries)
 │
@@ -446,7 +447,8 @@ src/
     │   ├── git-schemas.ts                # Git History Zod input/output schemas
     │   ├── core/                         # Core tool group
     │   │   ├── index.ts                  # Barrel
-    │   │   ├── schemas.ts                # Core Zod input/output schemas (dual-schema: strict + MCP)
+    │   │   ├── schemas.ts                # Core mutation Zod input/output schemas (re-exports read-schemas.ts)
+    │   │   ├── read-schemas.ts           # Core read/query Zod input/output schemas (get_entry_by_id, get_recent_entries, get_entry_history, list_tags)
     │   │   ├── tools.ts                  # Core tool handlers (create_entry, get_entry_by_id, get_recent_entries, etc.)
     │   │   ├── create-entry-helpers.ts   # Payload construction, vector indexing & team-share helpers
     │   │   ├── batch-auto-link-helpers.ts # Batched auto-link heuristic helpers
@@ -456,7 +458,7 @@ src/
     │   │   ├── staleness-tools.ts        # mark_anchors_stale tool handler
     │   │   ├── dummy-healing.ts          # Dummy-tool healing facade
     │   │   └── dummy-healing/            # Fallback handlers for hallucinated tool names (index.ts, alias-catalog.ts, cached-tool-lookup.ts, directory-search.ts, entry-fallbacks.ts, fs-fallbacks.ts, fs-view-helpers.ts, mcp-fallbacks.ts, mcp-prompt-fallbacks.ts, regex-safety.ts)
-    │   ├── search/                       # Search tool group (index.ts, schemas.ts, helpers.ts, auto.ts, fts.ts, search-entries.ts, date-range-search.ts, semantic-search.ts, semantic-branch.ts, semantic-candidate-hydration.ts, semantic-search-helpers.ts, cross-team.ts, cross-team-schemas.ts, hybrid.ts, hybrid-branch.ts, merge-cursors.ts, result-enrichment.ts, team-search-access.ts, team-search-helpers.ts, misc-tools.ts)
+    │   ├── search/                       # Search tool group (index.ts, schemas.ts, helpers.ts, auto.ts, feedback.ts, fts.ts, search-entries.ts, date-range-search.ts, semantic-search.ts, semantic-branch.ts, semantic-candidate-hydration.ts, semantic-search-helpers.ts, cross-team.ts, cross-team-schemas.ts, hybrid.ts, hybrid-branch.ts, merge-cursors.ts, result-enrichment.ts, team-search-access.ts, team-search-helpers.ts, misc-tools.ts)
     │   ├── analytics.ts                  # Analytics tool group
     │   ├── analytics-schemas.ts          # Analytics Zod input/output schemas (dual-schema: strict + MCP)
     │   ├── relationships.ts              # Relationships tool group (link_entries, unlink_entries, visualize_relationships)
@@ -642,7 +644,7 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | **IO** | `export_entries`, `export_markdown`, `import_markdown`, `import_external` |
 | **Journal Core** | `create_entry`, `get_entry_by_id`, `get_recent_entries`, `get_entry_history`, `list_tags`, `test_simple`, `trigger_progress`, `test_error_handling`, `mark_anchors_stale` |
 | **Relationships** | `link_entries`, `unlink_entries`, `visualize_relationships` |
-| **Search** | `search_entries`, `search_by_date_range`, `semantic_search`, `get_vector_index_stats`, `list_deleted_entries`, `cross_team_search` |
+| **Search** | `search_entries`, `search_by_date_range`, `semantic_search`, `get_vector_index_stats`, `list_deleted_entries`, `cross_team_search`, `record_search_feedback` |
 | **Team** | `team_create_entry`, `team_get_entry_by_id`, `team_get_recent`, `team_list_tags`, `team_search`, `team_search_by_date_range`, `team_list_deleted_entries`, `team_update_entry`, `team_delete_entry`, `team_restore_entry`, `team_merge_tags`, `team_batch_create_entries`, `team_batch_update_entries`, `team_batch_delete_entries`, `team_get_statistics`, `team_get_cross_project_insights`, `team_get_collaboration_matrix`, `team_link_entries`, `team_unlink_entries`, `team_visualize_relationships`, `team_export_entries`, `team_export_markdown`, `team_import_markdown`, `team_import_external`, `team_backup`, `team_list_backups`, `team_semantic_search`, `team_get_vector_index_stats`, `team_rebuild_vector_index`, `team_add_to_vector_index`, `team_add_member`, `team_remove_member`, `team_update_member_role`, `team_list_members`, `team_get_member`, `team_add_author_alias`, `team_remove_author_alias`, `team_list_author_aliases`, `team_resolve_author`, `team_consolidate_authors` |
 <!-- END: TOOL_MAPPING -->
 
@@ -856,7 +858,7 @@ catch (error) {
 | Server instructions (agent prompt) | `src/constants/server-instructions.ts` | Filter-aware composable segments; `HELP_CONTENT` map + `generateStandardInstructions()` (`essential`, `detailed`, `full`, optional `enabledGroups`)                                                                                                                      |
 | Tool filter logic                  | `src/filtering/tool-filter.ts`         | Filter parser/evaluator functions (`parseToolFilter`, `filterTools`, `getEnabledGroups`, `ALWAYS_ENABLED_TOOLS`) — shortcuts, groups, tool-level whitelist/blacklist + instruction section gating                                                                                                                                             |
 | Tool group icon mapping            | `src/constants/icons.ts`               | Inline SVG data URIs per tool group (used in `tools/list` responses)                                                                                                                                                                                                      |
-| Tool annotation presets            | `src/utils/annotations.ts`             | Centralized frozen annotation presets (`readOnly`, `mutating`, `destructive`, `sensitive`, etc.) for all 115 MCP tools                                                                                                                                                  |
+| Tool annotation presets            | `src/utils/annotations.ts`             | Centralized frozen annotation presets (`readOnly`, `mutating`, `destructive`, `sensitive`, etc.) for all 116 MCP tools                                                                                                                                                  |
 | Resource annotation presets        | `src/utils/resource-annotations.ts`    | Centralized presets (`HIGH_PRIORITY`, `MEDIUM_PRIORITY`, `LOW_PRIORITY`, `ASSISTANT_FOCUSED`) + helpers (`withPriority`, `withAutoRead`, `withSessionInit`, `withCacheHints`)                                                                                                              |
 | Runtime metrics accumulator        | `src/observability/metrics.ts`         | `MetricsAccumulator` instance on `ServerRuntime.metrics` — per-tool call counts, error counts, total/avg duration, input/output token estimates, latency percentiles (p50/p95/p99); exposes `getSummary()`, `getTokenBreakdown()`, `getSystemMetrics()`, `getUserBreakdown()`, `getLatencySummary()` |
 | Audit logger                       | `src/audit/audit-logger.ts`            | `AuditLogger` (async-buffered JSONL, 50-entry HWM, 100ms auto-flush, 10 MB rotation, 5 archives, configurable arg redaction via `AUDIT_REDACT`, stderr mode via `--audit-log stderr`) with graceful `close()` lifecycle and `recent()` streaming tail-read (64KB window) |
@@ -975,7 +977,7 @@ The E2E test `tests/e2e/zod-sweep.spec.ts` calls every tool with `{}` and assert
 | File / Directory                                       | Purpose                                                                                                                                              |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `test-server/README.md`                                | Agent testing orchestration doc                                                                                                                      |
-| `test-server/tool-reference.md`                        | Categorized 115-tool inventory                                                                                                                       |
+| `test-server/tool-reference.md`                        | Categorized 116-tool inventory                                                                                                                       |
 | `test-server/code-map.md`                              | This file — agent-optimized codebase navigation                                                                                                      |
 | `test-server/test-preflight.md`                        | Pre-test verification checklist                                                                                                                      |
 | `test-server/standard/`                                | Deterministic Direct MCP test track (66 modular `test-*.md` files / 69 `.md` total incl. `coordinator-workflow.md`)                                  |

@@ -8,6 +8,11 @@ import {
     computeBreakdownScore,
     loadImportanceStats,
 } from './importance-stats-helpers.js'
+import {
+    buildFeedbackMultiplierSql,
+    computeFeedbackMultiplier,
+    hydrateFeedbackDetailFromRow,
+} from './feedback.js'
 import { normalizeSqliteUtcTimestamp } from '../../../handlers/tools/git-staleness-noise.js'
 
 export const IMPORTANCE_WEIGHTS = {
@@ -141,21 +146,24 @@ export function buildScopedFtsImportanceCte(
 /**
  * Build an inline SQL expression that computes importance score per row.
  * Expects the entry table aliased as `e`, a LEFT JOIN on `rel_stats` aliased as `rs`,
- * and a LEFT JOIN on `anchor_stats` aliased as `ans`.
+ * a LEFT JOIN on `anchor_stats` aliased as `ans`, and a LEFT JOIN on `entry_feedback` aliased as `ef`.
  */
 export function buildImportanceSqlExpression(): string {
     const w = IMPORTANCE_WEIGHTS
-    // [INVARIANT] Round to 2 decimals in SQL so `ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC`
-    // matches `rowsToEntries` / `mergeMultipleSources` JS rounding and never duplicates/skips rows across OFFSET pages.
+    // [INVARIANT] Round to 2 decimals in SQL with `(anchor * trust * feedback)` grouped identically to JS so
+    // `ORDER BY importanceScore DESC, e.timestamp DESC, e.id DESC` never duplicates/skips rows across OFFSET pages.
     return `ROUND((
     (
         MAX(COALESCE(e.impact_score, 0.0), CASE WHEN e.significance_type IS NOT NULL THEN ${String(SIGNIFICANCE_TYPE_BASELINE)} ELSE 0.0 END) * ${String(w.significance)}
         + MIN(COALESCE(rs.rel_count, 0) * 1.0 / ${String(MAX_RELATIONSHIP_SCORE_AT)}, 1.0) * ${String(w.relationships)}
         + MIN(COALESCE(rs.causal_count, 0) * 1.0 / ${String(MAX_CAUSAL_SCORE_AT)}, 1.0) * ${String(w.causal)}
         + MIN(1.0, MAX(0.0, 1.0 - (julianday('now') - julianday(e.timestamp)) / ${String(RECENCY_WINDOW_DAYS)}.0)) * ${String(w.recency)}
-    ) 
-    * CASE COALESCE(ans.worst_status_rank, 3) WHEN 1 THEN 0.1 WHEN 2 THEN 0.8 ELSE 1.0 END
-    * MAX(0.1, 0.65 + 1.15 * COALESCE(e.trust_score, ${String(DEFAULT_TRUST_BASELINE)}) + CASE e.validation_status WHEN 'failed' THEN -0.55 ELSE 0.0 END)
+    )
+    * (
+        CASE COALESCE(ans.worst_status_rank, 3) WHEN 1 THEN 0.1 WHEN 2 THEN 0.8 ELSE 1.0 END
+        * MAX(0.1, 0.65 + 1.15 * COALESCE(e.trust_score, ${String(DEFAULT_TRUST_BASELINE)}) + CASE e.validation_status WHEN 'failed' THEN -0.55 ELSE 0.0 END)
+        * ${buildFeedbackMultiplierSql('ef')}
+    )
   ), 2)`
 }
 
@@ -168,6 +176,8 @@ function computeImportanceBreakdownAndScore(params: {
     relCount: number
     causalCount: number
     worstStatusRank: number
+    usefulCount: number
+    notUsefulCount: number
     nowMs: number
 }): ImportanceResult {
     const round2 = (n: number): number => Math.round(n * 100) / 100
@@ -192,7 +202,9 @@ function computeImportanceBreakdownAndScore(params: {
         0.1,
         0.65 + 1.15 * (params.trustScore ?? DEFAULT_TRUST_BASELINE) + validationPenalty
     )
-    const totalModifier = anchorMultiplier * trustMultiplier
+    const trustAnchorModifier = anchorMultiplier * trustMultiplier
+    const feedbackMultiplier = computeFeedbackMultiplier(params.usefulCount, params.notUsefulCount)
+    const totalModifier = trustAnchorModifier * feedbackMultiplier
 
     const w = IMPORTANCE_WEIGHTS
     const breakdown: ImportanceBreakdown = {
@@ -200,7 +212,8 @@ function computeImportanceBreakdownAndScore(params: {
         relationships: round2(relationshipsRaw * w.relationships),
         causal: round2(causalRaw * w.causal),
         recency: round2(recencyRaw * w.recency),
-        trustModifier: round2(totalModifier),
+        trustModifier: round2(trustAnchorModifier),
+        feedbackModifier: round2(feedbackMultiplier),
     }
 
     const baseScore =
@@ -230,6 +243,11 @@ export function calculateImportance(
         m.timestamp,
         COALESCE(rel.rel_count, 0) AS rel_count,
         COALESCE(rel.causal_count, 0) AS causal_count,
+        COALESCE(ef.useful_count, 0) AS useful_count,
+        COALESCE(ef.not_useful_count, 0) AS not_useful_count,
+        ef.entry_id AS fb_entry_id,
+        ef.last_query_id AS fb_last_query_id,
+        ef.last_feedback_at AS fb_last_feedback_at,
         (SELECT MIN(
             CASE status
                 WHEN 'invalidated' THEN 1
@@ -254,6 +272,7 @@ export function calculateImportance(
             WHERE r.to_entry_id = ? AND r.from_entry_id != ?
         )
     ) rel ON 1 = 1
+    LEFT JOIN entry_feedback ef ON ef.entry_id = m.id
     WHERE m.id = ? AND m.deleted_at IS NULL${scoped ? ' AND m.workspace_id = ?' : ''}`)
 
     const params = scoped
@@ -263,7 +282,7 @@ export function calculateImportance(
 
     if (!row) return null
 
-    return computeImportanceBreakdownAndScore({
+    const computed = computeImportanceBreakdownAndScore({
         impactScore: typeof row['impactScore'] === 'number' ? row['impactScore'] : 0.0,
         significanceType:
             typeof row['significanceType'] === 'string' ? row['significanceType'] : null,
@@ -275,13 +294,16 @@ export function calculateImportance(
         relCount: typeof row['rel_count'] === 'number' ? row['rel_count'] : 0,
         causalCount: typeof row['causal_count'] === 'number' ? row['causal_count'] : 0,
         worstStatusRank: typeof row['worst_status_rank'] === 'number' ? row['worst_status_rank'] : 3,
+        usefulCount: typeof row['useful_count'] === 'number' ? row['useful_count'] : 0,
+        notUsefulCount: typeof row['not_useful_count'] === 'number' ? row['not_useful_count'] : 0,
         nowMs: Date.now(),
     })
+    return { ...computed, feedback: hydrateFeedbackDetailFromRow(row) }
 }
 
 /**
  * Batch-attaches rounded importanceScore values directly onto an array of hydrated JournalEntry objects.
- * Uses only 2 bucketed SQL query sets (relationships + entry_anchors) for all entries.
+ * Uses 3 bucketed SQL query sets (`relationships`, `entry_anchors`, and `entry_feedback`) via `loadImportanceStats`.
  */
 export function attachImportanceScoresToEntries(
     context: EntriesSharedContext,

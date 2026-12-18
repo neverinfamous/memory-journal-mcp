@@ -89,6 +89,8 @@ const CORE_MUTATING_LEADING_VERBS = [
     'insert',
     'drop',
     'purge',
+    'record',
+    'rate',
 ]
 
 /** Leading verb of a dotted/underscored Code Mode method (e.g. `mj.core.setStatus` -> `set`). */

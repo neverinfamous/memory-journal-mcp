@@ -2816,5 +2816,50 @@ return { success: true, projectId };
                 relationType: 'implements',
             })
         })
+
+        it('SP1: preserves string-typed *_id tool schema fields against numeric coercion on all-digit values', async () => {
+            const { z } = await import('zod')
+            const { getTools } = await import('../src/handlers/tools/index.js')
+            const { convertKeysToSnakeCase } = await import('../src/codemode/api/key-normalizer.js')
+            const dummyContext = {
+                db: {} as import('../src/database/core/interfaces.js').IDatabaseAdapter,
+            }
+            const registeredTools = getTools(dummyContext)
+            const checkedKeys = new Set<string>()
+
+            for (const tool of registeredTools) {
+                if (!(tool.inputSchema instanceof z.ZodType)) continue
+                const jsonSchema = z.toJSONSchema(tool.inputSchema, { unrepresentable: 'any' }) as {
+                    properties?: Record<string, { type?: string | string[] }>
+                }
+                const props = jsonSchema.properties ?? {}
+                for (const [propName, propDef] of Object.entries(props)) {
+                    if (!propName.endsWith('_id')) continue
+                    const propType = propDef.type
+                    const isPureString =
+                        propType === 'string' ||
+                        (Array.isArray(propType) &&
+                            propType.includes('string') &&
+                            !propType.includes('number') &&
+                            !propType.includes('integer'))
+                    if (!isPureString) continue
+
+                    checkedKeys.add(propName)
+                    const camelKey = propName.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+                    const allDigitHex = '1234567890123456'
+
+                    const snakeOut = convertKeysToSnakeCase({ [propName]: allDigitHex }, tool.name)
+                    expect(typeof snakeOut[propName]).toBe('string')
+                    expect(snakeOut[propName]).toBe(allDigitHex)
+
+                    const camelOut = convertKeysToSnakeCase({ [camelKey]: allDigitHex }, tool.name)
+                    expect(typeof camelOut[propName]).toBe('string')
+                    expect(camelOut[propName]).toBe(allDigitHex)
+                }
+            }
+
+            expect(checkedKeys.has('query_id')).toBe(true)
+            expect(checkedKeys.has('workspace_id')).toBe(true)
+        })
     })
 })

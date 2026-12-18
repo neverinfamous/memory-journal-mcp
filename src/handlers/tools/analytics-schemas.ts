@@ -5,6 +5,7 @@
 import { z } from 'zod'
 import {
     DATE_FORMAT_MESSAGE,
+    FeedbackSummaryOutputSchema,
     isValidCalendarDate,
     TagOutputSchema,
     coerceIntString,
@@ -63,6 +64,7 @@ export const StatisticsOutputSchema = z
             })
             .optional(),
         relationshipBreakdown: z.record(z.string(), z.number()).optional(),
+        feedbackSummary: FeedbackSummaryOutputSchema.optional(),
         dateRange: z
             .object({
                 startDate: z.string(),

@@ -220,6 +220,7 @@ function computeTopImportance(db: Database, s: DigestScope): TopImportanceEntry[
             ${fromClause}
             LEFT JOIN rel_stats rs ON e.id = rs.entry_id
             LEFT JOIN anchor_stats ans ON e.id = ans.entry_id
+            LEFT JOIN entry_feedback ef ON e.id = ef.entry_id
             ${whereClause}
             ORDER BY importance_score DESC, e.id DESC LIMIT ?
         )

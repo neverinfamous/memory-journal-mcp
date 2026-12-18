@@ -1,7 +1,7 @@
 {
   "coverage": {
-    "totalTools": 115,
-    "testedTools": 115,
+    "totalTools": 116,
+    "testedTools": 116,
     "missingTools": 0,
     "percentage": "100.00%"
   },
@@ -602,6 +602,11 @@
       "test-git.md",
       "test-tool-group-git-part3.md",
       "test-usability-git-audit-trust.md"
+    ],
+    "record_search_feedback": [
+      "test-cm-search-part-2.md",
+      "test-tool-group-search-part2.md",
+      "test-usability-search-core-part2.md"
     ],
     "register_project": [
       "test-cm-admin-projects.md",

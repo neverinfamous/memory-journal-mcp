@@ -144,7 +144,7 @@ function buildSearchSqlParts(
     const ctePrefix = cteSegments.length > 0 ? `WITH ${cteSegments.join(',\n')},` : ''
     const statsJoinCol = useMaterializedFtsOuter ? 'e.entry_id' : 'e.id'
     const joinClause = needsImportance
-        ? `LEFT JOIN rel_stats rs ON ${statsJoinCol} = rs.entry_id LEFT JOIN anchor_stats ans ON ${statsJoinCol} = ans.entry_id`
+        ? `LEFT JOIN rel_stats rs ON ${statsJoinCol} = rs.entry_id LEFT JOIN anchor_stats ans ON ${statsJoinCol} = ans.entry_id LEFT JOIN entry_feedback ef ON ${statsJoinCol} = ef.entry_id`
         : ''
     const fromClause = selectSearchFromClause(
         useMaterializedFtsOuter, useFts, ftsTable, needsImportance, hasWsCte, anchorSeedCteSql, tagSeedCteSql, joinClause

@@ -48,4 +48,16 @@ describe('Session Briefing Audit Round 9 — Doc & Code-Map Parity', () => {
         expect(readme).toContain('`TEST_DB_PATH`')
         expect(readme).toContain('`TEST_TEAM_DB_PATH`')
     })
+
+    it('CP1: test-server/code-map.md tool-count prose matches canonical TOOL_GROUPS inventory', async () => {
+        const { TOOL_GROUPS } = await import('../../src/filtering/tool-constants.js')
+        const canonicalCount = Object.values(TOOL_GROUPS).flat().length
+        const codeMap = fs.readFileSync(path.join(REPO_ROOT, 'test-server/code-map.md'), 'utf8')
+        for (const match of codeMap.matchAll(/\b(\d+)\s+MCP\s+tools\b/g)) {
+            expect(Number(match[1])).toBe(canonicalCount)
+        }
+        for (const match of codeMap.matchAll(/\b(\d+)-tool\s+inventory\b/g)) {
+            expect(Number(match[1])).toBe(canonicalCount)
+        }
+    })
 })

@@ -2,6 +2,9 @@ import type {
     JournalEntry,
     EntryType,
     ImportanceResult,
+    EntryFeedbackDetail,
+    RecordEntryFeedbackInput,
+    RecordEntryFeedbackResult,
     EntryRevision,
     AnchorStatus,
     Anchor,
@@ -422,5 +425,13 @@ export class DatabaseAdapter extends AdapterDelegates implements IDatabaseAdapte
 
     getLatestEntryPerProject(): Map<string, { id: number; timestamp: string; entryType: string }> {
         return this.entriesMgr.getLatestEntryPerProject()
+    }
+
+    recordEntryFeedback(input: RecordEntryFeedbackInput): RecordEntryFeedbackResult {
+        return this.entriesMgr.recordEntryFeedback(input)
+    }
+
+    getEntryFeedback(entryId: number, workspaceId?: string): EntryFeedbackDetail | null {
+        return this.entriesMgr.getEntryFeedback(entryId, workspaceId)
     }
 }

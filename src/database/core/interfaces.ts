@@ -9,6 +9,9 @@ import type {
     EntryType,
     RelationshipType,
     ImportanceResult,
+    EntryFeedbackDetail,
+    RecordEntryFeedbackInput,
+    RecordEntryFeedbackResult,
     EntryRevision,
     AnchorStatus,
     Anchor,
@@ -147,6 +150,8 @@ export interface IDatabaseAdapter
         workspaceId?: string
     ): Map<number, { entry: JournalEntry; importance: ImportanceResult }>
     calculateImportance(entryId: number, workspaceId?: string): ImportanceResult | null
+    recordEntryFeedback?(input: RecordEntryFeedbackInput): RecordEntryFeedbackResult
+    getEntryFeedback?(entryId: number, workspaceId?: string): EntryFeedbackDetail | null
     getRecentEntries(
         limit?: number,
         isPersonal?: boolean,

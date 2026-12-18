@@ -17,6 +17,20 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
     return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function sameSlotValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        const ai: unknown = a[i]
+        const bi: unknown = b[i]
+        if ((typeof ai === 'object' && ai !== null) || (typeof bi === 'object' && bi !== null)) {
+            return false
+        }
+        if (!Object.is(ai, bi)) return false
+    }
+    return true
+}
+
 function toSnakeKey(key: string): string {
     if (!UPPERCASE_RE.test(key)) return key
     const cached = SNAKE_KEY_CACHE.get(key)
@@ -57,7 +71,7 @@ function buildAliasConflictIndex(obj: Record<string, unknown>): AliasConflictInd
             const entry = slotValues.get(snake)
             if (entry === undefined) {
                 slotValues.set(snake, { first: rv, conflict: false })
-            } else if (!Object.is(entry.first, rv)) {
+            } else if (!sameSlotValue(entry.first, rv)) {
                 entry.conflict = true
             }
         }
@@ -105,6 +119,8 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['max_count', ['max_count', 'maxCount']],
     ['tech_debt_audit', ['tech_debt_audit', 'techDebtAudit']],
     ['entry_id', ['entry_id', 'entryId']],
+    ['entry_ids', ['entry_ids', 'entryIds']],
+    ['query_id', ['query_id', 'queryId']],
     ['include_invalidated', ['include_invalidated', 'includeInvalidated']],
     ['include_downstream_impact', ['include_downstream_impact', 'includeDownstreamImpact']],
     ['max_content_bytes', ['max_content_bytes', 'maxContentBytes']],
@@ -163,8 +179,8 @@ function preserveCamelSnakeAliasConflict(
     } else if (!hasDefinedPrimary && newObj[primary] === undefined) {
         newObj[primary] = normalizedVal
     } else if (
-        !(hasDefinedPrimary && Object.is(v, obj[primary])) &&
-        (newObj[secondary] === undefined || !Object.is(v, newObj[primary]))
+        !(hasDefinedPrimary && sameSlotValue(v, obj[primary])) &&
+        (newObj[secondary] === undefined || !sameSlotValue(v, newObj[primary]))
     ) {
         newObj[secondary] = normalizedVal
     }

@@ -36,6 +36,7 @@ import { Migration035CanonicalizeRelationshipsAndCoveringIndexes } from './035-c
 import { Migration036AddAuditRuns } from './036-add-audit-runs.js'
 import { Migration037AddAuditRunsEntryIdIndex } from './037-add-audit-runs-entry-id-index.js'
 import { Migration038AddAuditRunsModel } from './038-add-audit-runs-model.js'
+import { Migration039AddEntryFeedback } from './039-add-entry-feedback.js'
 import type { Migration } from './migration.js'
 
 export const MIGRATIONS: Migration[] = [
@@ -77,4 +78,5 @@ export const MIGRATIONS: Migration[] = [
     Migration036AddAuditRuns,
     Migration037AddAuditRunsEntryIdIndex,
     Migration038AddAuditRunsModel,
+    Migration039AddEntryFeedback,
 ]
