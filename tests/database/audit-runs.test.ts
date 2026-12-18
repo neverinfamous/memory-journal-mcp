@@ -281,6 +281,7 @@ describe('Phase 1 — audit_runs ledger, audit_profile surfaces, and calibrated 
                      FROM memory_journal e
                      LEFT JOIN rel_stats rs ON rs.entry_id = e.id
                      LEFT JOIN anchor_stats ans ON ans.entry_id = e.id
+                     LEFT JOIN entry_feedback ef ON ef.entry_id = e.id
                      WHERE e.workspace_id = ? AND e.deleted_at IS NULL`
                 )
                 .all('ws-parity', 'ws-parity')

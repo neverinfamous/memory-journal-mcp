@@ -19,7 +19,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(36) // 1 to 6, plus 8 through 19, 21 through 38 (7 and 20 are team-only)
+        expect(applied.length).toBe(37) // 1 to 6, plus 8 through 19, 21 through 39 (7 and 20 are team-only)
         expect(applied[0].version).toBe(1)
         expect(applied[0].name).toBe('001-init')
         expect(applied[12].version).toBe(14)
@@ -109,7 +109,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(38)
+        expect(applied.length).toBe(39)
         expect(applied[6].version).toBe(7)
         expect(applied[6].name).toBe('007-add-team-author')
         expect(applied[19].name).toBe('020-add-team-origin-personal-id')
@@ -216,7 +216,7 @@ describe('Database Migration Framework', () => {
             name: string
         }[]
 
-        expect(applied.length).toBe(36)
+        expect(applied.length).toBe(37)
         expect(applied[0].version).toBe(1)
         expect(applied[1].version).toBe(2)
         expect(applied[2].version).toBe(3) // applied in run
@@ -255,8 +255,8 @@ describe('Database Migration Framework', () => {
             c: number
         }).c
 
-        expect(count1).toBe(36)
-        expect(count2).toBe(36)
+        expect(count1).toBe(37)
+        expect(count2).toBe(37)
 
         // Verify Migration 028 partial covering indexes are selected by SQLite query planner
         const blockerPlan = db

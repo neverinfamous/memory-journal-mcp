@@ -257,9 +257,9 @@ describe('Pass 52 Adversarial Code-Quality Regressions', () => {
     })
 
     it('L4: isFilterEffectivelyReadOnly evaluates codemode include/exclude rules sequentially', () => {
-        const reEnabled = parseToolFilter('search,-codemode,+codemode')
+        const reEnabled = parseToolFilter('search,-record_search_feedback,-codemode,+codemode')
         expect(isFilterEffectivelyReadOnly(reEnabled)).toBe(false)
-        const excludedAfter = parseToolFilter('search,+codemode,-codemode')
+        const excludedAfter = parseToolFilter('search,-record_search_feedback,+codemode,-codemode')
         expect(isFilterEffectivelyReadOnly(excludedAfter)).toBe(true)
     })
 

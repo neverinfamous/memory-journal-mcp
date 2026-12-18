@@ -6,7 +6,6 @@ import type { Command } from 'commander'
 import type { z } from 'zod'
 import { scrubAuditArgs } from '../../audit/audit-arg-scrubber.js'
 import { ValidationError } from '../../types/errors.js'
-import { sanitizeErrorForLogging } from '../../utils/security-utils.js'
 import {
     assertSafeConfigWriteTargetSync,
     readSafeRegularConfigTextSync,
@@ -288,7 +287,7 @@ function buildInitExecutionResult(params: {
         : []
     const scrubbedSnippet =
         typeof params.snippet === 'string'
-            ? sanitizeErrorForLogging(params.snippet)
+            ? formatCliError(params.snippet)
             : (scrubAuditArgs(params.snippet) ?? params.snippet)
 
     return {
