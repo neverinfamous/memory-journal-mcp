@@ -125,13 +125,15 @@ export function scanSlashHeaderComments(
         if (trimmed.startsWith('/*')) {
             const blockStartInBody = body.indexOf('/*', step.start)
             const closeInBody = body.indexOf('*/', blockStartInBody + 2)
-            const innerStart =
-                blockStartInBody + (body.startsWith(blockOpener, blockStartInBody) ? 3 : 2)
+            const isDocBlock =
+                body.startsWith(blockOpener, blockStartInBody) &&
+                (closeInBody === -1 || closeInBody >= blockStartInBody + blockOpener.length)
+            const innerStart = blockStartInBody + (isDocBlock ? blockOpener.length : 2)
             const commentSlice =
                 closeInBody === -1 ? body.slice(innerStart) : body.slice(innerStart, closeInBody)
             const intent = extractIntentTag(commentSlice, sanitize)
             if (intent !== null) return { intent, firstBlockBody, firstInnerLineDoc }
-            if (firstBlockBody === null && body.startsWith(blockOpener, blockStartInBody)) {
+            if (firstBlockBody === null && isDocBlock) {
                 firstBlockBody = commentSlice
             }
             if (closeInBody === -1) break

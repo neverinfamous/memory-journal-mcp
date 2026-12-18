@@ -44,14 +44,18 @@ async function withScanSlot<T>(budget: WalkBudget, fn: () => Promise<T>): Promis
         await new Promise<void>((resolve) => {
             budget.waiters.push(resolve)
         })
+    } else {
+        budget.activeReaddirs += 1
     }
-    budget.activeReaddirs += 1
     try {
         return await fn()
     } finally {
-        budget.activeReaddirs -= 1
         const next = budget.waiters.shift()
-        if (next !== undefined) next()
+        if (next !== undefined) {
+            next()
+        } else {
+            budget.activeReaddirs -= 1
+        }
     }
 }
 
