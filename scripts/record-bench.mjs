@@ -40,25 +40,30 @@ function roundNum(val, decimals) {
 
 function extractBenchmarks(rawJson) {
   const parsed = JSON.parse(rawJson);
-  if (parsed === null || typeof parsed !== 'object' || !('files' in parsed) || !Array.isArray(parsed.files)) {
-    throw new Error('Unexpected Vitest benchmark JSON structure (missing files array).');
+  if (parsed === null || typeof parsed !== 'object' || !('testResults' in parsed) || !Array.isArray(parsed.testResults)) {
+    throw new Error('Unexpected Vitest JSON structure (missing testResults array).');
   }
   const out = Object.create(null);
-  for (const file of parsed.files) {
+  for (const file of parsed.testResults) {
     if (file === null || typeof file !== 'object') continue;
-    const filepath = typeof file.filepath === 'string' ? path.basename(file.filepath) : 'unknown';
-    const groups = Array.isArray(file.groups) ? file.groups : [];
-    for (const group of groups) {
-      if (group === null || typeof group !== 'object') continue;
-      const groupName = typeof group.fullName === 'string' ? group.fullName : 'default';
-      const benchmarks = Array.isArray(group.benchmarks) ? group.benchmarks : [];
-      for (const b of benchmarks) {
-        if (b === null || typeof b !== 'object' || typeof b.name !== 'string') continue;
-        const hz = roundNum(b.hz, 2);
-        const medianMs = roundNum(b.median ?? b.mean, 4);
-        const rme = roundNum(b.rme, 2);
-        if (hz === null || medianMs === null) continue;
-        out[`${filepath} :: ${groupName} :: ${b.name}`] = { hz, medianMs, rme: rme ?? 0 };
+    const filepath = typeof file.name === 'string' ? path.basename(file.name) : 'unknown';
+    const assertions = Array.isArray(file.assertionResults) ? file.assertionResults : [];
+    for (const ar of assertions) {
+      if (ar === null || typeof ar !== 'object') continue;
+      const groupName = typeof ar.fullName === 'string' && ar.fullName.length > 0
+        ? ar.fullName
+        : (typeof ar.title === 'string' ? ar.title : 'default');
+      const benchmarks = Array.isArray(ar.benchmarks) ? ar.benchmarks : [];
+      for (const bm of benchmarks) {
+        if (bm === null || typeof bm !== 'object' || !Array.isArray(bm.tasks)) continue;
+        for (const task of bm.tasks) {
+          if (task === null || typeof task !== 'object' || typeof task.name !== 'string') continue;
+          const hz = roundNum(task.throughput?.mean, 2);
+          const meanMs = roundNum(task.latency?.mean, 4);
+          const rme = roundNum(task.latency?.rme, 2);
+          if (hz === null || meanMs === null) continue;
+          out[`${filepath} :: ${groupName} :: ${task.name}`] = { hz, meanMs, rme: rme ?? 0 };
+        }
       }
     }
   }
@@ -121,7 +126,7 @@ function main() {
   try {
     const res = spawnSync(
       process.execPath,
-      [VITEST_BIN, 'bench', '--run', '--no-file-parallelism', '--outputJson', tmpJsonPath, ...positionals],
+      [VITEST_BIN, 'bench', '--run', '--no-file-parallelism', '--reporter=default', '--reporter=json', `--outputFile.json=${tmpJsonPath}`, ...positionals],
       { cwd: REPO_ROOT, stdio: 'inherit', windowsHide: true },
     );
     if (res.error !== undefined) throw res.error;
