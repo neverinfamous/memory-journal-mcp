@@ -209,6 +209,14 @@ export function checkToolSpecificRpcBounds(
     if (toolName === 'update_configuration' || DB_WIDE_BACKUP_TOOL_NAMES.has(toolName)) {
         return validationErrResult(`Tool '${toolName}' is not allowed inside a scope-narrowed nested executeCode call.`)
     }
+    if (effectivePinnedWs !== undefined || pinnedProj !== undefined) {
+        for (const k in rec) {
+            if (!Object.hasOwn(rec, k)) continue
+            if (k.replace(/_/g, '').toLowerCase() === 'crossworkspaceonly' && rec[k] === true) {
+                return validationErrResult(`${k} cannot be true inside a scope-narrowed nested executeCode call.`)
+            }
+        }
+    }
     if (PROJECT_ADMIN_TOOL_NAMES.has(toolName)) {
         const keys =
             toolName === 'get_project'

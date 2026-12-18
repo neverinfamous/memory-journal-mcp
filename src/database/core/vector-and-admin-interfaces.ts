@@ -23,6 +23,38 @@ export interface SearchVectorsOptions {
     projectNumber?: number | undefined
 }
 
+export interface CrossProjectBridgeSampleEdge {
+    from_entry_id: number
+    from_workspace: string
+    to_entry_id: number
+    to_workspace: string
+    relationship_type: string
+    created_at: string
+}
+
+export interface CrossProjectBridgeSummary {
+    from_workspace: string
+    to_workspace: string
+    edge_count: number
+    relationship_types: Record<string, number>
+    sample_edges: CrossProjectBridgeSampleEdge[]
+}
+
+export interface CrossSessionBridgeSummary {
+    from_workspace: string
+    to_workspace: string
+    shared_session_count: number
+    entry_count: number
+    last_shared_date: string
+}
+
+export interface SharedCrossProjectTagSummary {
+    name: string
+    project_count: number
+    total_entries: number
+    projects: number[]
+}
+
 export interface CrossProjectInsightsOptions {
     startDate?: string | undefined
     endDate?: string | undefined
@@ -30,11 +62,15 @@ export interface CrossProjectInsightsOptions {
     inactiveThresholdDays: number
     workspaceId?: string | undefined
     projectNumber?: number | undefined
+    includeCrossWorkspaceSignals?: boolean | undefined
 }
 
 export interface CrossProjectInsightsResult {
     projects: Record<string, unknown>[]
     inactiveProjects: { project_number: number; last_entry_date: string }[]
+    crossProjectBridges?: CrossProjectBridgeSummary[] | undefined
+    crossSessionBridges?: CrossSessionBridgeSummary[] | undefined
+    sharedTags?: SharedCrossProjectTagSummary[] | undefined
 }
 
 export interface VisualizeRelationshipsOptions {
@@ -45,6 +81,7 @@ export interface VisualizeRelationshipsOptions {
     limit: number
     workspaceId?: string | undefined
     projectNumber?: number | undefined
+    crossWorkspaceOnly?: boolean | undefined
 }
 
 export interface VisualizeRelationshipsResult {

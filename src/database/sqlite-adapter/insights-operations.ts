@@ -84,6 +84,7 @@ export class InsightsOperations {
         inactiveThresholdDays: number
         workspaceId?: string
         projectNumber?: number
+        includeCrossWorkspaceSignals?: boolean
     }): ReturnType<typeof getCrossProjectInsights> {
         return getCrossProjectInsights(this.connection, options)
     }
@@ -96,6 +97,7 @@ export class InsightsOperations {
         limit: number
         workspaceId?: string
         projectNumber?: number
+        crossWorkspaceOnly?: boolean
     }): ReturnType<typeof visualizeRelationships> {
         return visualizeRelationships(this.connection, options)
     }

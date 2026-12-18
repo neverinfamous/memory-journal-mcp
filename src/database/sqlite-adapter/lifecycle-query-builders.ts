@@ -110,14 +110,19 @@ function buildLifecycleImportanceCte(
         conditions.push('timestamp < ?')
         cteParams.push(upperIso)
     }
+    // [INVARIANT] Omit workspace_id from seed_entries when unscoped so idx_memory_journal_recent
+    // and idx_memory_journal_project_recent remain covering indexes without wide-table heap lookups.
+    const seedCols = scopedWorkspace !== undefined ? 'id, workspace_id' : 'id'
     const cte = `
         seed_entries AS MATERIALIZED (
-            SELECT id, workspace_id FROM memory_journal WHERE ${conditions.join(' AND ')}
+            SELECT ${seedCols} FROM memory_journal WHERE ${conditions.join(' AND ')}
         ),${buildStatsCteBody({ name: 'seed_entries', col: 'id' }, scopedWorkspace !== undefined)}
     `
     return { cte, cteParams, hasSeedCte: true }
 }
 
+// [INVARIANT] Pair a 24h-slack ISO '< ?' bound (when days > 1) with exact julianday() comparison
+// so SQLite can range-seek timestamp/deleted_at indexes before evaluating julianday().
 function ageRangeFilter(
     col: string,
     days: number
@@ -178,6 +183,24 @@ function buildPruneQuery(
     const scopeSql = hasSeedCte
         ? ''
         : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
+    // [INVARIANT] When scopedPeerWorkspace excludes foreign-workspace peers from `rel_stats` to keep
+    // single-workspace importance ranking tenant-isolated, two separate covering-index NOT EXISTS probes
+    // (idx_relationships_from_to_type and idx_relationships_to_from_type, zero OR) still protect entries
+    // participating in live cross-workspace bridges from being soft-deleted by workspace-scoped auto-prune.
+    const crossWsLinkGuardSql =
+        scopedWorkspace !== undefined
+            ? `
+                  AND NOT EXISTS (
+                      SELECT 1 FROM relationships r_out
+                      CROSS JOIN memory_journal p_out ON p_out.id = r_out.to_entry_id
+                      WHERE r_out.from_entry_id = e.id AND r_out.from_entry_id != r_out.to_entry_id AND p_out.deleted_at IS NULL
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM relationships r_in
+                      CROSS JOIN memory_journal p_in ON p_in.id = r_in.from_entry_id
+                      WHERE r_in.to_entry_id = e.id AND r_in.from_entry_id != r_in.to_entry_id AND p_in.deleted_at IS NULL
+                  )`
+            : ''
     const sql = `
             SELECT id, importance_score
             FROM (
@@ -189,7 +212,7 @@ function buildPruneQuery(
                   ${age.sql}
                   AND e.significance_type IS NULL
                   AND COALESCE(e.impact_score, 0.0) < 0.5
-                  AND COALESCE(rs.rel_count, 0) = 0
+                  AND COALESCE(rs.rel_count, 0) = 0${crossWsLinkGuardSql}
                   ${tagExclusion}${scopeSql}
             )
             WHERE importance_score < ?
@@ -220,6 +243,8 @@ function buildArchiveQuery(
     const scopeSql = hasSeedCte
         ? ''
         : `${scopedWorkspace !== undefined ? ' AND e.workspace_id = ?' : ''}${scopedProject !== undefined ? ' AND e.project_number = ?' : ''}`
+    // [INTENT] Archive is non-destructive (is_archived = 1 keeps entries and cross-workspace bridges readable),
+    // so unlike buildPruneQuery it omits rel_count = 0 and crossWsLinkGuardSql.
     const sql = `
             SELECT id, importance_score
             FROM (

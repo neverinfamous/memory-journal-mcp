@@ -75,7 +75,7 @@ Statistics, cross-project insights, and analytics.
 | Tool                         | Description                                                                 |
 | ---------------------------- | --------------------------------------------------------------------------- |
 | `get_statistics`             | Get journal statistics and analytics (supports `workspace_id` filtering). |
-| `get_cross_project_insights` | Analyze patterns across all GitHub Projects tracked in journal entries.     |
+| `get_cross_project_insights` | Analyze patterns across all GitHub Projects tracked in journal entries (plus `cross_project_bridges`, `cross_session_bridges`, and `shared_tags` on Personal unscoped wildcard calls). |
 
 ---
 
@@ -85,9 +85,9 @@ Link entries and visualize knowledge graphs.
 
 | Tool                      | Description                                                      |
 | ------------------------- | ---------------------------------------------------------------- |
-| `link_entries`            | Create a relationship between two journal entries.               |
-| `unlink_entries`          | Remove one or all directed relationships between two journal entries (`deleted`, `deleted_count`). |
-| `visualize_relationships` | Generate a Mermaid/edges visualization of entry relationships (`include_content: false` default, `format`, `source: "team"`). |
+| `link_entries`            | Create an idempotent relationship between two journal entries (supports opt-in `target_workspace_id` and `target_project_number` for Personal cross-workspace links). |
+| `unlink_entries`          | Remove one or all directed relationships between two journal entries (`deleted`, `deleted_count`; supports opt-in `target_workspace_id` and `target_project_number` for Personal cross-workspace unlinks). |
+| `visualize_relationships` | Generate a Mermaid/edges visualization of entry relationships (`include_content: false` default, `format`, `source: "team"`, `cross_workspace_only: true` on Personal wildcard `"*"`, multi-workspace Mermaid `subgraph` blocks, and `nodes[].metadata.{workspace_id, project_number}`). |
 
 ---
 

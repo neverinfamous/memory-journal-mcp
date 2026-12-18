@@ -25,7 +25,7 @@ When orchestrating workflows or performing multi-step operations on behalf of a 
 - **Token Optimization**: Enables multi-step logic composition across all tool groups within a single sandboxed execution.
 - **Sandbox Security**: Executes in a pre-warmed `node:worker_threads` V8 isolate pool + secondary `vm.createContext` boundary with V8 `codeGeneration: { strings: false, wasm: false }`, frozen prototypes and `mj.*` API surfaces, `Proxy: undefined`, host-side RPC allowlist (32 concurrent RPC calls, 5MB / depth-64 serialized RPC arg cap), static validation rules (50KB code cap), 30s timeout, and 100KB result egress cap with auto-compaction.
 - **API Surface**: Exposed via the `mj.*` API (e.g., `mj.core.createEntry()`, `mj.search.searchEntries()`, `mj.github.getGithubIssues()`).
-- **Proxy & Alias Invariants**: Array result proxies keep `sort`/`reverse` non-mutating and unwrap proxy elements in `indexOf`/`includes`/`lastIndexOf`, `createExecutionRpcBridge` deep-unwraps `wrapResult` proxies before `MessagePort.postMessage`, `findPrimaryArrayKey` excludes secondary metadata arrays (`suggested_links`, `audit_profile`, `drifted_files`), `resolveContentLikeKey` preserves `description` on GitHub project/milestone tools, alias normalizers delete promoted alias keys only when canonical keys are absent or equal (preserving conflicting alias keys so strict Zod fails closed, never inflating empty required strings; finding counts also promote `medium` → `moderate`), and `createGroupApi` catches preserve structured `formatHandlerError` fields.
+- **Proxy & Alias Invariants**: Array result proxies keep `sort`/`reverse` non-mutating and unwrap proxy elements in `indexOf`/`includes`/`lastIndexOf`, `createExecutionRpcBridge` deep-unwraps `wrapResult` proxies before `MessagePort.postMessage`, `findPrimaryArrayKey` excludes secondary metadata arrays (`suggested_links`, `audit_profile`, `drifted_files`, `cross_project_bridges`, `cross_session_bridges`, `shared_tags`), `resolveContentLikeKey` preserves `description` on GitHub project/milestone tools, alias normalizers delete promoted alias keys only when canonical keys are absent or equal (preserving conflicting alias keys so strict Zod fails closed, never inflating empty required strings; finding counts also promote `medium` → `moderate`), and `createGroupApi` catches preserve structured `formatHandlerError` fields.
 - **Readonly Contract**: `--tool-filter readonly` (env: `MEMORY_JOURNAL_MCP_TOOL_FILTER=readonly`, config key `toolFilter`) keeps the `core`, `search`, `analytics`, `relationships`, `io`, `git`, and `codemode` groups, then drops tools whose `readOnlyHint` is not `true` from registration, `tools/list`, and `tools/call`. `update_configuration` and `mj_execute_code` stay registered. Code Mode also limits `mj.*` dispatch to `readOnlyHint: true`.
 
 ---
@@ -75,7 +75,7 @@ The server supports strict data isolation using `workspace_id`.
 - All CRUD, Search, and Analytics tools accept a `workspace_id`. 
 - If omitted, the server auto-resolves `workspace_id` from `project_number` (via `PROJECT_REGISTRY`) or `process.cwd()` (stdio only; suppressed when `runtime.networkTransport === true`) before falling back to `DEFAULT_WORKSPACE_ID` (default: `default`).
 - The `workspace_id` is assigned upon creation and cannot be overwritten directly on standard updates; cross-workspace entry migration uses `update_entry` with `workspace_id: '*'` and `target_workspace_id` (omitting `project_number` when `target_workspace_id` is registered so destination `project_number` resolves automatically without triggering source-project ownership rejection).
-- Read, search, and visualization tools accept `workspace_id: "*"` to query across all workspaces (`resolveWorkspaceId('*')` preserves wildcard sentinel `'*'`); `create_entry` rejects `workspace_id: '*'` with `VALIDATION_ERROR` and scopes creation-time `relationships` to the created entry's `workspace_id` and `project_number`. `update_entry`, `delete_entry`, `restore_entry`, `batch_update_entries`, and `batch_delete_entries` keep `'*'` as a cross-workspace caller scope, whereas `link_entries` / `unlink_entries` (concrete `workspace_id` or `project_number`) and `team_link_entries` / `team_unlink_entries` (concrete `workspace_id`) reject `'*'` and verify live active-endpoint ownership within a single workspace. A stored workspace changes only when `target_workspace_id` is set and is not `'*'`.
+- Read, search, and visualization tools accept `workspace_id: "*"` to query across all workspaces (`resolveWorkspaceId('*')` preserves wildcard sentinel `'*'`); `create_entry` rejects `workspace_id: '*'` with `VALIDATION_ERROR` and scopes creation-time `relationships` to the created entry's `workspace_id` and `project_number`. `update_entry`, `delete_entry`, `restore_entry`, `batch_update_entries`, and `batch_delete_entries` keep `'*'` as a cross-workspace caller scope, whereas `link_entries` / `unlink_entries` (concrete `workspace_id` or `project_number`, with optional concrete `target_workspace_id` + `target_project_number` for opt-in Personal cross-workspace edges) and `team_link_entries` / `team_unlink_entries` (concrete `workspace_id`, strictly single-workspace) reject `'*'` and verify live active-endpoint ownership atomically. A stored entry workspace changes only on `update_entry` when `target_workspace_id` is set and is not `'*'`.
 
 ### 4. Knowledge Graph Relationships & Parameter Healing
 
@@ -164,15 +164,15 @@ memory-journal-mcp/
 │   └── vendor-import-scanner.ts             # Lightweight comment/string-aware ESM module specifier scanner for sync-vendor
 ├── skills/ (68 files)                       # Bundled SEP-2640 agent skills (memory-journal-mcp, datadog, opentelemetry)
 ├── src/                                     # Memory Journal MCP Server TypeScript source
-│   ├── audit/ (14 files)                    # AuditInterceptor and JSONL audit log writers
+│   ├── audit/ (15 files)                    # AuditInterceptor and JSONL audit log writers
 │   ├── auth/ (15 files)                     # OAuth 2.1, JWKS, and scope validation middleware
 │   ├── cli/ (41 files)                      # CLI option parsing, config loading, and subcommands (serve, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
 │   ├── codemode/ (95 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (115 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (116 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
-│   ├── handlers/ (300 files)                # MCP tools, resources, prompts, schemas, and healers
+│   ├── handlers/ (303 files)                # MCP tools, resources, prompts, schemas, and healers
 │   ├── markdown/ (15 files)                 # Markdown journal export/import formatters
 │   ├── observability/ (8 files)             # OpenTelemetry metrics, server (:9465), and trace helpers
 │   ├── server/ (30 files)                   # MCP server factory, briefing, and capability wiring
@@ -199,19 +199,19 @@ memory-journal-mcp/
 │   ├── auth/ (11 files)                     # OAuth 2.1 and scope middleware tests
 │   ├── codemode/ (11 files)                 # Code Mode sandbox isolation and mj.* tests
 │   ├── constants/ (1 file)                  # Instruction module and server-instructions tests
-│   ├── database/ (29 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
+│   ├── database/ (30 files)                 # SQLite adapter, migrations, FTS5, and Team DB tests
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── examples/ (1 file)                   # Example config and template validation tests
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests
 │   ├── github/ (10 files)                   # GitHub API integration and mocking tests
-│   ├── handlers/ (91 files)                 # Tool, resource, prompt, and schema handler tests
+│   ├── handlers/ (93 files)                 # Tool, resource, prompt, and schema handler tests
 │   ├── integration/ (5 files)               # End-to-end database/server integration specs
 │   ├── markdown/ (6 files)                  # Markdown export/import round-trip tests
-│   ├── observability/ (6 files)             # Metrics and telemetry endpoint tests
+│   ├── observability/ (7 files)             # Metrics and telemetry endpoint tests
 │   ├── security/ (3 files)                  # Injection, path traversal, and SSRF guard tests
 │   ├── server/ (8 files)                    # Server wiring, briefing, and startup tests
 │   ├── transports/ (7 files)                # HTTP/SSE/stdio transport tests
-│   ├── unit/ (267 files)                    # Focused unit tests including vendor-doc-neutralizer
+│   ├── unit/ (270 files)                    # Focused unit tests including vendor-doc-neutralizer
 │   ├── utils/ (12 files)                    # Utility and validation tests
 │   ├── vector/ (8 files)                    # Embedding and vector search tests
 │   ├── build-externals.test.ts              # Built dist/ externals verification test

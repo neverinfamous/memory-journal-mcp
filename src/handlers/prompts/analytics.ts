@@ -48,7 +48,12 @@ function buildDigestAnalyticsPrompt(spec: {
     description: string
     headline: string
     summaryTask: string
+    crossProjectHint?: boolean
 }): InternalPromptDef {
+    const crossHint =
+        spec.crossProjectHint === true
+            ? ' When summarizing multi-repository work, you may also call `get_cross_project_insights` to review cross-project bridges and shared themes.'
+            : ''
     return {
         name: spec.name,
         description: spec.description,
@@ -75,7 +80,7 @@ function buildDigestAnalyticsPrompt(spec: {
                         role: 'user',
                         content: {
                             type: 'text',
-                            text: `${digestSignal}${spec.headline}\n${spec.summaryTask}\n\nTo complete this task, you MUST first fetch the relevant entries using \`search_by_date_range\` or read \`memory://recent\`. Do not hallucinate entries.`,
+                            text: `${digestSignal}${spec.headline}\n${spec.summaryTask}\n\nTo complete this task, you MUST first fetch the relevant entries using \`search_by_date_range\` or read \`memory://recent\`. Do not hallucinate entries.${crossHint}`,
                         },
                     },
                 ],
@@ -146,12 +151,14 @@ export function getAnalyticsPromptDefinitions(): InternalPromptDef[] {
             headline: 'Execute a retro analysis.',
             summaryTask:
                 'Prepare a sprint retrospective (What went well, What could improve, Action items).',
+            crossProjectHint: true,
         }),
         buildDigestAnalyticsPrompt({
             name: 'weekly-digest',
             description: 'Create a weekly digest formatted day-by-day',
             headline: 'Execute a weekly digest analysis.',
             summaryTask: 'Create a weekly digest formatted day-by-day.',
+            crossProjectHint: true,
         }),
         buildGoalTrackerPrompt(),
     ]

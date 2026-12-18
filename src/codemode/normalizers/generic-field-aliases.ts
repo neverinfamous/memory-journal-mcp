@@ -108,6 +108,14 @@ function spillConflictingBooleanAlias(
 }
 
 export function cleanSdkMetadataKeys(obj: Record<string, unknown>): void {
+    let hasUnderscoreKey = false
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k) && k.charCodeAt(0) === 95 && k !== '_journal') {
+            hasUnderscoreKey = true
+            break
+        }
+    }
+    if (!hasUnderscoreKey) return
     for (const key of Object.keys(obj)) {
         if (key.charCodeAt(0) !== 95 || key === '_journal') continue
         if (
@@ -286,44 +294,25 @@ function coerceNonProjectNumericField(
 }
 
 export const READ_ONLY_PROJECT_FILTER_METHODS = new Set([
-    'get_recent_entries',
-    'getRecentEntries',
-    'search_entries',
-    'searchEntries',
-    'search_by_date_range',
-    'searchByDateRange',
-    'semantic_search',
-    'semanticSearch',
-    'hybrid_search',
-    'hybridSearch',
-    'get_statistics',
-    'getStatistics',
-    'list_deleted_entries',
-    'listDeletedEntries',
-    'get_audit_log',
-    'getAuditLog',
-    'search_audit_log',
-    'searchAuditLog',
-    'get_cross_project_insights',
-    'getCrossProjectInsights',
-    'team_get_recent',
-    'teamGetRecent',
-    'team_search',
-    'teamSearch',
-    'team_search_by_date_range',
-    'teamSearchByDateRange',
-    'team_semantic_search',
-    'teamSemanticSearch',
-    'team_list_deleted_entries',
-    'teamListDeletedEntries',
-    'cross_team_search',
-    'crossTeamSearch',
-    'team_get_statistics',
-    'teamGetStatistics',
-    'team_get_cross_project_insights',
-    'teamGetCrossProjectInsights',
-    'team_get_collaboration_matrix',
-    'teamGetCollaborationMatrix',
+    'get_recent_entries', 'getRecentEntries',
+    'search_entries', 'searchEntries',
+    'search_by_date_range', 'searchByDateRange',
+    'semantic_search', 'semanticSearch',
+    'hybrid_search', 'hybridSearch',
+    'get_statistics', 'getStatistics',
+    'list_deleted_entries', 'listDeletedEntries',
+    'get_audit_log', 'getAuditLog',
+    'search_audit_log', 'searchAuditLog',
+    'get_cross_project_insights', 'getCrossProjectInsights',
+    'team_get_recent', 'teamGetRecent',
+    'team_search', 'teamSearch',
+    'team_search_by_date_range', 'teamSearchByDateRange',
+    'team_semantic_search', 'teamSemanticSearch',
+    'team_list_deleted_entries', 'teamListDeletedEntries',
+    'cross_team_search', 'crossTeamSearch',
+    'team_get_statistics', 'teamGetStatistics',
+    'team_get_cross_project_insights', 'teamGetCrossProjectInsights',
+    'team_get_collaboration_matrix', 'teamGetCollaborationMatrix',
 ])
 
 export function coerceNumericStringIds(
@@ -336,8 +325,10 @@ export function coerceNumericStringIds(
         if (typeof val !== 'string') continue
         const strVal = val.trim()
         if (strVal === '') continue
-        if (key === 'project_number' || key === 'projectNumber') {
+        const isTargetProjKey = key === 'target_project_number' || key === 'targetProjectNumber'
+        if (key === 'project_number' || key === 'projectNumber' || isTargetProjKey) {
             if (
+                !isTargetProjKey &&
                 strVal === '0' &&
                 methodName !== undefined &&
                 READ_ONLY_PROJECT_FILTER_METHODS.has(methodName)
@@ -355,13 +346,14 @@ export function coerceNumericStringIds(
             key === 'project_number' ||
             key === 'projectNumber' ||
             key === 'project_id' ||
-            key === 'projectId'
+            key === 'projectId' ||
+            isTargetProjKey
         const isUpdateConfig =
             methodName === 'update_configuration' || methodName === 'updateConfiguration'
         if (/^-?\d+$/.test(strVal)) {
-            if (key === 'project_number' || key === 'projectNumber') {
+            if (key === 'project_number' || key === 'projectNumber' || isTargetProjKey) {
                 return aliasValidationError(
-                    `project_number '${strVal}' is not a canonical positive integer`,
+                    `${isTargetProjKey ? 'target_project_number' : 'project_number'} '${strVal}' is not a canonical positive integer`,
                 )
             }
             coerceNonProjectNumericField(obj, key, strVal)
@@ -372,7 +364,7 @@ export function coerceNumericStringIds(
             const parsed = parseCanonicalPositiveInt(strVal.replace(/^(?:#|p-?)/i, ''))
             if (parsed === undefined) {
                 return aliasValidationError(
-                    `project_number '${strVal}' is not a canonical positive integer`,
+                    `${isTargetProjKey ? 'target_project_number' : 'project_number'} '${strVal}' is not a canonical positive integer`,
                 )
             }
             obj[key] = parsed

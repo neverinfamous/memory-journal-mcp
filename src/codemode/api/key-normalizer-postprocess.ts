@@ -15,6 +15,9 @@ const READ_ONLY_PROJECT_FILTER_METHODS_LOWER = new Set(
 )
 
 const HAS_UPPER_RE = /[A-Z]/
+const SESSION_ACCOMPLISHED_RE = /(?:^|[\r\n])[ \t]*#{1,6}[ \t]+Accomplished\b/i
+const SESSION_UNFINISHED_RE = /(?:^|[\r\n])[ \t]*#{1,6}[ \t]+Unfinished[ \t]*\/[ \t]*Blocked\b/i
+const COMMIT_SHA_RE = /commit\s+([a-f0-9]{7,40})/i
 const SNAKE_KEY_CACHE = new Map<string, string>()
 const MAX_SNAKE_KEY_CACHE = 512
 
@@ -36,26 +39,19 @@ export function toSnakeCaseKey(key: string): string {
 const FORBIDDEN_DYNAMIC_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const STRING_ID_KEYS = new Set([
-    'workspace_id',
-    'target_workspace_id',
-    'session_id',
-    'item_id',
-    'node_id',
-    'client_id',
+    'workspace_id', 'target_workspace_id', 'session_id', 'item_id', 'node_id', 'client_id',
+])
+const ARCH_DECISION_SET = new Set([
+    'architecture', 'architecture_decision', 'architecture-decision',
+    'architectural_decision', 'architectural-decision', 'adr',
 ])
 
 const GIT_COMMIT_METHODS = new Set([
-    'get_commit_history',
-    'getcommithistory',
-    'search_commits',
-    'searchcommits',
+    'get_commit_history', 'getcommithistory', 'search_commits', 'searchcommits',
 ])
 
 function parseCoercedNumericString(raw: string, allowZero: boolean): number | undefined {
-    if (allowZero && raw.trim() === '0') {
-        return 0
-    }
-    return parseCanonicalPositiveInt(raw)
+    return allowZero && raw.trim() === '0' ? 0 : parseCanonicalPositiveInt(raw)
 }
 
 /** Coerce numeric string IDs/project numbers and normalize entry_type aliases. */
@@ -66,7 +62,7 @@ export function coerceNumericValue(
 ): { value: unknown } | undefined {
     if (
         !STRING_ID_KEYS.has(snakeKey) &&
-        (snakeKey.endsWith('_id') || snakeKey === 'id' || snakeKey === 'project_number') &&
+        (snakeKey.endsWith('_id') || snakeKey === 'id' || snakeKey === 'project_number' || snakeKey === 'target_project_number') &&
         typeof value === 'string'
     ) {
         const allowZero =
@@ -79,23 +75,35 @@ export function coerceNumericValue(
     }
     if ((snakeKey.endsWith('_ids') || snakeKey === 'ids') && Array.isArray(value)) {
         return {
-            value: value.map((v: unknown) => {
-                if (typeof v === 'string') {
-                    const num = parseCanonicalPositiveInt(v)
-                    if (num !== undefined) return num
-                }
-                return v
-            }),
+            value: value.map((v: unknown) =>
+                typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v
+            ),
         }
     }
     if (snakeKey === 'entry_type' && typeof value === 'string') {
         const mapped = ENTRY_TYPE_ALIASES[value.toLowerCase()]
-        if (mapped !== undefined) {
-            return { value: mapped }
+        if (mapped !== undefined) return { value: mapped }
+    }
+    return undefined
+}
+
+function readItemSnakeString(item: Record<string, unknown>, targets: ReadonlySet<string>): string | undefined {
+    for (const k in item) {
+        if (!Object.hasOwn(item, k)) continue
+        const v = item[k]
+        if (v !== undefined && targets.has(toSnakeCaseKey(k))) {
+            return typeof v === 'string' ? v.trim() : undefined
         }
     }
     return undefined
 }
+
+const ITEM_WS_SNAKE_KEYS: ReadonlySet<string> = new Set(['workspace_id', 'workspace'])
+const ITEM_TARGET_WS_SNAKE_KEYS: ReadonlySet<string> = new Set(['target_workspace_id'])
+const ITEM_REPO_SNAKE_KEYS: ReadonlySet<string> = new Set(['repo', 'repo_name', 'repository'])
+const ITEM_PROJ_SNAKE_KEYS: ReadonlySet<string> = new Set([
+    'project_number', 'project_id', 'project', 'project_name',
+])
 
 function propagateBatchProjectNumber(result: Record<string, unknown>): void {
     const pn = typeof result['project_number'] === 'number' ? result['project_number'] : undefined
@@ -104,50 +112,40 @@ function propagateBatchProjectNumber(result: Record<string, unknown>): void {
     for (const key of ['entries', 'updates', 'entry_ids']) {
         const list = result[key]
         if (!Array.isArray(list)) continue
-        for (const item of list) {
+        let clonedList: unknown[] | undefined
+        for (let i = 0; i < list.length; i++) {
+            const item: unknown = list[i]
             if (!isRecord(item)) continue
-            const rawItemWs = item['workspace_id'] ?? item['workspaceId'] ?? item['workspace']
-            const rawItemTargetWs = item['target_workspace_id'] ?? item['targetWorkspaceId']
-            const rawItemRepo =
-                item['repo'] ?? item['repo_name'] ?? item['repoName'] ?? item['repository']
-            const itemWs = typeof rawItemWs === 'string' ? rawItemWs.trim() : undefined
-            const itemTargetWs =
-                typeof rawItemTargetWs === 'string' ? rawItemTargetWs.trim() : undefined
-            const itemRepoRaw = typeof rawItemRepo === 'string' ? rawItemRepo.trim() : undefined
-            const itemRepo = itemRepoRaw !== undefined && itemRepoRaw !== '' ? itemRepoRaw : undefined
-            const itemPn =
-                item['project_number'] ??
-                item['projectNumber'] ??
-                item['project'] ??
-                item['project_name'] ??
-                item['projectName']
-            // [INVARIANT] Never pair the batch root project_number with an item naming another workspace.
-            const namesOtherWs =
-                (itemWs !== undefined &&
-                    itemWs !== '' &&
-                    (ws === undefined || ws === '' || itemWs.toLowerCase() !== ws.toLowerCase())) ||
-                (itemTargetWs !== undefined &&
-                    itemTargetWs !== '' &&
-                    (ws === undefined ||
-                        ws === '' ||
-                        itemTargetWs.toLowerCase() !== ws.toLowerCase())) ||
-                (itemRepo !== undefined &&
-                    itemRepo !== '' &&
-                    (ws === undefined || ws === '' || itemRepo.toLowerCase() !== ws.toLowerCase()))
-            if (pn !== undefined && itemPn === undefined && !namesOtherWs) {
-                item['project_number'] = pn
+            let hasWsKey = false
+            let hasProjKey = false
+            for (const k in item) {
+                if (!Object.hasOwn(item, k) || item[k] === undefined) continue
+                const sk = toSnakeCaseKey(k)
+                if (ITEM_WS_SNAKE_KEYS.has(sk)) hasWsKey = true
+                if (ITEM_PROJ_SNAKE_KEYS.has(sk)) hasProjKey = true
             }
-            if (
-                ws !== undefined &&
-                ws !== '' &&
-                item['workspace_id'] === undefined &&
-                item['workspaceId'] === undefined &&
-                item['workspace'] === undefined &&
-                itemRepo === undefined
-            ) {
-                item['workspace_id'] = ws
+            const itemWs = readItemSnakeString(item, ITEM_WS_SNAKE_KEYS)
+            const itemTargetWs = readItemSnakeString(item, ITEM_TARGET_WS_SNAKE_KEYS)
+            const itemRepoRaw = readItemSnakeString(item, ITEM_REPO_SNAKE_KEYS)
+            const itemRepo = itemRepoRaw !== undefined && itemRepoRaw !== '' ? itemRepoRaw : undefined
+            // [INVARIANT] Never pair the batch root project_number with an item naming another workspace.
+            const differsFromRoot = (v: string | undefined): boolean =>
+                v !== undefined && v !== '' && (ws === undefined || ws === '' || v.toLowerCase() !== ws.toLowerCase())
+            const namesOtherWs =
+                differsFromRoot(itemWs) || differsFromRoot(itemTargetWs) || differsFromRoot(itemRepo)
+            const injectPn = pn !== undefined && !hasProjKey && !namesOtherWs
+            const injectWs = ws !== undefined && ws !== '' && !hasWsKey && itemRepo === undefined
+            if (injectPn || injectWs) {
+                const nextItem: Record<string, unknown> = {
+                    ...item,
+                    ...(injectPn ? { project_number: pn } : {}),
+                    ...(injectWs ? { workspace_id: ws } : {}),
+                }
+                clonedList ??= list.slice()
+                clonedList[i] = nextItem
             }
         }
+        if (clonedList !== undefined) result[key] = clonedList
     }
 }
 
@@ -159,15 +157,20 @@ function parseCanonicalIdString(val: unknown): number | undefined {
     return Number.isSafeInteger(parsed) && String(parsed) === trimmed ? parsed : undefined
 }
 
+const REL_STRIP_ALIAS_SET: ReadonlySet<string> = new Set([
+    ...RELATIONSHIP_TARGET_KEYS.filter((k) => k !== 'targetId'),
+    ...RELATIONSHIP_TYPE_KEYS.filter((k) => k !== 'relationType'),
+])
+
 function normalizeRelationshipItemRecord(rel: unknown): unknown {
     if (!isRecord(rel)) return rel
     const hasCanonicalTarget = typeof rel['targetId'] === 'number'
-    const hasTargetAlias = RELATIONSHIP_TARGET_KEYS.some((k) => k !== 'targetId' && k in rel)
-    const hasTypeAlias = RELATIONSHIP_TYPE_KEYS.some((k) => k !== 'relationType' && k in rel)
-    if (hasCanonicalTarget && !hasTargetAlias && !hasTypeAlias) {
-        return rel
+    const hasStripAlias = Array.from(REL_STRIP_ALIAS_SET).some((k) => k in rel)
+    if (hasCanonicalTarget && !hasStripAlias) return rel
+    const healedRel: Record<string, unknown> = {}
+    for (const k in rel) {
+        if (Object.hasOwn(rel, k) && !REL_STRIP_ALIAS_SET.has(k)) healedRel[k] = rel[k]
     }
-    const healedRel: Record<string, unknown> = { ...rel }
     const rawTarget = pickRecordField(rel, RELATIONSHIP_TARGET_KEYS)
     if (rawTarget !== undefined && healedRel['targetId'] === undefined) {
         healedRel['targetId'] = parseCanonicalIdString(rawTarget) ?? rawTarget
@@ -175,15 +178,9 @@ function normalizeRelationshipItemRecord(rel: unknown): unknown {
         const parsed = parseCanonicalIdString(healedRel['targetId'])
         if (parsed !== undefined) healedRel['targetId'] = parsed
     }
-    for (const k of RELATIONSHIP_TARGET_KEYS) {
-        if (k !== 'targetId' && k in healedRel) Reflect.deleteProperty(healedRel, k)
-    }
     const rawType = pickRecordField(rel, RELATIONSHIP_TYPE_KEYS)
     if (rawType !== undefined && healedRel['relationType'] === undefined) {
         healedRel['relationType'] = rawType
-    }
-    for (const k of RELATIONSHIP_TYPE_KEYS) {
-        if (k !== 'relationType' && k in healedRel) Reflect.deleteProperty(healedRel, k)
     }
     return healedRel
 }
@@ -217,7 +214,11 @@ function normalizeRelationshipsCow(raw: unknown[]): unknown[] {
 function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
     if ('content' in result && typeof result['content'] === 'string') {
         const c = result['content']
-        if (/#+\s+Accomplished/i.test(c) && /#+\s+Unfinished \/ Blocked/i.test(c)) {
+        if (
+            c.includes('Accomplished') &&
+            SESSION_ACCOMPLISHED_RE.test(c) &&
+            SESSION_UNFINISHED_RE.test(c)
+        ) {
             if (result['entry_type'] === undefined) result['entry_type'] = 'retrospective'
             let tags = result['tags']
             if (!Array.isArray(tags)) {
@@ -255,7 +256,7 @@ function healSessionAndCommitMetadata(result: Record<string, unknown>): void {
         'content' in result &&
         typeof result['content'] === 'string'
     ) {
-        const match = /commit\s+([a-f0-9]{7,40})/i.exec(result['content'])
+        const match = COMMIT_SHA_RE.exec(result['content'])
         if (match?.[1] !== undefined) result['auto_context'] = JSON.stringify({ commits: [match[1]] })
     }
 
@@ -312,18 +313,9 @@ export function healArchitectureAndDecisionType(
         rawObj['significance'] !== undefined ||
         rawObj['significanceType'] !== undefined ||
         rawObj['significance_type'] !== undefined
-    if (
-        etLower === 'architecture' ||
-        etLower === 'architecture_decision' ||
-        etLower === 'architecture-decision' ||
-        etLower === 'architectural_decision' ||
-        etLower === 'architectural-decision' ||
-        etLower === 'adr'
-    ) {
+    if (ARCH_DECISION_SET.has(etLower)) {
         result['entry_type'] = 'project_decision'
-        if (isMutation && !hasExplicitSig) {
-            result['significance_type'] = 'architecture'
-        }
+        if (isMutation && !hasExplicitSig) result['significance_type'] = 'architecture'
     } else if (etLower === 'decision' && isMutation && !hasExplicitSig) {
         result['significance_type'] = 'decision'
     }
@@ -364,10 +356,7 @@ function flattenFilterObject(result: Record<string, unknown>): void {
 
 // [INVARIANT] `mark_anchors_stale` uses `updates: [{ id, status }]` with `.strict()`
 // anchor-item validation; never inject journal-entry `workspace_id`/`project_number` keys into it.
-const SKIP_BATCH_SCOPE_PROPAGATION_METHODS = new Set<string>([
-    'markanchorsstale',
-    'mark_anchors_stale',
-])
+const SKIP_BATCH_SCOPE_PROPAGATION_METHODS = new Set<string>(['markanchorsstale', 'mark_anchors_stale'])
 
 /** Apply post-conversion normalization for anchors, tags, relationships, commits, and filters. */
 export function postProcessNormalizedKeys(result: Record<string, unknown>, methodLower?: string): void {
@@ -441,14 +430,18 @@ export function unwrapNestedEntryOrFilterRecord(
 ): Record<string, unknown> {
     const nested = container[containerKey]
     if (!isRecord(nested)) return container
-    const cloned = { ...container }
-    Reflect.deleteProperty(cloned, containerKey)
+    const cloned: Record<string, unknown> = {}
     const outerSnakeKeys = new Set<string>()
-    for (const [existingKey, existingVal] of Object.entries(cloned)) {
+    for (const existingKey in container) {
+        if (!Object.hasOwn(container, existingKey) || existingKey === containerKey) continue
+        const existingVal = container[existingKey]
+        cloned[existingKey] = existingVal
         if (existingVal !== undefined) outerSnakeKeys.add(toSnakeCaseKey(existingKey))
     }
-    for (const [k, v] of Object.entries(nested)) {
-        if (FORBIDDEN_DYNAMIC_KEYS.has(k) || v === undefined) continue
+    for (const k in nested) {
+        if (!Object.hasOwn(nested, k) || FORBIDDEN_DYNAMIC_KEYS.has(k)) continue
+        const v = nested[k]
+        if (v === undefined) continue
         const rawFlag = classifyControlFlagAlias(k)
         if (rawFlag === 'overpadded') {
             cloned[k] = v
@@ -461,9 +454,7 @@ export function unwrapNestedEntryOrFilterRecord(
         const snakeK = toSnakeCaseKey(k)
         if (outerSnakeKeys.has(snakeK)) continue
         if (k !== snakeK && Object.hasOwn(nested, snakeK) && nested[snakeK] !== undefined) continue
-        if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) {
-            cloned[k] = v
-        }
+        if (!Object.hasOwn(cloned, k) || cloned[k] === undefined) cloned[k] = v
     }
     return cloned
 }

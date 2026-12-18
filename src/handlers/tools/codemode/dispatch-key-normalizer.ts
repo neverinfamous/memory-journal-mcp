@@ -14,14 +14,19 @@ function isConflictingRootScopeAlias(
     canonicalVal: unknown,
     aliasVal: unknown
 ): boolean {
-    if (depth > 1 || aliasVal === undefined) return false
+    if (depth > 2 || aliasVal === undefined) return false
     const scopeKind =
         snakeKey === 'project_id'
             ? 'project_number'
             : snakeKey === 'workspace'
               ? 'workspace_id'
               : snakeKey
-    if (scopeKind === 'workspace_id' || scopeKind === 'project_number') {
+    if (
+        scopeKind === 'workspace_id' ||
+        scopeKind === 'project_number' ||
+        scopeKind === 'target_workspace_id' ||
+        scopeKind === 'target_project_number'
+    ) {
         return !sameScopeFieldValue(scopeKind, canonicalVal, aliasVal)
     }
     if (UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) {
@@ -37,6 +42,8 @@ const CANONICAL_SNAKE_SCOPE_KEYS = new Set([
     'projectNumber',
     'projectId',
     'targetWorkspaceId',
+    'targetProjectNumber',
+    'crossWorkspaceOnly',
     'repoName',
     'entryId',
     'entryIds',
@@ -249,9 +256,11 @@ function preserveDispatchConflictingAlias(
               ? newObj[targetSlot]
               : undefined
     if (
-        depth <= 1 &&
+        depth <= 2 &&
         (targetSlot === 'workspace_id' ||
             targetSlot === 'project_number' ||
+            targetSlot === 'target_workspace_id' ||
+            targetSlot === 'target_project_number' ||
             UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)) &&
         existingCanonical !== undefined
     ) {

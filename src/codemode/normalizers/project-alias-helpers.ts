@@ -284,21 +284,24 @@ export function sameScopeFieldValue(
     if (canonicalVal === undefined || aliasVal === undefined || Object.is(canonicalVal, aliasVal)) {
         return true
     }
-    if (snakeKey === 'workspace_id') {
+    if (snakeKey === 'workspace_id' || snakeKey === 'target_workspace_id') {
         const cComp = toComparableWsAlias(canonicalVal)
         const aComp = toComparableWsAlias(aliasVal)
         if (!cComp.ok || !aComp.ok) return false
+        if (snakeKey === 'target_workspace_id') {
+            return cComp.value === aComp.value
+        }
         return cComp.value === '' || aComp.value === '' || cComp.value === aComp.value
     }
-    if (snakeKey === 'project_number') {
+    if (snakeKey === 'project_number' || snakeKey === 'target_project_number') {
         if (
             (typeof canonicalVal === 'string' || typeof canonicalVal === 'number') &&
-            (typeof aliasVal === 'string' || typeof aliasVal === 'number') &&
-            (String(canonicalVal).trim() === '' ||
-                String(aliasVal).trim() === '' ||
-                String(canonicalVal).trim() === String(aliasVal).trim())
+            (typeof aliasVal === 'string' || typeof aliasVal === 'number')
         ) {
-            return true
+            const cTrim = String(canonicalVal).trim()
+            const aTrim = String(aliasVal).trim()
+            if (cTrim === aTrim) return true
+            if (snakeKey === 'project_number' && (cTrim === '' || aTrim === '')) return true
         }
         const leftNum = parseComparableProjectNumber(canonicalVal)
         const rightNum = parseComparableProjectNumber(aliasVal)

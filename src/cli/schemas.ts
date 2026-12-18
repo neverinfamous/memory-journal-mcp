@@ -350,7 +350,8 @@ export const ioImportExternalOptionsSchema = z.object({
 
 export const visualizeOptionsSchema = z.object({
     out: z.string().optional(),
-    team: z.boolean().optional()
+    team: z.boolean().optional(),
+    crossWorkspaceOnly: z.boolean().optional(),
 }).extend(coreOptionsSchema.shape).extend(databaseOptionsSchema.shape).extend(workspaceOptionsSchema.shape).extend(outputOptionsSchema.shape).strict()
 
 export const analyticsOptionsSchema = z.object({

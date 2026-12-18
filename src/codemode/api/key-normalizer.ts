@@ -112,11 +112,18 @@ function isCleanCanonicalSnakeRecord(
         ) {
             return false
         }
-        if (key === 'content' && typeof val === 'string' && /#+\s+Accomplished/i.test(val)) return false
+        if (
+            key === 'content' &&
+            typeof val === 'string' &&
+            val.includes('Accomplished') &&
+            SESSION_ACCOMPLISHED_RE.test(val)
+        ) {
+            return false
+        }
         if ((key === 'tags' || key === 'exclude_tags') && !isCleanTagArray(val, key === 'tags')) return false
         if (
             !FAST_STRING_ID_KEYS.has(key) &&
-            (key.endsWith('_id') || key === 'project_number') &&
+            (key.endsWith('_id') || key === 'project_number' || key === 'target_project_number') &&
             typeof val === 'string'
         ) {
             return false
@@ -228,6 +235,7 @@ function hasDefinedKey(record: Record<string, unknown>, key: string): boolean {
 }
 
 const HAS_UPPER_RE = /[A-Z]/
+const SESSION_ACCOMPLISHED_RE = /(?:^|[\r\n])[ \t]*#{1,6}[ \t]+Accomplished\b/i
 
 function isExactMethod(methodLower: string | undefined, names: readonly string[]): boolean {
     return methodLower !== undefined && names.includes(methodLower)

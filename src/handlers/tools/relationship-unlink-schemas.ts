@@ -4,13 +4,32 @@
 
 import { z } from 'zod'
 import {
+    coerceIntString,
     relaxedNumber,
+    strictNonBlankString,
     StrictProjectNumberSchema,
     StrictWorkspaceIdSchema,
     relationshipTypeEnumError,
 } from './schemas.js'
 import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
+
+export const StrictTargetWorkspaceIdSchema = strictNonBlankString('target_workspace_id', 255)
+export const StrictTargetProjectNumberSchema = z
+    .preprocess(
+        coerceIntString,
+        z
+            .number({
+                error: 'Invalid target_project_number. Expected a positive integer (e.g., 1).',
+            })
+            .int({
+                error: 'Invalid target_project_number. Expected a positive integer (e.g., 1).',
+            })
+            .positive({
+                error: 'Invalid target_project_number. Expected a positive integer (e.g., 1).',
+            })
+    )
+    .optional()
 
 export function normalizeLinkRelationship(raw: string): string {
     if (raw === 'resolves') return 'resolved'
@@ -62,6 +81,8 @@ export const UnlinkEntriesSchema = z
             .optional(),
         project_number: StrictProjectNumberSchema.optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
+        target_workspace_id: StrictTargetWorkspaceIdSchema.optional(),
+        target_project_number: StrictTargetProjectNumberSchema,
     })
     .strict()
 
@@ -75,11 +96,20 @@ export const UnlinkEntriesSchemaMcp = z
         to_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
         source_id: relaxedNumber().optional().describe('Alias for from_entry_id (source entry ID)'),
         target_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
-        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the relationship'),
+        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the source entry'),
         workspace_id: z
             .string()
             .optional()
-            .describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use blank strings or "*".'),
+            .describe('Optional source workspace isolation identifier (e.g. "alpha"). Do not use blank strings or "*".'),
+        target_workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional explicit target workspace identifier when unlinking a cross-workspace relationship (Personal DB only; "*" rejected).'
+            ),
+        target_project_number: relaxedNumber()
+            .optional()
+            .describe('Optional numeric project ID for target_workspace_id (requires target_workspace_id).'),
         relationship_type: z
             .string()
             .optional()
@@ -126,6 +156,9 @@ export const UnlinkEntriesSchemaMcp = z
             to_entry_id: coerceUnlinkId(data.to_entry_id ?? to_id ?? to ?? target_id),
             ...(rawRel !== undefined ? { relationship_type: normalizeLinkRelationship(rawRel) } : {}),
             project_number: coerceUnlinkId(data.project_number),
+            ...(data.target_project_number !== undefined
+                ? { target_project_number: coerceUnlinkId(data.target_project_number) }
+                : {}),
             workspace_id: data.workspace_id,
         }
     })

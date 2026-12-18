@@ -6,6 +6,7 @@ import { bucketInParams, DUAL_IN_PARAM_BUCKETS } from './row-helpers.js'
 import {
     executeLinkEntriesMutation,
     executeUnlinkEntriesMutation,
+    type RelationshipEndpointScope,
 } from './relationship-mutations.js'
 import {
     queryActiveThreads,
@@ -60,7 +61,8 @@ export class RelationshipsManager {
         toEntryId: number,
         relationshipType: RelationshipType,
         description?: string,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: RelationshipEndpointScope
     ): Relationship {
         const inserted = executeLinkEntriesMutation(
             this.db,
@@ -68,7 +70,8 @@ export class RelationshipsManager {
             toEntryId,
             relationshipType,
             description,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
         if (inserted.duplicate !== true) {
             this.ctx.scheduleSave()
@@ -80,14 +83,16 @@ export class RelationshipsManager {
         fromEntryId: number,
         toEntryId: number,
         relationshipType?: RelationshipType,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: RelationshipEndpointScope
     ): { deletedCount: number } {
         const res = executeUnlinkEntriesMutation(
             this.db,
             fromEntryId,
             toEntryId,
             relationshipType,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
         if (res.deletedCount > 0) {
             this.ctx.scheduleSave()
@@ -96,8 +101,8 @@ export class RelationshipsManager {
     }
 
     /**
-     * Relationships touching an entry. When `workspaceId` is provided (and not '*'), only
-     * relationships whose both endpoints are in that workspace are returned.
+     * Relationships touching an entry. Omitted or blank `workspaceId` defaults to `'default'`;
+     * unless `workspaceId === '*'`, both endpoints must belong to that effective workspace.
      */
     getRelationships(entryId: number, workspaceId?: string): Relationship[] {
         if (!Number.isSafeInteger(entryId) || entryId <= 0) return []

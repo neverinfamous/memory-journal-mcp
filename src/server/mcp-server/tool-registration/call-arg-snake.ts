@@ -7,6 +7,10 @@ import { classifyControlFlagAlias } from '../../../utils/use-test-db-key.js'
 
 export const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const UPPERCASE_RE = /[A-Z]/
+const UPPER_RUN_RE = /([A-Z]+)([A-Z][a-z])/g
+const CAMEL_BOUNDARY_RE = /([a-z0-9])([A-Z])/g
+const SNAKE_KEY_CACHE = new Map<string, string>()
+const MAX_SNAKE_KEY_CACHE = 512
 export const OPAQUE_ANY_DEPTH_KEYS = new Set(['auto_context', 'prompt'])
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -15,10 +19,16 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
 
 function toSnakeKey(key: string): string {
     if (!UPPERCASE_RE.test(key)) return key
-    return key
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    const cached = SNAKE_KEY_CACHE.get(key)
+    if (cached !== undefined) return cached
+    const converted = key
+        .replace(UPPER_RUN_RE, '$1_$2')
+        .replace(CAMEL_BOUNDARY_RE, '$1_$2')
         .toLowerCase()
+    if (SNAKE_KEY_CACHE.size < MAX_SNAKE_KEY_CACHE) {
+        SNAKE_KEY_CACHE.set(key, converted)
+    }
+    return converted
 }
 
 interface AliasConflictIndex {
@@ -88,6 +98,9 @@ const ALIAS_CONFLICT_SLOTS: ReadonlyMap<string, readonly [string, string]> = new
     ['workspace', ['workspace', 'Workspace']],
     ['project_number', ['project_number', 'projectNumber']],
     ['project_id', ['project_id', 'projectId']],
+    ['target_workspace_id', ['target_workspace_id', 'targetWorkspaceId']],
+    ['target_project_number', ['target_project_number', 'targetProjectNumber']],
+    ['cross_workspace_only', ['cross_workspace_only', 'crossWorkspaceOnly']],
     ['sort_by', ['sort_by', 'sortBy']],
     ['max_count', ['max_count', 'maxCount']],
     ['tech_debt_audit', ['tech_debt_audit', 'techDebtAudit']],

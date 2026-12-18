@@ -38,11 +38,14 @@ export async function analyticsInsightsAction(options: z.infer<typeof analyticsS
     let failed = false
     try {
         const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
+        const includeCrossWorkspaceSignals =
+            options.team !== true && workspaceId === '*' && projectNumber === undefined
         const result = db.getCrossProjectInsights({
             minEntries: 1,
             inactiveThresholdDays: 30,
             ...(workspaceId !== undefined ? { workspaceId } : {}),
             ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(includeCrossWorkspaceSignals ? { includeCrossWorkspaceSignals: true } : {}),
         })
         const projectCount = String(result.projects.length)
         writeCliResult(result, options.json, `Cross-project insights: ${projectCount} projects.`)

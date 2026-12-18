@@ -388,13 +388,23 @@ export interface IDatabaseAdapter
         toEntryId: number,
         relationshipType: RelationshipType,
         description?: string,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): Relationship
     unlinkEntries?(
         fromEntryId: number,
         toEntryId: number,
         relationshipType?: RelationshipType,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): { deletedCount: number }
     getRelationships(entryId: number, workspaceId?: string): Relationship[]
     getRelationshipsForEntries(

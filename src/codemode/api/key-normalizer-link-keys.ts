@@ -23,6 +23,7 @@ export const UPDATE_CONFIG_CONFLICT_SNAKE_KEYS = new Set([
     'briefing_workflow_status',
     'briefing_copilot',
     'briefing_graph',
+    'cross_workspace_only',
 ])
 
 export function shouldPreserveConflictingCamelAlias(
@@ -39,7 +40,11 @@ export function shouldPreserveConflictingCamelAlias(
             : snakeKey === 'workspace'
               ? 'workspace_id'
               : snakeKey
-    const isScopeSlot = scopeKind === 'workspace_id' || scopeKind === 'project_number'
+    const isScopeSlot =
+        scopeKind === 'workspace_id' ||
+        scopeKind === 'project_number' ||
+        scopeKind === 'target_workspace_id' ||
+        scopeKind === 'target_project_number'
     const isConfigSlot = UPDATE_CONFIG_CONFLICT_SNAKE_KEYS.has(snakeKey)
     const hasSnakeInObj = Object.hasOwn(obj, snakeKey) && obj[snakeKey] !== undefined
     if (hasSnakeInObj) {

@@ -8,7 +8,8 @@ import type { ToolDefinition, ToolContext } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
 import { ResourceNotFoundError, ValidationError } from '../../types/errors.js'
 import { resolveWorkspaceId } from '../../utils/workspace-resolver.js'
-import { activeProjectRegistry, alignedProjectFilter } from '../../utils/write-scope.js'
+import { sameWorkspaceScope } from '../../utils/workspace-registry-match.js'
+import { activeProjectRegistry, alignedProjectFilter, pairStoredScope } from '../../utils/write-scope.js'
 import { resolveWriteWorkspaceId } from './write-workspace.js'
 import { probeMatchingTeamEntry } from './search/helpers.js'
 import { enforceAccessBoundary } from '../../auth/validation.js'
@@ -17,7 +18,12 @@ import { enforceTeamRbac, getCallerIdentity } from './team/rbac.js'
 import { executeTeamVisualizeRelationships } from './team/relationship-tools.js'
 import { extractPreview } from '../resources/core/briefing/preview-helpers.js'
 import { isRecord } from '../../utils/type-guards.js'
-import { createUnlinkEntriesToolDefinition } from './relationship-unlink.js'
+import {
+    createUnlinkEntriesToolDefinition,
+    hasNativeEndpointVerification,
+    resolveTargetWriteScope,
+} from './relationship-unlink.js'
+import { buildRelationshipMermaid } from './relationship-mermaid.js'
 import { IDEMPOTENT, READ_ONLY } from '../../utils/annotations.js'
 import {
     normalizeLinkEntriesInput,
@@ -37,20 +43,26 @@ type LinkEntriesInput = ReturnType<typeof LinkEntriesSchema.parse>
 function validateLinkTargets(
     db: ToolContext['db'],
     input: LinkEntriesInput,
-    wsId: string
+    wsId: string,
+    targetWsId: string | undefined,
+    expectedTargetProject: number | undefined
 ): Record<string, unknown> | undefined {
     if (input.from_entry_id === input.to_entry_id) {
         return { ...formatHandlerError(new ValidationError('Cannot link an entry to itself')), success: false }
     }
+    if (hasNativeEndpointVerification(db)) {
+        return undefined
+    }
+    const effectiveTargetWsId = targetWsId ?? wsId
     let fromEntry: ReturnType<ToolContext['db']['getEntryById']>
     let toEntry: ReturnType<ToolContext['db']['getEntryById']>
-    if (typeof db.getEntriesByIds === 'function') {
+    if (effectiveTargetWsId === wsId && typeof db.getEntriesByIds === 'function') {
         const fetched = db.getEntriesByIds([input.from_entry_id, input.to_entry_id], wsId)
         fromEntry = fetched.get(input.from_entry_id) ?? null
         toEntry = fetched.get(input.to_entry_id) ?? null
     } else {
         fromEntry = db.getEntryById(input.from_entry_id, wsId)
-        toEntry = db.getEntryById(input.to_entry_id, wsId)
+        toEntry = db.getEntryById(input.to_entry_id, effectiveTargetWsId)
     }
     if (!fromEntry || fromEntry.deletedAt) {
         return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.from_entry_id))), success: false }
@@ -58,19 +70,17 @@ function validateLinkTargets(
     if (!toEntry || toEntry.deletedAt) {
         return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.to_entry_id))), success: false }
     }
-    if (fromEntry.workspaceId !== toEntry.workspaceId) {
+    if (targetWsId === undefined && fromEntry.workspaceId !== toEntry.workspaceId) {
         return {
             ...formatHandlerError(new ValidationError('Cannot link entries that belong to different workspaces')),
             success: false,
         }
     }
-    if (
-        input.project_number !== undefined &&
-        (fromEntry.projectNumber !== input.project_number || toEntry.projectNumber !== input.project_number)
-    ) {
-        const foreignId =
-            fromEntry.projectNumber !== input.project_number ? input.from_entry_id : input.to_entry_id
-        return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(foreignId))), success: false }
+    if (input.project_number !== undefined && fromEntry.projectNumber !== input.project_number) {
+        return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.from_entry_id))), success: false }
+    }
+    if (expectedTargetProject !== undefined && toEntry.projectNumber !== expectedTargetProject) {
+        return { ...formatHandlerError(new ResourceNotFoundError('Entry', String(input.to_entry_id))), success: false }
     }
     return undefined
 }
@@ -82,8 +92,39 @@ function executeLinkEntries(params: unknown, context: ToolContext): Record<strin
         input = LinkEntriesSchema.parse(normalizeLinkEntriesInput(params ?? {}))
         // [INVARIANT] '*' is a read-only wildcard; links are writes and must be scoped.
         const wsId = resolveWriteWorkspaceId(input.workspace_id, input.project_number, context.config)
-        const targetError = validateLinkTargets(db, input, wsId)
+        const reg = activeProjectRegistry(context.config?.projectRegistry, context.config)
+        if (input.project_number !== undefined) {
+            pairStoredScope(wsId, input.project_number, reg)
+        }
+        const targetWsId = resolveTargetWriteScope(input, context.config)
+        const isCrossWorkspace =
+            targetWsId !== undefined && !sameWorkspaceScope(targetWsId, wsId, reg)
+        const expectedTargetProject = !isCrossWorkspace
+            ? (input.target_project_number ?? input.project_number)
+            : input.target_project_number
+        const targetError = validateLinkTargets(
+            db,
+            input,
+            wsId,
+            targetWsId,
+            expectedTargetProject
+        )
         if (targetError !== undefined) return targetError
+
+        const endpointScope =
+            targetWsId !== undefined ||
+            input.project_number !== undefined ||
+            expectedTargetProject !== undefined
+                ? {
+                      ...(targetWsId !== undefined ? { targetWorkspaceId: targetWsId } : {}),
+                      ...(input.project_number !== undefined
+                          ? { sourceProjectNumber: input.project_number }
+                          : {}),
+                      ...(expectedTargetProject !== undefined
+                          ? { targetProjectNumber: expectedTargetProject }
+                          : {}),
+                  }
+                : undefined
 
         // Reverse direction (B->A when A->B exists) is intentionally allowed.
         const rawRelationship = db.linkEntries(
@@ -91,7 +132,8 @@ function executeLinkEntries(params: unknown, context: ToolContext): Record<strin
             input.to_entry_id,
             input.relationship_type,
             input.description,
-            wsId
+            wsId,
+            endpointScope
         )
         if (rawRelationship.duplicate === true) {
             return {
@@ -126,49 +168,6 @@ function executeLinkEntries(params: unknown, context: ToolContext): Record<strin
         }
         return { ...formatHandlerError(error) }
     }
-}
-
-const MERMAID_REL_SYMBOLS: Record<string, string> = {
-    references: '-->',
-    implements: '==>',
-    clarifies: '-.->',
-    evolves_from: '-->',
-    response_to: '<-->',
-    blocked_by: '--x',
-    resolved: '==>',
-    caused: '-.->',
-}
-
-function buildRelationshipMermaid(
-    results: ReturnType<ToolContext['db']['visualizeRelationships']>
-): string {
-    const MERMAID_CONTENT_PREVIEW_LENGTH = 40
-    const mermaidLines: string[] = ['```mermaid', 'graph TD']
-    for (const node of results.nodes) {
-        const rawContent = node.metadata?.['content']
-        const content = typeof rawContent === 'string' ? rawContent : ''
-        const extracted = extractPreview(content, MERMAID_CONTENT_PREVIEW_LENGTH, { firstLineOnly: true })
-        const contentPreview = extracted
-            .replace(/[\r\n`]+/g, ' ')
-            .replace(/"/g, "'")
-            .replace(/\[/g, '(')
-            .replace(/\]/g, ')')
-        const entryTypeShort = (node.group || '').slice(0, 20).replace(/[\r\n`"]+/g, ' ')
-        mermaidLines.push(`    E${String(node.id)}["#${String(node.id)}: ${contentPreview}<br/>${entryTypeShort}"]`)
-    }
-    mermaidLines.push('')
-    for (const edge of results.edges) {
-        const arrow = Object.hasOwn(MERMAID_REL_SYMBOLS, edge.type) ? MERMAID_REL_SYMBOLS[edge.type] : '-->'
-        const safeEdgeType = edge.type.replace(/[\r\n`|]+/g, '_')
-        mermaidLines.push(`    E${String(edge.from)} ${arrow ?? '-->'}|${safeEdgeType}| E${String(edge.to)}`)
-    }
-    mermaidLines.push('')
-    for (const node of results.nodes) {
-        const isPersonal = Boolean(node.metadata?.['is_personal'])
-        mermaidLines.push(`    style E${String(node.id)} fill:${isPersonal ? '#E3F2FD' : '#FFF3E0'}`)
-    }
-    mermaidLines.push('```')
-    return mermaidLines.join('\n')
 }
 
 type VisualizeInput = ReturnType<typeof VisualizeInputSchema.parse>
@@ -296,6 +295,8 @@ function assertPersonalVisualizeSeedExists(
     }
     if (
         !entry &&
+        input.cross_workspace_only !== true &&
+        (wsId !== '*' || input.project_number !== undefined) &&
         probeMatchingTeamEntry(
             context,
             input.entry_id,
@@ -316,6 +317,18 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
     const { db } = context
     const input = VisualizeInputSchema.parse(normalizeVisualizeRelationshipsInput(params ?? {}))
     const wsId = resolveWorkspaceId(input.workspace_id, input.project_number, context.config)
+    if (input.cross_workspace_only === true) {
+        if (input.source === 'team') {
+            throw new ValidationError(
+                "cross_workspace_only is only supported on the Personal database with workspace_id: '*' (not source: 'team')."
+            )
+        }
+        if (wsId !== '*' || input.project_number !== undefined) {
+            throw new ValidationError(
+                "cross_workspace_only: true requires workspace_id: '*' without a project_number filter."
+            )
+        }
+    }
     if (input.source === 'team') {
         return delegateTeamVisualizeRelationships(input, wsId, context)
     }
@@ -335,6 +348,7 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
         limit: input.limit,
         workspaceId: wsId,
         ...(projectNumber !== undefined ? { projectNumber } : {}),
+        ...(input.cross_workspace_only === true ? { crossWorkspaceOnly: true } : {}),
     })
     if (results.nodes.length === 0) {
         return {
@@ -350,7 +364,12 @@ function executeVisualizeRelationships(params: unknown, context: ToolContext): R
         }
     }
     const format = input.format
-    const nodes = input.include_content ? results.nodes : compactNodeContent(results.nodes)
+    const nodes =
+        format === 'mermaid'
+            ? []
+            : input.include_content
+              ? results.nodes
+              : compactNodeContent(results.nodes)
     return {
         entry_count: results.nodes.length,
         relationship_count: results.edges.length,

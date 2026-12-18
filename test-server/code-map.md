@@ -4,7 +4,7 @@
 
 > **Agent-optimized navigation reference.** Read this before searching the codebase. Covers directory layout, handler→tool mapping, resources, prompts, error hierarchy, and key constants.
 >
-> Last updated: December 16, 2026
+> Last updated: December 17, 2026
 
 ---
 
@@ -28,7 +28,7 @@ However, agents and developers must bridge into **WSL** (Linux) under the follow
 | :--- | :--- | :--- |
 | **Split, add, rename, or delete any non-vendor/non-migration `src/**` file** | Manual `Directory Tree` below (`pnpm run generate:code-map` updates `TOOL_MAPPING`/`RESOURCES`/`PROMPTS` markers only!), `AGENT_README.md` `REPO_TREE` directory file counts, barrel `.js` re-exports | Update `Directory Tree` + `AGENT_README.md` → `pnpm exec vitest run tests/unit/session-briefing-audit-round9.test.ts` |
 | **Add, rename, or remove an MCP tool or group** | `src/filtering/tool-constants.ts` (`TOOL_GROUPS`, `META_GROUPS`), `src/utils/annotations.ts` (`openWorldHint` on 100% of tools), `src/constants/icons.ts`, `src/auth/scopes.ts` (`TOOL_SCOPE_OVERRIDES`) + `src/auth/scope-map.ts`, `MUTATING_NON_EXEMPT_TOOLS` (if `readOnlyHint: false`), `team_*` mirror parity (`src/handlers/tools/team/`), `src/constants/instructions/markdown/*.md` + handwritten `src/constants/server-instructions.ts`, `test-server/scripts/tool-map.json` + `test-server/tool-reference.md` | `pnpm run generate:instructions` → `pnpm run generate:code-map` → `node test-server/scripts/standardize-prompts.mjs` + `validate-tools.mjs` + `check-counts.mjs` + `check-coverage.mjs` → `tool-annotations.test.ts` + `tool-output-schemas.test.ts` + `zod-sweep.spec.ts` |
-| **Modify input/output schemas or parameter aliases** | Dual-schema relaxation (`schema-relaxation.ts` `.partial().loose()`, never `.default()` on canonical keys when promoting aliases) + `call-interceptor.ts`, `ErrorFieldsMixin.shape` on all output schemas, `extractMemoryUriFromFileViewArgs` parity with `normalizeStrippedArgs`, `findPrimaryArrayKey` metadata exclusions (`suggested_links`, `audit_profile`, `drifted_files`), `TeamGetEntryByIdSchema` `session_id` + `auto_index` single/batch parity | `tests/handlers/tool-output-schemas.test.ts`, `tests/codemode-healing-guardrails.test.ts`, `tests/edge-cases.test.ts`, `tests/e2e/zod-sweep.spec.ts` |
+| **Modify input/output schemas or parameter aliases** | Dual-schema relaxation (`schema-relaxation.ts` `.partial().loose()`, never `.default()` on canonical keys when promoting aliases) + `call-interceptor.ts`, 5-layer camel/snake alias-conflict preservation (`call-arg-snake.ts` `ALIAS_CONFLICT_SLOTS`, `dispatch-key-normalizer.ts`, `key-normalizer-link-keys.ts`, `project-alias-helpers.ts` `sameScopeFieldValue`, `generic-field-alias-tables.ts`), `dispatch-target-scope.ts` + `dispatch-rpc-bounds.ts` (nested `executeCode` monotonic scope), `audit-arg-scope-classes.ts` (audit scope attribution), `ErrorFieldsMixin.shape` on all output schemas, `extractMemoryUriFromFileViewArgs` parity with `normalizeStrippedArgs`, `findPrimaryArrayKey` `NON_PRIMARY_ARRAY_KEYS` exclusions (`suggested_links`, `audit_profile`, `drifted_files`, `cross_project_bridges`, `cross_session_bridges`, `shared_tags`), `TeamGetEntryByIdSchema` `session_id` + `auto_index` single/batch parity | `tests/handlers/tool-output-schemas.test.ts`, `tests/codemode-healing-guardrails.test.ts`, `tests/edge-cases.test.ts`, `tests/e2e/zod-sweep.spec.ts` |
 | **Touch `src/codemode/` or worker transitive imports** | Zero-dep `dist/worker-script.js` (`tsup.config.ts` `splitting: false`, `node:module` `builtinModules` only — zero npm deps or `__require` shims), line-1 `"use strict";`, pre-egress RPC bridge close + `ended = true`, frozen pooled-worker shims (`FROZEN_SANDBOX_PROCESS_OBJECT`, `FROZEN_CHILD_PROCESS_SHIMS`), `UnwrapBudget` (`25,000`) before `MessagePort.postMessage` | `pnpm run build` → `tests/codemode/` + worker bundle AST invariant check |
 | **Add or modify MCP prompts or resources** | Zero-arg `argsSchema` omission vs `.optional()` all-optional `argsSchema`, `src/auth/scope-map.ts` (`READ_PROMPT_NAMES` / `ADMIN_PROMPT_NAMES` + `capabilities.requiresAdminScope`), `<= 15 KB` / `<= 22 KB` prompt budgets across all 7 `AUDIT_LANGUAGES`, fail-closed unknown/duplicate query-key rejection (`assertNoHelpQueryParams`, `parsePinSessionOption`), per-response 128-bit `<untrusted_remote_content_<32-hex>>` nonce fencing (never cached across requests) | `pnpm run generate:code-map` → `tests/unit/prompt-scope-registry-parity.test.ts`, `tests/handlers/adversarial-prompts-portable.test.ts`, `tests/handlers/resource-handlers.test.ts` |
 | **Modify Session Briefing (`memory://briefing/{+repo}`) or Graph Pivots** | `src/handlers/resources/core/briefing/**`, 14 `briefing*` hot-reload keys (`update_configuration` true I/O-skip when disabled), sticky session pinning (`?pin_session=false` preview override), `src/database/sqlite-adapter/graph-pivots*.ts` (`>= 1` non-narrative peer in `queryActiveThreads`, wildcard `'*'` same-workspace joins on `queryDecisionConflicts` & `queryEntriesSharingAnchors*`), `--no-optional-locks` + `getSanitizedGitEnv()`, un-cached per-response nonce fencing | `tests/handlers/resource-handlers.test.ts`, `tests/unit/session-briefing-audit-round40.test.ts` |
@@ -297,6 +297,7 @@ src/
 │       ├── insights/                     # Insight query modules
 │       │   ├── connected-graph-bfs.ts    # Single-visit batched frontier BFS graph traversal
 │       │   ├── cross-project.ts          # Cross-project correlation queries
+│       │   ├── cross-project-bridges.ts  # Cross-workspace relationship, session & shared-tag bridge queries
 │       │   ├── cross-project-graph.ts    # Cross-project graph traversal helpers
 │       │   ├── entry-digest-queries.ts   # Digest summary SQL queries
 │       │   └── team-collaboration.ts     # Team collaboration matrix queries
@@ -362,6 +363,7 @@ src/
 │   ├── types.ts                    # AuditEntry, AuditConfig, AuditCategory types
 │   ├── audit-logger.ts             # AuditLogger: async-buffered JSONL writes (50-entry HWM, 100ms flush), 10 MB rotation (5 archives), recent() tail-read, stderr mode, configurable arg redaction
 │   ├── audit-arg-scrubber.ts       # Bounded recursive secret & size scrubbing for audit entries
+│   ├── audit-arg-scope-classes.ts  # Workspace/project argument scope classifiers (including target_* keys)
 │   ├── audit-batch-scope.ts        # Batch & Code Mode effective workspace/project scope attribution
 │   ├── audit-codemode-scope.ts     # Outer mj_execute_code repo/project alias & container audit scope extraction
 │   ├── audit-entry-serializer.ts   # JSONL audit record serialization helpers
@@ -456,8 +458,10 @@ src/
     │   │   └── dummy-healing/            # Fallback handlers for hallucinated tool names (index.ts, alias-catalog.ts, cached-tool-lookup.ts, directory-search.ts, entry-fallbacks.ts, fs-fallbacks.ts, fs-view-helpers.ts, mcp-fallbacks.ts, mcp-prompt-fallbacks.ts, regex-safety.ts)
     │   ├── search/                       # Search tool group (index.ts, schemas.ts, helpers.ts, auto.ts, fts.ts, search-entries.ts, date-range-search.ts, semantic-search.ts, semantic-branch.ts, semantic-candidate-hydration.ts, semantic-search-helpers.ts, cross-team.ts, cross-team-schemas.ts, hybrid.ts, hybrid-branch.ts, merge-cursors.ts, result-enrichment.ts, team-search-access.ts, team-search-helpers.ts, misc-tools.ts)
     │   ├── analytics.ts                  # Analytics tool group
+    │   ├── analytics-schemas.ts          # Analytics Zod input/output schemas (dual-schema: strict + MCP)
     │   ├── relationships.ts              # Relationships tool group (link_entries, unlink_entries, visualize_relationships)
     │   ├── relationship-linking.ts       # Relationship auto-linking & validation helpers
+    │   ├── relationship-mermaid.ts       # Shared Mermaid relationship diagram & multi-workspace subgraph builder
     │   ├── relationship-normalizers.ts   # Relationship alias & target normalization helpers
     │   ├── relationship-schemas.ts       # Relationships Zod input/output schemas
     │   ├── relationship-unlink.ts        # unlink_entries tool handler & scope checks
@@ -488,7 +492,7 @@ src/
     │   │   ├── update-configuration-preprocess.ts # Per-layer config unwrap & alias normalization for update_configuration
     │   │   └── update_configuration.ts   # Runtime config update tool (update_configuration)
     │   ├── backup.ts                     # Backup tool group
-    │   ├── codemode/                     # Code Mode tool group (index.ts, schemas.ts, handler.ts, invocation-store.ts, secure-dispatcher.ts, dispatch-scope.ts, dispatch-batch-scope.ts, dispatch-batch-wildcard.ts, dispatch-github-urls.ts, dispatch-key-normalizer.ts, dispatch-rpc-bounds.ts, dispatch-rpc-bounds-helpers.ts, dispatch-schema-introspection.ts, entry-synthesis-flags.ts, code-healer.ts, code-healer-rewrites.ts, code-healer-module-rewrites.ts, context-payload-recovery.ts, json-entry-recovery.ts, json-entry-content.ts, json-entry-field-scanner.ts, json-entry-scope.ts, json-entry-structured.ts, natural-language-synthesizer.ts, payload-byte-bounds.ts, payload-synthesizer.ts, safe-json-js.ts, sandbox-user-context.ts, session-alias-conflicts.ts, session-context-cwd.ts, session-context.ts, singleton-state.ts, sql-recovery.ts, sql-prepared-recovery.ts)
+    │   ├── codemode/                     # Code Mode tool group (index.ts, schemas.ts, handler.ts, invocation-store.ts, secure-dispatcher.ts, dispatch-scope.ts, dispatch-target-scope.ts, dispatch-batch-scope.ts, dispatch-batch-wildcard.ts, dispatch-github-urls.ts, dispatch-key-normalizer.ts, dispatch-rpc-bounds.ts, dispatch-rpc-bounds-helpers.ts, dispatch-schema-introspection.ts, entry-synthesis-flags.ts, code-healer.ts, code-healer-rewrites.ts, code-healer-module-rewrites.ts, context-payload-recovery.ts, json-entry-recovery.ts, json-entry-content.ts, json-entry-field-scanner.ts, json-entry-scope.ts, json-entry-structured.ts, natural-language-synthesizer.ts, payload-byte-bounds.ts, payload-synthesizer.ts, safe-json-js.ts, sandbox-user-context.ts, session-alias-conflicts.ts, session-context-cwd.ts, session-context.ts, singleton-state.ts, sql-recovery.ts, sql-prepared-recovery.ts)
     │   ├── team/                         # Team tool group
     │   │   ├── index.ts                  # Barrel — composes all team sub-modules
     │   │   ├── helpers.ts                # Shared team helpers (author batch-fetch, constants)
@@ -653,7 +657,8 @@ Each file below registers tools with `group` labels. The `index.ts` barrel compo
 | `error-fields-mixin.ts`                     | Re-export stub → `utils/errors/error-response-fields.ts` (canonical SSoT)                                                                     |
 | `../version.ts`                             | Version SSoT — reads `package.json`, exports `VERSION`                                                                                        |
 | `git-staleness.ts` / `git-schemas.ts` / `git-staleness-schemas.ts` | Anchor staleness resolution & evaluation helpers + Git History & staleness Zod schemas |
-| `relationship-linking.ts` / `relationship-schemas.ts` / `relationship-unlink-schemas.ts` | Relationship auto-linking & validation helpers + Relationships/Unlink Zod schemas |
+| `analytics-schemas.ts`                      | Analytics (`get_statistics`, `get_cross_project_insights`) dual Zod input/output schemas |
+| `relationship-linking.ts` / `relationship-mermaid.ts` / `relationship-normalizers.ts` / `relationship-schemas.ts` / `relationship-unlink-schemas.ts` | Relationship auto-linking, shared Mermaid diagram/subgraph builder, alias normalizers, and Relationships/Unlink Zod schemas |
 | `core/create-entry-helpers.ts` / `core/dummy-healing/` | Entry payload/vector/team-share helpers + hallucinated tool/fs fallback redirections                                               |
 | `admin/batch-create-helpers.ts` / `admin/batch-vector-helpers.ts` | Batch create validation/indexing + workspace-scoped batch delete & vector cleanup helpers                                       |
 | `team/admin-tools/batch-delete-helpers.ts`  | Team batch delete ownership enforcement, execution, and vector cleanup helpers                                                                |

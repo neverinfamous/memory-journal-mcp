@@ -20,6 +20,7 @@ interface GraphQueryOptions {
     depth: number
     limit: number
     projectNumber?: number
+    crossWorkspaceOnly?: boolean
 }
 
 function buildGraphScopeFilters(
@@ -28,7 +29,9 @@ function buildGraphScopeFilters(
 ): GraphScopeFilters {
     const wsFilter = scopeId !== '*' ? ' AND mj.workspace_id = ?' : ''
     const wsParam = scopeId !== '*' ? [scopeId] : []
-    // [INTENT] Traversal must not hop through soft-deleted, foreign-workspace, or cross-project entries.
+    // [INTENT] Traversal never hops through soft-deleted entries, and enforces workspace/project isolation
+    // whenever scoped (scopeId !== '*' or projectNumber !== undefined); wildcard '*' intentionally permits
+    // cross-workspace hops (including crossWorkspaceOnly bridge discovery).
     const nxWsFilter = scopeId !== '*' ? ' AND nx.workspace_id = ?' : ''
     const projSql = options.projectNumber !== undefined ? ' AND mj.project_number = ?' : ''
     const nxProjFilter = options.projectNumber !== undefined ? ' AND nx.project_number = ?' : ''
@@ -56,8 +59,11 @@ function buildGraphScopeFilters(
                   WHERE ${tagMembership.sql}
               )`
         : ''
-    const toPeerScope = `${scopeId !== '*' ? ' AND mj_to.workspace_id = ?' : ''}${options.projectNumber !== undefined ? ' AND mj_to.project_number = ?' : ''}`
-    const fromPeerScope = `${scopeId !== '*' ? ' AND mj_from.workspace_id = ?' : ''}${options.projectNumber !== undefined ? ' AND mj_from.project_number = ?' : ''}`
+    const crossWorkspaceOnly = options.crossWorkspaceOnly === true && scopeId === '*'
+    const crossToClause = crossWorkspaceOnly ? ' AND mj_to.workspace_id != mj.workspace_id' : ''
+    const crossFromClause = crossWorkspaceOnly ? ' AND mj_from.workspace_id != mj.workspace_id' : ''
+    const toPeerScope = `${scopeId !== '*' ? ' AND mj_to.workspace_id = ?' : ''}${options.projectNumber !== undefined ? ' AND mj_to.project_number = ?' : ''}${crossToClause}`
+    const fromPeerScope = `${scopeId !== '*' ? ' AND mj_from.workspace_id = ?' : ''}${options.projectNumber !== undefined ? ' AND mj_from.project_number = ?' : ''}${crossFromClause}`
 
     return {
         wsFilter,
@@ -74,6 +80,7 @@ function buildGraphScopeFilters(
         tagParams,
         toPeerScope,
         fromPeerScope,
+        crossWorkspaceOnly,
     }
 }
 
@@ -92,13 +99,74 @@ function buildRelExistsClause(f: GraphScopeFilters): string {
     )`
 }
 
+// [INVARIANT] Select cross-workspace bridge endpoint pairs together so `LIMIT` never truncates
+// away every older foreign partner when the newest entries all belong to one workspace.
+function queryCrossWorkspaceBridgePairEntries(
+    connection: NativeConnectionManager,
+    limit: number,
+    f: GraphScopeFilters
+): GraphEntryRow[] {
+    if (limit < 2) return []
+    const db = connection.getNativeDb()
+    const aTagClause = f.hasTags ? f.tagSubquery.replaceAll('mj.id', 'a.id') : ''
+    const bTagClause = f.hasTags ? f.tagSubquery.replaceAll('mj.id', 'b.id') : ''
+    const pairScanCap = Math.min(Math.max(limit * 4, 50), 2500)
+    const pairs = db
+        .prepare<unknown[], { from_entry_id: number; to_entry_id: number }>(
+            `SELECT r.from_entry_id, r.to_entry_id
+             FROM relationships r
+             CROSS JOIN memory_journal a ON a.id = r.from_entry_id
+             CROSS JOIN memory_journal b ON b.id = r.to_entry_id
+             WHERE r.from_entry_id != r.to_entry_id
+               AND a.deleted_at IS NULL
+               AND b.deleted_at IS NULL
+               AND a.workspace_id != b.workspace_id${f.relTypeSql}${aTagClause}${bTagClause}
+             ORDER BY CASE WHEN a.timestamp >= b.timestamp THEN a.timestamp ELSE b.timestamp END DESC,
+                      r.id DESC
+             LIMIT ?`
+        )
+        .all(...f.relTypeParam, ...(f.hasTags ? [...f.tagParams, ...f.tagParams] : []), pairScanCap)
+    if (pairs.length === 0) return []
+
+    const selectedSet = new Set<number>()
+    for (const pair of pairs) {
+        const needA = selectedSet.has(pair.from_entry_id) ? 0 : 1
+        const needB = selectedSet.has(pair.to_entry_id) ? 0 : 1
+        if (selectedSet.size + needA + needB <= limit) {
+            selectedSet.add(pair.from_entry_id)
+            selectedSet.add(pair.to_entry_id)
+        }
+        if (selectedSet.size >= limit) break
+    }
+    if (selectedSet.size === 0) return []
+
+    const hydrated: GraphEntryRow[] = []
+    for (const { placeholders, params } of bucketInParams(Array.from(selectedSet), SCOPED_IN_PARAM_BUCKETS)) {
+        const rows = db
+            .prepare<unknown[], GraphEntryRow>(
+                `SELECT mj.id, mj.entry_type, mj.content, mj.is_personal, mj.workspace_id, mj.project_number
+                 FROM memory_journal mj
+                 WHERE mj.id IN (${placeholders})
+                   AND mj.deleted_at IS NULL`
+            )
+            .all(...params)
+        hydrated.push(...rows)
+    }
+    hydrated.sort((x, y) => y.id - x.id)
+    return hydrated
+}
+
 function queryTaggedGraphEntries(
     connection: NativeConnectionManager,
     limit: number,
     f: GraphScopeFilters
 ): GraphEntryRow[] {
-    const relPeerFilter = f.hasRelType ? ` AND ${buildRelExistsClause(f)}` : ''
-    const relPeerParams = f.hasRelType
+    if (f.crossWorkspaceOnly) {
+        return queryCrossWorkspaceBridgePairEntries(connection, limit, f)
+    }
+    const needRelExists = f.hasRelType
+    const relPeerFilter = needRelExists ? ` AND ${buildRelExistsClause(f)}` : ''
+    const relPeerParams = needRelExists
         ? [...f.wsParam, ...f.projParam, ...f.relTypeParam, ...f.wsParam, ...f.projParam, ...f.relTypeParam]
         : []
     return connection
@@ -112,7 +180,7 @@ function queryTaggedGraphEntries(
             ORDER BY mj.timestamp DESC, mj.id DESC
             LIMIT ?
         )
-        SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
+        SELECT mj.id, mj.entry_type, mj.content, mj.is_personal, mj.workspace_id, mj.project_number
         FROM top_ids top
         CROSS JOIN memory_journal mj ON mj.id = top.id
         ORDER BY top.timestamp DESC, top.id DESC
@@ -126,6 +194,9 @@ function queryAllLinkedGraphEntries(
     limit: number,
     f: GraphScopeFilters
 ): GraphEntryRow[] {
+    if (f.crossWorkspaceOnly) {
+        return queryCrossWorkspaceBridgePairEntries(connection, limit, f)
+    }
     return connection
         .getNativeDb()
         .prepare<unknown[], GraphEntryRow>(
@@ -138,7 +209,7 @@ function queryAllLinkedGraphEntries(
             ORDER BY mj.timestamp DESC, mj.id DESC
             LIMIT ?
         )
-        SELECT mj.id, mj.entry_type, mj.content, mj.is_personal
+        SELECT mj.id, mj.entry_type, mj.content, mj.is_personal, mj.workspace_id, mj.project_number
         FROM top_ids top
         CROSS JOIN memory_journal mj ON mj.id = top.id
         ORDER BY top.timestamp DESC, top.id DESC
@@ -173,6 +244,34 @@ function queryGraphEntries(
     return queryAllLinkedGraphEntries(connection, options.limit, f)
 }
 
+function isValidOptionalPositiveInt(val: number | undefined): boolean {
+    return val === undefined || (Number.isSafeInteger(val) && val > 0)
+}
+
+function mapGraphEntryRowToNode(row: GraphEntryRow): {
+    id: number
+    label: string
+    group: string
+    metadata: {
+        is_personal: boolean
+        content: string
+        workspace_id: string
+        project_number?: number
+    }
+} {
+    return {
+        id: row.id,
+        group: row.entry_type,
+        label: `Node ${String(row.id)}`,
+        metadata: {
+            content: row.content,
+            is_personal: Boolean(row.is_personal),
+            workspace_id: row.workspace_id,
+            ...(row.project_number !== null ? { project_number: row.project_number } : {}),
+        },
+    }
+}
+
 export function visualizeRelationships(
     connection: NativeConnectionManager,
     options: {
@@ -183,6 +282,7 @@ export function visualizeRelationships(
         limit: number
         workspaceId?: string
         projectNumber?: number
+        crossWorkspaceOnly?: boolean
     }
 ): {
     nodes: {
@@ -193,42 +293,34 @@ export function visualizeRelationships(
     }[]
     edges: { from: string | number; to: string | number; label: string; type: string }[]
 } {
-    if (!Number.isSafeInteger(options.limit) || options.limit <= 0) {
-        return { nodes: [], edges: [] }
-    }
     if (
-        options.projectNumber !== undefined &&
-        (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
-    ) {
-        return { nodes: [], edges: [] }
-    }
-    if (
-        options.entryId !== undefined &&
-        (!Number.isSafeInteger(options.entryId) || options.entryId <= 0)
+        !Number.isSafeInteger(options.limit) ||
+        options.limit <= 0 ||
+        !isValidOptionalPositiveInt(options.projectNumber) ||
+        !isValidOptionalPositiveInt(options.entryId)
     ) {
         return { nodes: [], edges: [] }
     }
     const scopeId = effectiveWorkspace(options.workspaceId)
+    if (options.crossWorkspaceOnly === true && (scopeId !== '*' || options.projectNumber !== undefined)) {
+        return { nodes: [], edges: [] }
+    }
     const entryRows = queryGraphEntries(connection, options, scopeId)
+    const rawNodes = entryRows.map(mapGraphEntryRowToNode)
+    const rawEdges =
+        rawNodes.length > 0 ? queryGraphEdges(connection, rawNodes, options.relationshipType) : []
+    if (options.crossWorkspaceOnly !== true) {
+        return { nodes: rawNodes, edges: rawEdges }
+    }
 
-    const nodes: {
-        id: number
-        label: string
-        group: string
-        metadata: { is_personal: boolean; content: string }
-    }[] = entryRows.map((row) => ({
-        id: row.id,
-        group: row.entry_type,
-        label: `Node ${String(row.id)}`,
-        metadata: {
-            content: row.content,
-            is_personal: Boolean(row.is_personal),
-        },
-    }))
-
-    const edges = nodes.length > 0 ? queryGraphEdges(connection, nodes, options.relationshipType) : []
-
-    return { nodes, edges }
+    const nodeWsById = new Map<number, string>(entryRows.map((r) => [r.id, r.workspace_id]))
+    const edges = rawEdges.filter((e) => nodeWsById.get(Number(e.from)) !== nodeWsById.get(Number(e.to)))
+    const connectedIds = new Set<number>()
+    for (const e of edges) {
+        connectedIds.add(Number(e.from))
+        connectedIds.add(Number(e.to))
+    }
+    return { nodes: rawNodes.filter((n) => connectedIds.has(n.id)), edges }
 }
 
 /** Fetch relationship edges among the given nodes, optionally filtered by type. */
@@ -296,7 +388,7 @@ function queryGraphEdges(
         (a, b) =>
             Number(a.from) - Number(b.from) ||
             Number(a.to) - Number(b.to) ||
-            a.type.localeCompare(b.type)
+            (a.type < b.type ? -1 : a.type > b.type ? 1 : 0)
     )
     return edges
 }

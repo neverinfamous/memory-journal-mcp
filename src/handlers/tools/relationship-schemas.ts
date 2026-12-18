@@ -15,6 +15,8 @@ import { ErrorFieldsMixin } from './error-fields-mixin.js'
 import { parsePositiveProjectNumber } from '../../utils/safe-positive-int.js'
 import {
     normalizeLinkRelationship,
+    StrictTargetProjectNumberSchema,
+    StrictTargetWorkspaceIdSchema,
     UnlinkEntriesSchema,
     UnlinkEntriesSchemaMcp,
     UnlinkEntriesOutputSchema,
@@ -81,6 +83,8 @@ export const LinkEntriesSchema = z
         description: z.string().max(2000).optional(),
         project_number: StrictProjectNumberSchema.optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
+        target_workspace_id: StrictTargetWorkspaceIdSchema.optional(),
+        target_project_number: StrictTargetProjectNumberSchema,
     })
     .strict()
 
@@ -94,11 +98,20 @@ export const LinkEntriesSchemaMcp = z
         to_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
         source_id: relaxedNumber().optional().describe('Alias for from_entry_id (source entry ID)'),
         target_id: relaxedNumber().optional().describe('Alias for to_entry_id (target entry ID)'),
-        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the relationship'),
+        project_number: relaxedNumber().optional().describe('Optional numeric project ID to scope the source entry'),
         workspace_id: z
             .string()
             .optional()
-            .describe('Optional workspace isolation identifier (e.g. "alpha"). Do not use blank strings or "*".'),
+            .describe('Optional source workspace isolation identifier (e.g. "alpha"). Do not use blank strings or "*".'),
+        target_workspace_id: z
+            .string()
+            .optional()
+            .describe(
+                'Optional explicit target workspace identifier for cross-workspace linking (Personal DB only; "*" rejected).'
+            ),
+        target_project_number: relaxedNumber()
+            .optional()
+            .describe('Optional numeric project ID for target_workspace_id (requires target_workspace_id).'),
         relationship_type: z
             .string()
             .optional()
@@ -161,6 +174,9 @@ export const LinkEntriesSchemaMcp = z
             relationship_type: normalizeLinkRelationship(rawRel),
             description: data.description ?? message ?? text,
             project_number: coerceCanonicalId(data.project_number),
+            ...(data.target_project_number !== undefined
+                ? { target_project_number: coerceCanonicalId(data.target_project_number) }
+                : {}),
             workspace_id: data.workspace_id,
         }
     })
@@ -207,6 +223,12 @@ export const VisualizeInputSchema = z
         project_number: StrictProjectNumberSchema.optional(),
         workspace_id: StrictWorkspaceIdSchema.optional(),
         source: z.enum(['personal', 'team']).optional(),
+        cross_workspace_only: z
+            .boolean()
+            .optional()
+            .describe(
+                'When true (requires workspace_id: "*" on Personal DB), include only cross-workspace bridge edges and their endpoint nodes.'
+            ),
     })
     .strict()
 
@@ -250,6 +272,12 @@ export const VisualizeInputSchemaMcp = z
             .optional()
             .describe('Optional workspace isolation identifier (e.g. "alpha", or "*" for all workspaces). Do not use blank strings.'),
         source: z.string().optional().describe("Store to visualize: 'personal' (default) or 'team'"),
+        cross_workspace_only: z
+            .boolean()
+            .optional()
+            .describe(
+                'When true (requires workspace_id: "*" on Personal DB), include only cross-workspace bridge edges and their endpoint nodes.'
+            ),
     })
     .strict()
     .superRefine((data, ctx) => {

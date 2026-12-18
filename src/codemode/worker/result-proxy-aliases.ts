@@ -73,6 +73,9 @@ export const NON_PRIMARY_ARRAY_KEYS: ReadonlySet<string> = new Set([
     'suggested_links',
     'audit_profile',
     'drifted_files',
+    'cross_project_bridges',
+    'cross_session_bridges',
+    'shared_tags',
 ])
 
 export interface ResultProxyMemo {

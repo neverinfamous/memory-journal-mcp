@@ -29,14 +29,20 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         toEntryId: number,
         relationshipType: RelationshipType,
         description?: string,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): Relationship {
         return this.relationshipsMgr.linkEntries(
             fromEntryId,
             toEntryId,
             relationshipType,
             description,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
     }
 
@@ -44,13 +50,19 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         fromEntryId: number,
         toEntryId: number,
         relationshipType?: RelationshipType,
-        workspaceId?: string
+        workspaceId?: string,
+        endpointScope?: {
+            targetWorkspaceId?: string | undefined
+            sourceProjectNumber?: number | undefined
+            targetProjectNumber?: number | undefined
+        }
     ): { deletedCount: number } {
         return this.relationshipsMgr.unlinkEntries(
             fromEntryId,
             toEntryId,
             relationshipType,
-            workspaceId
+            workspaceId,
+            endpointScope
         )
     }
 
@@ -397,6 +409,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         inactiveThresholdDays: number
         workspaceId?: string
         projectNumber?: number
+        includeCrossWorkspaceSignals?: boolean
     }): ReturnType<IDatabaseAdapter['getCrossProjectInsights']> {
         return this.insightsOps.getCrossProjectInsights(options)
     }
@@ -409,6 +422,7 @@ export class AdapterDelegates extends AdapterBaseDelegates {
         limit: number
         workspaceId?: string
         projectNumber?: number
+        crossWorkspaceOnly?: boolean
     }): ReturnType<IDatabaseAdapter['visualizeRelationships']> {
         return this.insightsOps.visualizeRelationships(options)
     }

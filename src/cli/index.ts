@@ -159,6 +159,10 @@ withGroup(visualizeCmd, 'Command Options', (cmd: Command) => {
     cmd
         .option('--out <path>', 'Output file path (optional, will print to stdout if omitted)')
         .option('--team', 'Visualize team database')
+        .option(
+            '--cross-workspace-only',
+            'Include only cross-workspace bridge edges (Personal DB only; defaults omitted --workspace to "*")'
+        )
 })
 addOutputOptions(visualizeCmd)
 addCoreOptions(visualizeCmd)

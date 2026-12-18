@@ -1,6 +1,7 @@
 import type { Command } from 'commander'
 import { type z } from 'zod'
-import type { IDatabaseAdapter } from '../../database/core/interfaces.js'
+import { ValidationError } from '../../types/errors.js'
+import { buildRelationshipMermaid } from '../../handlers/tools/relationship-mermaid.js'
 import { visualizeOptionsSchema } from '../schemas.js'
 import {
     assertSafeCliOutputFile,
@@ -12,82 +13,56 @@ import { formatCliError, stripAnsiAndControlChars } from './cli-output.js'
 
 export const visualizeSchema = visualizeOptionsSchema
 
-type RelationshipGraph = ReturnType<IDatabaseAdapter['visualizeRelationships']>
-type GraphNode = RelationshipGraph['nodes'][number]
-
-const MERMAID_CONTENT_PREVIEW_LENGTH = 40
-
-const REL_SYMBOLS: Record<string, string> = {
-    references: '-->',
-    implements: '==>',
-    clarifies: '-.->',
-    evolves_from: '-->',
-    response_to: '<-->',
-    blocked_by: '--x',
-    resolved: '==>',
-    caused: '-.->',
-}
-
-function sanitizeMermaidText(raw: string): string {
-    return stripAnsiAndControlChars(raw, { preserveNewlines: false })
-        .replace(/[\r\n`]+/g, ' ')
-        .replace(/"/g, "'")
-        .replace(/\[/g, '(')
-        .replace(/\]/g, ')')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-}
-
-function renderMermaidNode(node: GraphNode): string {
-    const rawContent =
-        typeof node.metadata?.['content'] === 'string' ? node.metadata['content'] : ''
-    if (rawContent === '') {
-        const safeLabel = sanitizeMermaidText(node.label.slice(0, 50))
-        return `    E${String(node.id)}["#${String(node.id)}: ${safeLabel}"]`
+function assertCrossWorkspaceOnlyCliFlags(options: z.infer<typeof visualizeSchema>): void {
+    if (options.crossWorkspaceOnly !== true) return
+    if (options.team === true) {
+        throw new ValidationError(
+            '--cross-workspace-only is only supported on the Personal database (not --team).'
+        )
     }
-    let contentPreview = sanitizeMermaidText(rawContent.slice(0, MERMAID_CONTENT_PREVIEW_LENGTH))
-    if (rawContent.length > MERMAID_CONTENT_PREVIEW_LENGTH) {
-        contentPreview += '...'
+    if (options.defaultProject !== undefined) {
+        throw new ValidationError(
+            "--cross-workspace-only cannot be combined with --default-project (requires --workspace '*')."
+        )
     }
-    const entryTypeShort = sanitizeMermaidText(node.group.slice(0, 20))
-    return `    E${String(node.id)}["#${String(node.id)}: ${contentPreview}<br/>${entryTypeShort}"]`
-}
-
-function renderMermaidStyle(node: GraphNode): string {
-    const isPersonal =
-        node.metadata !== undefined && 'is_personal' in node.metadata
-            ? Boolean(node.metadata['is_personal'])
-            : node.group === 'target'
-    return `    style E${String(node.id)} fill:${isPersonal ? '#E3F2FD' : '#FFF3E0'}`
-}
-
-/** Render a relationship graph as a fenced Mermaid `graph TD` block. */
-function renderMermaid(graph: RelationshipGraph): string {
-    const mermaidLines: string[] = ['```mermaid', 'graph TD']
-
-    if (graph.nodes.length === 0) {
-        mermaidLines.push('    NoData["No entries found with relationships matching your criteria"]')
-    } else {
-        mermaidLines.push(...graph.nodes.map(renderMermaidNode), '')
-        for (const edge of graph.edges) {
-            const arrow = Object.hasOwn(REL_SYMBOLS, edge.type) ? (REL_SYMBOLS[edge.type] ?? '-->') : '-->'
-            const safeEdgeType = stripAnsiAndControlChars(edge.type, { preserveNewlines: false })
-                .replace(/[\r\n`|]+/g, '_')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-            mermaidLines.push(`    E${String(edge.from)} ${arrow}|${safeEdgeType}| E${String(edge.to)}`)
-        }
-        mermaidLines.push('', ...graph.nodes.map(renderMermaidStyle))
+    if (options.workspace !== undefined && options.workspace.trim() !== '*') {
+        throw new ValidationError(
+            "--cross-workspace-only requires --workspace '*' (or omit --workspace)."
+        )
     }
-
-    mermaidLines.push('```')
-    return mermaidLines.join('\n')
+    if (
+        options.workspace === undefined &&
+        options.defaultWorkspaceId !== undefined &&
+        options.defaultWorkspaceId.trim() !== '*'
+    ) {
+        throw new ValidationError(
+            "--cross-workspace-only cannot be combined with a concrete --default-workspace-id (requires --workspace '*')."
+        )
+    }
 }
 
-export async function visualizeAction(options: z.infer<typeof visualizeSchema>, command: Command): Promise<void> {
-    if (options.dumpConfig !== true && options.out !== undefined) {
+function resolveVisualizeCliScope(
+    db: Awaited<ReturnType<typeof getDb>>['db'],
+    serverOptions: Awaited<ReturnType<typeof getDb>>['serverOptions'],
+    options: z.infer<typeof visualizeSchema>
+): { workspaceId?: string | undefined; projectNumber?: number | undefined } {
+    if (options.crossWorkspaceOnly === true) {
+        assertCrossWorkspaceOnlyCliFlags(options)
+        return { workspaceId: '*', projectNumber: undefined }
+    }
+    return resolveCliReadScope(db, serverOptions, options)
+}
+
+export async function visualizeAction(
+    options: z.infer<typeof visualizeSchema>,
+    command: Command
+): Promise<void> {
+    if (options.dumpConfig !== true) {
         try {
-            await assertSafeCliOutputFile(options.out, '--out')
+            assertCrossWorkspaceOnlyCliFlags(options)
+            if (options.out !== undefined) {
+                await assertSafeCliOutputFile(options.out, '--out')
+            }
         } catch (e) {
             process.stderr.write(`Visualize failed: ${formatCliError(e)}\n`)
             process.exit(1)
@@ -96,15 +71,20 @@ export async function visualizeAction(options: z.infer<typeof visualizeSchema>, 
     const { db, serverOptions } = await getDb(options, command)
     let failed = false
     try {
-        const { workspaceId, projectNumber } = resolveCliReadScope(db, serverOptions, options)
+        const { workspaceId, projectNumber } = resolveVisualizeCliScope(db, serverOptions, options)
         const graph = db.visualizeRelationships({
             depth: 3,
             limit: 200,
             ...(workspaceId !== undefined ? { workspaceId } : {}),
             ...(projectNumber !== undefined ? { projectNumber } : {}),
+            ...(options.crossWorkspaceOnly === true ? { crossWorkspaceOnly: true } : {}),
         })
 
-        const mermaid = renderMermaid(graph)
+        const mermaid = buildRelationshipMermaid(graph, {
+            previewMode: 'raw-slice',
+            includeEmptyPlaceholder: true,
+            stripText: (raw) => stripAnsiAndControlChars(raw, { preserveNewlines: false }),
+        })
 
         if (options.out !== undefined) {
             const outPath = await writeSafeCliOutputFile(options.out, '--out', mermaid)

@@ -1,3 +1,7 @@
+import type {
+    CrossProjectInsightsOptions,
+    CrossProjectInsightsResult,
+} from '../../core/vector-and-admin-interfaces.js'
 import type { NativeConnectionManager } from '../native-connection.js'
 import {
     effectiveWorkspace,
@@ -5,21 +9,17 @@ import {
     normalizeDateRangeEnd,
 } from '../../workspace-scope.js'
 import { bucketInParams } from '../row-helpers.js'
+import {
+    queryCrossWorkspaceBridges,
+    queryCrossSessionBridges,
+    querySharedCrossProjectTags,
+} from './cross-project-bridges.js'
 
 export { visualizeRelationships, getRecentGraphRelationships } from './cross-project-graph.js'
 
 const TOP_TAG_BUCKETS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 450] as const
 
-interface InsightsOptions {
-    startDate?: string
-    endDate?: string
-    minEntries: number
-    inactiveThresholdDays: number
-    workspaceId?: string
-    projectNumber?: number
-}
-
-function buildInsightsFilterState(options: InsightsOptions): {
+function buildInsightsFilterState(options: CrossProjectInsightsOptions): {
     where: string
     sqlParams: unknown[]
     scopeId: string
@@ -63,11 +63,8 @@ function buildInsightsFilterState(options: InsightsOptions): {
 
 export function getCrossProjectInsights(
     connection: NativeConnectionManager,
-    options: InsightsOptions
-): {
-    projects: Record<string, unknown>[]
-    inactiveProjects: { project_number: number; last_entry_date: string }[]
-} {
+    options: CrossProjectInsightsOptions
+): CrossProjectInsightsResult {
     if (
         options.projectNumber !== undefined &&
         (!Number.isSafeInteger(options.projectNumber) || options.projectNumber <= 0)
@@ -105,7 +102,22 @@ export function getCrossProjectInsights(
                   wsParams
               )
 
-    return { projects, inactiveProjects }
+    const includeSignals =
+        options.includeCrossWorkspaceSignals === true &&
+        scopeId === '*' &&
+        options.projectNumber === undefined
+    if (!includeSignals) {
+        return { projects, inactiveProjects }
+    }
+
+    const bounds = { startBound, endBound }
+    return {
+        projects,
+        inactiveProjects,
+        crossProjectBridges: queryCrossWorkspaceBridges(db, bounds),
+        crossSessionBridges: queryCrossSessionBridges(db, bounds),
+        sharedTags: querySharedCrossProjectTags(db, bounds),
+    }
 }
 
 function deriveInactiveProjectsFromSummary(

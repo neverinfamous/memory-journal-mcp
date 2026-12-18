@@ -1,6 +1,7 @@
 /**
- * Single-pass pure alias/conflict normalizers for `link_entries` and `visualize_relationships`,
- * eliminating double Zod `.parse()` overhead while preserving strict `*Schema` validation.
+ * Single-pass pure alias/conflict normalizers for `link_entries`, `unlink_entries`,
+ * and `visualize_relationships`, eliminating double Zod `.parse()` overhead while
+ * preserving strict `*Schema` validation.
  */
 
 import { ValidationError } from '../../types/errors.js'
@@ -78,6 +79,7 @@ export function normalizeLinkEntriesInput(raw: unknown): unknown {
         typeof raw['from_entry_id'] === 'string' ||
         typeof raw['to_entry_id'] === 'string' ||
         typeof raw['project_number'] === 'string' ||
+        typeof raw['target_project_number'] === 'string' ||
         (typeof raw['relationship_type'] === 'string' && Object.hasOwn(REL_SYNONYMS, raw['relationship_type']))
     if (!needsNorm) return raw
 
@@ -130,6 +132,9 @@ export function normalizeLinkEntriesInput(raw: unknown): unknown {
     if (raw['project_number'] !== undefined) {
         out['project_number'] = coercePositiveId(raw['project_number'])
     }
+    if (raw['target_project_number'] !== undefined) {
+        out['target_project_number'] = coercePositiveId(raw['target_project_number'])
+    }
     return out
 }
 
@@ -153,6 +158,7 @@ export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
         typeof raw['from_entry_id'] === 'string' ||
         typeof raw['to_entry_id'] === 'string' ||
         typeof raw['project_number'] === 'string' ||
+        typeof raw['target_project_number'] === 'string' ||
         (typeof raw['relationship_type'] === 'string' && Object.hasOwn(REL_SYNONYMS, raw['relationship_type']))
     if (!needsNorm) return raw
 
@@ -196,6 +202,9 @@ export function normalizeUnlinkEntriesInput(raw: unknown): unknown {
     if (relVal !== undefined) out['relationship_type'] = relVal
     if (raw['project_number'] !== undefined) {
         out['project_number'] = coercePositiveId(raw['project_number'])
+    }
+    if (raw['target_project_number'] !== undefined) {
+        out['target_project_number'] = coercePositiveId(raw['target_project_number'])
     }
     return out
 }

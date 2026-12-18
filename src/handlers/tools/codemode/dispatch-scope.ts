@@ -23,6 +23,7 @@ import {
 import { checkSchemaAcceptsKey } from './dispatch-schema-introspection.js'
 import { autoPopulateGithubUrls } from './dispatch-github-urls.js'
 import { deepCamelToSnake } from './dispatch-key-normalizer.js'
+import { applyTargetWorkspaceScope } from './dispatch-target-scope.js'
 import { consumeFreshNormalizedRecord } from '../../../codemode/api/key-normalizer.js'
 
 export { checkSchemaAcceptsKey, deepCamelToSnake }
@@ -158,63 +159,13 @@ const SKIP_AUTO_SESSION_ID_TOOLS = new Set<string>([
     'team_update_entry',
 ])
 
-function applyTargetWorkspaceScope(
-    tool: ToolDefinition,
-    paramsObj: Record<string, unknown>,
-    reg: NonNullable<ToolContext['config']>['projectRegistry'],
-    workspaceId: string | undefined,
-    supplied: number | undefined,
-    sessionProjectId: number | string | undefined
-): { hasCrossWorkspaceTarget: boolean } | { errorResult: Record<string, unknown> } {
-    const callerTargetWs =
-        typeof paramsObj['target_workspace_id'] === 'string' && paramsObj['target_workspace_id'].trim() !== ''
-            ? paramsObj['target_workspace_id'].trim()
-            : undefined
-    if (callerTargetWs === '*') {
-        return {
-            errorResult: {
-                success: false,
-                error: "target_workspace_id cannot be '*'. Provide a concrete destination workspace.",
-                code: 'VALIDATION_ERROR',
-                category: 'validation',
-                recoverable: true,
-            },
-        }
-    }
-    const effectiveSourceWs =
-        typeof paramsObj['workspace_id'] === 'string' ? paramsObj['workspace_id'] : workspaceId
-    const hasCrossWorkspaceTarget =
-        callerTargetWs !== undefined &&
-        (typeof effectiveSourceWs !== 'string' ||
-            effectiveSourceWs === '*' ||
-            !sameWorkspaceScope(callerTargetWs, effectiveSourceWs, reg))
-
-    if (callerTargetWs !== undefined) {
-        const isWildcardMoveSource = paramsObj['workspace_id'] === '*' || workspaceId === '*'
-        if (supplied !== undefined) {
-            pairStoredScope(callerTargetWs, supplied, reg)
-        } else if (
-            !isWildcardMoveSource &&
-            typeof sessionProjectId !== 'number' &&
-            !isDefaultWorkspaceName(callerTargetWs) &&
-            checkSchemaAcceptsKey(tool.inputSchema, 'project_number')
-        ) {
-            const targetReg = lookupRegistryEntry(reg, callerTargetWs)
-            if (targetReg?.project_number !== undefined) {
-                paramsObj['project_number'] = targetReg.project_number
-            }
-        }
-    }
-    return { hasCrossWorkspaceTarget }
-}
-
 function resolveRootScopePairing(
     tool: ToolDefinition,
     paramsObj: Record<string, unknown>,
     reg: NonNullable<ToolContext['config']>['projectRegistry'],
     ctx: DispatchParamContext,
     aliasDerivedWs: boolean
-): RootScopeFlags {
+): RootScopeFlags | { errorResult: Record<string, unknown> } {
     const { workspaceId, explicitWorkspace, projectId } = ctx
     const callerHasExplicitWs = paramsObj['workspace_id'] !== undefined && !aliasDerivedWs
     const callerPassedProjectOnly = paramsObj['project_number'] !== undefined && !callerHasExplicitWs
@@ -240,13 +191,16 @@ function resolveRootScopePairing(
     }
 
     const supplied = typeof paramsObj['project_number'] === 'number' ? paramsObj['project_number'] : undefined
-    const targetScopeRes = applyTargetWorkspaceScope(tool, paramsObj, reg, workspaceId, supplied, projectId)
-    if ('errorResult' in targetScopeRes) {
-        const rawErr = targetScopeRes.errorResult['error']
-        throw new ValidationError(
-            typeof rawErr === 'string' && rawErr.length > 0 ? rawErr : 'Invalid target_workspace_id'
-        )
-    }
+    const targetScopeRes = applyTargetWorkspaceScope(
+        tool,
+        paramsObj,
+        reg,
+        workspaceId,
+        supplied,
+        projectId,
+        ctx.rpcPinnedProject === true
+    )
+    if ('errorResult' in targetScopeRes) return targetScopeRes
     const { hasCrossWorkspaceTarget } = targetScopeRes
 
     if (
@@ -403,6 +357,7 @@ export async function normalizeDispatchParams(
     }
 
     const flags = resolveRootScopePairing(tool, paramsObj, reg, ctx, aliasDerivedWs)
+    if ('errorResult' in flags) return flags
     const parentWorkspaceId = paramsObj['workspace_id']
     const batchPrep = prepareBatchDispatch(tool, paramsObj, reg, {
         projectId,
