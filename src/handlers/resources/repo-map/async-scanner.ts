@@ -37,6 +37,7 @@ interface WalkBudget {
     truncated: boolean
     activeReaddirs: number
     waiters: (() => void)[]
+    waitersHead: number
 }
 
 async function withScanSlot<T>(budget: WalkBudget, fn: () => Promise<T>): Promise<T> {
@@ -50,9 +51,14 @@ async function withScanSlot<T>(budget: WalkBudget, fn: () => Promise<T>): Promis
     try {
         return await fn()
     } finally {
-        const next = budget.waiters.shift()
-        if (next !== undefined) {
-            next()
+        if (budget.waitersHead < budget.waiters.length) {
+            const next = budget.waiters[budget.waitersHead]
+            budget.waitersHead += 1
+            if (budget.waitersHead === budget.waiters.length) {
+                budget.waiters.length = 0
+                budget.waitersHead = 0
+            }
+            if (next !== undefined) next()
         } else {
             budget.activeReaddirs -= 1
         }
@@ -228,10 +234,14 @@ async function drainCountDirBatchAsync(
         const lists = await Promise.all(
             batch.map(async (item) => {
                 try {
-                    const entries = await withScanSlot(budget, () =>
-                        fs.promises.readdir(item.dirPath, { withFileTypes: true })
-                    )
-                    return { item, entries }
+                    const entries = await withScanSlot(budget, () => {
+                        if (budget.visited >= MAX_WALK_ENTRIES) {
+                            budget.truncated = true
+                            return Promise.resolve<fs.Dirent[]>([])
+                        }
+                        return fs.promises.readdir(item.dirPath, { withFileTypes: true })
+                    })
+                    return entries.length > 0 ? { item, entries } : null
                 } catch {
                     return null
                 }
@@ -287,6 +297,10 @@ async function runWalkChildBatchAsync(
 ): Promise<number> {
     let total = 0
     for (let offset = 0; offset < tasks.length; offset += SUBDIR_SCAN_CONCURRENCY) {
+        if (budget.visited >= MAX_WALK_ENTRIES) {
+            budget.truncated = true
+            break
+        }
         const slice = tasks.slice(offset, offset + SUBDIR_SCAN_CONCURRENCY)
         // eslint-disable-next-line no-await-in-loop -- bounded concurrency batches throttle readdir fan-out and enforce walk budget
         const totals = await Promise.all(
@@ -337,10 +351,18 @@ async function walkDirectoryLevelAsync(
 ): Promise<{ nodes: RepoMapNode[]; fileCount: number }> {
     let entries: fs.Dirent[]
     try {
-        entries = await withScanSlot(budget, () =>
-            fs.promises.readdir(dirPath, { withFileTypes: true })
-        )
+        entries = await withScanSlot(budget, () => {
+            if (budget.visited >= MAX_WALK_ENTRIES) {
+                budget.truncated = true
+                return Promise.resolve<fs.Dirent[]>([])
+            }
+            return fs.promises.readdir(dirPath, { withFileTypes: true })
+        })
     } catch {
+        return { nodes: [], fileCount: 0 }
+    }
+    if (entries.length === 0 || budget.visited >= MAX_WALK_ENTRIES) {
+        if (budget.visited >= MAX_WALK_ENTRIES) budget.truncated = true
         return { nodes: [], fileCount: 0 }
     }
     entries.sort((a, b) => {
@@ -396,8 +418,11 @@ export async function isStillContainedDirectoryAsync(
 ): Promise<boolean> {
     try {
         if (!isPathContained(canonicalRoot, targetDir)) return false
-        const stat = await fs.promises.lstat(targetDir)
-        if (stat.isSymbolicLink() || !stat.isDirectory()) return false
+        if (path.relative(canonicalRoot, targetDir) === '') {
+            const stat = await fs.promises.lstat(targetDir)
+            if (stat.isSymbolicLink() || !stat.isDirectory()) return false
+            return isPathContained(canonicalRoot, await fs.promises.realpath(targetDir))
+        }
         return await verifyContainedUnrestrictedDirAsync(canonicalRoot, targetDir)
     } catch {
         return false
@@ -418,7 +443,13 @@ export async function scanRepositoryTreeAsync(
     }
     const gitRoot = canonicalRoot ?? (relSubpath === '' ? targetDir : '')
     const gitAllowed = await loadGitAllowedPathsAsync(gitRoot, relSubpath)
-    const budget: WalkBudget = { visited: 0, truncated: false, activeReaddirs: 0, waiters: [] }
+    const budget: WalkBudget = {
+        visited: 0,
+        truncated: false,
+        activeReaddirs: 0,
+        waiters: [],
+        waitersHead: 0,
+    }
     const result = await walkDirectoryLevelAsync(
         targetDir,
         relSubpath,
