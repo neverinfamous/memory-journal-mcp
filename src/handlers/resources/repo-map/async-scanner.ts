@@ -395,12 +395,10 @@ export async function isStillContainedDirectoryAsync(
     targetDir: string
 ): Promise<boolean> {
     try {
+        if (!isPathContained(canonicalRoot, targetDir)) return false
         const stat = await fs.promises.lstat(targetDir)
         if (stat.isSymbolicLink() || !stat.isDirectory()) return false
-        const real = await fs.promises.realpath(targetDir)
-        if (!isPathContained(canonicalRoot, real)) return false
-        const relReal = path.relative(canonicalRoot, real).replace(/\\/g, '/')
-        return relReal === '' || !hasRestrictedSegments(relReal.split('/'))
+        return await verifyContainedUnrestrictedDirAsync(canonicalRoot, targetDir)
     } catch {
         return false
     }
