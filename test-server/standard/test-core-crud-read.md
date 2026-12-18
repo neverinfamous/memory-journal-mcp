@@ -29,7 +29,7 @@
 | Test                      | Command/Action                                                                    | Expected Result                                                          |
 | ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | Get by ID                 | `get_entry_by_id(workspace_id: "test-ws", entry_id: <N>)`                               | Returns `structuredContent` with relationships                           |
-| Importance score          | `get_entry_by_id(workspace_id: "test-ws", entry_id: <N>)`                               | Response includes `importance` field (0.0-1.0) and `importanceBreakdown` |
+| Importance score          | `get_entry_by_id(workspace_id: "test-ws", entry_id: <N>)`                               | Response includes `importance` field (0.0-2.07) and `importanceBreakdown` |
 | No relationships          | `get_entry_by_id(workspace_id: "test-ws", entry_id: <N>, include_relationships: false)` | Response omits `relationships` array (or returns empty)                  |
 
 | Update tags               | `update_entry(workspace_id: "test-ws", entry_id: <N>, tags: ["updated"])`               | Tags changed                                                             |
@@ -77,7 +77,7 @@
 
 
 - Updating tags overwrites properly instead of merging
-- `get_entry_by_id` returns `importance` score (0.0-1.0) and `importanceBreakdown`
+- `get_entry_by_id` returns `importance` score (0.0-2.07) and `importanceBreakdown`
 - `get_recent_entries` with `isPersonal` filter returns only matching entries
 - `get_entry_history` correctly returns historical snapshots after updates
 - `update_entry` successfully leverages `expected_version` to prevent overwriting concurrent edits (returns `VERSION_CONFLICT`)

@@ -170,7 +170,7 @@ memory-journal-mcp/
 │   ├── cli/ (44 files)                      # CLI option parsing, config loading, and subcommands (serve, init, project, exec, admin, entry, search, io, visualize, analytics, session, commit)
 │   ├── codemode/ (95 files)                 # V8 isolate Code Mode sandbox and mj.* API bridges
 │   ├── constants/ (32 files)                # Markdown SSoT and generated server instruction modules
-│   ├── database/ (118 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
+│   ├── database/ (119 files)                # SQLite (better-sqlite3/FTS5) & Team DB schema/adapters
 │   ├── filtering/ (3 files)                 # Dynamic tool-group filter parser and presets
 │   ├── github/ (21 files)                   # GitHub Issues, PRs, Actions, and Projects v2 client
 │   ├── handlers/ (305 files)                # MCP tools, resources, prompts, schemas, and healers
@@ -200,7 +200,7 @@ memory-journal-mcp/
 │   ├── auth/ (11 files)                     # OAuth 2.1 and scope middleware tests
 │   ├── codemode/ (11 files)                 # Code Mode sandbox isolation and mj.* tests
 │   ├── constants/ (1 file)                  # Instruction module and server-instructions tests
-│   ├── database/ (31 files)                 # SQLite adapter, migrations, FTS5, feedback, and Team DB tests
+│   ├── database/ (32 files)                 # SQLite adapter, migrations, FTS5, feedback, and Team DB tests
 │   ├── e2e/ (71 files)                      # Playwright MCP protocol, transport, and OAuth E2E specs
 │   ├── examples/ (1 file)                   # Example config and template validation tests
 │   ├── filtering/ (1 file)                  # Tool filtering preset tests

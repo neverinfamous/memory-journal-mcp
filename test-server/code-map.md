@@ -329,7 +329,8 @@ src/
 │           ├── digest-schema.ts          # Zod schema and TypeScript interfaces for digest snapshots
 │           ├── feedback.ts               # STRICT entry_feedback CRUD, bounded (0.85, 1.15) importance multiplier & stats summary
 │           ├── fuzzy-matcher.ts          # Fallback fuzzy string matching (Levenshtein)
-│           ├── importance.ts             # Importance scoring algorithm
+│           ├── importance.ts             # Importance scoring engine & single/batch entry score calculators
+│           ├── importance-sql.ts         # Directional peer-trust SQL CTEs, weights, supersession & expression builders
 │           ├── importance-stats-helpers.ts # Batched relationship, anchor & feedback importance stats helpers
 │           ├── statistics.ts             # Journal statistics and analytics
 │           └── shared.ts                 # Shared entry query helpers (ENTRY_COLUMNS, rowToEntry, rowsToEntries)

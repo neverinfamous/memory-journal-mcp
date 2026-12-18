@@ -65,7 +65,9 @@ export const EntryOutputSchema = z
         importanceScore: z
             .number()
             .optional()
-            .describe('Importance score (0.0-1.0), present when sort_by=importance'),
+            .describe(
+                'Importance score (0.0-2.07), attached on FTS searches and when sort_by is importance or blended'
+            ),
         trustScore: z.number().optional(),
         impactScore: z.number().optional(),
         validationStatus: z.string().optional(),
@@ -193,6 +195,7 @@ export const ImportanceBreakdownSchema = z.object({
     recency: z.number(),
     trustModifier: z.number().optional(),
     feedbackModifier: z.number().optional(),
+    supersessionModifier: z.number().optional(),
 })
 
 /**

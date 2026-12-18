@@ -176,6 +176,22 @@ describe('SQLite Database Extended Operations', () => {
             const impScoped = db.calculateImportance(e1.id, 'my-registered-project')
             expect(impScoped?.breakdown.relationships).toBe(0)
 
+            // Failed-validation peers contribute 0.0 authority even across wildcard '*' scope
+            const impFailedOnly = db.calculateImportance(e1.id, '*')
+            expect(impFailedOnly?.breakdown.relationships).toBe(0)
+            expect(impFailedOnly?.breakdown.causal).toBe(0)
+
+            // Link a passed-validation foreign peer and verify scoped isolation + wildcard '*' authority
+            const e3 = db.createEntry({
+                content: 'Verified dependent follow-up in default workspace',
+                impactScore: 0.6,
+                trustScore: 0.85,
+                validationStatus: 'passed',
+                workspaceId: 'default',
+            })
+            db.linkEntries(e3.id, e1.id, 'caused', 'Caused outcome from verified peer', '*')
+            expect(db.calculateImportance(e1.id, 'my-registered-project')?.breakdown.relationships).toBe(0)
+
             // Calculate importance with pending anchor across global scope '*'
             const impPending = db.calculateImportance(e1.id, '*')
             expect(impPending.score).toBeGreaterThan(0)

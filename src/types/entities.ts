@@ -186,16 +186,18 @@ export interface Embedding {
 export interface ImportanceBreakdown {
     /** Significance type and impact contribution (weight: 0.30) */
     significance: number
-    /** Relationship count contribution (weight: 0.35) */
+    /** Directional, peer-trust-weighted relationship authority contribution (weight: 0.35) */
     relationships: number
-    /** Causal relationship contribution (weight: 0.20) */
+    /** Directional, peer-trust-weighted causal authority contribution (weight: 0.20) */
     causal: number
     /** Recency decay contribution (weight: 0.15) */
     recency: number
     /** Trust and anchor validity contribution (weight modifier) */
-    trustModifier?: number
-    /** Recall feedback multiplier contribution in (0.85, 1.15) (1.0 neutral) */
-    feedbackModifier?: number
+    trustModifier?: number | undefined
+    /** Recall feedback multiplier contribution rounded to 2 decimals in [0.85, 1.15] (1.0 neutral) */
+    feedbackModifier?: number | undefined
+    /** Supersession discount multiplier in [0.50, 1.00] (1.0 neutral) */
+    supersessionModifier?: number | undefined
 }
 
 /**
@@ -248,7 +250,7 @@ export interface RecordEntryFeedbackResult {
  * Importance calculation result with total score and component breakdown
  */
 export interface ImportanceResult {
-    /** Total importance score (0.0-1.0) */
+    /** Total importance score (0.0-2.07) */
     score: number
     /** Weighted component contributions */
     breakdown: ImportanceBreakdown

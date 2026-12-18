@@ -286,7 +286,7 @@ memory-journal-mcp admin rebuild-index --all-workspaces   # add --team for share
 | `--archive-older-than-days <days>`     | 0 (off) | Auto-archive low-importance entries older than N days on startup / prune           |
 | `--prune-older-than-days <days>`       | 0 (off) | Auto soft-delete entries older than N days on startup / prune                      |
 | `--hard-delete-older-than-days <days>` | 0 (off) | Permanently purge soft-deleted entries older than N days on startup / prune        |
-| `--prune-importance-threshold <score>` | 0.15    | Max importance score (`0.0`–`1.0`) eligible for archiving/pruning                  |
+| `--prune-importance-threshold <score>` | 0.15    | Threshold (`0.0`–`1.0`) below which entry importance scores (`0.0`–`2.07`) are eligible for archiving/pruning |
 | `--prune-dry-run`                      | false   | Log auto-prune candidates without mutating entries                                 |
 | `--prune-exclude-tags <tags>`          | —       | Comma-separated tags exempt from auto-prune (default: `[]` — only tags passed here are exempt; e.g., `architecture,important,keep,never-prune,reference,agent-friction,agent-friction-deferred` so open/deferred friction survives short retention windows; `is_archived = 1` skips re-archiving while soft-delete selects by age and importance) |
 
@@ -424,7 +424,7 @@ Memory Journal builds your project's long-term memory. It acts as a **Project Co
 | **Cognitive Automations**     | Consolidate episodic notes nightly (`CMS-02`), audit soft-deletions (`CMS-04`), and triage tagged `agent-friction` (`CMS-11` host pattern). |
 | **GitHub Integration**        | Manage Issues, PRs, Actions, Kanban boards, and milestones. Access Copilot reviews and repository insights.          |
 | **Dynamic Project Routing**   | Switch contexts seamlessly and access CI/Issue tracking across multiple repositories from a single server instance.  |
-| **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually using Mermaid diagrams.                                |
+| **Knowledge Graphs**          | Link specifications, implementations, tests, and PRs visually with directional, peer-trust-weighted authority and supersession discounting. |
 | **Hybrid Search**             | Find entries instantly via a 4-stage FTS5/trigram cascade, structural filters, and anchor-enriched v2 chunk-pooled semantic embeddings. |
 | **Code Mode**                 | Execute multi-step operations efficiently in a sandboxed environment to reduce token usage.                          |
 | **Adaptive Session Briefing** | Deliver zero-waste workspace context dynamically: live CI health, ahead/behind & dirty-file decision overlap, live `memory://repo-map/{+repo}` & `code-map.md` pointers, `Assurance` audit-coverage rollup (`0`-run fast-path + 60s LRU), actionable config alerts, conditional blockers/decision conflicts/stale anchors, and `History-Impact` commit velocity. |

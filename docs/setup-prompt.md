@@ -52,4 +52,4 @@ Once `memory-journal-mcp` is active, agents can continuously calibrate recall ra
 
 1. **Search with hybrid/semantic recall:** `search_entries` and `semantic_search` emit a stateless 16-hex `query_id` on text queries.
 2. **Rate Personal DB hits:** Pass Personal DB entry IDs (`hits.filter((e) => e.source !== 'team').map((e) => e.id)`) to `record_search_feedback` (or `mj.search.recordSearchFeedback` in Code Mode) with `useful: true` or `useful: false` and `query_id` (or `reset: true` to clear prior ratings).
-3. **Inspect calibration:** `get_entry_by_id` exposes `feedback` and `importanceBreakdown.feedbackModifier` in `(0.85, 1.15)`, while `get_statistics` reports aggregate `feedbackSummary`. Rewriting an entry's `content` via `update_entry` automatically clears stale feedback.
+3. **Inspect calibration:** `get_entry_by_id` exposes `feedback` and `importanceBreakdown.{feedbackModifier,supersessionModifier}` (`feedbackModifier` in `(0.85, 1.15)`, `supersessionModifier` in `[0.50, 1.00]`), while `get_statistics` reports aggregate `feedbackSummary`. Rewriting an entry's `content` via `update_entry` automatically clears stale feedback.

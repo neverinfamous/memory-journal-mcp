@@ -25,6 +25,16 @@ import { hasUncOrWinDevicePrefix } from '../../../utils/path-safety.js'
 import { assertSafeFilePathAsync } from '../../../utils/security-utils.js'
 import { logger } from '../../../utils/logger.js'
 import { normalizeSqliteUtcTimestamp } from '../../tools/git-staleness-noise.js'
+import type { JournalEntry, Relationship } from '../../../types/index.js'
+import {
+    CAUSAL_RELATIONSHIP_TYPES,
+    computeImportanceBreakdownAndScore,
+    DEFAULT_DIRECTIONAL_WEIGHT,
+    DEFAULT_TRUST_BASELINE,
+    INBOUND_DIRECTIONAL_WEIGHTS,
+    OUTBOUND_DIRECTIONAL_WEIGHTS,
+    WEIGHT_MICRO_SCALE,
+} from '../../../database/sqlite-adapter/entries/importance.js'
 import {
     assertOperatorPathNotSymlinkEscapeAsync,
     READ_NOFOLLOW_FLAGS,
@@ -65,7 +75,46 @@ export const recentResource: InternalResourceDef = {
     },
 }
 
-const CAUSAL_REL_TYPES = new Set(['blocked_by', 'resolved', 'caused'])
+function computeMockFallbackSignificantImportance(
+    entry: JournalEntry,
+    relationships: readonly Relationship[],
+    nowMs: number
+): number {
+    let relMicro = 0
+    let causalMicro = 0
+    let relCount = 0
+    for (const r of relationships) {
+        if (r.fromEntryId === r.toEntryId) continue
+        if (r.fromEntryId !== entry.id && r.toEntryId !== entry.id) continue
+        relCount++
+        const dirWeight =
+            r.fromEntryId === entry.id
+                ? (OUTBOUND_DIRECTIONAL_WEIGHTS.get(r.relationshipType) ?? DEFAULT_DIRECTIONAL_WEIGHT)
+                : (INBOUND_DIRECTIONAL_WEIGHTS.get(r.relationshipType) ?? DEFAULT_DIRECTIONAL_WEIGHT)
+        const micro = Math.round(dirWeight * DEFAULT_TRUST_BASELINE * WEIGHT_MICRO_SCALE)
+        relMicro += micro
+        if (CAUSAL_RELATIONSHIP_TYPES.has(r.relationshipType)) {
+            causalMicro += micro
+        }
+    }
+    return computeImportanceBreakdownAndScore({
+        entryType: entry.entryType ?? null,
+        impactScore: entry.impactScore ?? null,
+        significanceType: entry.significanceType ?? 'milestone',
+        trustScore: entry.trustScore ?? null,
+        validationStatus: entry.validationStatus ?? null,
+        timestamp: entry.timestamp,
+        relCount,
+        relWeight: relMicro / WEIGHT_MICRO_SCALE,
+        causalWeight: causalMicro / WEIGHT_MICRO_SCALE,
+        maxNonMaintSupTrust: 0,
+        maxAnySupTrust: 0,
+        worstStatusRank: 3,
+        usefulCount: 0,
+        notUsefulCount: 0,
+        nowMs,
+    }).score
+}
 
 export const significantResource: InternalResourceDef = {
     uri: 'memory://significant',
@@ -77,52 +126,58 @@ export const significantResource: InternalResourceDef = {
     annotations: withCacheHints(0, 'none', withPriority(0.7, ASSISTANT_FOCUSED)),
     handler: (uri: string, context: ResourceContext) => {
         parseAllowedResourceQuery(uri, EMPTY_UTILITY_QUERY_KEYS, 'memory://significant')
-        // Importance weights mirror importance.ts constants (significance 0.3, relationships 0.35, causal 0.2, recency 0.15)
         const wsId = resourceWorkspace(context)
         const projNum = resourceProjectNumber(context, wsId)
         const entries = context.db.getSignificantEntries(100, projNum, wsId)
 
         const now = Date.now()
-        const MS_PER_DAY = 86_400_000
-        const RECENCY_WINDOW_DAYS = 90
-        const MAX_REL_SCORE_AT = 5
-        const MAX_CAUSAL_SCORE_AT = 3
-
         const entryIds = entries.map((e) => e.id)
-        const relationshipsMap = context.db.getRelationshipsForEntries(entryIds, wsId)
+        const directScores =
+            entries.length > 0 && typeof context.db.getImportanceScoresByIds === 'function'
+                ? context.db.getImportanceScoresByIds(entryIds, wsId)
+                : undefined
+        const hydratedScores =
+            directScores === undefined &&
+            entries.length > 0 &&
+            typeof context.db.getEntriesByIdsWithImportance === 'function'
+                ? context.db.getEntriesByIdsWithImportance(entryIds, wsId)
+                : undefined
+        const fallbackRelationshipsMap =
+            directScores === undefined && hydratedScores === undefined && entries.length > 0
+                ? context.db.getRelationshipsForEntries(entryIds, wsId)
+                : undefined
 
-        const entriesWithImportance = entries.map((entry) => {
-            const relationships = relationshipsMap.get(entry.id) ?? []
-            const relCount = relationships.length
-            const causalCount = relationships.filter((r) =>
-                CAUSAL_REL_TYPES.has(r.relationshipType)
-            ).length
-
+        const rankedTuples = entries.map((entry) => {
             const rawTimestampMs = Date.parse(normalizeSqliteUtcTimestamp(entry.timestamp))
-            const hasValidTimestamp = Number.isFinite(rawTimestampMs)
-            const timestampMs = hasValidTimestamp ? rawTimestampMs : 0
-            const daysSince = hasValidTimestamp ? Math.floor((now - timestampMs) / MS_PER_DAY) : RECENCY_WINDOW_DAYS
-            const recency = hasValidTimestamp ? Math.max(0, 1 - daysSince / RECENCY_WINDOW_DAYS) : 0
-
+            const timestampMs = Number.isFinite(rawTimestampMs) ? rawTimestampMs : 0
             const importance =
-                Math.round(
-                    (1.0 * 0.3 +
-                        Math.min(relCount / MAX_REL_SCORE_AT, 1.0) * 0.35 +
-                        Math.min(causalCount / MAX_CAUSAL_SCORE_AT, 1.0) * 0.2 +
-                        recency * 0.15) *
-                        100
-                ) / 100
+                directScores !== undefined
+                    ? (directScores.get(entry.id)?.score ?? 0)
+                    : hydratedScores !== undefined
+                      ? (hydratedScores.get(entry.id)?.importance.score ?? 0)
+                      : computeMockFallbackSignificantImportance(
+                            entry,
+                            fallbackRelationshipsMap?.get(entry.id) ?? [],
+                            now
+                        )
 
-            return { ...entry, importance, timestampMs }
+            return { entry, importance, timestampMs }
         })
 
-        entriesWithImportance.sort((a, b) => {
+        rankedTuples.sort((a, b) => {
             if (b.importance !== a.importance) {
                 return b.importance - a.importance
             }
-            return b.timestampMs - a.timestampMs
+            if (b.timestampMs !== a.timestampMs) {
+                return b.timestampMs - a.timestampMs
+            }
+            return b.entry.id - a.entry.id
         })
-        const top20 = entriesWithImportance.slice(0, 20)
+        const top20 = rankedTuples.slice(0, 20).map((item) => ({
+            ...item.entry,
+            importance: item.importance,
+            timestampMs: item.timestampMs,
+        }))
         const payloadData = { entries: top20, count: top20.length }
         return {
             data: withResourceTokenMeta(payloadData),
@@ -136,6 +191,7 @@ interface CachedRuleEntry {
     content: string
     timestamp: number
     mtimeMs: number
+    lastModified: string
 }
 const cachedRulesMap = new Map<string, CachedRuleEntry>()
 const RULES_CACHE_TTL_MS = 5 * 60 * 1000
@@ -167,7 +223,7 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
             cachedRulesMap.set(rulesPath, cached)
             return {
                 data: cached.content,
-                annotations: { lastModified: new Date(cached.mtimeMs).toISOString() },
+                annotations: { lastModified: cached.lastModified },
             }
         }
     }
@@ -184,7 +240,12 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
         }
         const content = await file.readFile('utf8')
         const mtimeMs = typeof stat.mtimeMs === 'number' ? stat.mtimeMs : Date.now()
-        entry = { content, timestamp: Date.now(), mtimeMs }
+        entry = {
+            content,
+            timestamp: Date.now(),
+            mtimeMs,
+            lastModified: new Date(mtimeMs).toISOString(),
+        }
         setCachedRuleEntry(rulesPath, entry)
     } finally {
         await Promise.resolve(file.close()).catch(() => undefined)
@@ -193,7 +254,7 @@ async function readRulesFileContent(rulesPath: string): Promise<ResourceResult> 
     return {
         data: entry.content,
         annotations: {
-            lastModified: new Date(entry.mtimeMs).toISOString(),
+            lastModified: entry.lastModified,
         },
     }
 }
