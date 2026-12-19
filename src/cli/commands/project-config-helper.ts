@@ -145,10 +145,15 @@ export function withIsolatedProjectConfigEnv<T>(
     fn: (isolatedConfigPath: string | undefined) => T
 ): T {
     const rawOpt = options['config']
-    if (typeof rawOpt === 'string' && rawOpt.trim() === '') {
-        throw new ConfigurationError('Invalid blank --config path.')
+    let explicitConfig: string | undefined
+    if (typeof rawOpt === 'string') {
+        const trimmed = rawOpt.trim()
+        if (trimmed === '') {
+            throw new ConfigurationError('Invalid blank --config path.')
+        }
+        assertSafeCustomRegistryPath(trimmed)
+        explicitConfig = path.resolve(trimmed)
     }
-    const explicitConfig = typeof rawOpt === 'string' ? path.resolve(rawOpt.trim()) : undefined
     if (explicitConfig === undefined) {
         const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
         return fn(envConfig !== undefined && envConfig !== '' ? envConfig : undefined)

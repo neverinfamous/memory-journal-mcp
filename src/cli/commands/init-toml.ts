@@ -15,6 +15,24 @@ export interface CodexTomlMergeResult {
 
 const BARE_TOML_KEY_RE = /^[A-Za-z0-9_-]+$/
 
+const TOML_BASIC_ESCAPES: ReadonlyMap<number, string> = new Map([
+    [0x22, '\\"'],
+    [0x5c, '\\\\'],
+    [0x08, '\\b'],
+    [0x09, '\\t'],
+    [0x0a, '\\n'],
+    [0x0c, '\\f'],
+    [0x0d, '\\r'],
+])
+
+const TOML_KEY_ESCAPES: ReadonlyMap<string, string> = new Map([
+    ['"', '"'],
+    ['\\', '\\'],
+    ['t', '\t'],
+    ['n', '\n'],
+    ['r', '\r'],
+])
+
 /**
  * [SECURITY] Strict TOML v1.0 basic-string encoder escaping backslashes (`C:\\Users\\...`),
  * quotes, and control characters while rejecting embedded NUL bytes.
@@ -26,18 +44,16 @@ export function escapeTomlBasicString(value: string): string {
     let out = '"'
     for (let i = 0; i < value.length; i++) {
         const code = value.charCodeAt(i)
-        if (code === 0x22) out += '\\"'
-        else if (code === 0x5c) out += '\\\\'
-        else if (code === 0x08) out += '\\b'
-        else if (code === 0x09) out += '\\t'
-        else if (code === 0x0a) out += '\\n'
-        else if (code === 0x0c) out += '\\f'
-        else if (code === 0x0d) out += '\\r'
-        else if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
-            out += `\\u${code.toString(16).padStart(4, '0')}`
-        } else {
-            out += value[i] ?? ''
+        const mapped = TOML_BASIC_ESCAPES.get(code)
+        if (mapped !== undefined) {
+            out += mapped
+            continue
         }
+        if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
+            out += `\\u${code.toString(16).padStart(4, '0')}`
+            continue
+        }
+        out += value[i] ?? ''
     }
     out += '"'
     return out
@@ -102,11 +118,7 @@ function parseQuotedKeySegment(
             if (next === undefined) {
                 throw new ConfigurationError('Malformed TOML key: trailing escape.')
             }
-            if (next === '"' || next === '\\') val += next
-            else if (next === 't') val += '\t'
-            else if (next === 'n') val += '\n'
-            else if (next === 'r') val += '\r'
-            else val += next
+            val += TOML_KEY_ESCAPES.get(next) ?? next
             idx += 2
             continue
         }
@@ -346,19 +358,23 @@ function scanTomlDocument(
         if (ch === '#') {
             idx = advancePastLineEnd(source, idx + 1)
             atLineStart = bracketDepth === 0 && braceDepth === 0
-        } else if (ch === '"' || ch === "'") {
+            continue
+        }
+        if (ch === '"' || ch === "'") {
             idx = scanStringLiteral(source, idx, ch)
-        } else if (ch === '\n') {
+            continue
+        }
+        if (ch === '\n') {
             idx++
             atLineStart = bracketDepth === 0 && braceDepth === 0
-        } else {
-            if (ch !== undefined) {
-                const nextDepth = updateTomlValueNesting(ch, bracketDepth, braceDepth)
-                bracketDepth = nextDepth.bracketDepth
-                braceDepth = nextDepth.braceDepth
-            }
-            idx++
+            continue
         }
+        if (ch !== undefined) {
+            const nextDepth = updateTomlValueNesting(ch, bracketDepth, braceDepth)
+            bracketDepth = nextDepth.bracketDepth
+            braceDepth = nextDepth.braceDepth
+        }
+        idx++
     }
     if (bracketDepth !== 0 || braceDepth !== 0) {
         throw new ConfigurationError('Malformed TOML: unclosed multiline array or inline table.')

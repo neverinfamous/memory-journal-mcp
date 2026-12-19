@@ -1,15 +1,17 @@
+import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { Command } from 'commander'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { executeInitOnboarding } from '../../src/cli/commands/init.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { executeInitOnboarding, initAction } from '../../src/cli/commands/init.js'
 import {
     INIT_AGENT_CLIENTS,
     type InitAgentClient,
 } from '../../src/cli/commands/init-clients.js'
 import { escapeTomlBasicString, mergeCodexTomlConfig } from '../../src/cli/commands/init-toml.js'
+import { withIsolatedProjectConfigEnv } from '../../src/cli/commands/project-config-helper.js'
 import { normalizeCliArgv, resolveJsonHelpFlag } from '../../src/cli/program-argv-helpers.js'
 import { ConfigurationError, PathTraversalError, ValidationError } from '../../src/types/errors.js'
 
@@ -387,5 +389,78 @@ describe('CLI Onboarding (`memory-journal-mcp init`) & Structural TOML Merger', 
         expect(
             resolveJsonHelpFlag(['node', 'cli', 'demo', '--opt-val', '--json', '--help'], root)
         ).toBe(true)
+    })
+
+    it('rejects unsafe --config paths in withIsolatedProjectConfigEnv before invoking callback', () => {
+        const cb = vi.fn(() => 'reached')
+        for (const bad of ['\\\\server\\share\\cfg.json', path.join(cwdDir, 'NUL.json'), 'bad\0cfg.json']) {
+            expect(() => withIsolatedProjectConfigEnv({ config: bad }, cb)).toThrow(
+                PathTraversalError
+            )
+        }
+        expect(cb).not.toHaveBeenCalled()
+    })
+
+    it('exercises initAction non-interactive fast-fail, --no-json summary, and --dump-config', async () => {
+        const stdoutChunks: string[] = []
+        const stderrChunks: string[] = []
+        const exitCodes: number[] = []
+        const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((c) => {
+            stdoutChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
+            return true
+        })
+        const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation((c) => {
+            stderrChunks.push(typeof c === 'string' ? c : Buffer.from(c).toString())
+            return true
+        })
+        const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+            const c = code ?? 0
+            exitCodes.push(c)
+            throw new Error(`EXIT_${String(c)}`)
+        }) as never)
+        const savedCi = process.env['CI']
+        const cmd = new Command('init')
+        try {
+            process.env['CI'] = 'true'
+            await expect(initAction({ json: true }, cmd)).rejects.toThrow()
+            expect(exitCodes[0]).toBe(1)
+            expect(stderrChunks.join('')).toContain('Missing required --agent')
+
+            stdoutChunks.length = 0
+            stderrChunks.length = 0
+            exitCodes.length = 0
+            const targetPath = path.join(cwdDir, 'init-action.json')
+            await initAction({ agent: 'generic', configPath: targetPath, dryRun: true, json: false }, cmd)
+            expect(stdoutChunks.join('')).toContain('[dry-run] generic (project): created')
+            expect(stderrChunks.join('')).toBe('')
+
+            stdoutChunks.length = 0
+            stderrChunks.length = 0
+            exitCodes.length = 0
+            await expect(
+                initAction({ dumpConfig: true, config: path.join(tempRoot, 'absent.json') }, cmd)
+            ).rejects.toThrow()
+            expect(exitCodes[0]).toBe(0)
+            expect(() => JSON.parse(stdoutChunks.join('')) as unknown).not.toThrow()
+        } finally {
+            if (savedCi === undefined) Reflect.deleteProperty(process.env, 'CI')
+            else process.env['CI'] = savedCi
+            stdoutSpy.mockRestore()
+            stderrSpy.mockRestore()
+            exitSpy.mockRestore()
+        }
+    })
+
+    it('routes bare --json to help stdout and rejects --json with explicit serve flags', () => {
+        const cliEntry = path.resolve(process.cwd(), 'dist', 'cli.js')
+        const env: NodeJS.ProcessEnv = { ...process.env, DB_ENCRYPTION_KEY: '', MJ_DB_ENCRYPTION_KEY: '', PROJECT_REGISTRY: '{}' }
+        const helpOut = execFileSync(process.execPath, [cliEntry, '--json'], { encoding: 'utf-8', env })
+        const parsed = JSON.parse(helpOut) as { status?: string; data?: { name?: string } }
+        expect(parsed.status).toBe('success')
+        expect(parsed.data?.name).toBe('memory-journal-mcp')
+
+        const errRes = spawnSync(process.execPath, [cliEntry, '--json', '--port', '3000'], { encoding: 'utf-8', env })
+        expect(errRes.status).toBe(1)
+        expect(errRes.stderr).toContain('--json is only supported with --help')
     })
 })

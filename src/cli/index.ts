@@ -36,7 +36,7 @@ serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.server
         process.exit(1);
     }
     if (program.opts<{ json?: unknown }>().json === true) {
-        const hasServeFlags = Object.entries(options).some(([k, v]) => v !== undefined && k !== 'json');
+        const hasServeFlags = Object.keys(options).some((k) => k !== 'json' && cmd.getOptionValueSource(k) === 'cli');
         if (!hasServeFlags && (!Array.isArray(argsArray) || argsArray.length === 0)) {
             program.outputHelp();
             return;

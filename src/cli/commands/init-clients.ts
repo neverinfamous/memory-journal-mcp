@@ -268,6 +268,45 @@ export interface JsonConfigMergeResult {
     readonly hasLegacySibling: boolean
 }
 
+function parseExistingJsonMcpRoot(
+    existingContent: string,
+    rootKey: 'mcpServers' | 'servers'
+): { parsed: Record<string, unknown>; existingServers: Record<string, unknown> } {
+    if (existingContent.trim() === '') {
+        throw new ConfigurationError(
+            'Refusing to overwrite empty non-JSON configuration file. Add "{}" or remove the empty file first.'
+        )
+    }
+
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(existingContent)
+    } catch (err) {
+        throw new ConfigurationError(
+            `Refusing to overwrite invalid JSON configuration file: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err }
+        )
+    }
+
+    if (!isRecord(parsed)) {
+        throw new ConfigurationError(
+            'Refusing to merge MCP configuration: existing JSON root must be an object.'
+        )
+    }
+    assertNoForbiddenOwnJsonKeys(parsed, 'MCP JSON root')
+
+    const rawContainer = parsed[rootKey]
+    if (rawContainer !== undefined && !isRecord(rawContainer)) {
+        throw new ConfigurationError(
+            `Refusing to merge MCP configuration: '${rootKey}' must be a JSON object.`
+        )
+    }
+    const existingServers: Record<string, unknown> = rawContainer ?? {}
+    assertNoForbiddenOwnJsonKeys(existingServers, `'${rootKey}' object`)
+
+    return { parsed, existingServers }
+}
+
 export function mergeJsonMcpConfig(
     existingContent: string | undefined,
     options: {
@@ -296,37 +335,7 @@ export function mergeJsonMcpConfig(
         }
     }
 
-    if (existingContent.trim() === '') {
-        throw new ConfigurationError(
-            'Refusing to overwrite empty non-JSON configuration file. Add "{}" or remove the empty file first.'
-        )
-    }
-
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(existingContent)
-    } catch (err) {
-        throw new ConfigurationError(
-            `Refusing to overwrite invalid JSON configuration file: ${err instanceof Error ? err.message : String(err)}`,
-            { cause: err }
-        )
-    }
-
-    if (!isRecord(parsed)) {
-        throw new ConfigurationError(
-            'Refusing to merge MCP configuration: existing JSON root must be an object.'
-        )
-    }
-    assertNoForbiddenOwnJsonKeys(parsed, 'MCP JSON root')
-
-    const rawContainer = parsed[options.rootKey]
-    if (rawContainer !== undefined && !isRecord(rawContainer)) {
-        throw new ConfigurationError(
-            `Refusing to merge MCP configuration: '${options.rootKey}' must be a JSON object.`
-        )
-    }
-    const existingServers: Record<string, unknown> = rawContainer ?? {}
-    assertNoForbiddenOwnJsonKeys(existingServers, `'${options.rootKey}' object`)
+    const { parsed, existingServers } = parseExistingJsonMcpRoot(existingContent, options.rootKey)
 
     const hasLegacySibling = Object.hasOwn(existingServers, legacyKey)
     const alreadyExists = Object.hasOwn(existingServers, serverKey)
