@@ -218,20 +218,25 @@ async function batchVerifyRepoShasAsync(
         )
         const chunks: Buffer[] = []
         let settled = false
-        const timer = setTimeout(() => {
-            if (settled) return
-            settled = true
-            child.kill()
-            failAll()
-        }, 15_000)
+        let stdoutBytes = 0
+        const maxStdoutBytes = 4 * 1024 * 1024
+        const timer = setTimeout(() => abort(true), 15_000)
         timer.unref()
-        child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk))
-        child.on('error', () => {
+        const abort = (killChild: boolean): void => {
             if (settled) return
             settled = true
             clearTimeout(timer)
+            if (killChild) child.kill()
             failAll()
+        }
+        child.stdout.on('data', (chunk: Buffer) => {
+            if (settled) return
+            stdoutBytes += chunk.length
+            if (stdoutBytes > maxStdoutBytes) abort(true)
+            else chunks.push(chunk)
         })
+        child.on('error', () => abort(false))
+        child.stdin.on('error', () => abort(false))
         child.on('close', (code) => {
             if (settled) return
             settled = true
@@ -246,12 +251,6 @@ async function batchVerifyRepoShasAsync(
                 out.set(item.key, /^[0-9a-f]{40}$/.test(sha) ? sha : null)
             }
             resolve(out)
-        })
-        child.stdin.on('error', () => {
-            if (settled) return
-            settled = true
-            clearTimeout(timer)
-            failAll()
         })
         child.stdin.end(validItems.map((item) => `${item.rawSha}^{commit}\n`).join(''))
     })

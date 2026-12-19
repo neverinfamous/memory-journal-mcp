@@ -221,6 +221,28 @@ export function createSanitizedGitSpawn(): typeof spawn {
 
 const CAT_FILE_VALID_TYPES = new Set(['blob', 'commit'])
 
+const MAX_CAT_FILE_STDOUT_BYTES = 4 * 1024 * 1024
+
+function parseCatFileTreeCheckOutput(
+    chunks: readonly Buffer[],
+    shas: readonly string[],
+    queries: readonly { sha: string; path: string }[]
+): Map<string, Set<string>> | null {
+    const lines = Buffer.concat(chunks).toString('utf-8').split(/\r?\n/)
+    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+    if (lines.length !== queries.length) return null
+    const result = new Map<string, Set<string>>()
+    for (const sha of shas) result.set(sha, new Set<string>())
+    for (let i = 0; i < queries.length; i++) {
+        const q = queries[i]
+        const out = lines[i]?.trim()
+        if (q !== undefined && out !== undefined && CAT_FILE_VALID_TYPES.has(out)) {
+            result.get(q.sha)?.add(q.path)
+        }
+    }
+    return result
+}
+
 /**
  * [INVARIANT] Batch-probe `(sha, path)` membership in a single `git cat-file --batch-check`
  * subprocess so narrow `queryPaths` probes avoid `O(distinctShas)` full-tree `ls-tree` spawns.
@@ -264,33 +286,22 @@ export function checkGitTreeEntriesBatchAsync(
             finish(null)
         }, 8000)
         timer.unref()
+        let stdoutBytes = 0
         child.stdout.on('data', (chunk: Buffer) => {
+            if (settled) return
+            stdoutBytes += chunk.length
+            if (stdoutBytes > MAX_CAT_FILE_STDOUT_BYTES) {
+                child.kill()
+                finish(null)
+                return
+            }
             chunks.push(chunk)
         })
         child.on('error', () => {
             finish(null)
         })
         child.on('close', (code) => {
-            if (code !== 0) {
-                finish(null)
-                return
-            }
-            const lines = Buffer.concat(chunks).toString('utf-8').split(/\r?\n/)
-            if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-            if (lines.length !== queries.length) {
-                finish(null)
-                return
-            }
-            const result = new Map<string, Set<string>>()
-            for (const sha of shas) result.set(sha, new Set<string>())
-            for (let i = 0; i < queries.length; i++) {
-                const q = queries[i]
-                const out = lines[i]?.trim()
-                if (q !== undefined && out !== undefined && CAT_FILE_VALID_TYPES.has(out)) {
-                    result.get(q.sha)?.add(q.path)
-                }
-            }
-            finish(result)
+            finish(code === 0 ? parseCatFileTreeCheckOutput(chunks, shas, queries) : null)
         })
         child.stdin.on('error', () => {
             finish(null)
