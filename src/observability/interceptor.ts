@@ -15,6 +15,7 @@
 
 import { performance } from 'node:perf_hooks'
 import { estimatePayloadTokens } from './token-estimator.js'
+import { extractSandboxMetricsFromResult } from './sandbox-metrics.js'
 import type { MetricsAccumulator } from './metrics.js'
 import { logger } from '../utils/logger.js'
 import { logAgentIssue } from '../utils/issue-logger.js'
@@ -171,6 +172,19 @@ export function wrapWithMetrics(
             suppressSilentProbe ? false : isError,
             'result'
         )
+        if (toolName === 'mj_execute_code') {
+            try {
+                const sandboxMetrics = extractSandboxMetricsFromResult(result)
+                if (sandboxMetrics !== undefined) {
+                    accumulator.recordSandboxExecution(sandboxMetrics)
+                }
+            } catch (err) {
+                logger.error('Accumulator failed to record sandbox metrics', {
+                    module: 'Metrics',
+                    error: err instanceof Error ? err.message : String(err),
+                })
+            }
+        }
         if (isError && !suppressSilentProbe) {
             reportToolErrorIssue(toolName, args, result)
         }

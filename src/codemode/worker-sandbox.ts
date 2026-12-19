@@ -58,6 +58,7 @@ export class WorkerSandbox {
         hostPort: MessagePort
         startTime: number
         startRss: number
+        rpcCalls: number
     } | null = null
     private executionId = 0
     private lastSentMethodListKey: string | null = null
@@ -113,13 +114,18 @@ export class WorkerSandbox {
                     const result = msg.result
                     sanitizeFailedSandboxResult(result)
 
+                    const rawCpu = result.metrics.cpuTimeMs
+                    const safeCpu = typeof rawCpu === 'number' && Number.isFinite(rawCpu) && rawCpu >= 0 ? rawCpu : 0
                     result.metrics = {
-                        wallTimeMs: Math.round(endTime - this.currentExecution.startTime),
-                        cpuTimeMs: result.metrics.cpuTimeMs,
+                        wallTimeMs: Math.max(0, Math.round(endTime - this.currentExecution.startTime)),
+                        cpuTimeMs: safeCpu,
                         memoryUsedMb: Math.max(
                             0,
                             Math.round((endRss - this.currentExecution.startRss) / 1024 / 1024)
                         ),
+                        rpcCalls: this.currentExecution.rpcCalls,
+                        timedOut: false,
+                        workerRestarted: msg.fatal === true,
                     }
 
                     const resolve = this.currentExecution.resolve
@@ -164,7 +170,7 @@ export class WorkerSandbox {
         })
     }
 
-    private handleWorkerDeath(errorMsg: string, stack?: string): void {
+    private handleWorkerDeath(errorMsg: string, stack?: string, isTimeout = false): void {
         if (this.currentExecution) {
             clearTimeout(this.currentExecution.timeoutHandle)
             this.currentExecution.hostPort.close()
@@ -175,6 +181,7 @@ export class WorkerSandbox {
             const resolve = this.currentExecution.resolve
             const startTime = this.currentExecution.startTime
             const startRss = this.currentExecution.startRss
+            const rpcCalls = this.currentExecution.rpcCalls
             this.currentExecution = null
             this.isBusy = false
 
@@ -183,9 +190,12 @@ export class WorkerSandbox {
                 error: sanitizeErrorForLogging(errorMsg),
                 ...(stack !== undefined ? { stack: sanitizeErrorForLogging(stack) } : {}),
                 metrics: {
-                    wallTimeMs: Math.round(endTime - startTime),
+                    wallTimeMs: Math.max(0, Math.round(endTime - startTime)),
                     cpuTimeMs: 0,
                     memoryUsedMb: Math.max(0, Math.round((endRss - startRss) / 1024 / 1024)),
+                    rpcCalls,
+                    timedOut: isTimeout,
+                    workerRestarted: true,
                 },
             })
         }
@@ -224,7 +234,7 @@ export class WorkerSandbox {
         this.worker = null
         this.resetSentMetadata()
         if (this.currentExecution !== null && this.executionId === timedOutId) {
-            this.handleWorkerDeath('Code execution timed out')
+            this.handleWorkerDeath('Code execution timed out', undefined, true)
         }
         if (worker === null) return
         worker.terminate().catch((err: unknown) => {
@@ -331,16 +341,19 @@ export class WorkerSandbox {
             ...(useTestDbMode === true ? { useTestDb: true } : {}),
             ...(interceptArgs ? { interceptArgs: true } : {}),
         }
-        hostPort.on(
-            'message',
-            createHostRpcMessageHandler(
-                apiBindings,
-                hostPort,
-                methodSets,
-                maxToolInputElements,
-                hostBaselineFlags
-            )
+        const innerHandler = createHostRpcMessageHandler(
+            apiBindings,
+            hostPort,
+            methodSets,
+            maxToolInputElements,
+            hostBaselineFlags
         )
+        hostPort.on('message', (msg: Parameters<typeof innerHandler>[0]) => {
+            if (this.currentExecution !== null) {
+                this.currentExecution.rpcCalls++
+            }
+            innerHandler(msg)
+        })
     }
 
     /**
@@ -395,7 +408,7 @@ export class WorkerSandbox {
                 }, effectiveTimeout)
                 timeoutHandle.unref()
 
-                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle }
+                this.currentExecution = { resolve, hostPort, startTime, startRss, timeoutHandle, rpcCalls: 0 }
                 this.attachHostRpcHandler(hostPort, apiBindings, methodSets, modeFlags?.maxToolInputElements, readonlyMode, modeFlags?.dryRunMode, modeFlags?.useTestDbMode, modeFlags?.healingEnabled)
                 this.worker?.ref()
 

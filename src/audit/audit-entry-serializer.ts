@@ -27,6 +27,7 @@ function capBoundedAuditEntry(entry: AuditEntry, lineBytes: number): AuditEntry 
         scopes: boundedScopes,
         durationMs: entry.durationMs,
         tokenEstimate: entry.tokenEstimate,
+        ...(entry.sandboxMetrics !== undefined ? { sandboxMetrics: entry.sandboxMetrics } : {}),
         ...(entry.workspaceId !== undefined ? { workspaceId: capAuditString(entry.workspaceId, 255) } : {}),
         ...(entry.projectNumber !== undefined ? { projectNumber: entry.projectNumber } : {}),
         success: entry.success,
@@ -56,6 +57,7 @@ function serializeAuditEntryWithFallback(target: AuditEntry): string {
             scopes: target.scopes,
             durationMs: target.durationMs,
             tokenEstimate: target.tokenEstimate,
+            ...(target.sandboxMetrics !== undefined ? { sandboxMetrics: target.sandboxMetrics } : {}),
             ...(target.workspaceId !== undefined ? { workspaceId: target.workspaceId } : {}),
             ...(target.projectNumber !== undefined ? { projectNumber: target.projectNumber } : {}),
             success: target.success,
@@ -85,6 +87,7 @@ export function serializeBoundedAuditEntry(entry: AuditEntry): string {
         scopes: [],
         durationMs: entry.durationMs,
         tokenEstimate: entry.tokenEstimate,
+        ...(entry.sandboxMetrics !== undefined ? { sandboxMetrics: entry.sandboxMetrics } : {}),
         success: entry.success,
         args: { _truncated: true, originalBytes: lineBytes },
     })

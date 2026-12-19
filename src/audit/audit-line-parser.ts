@@ -7,6 +7,7 @@ import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { isRecord } from '../utils/type-guards.js'
 import { hasInvalidRepoPathSegments } from '../utils/workspace-registry-paths.js'
 import type { AuditCategory, AuditEntry } from './types.js'
+import { sanitizeSandboxAuditMetrics } from '../observability/sandbox-metrics.js'
 
 function normalizeAuditCategory(raw: unknown): AuditCategory {
     if (raw === 'read' || raw === 'write' || raw === 'admin' || raw === 'team' || raw === 'audit') {
@@ -36,6 +37,7 @@ function buildParsedAuditEntry(rec: Record<string, unknown>): AuditEntry | null 
     if (rec['category'] !== undefined && typeof rec['category'] !== 'string') return null
     if (rec['workspaceId'] !== undefined && typeof rec['workspaceId'] !== 'string') return null
     if (rec['projectNumber'] !== undefined && typeof rec['projectNumber'] !== 'number') return null
+    const sandboxMetrics = sanitizeSandboxAuditMetrics(rec['sandboxMetrics'])
     return {
         timestamp: rec['timestamp'],
         requestId: typeof rec['requestId'] === 'string' ? rec['requestId'] : '',
@@ -50,6 +52,7 @@ function buildParsedAuditEntry(rec: Record<string, unknown>): AuditEntry | null 
         ...(typeof rec['error'] === 'string' ? { error: rec['error'] } : {}),
         ...(isRecord(rec['args']) ? { args: rec['args'] } : {}),
         ...(typeof rec['tokenEstimate'] === 'number' ? { tokenEstimate: rec['tokenEstimate'] } : {}),
+        ...(sandboxMetrics !== undefined ? { sandboxMetrics } : {}),
         ...(typeof rec['workspaceId'] === 'string' ? { workspaceId: rec['workspaceId'] } : {}),
         ...(typeof rec['projectNumber'] === 'number' ? { projectNumber: rec['projectNumber'] } : {}),
     }

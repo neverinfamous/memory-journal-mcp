@@ -385,6 +385,7 @@ src/
 │   ├── metrics-persistence.ts            # Atomic 0o600 symlink-safe metrics snapshot persistence
 │   ├── metrics-server.ts                 # Optional HTTP metrics exposition server
 │   ├── prometheus-formatter.ts           # Prometheus text exposition formatter
+│   ├── sandbox-metrics.ts                # Code Mode sandbox metrics tracker, strict snapshot schema, and shared sanitizer
 │   ├── latency-tracker.ts                # LatencyTracker — sliding-window p50/p95/p99 percentile tracker
 │   ├── token-estimator.ts                # estimateTokens() + injectTokenEstimate()
 │   └── interceptor.ts                    # wrapWithMetrics() — post-callTool() async timing + recording
@@ -403,6 +404,7 @@ src/
 │   ├── audit-line-parser.ts        # Safe JSONL audit line parsing helpers
 │   ├── audit-prompt-codemode-scope.ts # MCP prompt dispatch & target/topic audit scope attribution
 │   ├── audit-query-helpers.ts      # JSONL audit parsing & workspace/project scope extraction
+│   ├── audit-result-inspector.ts   # Tool result inspection, token estimation & sandbox metrics extraction
 │   ├── interceptor.ts              # createAuditInterceptor() — scope-based filtering, token estimation, duration timing, error capture
 │   └── audit-resource.ts           # memory://audit resource handler (last 50 entries via recent(), session summary)
 │

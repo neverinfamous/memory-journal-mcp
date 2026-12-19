@@ -6,6 +6,10 @@
  * timing, and outcome for forensic-grade visibility.
  */
 
+import type { SandboxAuditMetrics } from '../observability/sandbox-metrics.js'
+
+export type { SandboxAuditMetrics }
+
 /** Category of the audited operation */
 export type AuditCategory = 'read' | 'write' | 'admin' | 'team' | 'audit'
 
@@ -57,6 +61,9 @@ export interface AuditEntry {
 
     /** Optional project number associated with the audited operation */
     projectNumber?: number | undefined
+
+    /** Optional host-sanitized Code Mode sandbox execution telemetry (mj_execute_code only) */
+    sandboxMetrics?: SandboxAuditMetrics | undefined
 }
 
 /** Filters for searching the audit log */

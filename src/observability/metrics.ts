@@ -19,6 +19,12 @@ import { LatencyTracker } from './latency-tracker.js'
 import type { LatencyPercentiles } from './latency-tracker.js'
 import { logger } from '../utils/logger.js'
 import { readMetricsSnapshotFile, writeMetricsSnapshotFile } from './metrics-persistence.js'
+import {
+    SandboxMetricsSnapshotSchema,
+    SandboxMetricsTracker,
+    type SandboxAuditMetrics,
+    type SandboxMetricsSnapshot,
+} from './sandbox-metrics.js'
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -42,6 +48,7 @@ const MetricsStateSchema = z
         toolData: z.array(z.tuple([z.string(), ToolMetricsSchema])).optional(),
         resourceData: z.array(z.tuple([z.string(), ResourceMetricsSchema])).optional(),
         userCounts: z.array(z.tuple([z.string(), z.number().nonnegative()])).optional(),
+        sandboxMetrics: SandboxMetricsSnapshotSchema.optional(),
     })
     .loose()
 
@@ -97,6 +104,7 @@ export class MetricsAccumulator {
     private readonly resourceData = new Map<string, ResourceMetrics>()
     private readonly deprecationWarnings = new Set<string>()
     private readonly latencyTracker: LatencyTracker
+    private readonly sandboxMetrics = new SandboxMetricsTracker()
     readonly upSince: string = new Date().toISOString()
     private readonly startTime: number = Date.now()
 
@@ -302,6 +310,16 @@ export class MetricsAccumulator {
 
     private readonly userCounts = new Map<string, number>()
 
+    /** Record host-sanitized Code Mode sandbox execution telemetry. */
+    recordSandboxExecution(metrics: SandboxAuditMetrics): void {
+        this.sandboxMetrics.record(metrics)
+    }
+
+    /** Snapshot cumulative Code Mode sandbox metrics. */
+    getSandboxMetrics(): SandboxMetricsSnapshot {
+        return this.sandboxMetrics.getSnapshot()
+    }
+
     /**
      * Per-tool latency percentile summary, sorted by p99 descending.
      */
@@ -340,6 +358,7 @@ export class MetricsAccumulator {
         this.userCounts.clear()
         this.deprecationWarnings.clear()
         this.latencyTracker.reset()
+        this.sandboxMetrics.reset()
     }
 
     /** Export the current metrics state as a JSON string. */
@@ -348,6 +367,7 @@ export class MetricsAccumulator {
             toolData: Array.from(this.toolData.entries()),
             resourceData: Array.from(this.resourceData.entries()),
             userCounts: Array.from(this.userCounts.entries()),
+            sandboxMetrics: this.sandboxMetrics.getSnapshot(),
             upSince: this.upSince,
         })
     }
@@ -409,6 +429,9 @@ export class MetricsAccumulator {
                     const userKey = !this.userCounts.has(key) && this.userCounts.size >= 10000 ? 'other' : key
                     this.userCounts.set(userKey, (this.userCounts.get(userKey) ?? 0) + val)
                 }
+            }
+            if (parsed.sandboxMetrics) {
+                this.sandboxMetrics.mergeSnapshot(parsed.sandboxMetrics)
             }
         } catch (error) {
             logger.error('Failed to import metrics state', { module: 'Metrics', error: String(error) })

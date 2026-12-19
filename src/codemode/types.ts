@@ -58,6 +58,12 @@ export interface ExecutionMetrics {
     cpuTimeMs: number
     /** Peak memory usage in MB */
     memoryUsedMb: number
+    /** Host-counted inner `mj.*` RPC calls dispatched during execution */
+    rpcCalls?: number | undefined
+    /** Whether execution was terminated by the hard timeout */
+    timedOut?: boolean | undefined
+    /** Whether the underlying worker thread was evicted/restarted */
+    workerRestarted?: boolean | undefined
 }
 
 /**

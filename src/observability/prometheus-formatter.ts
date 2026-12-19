@@ -184,6 +184,48 @@ function buildUserAndLatencyBlocks(
     return blocks
 }
 
+function buildSandboxMetricBlocks(metrics: MetricsAccumulator): string[] {
+    const snap = metrics.getSandboxMetrics()
+    return [
+        formatMetricBlock(
+            'mcp_sandbox_executions_total',
+            'Total number of Code Mode sandbox executions',
+            'counter',
+            [{ value: snap.executionsTotal }]
+        ),
+        formatMetricBlock(
+            'mcp_sandbox_cpu_seconds_total',
+            'Total CPU time consumed inside Code Mode sandboxes in seconds',
+            'counter',
+            [{ value: snap.cpuSecondsTotal }]
+        ),
+        formatMetricBlock(
+            'mcp_sandbox_memory_bytes',
+            'Last observed Code Mode sandbox RSS memory delta in bytes',
+            'gauge',
+            [{ value: snap.memoryBytesLast }]
+        ),
+        formatMetricBlock(
+            'mcp_sandbox_timeouts_total',
+            'Total Code Mode sandbox executions terminated by hard timeout',
+            'counter',
+            [{ value: snap.timeoutsTotal }]
+        ),
+        formatMetricBlock(
+            'mcp_sandbox_worker_restarts_total',
+            'Total Code Mode worker thread evictions and restarts',
+            'counter',
+            [{ value: snap.workerRestartsTotal }]
+        ),
+        formatMetricBlock(
+            'mcp_sandbox_rpc_calls_total',
+            'Total inner mj.* RPC calls dispatched from Code Mode sandboxes',
+            'counter',
+            [{ value: snap.rpcCallsTotal }]
+        ),
+    ]
+}
+
 /**
  * Transforms all MetricsAccumulator state into Prometheus exposition format.
  * Returns a complete text/plain payload ready for HTTP transmission.
@@ -247,6 +289,7 @@ export function formatPrometheusMetrics(
         formatMetricBlock('mcp_process_uptime_seconds', 'Server process uptime in seconds', 'gauge', [
             { value: system.uptimeSeconds },
         ]),
+        ...buildSandboxMetricBlocks(metrics),
         ...buildToolAndTokenBlocks(metrics),
         ...buildUserAndLatencyBlocks(metrics, metrics.getLatencySummary(), includeUsers),
     ]

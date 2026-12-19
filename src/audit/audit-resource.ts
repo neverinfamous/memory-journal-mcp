@@ -36,6 +36,7 @@ import { sliceUntrustedInline } from '../handlers/resources/uri-and-fencing.js'
 import { ValidationError } from '../types/errors.js'
 import type { AuditLogger } from './audit-logger.js'
 import type { AuditEntry } from './types.js'
+import { sanitizeSandboxAuditMetrics } from '../observability/sandbox-metrics.js'
 import {
     applyActiveSessionScopeFallback,
     compileAuditSearchFilters,
@@ -315,6 +316,8 @@ export function sanitizeAuditEntryForEgress(e: AuditEntry): AuditEntry {
     if (typeof e.error === 'string') {
         base.error = sliceUntrustedInline(scrubAuditText(e.error), 2048, '...')
     }
+    const safeSandbox = sanitizeSandboxAuditMetrics(e.sandboxMetrics)
+    if (safeSandbox !== undefined) base.sandboxMetrics = safeSandbox
     if (cleanArgs !== undefined) base.args = cleanArgs
     return base
 }
@@ -335,6 +338,11 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     ]
     if (safe.error) {
         parts.push(`  error: ${JSON.stringify(safe.error)}`)
+    }
+    if (safe.sandboxMetrics !== undefined) {
+        const sm = safe.sandboxMetrics
+        const flags = `${sm.timedOut === true ? ' timed_out=true' : ''}${sm.workerRestarted === true ? ' restarted=true' : ''}`
+        parts.push(`  sandbox_metrics: wall=${String(sm.wallTimeMs)}ms cpu=${String(sm.cpuTimeMs)}ms mem=${String(sm.memoryUsedMb)}MB rpc=${String(sm.rpcCalls ?? 0)}${flags}`)
     }
     if (safe.workspaceId !== undefined) {
         parts.push(`  workspace_id: ${JSON.stringify(safe.workspaceId)}`)

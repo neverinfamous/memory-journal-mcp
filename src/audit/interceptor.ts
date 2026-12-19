@@ -18,7 +18,8 @@ import { isRecord } from '../utils/type-guards.js'
 import { sanitizeErrorForLogging } from '../utils/security-utils.js'
 import { sliceForLogScrub } from '../utils/sanitize-value-helpers.js'
 import { scrubAuditArgs } from './audit-arg-scrubber.js'
-import { estimateTokens, estimatePayloadTokens } from '../observability/token-estimator.js'
+import { estimateErrorTokens, inspectToolResult } from './audit-result-inspector.js'
+import type { SandboxAuditMetrics } from '../observability/sandbox-metrics.js'
 import {
     applyActiveSessionScopeFallback, classifyAuditWorkspaceString, estimateOperationResultTokens,
     extractAuditScopeFromUriDetails, extractSensitiveTargetFromArgs,
@@ -70,57 +71,6 @@ function generateRequestId(): string {
     return `aud-${ts}-${rand}`
 }
 
-function inspectToolResult(
-    result: unknown,
-    computeTokens = true
-): {
-    success: boolean
-    error?: string
-    tokenEstimate?: number
-} {
-    let success = true
-    let error: string | undefined
-    let tokenEstimate: number | undefined
-
-    if (isRecord(result) && result['success'] === false) {
-        success = false
-        const errField = result['error']
-        if (typeof errField === 'string') {
-            error = sanitizeErrorForLogging(sliceForLogScrub(errField))
-        }
-    }
-
-    // Compute token estimate from result (uses WeakMap cache when metrics interceptor already computed it)
-    if (computeTokens) {
-        if (typeof result === 'object' && result !== null) {
-            tokenEstimate = estimatePayloadTokens(result)
-        } else if (typeof result === 'string') {
-            tokenEstimate = estimateTokens(result, 'prose')
-        }
-    }
-
-    return {
-        success,
-        ...(error !== undefined ? { error } : {}),
-        ...(tokenEstimate !== undefined ? { tokenEstimate } : {}),
-    }
-}
-
-function estimateErrorTokens(sanitizedError: string): number {
-    const errorResult = {
-        success: false,
-        error: sanitizedError,
-        code: 'INTERNAL_ERROR',
-        category: 'internal',
-        recoverable: false,
-    }
-    const enriched = JSON.stringify({
-        ...errorResult,
-        _meta: { tokenEstimate: 0 },
-    })
-    return estimateTokens(enriched, 'json')
-}
-
 function buildToolAuditEntry(params: {
     requestId: string
     toolName: string
@@ -133,6 +83,7 @@ function buildToolAuditEntry(params: {
     success: boolean
     error: string | undefined
     tokenEstimate: number | undefined
+    sandboxMetrics?: SandboxAuditMetrics | undefined
     redact: boolean
     args: unknown
     scopeMeta: AuditScopeMetadata
@@ -181,6 +132,7 @@ function buildToolAuditEntry(params: {
         ...(sanitizedError !== undefined ? { error: sanitizedError } : {}),
         ...(scrubbedArgs !== undefined ? { args: scrubbedArgs } : {}),
         ...(tokenEstimate !== undefined ? { tokenEstimate } : {}),
+        ...(params.sandboxMetrics !== undefined ? { sandboxMetrics: params.sandboxMetrics } : {}),
         ...(scopeMeta.workspaceId !== undefined ? { workspaceId: scopeMeta.workspaceId } : {}),
         ...(scopeMeta.projectNumber !== undefined
             ? { projectNumber: scopeMeta.projectNumber }
@@ -259,13 +211,15 @@ async function executeAuditedTool<T>(
     let success = false
     let error: string | undefined
     let tokenEstimate: number | undefined
+    let sandboxMetrics: SandboxAuditMetrics | undefined
 
     try {
         const result = await fn()
-        const inspected = inspectToolResult(result)
+        const inspected = inspectToolResult(result, true, toolName)
         success = inspected.success
         error = inspected.error
         tokenEstimate = inspected.tokenEstimate
+        sandboxMetrics = inspected.sandboxMetrics
         return result
     } catch (err) {
         error = sanitizeErrorForLogging(sliceForLogScrub(err instanceof Error ? err.message : String(err)))
@@ -285,6 +239,7 @@ async function executeAuditedTool<T>(
                 success,
                 error,
                 tokenEstimate,
+                sandboxMetrics,
                 redact: auditLogger.config.redact,
                 args,
                 scopeMeta,
