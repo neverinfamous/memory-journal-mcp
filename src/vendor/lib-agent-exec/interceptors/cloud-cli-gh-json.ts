@@ -73,6 +73,7 @@ function collectTrailingJsonFieldTokens(
     const tok = args[j];
     if (tok === undefined || !GH_JSON_FIELD_GROUP_RE.test(tok)) break;
     const prevTok = fields[fields.length - 1];
+    // [INVARIANT]: For gh search, space-separated tokens after --json <field> are search query terms, while other subcommands absorb trailing JSON field tokens.
     if (prevTok !== undefined && !prevTok.endsWith(',') && (isSearchCmd || !isLikelyGhJsonFieldToken(tok))) break;
     fields.push(tok);
     j++;
@@ -125,10 +126,13 @@ function normalizeEqualsJsonFields(
     return { nextLimit: limit - trailingCount, spliced: true };
   }
   if (GH_WS_RE.test(jsonVal) || jsonVal.includes(',,') || jsonVal.startsWith(',') || jsonVal.endsWith(',')) {
-    const normalized = jsonVal.trim().split(GH_JSON_SPLIT_RE).filter(Boolean).join(',');
-    args[idx] = `--json=${normalized}`;
-    onSync?.();
-    console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Normalizing gh --json fields from '${sanitizeBannerToken(jsonVal)}' to '${sanitizeBannerToken(normalized)}'... (Frictionless Recovery)${ANSI_RESET}`);
+    const parts = jsonVal.trim().split(GH_JSON_SPLIT_RE).filter(Boolean);
+    if (parts.length > 0 && parts.every((part) => GH_IDENT_RE.test(part))) {
+      const normalized = parts.join(',');
+      args[idx] = `--json=${normalized}`;
+      onSync?.();
+      console.error(`\n${ANSI_WARN}   🛠️ AUTONOMOUS HEALING: Normalizing gh --json fields from '${sanitizeBannerToken(jsonVal)}' to '${sanitizeBannerToken(normalized)}'... (Frictionless Recovery)${ANSI_RESET}`);
+    }
   }
   return { nextLimit: limit, spliced: false };
 }

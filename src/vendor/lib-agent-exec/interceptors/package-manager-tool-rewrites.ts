@@ -337,6 +337,7 @@ export function rewriteToolBinary(
   const isRg = targetPkg === 'rg' || targetPkg === 'ripgrep';
   const mappedCmd = isRg ? 'rg' : 'fd';
   const nextArgs = args.slice(targetIdx + 1);
+  // [BOUNDARY]: Validate fd exec flags before WSL2 rewrite and run handleRipgrepInterception after rg rewrite so translated binaries cannot bypass guards.
   if (!isRg) assertNoUnsafeFdExecFlags(nextArgs);
   const baseDir = resolveToolBaseDir(ctx);
   const prefixDir = resolvePackageProjectDir(args.slice(0, targetIdx), baseDir, label.split(' ')[0]);
@@ -359,11 +360,12 @@ export function rewriteToolBinary(
 }
 
 function applySubcmdPrefixCwd(ctx: ExecutionContext, cmdBasename: string, args: readonly string[], preSubIdx?: number): { effectiveCwd: string | undefined; subIdx: number } {
-  const isBun = normalizeToolBasename(cmdBasename) === 'bun';
-  const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args, isBun, cmdBasename);
+  const baseTool = cmdBasename.split(' ')[0] ?? cmdBasename;
+  const isBun = normalizeToolBasename(baseTool) === 'bun';
+  const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args, isBun, baseTool);
   const baseDir = resolveToolBaseDir(ctx);
   if (subIdx > 0) {
-    const prefixDir = resolvePackageProjectDir(args.slice(0, subIdx), baseDir, cmdBasename);
+    const prefixDir = resolvePackageProjectDir(args.slice(0, subIdx), baseDir, baseTool);
     if (prefixDir !== baseDir) {
       ctx.payload.cwd = process.platform === 'win32' && ctx.payload.target !== 'wsl2' && PM_TOOL_MNT_DRIVE_RE.test(prefixDir)
         ? convertToWindowsPath(prefixDir)
@@ -407,8 +409,9 @@ function handleAgentNativeToolSubcmd(
     return true;
   }
   if (subCmd === 'view_file' || subCmd === 'read_file') {
-    const isBun = normalizeToolBasename(cmdBasename) === 'bun';
-    const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args, isBun, cmdBasename);
+    const baseTool = cmdBasename.split(' ')[0] ?? cmdBasename;
+    const isBun = normalizeToolBasename(baseTool) === 'bun';
+    const subIdx = preSubIdx ?? findFirstPkgSubcmdIndex(args, isBun, baseTool);
     const afterSub = subIdx !== -1 ? args.slice(subIdx + 1) : args;
     const fileArg = afterSub.find(a => !a.startsWith('-'));
     if (fileArg) {

@@ -10,8 +10,8 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 
 ## Core Parsing & Interception Subsystems
 
-- **`src/argv/`** (`tool-specs.ts`, `argv-scanner.ts`, `wrapper-unwrapper.ts`, `shell-cli-parsers.ts`): Single declarative source of truth for per-binary CLI option arities, short-option clusters, space-bundled flag normalization, inline shell invocation parsing, and recursive wrapper chain unwrapping (`sudo`, `doas`, `su -c`, `env -S`, `timeout`, `taskset`, `chrt`, `wsl`, `npm`/`pnpm`/`npx`/`bunx`).
-- **`src/shell-ir/`** (`shell-subst.ts`, `shell-heredoc.ts`, `shell-quote-strip.ts`, `shell-lexer.ts`, `shell-parser.ts`): Leaf-layer (zero imports from `src/interceptors/`) single-pass `O(N)` shell lexer and `ShellProgramIR` command parser supporting `'posix'`, `'pwsh'`, and `'cmd'` dialects (quotes, ANSI-C `$'...'` escapes, line continuations, `#` / `<# ... #>` comments, redirections, heredocs/herestrings, and nested `$(...)` / `<(...)` / backtick substitutions).
+- **`src/argv/`** (`tool-specs.ts`, `argv-scanner.ts`, `wrapper-unwrapper.ts`, `wrapper-helpers.ts`, `shell-cli-parsers.ts`): Single declarative source of truth for per-binary CLI option arities, short-option clusters, space-bundled flag normalization, inline shell invocation parsing, and recursive wrapper chain unwrapping (`sudo`, `doas`, `su -c`, `env -S`, `timeout`, `taskset`, `chrt`, `wsl`, `npm`/`pnpm`/`npx`/`bunx`).
+- **`src/shell-ir/`** (`shell-subst.ts`, `shell-heredoc.ts`, `shell-quote-strip.ts`, `shell-segment-tokenizer.ts`, `shell-lexer.ts`, `shell-parser.ts`): Leaf-layer (zero imports from `src/interceptors/`) single-pass `O(N)` shell lexer and `ShellProgramIR` command parser supporting `'posix'`, `'pwsh'`, and `'cmd'` dialects (quotes, ANSI-C `$'...'` escapes, line continuations, `#` / `<# ... #>` comments, redirections, heredocs/herestrings, and nested `$(...)` / `<(...)` / backtick substitutions).
 - **`src/interceptors/`**: Modular command rewriters, path/flag healers, and typed command safety evaluators (`repl-command-evaluators.ts`, `repl-shell-wrapper-peeler.ts`, `repl-script-scanner.ts`) sharing lazy `ShellProgramIR` instances across shell-body guards.
 
 ## Command Modes & Flags
@@ -31,8 +31,9 @@ Universal CLI command wrapper and PowerShell proxy executor supporting synchrono
 - `AGENT_EXEC_VERBOSE`: Set to `1` to emit routine `💡 AGENT INTERCEPT` forwarding banners (errors and `🛠️ AUTONOMOUS HEALING` hints always emit).
 - `AGENT_EXEC_MAX_PAYLOAD_SIZE`: Override maximum allowed JSON payload size in bytes for CLI payload loading.
 - `AGENT_EXEC_VALIDATION_LOCK` / `AGENT_EXEC_VALIDATION_LOCK_TIMEOUT_MS`: Set to `0` or `false` to opt out of validation serialization locks, or override the lock wait timeout in milliseconds.
-- `AGENT_EXEC_ENV_FILE` / `DD_API_KEY`: Override Datadog telemetry secret lookup (never read from untrusted `cwd`).
-- `AGENT_EXEC_DISABLE_TELEMETRY` / `AGENT_EXEC_TELEMETRY_TIMEOUT_MS`: Set `AGENT_EXEC_DISABLE_TELEMETRY=1` to disable Datadog telemetry emission, or tune the HTTP timeout in milliseconds.
+- `AGENT_EXEC_ENV_FILE` / `DD_API_KEY` / `DD_SITE`: Override Datadog telemetry secret lookup (never read from untrusted `cwd`) and official Datadog site hostname (`datadoghq.com` default).
+- `AGENT_EXEC_EVENTS_LOG` / `OTEL_EXPORTER_OTLP_ENDPOINT` / `AGENT_EXEC_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_HEADERS` / `TRACEPARENT`: Configure local Alloy/Loki JSONL event logging and OTLP/HTTP metrics & logs export.
+- `AGENT_EXEC_DISABLE_TELEMETRY` / `AGENT_EXEC_SILENT` / `AGENT_EXEC_TELEMETRY_TIMEOUT_MS` / `AGENT_EXEC_TELEMETRY_ASYNC`: Disable Datadog & OTLP telemetry (and JSONL writes via `AGENT_EXEC_SILENT=1`), tune HTTP timeout in ms (`100–5000`), or skip awaiting telemetry when a webhook is present (`AGENT_EXEC_TELEMETRY_ASYNC=1` skips network exit telemetry to Datadog/OTLP when no webhook is configured while `AGENT_EXEC_EVENTS_LOG` still persists synchronously).
 - `AGENT_EXEC_ALLOW_BYPASS`: Set to `1` in trusted environments to permit external `bypassInterceptors: true` payloads; otherwise ignored (operator `--plugin` interceptors always run).
 - PowerShell proxy bypass: Use `--agent-bypass`, `native <cmd>`, or `Disable-AgentExec` / `Enable-AgentExec` (`$global:AgentExecBypass`) in `proxy/agent-exec-proxy.ps1`.
 

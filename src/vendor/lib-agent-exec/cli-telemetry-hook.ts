@@ -3,6 +3,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { ExecPayload } from './schema.js';
 import type { sendDatadogTelemetry as SendDatadogTelemetryFn } from './telemetry-datadog.js';
+import { generateTraceId } from './telemetry-otlp.js';
 
 export interface CliTelemetryHookContext {
   currentPayload: unknown;
@@ -99,7 +100,8 @@ export function installConsoleErrorHook(
       const cleanMsg = msg.includes('\u001b') || msg.includes('\u009b') ? stripVTControlCharacters(msg) : msg;
       if (cleanMsg.includes('AUTONOMOUS HEALING')) {
         const healingType = rt.classifyHealingMessage(cleanMsg);
-        rt.recordAgentIssue(healingType, cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged));
+        const traceId = generateTraceId();
+        rt.recordAgentIssue(healingType, cleanMsg.trim(), ctx.currentPayload, buildIssueExtra(ctx, rt.hasPayloadChanged, { trace_id: traceId }));
         if (healingType === 'AUTONOMOUS_HEALING_TRIGGERED' && ctx.activeExecPayload !== undefined) {
           const safeCwd = typeof ctx.activeExecPayload.cwd === 'string' && ctx.activeExecPayload.cwd.length > 0
             ? ctx.activeExecPayload.cwd
@@ -113,7 +115,7 @@ export function installConsoleErrorHook(
               null,
               '',
               cleanMsg.trim(),
-              { target: ctx.activeExecPayload.target ?? 'windows', healingType },
+              { target: ctx.activeExecPayload.target ?? 'windows', healingType, traceId },
             ),
           );
         }

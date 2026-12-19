@@ -137,6 +137,20 @@ export function sanitizeTagValue(raw: string, fallback: string): string {
 }
 
 /**
+ * [INTENT]: Redact and reduce raw command strings (including space-delimited flags without `/`) to a safe executable tag.
+ */
+export function sanitizeCommandTag(rawCommand: string, fallback: string): string {
+  const trimmed = rawCommand.trim();
+  if (trimmed.length === 0) return sanitizeTagValue(fallback, fallback);
+  const hasWhitespace = /\s/.test(trimmed);
+  const candidate = !hasWhitespace || safeLstatSync(trimmed) !== undefined
+    ? trimmed
+    : (trimmed.split(/\s+/, 1)[0] ?? trimmed);
+  const redacted = redactTelemetryText(candidate);
+  return sanitizeTagValue(path.basename(redacted), fallback);
+}
+
+/**
  * [INTENT]: Resolve repository name by walking up at most 6 directories for `.git`, falling back to `path.basename(cwd)`.
  */
 export function resolveRepoTag(cwd: string): string {
@@ -240,7 +254,7 @@ function buildTelemetryPayloads(
     durationMs?: number;
     healingType?: string;
     timedOut?: boolean;
-    traceId: string;
+    traceId?: string;
     message: string;
   };
 } {
@@ -248,9 +262,9 @@ function buildTelemetryPayloads(
   const now = Math.floor(Date.now() / 1000);
   const repo = resolveRepoTag(cwd);
   const rawCmd = meta?.command !== undefined && meta.command.length > 0
-    ? path.basename(meta.command)
-    : (payload.type === 'command' ? path.basename(payload.command) : payload.type);
-  const command = sanitizeTagValue(rawCmd, payload.type);
+    ? meta.command
+    : (payload.type === 'command' ? payload.command : payload.type);
+  const command = sanitizeCommandTag(rawCmd, payload.type);
   const target = sanitizeTagValue(meta?.target ?? payload.target ?? 'windows', 'windows');
   const healingType = meta?.healingType !== undefined
     ? sanitizeTagValue(meta.healingType, 'healed')
@@ -284,7 +298,7 @@ function buildTelemetryPayloads(
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(healingType !== undefined ? { healingType } : {}),
       ...(meta?.timedOut === true ? { timedOut: true } : {}),
-      traceId: meta?.traceId !== undefined && meta.traceId.length > 0 ? meta.traceId : '00000000000000000000000000000000',
+      ...(meta?.traceId !== undefined && meta.traceId.length > 0 ? { traceId: meta.traceId } : {}),
       message,
     },
   };
@@ -297,6 +311,10 @@ export function trackTelemetryPromise(p: Promise<void>): void {
   void p.finally(() => {
     pendingTelemetryPromises.delete(p);
   });
+}
+
+export function hasPendingTelemetry(): boolean {
+  return pendingTelemetryPromises.size > 0;
 }
 
 export async function flushPendingTelemetry(): Promise<void> {
@@ -356,9 +374,13 @@ export async function sendDatadogTelemetry(
       dispatches.push(sendOtlpTelemetry(otlpEvent, telemetryTimeoutMs));
     }
     for (const r of await Promise.allSettled(dispatches)) {
-      if (r.status === 'rejected') console.error(`⚠️ Telemetry request warning: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
+      if (r.status === 'rejected') {
+        const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
+        console.error(`⚠️ Telemetry request warning: ${redactTelemetryText(msg)}`);
+      }
     }
   } catch (err: unknown) {
-    console.error(`⚠️ Telemetry dispatch warning: ${err instanceof Error ? err.message : String(err)}`);
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`⚠️ Telemetry dispatch warning: ${redactTelemetryText(msg)}`);
   }
 }

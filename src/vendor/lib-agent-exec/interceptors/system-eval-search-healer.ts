@@ -324,6 +324,7 @@ function swapReversedDirAndPattern(
   if (first === undefined || second === undefined || idx0 === undefined || idx1 === undefined) {
     return { segment, nonFlagTokens };
   }
+  // [INVARIANT]: Never swap a post-`--` operand before `--` (would promote a hyphen-prefixed operand into a live flag).
   if (doubleDashIdx !== -1 && idx0 < doubleDashIdx && idx1 > doubleDashIdx) {
     return { segment, nonFlagTokens };
   }

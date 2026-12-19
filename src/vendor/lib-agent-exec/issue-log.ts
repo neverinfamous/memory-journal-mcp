@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { redactPayloadForLog, redactTelemetryText, sanitizeLoggedIssuePayload } from './redaction.js';
-import { resolveRepoTag, sanitizeTagValue } from './telemetry-datadog.js';
+import { resolveRepoTag, sanitizeCommandTag, sanitizeTagValue } from './telemetry-datadog.js';
 
 const THIS_FILENAME = fileURLToPath(import.meta.url);
 const THIS_PARENT_DIR = path.resolve(path.dirname(THIS_FILENAME), '..');
@@ -119,8 +119,8 @@ function deriveIssueLabels(
   const payloadCmd = getRecordString(payload, 'command');
   const rawCmd = typeof extra?.['command'] === 'string'
     ? extra['command']
-    : (rawType === 'command' && payloadCmd !== undefined ? path.basename(payloadCmd) : rawType);
-  const command = sanitizeTagValue(rawCmd, 'unknown');
+    : (rawType === 'command' && payloadCmd !== undefined ? payloadCmd : rawType);
+  const command = sanitizeCommandTag(rawCmd, 'unknown');
 
   const rawTarget = typeof extra?.['target'] === 'string'
     ? extra['target']
@@ -167,7 +167,8 @@ export function recordAgentIssue(issueType: string, message: string, payload?: u
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ELOOP') {
-      console.error(`⚠️ Issue log write failed: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`⚠️ Issue log write failed: ${redactTelemetryText(msg)}`);
     }
   }
 }
@@ -185,7 +186,8 @@ export function appendExecutionEventLog(record: Record<string, unknown>): void {
   } catch (err: unknown) {
     const code = err !== null && typeof err === 'object' && 'code' in err ? err.code : undefined;
     if (code !== 'ENOENT' && code !== 'EACCES' && code !== 'EPERM' && code !== 'ELOOP') {
-      console.error(`⚠️ Event log write failed: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`⚠️ Event log write failed: ${redactTelemetryText(msg)}`);
     }
   }
 }

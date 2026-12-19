@@ -363,9 +363,6 @@ export function hasUnsafeControlChars(
   }
 }
 
-/**
- * [INTENT]: Safely open an output redirect file (`0o600`, `O_NOFOLLOW`, regular file check, optional root containment).
- */
 const EXPECTED_LSTAT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
 
 /** [INTENT]: Bounded lstat helper that rejects NUL/unsafe Win32 paths and swallows expected FS probe errors. */
@@ -382,6 +379,9 @@ export function safeLstatSync(targetPath: string): fs.Stats | undefined {
   }
 }
 
+/**
+ * [INTENT]: Safely open an output redirect file (`0o600`, `O_NOFOLLOW`, regular file check, optional root containment).
+ */
 export function openSafeOutputStreamFd(outPath: string, containmentRoot?: string): number {
   if (hasUnsafeWin32PathSyntax(outPath) || (containmentRoot !== undefined && hasUnsafeWin32PathSyntax(containmentRoot))) {
     throw new Error(`Unsafe output file path syntax: ${outPath}`);

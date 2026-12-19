@@ -18,13 +18,30 @@ const manualData = {
       "gh run view --log: Exits 1 if still running. Use 'schedule' tool, do not poll in a loop."
     ]
   },
+  cliOptions: [
+    { flag: "-p, --payload <json|file>", key: "payload", description: "Payload JSON string or path to JSON file" },
+    { flag: "--base64 <b64>", key: "base64", description: "Base64-encoded UTF-8 JSON payload string" },
+    { flag: "-t, --target <wsl2|win>", key: "target", description: "Target runtime environment (windows, wsl2)" },
+    { flag: "--cwd <dir>", key: "cwd", description: "Working directory override for execution" },
+    { flag: "--timeout <ms>", key: "timeout", description: "Execution timeout override in milliseconds" },
+    { flag: "--timeoutMs <ms>", key: "timeoutMs", description: "Execution timeout override in milliseconds (alias for --timeout)" },
+    { flag: "--plugin <path>", key: "plugin", description: "Path to a workspace interceptor plugin module" },
+    { flag: "--interceptors <path>", key: "interceptors", description: "Path to a custom interceptor module" },
+    { flag: "--payloadPath <path>", key: "payloadPath", description: "Explicit path to the payload JSON file" },
+    { flag: "-v, -V, --version", key: "version", description: "Show CLI version" },
+    { flag: "-h, --help", key: "help", description: "Show this manual" },
+    { flag: "--json", key: "json", description: "Output this manual as structured JSON" }
+  ],
   baseOptions: {
     "I/O & Environment": {
+      args: "Optional array of command or script arguments.",
       cwd: "Optional working directory.",
       env: "Optional environment variables object.",
       stdin: "Optional string to write to standard input.",
       stdoutFile: "Optional path to redirect stdout.",
-      stderrFile: "Optional path to redirect stderr."
+      stderrFile: "Optional path to redirect stderr.",
+      keepPayload: "Optional boolean to retain temporary payload file after execution.",
+      bypassInterceptors: "INTERNAL ONLY (requires AGENT_EXEC_ALLOW_BYPASS=1); external true is stripped."
     },
     "Execution Limits": {
       timeoutMs: "Maximum execution time in milliseconds.",
@@ -42,6 +59,7 @@ const manualData = {
       webhookPayloadTemplate: "Template string for the webhook body.",
       webhookMethod: "HTTP method for webhook (default: POST).",
       webhookHeaders: "Optional headers for webhook request.",
+      webhookTimeoutMs: "Timeout in milliseconds for webhook delivery.",
       onSuccess: "Webhook URL to call on successful exit.",
       onFailure: "Webhook URL to call on failure or timeout."
     }
@@ -80,17 +98,10 @@ export function showHelp(asJson: boolean): never {
   console.error(`  bun agent-exec.ts [options] <payload.json>\n`);
 
   console.error(pc.bold('Options:'));
-  console.error(`  -p, --payload <json|file> Payload JSON string or path to JSON file`);
-  console.error(`  --base64 <b64>            Base64-encoded UTF-8 JSON payload string`);
-  console.error(`  -t, --target <wsl2|win>   Target runtime environment (windows, wsl2)`);
-  console.error(`  --cwd <dir>               Working directory override for execution`);
-  console.error(`  --timeout, --timeoutMs    Execution timeout override in milliseconds`);
-  console.error(`  --plugin <path>           Path to a workspace interceptor plugin module`);
-  console.error(`  --interceptors <path>     Path to a custom interceptor module`);
-  console.error(`  --payloadPath <path>      Explicit path to the payload JSON file`);
-  console.error(`  -v, -V, --version         Show CLI version`);
-  console.error(`  -h, --help                Show this manual`);
-  console.error(`  --json                    Output this manual as structured JSON\n`);
+  for (const opt of manualData.cliOptions) {
+    console.error(`  ${opt.flag.padEnd(26)}${opt.description}`);
+  }
+  console.error();
 
   console.error(pc.bold(pc.yellow('⚠️ The `&&` Pipeline Chaining Rule')));
   console.error(manualData.rules.pipeline + '\n');

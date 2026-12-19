@@ -10,7 +10,8 @@ import { type ExecPayload } from './schema.js';
 import { sendWebhook, BUILT_INS, AUTONOMOUS_HEALING_MSG, setLastStderrTail, recordAgentIssue } from './utils.js';
 import { ANSI_OK, ANSI_RESET, ANSI_WARN } from './ansi.js';
 import { flushPendingTelemetry } from './telemetry-datadog.js';
-import { dispatchProcessTelemetry, flushTelemetryBounded, reportWslRetryTelemetry } from './process-telemetry.js';
+import { dispatchProcessTelemetry, flushTelemetryBounded, recordExecutionEventLog, reportWslRetryTelemetry, type ProcessTelemetryOptions } from './process-telemetry.js';
+import { generateTraceId } from './telemetry-otlp.js';
 import { analyzeExitCode1, isGracefulExitAnalysis, type ExitCodeAnalysis } from './exit-code-policy.js';
 import { isErrnoException, logGracefulExitReason, printProcessSpawnHints, resolveFinalExitCode } from './process-exit-helpers.js';
 export { analyzeExitCode1 };
@@ -66,7 +67,7 @@ export class ProcessController {
         this.onChildError(err);
         return;
       }
-      this.failFatal('Unexpected error during spawn setup', err);
+      void this.failFatal('Unexpected error during spawn setup', err).catch(() => process.exit(1));
     }
   }
 
@@ -365,13 +366,14 @@ export class ProcessController {
     return resolveFinalExitCode(this.timedOut || this.abortedInternally, code, signal, envData);
   }
 
-  private failFatal(label: string, err: unknown): void {
+  private async failFatal(label: string, err: unknown): Promise<never> {
     const msg = err instanceof Error ? err.message : String(err);
     if (this.isJson) {
       recordAgentIssue('EXECUTION_ERROR', `❌ ${label}: ${msg}`, this.payload);
       console.log(JSON.stringify({ status: 'error', code: 1, message: msg }));
     } else console.error(`❌ ${label}:`, err);
-    void flushTelemetryBounded().then(() => process.exit(1), () => process.exit(1));
+    await flushTelemetryBounded();
+    process.exit(1);
   }
 
   private async dispatchWebhook(target: string | string[] | undefined, finalCode: number | null, signal: NodeJS.Signals | null, success: boolean, envData: Record<string, unknown> | null): Promise<void> {
@@ -446,12 +448,7 @@ export class ProcessController {
       const webhookCode = isGraceful ? 0 : computedCode;
       const hasWebhookTarget = webhookTarget !== undefined && webhookTarget.length > 0;
       const asyncTelemetry = process.env['AGENT_EXEC_TELEMETRY_ASYNC'] === '1';
-      // [INTENT]: Synchronous process.exit() in finishJsonMode/finishTextMode aborts unawaited sockets,
-      // so skip dispatching doomed telemetry when AGENT_EXEC_TELEMETRY_ASYNC=1 has no webhook to await.
-      if (asyncTelemetry && !hasWebhookTarget) {
-        return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
-      }
-      const telemetryPromise = dispatchProcessTelemetry({
+      const telemetryOpts: ProcessTelemetryOptions = {
         payload: this.payload,
         cwd: this.cwd,
         cmd: this.cmd,
@@ -461,7 +458,16 @@ export class ProcessController {
         stderrTail: this.ioController?.stderrTail || '',
         durationMs: Math.max(0, Date.now() - this.startTimeMs),
         timedOut: this.timedOut,
-      });
+      };
+      const traceId = generateTraceId();
+      // [INTENT]: Persist local JSONL event logs synchronously even when async network telemetry is skipped.
+      recordExecutionEventLog(telemetryOpts, traceId);
+      // [INTENT]: Synchronous process.exit() in finishJsonMode/finishTextMode aborts unawaited sockets,
+      // so skip dispatching doomed telemetry when AGENT_EXEC_TELEMETRY_ASYNC=1 has no webhook to await.
+      if (asyncTelemetry && !hasWebhookTarget) {
+        return this.isJson ? this.finishJsonMode(computedCode, signal, envData, analysis) : this.finishTextMode(computedCode, signal, envData, isDaemon, analysis);
+      }
+      const telemetryPromise = dispatchProcessTelemetry({ ...telemetryOpts, traceId, skipEventLog: true });
       if (asyncTelemetry) {
         await this.dispatchWebhook(webhookTarget, webhookCode, signal, webhookSuccess, envData);
       } else {

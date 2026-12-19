@@ -137,7 +137,7 @@ export const IMMUTABLE_ENV_OVERRIDES: ReadonlySet<string> = new Set([
   'NPM_CONFIG_FOREGROUND_SCRIPTS', 'NPM_CONFIG_SCRIPT_SHELL', 'NPM_CONFIG_USERCONFIG', 'NPM_CONFIG_GLOBALCONFIG',
   'PNPM_CONFIG_FOREGROUND_SCRIPTS', 'PNPM_CONFIG_SCRIPT_SHELL', 'PNPM_CONFIG_USERCONFIG', 'PNPM_CONFIG_GLOBALCONFIG',
   'PYTHONUNBUFFERED', 'FORCE_COLOR', 'TERM', 'GPG_TTY',
-  'NPM_CONFIG_INTERACTIVE', 'PNPM_CONFIG_INTERACTIVE', 'DEBIAN_FRONTEND', 'TF_IN_AUTOMATION', 'NONINTERACTIVE',
+  'NPM_CONFIG_INTERACTIVE', 'PNPM_CONFIG_INTERACTIVE', 'PNPM_INTERACTIVE', 'DEBIAN_FRONTEND', 'TF_IN_AUTOMATION', 'NONINTERACTIVE',
   'POETRY_INTERACTIVE', 'PIP_NO_INPUT', 'PYTHON_TEST_NO_INPUT'
 ]);
 
@@ -308,6 +308,7 @@ export function buildEnvironmentWithIndex(
     return actualKey;
   };
 
+  // [INVARIANT]: Snapshot process.env via Object.entries (never for..in + Object.hasOwn) to preserve Win32 case-insensitive env proxy semantics.
   for (const [key, value] of Object.entries(process.env)) {
     // [INTENT]: Strip the host dummy GITHUB_TOKEN so native `git` and `gh` fall back to the user's keychain.
     const upper = key.toUpperCase();
@@ -320,7 +321,7 @@ export function buildEnvironmentWithIndex(
     setEnv(key, value, upper);
   }
 
-  if (!hasDefaultCollision) {
+  if (!hasDefaultCollision && !isWin) {
     Object.assign(env, DEFAULT_ENV_VARS);
     if (upperKeysMap !== undefined && (needUpperIndex || payloadEnv !== undefined)) {
       for (const [key, , upper] of DEFAULT_ENV_ENTRIES) {
@@ -344,6 +345,7 @@ export function buildEnvironment(payloadEnv?: Record<string, string | number | b
   return buildEnvironmentWithIndex(payloadEnv, false).env;
 }
 
+// [INVARIANT]: Explicit payloadEnv keys override envOverrides except IMMUTABLE_ENV_OVERRIDES, filtered NODE_OPTIONS, NODE_PATH, and AGENT_EXEC_*.
 export function mergeFinalEnvironment(
   payloadEnv: ExecPayload['env'],
   envOverrides: Record<string, string> | undefined,

@@ -1,8 +1,7 @@
 // @ts-nocheck
-import path from 'node:path';
 import { appendExecutionEventLog, recordAgentIssue } from './issue-log.js';
 import type { ExecPayload } from './schema.js';
-import { flushPendingTelemetry, resolveRepoTag, sanitizeTagValue, sendDatadogTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
+import { flushPendingTelemetry, hasPendingTelemetry, resolveRepoTag, sanitizeCommandTag, sanitizeTagValue, sendDatadogTelemetry, trackTelemetryPromise } from './telemetry-datadog.js';
 import { generateTraceId } from './telemetry-otlp.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
 
@@ -16,6 +15,8 @@ export interface ProcessTelemetryOptions {
   stderrTail: string;
   durationMs: number;
   timedOut: boolean;
+  traceId?: string;
+  skipEventLog?: boolean;
 }
 
 /**
@@ -33,6 +34,7 @@ export function resolveLogicalCommand(payload: ExecPayload, fallbackCmd: string)
  * [INTENT]: Bound telemetry flush during crash/fatal exits so network stalls never hang process termination.
  */
 export async function flushTelemetryBounded(timeoutMs = 1500): Promise<void> {
+  if (!hasPendingTelemetry()) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -48,25 +50,35 @@ export async function flushTelemetryBounded(timeoutMs = 1500): Promise<void> {
 }
 
 /**
+ * [INTENT]: Append synchronous execution event JSONL when `AGENT_EXEC_EVENTS_LOG` is configured.
+ */
+export function recordExecutionEventLog(opts: ProcessTelemetryOptions, traceId: string): void {
+  if (!process.env['AGENT_EXEC_EVENTS_LOG']?.trim()) return;
+  const logicalCmd = resolveLogicalCommand(opts.payload, opts.cmd);
+  const target = opts.payload.target ?? 'windows';
+  appendExecutionEventLog({
+    timestamp: new Date().toISOString(),
+    agent_exec_status: opts.status,
+    repo: resolveRepoTag(opts.cwd),
+    command: sanitizeCommandTag(logicalCmd, opts.payload.type),
+    target: sanitizeTagValue(target, 'windows'),
+    exit_code: opts.exitCode,
+    duration_ms: opts.durationMs,
+    ...(opts.timedOut ? { timed_out: true } : {}),
+    trace_id: traceId,
+    message: `Command executed: ${logicalCmd} (status=${opts.status}, exit=${String(opts.exitCode)})`,
+  });
+}
+
+/**
  * [INTENT]: Emit command telemetry (Datadog + OTLP) and optional execution event JSONL with correlated trace_id.
  */
 export function dispatchProcessTelemetry(opts: ProcessTelemetryOptions): Promise<void> {
-  const traceId = generateTraceId();
+  const traceId = opts.traceId ?? generateTraceId();
   const logicalCmd = resolveLogicalCommand(opts.payload, opts.cmd);
   const target = opts.payload.target ?? 'windows';
-  if (process.env['AGENT_EXEC_EVENTS_LOG']?.trim()) {
-    appendExecutionEventLog({
-      timestamp: new Date().toISOString(),
-      agent_exec_status: opts.status,
-      repo: resolveRepoTag(opts.cwd),
-      command: sanitizeTagValue(path.basename(logicalCmd), opts.payload.type),
-      target: sanitizeTagValue(target, 'windows'),
-      exit_code: opts.exitCode,
-      duration_ms: opts.durationMs,
-      ...(opts.timedOut ? { timed_out: true } : {}),
-      trace_id: traceId,
-      message: `Command executed: ${logicalCmd} (status=${opts.status}, exit=${String(opts.exitCode)})`,
-    });
+  if (opts.skipEventLog !== true) {
+    recordExecutionEventLog(opts, traceId);
   }
   return sendDatadogTelemetry(
     opts.payload,
@@ -91,12 +103,14 @@ export function dispatchProcessTelemetry(opts: ProcessTelemetryOptions): Promise
  */
 export function reportWslRetryTelemetry(payload: ExecPayload, cwd: string, isJson: boolean): void {
   if (isJson) {
+    const traceId = generateTraceId();
     const healMsg = "🛠️ AUTONOMOUS HEALING: 'wsl.exe' exited with code 255; automatically retrying command in WSL2 after 500ms...";
-    recordAgentIssue('AUTONOMOUS_HEALING_TRIGGERED', healMsg, payload);
+    recordAgentIssue('AUTONOMOUS_HEALING_TRIGGERED', healMsg, payload, { trace_id: traceId });
     trackTelemetryPromise(
       sendDatadogTelemetry(payload, cwd, 'agent_exec.healing.count', 'healed', null, '', healMsg, {
         target: payload.target ?? 'windows',
         healingType: 'AUTONOMOUS_HEALING_TRIGGERED',
+        traceId,
       }),
     );
     return;

@@ -12,6 +12,7 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set([
 const DURATION_BOUNDS_MS: readonly number[] = [10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000];
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const TRACEPARENT_RE = /^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/i;
+const ALL_ZERO_TRACE_ID_RE = /^0+$/;
 const MAX_OTLP_HEADERS = 16;
 const ENDPOINT_CACHE_MAX = 16;
 const endpointCache = new Map<string, string | null>();
@@ -28,7 +29,7 @@ export interface OtlpTelemetryEvent {
   durationMs?: number;
   healingType?: string;
   timedOut?: boolean;
-  traceId: string;
+  traceId?: string;
   message: string;
 }
 
@@ -99,6 +100,7 @@ export function resolveOtlpEndpoint(): string | null {
  */
 export function parseOtlpHeaders(rawHeaders: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
+  Object.setPrototypeOf(out, null);
   if (rawHeaders === undefined || rawHeaders.trim().length === 0) return out;
   let count = 0;
   for (const part of rawHeaders.split(',')) {
@@ -108,6 +110,7 @@ export function parseOtlpHeaders(rawHeaders: string | undefined): Record<string,
     const name = part.slice(0, eqIdx).trim();
     const val = part.slice(eqIdx + 1).trim();
     if (!HEADER_NAME_RE.test(name) || val.length === 0) continue;
+    if (name === '__proto__' || name === 'constructor' || name === 'prototype' || Object.hasOwn(Object.prototype, name)) continue;
     if (name.toLowerCase() === 'content-type') continue;
     out[name] = val;
     count += 1;
@@ -227,7 +230,9 @@ function buildOtlpLogsPayload(event: OtlpTelemetryEvent, timeNano: string): unkn
                 severityText: isError ? 'ERROR' : 'INFO',
                 body: { stringValue: redactTelemetryText(event.message) },
                 attributes: attrs,
-                traceId: event.traceId,
+                ...(event.traceId !== undefined && event.traceId.length > 0 && !ALL_ZERO_TRACE_ID_RE.test(event.traceId)
+                  ? { traceId: event.traceId }
+                  : {}),
               },
             ],
           },

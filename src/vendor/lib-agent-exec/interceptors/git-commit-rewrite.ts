@@ -107,6 +107,7 @@ function resolveFallbackCommitScript(): string | null {
   return resolvedFallback;
 }
 
+// [BOUNDARY]: Local, env, bundled, and sibling commit.ts candidates must pass non-symlink lstat checks before spawning with bypassInterceptors=true.
 function resolveCommitScriptUncached(targetCwd: string, rawCwd: string, spawnCwd: string, extraSearchDir?: string): string | null {
   const hostTarget = normalizeHostSearchDir(targetCwd);
   const hostRaw = normalizeHostSearchDir(rawCwd);

@@ -205,6 +205,7 @@ export function validateWebhookUrl(rawUrl: string): URL | null {
   }
 }
 
+/** [INVARIANT]: Resolves all DNS records once, rejects if any IP is blocked, and pins the first validated IP to prevent DNS-rebinding SSRF (leaving localhost unpinned). */
 export async function resolvePinnedWebhookTarget(rawUrl: string, timeoutMs = 5000): Promise<PinnedWebhookTarget | null> {
   const parsed = validateWebhookUrl(rawUrl);
   if (parsed === null) return null;
@@ -272,7 +273,7 @@ export async function sendPinnedWebhookRequest(
           : new Uint8Array(init.body));
     }
     const res = await fetch(target.url.href, fetchOptions);
-    await res.body?.cancel();
+    await res.body?.cancel().then(() => undefined, () => undefined);
     return { ok: res.ok, status: res.status, statusText: res.statusText };
   }
 

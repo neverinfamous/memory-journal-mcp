@@ -24,7 +24,7 @@ export interface FragmentMatch extends FragmentBody {
 
 export const WIN_MNT_PREFIX_RE = /^\/mnt\/[a-zA-Z](?:\/|$)/i;
 export const MANGLED_QUOTE_LEFT_DELIMS: ReadonlySet<string> = new Set([
-  ' ', '\t', '|', '=', ':', ',', ';', '(', '{', '[', '!',
+  ' ', '\t', '|', '=', ':', ',', ';', '(', '{', '[', '!', '*', '+', '?',
 ]);
 export const REGEX_SINGLE_CHAR_ESCAPES: ReadonlySet<string> = new Set([
   'b', 'B', 'd', 'D', 's', 'S', 'w', 'W', 'n', 'r', 't', 'f', 'v', 'A', 'Z', 'z', 'G', 'K', 'R',
@@ -41,7 +41,7 @@ function isUncOrDevicePath(s: string): boolean {
   return s.startsWith('\\\\') && UNC_OR_DEVICE_PATH_RE.test(s);
 }
 const MULTI_QUOTE_RE = /^([^\\]+)\\(.+)$/;
-const INTERNAL_CLOSE_RE = /^([^\\]+)\\(\).*|[|:;,}\]].*|\\[)\]}|].*)$/;
+const INTERNAL_CLOSE_DELIMS: ReadonlySet<string> = new Set([')', '|', ':', ';', ',', '}', ']']);
 const HYPHEN_INTERNAL_CLOSE_RE = /^(-[a-zA-Z0-9_-]+)\\([|):;,}\]].*|\\[)\]}|].*)$/;
 const MULTI_QUOTE_POST_CLOSE_DELIMS: ReadonlySet<string> = new Set(['|', ',', ';', ':', ' ', '\t', ')', ']', '}']);
 const LEADING_QUOTE_CLOSE_DELIMS: ReadonlySet<string> = new Set(['|', ')', ']', '}', ',', ';', ':', ' ', '\t']);
@@ -193,6 +193,61 @@ export function isPathWithTrailingSlash(s: string, getBaseCwd: () => string | nu
   return false;
 }
 
+/**
+ * [INTENT]: Locate an internal closing-quote backslash inside a non-trailing-slash token
+ * (`foo\|bar`, `\\^%\|/d /v:off /s /c`, `test\\]`) while skipping escaped backslash pairs (`\\`)
+ * and balanced regex-escaped bracket pairs (`\(id\)`, `\[a\]`, `\{1,2\}`) in one linear pass.
+ */
+function findInternalCloseSplit(next: string): FragmentBody | null {
+  if (next.length < 3 || !next.includes('\\') || isUncOrDevicePath(next)) return null;
+  let escParenDepth = 0;
+  let escBracketDepth = 0;
+  let escBraceDepth = 0;
+  for (let i = 0; i < next.length - 1; i++) {
+    if (next.charCodeAt(i) !== 92) continue;
+    const c1 = next[i + 1];
+    if (c1 === undefined) break;
+    if (i === 0) {
+      if (c1 === '(') escParenDepth++;
+      else if (c1 === '[') escBracketDepth++;
+      else if (c1 === '{') escBraceDepth++;
+      i++;
+      continue;
+    }
+    if (c1 === '\\') {
+      const c2 = next[i + 2];
+      if (c2 !== undefined && LEADING_QUOTE_ESC_CLOSE_CHARS.has(c2)) {
+        return { matchedType: 'internal-close', internalWord: next.slice(0, i), internalRest: next.slice(i + 1) };
+      }
+      i++;
+      continue;
+    }
+    if (c1 === '(') { escParenDepth++; i++; continue; }
+    if (c1 === '[') { escBracketDepth++; i++; continue; }
+    if (c1 === '{') { escBraceDepth++; i++; continue; }
+    if (c1 === ')' && (escParenDepth > 0 || next[i - 1] === '(')) {
+      if (escParenDepth > 0) escParenDepth--;
+      i++;
+      continue;
+    }
+    if (c1 === ']' && (escBracketDepth > 0 || next[i - 1] === '[')) {
+      if (escBracketDepth > 0) escBracketDepth--;
+      i++;
+      continue;
+    }
+    if (c1 === '}' && (escBraceDepth > 0 || next[i - 1] === '{')) {
+      if (escBraceDepth > 0) escBraceDepth--;
+      i++;
+      continue;
+    }
+    if (INTERNAL_CLOSE_DELIMS.has(c1)) {
+      return { matchedType: 'internal-close', internalWord: next.slice(0, i), internalRest: next.slice(i + 1) };
+    }
+    i++;
+  }
+  return null;
+}
+
 function captureInnerSplit(next: string, matchedType: FragmentKind, pattern: RegExp): FragmentBody | null {
   const matched = next.match(pattern);
   if (matched === null || matched[1] === undefined || matched[2] === undefined) return null;
@@ -274,7 +329,7 @@ function matchNextFragment(
     const multi = captureInnerSplit(next, 'multi-quote', MULTI_QUOTE_RE);
     if (multi !== null && !checkIsPath(next)) return multi;
   }
-  const internalClose = next.includes('\\') ? captureInnerSplit(next, 'internal-close', INTERNAL_CLOSE_RE) : null;
+  const internalClose = findInternalCloseSplit(next);
   if (internalClose !== null && (isLeadingSlashNonMnt(internalClose.internalWord) || !checkIsPath(next))) {
     return internalClose;
   }

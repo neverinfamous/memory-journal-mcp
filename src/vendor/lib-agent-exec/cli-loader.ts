@@ -41,6 +41,15 @@ export function resolvePackageVersion(metaUrl: string): string {
   return '1.0.0';
 }
 
+export function clonePayloadShallow(payload: ExecPayload): ExecPayload {
+  return {
+    ...payload,
+    ...(payload.args !== undefined ? { args: [...payload.args] } : {}),
+    ...(payload.env !== undefined ? { env: { ...payload.env } } : {}),
+    ...(payload.webhookHeaders !== undefined ? { webhookHeaders: { ...payload.webhookHeaders } } : {}),
+  };
+}
+
 export function printVersionAndExit(isJson: boolean, metaUrl: string): never {
   const version = resolvePackageVersion(metaUrl);
   console.log(isJson ? JSON.stringify({ version }) : version);
@@ -54,6 +63,7 @@ export function healDiskFileFallback(
   positionals: readonly string[],
   isJson: boolean,
   onBlockText: (msg: string) => never,
+  onBlockAfterLog?: () => never,
 ): unknown {
   if (CLI_SCRIPT_FILE_EXTS.has(ext)) {
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: You passed a script file directly to agent-exec.ts instead of a JSON payload.\n   🛠️ AUTONOMOUS HEALING: Auto-wrapping script into JSON payload... (Frictionless Recovery)${ANSI_RESET}`);
@@ -63,6 +73,7 @@ export function healDiskFileFallback(
     const msg = `'${payloadPath}' is a data/text file, not an executable binary or JSON payload.`;
     if (isJson) onBlockText(msg);
     console.error(`\n${ANSI_WARN}   💡 AGENT HINT: ${msg}\n   🛠️ AUTONOMOUS HEALING: Execution blocked. Use 'read_file' to view file contents or an appropriate database tool. Ref: [AGENT_README.md](${getAgentExecReadmeUrl()})${ANSI_RESET}`);
+    if (onBlockAfterLog !== undefined) onBlockAfterLog();
     process.exit(1);
   }
   if (ext !== '.json' && positionals[0] !== undefined) {
@@ -137,6 +148,7 @@ function registerPluginExports(plugin: unknown, customInterceptors: Array<(ctx: 
   }
 }
 
+// [BOUNDARY]: Enforce extension allowlist and non-symlink realpath containment within allowedRoots before dynamic import into customInterceptors.
 export async function loadWorkspacePlugins(
   pluginPaths: readonly string[],
   allowedRoots: readonly string[],

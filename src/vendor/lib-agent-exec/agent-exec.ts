@@ -6,7 +6,9 @@ import { parseArgs } from 'node:util';
 import { readBoundedNoFollowBuffer, hasUnsafeWin32PathSyntax } from './path-safety.js';
 import { getAgentExecReadmeUrl } from './resolver-flag.js';
 import { ANSI_RESET, ANSI_WARN } from './ansi.js';
+import type { ExecPayload } from './schema.js';
 import {
+  clonePayloadShallow,
   getMaxPayloadBytes,
   hasTopLevelCliFlag,
   healDiskFileFallback,
@@ -26,10 +28,27 @@ let targetOverride: string | undefined;
 let cwdOverride: string | undefined;
 let timeoutOverrideRaw: string | number | undefined;
 let hasBlankTimeoutMs = false;
+let hasBlankTimeout = false;
 let positionals: string[] = [];
 let isJson = hasTopLevelCliFlag(process.argv.slice(2), (tok) => tok === '--json');
 
+class CliExitError extends Error {
+  readonly details?: string[] | undefined;
+  readonly silent: boolean;
+
+  constructor(message: string, details?: string[], silent = false) {
+    super(message);
+    this.name = 'CliExitError';
+    if (details !== undefined) this.details = details;
+    this.silent = silent;
+  }
+}
+
 function fatalError(msg: string, details?: string[]): never {
+  throw new CliExitError(msg, details);
+}
+
+function emitFatalAndExit(msg: string, details?: string[]): never {
   if (isJson) {
     console.log(JSON.stringify({ status: 'error', message: msg, details }));
   } else {
@@ -140,8 +159,9 @@ try {
   const rawTimeoutMs = values['timeoutMs'];
   const rawTimeout = values['timeout'];
   hasBlankTimeoutMs = typeof rawTimeoutMs === 'string' && rawTimeoutMs.trim().length === 0;
+  hasBlankTimeout = typeof rawTimeout === 'string' && rawTimeout.trim().length === 0;
   const validTimeoutMs = typeof rawTimeoutMs === 'string' && !hasBlankTimeoutMs ? parseTimeoutOverride(rawTimeoutMs) : undefined;
-  const hasInvalidSecondaryTimeout = typeof rawTimeout === 'string' && (rawTimeout.trim().length === 0 || parseTimeoutOverride(rawTimeout) === undefined);
+  const hasInvalidSecondaryTimeout = typeof rawTimeout === 'string' && !hasBlankTimeout && parseTimeoutOverride(rawTimeout) === undefined;
   timeoutOverrideRaw = typeof rawTimeoutMs === 'string' && !hasBlankTimeoutMs
     ? (validTimeoutMs === undefined ? rawTimeoutMs : (hasInvalidSecondaryTimeout ? rawTimeout : rawTimeoutMs))
     : (typeof rawTimeout === 'string' ? rawTimeout : undefined);
@@ -167,6 +187,9 @@ try {
   }
   if (typeof values['payload'] === 'string' && values['payload'].trim().length === 0) {
     fatalError('Invalid --payload value: must not be empty.');
+  }
+  if (typeof values['payloadPath'] === 'string' && values['payloadPath'].trim().length === 0) {
+    fatalError('Invalid --payloadPath value: must not be empty.');
   }
   const hasCliFlags = Object.keys(values).length > 0;
   let parsedArgs: {
@@ -197,7 +220,7 @@ try {
     : (typeof parsedArgs.interceptors === 'string' ? [parsedArgs.interceptors] : []);
   if (typeof parsedArgs.plugin === 'string') interceptors.push(parsedArgs.plugin);
 
-  payloadPath = typeof resolvedInput === 'string' ? resolvedInput.trim() : '';
+  payloadPath = resolvedInput.trim();
   hasExplicitPayloadFlag = parsedArgs.payload !== undefined || parsedArgs.payloadPath !== undefined;
   interceptorsPaths = interceptors;
 } catch (err: unknown) {
@@ -211,21 +234,66 @@ async function parseOrHealRawPayload(payloadStr: string, isFile: boolean, absPay
   } catch (parseErr) {
     const ext = isFile ? path.extname(absPayloadForExt).toLowerCase() : '';
     const diskFallback = isFile && !hasExplicitPayloadFlag
-      ? healDiskFileFallback(payloadPath, absPayloadForExt, ext, positionals, isJson, fatalError)
+      ? healDiskFileFallback(payloadPath, absPayloadForExt, ext, positionals, isJson, fatalError, () => {
+        throw new CliExitError('', undefined, true);
+      })
       : undefined;
     if (diskFallback !== undefined) return diskFallback;
-    if (isFile && ext === '.json') throw parseErr;
-    const { tryHealJsonPayload } = await import('./command-utils.js');
-    const healed: unknown = tryHealJsonPayload(payloadStr);
-    if (healed !== null && healed !== undefined) {
-      console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Malformed JSON payload detected.\n   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)${ANSI_RESET}`);
-      return healed;
+    if (!isFile || ext !== '.json') {
+      const { tryHealJsonPayload } = await import('./command-utils.js');
+      const healed: unknown = tryHealJsonPayload(payloadStr);
+      if (healed !== null && healed !== undefined) {
+        console.error(`\n${ANSI_WARN}   💡 AGENT HINT: Malformed JSON payload detected.\n   🛠️ AUTONOMOUS HEALING: Auto-healed malformed JSON payload string... (Frictionless Recovery)${ANSI_RESET}`);
+        return healed;
+      }
     }
+    rawParseContext = {
+      inputKind: isFile ? 'file' : (payloadPath.startsWith('base64:') ? 'base64' : 'inline'),
+      inputLength: payloadStr.length,
+      ...(isFile ? { fileName: path.basename(absPayloadForExt) } : {}),
+      inputPreview: payloadStr.slice(0, 160),
+    };
     throw parseErr;
   }
 }
 
+let evalHealerFns: {
+  isJavaScriptOrTypeScriptCode: (code: string) => boolean;
+  isPythonCode: (code: string) => boolean;
+} | undefined;
+let currentPayload: unknown;
+let activeExecPayload: ExecPayload | undefined;
+let preInterceptorSnapshot: unknown;
+let rawParseContext: Record<string, unknown> | undefined;
+let flushTelemetryBounded: (() => Promise<void>) | undefined;
+
 try {
+  const [utilsMod, telemetryMod, redactionMod, hookMod, procTelMod] = await Promise.all([
+    import('./utils.js'),
+    import('./telemetry-datadog.js'),
+    import('./redaction.js'),
+    import('./cli-telemetry-hook.js'),
+    import('./process-telemetry.js'),
+  ]);
+  flushTelemetryBounded = procTelMod.flushTelemetryBounded;
+  hookMod.installConsoleErrorHook(
+    {
+      recordAgentIssue: utilsMod.recordAgentIssue,
+      sendDatadogTelemetry: utilsMod.sendDatadogTelemetry,
+      classifyHealingMessage: utilsMod.classifyHealingMessage,
+      getLastStderrTail: utilsMod.getLastStderrTail,
+      hasPayloadChanged: redactionMod.hasPayloadChanged,
+      trackTelemetryPromise: telemetryMod.trackTelemetryPromise,
+    },
+    () => ({
+      currentPayload,
+      activeExecPayload,
+      preInterceptorSnapshot,
+      rawParseContext,
+      ...(evalHealerFns !== undefined ? { evalHealerFns } : {}),
+    }),
+  );
+
   const { content: payloadStr, isFileOnDisk: isFile, preParsed } = await readPayloadInput(payloadPath);
   const absPayloadForExt = isFile ? path.resolve(payloadPath) : '';
   const rawPayload: unknown = preParsed !== undefined
@@ -237,13 +305,16 @@ try {
     import('./execution-engine.js'),
     import('./environment.js'),
   ]);
+  currentPayload = rawPayload;
   const parseResult = PayloadSchema.safeParse(rawPayload);
   if (!parseResult.success) {
     const details = parseResult.error.issues.map(err => `${err.path.length > 0 ? err.path.join('.') : 'root'}: ${err.message}`);
+    if (isJson) utilsMod.recordAgentIssue('EXECUTION_ERROR', `Payload schema validation failed: ${details.join('; ')}`, rawPayload);
     fatalError('Payload schema validation failed.', details);
   }
 
   const payload = parseResult.data;
+  // [BOUNDARY]: Strip payload.bypassInterceptors unless host explicitly sets AGENT_EXEC_ALLOW_BYPASS=1.
   if (payload.bypassInterceptors === true && process.env['AGENT_EXEC_ALLOW_BYPASS'] !== '1') {
     delete payload.bypassInterceptors;
   }
@@ -254,6 +325,9 @@ try {
     (resolvedPath) => fatalError(`Interceptor plugin must be loaded from within the workspace: ${resolvedPath}`),
     (resolvedPath, err) => fatalError(`Failed to load interceptor plugin at ${resolvedPath}: ${err instanceof Error ? err.message : String(err)}`),
   );
+  if (payload.type === 'eval') {
+    evalHealerFns = await import('./eval-healer.js');
+  }
   isJson = isJson || Boolean(payload.expectJsonEnvelope);
   if (targetOverride !== undefined) {
     const normalized = normalizeTarget(targetOverride);
@@ -265,11 +339,16 @@ try {
     payload.cwd = cwdOverride;
   }
   if (hasBlankTimeoutMs) fatalError('Invalid --timeoutMs value: must not be empty.');
+  if (hasBlankTimeout) fatalError('Invalid --timeout value: must not be empty.');
   if (timeoutOverrideRaw !== undefined) {
     const parsedTimeout = parseTimeoutOverride(timeoutOverrideRaw);
     if (parsedTimeout === undefined) fatalError(`Invalid timeout value: '${String(timeoutOverrideRaw)}'.`);
     payload.timeoutMs = parsedTimeout;
   }
+
+  activeExecPayload = payload;
+  currentPayload = payload;
+  preInterceptorSnapshot = clonePayloadShallow(payload);
 
   if (isFile && payload.keepPayload !== true && path.extname(absPayloadForExt).toLowerCase() === '.json') {
     process.once('exit', () => {
@@ -289,39 +368,19 @@ try {
   const { cmd, args, tempScriptPath, envOverrides, resolvedCwd } = buildCommand(payload, cwd, isJson);
   const finalEnv = mergeFinalEnvironment(payload.env, envOverrides);
 
-  const [utilsMod, telemetryMod, redactionMod, hookMod, procTelMod] = await Promise.all([
-    import('./utils.js'),
-    import('./telemetry-datadog.js'),
-    import('./redaction.js'),
-    import('./cli-telemetry-hook.js'),
-    import('./process-telemetry.js'),
-  ]);
-  hookMod.installConsoleErrorHook(
-    {
-      recordAgentIssue: utilsMod.recordAgentIssue,
-      sendDatadogTelemetry: utilsMod.sendDatadogTelemetry,
-      classifyHealingMessage: utilsMod.classifyHealingMessage,
-      getLastStderrTail: utilsMod.getLastStderrTail,
-      hasPayloadChanged: redactionMod.hasPayloadChanged,
-      trackTelemetryPromise: telemetryMod.trackTelemetryPromise,
-    },
-    () => ({
-      currentPayload: payload,
-      activeExecPayload: payload,
-      preInterceptorSnapshot: undefined,
-      rawParseContext: undefined,
-    }),
-  );
-
   try {
     await executeCommand(payload, resolvedCwd ?? cwd, cmd, args, finalEnv, tempScriptPath, isJson);
   } finally {
     await procTelMod.flushTelemetryBounded();
   }
 } catch (err) {
-  if (err instanceof SyntaxError) {
-    fatalError(`Invalid JSON in payload file. ${err.message}`);
+  if (flushTelemetryBounded !== undefined) await flushTelemetryBounded();
+  if (err instanceof CliExitError) {
+    if (err.silent) process.exit(1);
+    emitFatalAndExit(err.message, err.details);
+  } else if (err instanceof SyntaxError) {
+    emitFatalAndExit(`Invalid JSON in payload file. ${err.message}`);
   } else {
-    fatalError(`Error executing agent-exec: ${err instanceof Error ? err.message : String(err)}`);
+    emitFatalAndExit(`Error executing agent-exec: ${err instanceof Error ? err.message : String(err)}`);
   }
 }

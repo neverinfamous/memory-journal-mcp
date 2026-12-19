@@ -462,5 +462,6 @@ export function runStructuralInterceptors(ctx: ExecutionContext, derived: Struct
   const hasInlineCmd = inline?.hasInlineCmd ?? derived.hasInlineCmd ?? false;
   const inlineFlag = inline?.inlineFlag ?? derived.inlineFlag ?? '';
   const innerCmdStr = inline?.innerCmdStr ?? derived.innerCmdStr ?? '';
+  // [INVARIANT]: tryRewriteWslPwshToBash must precede guardShellAndInteractiveTools so WSL2-targeted inline pwsh -c rewrites to bash -c instead of blocking.
   if (!tryRewriteWslPwshToBash(ctx, derived.originalCmd, hasInlineCmd, inlineFlag, innerCmdStr) && !guardShellAndInteractiveTools(ctx, derived, hasInlineCmd, inlineFlag, innerCmdStr)) guardStdinAndRoutingTools(ctx, derived);
 }

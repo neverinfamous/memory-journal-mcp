@@ -197,6 +197,7 @@ function tryAcquireReclaimMutex(reclaimDir: string, isPidAliveFn: (pid: number) 
   }
 }
 
+// [INVARIANT]: Stale-reclaim and ownership-release serialize on the atomic .reclaim dir mutex and re-probe lock state before unlinking lockPath.
 function tryReclaimStaleLock(lockPath: string, staleTtlMs: number, isPidAliveFn: (pid: number) => boolean): boolean {
   const initialState = probeLockState(lockPath, staleTtlMs, isPidAliveFn);
   if (initialState === 'missing') return true;
