@@ -683,7 +683,7 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(auditKindRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
         expect(auditKindRes?.error['error']).toContain("'audit_kind'")
 
-        // 4. Mitigate: outcome: 'clean' on record_audit_run
+        // 4. Mitigate: outcome: 'clean' and 'pass' on record_audit_run
         const cleanOutcomeRes = applyStalenessRepoInterception(
             'recordAuditRun',
             [{ workspace_id: 'test-ws', outcome: 'clean', pass_count: 2 }],
@@ -692,7 +692,41 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(cleanOutcomeRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
         expect(cleanOutcomeRes?.error['error']).toContain("outcome: 'clean'")
 
-        // 5. Monotonic outcome error includes 'passed' hint for pass_count < 2
+        const passOutcomeRes = applyStalenessRepoInterception(
+            'record_audit_run',
+            [{ workspace_id: 'test-ws', outcome: 'pass', pass_count: 9 }],
+            false
+        )
+        expect(passOutcomeRes?.error['error']).toContain('🛠️ AUTONOMOUS HEALING:')
+        expect(passOutcomeRes?.error['error']).toContain("outcome: 'pass'")
+
+        // 5. Prevent: snake_case underscore audit_kind -> kebab-case on record_audit_run & list_audit_runs
+        const snakeKindArgs: unknown[] = [
+            { workspace_id: 'test-ws', audit_kind: 'code_quality', outcome: 'passed' },
+        ]
+        expect(applyStalenessRepoInterception('recordAuditRun', snakeKindArgs, false)).toBeUndefined()
+        expect(snakeKindArgs[0]).toEqual({
+            workspace_id: 'test-ws',
+            audit_kind: 'code-quality',
+            outcome: 'passed',
+        })
+
+        const listSnakeKindArgs: unknown[] = [{ workspace_id: 'test-ws', auditKind: 'doc_audit' }]
+        expect(applyStalenessRepoInterception('listAuditRuns', listSnakeKindArgs, false)).toBeUndefined()
+        expect(listSnakeKindArgs[0]).toEqual({ workspace_id: 'test-ws', auditKind: 'doc-audit' })
+
+        // Conflicting audit_kind + auditKind stays untouched so strict schema fails closed
+        const conflictKindArgs: unknown[] = [
+            { workspace_id: 'test-ws', audit_kind: 'code_quality', auditKind: 'security' },
+        ]
+        expect(applyStalenessRepoInterception('recordAuditRun', conflictKindArgs, false)).toBeUndefined()
+        expect(conflictKindArgs[0]).toEqual({
+            workspace_id: 'test-ws',
+            audit_kind: 'code_quality',
+            auditKind: 'security',
+        })
+
+        // 6. Monotonic outcome error includes 'passed' hint for pass_count < 2
         expect(() =>
             assertMonotonicOutcomeCounts('converged', 1, { critical: 0, high: 0, moderate: 0, low: 0 })
         ).toThrow("use outcome: 'passed'")

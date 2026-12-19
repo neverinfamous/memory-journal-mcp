@@ -119,6 +119,14 @@ function normalizeStalenessRepoKey(
 
 const GET_AUDIT_TRUST_METHODS = new Set(['get_audit_trust', 'getAuditTrust'])
 const RECORD_AUDIT_RUN_METHODS = new Set(['record_audit_run', 'recordAuditRun'])
+const AUDIT_KIND_METHODS = new Set([
+    'record_audit_run',
+    'recordAuditRun',
+    'list_audit_runs',
+    'listAuditRuns',
+])
+const AUDIT_KIND_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/
+const INVALID_AUDIT_OUTCOME_ALIASES = new Set(['clean', 'pass'])
 const GET_AUDIT_TRUST_UNSUPPORTED_KEYS = [
     'include_runs',
     'includeRuns',
@@ -128,7 +136,8 @@ const GET_AUDIT_TRUST_UNSUPPORTED_KEYS = [
 ] as const
 
 // [INTENT] Prevent-first + Mitigate healing for recurring audit-trust Code Mode hallucinations
-// observed in logs/agent-issues.jsonl (scope_paths, include_drifted_files, include_runs, audit_kind, outcome:'clean').
+// observed in logs/agent-issues.jsonl (scope_paths, include_drifted_files, include_runs,
+// audit_kind snake_case underscores, outcome:'clean'|'pass').
 function normalizeAuditTrustArgs(
     methodName: string,
     obj: Record<string, unknown>
@@ -163,12 +172,29 @@ function normalizeAuditTrustArgs(
         }
         return undefined
     }
+    if (AUDIT_KIND_METHODS.has(methodName)) {
+        const hasSnakeKind = Object.hasOwn(obj, 'audit_kind') && obj['audit_kind'] !== undefined
+        const hasCamelKind = Object.hasOwn(obj, 'auditKind') && obj['auditKind'] !== undefined
+        if (hasSnakeKind !== hasCamelKind) {
+            const kindKey = hasSnakeKind ? 'audit_kind' : 'auditKind'
+            const rawKind = obj[kindKey]
+            if (typeof rawKind === 'string' && rawKind.includes('_')) {
+                const candidate = rawKind.trim().toLowerCase().replace(/_/g, '-')
+                if (AUDIT_KIND_SLUG_RE.test(candidate)) {
+                    obj[kindKey] = candidate
+                }
+            }
+        }
+    }
     if (RECORD_AUDIT_RUN_METHODS.has(methodName)) {
-        if (typeof obj['outcome'] === 'string' && obj['outcome'].trim().toLowerCase() === 'clean') {
-            return stalenessRepoErr(
-                "🛠️ AUTONOMOUS HEALING: record_audit_run does not accept outcome: 'clean'. Expected 'converged' (pass_count >= 2, 0 open), 'passed' (pass_count >= 1, 0 open), or 'findings_open' (>= 1 open).",
-                "Use outcome: 'converged' for >= 2 consecutive clean passes with 0 open findings, or outcome: 'passed' for a single clean pass."
-            )
+        if (typeof obj['outcome'] === 'string') {
+            const normalizedOutcome = obj['outcome'].trim().toLowerCase()
+            if (INVALID_AUDIT_OUTCOME_ALIASES.has(normalizedOutcome)) {
+                return stalenessRepoErr(
+                    `🛠️ AUTONOMOUS HEALING: record_audit_run does not accept outcome: '${normalizedOutcome}'. Expected 'converged' (pass_count >= 2, 0 open), 'passed' (pass_count >= 1, 0 open), or 'findings_open' (>= 1 open).`,
+                    "Use outcome: 'converged' for >= 2 consecutive clean passes with 0 open findings, or outcome: 'passed' for a single clean pass."
+                )
+            }
         }
     }
     return undefined
