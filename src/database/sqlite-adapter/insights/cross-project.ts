@@ -177,13 +177,21 @@ function attachTopTags(
         const tagRows = nativeDb
             .prepare<unknown[], { project_number: number; name: string; count: number }>(
                 `
-            SELECT mj.project_number as project_number, t.name as name, COUNT(*) as count
-            FROM memory_journal mj
-            JOIN entry_tags et ON mj.id = et.entry_id
-            JOIN tags t ON et.tag_id = t.id
-            WHERE mj.deleted_at IS NULL AND mj.project_number IN (${placeholders})${mjWsFilter}${dateFilter}
-            GROUP BY mj.project_number, t.name
-            ORDER BY count DESC, t.name ASC
+            SELECT project_number, name, count
+            FROM (
+                SELECT
+                    mj.project_number AS project_number,
+                    t.name AS name,
+                    COUNT(*) AS count,
+                    ROW_NUMBER() OVER (PARTITION BY mj.project_number ORDER BY COUNT(*) DESC, t.name ASC) AS rn
+                FROM memory_journal mj
+                JOIN entry_tags et ON mj.id = et.entry_id
+                JOIN tags t ON et.tag_id = t.id
+                WHERE mj.deleted_at IS NULL AND mj.project_number IN (${placeholders})${mjWsFilter}${dateFilter}
+                GROUP BY mj.project_number, t.name
+            )
+            WHERE rn <= 5
+            ORDER BY project_number ASC, count DESC, name ASC
             `
             )
             .all(...params, ...wsOnly, ...dateParams)
@@ -193,9 +201,7 @@ function attachTopTags(
                 list = []
                 tagMap.set(row.project_number, list)
             }
-            if (list.length < 5) {
-                list.push({ name: row.name, count: row.count })
-            }
+            list.push({ name: row.name, count: row.count })
         }
     }
 

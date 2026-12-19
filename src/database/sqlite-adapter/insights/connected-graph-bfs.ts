@@ -24,6 +24,7 @@ export interface GraphScopeFilters {
     relTypeParam: string[]
     hasTags: boolean
     tagSubquery: string
+    tagWhereSql: string
     tagParams: string[]
     toPeerScope: string
     fromPeerScope: string
@@ -193,6 +194,15 @@ function selectGraphCandidateIds(
             ? filterCrossWorkspaceCandidateIds(db, baseIds, visited, limit, f)
             : baseIds
     }
+    const matchingTagRows = db
+        .prepare<unknown[], { id: number }>(
+            `SELECT t.id FROM tags t WHERE ${f.tagWhereSql}`
+        )
+        .all(...f.tagParams)
+    if (matchingTagRows.length === 0) return []
+    const matchingTagIds = matchingTagRows.map((r) => r.id)
+    const tagPlaceholders = matchingTagIds.map(() => '?').join(', ')
+    const tagExistsClause = ` AND EXISTS (SELECT 1 FROM entry_tags et WHERE et.entry_id = mj.id AND et.tag_id IN (${tagPlaceholders}))`
     const taggedSet = new Set<number>()
     const allVisitedIds = orderedCandidates.map(([id]) => id)
     for (const { placeholders, params } of bucketInParams(allVisitedIds, DUAL_IN_PARAM_BUCKETS)) {
@@ -200,9 +210,9 @@ function selectGraphCandidateIds(
             .prepare<unknown[], { id: number }>(
                 `SELECT mj.id FROM memory_journal mj
                  WHERE mj.id IN (${placeholders})
-                   AND mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${f.tagSubquery}`
+                   AND mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${tagExistsClause}`
             )
-            .all(...params, ...f.wsParam, ...f.projParam, ...f.tagParams)
+            .all(...params, ...f.wsParam, ...f.projParam, ...matchingTagIds)
         for (const row of tagRows) taggedSet.add(row.id)
     }
     const selectedIds: number[] = []

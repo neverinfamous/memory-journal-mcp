@@ -93,13 +93,19 @@ function isCanonicalNestedValue(
     }
 }
 
+interface CanonicalMemoHolder {
+    nonCanonical?: WeakSet<object>
+    canonical?: WeakSet<object>
+}
+
 function isCanonicalRecordValue(
     obj: Record<string, unknown>,
     depth: number,
     acceptsKey: ((key: string) => boolean) | undefined,
     seen: Set<object> | undefined,
     nonCanonical?: WeakSet<object>,
-    canonical?: WeakSet<object>
+    canonical?: WeakSet<object>,
+    holder?: CanonicalMemoHolder
 ): boolean {
     if (depth > 0 && canonical?.has(obj) === true) return true
     if (nonCanonical?.has(obj) === true || depth > 12 || seen?.has(obj) === true) return false
@@ -136,9 +142,13 @@ function isCanonicalRecordValue(
         if (depth > 0) canonical?.add(obj)
         return true
     }
-    const activeSeen = seen ?? new Set<object>()
-    const activeNonCanonical = nonCanonical ?? new WeakSet()
-    const activeCanonical = canonical ?? new WeakSet()
+    const activeSeen = seen ?? new Set()
+    const activeNonCanonical = nonCanonical ?? holder?.nonCanonical ?? new WeakSet()
+    const activeCanonical = canonical ?? holder?.canonical ?? new WeakSet()
+    if (holder !== undefined) {
+        holder.nonCanonical = activeNonCanonical
+        holder.canonical = activeCanonical
+    }
     activeSeen.add(obj)
     let ok = true
     try {
@@ -282,13 +292,15 @@ export function deepCamelToSnake(
     if (!isRecord(obj)) return obj
     if (depth > 0 && canonical?.has(obj) === true) return obj
     if (memo?.has(obj)) return memo.get(obj)
-    if (nonCanonical?.has(obj) !== true && isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nonCanonical, canonical)) {
+    const holder: CanonicalMemoHolder | undefined =
+        nonCanonical === undefined || canonical === undefined ? {} : undefined
+    if (nonCanonical?.has(obj) !== true && isCanonicalRecordValue(obj, depth, acceptsKey, undefined, nonCanonical, canonical, holder)) {
         return obj
     }
 
     let activeMemo = memo
-    const nc = nonCanonical ?? (depth > 0 ? new WeakSet() : undefined)
-    const canon = canonical ?? (depth > 0 ? new WeakSet() : undefined)
+    const nc = nonCanonical ?? holder?.nonCanonical ?? (depth > 0 ? new WeakSet() : undefined)
+    const canon = canonical ?? holder?.canonical ?? (depth > 0 ? new WeakSet() : undefined)
     const newObj: Record<string, unknown> = {}
     if (activeMemo !== undefined) activeMemo.set(obj, newObj)
     const canAlias = (alias: string): boolean => depth === 0 && !(acceptsKey?.(alias) ?? false)

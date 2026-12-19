@@ -77,6 +77,7 @@ function buildGraphScopeFilters(
         relTypeParam,
         hasTags,
         tagSubquery,
+        tagWhereSql: tagMembership.sql,
         tagParams,
         toPeerScope,
         fromPeerScope,
@@ -108,12 +109,19 @@ function queryCrossWorkspaceBridgePairEntries(
 ): GraphEntryRow[] {
     if (limit < 2) return []
     const db = connection.getNativeDb()
-    const aTagClause = f.hasTags ? f.tagSubquery.replaceAll('mj.id', 'a.id') : ''
-    const bTagClause = f.hasTags ? f.tagSubquery.replaceAll('mj.id', 'b.id') : ''
+    const tagCte = f.hasTags
+        ? `WITH matched_tag_ids AS MATERIALIZED (SELECT t.id AS tag_id FROM tags t WHERE ${f.tagWhereSql}) `
+        : ''
+    const aTagClause = f.hasTags
+        ? ' AND EXISTS (SELECT 1 FROM entry_tags et CROSS JOIN matched_tag_ids mt ON mt.tag_id = et.tag_id WHERE et.entry_id = a.id)'
+        : ''
+    const bTagClause = f.hasTags
+        ? ' AND EXISTS (SELECT 1 FROM entry_tags et CROSS JOIN matched_tag_ids mt ON mt.tag_id = et.tag_id WHERE et.entry_id = b.id)'
+        : ''
     const pairScanCap = Math.min(Math.max(limit * 4, 50), 2500)
     const pairs = db
         .prepare<unknown[], { from_entry_id: number; to_entry_id: number }>(
-            `SELECT r.from_entry_id, r.to_entry_id
+            `${tagCte}SELECT r.from_entry_id, r.to_entry_id
              FROM relationships r
              CROSS JOIN memory_journal a ON a.id = r.from_entry_id
              CROSS JOIN memory_journal b ON b.id = r.to_entry_id
@@ -121,11 +129,10 @@ function queryCrossWorkspaceBridgePairEntries(
                AND a.deleted_at IS NULL
                AND b.deleted_at IS NULL
                AND a.workspace_id != b.workspace_id${f.relTypeSql}${aTagClause}${bTagClause}
-             ORDER BY CASE WHEN a.timestamp >= b.timestamp THEN a.timestamp ELSE b.timestamp END DESC,
-                      r.id DESC
+             ORDER BY r.created_at DESC, r.id DESC
              LIMIT ?`
         )
-        .all(...f.relTypeParam, ...(f.hasTags ? [...f.tagParams, ...f.tagParams] : []), pairScanCap)
+        .all(...(f.hasTags ? f.tagParams : []), ...f.relTypeParam, pairScanCap)
     if (pairs.length === 0) return []
 
     const selectedSet = new Set<number>()
