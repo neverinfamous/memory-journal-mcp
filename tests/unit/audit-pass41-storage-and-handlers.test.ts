@@ -222,7 +222,7 @@ describe('Pass 41 Audit — Storage, Path Containment, Resource Isolation & Prom
             for (const token of [
                 'code-quality-audit',
                 'SCAN_OK scanned=',
-                'Do not add an audit plan file to the repository.',
+                'add an audit plan file to the repository',
             ]) {
                 expect(text).toContain(token)
             }

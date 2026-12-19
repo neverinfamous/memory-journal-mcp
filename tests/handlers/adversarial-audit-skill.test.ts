@@ -30,20 +30,20 @@ describe('adversarial-audit-skill prompt', () => {
         const text = defaultRes.messages[0]?.content.text ?? ''
 
         expect(text).toContain('Closed-Loop Self-Improvement')
-        expect(text).toContain('closed-loop self-improvement')
+        expect(text).toContain('Closed-Loop Self-Improvement')
         expect(text).toContain('wrapped starter prompts')
         expect(text).toContain('AP1')
         expect(text).toContain('SK1')
         expect(text).toContain('adversarial-build-skill')
         expect(text).toContain('AUDIT_PROMPT_REVISION')
-        expect(text).toContain('generalPurpose')
+        expect(text).toContain("host's read-only subagent tool")
         expect(text).toContain('None needed')
         expect(text).toContain('**Optional (Skip by default)**')
 
         expect(text).toContain('executing automation/sidecar prompt')
         expect(text).toContain('interactive HITL')
         expect(text).toContain('repo-local workflow skills')
-        expect(text).toContain('subagent lifecycle safety')
+        expect(text).toContain('Subagent Lifecycle Safety')
         expect(text).toContain('detached-child cleanup')
         expect(text).toContain('Upstream / Third-Party Skill Scope (Tiered)')
         expect(text).toContain('upstream merge churn')

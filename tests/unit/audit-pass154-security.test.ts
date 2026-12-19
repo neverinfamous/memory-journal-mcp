@@ -193,6 +193,6 @@ describe('Pass 154 Security Audit — Regression & Invariant Tests', () => {
         } as never)
         const text = (res.messages[0]?.content as { text: string }).text
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-        expect(text).toContain('pre-allocation array-length, variadic arg-count, 0-byte buffer leaf & node-count caps on RPC argument unwrappers')
+        expect(text).toContain('bounded pre-IPC serialization caps (depth, node count, string/key/`RegExp.source`, `BigInt` magnitude')
     })
 })

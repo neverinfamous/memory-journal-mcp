@@ -96,7 +96,9 @@ export function buildDimensionsTable(depth: ReviewDepth): string {
 
 const MCP_SERVER_BLAST_RADIUS_GATE = `- **Conditional MCP Server Gate (MCP Targets Only)**:
   - *Activation*: Apply **only** when target manifests declare an MCP server (\`@modelcontextprotocol/*\`, \`mcp\`, \`rmcp\`, or MCP server entrypoints); skip with zero findings otherwise.
-  - *Blast-radius table*: Trace tool/group filters, annotations (\`openWorldHint\`), relaxed SDK vs. strict handler schemas & error-mixin \`outputSchema\`; zero-arg vs. \`.optional()\` prompt \`argsSchema\` & \`ResourceTemplate\` validation; \`stdio\` stdout JSON-RPC purity, CLI/worker/sandbox bundle isolation & readonly/RPC caps; optional native/DB extension probes & degradation; stateful/stateless HTTP sessions, \`notifications/progress\` flush, \`resources/subscribe\` quotas, & cache/skill metadata; \`O_NOFOLLOW\`/\`0o600\` JSONL rotation & snapshot pruning; and instruction/code-map/test generators + metrics docs.`
+  - *Tools/Schemas & Prompts*: Trace tool/group filters, annotations (\`openWorldHint\`), relaxed SDK vs. strict handler schemas & error-mixin \`outputSchema\`, zero-arg vs. \`.optional()\` prompt \`argsSchema\`, and \`ResourceTemplate\` validation.
+  - *Transport, Sandbox & Sessions*: Trace \`stdio\` stdout JSON-RPC purity, CLI/worker/sandbox bundle isolation & readonly/RPC caps, stateful/stateless HTTP sessions, \`notifications/progress\` flush, \`resources/subscribe\` quotas, and cache/skill metadata.
+  - *Storage, Logging & Codegen*: Trace optional native/DB extension probes & degradation, \`O_NOFOLLOW\`/\`0o600\` JSONL rotation & snapshot pruning, and instruction/code-map/test generators + metrics docs.`
 
 function buildShiftLeftDesignGates(depth: ReviewDepth): string {
     const coreGates = `#### Shift-Left Design Gates
@@ -127,7 +129,7 @@ ${MCP_SERVER_BLAST_RADIUS_GATE}`
 
     if (depth === 'deep') {
         return `${standardAndDeepGates}
-- **Deep Verification**: For multi-module or high-risk changes, optionally run read-only subagent codebase exploration to verify assumptions before finalizing. In Cursor use the Task tool with subagent type \`explore\` or \`generalPurpose\`; on any other host use that host's read-only subagent tool.
+- **Deep Verification**: For multi-module or high-risk changes, optionally run read-only subagent codebase exploration to verify assumptions before finalizing using the host's read-only subagent tool.
 ${buildSubagentProtocolGuidance('general')}`
     }
 

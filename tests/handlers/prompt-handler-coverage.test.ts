@@ -92,7 +92,7 @@ describe('Prompt Handlers - Coverage', () => {
                 const defaultText = defaultRes.messages[0]?.content.text ?? ''
                 expect(defaultText).toContain('**Optional (Skip by default)**')
                 expect(defaultText).toContain("opt-in (`copilot: 'true'`)")
-                expect(defaultText).toContain('gh copilot -- -p')
+                expect(defaultText).not.toContain('gh copilot -- -p')
                 // Every adversarial audit/review prompt must be closed-loop (propose + apply).
                 expect(defaultText).toContain('Closed-Loop Self-Improvement')
                 expect(defaultText).toContain('AP1')
@@ -119,7 +119,7 @@ describe('Prompt Handlers - Coverage', () => {
                     expect(defaultText).toContain('code-quality-audit')
                     expect(defaultText).toContain('SCAN_OK scanned=')
                     expect(defaultText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-                    expect(defaultText).toContain('Do not add an audit plan file to the repository.')
+                    expect(defaultText).toContain('add an audit plan file to the repository')
                     expect(defaultText).not.toContain('docs/audits/')
                     expect(defaultText).not.toContain('Cursor canvas')
                     expect(defaultText).not.toContain('invoke_subagent')
@@ -141,9 +141,9 @@ describe('Prompt Handlers - Coverage', () => {
                     name === 'adversarial-build-skill'
                 ) {
                     if (name === 'adversarial-audit-skill') {
-                        expect(defaultText).toContain('generalPurpose')
-                        expect(defaultText).toContain('sequential clarity')
-                        expect(defaultText).toContain('infinite-loop / retry-bound prevention')
+                        expect(defaultText).toContain("host's read-only subagent tool")
+                        expect(defaultText).toContain('Sequential Clarity & Retry Bounds')
+                        expect(defaultText).toContain('bounded retry caps')
                     }
                     expect(defaultText).not.toContain('invoke_subagent')
                     expect(defaultText).not.toContain('bun path/to/commit.ts')

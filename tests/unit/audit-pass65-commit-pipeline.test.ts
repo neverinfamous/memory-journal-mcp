@@ -148,7 +148,7 @@ describe('Pass 65 Commit Pipeline Hardening & Prompts (Q-M5, Q-M6, Q-L3, AP1–A
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
             expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(cqText).toContain('--cwd ""')
+            expect(cqText).toContain('blank path flags widening to repo root/CWD')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
 
             const secRes = await getSecurityAuditPromptDefinition().handler(

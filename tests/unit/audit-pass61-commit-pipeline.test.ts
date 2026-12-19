@@ -39,8 +39,8 @@ describe('Pass 61 Commit Pipeline Prompts & NUL-Delimited Anchor Extraction', ()
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
             expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(cqText).toContain('POSIX `--` end-of-options')
-            expect(cqText).toContain('`--root`')
+            expect(cqText).toContain('honoring POSIX `--`')
+            expect(cqText).toContain('option-arity `argv[]` scanners')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

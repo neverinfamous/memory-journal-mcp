@@ -298,6 +298,6 @@ describe('Pass 43 Audit — Transport, Scope Parity, Secrets, Egress, Storage & 
         const text = rendered.messages[0]?.content.text ?? ''
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('O_NOFOLLOW')
-        expect(text).toContain('fec0::/10')
+        expect(text).toContain('DNS-pinned private/reserved IPv4+IPv6 CIDR blocks')
     })
 })

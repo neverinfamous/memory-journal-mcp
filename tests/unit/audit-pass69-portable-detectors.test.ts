@@ -23,7 +23,7 @@ describe('audit pass69 portable detectors', () => {
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
 
         // AP1: HTTP batch scope & session isolation + requiredScopes parity
-        expect(text).toContain('Array.isArray(body)')
+        expect(text).toContain('iterate batch arrays in authz')
 
         // AP2: SQL comment unwrappers, unanchored --, quote regexes, backslash escaping
 

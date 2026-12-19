@@ -20,19 +20,19 @@ describe('Pass 149 adversarial audit prompt hardening (AP1-AP4)', () => {
         const text = renderPrompt(getSecurityAuditPromptDefinition())
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         // AP1: single-open O_NOFOLLOW + fstat replacing TOCTOU lstat/existsSync pairs
-        expect(text).toContain('single-open `O_NOFOLLOW` + `fstat`/`handle.stat()` descriptor I/O')
-        // AP2: overlapping \s+ + .* / .+ header regexes
-        expect(text).toContain('no overlapping `\\s+` + `.*`/`.+` header regexes')
-        // AP3: escaping <, \u2028, \u2029 beyond bare JSON.stringify() in generated JS
-        expect(text).toContain('escaping `<`, `\\u2028`, and `\\u2029` beyond bare `JSON.stringify()`')
+        expect(text).toContain('`O_NOFOLLOW` + `fstat`')
+        // AP2: nested/overlapping quantifiers & ReDoS guards
+        expect(text).toContain('nested/overlapping quantifiers')
+        // AP3: escaping <, \u2028, \u2029 in embedded JS JSON
+        expect(text).toContain('escaping `<`/`\\u2028`/`\\u2029` in embedded JS JSON')
         // AP4: fail-open empty-identifier guards around authz/scope checks
-        expect(text).toContain('reject fail-open empty-identifier guards (`if (id !== "")`)')
+        expect(text).toContain('reject fail-open empty-identifier guards')
     })
 
     it('embeds AP1 redundant syscall / single-open O_NOFOLLOW gate in adversarial-audit-performance', () => {
         const text = renderPrompt(getPerformanceAuditPromptDefinition())
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-        expect(text).toContain('paired `lstat`/`existsSync` -> `readFile`/`open` syscalls')
+        expect(text).toContain('paired `stat`/`exists` -> `open`/`read` double syscalls')
         expect(text).toContain('single-open `O_NOFOLLOW` + `fstat`')
     })
 })

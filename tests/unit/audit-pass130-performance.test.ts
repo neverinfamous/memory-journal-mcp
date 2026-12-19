@@ -312,7 +312,7 @@ describe('Pass 130 Performance Audit Remediations', () => {
         )
         const text = rendered.messages[0]?.content.text ?? ''
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-        expect(text).toContain("AND col != 'none'")
+        expect(text).toContain('align partial indexes with unwrapped predicates')
         expect(text).toContain('catalog-vs-payload scan inversions')
     })
 })

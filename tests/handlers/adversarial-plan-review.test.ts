@@ -104,7 +104,7 @@ describe('adversarial-plan-review prompt', () => {
             expect(text).toContain('Public/vendored path-neutrality & upstream SSoT')
             expect(text).toContain('Conditional MCP Server Gate (MCP Targets Only)')
             expect(text).toContain('Deep review extensions:')
-            expect(text).toContain('generalPurpose')
+            expect(text).toContain("host's read-only subagent tool")
             expect(text).toContain('Subagent & Verification Protocol')
         }
     })

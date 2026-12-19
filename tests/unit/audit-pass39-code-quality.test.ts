@@ -358,7 +358,7 @@ describe('pass 39 code quality', () => {
         } as never) as { messages: { content: { text: string } }[] }
         const text = rendered.messages[0]?.content.text ?? ''
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-        expect(text).toContain('PRAGMA foreign_key_check')
+        expect(text).toContain('integrity/foreign-key checks')
         expect(text).toContain('Promise.allSettled')
     })
 })

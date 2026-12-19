@@ -317,7 +317,7 @@ describe('Pass 45 Storage, Transport, Filter & CLI Regressions', () => {
             )
             const text = secPrompt.messages[0]?.content.text ?? ''
             expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(text).toContain('ISATAP')
+            expect(text).toContain('unmapping IPv4-mapped IPv6 addresses')
             expect(text).not.toContain('invoke_subagent')
         } finally {
             teamDb.close()

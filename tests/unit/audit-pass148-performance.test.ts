@@ -220,8 +220,8 @@ describe('Pass 148 performance audit regressions', () => {
             const out = await def.handler({ target: 'src/' }, db)
             const text = out.messages[0]?.content.text ?? ''
             expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(text).toContain('ORDER BY CASE WHEN EXISTS')
-            expect(text).toContain('optional `skip*` fast-path flags')
+            expect(text).toContain('CASE WHEN EXISTS')
+            expect(text).toContain('omitted fast-path skip flags')
         } finally {
             cleanup()
         }

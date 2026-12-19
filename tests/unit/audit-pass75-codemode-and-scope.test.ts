@@ -59,7 +59,7 @@ describe('Pass 75 Audit — Code Mode, Recovery, Normalizers & Prompts', () => {
         )
         const firstMsg = (rendered as { messages?: { content?: { text?: string } }[] }).messages?.[0]
         const text = firstMsg?.content?.text ?? ''
-        expect(text).toContain('immediate write transactions (`.immediate()`)')
+        expect(text).toContain('immediate write transactions around migrations')
     })
 
     it('H1: enforces team RBAC before auto-version DB reads and dryRun/isSimulation returns', async () => {

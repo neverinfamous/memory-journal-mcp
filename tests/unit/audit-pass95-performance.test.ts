@@ -353,6 +353,6 @@ describe('Pass 95 Adversarial Performance Remediations', () => {
                 { target: 'memory-journal-mcp' },
                 { searchByDateRange: () => ({ entries: [] }) } as unknown as IDatabaseAdapter
             ).messages[0]?.content.text ?? ''
-        expect(promptText).toContain('snippet()')
+        expect(promptText).toContain('snippet/highlight calls post-`LIMIT`')
     })
 })

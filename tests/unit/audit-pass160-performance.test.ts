@@ -122,7 +122,7 @@ describe('Pass 160 performance invariants', () => {
         const res = def.handler({ target: 'my-app' }, { searchByDateRange: () => [] } as never)
         const text = res.messages[0]?.content.text ?? ''
         expect(text).toContain('unmet `Object.isFrozen` guards')
-        expect(text).toContain('against `WeakSet`/LRU cache contamination')
+        expect(text).toContain('fixture rotation against cache contamination')
     })
 
     it('Pass 161 B-01: buildWorkerApiProxyCore hits frozen concreteApiKeys cache with attached virtual keys', () => {

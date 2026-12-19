@@ -33,18 +33,16 @@ ${buildSharedAuditPreamble(ctx.target, 'file or module')}
    - **Parent Baseline Scan**: ${COMMENT_SCAN_CONTRACT}
 ${languageSection}
    - **Orchestration & Large Targets**: For large targets, run parent-owned \`COMMENT_SCAN_OK\` first, then partition read-only subagents by subsystem/language (passing scan counts, active language gates, and parent conversation ID). For focused/changed-file audits (\`<= 20\` files), audit directly without subagents.
-   ${buildSubagentProtocolGuidance('code')}
+   ${buildSubagentProtocolGuidance('comments')}
    - **Mandatory Comment Detectors**:
 ${DETECTORS}
    - **Invariants**: Make **zero runtime logic changes**; aim for a net-neutral or net-negative line delta; keep non-test source files \`<= 500\` lines; preserve SPDX license headers, compiler/linter pragmas (\`//go:build\`, \`#Requires\`, \`/// <reference>\`, \`// SAFETY:\`), and public API doc contracts.
-   - **Convergence Bound**: In multi-pass loops, stop after **2 consecutive clean passes** (max **3** passes total).
+   - **Severity & Convergence**: Cap parent table at 12 Moderate, 8 Low. Record \`open_counts.critical: 0\` (comments audits are non-logic). In multi-pass loops, stop after **2 consecutive passes with \`0\` High/Moderate** (max **3** passes total); defer or skip Low-only polish passes.
 2. **External Validation (Copilot — Opt-In)**: ${ctx.copilotInstruction}
 3. Present findings grouped by detector and severity (**High**, **Moderate**, **Low**; zero High is valid), alongside ${buildClosedLoopProposalGuidance('adversarial-audit-comments')}
 4. **HITL Approval**: Await user approval before editing files. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes. Do not edit project files or add an audit plan file to the repository until approved.
 5. **Post-Approval Verification**: Apply approved comment/docstring edits only (zero logic changes), run the target repository's linter and typecheck (run tests only if doc/codegen inputs changed), and verify files stay \`<= 500\` lines. ${buildClosedLoopApplySentence()}
 ${buildAuditCommitAndRunStep(6, 'comments')}
-
-If the Prior comment audits section below resolved to \`default\` or a fallback workspace not matching the target repo, query once by tag \`comments-audit\` in \`readonly: true\` mode for the target repo's registered \`workspace_id\` and \`project_number\`.
 
 ${ctx.priorAuditSection}`
 }

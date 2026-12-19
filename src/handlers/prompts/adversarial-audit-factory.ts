@@ -23,7 +23,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-19-audit-pass191'
+export const AUDIT_PROMPT_REVISION = '2026-12-19-audit-pass192'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -47,7 +47,7 @@ If the ${labelLower} is '${placeholder}', determine it from the user's request. 
 
 This prompt is shared by every project. ${actionVerb} the repository the user named. Do not assume it is memory-journal-mcp or copy this server's directory layout, commit script, or normalizer filenames onto another codebase; discover them in the ${labelLower}.
 
-If \`memory://briefing/{repo}\` cannot be read, continue the audit (and use \`memory://agent-context/{repo}\` rather than bare \`memory://agent-id\` for mid-task recovery in multi-project setups). Bind \`workspace_id\` and \`project_number\` only from the registry entry for the repository the user named. If that pair is missing, do not call \`create_entry\` or \`mj.core.createEntry\`. Record the resource failure.`
+If \`memory://briefing/{repo}\` cannot be read, continue the audit (and use \`memory://agent-context/{repo}\` rather than bare \`memory://agent-id\` for mid-task recovery in multi-project setups). Record the resource failure.`
 }
 
 export interface AuditPromptBodyContext {
@@ -142,14 +142,19 @@ export function buildAuditPromptDefinition(spec: AuditPromptSpec): InternalPromp
 export function buildStandardAuditClosing(
     copilotInstruction: string,
     priorAuditSection: string,
-    promptName?: string
+    promptName?: string,
+    auditKind?: string
 ): string {
     const targetPromptName = promptName ?? 'this audit prompt'
+    const recordRunHint =
+        auditKind !== undefined
+            ? ` If \`'${auditKind}'\` is registered in the repo's \`audit_profile\`, call \`mj.git.recordAuditRun\` with post-commit \`head_sha\`, \`scope_paths\`, \`pass_count\`, \`outcome\`, and \`open_counts\`/\`fixed_counts\`.`
+            : ''
     return `2. **External Validation (Copilot — Opt-In)**: ${copilotInstruction}
 3. Present findings table (incorporating Copilot findings if applicable) alongside ${buildClosedLoopProposalGuidance(targetPromptName, false)}
-4. Await approval before applying fixes or approved \`AP*\`/\`SP*\` self-improvements. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes (run validation only after changes). Do not edit project files until the user approves the plan.
+4. Await approval before applying fixes or approved \`AP*\`/\`SP*\` self-improvements. Diagnostic scans are part of the audit; do NOT run read-only \`lint\`, \`typecheck\`, \`test\`, or \`build\` during audit passes (run validation only after changes). Do not edit project files or add an audit plan file to the repository until the user approves the plan.
 5. After approval, apply fixes sequentially and run the target repository's targeted validation gates. ${buildClosedLoopApplySentence()}
-6. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path. Do not add an audit plan file to the repository.
+6. Commit with the target repository's own commit helper when one exists. Discover that helper. Do not invent a script path.${recordRunHint}
 **Rule**: If you don't make changes, do not commit.
 
 ${priorAuditSection}`
@@ -173,5 +178,5 @@ export function buildAuditCommitAndRunStep(
     stepNumber: number,
     auditKind: (typeof BIG_FOUR_CORE_AUDITS)[number]
 ): string {
-    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). Do not add an audit plan file to the repository. On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`converged\` requires \`pass_count >= 2\` & \`0\` open; \`passed\` requires \`pass_count >= 1\` & \`0\` open; \`findings_open\` requires \`>= 1\` open], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
+    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`converged\` requires \`pass_count >= 2\` & \`0\` open; \`passed\` requires \`pass_count >= 1\` & \`0\` open; \`findings_open\` requires \`>= 1\` open], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
 }

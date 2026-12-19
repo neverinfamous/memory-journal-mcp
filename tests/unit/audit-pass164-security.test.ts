@@ -131,7 +131,20 @@ describe('Pass 164 security audit regressions', () => {
         )
         const text = res.messages[0]?.content.text ?? ''
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-        expect(text).toContain('util.types')
-        expect(text).toContain('remote-transport CWD suppression parity')
+        const tsRes = await def.handler(
+            { language: 'typescript' },
+            {
+                getRecentEntries: () => [],
+                searchEntries: () => [],
+                searchByDateRange: () => [],
+            } as never,
+            undefined,
+            undefined,
+            undefined,
+            undefined
+        )
+        const tsText = tsRes.messages[0]?.content.text ?? ''
+        expect(tsText).toContain('node:util/types')
+        expect(text).toContain('suppress host CWD/VCS/SCM probes on remote network transports')
     })
 })

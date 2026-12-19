@@ -173,10 +173,10 @@ describe('Pass 165 security audit regressions', () => {
         )
         const text = res.messages[0]?.content.text ?? ''
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-        expect(text).toContain('buffer.byteLength')
+        expect(text).toContain('bounded pre-IPC serialization caps')
         expect(text).toContain('getter TOCTOU')
         expect(text).toContain('RegExp.source')
-        expect(text).toContain('detectedOwner')
+        expect(text).toContain('suppress host CWD/VCS/SCM probes on remote network transports')
     })
 
     it('B5-H1 & B5-M1: suppresses Code Mode session-context CWD scope/repo-switch and GitHub URL auto-population on networkTransport', async () => {

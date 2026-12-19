@@ -266,7 +266,7 @@ describe('pass 36 code quality', () => {
             const rendered = await prompt.handler({ target: 'memory-journal-mcp' }, db)
             const text = rendered.messages.map((message) => message.content.text).join('\n')
             expect(text).toContain('exemptedOver80')
-            expect(text).toContain('foreign_key_check')
+            expect(text).toContain('integrity/foreign-key checks')
         } finally {
             db.close()
         }

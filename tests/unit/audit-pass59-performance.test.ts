@@ -320,7 +320,7 @@ describe('Pass 59 Adversarial Performance Audit Regressions', () => {
 
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('SAVEPOINT')
-        expect(text).toContain('AST bundle leaks')
+        expect(text).toContain('heavy AST/bundle leaks')
         expect(text).not.toContain('invoke_subagent')
     })
 })

@@ -209,4 +209,54 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
             expect(text, `${name} leaked <appDataDir>\\brain`).not.toContain('<appDataDir>\\brain')
         }
     })
+
+    it('keeps detector ownership, comments protocol, portability, and copilot opt-in clean (pass 192)', async () => {
+        const mockDb = {
+            searchEntries: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+            searchByDateRange: vi.fn().mockReturnValue({ entries: [], total: 0 }),
+        } as never
+
+        const cq = renderPrompt(getCodeQualityAuditPromptDefinition())
+        const comments = renderPrompt(getCommentsAuditPromptDefinition())
+        const perf = renderPrompt(getPerformanceAuditPromptDefinition())
+        const sec = renderPrompt(getSecurityAuditPromptDefinition())
+
+        expect(cq).toContain('Detector 3 (complexity) is parent-owned.')
+        expect(comments).not.toContain('Detector 3 (complexity) is parent-owned.')
+        expect(perf).not.toContain('Detector 3 (complexity) is parent-owned.')
+        expect(sec).not.toContain('Detector 3 (complexity) is parent-owned.')
+
+        expect(comments).not.toContain('scope/authz/mutation defects')
+        expect(comments).not.toContain('storage scope-pairing backstops')
+
+        const allNames = [
+            'adversarial-plan-review',
+            'adversarial-audit-code-quality',
+            'adversarial-audit-comments',
+            'adversarial-audit-performance',
+            'adversarial-audit-security',
+            'adversarial-audit-seo',
+            'adversarial-audit-skill',
+            'adversarial-build-skill',
+        ]
+        for (const name of allNames) {
+            const args =
+                name === 'adversarial-plan-review'
+                    ? { topic: 'example-topic' }
+                    : { target: 'example-repo' }
+            const res = await getPrompt(name, args, mockDb)
+            const text = res.messages[0]?.content.text ?? ''
+            expect(text, `${name} leaked Cursor tool hint`).not.toContain(
+                'In Cursor use the Task tool'
+            )
+            expect(text, `${name} leaked disabled copilot command`).not.toContain(
+                'gh copilot -- -p'
+            )
+            if (name === 'adversarial-audit-seo' || name === 'adversarial-audit-skill') {
+                expect(text, `${name} missing conditional recordAuditRun`).toContain(
+                    'mj.git.recordAuditRun'
+                )
+            }
+        }
+    })
 })

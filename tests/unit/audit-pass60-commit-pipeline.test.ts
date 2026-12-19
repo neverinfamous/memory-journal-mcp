@@ -143,7 +143,7 @@ describe('Pass 60 Audit Prompts, Entry Bundle Purity & Strict Score Parsing', ()
             )
             const cqText = cqRes.messages[0]?.content.text ?? ''
             expect(cqText).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
-            expect(cqText).toContain('process.exit(1)')
+            expect(cqText).toContain('hard exits bypassing teardown')
             expect(cqText).not.toMatch(/[A-Z]:\\Users\\/i)
         } finally {
             adapter.close()

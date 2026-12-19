@@ -6,7 +6,6 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import * as path from 'node:path'
-import * as vm from 'node:vm'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { DEFAULT_BRIEFING_CONFIG } from '../../src/handlers/resources/shared.js'
 import { ValidationError } from '../../src/types/errors.js'
@@ -51,18 +50,14 @@ describe('Pass 25 Prompt Hardening & Attribution', () => {
         const text = getPromptText(await def.handler({}, db))
         expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
         expect(text).toContain('memory://agent-context/')
-        expect(text).toContain('mj.core.createEntry')
-        expect(text).toContain('node <file>')
+        expect(text).toContain('create_entry')
+        expect(text).toContain('POSIX fallback')
         expect(text).not.toContain('invoke_subagent')
         expect(text).not.toContain('bun path/to/commit.ts')
 
-        const m2Idx = text.indexOf('Method 2')
-        expect(m2Idx).toBeGreaterThan(-1)
-        const fenceMatch = /```(?:js|javascript|mjs)\r?\n([\s\S]*?)```/.exec(text.slice(m2Idx))
-        expect(fenceMatch?.[1]).toBeDefined()
-        const stripped = (fenceMatch?.[1] ?? '').replace(/import\s*\{[^;]*\}\s*from\s*'[^']+';\s*/g, '')
-        expect(stripped).toContain('SCAN_OK')
-        expect(() => new vm.Script(stripped)).not.toThrow()
+        expect(text).toContain('Canonical Scan (Native PowerShell)')
+        expect(text).toContain('SCAN_OK')
+        expect(text).toContain('ReparsePoint')
     })
 
     it('omits hardcoded project #5 in supervisor and optimizer prompts when registry is empty', async () => {
@@ -128,7 +123,7 @@ describe('Pass 25 Prompt Hardening & Attribution', () => {
         expect(defs).toHaveLength(3)
         for (const def of defs) {
             const text = getPromptText(await def.handler({}, db))
-            expect(text).toContain("that host's read-only subagent tool")
+            expect(text).toContain("host's read-only subagent tool")
         }
     })
 })
