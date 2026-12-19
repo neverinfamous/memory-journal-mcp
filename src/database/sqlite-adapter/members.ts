@@ -152,15 +152,22 @@ export class MembersManager {
 
     updateRole(author: string, newRole: TeamRole): TeamMember | null {
         try {
+            const nativeDb = this.db.getNativeDb?.()
+            if (nativeDb !== undefined) {
+                const row = nativeDb
+                    .prepare<unknown[], Record<string, unknown>>(
+                        `UPDATE team_members
+                         SET role = ?, updated_at = datetime('now')
+                         WHERE author = ? COLLATE NOCASE
+                         RETURNING ${TEAM_MEMBER_COLUMNS}`
+                    )
+                    .get(newRole, author)
+                return row ? this.mapToTeamMember(row) : null
+            }
             const sql = `UPDATE team_members 
                  SET role = ?, updated_at = datetime('now') 
                  WHERE author = ? COLLATE NOCASE`
-            const nativeDb = this.db.getNativeDb?.()
-            if (nativeDb !== undefined) {
-                nativeDb.prepare(sql).run(newRole, author)
-            } else {
-                this.db.run(sql, [newRole, author])
-            }
+            this.db.run(sql, [newRole, author])
             return this.getMember(author)
         } catch (error) {
             if (error instanceof Error) {

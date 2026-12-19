@@ -169,10 +169,12 @@ export function loadImportanceStats(
             notUsefulCount: 0,
         })
     }
-    for (const { placeholders, params } of bucketInParams(validIds, DUAL_IN_PARAM_BUCKETS)) {
+    const uniqueIds = Array.from(relData.keys())
+    if (uniqueIds.length === 0) return relData
+    for (const { placeholders, params } of bucketInParams(uniqueIds, DUAL_IN_PARAM_BUCKETS)) {
         loadRelStatsChunk(db, placeholders, params, relData, scopedPeerWorkspace, concreteWorkspaceId)
     }
-    for (const { placeholders, params } of bucketInParams(validIds)) {
+    for (const { placeholders, params } of bucketInParams(uniqueIds)) {
         loadAnchorStatsChunk(db, placeholders, params, relData)
         loadFeedbackStatsChunk(db, placeholders, params, (entryId, usefulCount, notUsefulCount) => {
             const d = relData.get(entryId)

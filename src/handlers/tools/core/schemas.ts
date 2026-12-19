@@ -34,6 +34,28 @@ export {
     TestSimpleOutputSchema,
 } from './read-schemas.js'
 
+const SESSION_SUMMARY_HEADERS_RE =
+    /#+\s+(Accomplished|Unfinished \/ Blocked|Context for Next Session|Commits)/gi
+
+function countSessionSummaryHeaders(content: string): { missing: boolean; duplicate: boolean } {
+    let accomplished = 0
+    let unfinished = 0
+    let context = 0
+    let commits = 0
+    SESSION_SUMMARY_HEADERS_RE.lastIndex = 0
+    for (let match = SESSION_SUMMARY_HEADERS_RE.exec(content); match !== null; match = SESSION_SUMMARY_HEADERS_RE.exec(content)) {
+        const heading = match[1]?.toLowerCase()
+        if (heading === 'accomplished') accomplished++
+        else if (heading === 'unfinished / blocked') unfinished++
+        else if (heading === 'context for next session') context++
+        else if (heading === 'commits') commits++
+    }
+    return {
+        missing: accomplished === 0 || unfinished === 0 || context === 0 || commits === 0,
+        duplicate: accomplished > 1 || unfinished > 1 || context > 1 || commits > 1,
+    }
+}
+
 export const CreateEntrySchema = z.preprocess(
     (val: unknown) => healAgentHallucinations(val),
     z.object({
@@ -109,16 +131,15 @@ export const CreateEntrySchema = z.preprocess(
         ).max(100).optional(),
     }).strict().superRefine((data, ctx) => {
         if (data.tags?.includes('session-summary')) {
-            const c = data.content ?? '';
-            if (!/#+\s+Accomplished/i.test(c) || !/#+\s+Unfinished \/ Blocked/i.test(c) || !/#+\s+Context for Next Session/i.test(c) || !/#+\s+Commits/i.test(c)) {
+            const { missing, duplicate } = countSessionSummaryHeaders(data.content ?? '');
+            if (missing) {
                 ctx.addIssue({
                     code: "custom",
                     path: ['content'],
                     message: "[ANTI-HALLUCINATION] Session summaries MUST contain exactly these 4 exact headers: ## Accomplished, ## Unfinished / Blocked, ## Context for Next Session, ## Commits. Please correct the structure. Do not add or remove any top-level headers. You must rewrite the entire content field conforming to this exact structure.",
                 });
             }
-            const countHeaders = (regex: RegExp): number => (c.match(regex) ?? []).length;
-            if (countHeaders(/#+\s+Accomplished/gi) > 1 || countHeaders(/#+\s+Unfinished \/ Blocked/gi) > 1 || countHeaders(/#+\s+Context for Next Session/gi) > 1 || countHeaders(/#+\s+Commits/gi) > 1) {
+            if (duplicate) {
                 ctx.addIssue({
                     code: "custom",
                     path: ['content'],

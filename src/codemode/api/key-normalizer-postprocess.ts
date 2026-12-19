@@ -74,26 +74,22 @@ export function coerceNumericValue(
         }
     }
     if ((snakeKey.endsWith('_ids') || snakeKey === 'ids') && Array.isArray(value)) {
-        return {
-            value: value.map((v: unknown) =>
-                typeof v === 'string' ? (parseCanonicalPositiveInt(v) ?? v) : v
-            ),
+        let cloned: unknown[] | undefined
+        for (let i = 0; i < value.length; i++) {
+            const v: unknown = value[i]
+            if (typeof v === 'string') {
+                const parsed = parseCanonicalPositiveInt(v)
+                if (parsed !== undefined) {
+                    cloned ??= value.slice()
+                    cloned[i] = parsed
+                }
+            }
         }
+        return cloned !== undefined ? { value: cloned } : undefined
     }
     if (snakeKey === 'entry_type' && typeof value === 'string') {
         const mapped = ENTRY_TYPE_ALIASES[value.toLowerCase()]
         if (mapped !== undefined) return { value: mapped }
-    }
-    return undefined
-}
-
-function readItemSnakeString(item: Record<string, unknown>, targets: ReadonlySet<string>): string | undefined {
-    for (const k in item) {
-        if (!Object.hasOwn(item, k)) continue
-        const v = item[k]
-        if (v !== undefined && targets.has(toSnakeCaseKey(k))) {
-            return typeof v === 'string' ? v.trim() : undefined
-        }
     }
     return undefined
 }
@@ -105,10 +101,48 @@ const ITEM_PROJ_SNAKE_KEYS: ReadonlySet<string> = new Set([
     'project_number', 'project_id', 'project', 'project_name',
 ])
 
+function isOtherWorkspace(val: string | undefined, wsLower: string | undefined): boolean {
+    return val !== undefined && val !== '' && (wsLower === undefined || val.toLowerCase() !== wsLower)
+}
+
+function scanBatchItemScope(item: Record<string, unknown>): {
+    hasWsKey: boolean
+    hasProjKey: boolean
+    itemWs: string | undefined
+    itemTargetWs: string | undefined
+    itemRepo: string | undefined
+} {
+    let hasWsKey = false
+    let hasProjKey = false
+    let itemWs: string | undefined
+    let itemTargetWs: string | undefined
+    let itemRepoRaw: string | undefined
+    for (const k in item) {
+        if (!Object.hasOwn(item, k)) continue
+        const v = item[k]
+        if (v === undefined) continue
+        const sk = toSnakeCaseKey(k)
+        if (ITEM_WS_SNAKE_KEYS.has(sk)) {
+            hasWsKey = true
+            if (itemWs === undefined && typeof v === 'string') itemWs = v.trim()
+        }
+        if (ITEM_PROJ_SNAKE_KEYS.has(sk)) hasProjKey = true
+        if (itemTargetWs === undefined && ITEM_TARGET_WS_SNAKE_KEYS.has(sk) && typeof v === 'string') {
+            itemTargetWs = v.trim()
+        }
+        if (itemRepoRaw === undefined && ITEM_REPO_SNAKE_KEYS.has(sk) && typeof v === 'string') {
+            itemRepoRaw = v.trim()
+        }
+    }
+    const itemRepo = itemRepoRaw !== undefined && itemRepoRaw !== '' ? itemRepoRaw : undefined
+    return { hasWsKey, hasProjKey, itemWs, itemTargetWs, itemRepo }
+}
+
 function propagateBatchProjectNumber(result: Record<string, unknown>): void {
     const pn = typeof result['project_number'] === 'number' ? result['project_number'] : undefined
     const ws = typeof result['workspace_id'] === 'string' ? result['workspace_id'].trim() : undefined
     if (pn === undefined && ws === undefined) return
+    const wsLower = ws !== undefined && ws !== '' ? ws.toLowerCase() : undefined
     for (const key of ['entries', 'updates', 'entry_ids']) {
         const list = result[key]
         if (!Array.isArray(list)) continue
@@ -116,25 +150,14 @@ function propagateBatchProjectNumber(result: Record<string, unknown>): void {
         for (let i = 0; i < list.length; i++) {
             const item: unknown = list[i]
             if (!isRecord(item)) continue
-            let hasWsKey = false
-            let hasProjKey = false
-            for (const k in item) {
-                if (!Object.hasOwn(item, k) || item[k] === undefined) continue
-                const sk = toSnakeCaseKey(k)
-                if (ITEM_WS_SNAKE_KEYS.has(sk)) hasWsKey = true
-                if (ITEM_PROJ_SNAKE_KEYS.has(sk)) hasProjKey = true
-            }
-            const itemWs = readItemSnakeString(item, ITEM_WS_SNAKE_KEYS)
-            const itemTargetWs = readItemSnakeString(item, ITEM_TARGET_WS_SNAKE_KEYS)
-            const itemRepoRaw = readItemSnakeString(item, ITEM_REPO_SNAKE_KEYS)
-            const itemRepo = itemRepoRaw !== undefined && itemRepoRaw !== '' ? itemRepoRaw : undefined
+            const { hasWsKey, hasProjKey, itemWs, itemTargetWs, itemRepo } = scanBatchItemScope(item)
             // [INVARIANT] Never pair the batch root project_number with an item naming another workspace.
-            const differsFromRoot = (v: string | undefined): boolean =>
-                v !== undefined && v !== '' && (ws === undefined || ws === '' || v.toLowerCase() !== ws.toLowerCase())
             const namesOtherWs =
-                differsFromRoot(itemWs) || differsFromRoot(itemTargetWs) || differsFromRoot(itemRepo)
+                isOtherWorkspace(itemWs, wsLower) ||
+                isOtherWorkspace(itemTargetWs, wsLower) ||
+                isOtherWorkspace(itemRepo, wsLower)
             const injectPn = pn !== undefined && !hasProjKey && !namesOtherWs
-            const injectWs = ws !== undefined && ws !== '' && !hasWsKey && itemRepo === undefined
+            const injectWs = wsLower !== undefined && !hasWsKey && itemRepo === undefined
             if (injectPn || injectWs) {
                 const nextItem: Record<string, unknown> = {
                     ...item,

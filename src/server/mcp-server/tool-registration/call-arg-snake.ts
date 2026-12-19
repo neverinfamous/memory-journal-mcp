@@ -79,13 +79,43 @@ function buildAliasConflictIndex(obj: Record<string, unknown>): AliasConflictInd
     return { slotValues, flagValues }
 }
 
+function hasOtherControlFlagAlias(
+    obj: Record<string, unknown>,
+    currentKey: string,
+    kind: 'readonly' | 'dryrun' | 'usetestdb'
+): boolean {
+    for (const rk in obj) {
+        if (rk === currentKey || !Object.hasOwn(obj, rk) || obj[rk] === undefined) continue
+        const info = classifyControlFlagAlias(rk)
+        if (info !== 'none' && (info === 'overpadded' || info.kind === kind)) {
+            return true
+        }
+    }
+    return false
+}
+
+function isCanonicalControlFlag(
+    obj: Record<string, unknown>,
+    k: string,
+    v: unknown,
+    flagInfo: ReturnType<typeof classifyControlFlagAlias>
+): boolean {
+    return (
+        flagInfo !== 'none' &&
+        flagInfo !== 'overpadded' &&
+        k === flagInfo.canonical &&
+        typeof v === 'boolean' &&
+        !hasOtherControlFlagAlias(obj, k, flagInfo.kind)
+    )
+}
+
 function handleControlFlagKey(
     newObj: Record<string, unknown>,
     k: string,
     v: unknown,
-    conflictIndex: AliasConflictIndex
+    conflictIndex: AliasConflictIndex,
+    flagInfo: ReturnType<typeof classifyControlFlagAlias>
 ): boolean {
-    const flagInfo = classifyControlFlagAlias(k)
     if (flagInfo === 'none') return false
     if (flagInfo === 'overpadded') {
         if (v !== undefined) newObj[k] = v
@@ -233,10 +263,13 @@ export function deepCamelToSnake(
             newObj ??= cloneCleanPrefix(obj, k)
             continue
         }
-        if (depth <= 2 && classifyControlFlagAlias(k) !== 'none') {
-            newObj ??= cloneCleanPrefix(obj, k)
-            conflictIndex ??= buildAliasConflictIndex(obj)
-            if (handleControlFlagKey(newObj, k, v, conflictIndex)) continue
+        if (depth <= 2) {
+            const flagInfo = classifyControlFlagAlias(k)
+            if (flagInfo !== 'none' && !isCanonicalControlFlag(obj, k, v, flagInfo)) {
+                newObj ??= cloneCleanPrefix(obj, k)
+                conflictIndex ??= buildAliasConflictIndex(obj)
+                if (handleControlFlagKey(newObj, k, v, conflictIndex, flagInfo)) continue
+            }
         }
         const snakeKey = toSnakeKey(k)
         if (FORBIDDEN_KEYS.has(snakeKey)) {

@@ -377,7 +377,7 @@ function resolveWrappedObjectProp(
     )
     if (paginationOrStats.matched) return paginationOrStats.value
 
-    const aliasProp = resolveWrappedAliasProp(target, prop, wrapResult)
+    const aliasProp = resolveWrappedAliasProp(target, prop, wrapResult, memo)
     if (aliasProp.matched) return aliasProp.value
 
     if (prop === 'result') return receiver

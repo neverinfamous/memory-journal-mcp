@@ -212,7 +212,7 @@ export function checkToolSpecificRpcBounds(
     if (effectivePinnedWs !== undefined || pinnedProj !== undefined) {
         for (const k in rec) {
             if (!Object.hasOwn(rec, k)) continue
-            if (k.replace(/_/g, '').toLowerCase() === 'crossworkspaceonly' && rec[k] === true) {
+            if (rec[k] === true && k.length >= 18 && k.replace(/_/g, '').toLowerCase() === 'crossworkspaceonly') {
                 return validationErrResult(`${k} cannot be true inside a scope-narrowed nested executeCode call.`)
             }
         }
@@ -267,11 +267,21 @@ function collectNestedRecursive(
     }
 }
 
+const EMPTY_CONTAINER_RECORDS: Record<string, unknown>[] = []
+
 /** Collect nested container objects (`entry`, `filters`, `filter`, `metadata`, `context`) for bounds checks. */
 export function collectNestedContainerRecords(
     rec: Record<string, unknown>,
     maxDepth = 4
 ): Record<string, unknown>[] {
+    let hasContainer = false
+    for (const key of NESTED_CONTAINER_KEYS) {
+        if (isRecord(rec[key])) {
+            hasContainer = true
+            break
+        }
+    }
+    if (!hasContainer) return EMPTY_CONTAINER_RECORDS
     const out: Record<string, unknown>[] = []
     collectNestedRecursive(rec, 0, maxDepth, new Set<object>(), out)
     return out

@@ -305,6 +305,31 @@ export function getGraphSummaryStats(
     return { totalRelationships, avgPerEntry, causalMetrics }
 }
 
+function buildEmptyStatisticsResult(
+    startDate: string | undefined,
+    endDate: string | undefined,
+    projectBreakdown?: boolean
+): Record<string, unknown> {
+    const empty: Record<string, unknown> = {
+        totalEntries: 0,
+        entriesByType: createNullProtoRecord<number>(),
+        entriesByPeriod: [],
+        decisionDensity: [],
+        relationshipComplexity: { totalRelationships: 0, avgPerEntry: 0, density: 0 },
+        activityTrend: { currentPeriod: '', previousPeriod: '', growthPercent: null },
+        causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
+        relationshipBreakdown: createNullProtoRecord<number>(),
+        feedbackSummary: { ...EMPTY_FEEDBACK_SUMMARY },
+    }
+    if (startDate || endDate) {
+        empty['dateRange'] = { startDate: startDate ?? '', endDate: endDate ?? '' }
+    }
+    if (projectBreakdown) {
+        empty['projectBreakdown'] = []
+    }
+    return empty
+}
+
 export function getStatistics(
     context: EntriesSharedContext,
     groupBy: 'day' | 'week' | 'month' | 'year' = 'week',
@@ -318,32 +343,18 @@ export function getStatistics(
         projectNumber !== undefined &&
         (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)
     ) {
-        const empty: Record<string, unknown> = {
-            totalEntries: 0,
-            entriesByType: createNullProtoRecord<number>(),
-            entriesByPeriod: [],
-            decisionDensity: [],
-            relationshipComplexity: { totalRelationships: 0, avgPerEntry: 0, density: 0 },
-            activityTrend: { currentPeriod: '', previousPeriod: '', growthPercent: null },
-            causalMetrics: { blocked_by: 0, resolved: 0, caused: 0 },
-            relationshipBreakdown: createNullProtoRecord<number>(),
-            feedbackSummary: { ...EMPTY_FEEDBACK_SUMMARY },
-        }
-        if (startDate || endDate) {
-            empty['dateRange'] = { startDate: startDate ?? '', endDate: endDate ?? '' }
-        }
-        if (projectBreakdown) {
-            empty['projectBreakdown'] = []
-        }
-        return empty
+        return buildEmptyStatisticsResult(startDate, endDate, projectBreakdown)
     }
     const { db } = context
     const scopeId = effectiveWorkspace(workspaceId)
 
+    const dateFormat = validateDateFormatPattern(groupBy)
     const { dateFilter, dateParams } = buildDateFilter(scopeId, startDate, endDate, projectNumber)
     const { totalEntries, entriesByType } = getTypeCounts(db, dateFilter, dateParams)
+    if (totalEntries === 0) {
+        return buildEmptyStatisticsResult(startDate, endDate, projectBreakdown)
+    }
 
-    const dateFormat = validateDateFormatPattern(groupBy)
     const periodRows = getPeriodRows(db, dateFormat, dateFilter, dateParams)
     const { totalRelationships, linkedCount, relTypeRows } = getRelationshipCounts(
         db,

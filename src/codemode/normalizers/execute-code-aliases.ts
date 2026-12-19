@@ -1,3 +1,4 @@
+import { classifyControlFlagAlias } from '../../utils/use-test-db-key.js'
 import { isDbSourceSelector, isRecord } from './shared-utils.js'
 
 const EXPLICIT_CODE_ALIAS_KEYS = [
@@ -167,10 +168,16 @@ function deleteRepoAlias(
 }
 
 function normalizeReadonlyAliases(obj: Record<string, unknown>): void {
-    for (const k of Object.keys(obj)) {
-        if (k === 'readonly' || k.length > 64 || k.replace(/_/g, '').toLowerCase() !== 'readonly') {
-            continue
-        }
+    let toProcess: string[] | undefined
+    for (const k in obj) {
+        if (!Object.hasOwn(obj, k) || k === 'readonly' || k.length > 64) continue
+        const flagInfo = classifyControlFlagAlias(k)
+        if (flagInfo === 'none' || flagInfo === 'overpadded' || flagInfo.kind !== 'readonly') continue
+        toProcess ??= []
+        toProcess.push(k)
+    }
+    if (toProcess === undefined) return
+    for (const k of toProcess) {
         const val = obj[k]
         if (val === undefined) continue
         if (obj['readonly'] === undefined) {

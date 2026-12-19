@@ -20,33 +20,36 @@ import { markUntrustedContent, stripNestedFenceTags } from '../../src/utils/untr
 let obsBenchSink = 0
 
 describe('MetricsAccumulator & Prometheus', () => {
-    const accumulator = new MetricsAccumulator()
+    const recordAccumulator = new MetricsAccumulator()
+    const prometheusAccumulator = new MetricsAccumulator()
     for (let i = 0; i < 20; i++) {
-        accumulator.record({
+        prometheusAccumulator.record({
             toolName: `mj_tool_${String(i)}`,
-            durationMs: 12,
+            durationMs: 12 + (i % 7) * 5,
             inputTokens: 80,
             outputTokens: 320,
             isError: i % 5 === 0,
         })
     }
-    const sampleRecord = {
+    const sampleRecords = Array.from({ length: 64 }, (_, i) => ({
         toolName: 'search_entries',
-        durationMs: 8,
+        durationMs: 4 + ((i * 13) % 117),
         inputTokens: 48,
         outputTokens: 256,
-        isError: false,
-    }
+        isError: i % 16 === 0,
+    }))
+    let recordIdx = 0
 
     test('MetricsAccumulator.record()', async ({ bench }) => {
         await bench('MetricsAccumulator.record()', () => {
-            accumulator.record(sampleRecord)
+            const sample = sampleRecords[recordIdx++ & 63]
+            if (sample !== undefined) recordAccumulator.record(sample)
         }).run({ iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 })
     })
 
     test('formatPrometheusMetrics()', async ({ bench }) => {
         await bench('formatPrometheusMetrics()', () => {
-            obsBenchSink ^= formatPrometheusMetrics(accumulator).length
+            obsBenchSink ^= formatPrometheusMetrics(prometheusAccumulator).length
         }).run({ iterations: 1000, warmupIterations: 20, time: 100, warmupTime: 20 })
         if (obsBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
     })
@@ -55,16 +58,19 @@ describe('MetricsAccumulator & Prometheus', () => {
 describe('Token Estimation', () => {
     const sampleMarkdown =
         '## Decision\nImplemented graph-first hybrid recall with anchor validation across 15 micro-partitions.'
-    const smallPayload = { entries: [{ id: 1, content: 'short note' }], count: 1 }
-    const entries50Payload = {
+    const makeSmallPayload = (n: number) => ({
+        entries: [{ id: n, content: `short note ${String(n)}` }],
+        count: 1,
+    })
+    const makeEntries50Payload = (n: number) => ({
         entries: Array.from({ length: 50 }, (_, i) => ({
-            id: i + 1,
+            id: n * 50 + i + 1,
             workspace_id: 'memory-journal-mcp',
-            content: `Entry ${String(i + 1)} summary text`,
+            content: `Entry ${String(n * 50 + i + 1)} summary text`,
             tags: ['architecture', 'decision'],
         })),
         count: 50,
-    }
+    })
 
     test('estimateTokens(prose)', async ({ bench }) => {
         await bench('estimateTokens(prose)', () => {
@@ -74,15 +80,17 @@ describe('Token Estimation', () => {
     })
 
     test('estimatePayloadTokens(small payload)', async ({ bench }) => {
+        let smallSeq = 0
         await bench('estimatePayloadTokens(small payload)', () => {
-            obsBenchSink ^= estimatePayloadTokens(smallPayload)
+            obsBenchSink ^= estimatePayloadTokens(makeSmallPayload(smallSeq++))
         }).run({ iterations: 5000, warmupIterations: 50, time: 100, warmupTime: 20 })
         if (obsBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
     })
 
     test('estimatePayloadTokens(50-entry payload)', async ({ bench }) => {
+        let bigSeq = 0
         await bench('estimatePayloadTokens(50-entry payload)', () => {
-            obsBenchSink ^= estimatePayloadTokens(entries50Payload)
+            obsBenchSink ^= estimatePayloadTokens(makeEntries50Payload(bigSeq++))
         }).run({ iterations: 1000, warmupIterations: 20, time: 100, warmupTime: 20 })
         if (obsBenchSink === Number.MIN_SAFE_INTEGER) throw new Error('unreachable')
     })
