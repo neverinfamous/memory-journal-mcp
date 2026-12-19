@@ -414,11 +414,9 @@ export async function runBackfillCli(rawArgv = process.argv.slice(2)): Promise<v
     }
     const { dbPath: cfgDbPath, repoPaths } = loadConfigAndRegistry(options.configPath)
     const dbPath = options.dbPath ?? cfgDbPath
-    try {
-        await fs.promises.access(dbPath)
-    } catch {
-        throw new Error(`Database file does not exist: ${dbPath}`)
-    }
+    const stat = await fs.promises.lstat(dbPath).catch(() => null)
+    if (stat === null) throw new Error(`Database file does not exist: ${dbPath}`)
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Database path must be a regular non-symlink file: ${dbPath}`)
     const restoreCipherEnv = withScopedSqlCipherEnv(dbPath, process.cwd())
     let adapter: DatabaseAdapter | undefined
     try {

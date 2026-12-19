@@ -730,6 +730,17 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(rtAlloc.weightForProfileSlug('doc-audit')).toBeCloseTo(0.075, 6)
         expect(rtAlloc.weightForProfileSlug('dynamic-audit')).toBeCloseTo(0.075, 6)
 
+        // Edge case: empty profile returns 0 for all weights and unknown slugs return 0
+        const emptyAlloc = resolveAuditWeightAllocation([])
+        expect(emptyAlloc.otherSuppTotal).toBe(0)
+        expect(emptyAlloc.weightForProfileSlug('unknown')).toBe(0)
+        expect(rtAlloc.weightForProfileSlug('not-in-profile')).toBe(0)
+
+        // Edge case: duplicate slugs deduplicate cleanly
+        const dupAlloc = resolveAuditWeightAllocation(['dynamic-test', 'dynamic-test', 'doc-audit'])
+        expect(dupAlloc.weightForProfileSlug('dynamic-test')).toBeCloseTo(0.2, 6)
+        expect(dupAlloc.weightForProfileSlug('doc-audit')).toBeCloseTo(0.15, 6)
+
         // Edge case: dynamic-test alone absorbs the full 0.35 non-core budget
         const soloAlloc = resolveAuditWeightAllocation(['dynamic-test'])
         expect(soloAlloc.coreEach).toBeCloseTo(0.1, 6)

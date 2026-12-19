@@ -24,6 +24,7 @@ import {
     MAX_AUDIT_PROFILE_ITEMS,
 } from '../../utils/audit-profile-guards.js'
 import { resolveEffectiveProjectRegistry } from '../../utils/workspace-resolver.js'
+import { fenceNonCanonicalRefOrKey } from '../../utils/untrusted-fencing.js'
 import { exactRegistryKey } from '../../utils/write-scope.js'
 import {
     emptyToUndefined,
@@ -89,7 +90,7 @@ function buildAuditKindClassificationNote(auditKind: string | undefined): string
         return '- **Candidate `audit_kind`**: Not supplied yet — ask the user for the workflow name and classify it in Step 2.'
     }
     if (BIG_FOUR_CORE_AUDIT_SET.has(auditKind)) {
-        return `- **Candidate \`audit_kind\`: \`${auditKind}\` (Big Four Core Audit)**: **No registry change is needed.** Core slugs (\`${BIG_FOUR_CORE_AUDITS.join('`, `')}\`) are built into the 0.55 core trust tier and must **never** be added to \`audit_profile\` or \`audit_matchers\`. Record runs directly via \`record_audit_run\` (\`mj.git.recordAuditRun\`) with \`audit_kind: '${auditKind}'\`.`
+        return `- **Candidate \`audit_kind\`: \`${auditKind}\` (Big Four Core Audit)**: **No registry change is needed.** Core slugs (\`${BIG_FOUR_CORE_AUDITS.join('`, `')}\`) are built into the core trust tier (0.55 by default, or 0.40 when \`'dynamic-test'\` is enabled in \`audit_profile\`) and must **never** be added to \`audit_profile\` or \`audit_matchers\`. Record runs directly via \`record_audit_run\` (\`mj.git.recordAuditRun\`) with \`audit_kind: '${auditKind}'\`.`
     }
     if (KNOWN_DOMAIN_AUDIT_SET.has(auditKind)) {
         return `- **Candidate \`audit_kind\`: \`${auditKind}\` (Built-in Domain Audit)**: Add \`'${auditKind}'\` to \`audit_profile\` via Step 5 (optionally overriding its default path matchers in \`audit_matchers\`).`
@@ -109,7 +110,7 @@ function buildOnboardAuditBody(
     const defaultProfile = DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE.map((s) => `\`${s}\``).join(', ')
     const scopeLine =
         matchedWorkspace !== undefined
-            ? `- **Registered Target**: \`workspace_id: "${matchedWorkspace}"\`${projectNumber !== undefined ? `, \`project_number: ${String(projectNumber)}\`` : ''}`
+            ? `- **Registered Target**: \`workspace_id: "${fenceNonCanonicalRefOrKey(matchedWorkspace)}"\`${projectNumber !== undefined ? `, \`project_number: ${String(projectNumber)}\`` : ''}`
             : '- **Registered Target**: Determine the exact registered `workspace_id` and `project_number` via `list_projects` / `get_project` before making any changes.'
 
     return `# Onboard Audit Kind Workflow (Admin)

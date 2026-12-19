@@ -252,7 +252,11 @@ export function checkGitTreeEntriesBatchAsync(
     shas: readonly string[],
     paths: readonly string[]
 ): Promise<Map<string, Set<string>> | null> {
+    if (cwd.trim() === '') return Promise.resolve(null)
     if (shas.length === 0 || paths.length === 0) return Promise.resolve(new Map())
+    for (const sha of shas) {
+        if (!HEX_SHA_40_RE.test(sha)) return Promise.resolve(null)
+    }
     for (const p of paths) {
         if (/[\r\n\0]/.test(p)) return Promise.resolve(null)
     }
@@ -304,6 +308,7 @@ export function checkGitTreeEntriesBatchAsync(
             finish(code === 0 ? parseCatFileTreeCheckOutput(chunks, shas, queries) : null)
         })
         child.stdin.on('error', () => {
+            child.kill()
             finish(null)
         })
         child.stdin.end(queries.map((q) => `${q.sha}:${q.path}\n`).join(''), 'utf-8')

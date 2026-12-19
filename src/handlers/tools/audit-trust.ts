@@ -5,6 +5,7 @@ import type { ErrorResponse } from '../../types/error-types.js'
 import { QueryError, ValidationError } from '../../types/errors.js'
 import type { ProjectRegistryEntry, ToolContext, ToolDefinition } from '../../types/index.js'
 import { formatHandlerError } from '../../utils/error-helpers.js'
+import { logger } from '../../utils/logger.js'
 import { findProjectNumberConflict, isValidProjectPath } from '../../utils/project-registry-guards.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 import { fenceNonCanonicalRefOrKey } from '../../utils/security-utils.js'
@@ -274,7 +275,12 @@ async function executeGetAuditTrust(
         if (gitCwd !== null) {
             try {
                 snapshot = await buildGitAncestrySnapshotAsync(gitCwd, runs, undefined, queryPaths)
-            } catch {
+            } catch (err: unknown) {
+                logger.debug('Falling back to db_only audit trust after Git snapshot error', {
+                    module: 'AuditTrust',
+                    workspaceId,
+                    error: err instanceof Error ? err.message : String(err),
+                })
                 snapshot = null
             }
         }

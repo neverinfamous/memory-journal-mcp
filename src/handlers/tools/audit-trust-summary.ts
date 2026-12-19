@@ -67,7 +67,7 @@ export interface AuditTrustEvaluation {
 export interface PrecomputedSuppCandidate {
     run: AuditRunRecord
     runIdx?: number
-    runTree?: ReadonlySet<string>
+    runTree: ReadonlySet<string> | undefined
     outcomeWeight: number
     commitsSince: number
     freshness: number
@@ -112,7 +112,7 @@ export function buildDbOnlyAuditTrustSummary(params: {
 }): AuditTrustEvaluation {
     const { profile, byKind, baselineScore, coreEachWeight, suppTotalWeight, weightForSlug, computeOutcomeWeightFn } =
         params
-    const defaultSuppWeight = suppTotalWeight / profile.length
+    const defaultSuppWeight = profile.length > 0 ? suppTotalWeight / profile.length : 0
     const byAuditKind = createNullProtoRecord<AuditKindEvaluation>()
     let criticalBlocker = false
 

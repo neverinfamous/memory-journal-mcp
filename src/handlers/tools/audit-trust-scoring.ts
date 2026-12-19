@@ -236,9 +236,13 @@ function scoreSingleFile(
     const suppEarned = suppRes.suppEarned
     // [INVARIANT] Non-Markdown files absent from every valid covering run's tree (created after audited commits) are flagged drifted.
     if (!drifted && !matchedCoveringRun && validExistenceRuns.length > 0 && !filePath.endsWith('.md')) {
-        const existed = validExistenceRuns.some((r) =>
-            fileExistedAtCoveringRun(filePath, r.run, snapshot, index, r.runIdx, r.runTree)
-        )
+        let existed = false
+        for (const r of validExistenceRuns) {
+            if (fileExistedAtCoveringRun(filePath, r.run, snapshot, index, r.runIdx, r.runTree)) {
+                existed = true
+                break
+            }
+        }
         if (!existed) drifted = true
     }
     const total = critical ? 0 : Math.min(1, BASELINE_TRUST_SCORE + coreEarned + suppEarned)
@@ -255,9 +259,7 @@ function hasEmptyTreeActiveCritical(
         BIG_FOUR_CORE_AUDITS.some((kind) =>
             hasActiveCriticalInCandidates(byKind.get(kind) ?? [], snapshot, index)
         ) ||
-        suppScores.some((s) =>
-            hasActiveCriticalInCandidates(s.candidates.map((c) => c.run), snapshot, index)
-        )
+        suppScores.some((s) => hasActiveCriticalInCandidates(s.runs, snapshot, index))
     )
 }
 
@@ -411,7 +413,8 @@ export function evaluateGitAuditTrust(options: {
         options.snapshot,
         pendingList,
         index,
-        options.auditMatchers
+        options.auditMatchers,
+        alloc
     )
     const targetFiles = resolveTargetFiles(options.snapshot, options.queryPaths)
     const coreStats = createKindStatsMap(BIG_FOUR_CORE_AUDITS)

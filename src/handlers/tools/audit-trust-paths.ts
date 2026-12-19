@@ -62,20 +62,23 @@ export interface AuditWeightAllocation {
  * `0.20` runtime slot (`0.25 + 0.20 + 0.40 + 0.15`); repos without it keep `0.25 + 0.55 + 0.20`.
  */
 export function resolveAuditWeightAllocation(profile: readonly string[]): AuditWeightAllocation {
-    const hasRuntimeTestSlot = profile.includes(RUNTIME_DYNAMIC_TEST_AUDIT)
+    const profileSet = new Set(profile)
+    const hasRuntimeTestSlot = profileSet.has(RUNTIME_DYNAMIC_TEST_AUDIT)
     if (!hasRuntimeTestSlot) {
-        const otherSuppEach = profile.length > 0 ? SUPPLEMENTARY_TOTAL_WEIGHT / profile.length : 0
+        const hasAny = profileSet.size > 0
+        const otherSuppTotal = hasAny ? SUPPLEMENTARY_TOTAL_WEIGHT : 0
+        const otherSuppEach = hasAny ? otherSuppTotal / profileSet.size : 0
         return {
             hasRuntimeTestSlot: false,
             coreTotal: CORE_AUDIT_TOTAL_WEIGHT,
             coreEach: CORE_AUDIT_EACH_WEIGHT,
             runtimeWeight: 0,
-            otherSuppTotal: SUPPLEMENTARY_TOTAL_WEIGHT,
+            otherSuppTotal,
             otherSuppEach,
-            weightForProfileSlug: () => otherSuppEach,
+            weightForProfileSlug: (slug: string) => (profileSet.has(slug) ? otherSuppEach : 0),
         }
     }
-    const otherCount = profile.length - 1
+    const otherCount = profileSet.size - 1
     const runtimeWeight =
         otherCount > 0 ? RUNTIME_TEST_WEIGHT : RUNTIME_TEST_WEIGHT + SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT
     const otherSuppTotal = otherCount > 0 ? SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT : 0
@@ -87,8 +90,10 @@ export function resolveAuditWeightAllocation(profile: readonly string[]): AuditW
         runtimeWeight,
         otherSuppTotal,
         otherSuppEach,
-        weightForProfileSlug: (slug: string) =>
-            slug === RUNTIME_DYNAMIC_TEST_AUDIT ? runtimeWeight : otherSuppEach,
+        weightForProfileSlug: (slug: string) => {
+            if (!profileSet.has(slug)) return 0
+            return slug === RUNTIME_DYNAMIC_TEST_AUDIT ? runtimeWeight : otherSuppEach
+        },
     }
 }
 export const MAX_SCOPE_PATHS = 200

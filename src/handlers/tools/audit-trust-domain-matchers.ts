@@ -8,6 +8,7 @@ import {
     BIG_FOUR_CORE_AUDIT_SET,
     DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
     resolveAuditWeightAllocation,
+    type AuditWeightAllocation,
 } from './audit-trust-paths.js'
 import type { PrecomputedSuppScore } from './audit-trust-summary.js'
 import {
@@ -324,6 +325,25 @@ export function scoreSuppSlotsForFile(
 
 const WILDCARD_SCOPE_SENTINEL: readonly string[] = ['*']
 
+function commitHasDomainTouch(
+    slug: string,
+    scopePaths: readonly string[],
+    files: readonly { file: string; oldFile?: string | undefined }[],
+    nonSemantic: boolean,
+    auditMatchers?: Readonly<Record<string, readonly string[]>>
+): boolean {
+    for (const f of files) {
+        if (
+            isDomainRelevantTouch(slug, scopePaths, f.file, nonSemantic, auditMatchers) ||
+            (f.oldFile !== undefined &&
+                isDomainRelevantTouch(slug, scopePaths, f.oldFile, nonSemantic, auditMatchers))
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
 function buildWildcardSuppPrefixTouches(
     slug: string,
     maxRunIdx: number,
@@ -342,14 +362,7 @@ function buildWildcardSuppPrefixTouches(
             continue
         }
         if (slug !== 'doc-audit' && commit.nonSemantic) continue
-        if (
-            commit.files.some(
-                (f) =>
-                    isDomainRelevantTouch(slug, WILDCARD_SCOPE_SENTINEL, f.file, commit.nonSemantic, auditMatchers) ||
-                    (f.oldFile !== undefined &&
-                        isDomainRelevantTouch(slug, WILDCARD_SCOPE_SENTINEL, f.oldFile, commit.nonSemantic, auditMatchers))
-            )
-        ) {
+        if (commitHasDomainTouch(slug, WILDCARD_SCOPE_SENTINEL, commit.files, commit.nonSemantic, auditMatchers)) {
             running++
         }
     }
@@ -381,14 +394,7 @@ function evaluateSupplementaryRun(
         if (commit === undefined) continue
         if (commit.isFilesTruncated) return { commitsSince: 4, freshness: 0, criticalBlocker: false }
         if (run.auditKind !== 'doc-audit' && commit.nonSemantic) continue
-        if (
-            commit.files.some(
-                (f) =>
-                    isDomainRelevantTouch(run.auditKind, run.scopePaths, f.file, commit.nonSemantic, auditMatchers) ||
-                    (f.oldFile !== undefined &&
-                        isDomainRelevantTouch(run.auditKind, run.scopePaths, f.oldFile, commit.nonSemantic, auditMatchers))
-            )
-        ) {
+        if (commitHasDomainTouch(run.auditKind, run.scopePaths, commit.files, commit.nonSemantic, auditMatchers)) {
             domainTouches++
         }
     }
@@ -405,9 +411,10 @@ export function precomputeSupplementaryScores(
     snapshot: GitAncestrySnapshot,
     pendingModifiedPaths: readonly string[],
     index: AncestryIndex,
-    auditMatchers?: Readonly<Record<string, readonly string[]>>
+    auditMatchers?: Readonly<Record<string, readonly string[]>>,
+    precomputedAlloc?: AuditWeightAllocation
 ): PrecomputedSuppScore[] {
-    const weightAlloc = resolveAuditWeightAllocation(profile)
+    const weightAlloc = precomputedAlloc ?? resolveAuditWeightAllocation(profile)
     return profile.map((slug) => {
         const slugWeight = weightAlloc.weightForProfileSlug(slug)
         const rawCandidates = byKind.get(slug) ?? []
@@ -467,7 +474,7 @@ export function precomputeSupplementaryScores(
             return {
                 run,
                 runIdx,
-                ...(runTree !== undefined ? { runTree } : {}),
+                runTree,
                 outcomeWeight,
                 commitsSince: evalRes.commitsSince,
                 freshness: evalRes.freshness,

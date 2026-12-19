@@ -229,6 +229,7 @@ export async function resolveStagedAuditTrustInProcess(
     const prevLevel = logger.getLevel()
     logger.setLevel('error')
     try {
+        if (request.cwd.trim() === '') return fallbackResult()
         const cwd = path.resolve(request.cwd)
         const { dbPath, workspaceId, auditProfile, auditMatchers } = resolveProbeDbAndWorkspace({ ...request, cwd })
         if (dbPath === null || workspaceId === null || workspaceId === '' || workspaceId === '*') {
@@ -386,11 +387,11 @@ if (cliMode === 'probe') {
 } else if (cliMode === 'record') {
     void import('./audit-trust-record.js')
         .then((m) => m.runRecordStdinJsonCli())
-        .catch((err: unknown) => {
+        .catch(() => {
             process.stdout.write(
                 `${JSON.stringify({
                     success: false,
-                    error: err instanceof Error ? err.message : String(err),
+                    error: 'Failed to load audit-trust-record CLI handler',
                     code: 'INTERNAL_ERROR',
                 })}\n`
             )
