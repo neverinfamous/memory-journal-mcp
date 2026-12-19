@@ -1,5 +1,6 @@
 {
   "description": "Real-time observability for memory-journal-mcp MCP server: token usage, tool latency, error rates, and resource reads.",
+  "experience_type": "default",
   "layout_type": "ordered",
   "notify_list": [],
   "reflow_type": "fixed",
@@ -89,7 +90,6 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Uptime Seconds",
         "type": "timeseries"
       },
@@ -178,7 +178,6 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Tokens Per Call",
         "type": "timeseries"
       },
@@ -222,7 +221,6 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Latency P50",
         "type": "timeseries"
       },
@@ -271,7 +269,6 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tokens by Tool",
         "title_align": "left",
         "title_size": "16",
@@ -317,7 +314,6 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Latency P95",
         "type": "timeseries"
       },
@@ -462,7 +458,6 @@
           }
         ],
         "show_legend": true,
-        "time": {},
         "title": "Tool Latency P99",
         "type": "timeseries"
       },
@@ -472,6 +467,122 @@
         "width": 4,
         "x": 4,
         "y": 6
+      }
+    },
+    {
+      "definition": {
+        "legend_columns": [
+          "avg",
+          "max",
+          "value",
+          "sum"
+        ],
+        "legend_layout": "auto",
+        "requests": [
+          {
+            "display_type": "line",
+            "formulas": [
+              {
+                "alias": "CPU (s)",
+                "formula": "query1"
+              },
+              {
+                "alias": "Memory (bytes)",
+                "formula": "query2"
+              }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_cpu_seconds.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "avg:memory_journal_mcp.mcp_sandbox_memory_bytes{*}"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "line_type": "solid",
+              "line_width": "normal",
+              "palette": "dog_classic"
+            }
+          }
+        ],
+        "show_legend": true,
+        "title": "Sandbox CPU (s) & Memory (bytes)",
+        "type": "timeseries"
+      },
+      "id": 5512614615238917,
+      "layout": {
+        "height": 3,
+        "width": 4,
+        "x": 0,
+        "y": 8
+      }
+    },
+    {
+      "definition": {
+        "legend_columns": [
+          "sum",
+          "max",
+          "value"
+        ],
+        "legend_layout": "auto",
+        "requests": [
+          {
+            "display_type": "bars",
+            "formulas": [
+              {
+                "alias": "Timeouts",
+                "formula": "query1"
+              },
+              {
+                "alias": "Worker Restarts",
+                "formula": "query2"
+              },
+              {
+                "alias": "Inner RPC Calls",
+                "formula": "query3"
+              }
+            ],
+            "queries": [
+              {
+                "data_source": "metrics",
+                "name": "query1",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_timeouts.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query2",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_worker_restarts.count{*}.as_count()"
+              },
+              {
+                "data_source": "metrics",
+                "name": "query3",
+                "query": "sum:memory_journal_mcp.mcp_sandbox_rpc_calls.count{*}.as_count()"
+              }
+            ],
+            "response_format": "timeseries",
+            "style": {
+              "line_type": "solid",
+              "line_width": "normal",
+              "palette": "warm"
+            }
+          }
+        ],
+        "show_legend": true,
+        "title": "Sandbox Timeouts, Restarts & RPC Calls",
+        "type": "timeseries"
+      },
+      "id": 7225242484501478,
+      "layout": {
+        "height": 3,
+        "width": 8,
+        "x": 4,
+        "y": 8
       }
     },
     {
@@ -517,7 +628,7 @@
         "is_column_break": true,
         "width": 4,
         "x": 0,
-        "y": 8
+        "y": 11
       }
     },
     {
@@ -566,7 +677,7 @@
         "height": 3,
         "width": 4,
         "x": 4,
-        "y": 8
+        "y": 11
       }
     },
     {
@@ -623,7 +734,7 @@
         "height": 4,
         "width": 4,
         "x": 8,
-        "y": 8
+        "y": 11
       }
     },
     {
@@ -694,7 +805,7 @@
         "height": 5,
         "width": 4,
         "x": 4,
-        "y": 11
+        "y": 14
       }
     },
     {
@@ -747,7 +858,7 @@
         "height": 4,
         "width": 4,
         "x": 8,
-        "y": 12
+        "y": 15
       }
     },
     {
@@ -795,7 +906,7 @@
         "height": 3,
         "width": 4,
         "x": 0,
-        "y": 13
+        "y": 16
       }
     },
     {
@@ -822,125 +933,12 @@
         "title": "Sandbox Executions",
         "type": "query_value"
       },
-      "layout": {
-        "height": 2,
-        "width": 4,
-        "x": 4,
-        "y": 13
-      }
-    },
-    {
-      "definition": {
-        "legend_columns": [
-          "avg",
-          "max",
-          "value",
-          "sum"
-        ],
-        "legend_layout": "auto",
-        "requests": [
-          {
-            "display_type": "line",
-            "formulas": [
-              {
-                "alias": "CPU (s)",
-                "formula": "query1"
-              },
-              {
-                "alias": "Memory (bytes)",
-                "formula": "query2"
-              }
-            ],
-            "queries": [
-              {
-                "data_source": "metrics",
-                "name": "query1",
-                "query": "sum:memory_journal_mcp.mcp_sandbox_cpu_seconds.count{*}.as_count()"
-              },
-              {
-                "data_source": "metrics",
-                "name": "query2",
-                "query": "avg:memory_journal_mcp.mcp_sandbox_memory_bytes{*}"
-              }
-            ],
-            "response_format": "timeseries",
-            "style": {
-              "line_type": "solid",
-              "line_width": "normal",
-              "palette": "dog_classic"
-            }
-          }
-        ],
-        "show_legend": true,
-        "title": "Sandbox CPU (s) & Memory (bytes)",
-        "type": "timeseries"
-      },
+      "id": 8457050414289533,
       "layout": {
         "height": 3,
         "width": 4,
-        "x": 8,
-        "y": 13
-      }
-    },
-    {
-      "definition": {
-        "legend_columns": [
-          "sum",
-          "max",
-          "value"
-        ],
-        "legend_layout": "auto",
-        "requests": [
-          {
-            "display_type": "bars",
-            "formulas": [
-              {
-                "alias": "Timeouts",
-                "formula": "query1"
-              },
-              {
-                "alias": "Worker Restarts",
-                "formula": "query2"
-              },
-              {
-                "alias": "Inner RPC Calls",
-                "formula": "query3"
-              }
-            ],
-            "queries": [
-              {
-                "data_source": "metrics",
-                "name": "query1",
-                "query": "sum:memory_journal_mcp.mcp_sandbox_timeouts.count{*}.as_count()"
-              },
-              {
-                "data_source": "metrics",
-                "name": "query2",
-                "query": "sum:memory_journal_mcp.mcp_sandbox_worker_restarts.count{*}.as_count()"
-              },
-              {
-                "data_source": "metrics",
-                "name": "query3",
-                "query": "sum:memory_journal_mcp.mcp_sandbox_rpc_calls.count{*}.as_count()"
-              }
-            ],
-            "response_format": "timeseries",
-            "style": {
-              "line_type": "solid",
-              "line_width": "normal",
-              "palette": "warm"
-            }
-          }
-        ],
-        "show_legend": true,
-        "title": "Sandbox Timeouts, Restarts & RPC Calls",
-        "type": "timeseries"
-      },
-      "layout": {
-        "height": 3,
-        "width": 8,
         "x": 0,
-        "y": 16
+        "y": 19
       }
     }
   ]
