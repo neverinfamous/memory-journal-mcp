@@ -59,7 +59,7 @@ function collectBfsVisitedDistances(
         [entryId, { dist: 0, workspaceId: seedWorkspaceId }],
     ])
     let frontier: number[] = [entryId]
-    const stopCap = f.crossWorkspaceOnly ? MAX_CROSS_WS_BFS_VISITED : limit
+    const stopCap = f.crossWorkspaceOnly || f.hasTags ? MAX_CROSS_WS_BFS_VISITED : limit
 
     for (let d = 0; d < depth && frontier.length > 0; d++) {
         const nextDist = d + 1
@@ -99,7 +99,7 @@ function collectBfsVisitedDistances(
             }
         }
         frontier = nextFrontier
-        if ((!f.hasTags || f.crossWorkspaceOnly) && visited.size >= stopCap) break
+        if (visited.size >= stopCap) break
     }
     return visited
 }
@@ -201,18 +201,23 @@ function selectGraphCandidateIds(
         .all(...f.tagParams)
     if (matchingTagRows.length === 0) return []
     const matchingTagIdsJson = JSON.stringify(matchingTagRows.map((r) => r.id))
-    const tagExistsClause =
-        ' AND EXISTS (SELECT 1 FROM entry_tags et CROSS JOIN json_each(?) jt ON et.tag_id = jt.value WHERE et.entry_id = mj.id)'
     const taggedSet = new Set<number>()
     const allVisitedIds = orderedCandidates.map(([id]) => id)
     for (const { placeholders, params } of bucketInParams(allVisitedIds, DUAL_IN_PARAM_BUCKETS)) {
         const tagRows = db
             .prepare<unknown[], { id: number }>(
-                `SELECT mj.id FROM memory_journal mj
+                `WITH tag_ids AS MATERIALIZED (
+                     SELECT CAST(value AS INTEGER) AS tag_id FROM json_each(?)
+                 )
+                 SELECT mj.id FROM memory_journal mj
                  WHERE mj.id IN (${placeholders})
-                   AND mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${tagExistsClause}`
+                   AND mj.deleted_at IS NULL${f.wsFilter}${f.projSql}
+                   AND EXISTS (
+                       SELECT 1 FROM tag_ids ti
+                       CROSS JOIN entry_tags et ON et.entry_id = mj.id AND et.tag_id = ti.tag_id
+                   )`
             )
-            .all(...params, ...f.wsParam, ...f.projParam, matchingTagIdsJson)
+            .all(matchingTagIdsJson, ...params, ...f.wsParam, ...f.projParam)
         for (const row of tagRows) taggedSet.add(row.id)
     }
     const selectedIds: number[] = []
