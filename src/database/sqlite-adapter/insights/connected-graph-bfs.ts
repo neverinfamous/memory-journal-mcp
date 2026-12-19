@@ -200,9 +200,9 @@ function selectGraphCandidateIds(
         )
         .all(...f.tagParams)
     if (matchingTagRows.length === 0) return []
-    const matchingTagIds = matchingTagRows.map((r) => r.id)
-    const tagPlaceholders = matchingTagIds.map(() => '?').join(', ')
-    const tagExistsClause = ` AND EXISTS (SELECT 1 FROM entry_tags et WHERE et.entry_id = mj.id AND et.tag_id IN (${tagPlaceholders}))`
+    const matchingTagIdsJson = JSON.stringify(matchingTagRows.map((r) => r.id))
+    const tagExistsClause =
+        ' AND EXISTS (SELECT 1 FROM entry_tags et CROSS JOIN json_each(?) jt ON et.tag_id = jt.value WHERE et.entry_id = mj.id)'
     const taggedSet = new Set<number>()
     const allVisitedIds = orderedCandidates.map(([id]) => id)
     for (const { placeholders, params } of bucketInParams(allVisitedIds, DUAL_IN_PARAM_BUCKETS)) {
@@ -212,7 +212,7 @@ function selectGraphCandidateIds(
                  WHERE mj.id IN (${placeholders})
                    AND mj.deleted_at IS NULL${f.wsFilter}${f.projSql}${tagExistsClause}`
             )
-            .all(...params, ...f.wsParam, ...f.projParam, ...matchingTagIds)
+            .all(...params, ...f.wsParam, ...f.projParam, matchingTagIdsJson)
         for (const row of tagRows) taggedSet.add(row.id)
     }
     const selectedIds: number[] = []

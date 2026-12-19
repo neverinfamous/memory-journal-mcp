@@ -149,22 +149,20 @@ export function enrichEntryRecord(
     // to `secure-dispatcher` so session scope pair-checking runs first.
     if (!hasExplicitWs) return
 
-    const resolved = resolveProjectContext(
-        {
-            workspace_id: trimmedWs,
-            ...(projNum !== undefined ? { project_number: projNum } : {}),
-        },
-        providerRegistry !== undefined ? { projectRegistry: providerRegistry } : undefined
-    )
     if (projNum !== undefined) {
         pairStoredScope(trimmedWs, projNum, activeReg)
     } else if (
         trimmedWs.toLowerCase() !== 'default' &&
         rec['project_number'] === undefined &&
-        rec['projectNumber'] === undefined &&
-        resolved.projectNumber !== undefined
+        rec['projectNumber'] === undefined
     ) {
-        rec['project_number'] = resolved.projectNumber
+        const resolved = resolveProjectContext(
+            { workspace_id: trimmedWs },
+            providerRegistry !== undefined ? { projectRegistry: providerRegistry } : undefined
+        )
+        if (resolved.projectNumber !== undefined) {
+            rec['project_number'] = resolved.projectNumber
+        }
     }
 }
 
