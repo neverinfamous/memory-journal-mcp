@@ -14,6 +14,8 @@ import {
     computeOutcomeWeight,
     evaluateDbOnlyAuditTrust,
     evaluateGitAuditTrust,
+    isDomainRelevantTouch,
+    resolveAuditWeightAllocation,
     verifyGitCommitShaAsync,
     type GitAncestrySnapshot,
 } from '../../src/handlers/tools/audit-trust-scoring.js'
@@ -706,5 +708,89 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         emitter.emit('data', Buffer.from('{"cwd":"', 'utf-8'))
         emitter.emit('close')
         await expect(promise).rejects.toThrow('stdin closed prematurely before end')
+    })
+
+    it('promotes dynamic-test to a 0.20 runtime slot without penalizing repos without it', () => {
+        expect(KNOWN_DOMAIN_AUDIT_SET.has('dynamic-test')).toBe(true)
+        expect(KNOWN_DOMAIN_AUDIT_SET.has('fuzz-test')).toBe(true)
+
+        // Standard profile without dynamic-test keeps exact 0.25 + 0.55 + 0.20 split
+        const stdAlloc = resolveAuditWeightAllocation(['doc-audit', 'dynamic-audit'])
+        expect(stdAlloc.hasRuntimeTestSlot).toBe(false)
+        expect(stdAlloc.coreEach).toBeCloseTo(0.1375, 6)
+        expect(stdAlloc.weightForProfileSlug('doc-audit')).toBeCloseTo(0.1, 6)
+        expect(stdAlloc.weightForProfileSlug('dynamic-audit')).toBeCloseTo(0.1, 6)
+
+        // Profile with dynamic-test promotes it to 0.20, Big Four 0.10 each, remaining 0.15 / (N - 1)
+        const rtProfile = ['doc-audit', 'dynamic-audit', 'dynamic-test']
+        const rtAlloc = resolveAuditWeightAllocation(rtProfile)
+        expect(rtAlloc.hasRuntimeTestSlot).toBe(true)
+        expect(rtAlloc.coreEach).toBeCloseTo(0.1, 6)
+        expect(rtAlloc.weightForProfileSlug('dynamic-test')).toBeCloseTo(0.2, 6)
+        expect(rtAlloc.weightForProfileSlug('doc-audit')).toBeCloseTo(0.075, 6)
+        expect(rtAlloc.weightForProfileSlug('dynamic-audit')).toBeCloseTo(0.075, 6)
+
+        // Edge case: dynamic-test alone absorbs the full 0.35 non-core budget
+        const soloAlloc = resolveAuditWeightAllocation(['dynamic-test'])
+        expect(soloAlloc.coreEach).toBeCloseTo(0.1, 6)
+        expect(soloAlloc.weightForProfileSlug('dynamic-test')).toBeCloseTo(0.35, 6)
+
+        // Domain path isolation: README.md does not decay dynamic-test; tool code does
+        expect(isDomainRelevantTouch('dynamic-test', ['*'], 'README.md', false)).toBe(false)
+        expect(isDomainRelevantTouch('dynamic-test', ['*'], 'src/handlers/tools/foo.ts', false)).toBe(true)
+        expect(isDomainRelevantTouch('dynamic-test', ['*'], 'src/cli/index.ts', false)).toBe(true)
+        expect(isDomainRelevantTouch('fuzz-test', ['*'], 'test-server/usability/test-core.md', false)).toBe(true)
+        expect(isDomainRelevantTouch('fuzz-test', ['*'], 'README.md', false)).toBe(false)
+
+        // Full convergence in Git mode reaches 1.00 with exact per-kind weights
+        const sha = 'a'.repeat(40)
+        const mkRun = (id: number, auditKind: string, tier: 'core' | 'supplementary' | 'domain') => ({
+            id,
+            workspaceId: 'test-ws',
+            projectNumber: 1,
+            auditKind,
+            tier,
+            scopePaths: ['*'],
+            headSha: sha,
+            passCount: 2,
+            outcome: 'converged' as const,
+            openCounts: { critical: 0, high: 0, moderate: 0, low: 0 },
+            fixedCounts: null,
+            entryId: null,
+            model: null,
+            auditedAt: '2026-12-19T00:00:00.000Z',
+        })
+        const runs = [
+            mkRun(1, 'code-quality', 'core'),
+            mkRun(2, 'comments', 'core'),
+            mkRun(3, 'performance', 'core'),
+            mkRun(4, 'security', 'core'),
+            mkRun(5, 'doc-audit', 'supplementary'),
+            mkRun(6, 'dynamic-audit', 'domain'),
+            mkRun(7, 'dynamic-test', 'domain'),
+        ]
+        const tree = new Set(['src/handlers/tools/foo.ts', 'README.md'])
+        const snapshot: GitAncestrySnapshot = {
+            headSha: sha,
+            commits: [{ sha, nonSemantic: false, isFilesTruncated: false, files: [] }],
+            headTreeFiles: tree,
+            treeBySha: new Map([[sha, tree]]),
+        }
+        const gitEval = evaluateGitAuditTrust({ runs, snapshot, configuredProfile: rtProfile })
+        expect(gitEval.trustScore).toBe(1)
+        expect(gitEval.coreScore).toBeCloseTo(0.4, 4)
+        expect(gitEval.supplementaryScore).toBeCloseTo(0.35, 4)
+        expect(gitEval.byAuditKind['code-quality']?.weight).toBe(0.1)
+        expect(gitEval.byAuditKind['dynamic-test']?.weight).toBe(0.2)
+        expect(gitEval.byAuditKind['doc-audit']?.weight).toBe(0.075)
+        expect(gitEval.byAuditKind['dynamic-audit']?.weight).toBe(0.075)
+
+        // DB-only parity matches Git mode weights
+        const dbEval = evaluateDbOnlyAuditTrust(runs, rtProfile)
+        expect(dbEval.byAuditKind['code-quality']?.weight).toBe(0.1)
+        expect(dbEval.byAuditKind['dynamic-test']?.weight).toBe(0.2)
+        expect(dbEval.byAuditKind['doc-audit']?.weight).toBe(0.075)
+        expect(dbEval.byAuditKind['dynamic-audit']?.weight).toBe(0.075)
+        expect(dbEval.byAuditKind['dynamic-test']?.tier).toBe('domain')
     })
 })

@@ -123,7 +123,7 @@ Follow these steps sequentially to classify and onboard an audit kind into audit
 2. **Slug & Tier Classification**:
    - Slugs must match \`/^[a-z][a-z0-9-]{1,63}$/\`.
    - **Big Four Core** (${coreList}): **No registry change** — call \`record_audit_run\` directly. Core slugs must **never** appear in \`audit_profile\` or \`audit_matchers\`.
-   - **Built-in Domain** (${domainList}): Supported out of the box when listed in \`audit_profile\` (default supplementary profile when omitted: ${defaultProfile}).
+   - **Built-in Domain** (${domainList}): Supported out of the box when listed in \`audit_profile\` (default supplementary profile when omitted: ${defaultProfile}; adding \`'dynamic-test'\` enables the first-class \`0.20\` live runtime testing slot [\`0.25 + 0.20 + 0.40 Big4 + 0.15 supp\`], while opt-in \`'fuzz-test'\` is excluded by default).
    - **Custom Supplementary**: Any other valid slug added to \`audit_profile\` with repo-relative path prefixes in \`audit_matchers\`.
 3. **Verify Real Paths & Matching Semantics**:
    - Inspect the target repository on disk to confirm every proposed \`audit_matchers\` prefix exists.

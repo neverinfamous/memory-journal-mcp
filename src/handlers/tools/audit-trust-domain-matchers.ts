@@ -7,6 +7,7 @@ import type { GitAncestrySnapshot } from './audit-trust-git.js'
 import {
     BIG_FOUR_CORE_AUDIT_SET,
     DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
+    resolveAuditWeightAllocation,
 } from './audit-trust-paths.js'
 import type { PrecomputedSuppScore } from './audit-trust-summary.js'
 import {
@@ -201,6 +202,20 @@ const DOMAIN_PATH_MATCHERS: Record<string, (p: string) => boolean> = {
         p.startsWith('src/codemode/') ||
         p.startsWith('src/filtering/') ||
         p.startsWith('test-server/'),
+    'dynamic-test': (p) =>
+        p.startsWith('src/handlers/tools/') ||
+        p.startsWith('src/codemode/') ||
+        p.startsWith('src/filtering/') ||
+        p.startsWith('src/server/') ||
+        p.startsWith('src/database/') ||
+        p.startsWith('src/cli/') ||
+        p.startsWith('test-server/'),
+    'fuzz-test': (p) =>
+        p.startsWith('src/handlers/tools/') ||
+        p.startsWith('src/codemode/') ||
+        p.startsWith('src/filtering/') ||
+        p.startsWith('test-server/usability/') ||
+        p.startsWith('usability/'),
     'observability-audit': (p) =>
         p.startsWith('src/observability/') ||
         p.startsWith('src/audit/') ||
@@ -392,8 +407,9 @@ export function precomputeSupplementaryScores(
     index: AncestryIndex,
     auditMatchers?: Readonly<Record<string, readonly string[]>>
 ): PrecomputedSuppScore[] {
-    const suppWeight = 0.2 / profile.length
+    const weightAlloc = resolveAuditWeightAllocation(profile)
     return profile.map((slug) => {
+        const slugWeight = weightAlloc.weightForProfileSlug(slug)
         const rawCandidates = byKind.get(slug) ?? []
         let maxWildcardRunIdx = 0
         let wildcardValidCount = 0
@@ -455,10 +471,10 @@ export function precomputeSupplementaryScores(
                 outcomeWeight,
                 commitsSince: evalRes.commitsSince,
                 freshness: evalRes.freshness,
-                earned: crit ? 0 : suppWeight * outcomeWeight * evalRes.freshness,
+                earned: crit ? 0 : slugWeight * outcomeWeight * evalRes.freshness,
                 criticalBlocker: crit,
             }
         })
-        return { slug, weight: suppWeight, runs: rawCandidates, candidates }
+        return { slug, weight: slugWeight, runs: rawCandidates, candidates }
     })
 }

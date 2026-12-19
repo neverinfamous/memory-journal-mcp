@@ -107,11 +107,12 @@ export function buildDbOnlyAuditTrustSummary(params: {
     baselineScore: number
     coreEachWeight: number
     suppTotalWeight: number
+    weightForSlug?: (slug: string) => number
     computeOutcomeWeightFn: OutcomeWeightFn
 }): AuditTrustEvaluation {
-    const { profile, byKind, baselineScore, coreEachWeight, suppTotalWeight, computeOutcomeWeightFn } =
+    const { profile, byKind, baselineScore, coreEachWeight, suppTotalWeight, weightForSlug, computeOutcomeWeightFn } =
         params
-    const suppWeight = suppTotalWeight / profile.length
+    const defaultSuppWeight = suppTotalWeight / profile.length
     const byAuditKind = createNullProtoRecord<AuditKindEvaluation>()
     let criticalBlocker = false
 
@@ -145,7 +146,8 @@ export function buildDbOnlyAuditTrustSummary(params: {
     }
     for (const slug of profile) {
         const cands = byKind.get(slug) ?? []
-        populateRow(slug, cands[0]?.tier ?? defaultTierForSlug(slug), suppWeight, cands)
+        const slugWeight = weightForSlug !== undefined ? weightForSlug(slug) : defaultSuppWeight
+        populateRow(slug, cands[0]?.tier ?? defaultTierForSlug(slug), slugWeight, cands)
     }
     return {
         mode: 'db_only',

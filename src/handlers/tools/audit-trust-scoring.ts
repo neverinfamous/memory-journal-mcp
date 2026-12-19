@@ -27,7 +27,18 @@ import {
     scoreSuppSlotsForFile,
     walkTrackedPathAndTouches,
 } from './audit-trust-domain-matchers.js'
-import { BIG_FOUR_CORE_AUDITS } from './audit-trust-paths.js'
+import {
+    BASELINE_TRUST_SCORE,
+    BIG_FOUR_CORE_AUDITS,
+    CORE_AUDIT_EACH_WEIGHT,
+    CORE_AUDIT_TOTAL_WEIGHT,
+    CORE_AUDIT_WITH_RUNTIME_TOTAL_WEIGHT,
+    RUNTIME_DYNAMIC_TEST_AUDIT,
+    RUNTIME_TEST_WEIGHT,
+    SUPPLEMENTARY_TOTAL_WEIGHT,
+    SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT,
+    resolveAuditWeightAllocation,
+} from './audit-trust-paths.js'
 import {
     buildAncestryIndex,
     buildByAuditKindSummary,
@@ -41,10 +52,19 @@ import {
 
 export {
     AUDIT_ANCESTRY_COMMIT_WINDOW,
+    BASELINE_TRUST_SCORE,
+    CORE_AUDIT_EACH_WEIGHT,
+    CORE_AUDIT_TOTAL_WEIGHT,
+    CORE_AUDIT_WITH_RUNTIME_TOTAL_WEIGHT,
+    RUNTIME_DYNAMIC_TEST_AUDIT,
+    RUNTIME_TEST_WEIGHT,
+    SUPPLEMENTARY_TOTAL_WEIGHT,
+    SUPPLEMENTARY_WITH_RUNTIME_TOTAL_WEIGHT,
     buildGitAncestrySnapshotAsync,
     computeOutcomeWeight,
     freshnessFromSemanticCommits,
     isDomainRelevantTouch,
+    resolveAuditWeightAllocation,
     resolveEffectiveAuditProfile,
     runCoversFilePath,
     scopePathCoversFile,
@@ -54,11 +74,6 @@ export {
     type AuditTrustEvaluation,
     type GitAncestrySnapshot,
 }
-
-export const BASELINE_TRUST_SCORE = 0.25
-export const CORE_AUDIT_TOTAL_WEIGHT = 0.55
-export const CORE_AUDIT_EACH_WEIGHT = CORE_AUDIT_TOTAL_WEIGHT / 4
-export const SUPPLEMENTARY_TOTAL_WEIGHT = 0.2
 
 function round2(val: number): number {
     return Math.round(val * 100) / 100
@@ -147,12 +162,15 @@ export function evaluateDbOnlyAuditTrust(
     runs: readonly AuditRunRecord[],
     configuredProfile?: readonly string[]
 ): AuditTrustEvaluation {
+    const profile = resolveEffectiveAuditProfile(configuredProfile)
+    const alloc = resolveAuditWeightAllocation(profile)
     return buildDbOnlyAuditTrustSummary({
-        profile: resolveEffectiveAuditProfile(configuredProfile),
+        profile,
         byKind: groupRunsByKind(runs),
         baselineScore: BASELINE_TRUST_SCORE,
-        coreEachWeight: CORE_AUDIT_EACH_WEIGHT,
-        suppTotalWeight: SUPPLEMENTARY_TOTAL_WEIGHT,
+        coreEachWeight: alloc.coreEach,
+        suppTotalWeight: alloc.otherSuppTotal,
+        weightForSlug: alloc.weightForProfileSlug,
         computeOutcomeWeightFn: computeOutcomeWeight,
     })
 }
@@ -167,7 +185,8 @@ function scoreSingleFile(
     pendingSet: ReadonlySet<string>,
     index: AncestryIndex,
     coreStats: ReadonlyMap<string, CoreKindStatsAccumulator>,
-    suppStats: ReadonlyMap<string, CoreKindStatsAccumulator>
+    suppStats: ReadonlyMap<string, CoreKindStatsAccumulator>,
+    coreEachWeight: number
 ): { coreEarned: number; suppEarned: number; total: number; critical: boolean; drifted: boolean } {
     const suppRes = scoreSuppSlotsForFile(filePath, suppScores, snapshot, pendingSet, index, suppStats)
     let critical = suppRes.critical
@@ -205,7 +224,7 @@ function scoreSingleFile(
             )
             if (!ev.matched) continue
             matchedCoveringRun = true
-            const earned = CORE_AUDIT_EACH_WEIGHT * pc.outcomeWeight * ev.freshness
+            const earned = coreEachWeight * pc.outcomeWeight * ev.freshness
             const isCrit = ev.criticalBlocker || pc.criticalBlocker
             if (isCrit) critical = true
             if (ev.commitsSince > 0) drifted = true
@@ -302,6 +321,7 @@ function accumulateFileAuditScores(params: {
     index: AncestryIndex
     coreStats: ReadonlyMap<string, CoreKindStatsAccumulator>
     suppStats: ReadonlyMap<string, CoreKindStatsAccumulator>
+    coreEachWeight: number
     includeFileScores: boolean
     hasQueryFilter: boolean
 }): {
@@ -312,7 +332,7 @@ function accumulateFileAuditScores(params: {
     driftedFiles: string[]
     fileScores: { path: string; trust_score: number; critical_blocker: boolean }[]
 } {
-    const { targetFiles, runs, byKind, suppScores, snapshot, pendingSet, index, coreStats, suppStats, includeFileScores, hasQueryFilter } = params
+    const { targetFiles, runs, byKind, suppScores, snapshot, pendingSet, index, coreStats, suppStats, coreEachWeight, includeFileScores, hasQueryFilter } = params
     let coreSum = 0
     let suppSum = 0
     let totalSum = 0
@@ -339,7 +359,8 @@ function accumulateFileAuditScores(params: {
                 pendingSet,
                 index,
                 coreStats,
-                suppStats
+                suppStats,
+                coreEachWeight
             )
             if (res.critical) anyCritical = true
             if (res.drifted) driftedFiles.push(fp)
@@ -379,6 +400,7 @@ export function evaluateGitAuditTrust(options: {
     includeFileScores?: boolean
 }): AuditTrustEvaluation {
     const profile = resolveEffectiveAuditProfile(options.configuredProfile)
+    const alloc = resolveAuditWeightAllocation(profile)
     const byKind = groupRunsByKind(options.runs)
     const pendingList = options.pendingModifiedPaths ?? []
     const pendingSet = new Set(pendingList)
@@ -406,6 +428,7 @@ export function evaluateGitAuditTrust(options: {
             index,
             coreStats,
             suppStats,
+            coreEachWeight: alloc.coreEach,
             includeFileScores: options.includeFileScores === true,
             hasQueryFilter: options.queryPaths !== undefined && options.queryPaths.length > 0,
         })
@@ -432,7 +455,7 @@ export function evaluateGitAuditTrust(options: {
             suppScores,
             snapshot: options.snapshot,
             pendingSet,
-            coreEachWeight: CORE_AUDIT_EACH_WEIGHT,
+            coreEachWeight: alloc.coreEach,
             evaluateCoreFn: evaluateCoreRunForFile,
             computeOutcomeWeightFn: computeOutcomeWeight,
             index,
