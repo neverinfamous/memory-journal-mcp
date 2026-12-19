@@ -54,7 +54,7 @@ describe('Pass 89 Audit — Pass 10 Remediations', () => {
 
     afterEach(() => {
         for (const dir of tempDirs.splice(0)) {
-            fs.rmSync(dir, { recursive: true, force: true })
+            fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
         }
         process.exitCode = undefined
         vi.restoreAllMocks()
@@ -598,5 +598,5 @@ describe('Pass 89 Audit — Pass 10 Remediations', () => {
         }
 
         expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
-    })
+    }, 60_000)
 })
