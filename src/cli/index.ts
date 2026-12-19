@@ -33,7 +33,8 @@ addServerOptions(serveCmd)
 serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.serverOptionsSchema), async (argsArray: string[], options: ReturnType<typeof cliSchemas.serverOptionsSchema.parse>, cmd: Command) => {
     if (Array.isArray(argsArray) && argsArray.length > 0 && typeof argsArray[0] === 'string') {
         process.stderr.write(`🛠️ AUTONOMOUS HEALING: The 'serve' command does not take arguments. You passed: ${formatCliError(argsArray.join(' '))}. If you are trying to search or run prompts, use the MCP client or the 'search' CLI command.\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
     }
     if (program.opts<{ json?: unknown }>().json === true) {
         const hasServeFlags = Object.keys(options).some((k) => k !== 'json' && cmd.getOptionValueSource(k) === 'cli');
@@ -42,7 +43,8 @@ serveCmd.action(withValidation(() => import('./schemas.js').then((m) => m.server
             return;
         }
         process.stderr.write(`${colorizeStderrError('Error:')} --json is only supported with --help on 'serve', not when starting the server.\n`);
-        process.exit(1);
+        process.exitCode = 1;
+        return;
     }
     const { serveAction } = await import('./commands/serve.js');
     await serveAction(options, cmd);

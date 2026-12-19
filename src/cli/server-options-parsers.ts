@@ -236,7 +236,11 @@ export function parseAllowedIoRootsOption(
             if (raw.trim().startsWith('[')) {
                 parsed = JSON.parse(raw)
             } else {
-                parsed = raw.split(',').map((s) => s.trim()).filter(Boolean)
+                const items = raw.split(',').map((s) => s.trim()).filter(Boolean)
+                if (items.length === 0) {
+                    throw new Error('Must contain at least one absolute path')
+                }
+                parsed = items
             }
         }
         if (Array.isArray(parsed)) {

@@ -307,9 +307,14 @@ export function extractCommitForwardArgs(
     fallbackArgs: readonly string[]
 ): string[] {
     const valueFlags = new Set<string>()
+    const optionalFlags = new Set<string>()
     addCommandValueFlags(program, valueFlags)
+    addCommandOptionalValueFlags(program, optionalFlags)
     const defaultSub = getDefaultSubcommand(program)
-    if (defaultSub !== undefined) addCommandValueFlags(defaultSub, valueFlags)
+    if (defaultSub !== undefined) {
+        addCommandValueFlags(defaultSub, valueFlags)
+        addCommandOptionalValueFlags(defaultSub, optionalFlags)
+    }
     let expectValue = false
     for (let i = 0; i < rawTail.length; i++) {
         const token = rawTail[i]
@@ -320,10 +325,15 @@ export function extractCommitForwardArgs(
         }
         if (token === '--') break
         if (token === 'commit') return rawTail.slice(i + 1)
+        const nextTok = rawTail[i + 1]
         if (token.startsWith('--') && !token.includes('=')) {
-            expectValue = valueFlags.has(token.replace(/_/g, '-'))
+            const norm = token.replace(/_/g, '-')
+            if (valueFlags.has(norm)) {
+                expectValue = nextTokenConsumedAsFlagValue(nextTok, optionalFlags.has(norm))
+            }
         } else if (shortClusterExpectsValue(token, valueFlags)) {
-            expectValue = true
+            const lastShort = `-${token.slice(-1)}`
+            expectValue = nextTokenConsumedAsFlagValue(nextTok, optionalFlags.has(lastShort))
         }
     }
     return [...fallbackArgs]
