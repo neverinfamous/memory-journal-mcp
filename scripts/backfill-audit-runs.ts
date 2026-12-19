@@ -247,6 +247,12 @@ async function batchVerifyRepoShasAsync(
             }
             resolve(out)
         })
+        child.stdin.on('error', () => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            failAll()
+        })
         child.stdin.end(validItems.map((item) => `${item.rawSha}^{commit}\n`).join(''))
     })
 }

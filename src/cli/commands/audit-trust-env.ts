@@ -165,6 +165,27 @@ function destroyReadableStream(stream: NodeJS.ReadableStream): void {
     }
 }
 
+function attachBoundedStdinListeners(
+    stream: NodeJS.ReadableStream,
+    handlers: {
+        onData: (chunk: Buffer | string) => void
+        onEnd: () => void
+        onError: (err: unknown) => void
+        onClose: () => void
+    }
+): () => void {
+    stream.on('data', handlers.onData)
+    stream.on('end', handlers.onEnd)
+    stream.on('error', handlers.onError)
+    stream.on('close', handlers.onClose)
+    return () => {
+        stream.removeListener('data', handlers.onData)
+        stream.removeListener('end', handlers.onEnd)
+        stream.removeListener('error', handlers.onError)
+        stream.removeListener('close', handlers.onClose)
+    }
+}
+
 export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<string> {
     const stream: NodeJS.ReadableStream = options?.stream ?? process.stdin
     const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_STDIN_IDLE_TIMEOUT_MS
@@ -177,6 +198,7 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
         let settled = false
         let idleTimer: ReturnType<typeof setTimeout> | undefined
         let totalTimer: ReturnType<typeof setTimeout> | undefined
+        const detachRef: { fn?: () => void } = {}
 
         const cleanup = (): void => {
             if (idleTimer !== undefined) {
@@ -187,9 +209,7 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
                 clearTimeout(totalTimer)
                 totalTimer = undefined
             }
-            stream.removeListener('data', onData)
-            stream.removeListener('end', onEnd)
-            stream.removeListener('error', onError)
+            detachRef.fn?.()
         }
 
         const fail = (err: Error): void => {
@@ -225,12 +245,15 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
             if (settled) return
             settled = true
             cleanup()
-            const text = Buffer.concat(chunks).toString('utf-8').replace(/^\uFEFF/, '')
-            resolve(text)
+            resolve(Buffer.concat(chunks).toString('utf-8').replace(/^\uFEFF/, ''))
         }
 
         const onError = (err: unknown): void => {
             fail(err instanceof Error ? err : new Error(String(err)))
+        }
+
+        const onClose = (): void => {
+            if (!settled) fail(new Error('stdin closed prematurely before end'))
         }
 
         totalTimer = setTimeout(() => {
@@ -238,9 +261,6 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
         }, totalTimeoutMs)
         totalTimer.unref()
         resetIdleTimer()
-
-        stream.on('data', onData)
-        stream.on('end', onEnd)
-        stream.on('error', onError)
+        detachRef.fn = attachBoundedStdinListeners(stream, { onData, onEnd, onError, onClose })
     })
 }

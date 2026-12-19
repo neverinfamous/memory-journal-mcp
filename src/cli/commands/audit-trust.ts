@@ -384,5 +384,16 @@ const cliMode = directCliMode()
 if (cliMode === 'probe') {
     void runStdinJsonCli()
 } else if (cliMode === 'record') {
-    void import('./audit-trust-record.js').then((m) => m.runRecordStdinJsonCli())
+    void import('./audit-trust-record.js')
+        .then((m) => m.runRecordStdinJsonCli())
+        .catch((err: unknown) => {
+            process.stdout.write(
+                `${JSON.stringify({
+                    success: false,
+                    error: err instanceof Error ? err.message : String(err),
+                    code: 'INTERNAL_ERROR',
+                })}\n`
+            )
+            process.exitCode = 1
+        })
 }

@@ -186,6 +186,36 @@ function rejectForbiddenRawAuditMatcherKey(params: unknown): Record<string, unkn
     )
 }
 
+function checkRegisterProjectConflicts(
+    cleanName: string,
+    coercedNum: number | undefined,
+    regs: ReturnType<typeof resolveMutatingProjectRegistries>,
+    context: ToolContext
+): Record<string, unknown> | undefined {
+    const keyConflict = findCaseInsensitiveKeyConflict(regs.visibleMerged, cleanName, cleanName)
+    if (keyConflict !== undefined) {
+        return projectConflictError(`Project '${keyConflict}' already exists (conflicts with '${cleanName}').`)
+    }
+    if (coercedNum !== undefined) {
+        const numConflict = findProjectNumberConflict(regs.visibleMerged, coercedNum, [cleanName])
+        if (numConflict !== undefined) {
+            return projectConflictError(
+                `Project number ${String(coercedNum)} is already assigned to project '${numConflict}'.`
+            )
+        }
+    }
+    return (
+        checkManagerHiddenNetworkConflict(
+            context.config?.runtime?.configManager,
+            cleanName,
+            coercedNum,
+            regs.isNetwork
+        ) ??
+        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenMerged, regs.isNetwork) ??
+        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenDiskRegistry, regs.isNetwork)
+    )
+}
+
 function handleRegisterProject(
     params: unknown,
     context: ToolContext,
@@ -213,28 +243,8 @@ function handleRegisterProject(
 
     const regs = resolveMutatingProjectRegistries(context)
     const coercedNum = coerceRegistryProjectNumber(parsed.project_number)
-    const keyConflict = findCaseInsensitiveKeyConflict(regs.visibleMerged, cleanName, cleanName)
-    if (keyConflict !== undefined) {
-        return projectConflictError(`Project '${keyConflict}' already exists (conflicts with '${cleanName}').`)
-    }
-    if (coercedNum !== undefined) {
-        const numConflict = findProjectNumberConflict(regs.visibleMerged, coercedNum, [cleanName])
-        if (numConflict !== undefined) {
-            return projectConflictError(
-                `Project number ${String(coercedNum)} is already assigned to project '${numConflict}'.`
-            )
-        }
-    }
-    const hiddenErr =
-        checkManagerHiddenNetworkConflict(
-            context.config?.runtime?.configManager,
-            cleanName,
-            coercedNum,
-            regs.isNetwork
-        ) ??
-        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenMerged, regs.isNetwork) ??
-        checkHiddenNetworkConflict(cleanName, coercedNum, regs.hiddenDiskRegistry, regs.isNetwork)
-    if (hiddenErr !== undefined) return hiddenErr
+    const conflictErr = checkRegisterProjectConflicts(cleanName, coercedNum, regs, context)
+    if (conflictErr !== undefined) return conflictErr
 
     const { projectRef, keyChange } = buildRegisteredProjectMutation({
         cleanName,

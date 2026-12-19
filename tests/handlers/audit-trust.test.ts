@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import * as crypto from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getRequiredScope } from '../../src/auth/scope-map.js'
+import { readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } from '../../src/filtering/tool-filter.js'
 import {
@@ -692,5 +694,17 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(() =>
             assertMonotonicOutcomeCounts('converged', 1, { critical: 0, high: 0, moderate: 0, low: 0 })
         ).toThrow("use outcome: 'passed'")
+    })
+
+    it('rejects readBoundedStdin when stream closes prematurely without end or error', async () => {
+        const emitter = new EventEmitter()
+        const promise = readBoundedStdin({
+            stream: emitter as unknown as NodeJS.ReadableStream,
+            idleTimeoutMs: 5_000,
+            totalTimeoutMs: 5_000,
+        })
+        emitter.emit('data', Buffer.from('{"cwd":"', 'utf-8'))
+        emitter.emit('close')
+        await expect(promise).rejects.toThrow('stdin closed prematurely before end')
     })
 })

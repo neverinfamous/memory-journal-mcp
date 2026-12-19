@@ -273,7 +273,7 @@ async function executeGetAuditTrust(
         let snapshot: Awaited<ReturnType<typeof buildGitAncestrySnapshotAsync>> | null = null
         if (gitCwd !== null) {
             try {
-                snapshot = await buildGitAncestrySnapshotAsync(gitCwd, runs)
+                snapshot = await buildGitAncestrySnapshotAsync(gitCwd, runs, undefined, queryPaths)
             } catch {
                 snapshot = null
             }
