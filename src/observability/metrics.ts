@@ -87,10 +87,12 @@ function normalizeResourceUri(uri: string): string {
     return uri.slice(0, cutIdx)
 }
 
-interface InternalToolMetrics {
-    callCount: number; errorCount: number; totalDurationMs: number; totalInputTokens: number; totalOutputTokens: number; lastCalledAtMs: number | null
+export interface ToolCounters {
+    callCount: number; errorCount: number; totalDurationMs: number; totalInputTokens: number; totalOutputTokens: number
 }
-interface InternalResourceMetrics { readCount: number; errorCount: number; lastReadAtMs: number | null }
+export interface ResourceCounters { readCount: number; errorCount: number }
+interface InternalToolMetrics extends ToolCounters { lastCalledAtMs: number | null }
+interface InternalResourceMetrics extends ResourceCounters { lastReadAtMs: number | null }
 
 const toIsoOrNull = (ms: number | null): string | null => (ms !== null ? new Date(ms).toISOString() : null)
 const toToolMetrics = (m: InternalToolMetrics): ToolMetrics => ({
@@ -222,15 +224,18 @@ export class MetricsAccumulator {
     }
 
     forEachToolMetric(cb: (toolName: string, data: ToolMetrics) => void): void {
-        this.toolData.forEach((data, toolName) => {
-            cb(toolName, toToolMetrics(data))
-        })
+        this.toolData.forEach((data, toolName) => { cb(toolName, toToolMetrics(data)) })
     }
-
+    /** Zero-allocation read-only counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
+    forEachToolCounters(cb: (toolName: string, data: Readonly<ToolCounters>) => void): void {
+        this.toolData.forEach((data, toolName) => { cb(toolName, data) })
+    }
     forEachResourceMetric(cb: (uri: string, data: ResourceMetrics) => void): void {
-        this.resourceData.forEach((data, uri) => {
-            cb(uri, toResourceMetrics(data))
-        })
+        this.resourceData.forEach((data, uri) => { cb(uri, toResourceMetrics(data)) })
+    }
+    /** Zero-allocation read-only counter iteration for Prometheus scrapes (omits ISO timestamp formatting). */
+    forEachResourceCounters(cb: (uri: string, data: Readonly<ResourceCounters>) => void): void {
+        this.resourceData.forEach((data, uri) => { cb(uri, data) })
     }
 
     forEachUserCount(cb: (user: string, count: number) => void): void {

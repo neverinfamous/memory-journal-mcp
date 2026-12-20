@@ -380,6 +380,7 @@ export interface IDatabaseAdapter
     /** Team DB only: team entry ID -> origin personal ID for mirrored rows (migration 020). */
     getMirrorOrigins?(entryIds: number[]): Map<number, number>
     listTags(workspaceId?: string, projectNumber?: number): Tag[]
+    countTags?(workspaceId?: string, projectNumber?: number): number
     mergeTags(
         sourceTag: string,
         targetTag: string,

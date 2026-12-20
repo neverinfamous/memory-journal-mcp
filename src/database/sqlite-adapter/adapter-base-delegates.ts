@@ -187,6 +187,10 @@ export class AdapterBaseDelegates {
         return this.tagsMgr.listTags(workspaceId, projectNumber)
     }
 
+    countTags(workspaceId?: string, projectNumber?: number): number {
+        return this.tagsMgr.countTags(workspaceId, projectNumber)
+    }
+
     mergeTags(
         sourceTag: string,
         targetTag: string,

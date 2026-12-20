@@ -119,9 +119,12 @@ export function buildStatsSnippet(
         const causalMetricsText = formatRelationshipTypes(stats)
         const entryTypesText = formatTopEntryTypes(stats)
 
-        const allTags =
-            typeof db.listTags === 'function' ? db.listTags(workspaceId, projectNumber) : []
-        const totalTags = allTags.length
+        const totalTags =
+            typeof db.countTags === 'function'
+                ? db.countTags(workspaceId, projectNumber)
+                : typeof db.listTags === 'function'
+                  ? db.listTags(workspaceId, projectNumber).length
+                  : 0
 
         statsSnippet = `**Global Database Health & Relationship Graph Metrics:**
 - Total Entries: ${String(totalEntries)}

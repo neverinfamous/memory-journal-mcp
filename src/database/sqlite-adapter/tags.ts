@@ -131,12 +131,14 @@ export class TagsManager {
         return tagMap
     }
 
-    listTags(workspaceId?: string, projectNumber?: number): Tag[] {
+    private buildTagScopeClause(
+        workspaceId?: string,
+        projectNumber?: number
+    ): { filters: string[]; params: unknown[] } | null {
         const wsId = effectiveWorkspace(workspaceId)
         if (projectNumber !== undefined && (!Number.isSafeInteger(projectNumber) || projectNumber <= 0)) {
-            return []
+            return null
         }
-        const scopedProject = projectNumber
         let hasDeletedAt = hasDeletedAtCache.get(this.db)
         if (hasDeletedAt === undefined) {
             hasDeletedAt =
@@ -153,22 +155,42 @@ export class TagsManager {
             filters.push('mj.workspace_id = ?')
             params.push(wsId)
         }
-        if (scopedProject !== undefined) {
+        if (projectNumber !== undefined) {
             filters.push('mj.project_number = ?')
-            params.push(scopedProject)
+            params.push(projectNumber)
         }
+        return { filters, params }
+    }
+
+    countTags(workspaceId?: string, projectNumber?: number): number {
+        const scope = this.buildTagScopeClause(workspaceId, projectNumber)
+        if (scope === null) return 0
+        const row = this.db
+            .prepare<unknown[], { cnt: number }>(
+                `SELECT COUNT(DISTINCT et.tag_id) AS cnt
+                 FROM entry_tags et
+                 JOIN memory_journal mj ON et.entry_id = mj.id
+                 WHERE ${scope.filters.join(' AND ')}`
+            )
+            .get(...scope.params)
+        return row?.cnt ?? 0
+    }
+
+    listTags(workspaceId?: string, projectNumber?: number): Tag[] {
+        const scope = this.buildTagScopeClause(workspaceId, projectNumber)
+        if (scope === null) return []
         const rows = this.db
             .prepare<unknown[], { id: number; name: string; usage_count: number }>(
                 `SELECT t.id, t.name, COUNT(et.entry_id) as usage_count
                  FROM tags t
                  JOIN entry_tags et ON t.id = et.tag_id
                  JOIN memory_journal mj ON et.entry_id = mj.id
-                 WHERE ${filters.join(' AND ')}
+                 WHERE ${scope.filters.join(' AND ')}
                  GROUP BY t.id, t.name
                  HAVING COUNT(et.entry_id) > 0
                  ORDER BY usage_count DESC, t.name ASC`
             )
-            .all(...params)
+            .all(...scope.params)
 
         return rows.map((r) => ({ id: r.id, name: r.name, usageCount: r.usage_count }))
     }

@@ -55,6 +55,41 @@ export interface PrefetchedGraphData {
     relationships: Map<number, Relationship[]>
 }
 
+function filterScopedCandidatesChunked(
+    teamDb: IDatabaseAdapter,
+    candidateIds: number[],
+    workspaceId: string,
+    projectNumber: number,
+    context: ToolContext | undefined,
+    remaining: number | undefined,
+    prefetched: PrefetchedGraphData
+): number[] {
+    if (candidateIds.length === 0) return []
+    const nextFrontier: number[] = []
+    const chunkSize =
+        remaining !== undefined ? Math.max(remaining, 32) : candidateIds.length
+    for (let i = 0; i < candidateIds.length; i += chunkSize) {
+        const chunk = candidateIds.slice(i, i + chunkSize)
+        const batchEntries =
+            typeof teamDb.getEntriesByIds === 'function'
+                ? teamDb.getEntriesByIds(chunk, workspaceId)
+                : null
+        for (const cid of chunk) {
+            const target = batchEntries
+                ? (batchEntries.get(cid) ?? null)
+                : teamDb.getEntryById(cid, workspaceId)
+            if (target) prefetched.entries.set(cid, target)
+            if (isInScopedGraphPartition(target, workspaceId, projectNumber, context)) {
+                nextFrontier.push(cid)
+                if (remaining !== undefined && nextFrontier.length >= remaining) {
+                    return nextFrontier
+                }
+            }
+        }
+    }
+    return nextFrontier
+}
+
 /** Breadth-first walk of relationships from `startId`, returning the start id plus neighbors up to `depth`. */
 function collectNeighborhood(
     teamDb: IDatabaseAdapter,
@@ -92,20 +127,21 @@ function collectNeighborhood(
             }
         }
         candidateIds.sort((a, b) => b - a)
-        let nextFrontier = candidateIds
-        if (typeof projectNumber === 'number' && candidateIds.length > 0) {
-            const batchEntries =
-                typeof teamDb.getEntriesByIds === 'function'
-                    ? teamDb.getEntriesByIds(candidateIds, workspaceId)
-                    : null
-            nextFrontier = candidateIds.filter((cid) => {
-                const target = batchEntries
-                    ? (batchEntries.get(cid) ?? null)
-                    : teamDb.getEntryById(cid, workspaceId)
-                if (target) prefetched.entries.set(cid, target)
-                return isInScopedGraphPartition(target, workspaceId, projectNumber, context)
-            })
-        }
+        const remaining = limit !== undefined ? Math.max(0, limit - entryIds.length) : undefined
+        const nextFrontier =
+            typeof projectNumber === 'number'
+                ? filterScopedCandidatesChunked(
+                      teamDb,
+                      candidateIds,
+                      workspaceId,
+                      projectNumber,
+                      context,
+                      remaining,
+                      prefetched
+                  )
+                : remaining !== undefined
+                  ? candidateIds.slice(0, remaining)
+                  : candidateIds
         frontier = nextFrontier
         entryIds.push(...nextFrontier)
         if (limit !== undefined && entryIds.length >= limit) break

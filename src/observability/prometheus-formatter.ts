@@ -81,7 +81,7 @@ function buildToolAndTokenBlocks(metrics: MetricsAccumulator): string[] {
     const errorsLines: string[] = []
     const avgLines: string[] = []
 
-    metrics.forEachToolMetric((toolName, toolData) => {
+    metrics.forEachToolCounters((toolName, toolData) => {
         const escapedTool = escapeLabelValue(toolName)
         callsLines.push(`mcp_tool_calls_by_name_total{tool="${escapedTool}"} ${String(toolData.callCount)}\n`)
         if (toolData.errorCount > 0) {
@@ -248,7 +248,7 @@ export function formatPrometheusMetrics(
     const includeUsers = options?.includeUserBreakdown !== false
 
     const resourceLines: string[] = []
-    metrics.forEachResourceMetric((uri, data) => {
+    metrics.forEachResourceCounters((uri, data) => {
         resourceLines.push(`mcp_resource_reads_total{resource="${escapeLabelValue(uri)}"} ${String(data.readCount)}\n`)
     })
 
