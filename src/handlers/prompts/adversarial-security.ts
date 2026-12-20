@@ -25,7 +25,9 @@ function buildSecurityAuditBody(ctx: AuditPromptBodyContext): string {
     return `# Adversarial Security Audit
 ${buildSharedAuditPreamble(ctx.target, 'file or module')}
 
-1. Run a multi-pass security audit. For focused/changed-file scopes (\`<= 20\` source files), audit directly without subagents. On large scopes, run baseline scans ${SHARED_BASELINE_SCAN_CONTRACT}, a worker/chunk-graph probe for bundled sandboxes (zero host-only or CJS \`__require\` shims), and an auth-surface probe (scope/RBAC maps, tool/route filters, \`openWorldHint\`) before spawning read-only subagents by trust boundary. Treat external inputs as untrusted.
+1. Run a multi-pass security audit treating external inputs as untrusted. For focused/changed-file scopes (\`<= 20\` source files), audit directly without subagents.
+   - *Large-scope baseline*: Run scans ${SHARED_BASELINE_SCAN_CONTRACT} before spawning read-only subagents by trust boundary.
+   - *Large-scope probes*: Run a worker/chunk-graph probe for bundled sandboxes (zero host-only or CJS \`__require\` shims) and an auth-surface probe (scope/RBAC maps, tool/route filters, \`openWorldHint\`).
 ${languageSection}
    ${buildSubagentProtocolGuidance('code')}
    - **Severity Calibration**:
