@@ -191,5 +191,7 @@ export function buildAuditCommitAndRunStep(
     stepNumber: number,
     auditKind: (typeof BIG_FOUR_CORE_AUDITS)[number]
 ): string {
-    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` (\`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, \`outcome: 'converged' | 'passed' | 'findings_open'\` [\`converged\` requires \`pass_count >= 2\` & \`0\` open; \`passed\` requires \`pass_count >= 1\` & \`0\` open; \`findings_open\` requires \`>= 1\` open], \`open_counts\`/\`fixed_counts\` \`{ critical, high, moderate, low }\`, \`entry_id?\`, \`model?\` as \`"<model>"\` or \`"<model> (<effort>)"\`).\n**Rule**: If no changes, do not commit.`
+    return `${String(stepNumber)}. Commit via the repo's commit helper when present (omit \`--confidence\` when validation passes). On registered \`(workspace_id, project_number)\`, call \`mj.git.recordAuditRun\` with \`audit_kind: '${auditKind}'\`, \`scope_paths\`, \`head_sha\`, \`pass_count\`, and \`entry_id?\`.
+   - *Outcome & counts*: \`outcome\` is \`'converged'\` (\`pass_count >= 2\` & \`0\` open), \`'passed'\` (\`pass_count >= 1\` & \`0\` open), or \`'findings_open'\` (\`>= 1\` open). Pass \`open_counts\`/\`fixed_counts\` as \`{ critical, high, moderate, low }\` and optional \`model\` as \`"<model>"\` or \`"<model> (<effort>)"\`.
+**Rule**: If no changes, do not commit.`
 }
