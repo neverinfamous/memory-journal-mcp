@@ -61,11 +61,19 @@ for (const file of mdFiles) {
 
 if (isCheckMode) {
     const drifted: string[] = []
+    const expectedNames = new Set(outputs.map((out) => out.name))
     for (const out of outputs) {
         const targetPath = resolve(instructionsDir, out.name)
         const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf-8') : undefined
         if (current !== out.content) {
             drifted.push(`src/constants/instructions/${out.name}`)
+        }
+    }
+    if (existsSync(instructionsDir)) {
+        for (const file of readdirSync(instructionsDir)) {
+            if (file.endsWith('.ts') && !expectedNames.has(file)) {
+                drifted.push(`src/constants/instructions/${file} (orphaned — no matching markdown source)`)
+            }
         }
     }
     if (drifted.length > 0) {
