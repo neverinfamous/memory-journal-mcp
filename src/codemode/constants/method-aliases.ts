@@ -460,5 +460,7 @@ Object.assign(METHOD_ALIASES, {
         trust: 'getAuditTrust',
         list_audit_runs: 'listAuditRuns',
         auditRuns: 'listAuditRuns',
+        get_audit_runs: 'listAuditRuns',
+        getAuditRuns: 'listAuditRuns',
     }),
 })

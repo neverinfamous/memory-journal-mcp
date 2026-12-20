@@ -202,7 +202,7 @@ Follow these 4 steps sequentially so agents receive both the live directory tree
 ## 4. Review & Commit Gate
 - **Interactive Sessions**: Present a concise summary of created/updated sections and await user review before committing.
 - **Pre-Authorized Scheduled Automations (\`CMS-08\`)**: Stage only the explicit code-map path (\`--add docs/code-map.md\`, never \`--add .\`) and commit locally without pushing.
-- **Closed-Loop Self-Improvement (\`CM1\`–\`CMn\`)**: If archetype detection or section constraints encountered friction, note concise portable improvement proposals (or \`None needed\`). ${buildClosedLoopApplySentence()}`
+- **Closed-Loop Self-Improvement (\`CM1\`–\`CMn\`)**: If archetype detection or section constraints encountered friction, note concise portable improvement proposals (or \`None needed\`). ${buildClosedLoopApplySentence({ proposalTags: '`CM*`', includeAuditRevision: false })}`
 }
 
 export function getMaintainCodeMapPromptDefinitions(): InternalPromptDef[] {

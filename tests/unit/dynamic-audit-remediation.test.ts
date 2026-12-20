@@ -208,6 +208,33 @@ describe('Dynamic Audit Remediation (2026-11-26)', () => {
             const briefing = listed.resources.find((r) => r.uri === 'memory://briefing')
             expect(help?._meta).toMatchObject({ ttlMs: 300_000, cacheScope: 'session' })
             expect(briefing?._meta).toMatchObject({ ttlMs: 0, cacheScope: 'none' })
+            const noCacheUris = [
+                'memory://repo-map',
+                'memory://briefing',
+                'memory://skills',
+                'memory://audit',
+                'memory://metrics/summary',
+                'memory://metrics/tokens',
+                'memory://metrics/resources',
+                'memory://metrics/system',
+                'memory://metrics/users',
+                'memory://metrics/latency',
+            ]
+            for (const uri of noCacheUris) {
+                const entry = listed.resources.find((r) => r.uri === uri)
+                expect(entry?._meta, `${uri} must disable client caching`).toMatchObject({
+                    ttlMs: 0,
+                    cacheScope: 'none',
+                })
+            }
+            const listedTemplates = await client.listResourceTemplates()
+            for (const tmpl of ['memory://repo-map/{+repo}', 'memory://briefing/{+repo}', 'memory://graph/{+repo}']) {
+                const entry = listedTemplates.resourceTemplates.find((t) => t.uriTemplate === tmpl)
+                expect(entry?._meta, `${tmpl} must disable client caching`).toMatchObject({
+                    ttlMs: 0,
+                    cacheScope: 'none',
+                })
+            }
         } finally {
             await Promise.all([client.close(), server.close()])
             db.close()

@@ -18,6 +18,7 @@ import {
 } from '../../src/handlers/prompts/adversarial-security.js'
 import { AUDIT_LANGUAGES } from '../../src/handlers/prompts/language-profiles/index.js'
 import { getPrompt } from '../../src/handlers/prompts/index.js'
+import { METHOD_ALIASES } from '../../src/codemode/constants/method-aliases.js'
 
 const REPO_SPECIFIC_SYMBOLS = [
     'FROZEN_SANDBOX_PROCESS_OBJECT',
@@ -230,6 +231,20 @@ describe('Portable multi-language adversarial audit prompts (Pass 158)', () => {
 
         expect(comments).not.toContain('scope/authz/mutation defects')
         expect(comments).not.toContain('storage scope-pairing backstops')
+        expect(perf).not.toContain('scope/authz/mutation')
+        expect(perf).not.toContain('--no-file-parallelism')
+        expect(perf).not.toContain('Object.isFrozen')
+
+        const codeMapRes = await getPrompt('maintain-code-map', { mode: 'refresh' }, mockDb)
+        const codeMapText = codeMapRes.messages[0]?.content.text ?? ''
+        expect(codeMapText).not.toContain('AUDIT_PROMPT_REVISION')
+        expect(codeMapText).toContain('`CM*`')
+
+        const onboardRes = await getPrompt('onboard-audit', { audit_kind: 'custom-audit' }, mockDb)
+        const onboardText = onboardRes.messages[0]?.content.text ?? ''
+        expect(onboardText).not.toContain('AUDIT_PROMPT_REVISION')
+        expect(METHOD_ALIASES['git']?.['getAuditRuns']).toBe('listAuditRuns')
+        expect(METHOD_ALIASES['git']?.['get_audit_runs']).toBe('listAuditRuns')
 
         const allNames = [
             'adversarial-plan-review',

@@ -23,7 +23,7 @@ import {
     validateAdversarialPromptScope,
 } from './adversarial-helpers.js'
 
-export const AUDIT_PROMPT_REVISION = '2026-12-19-audit-pass192'
+export const AUDIT_PROMPT_REVISION = '2026-12-19-audit-pass195'
 
 export interface SharedAuditPreambleOptions {
     label?: 'Target' | 'Topic'
@@ -170,8 +170,18 @@ export function buildClosedLoopProposalGuidance(
     return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Log blind spots, false-positive traps, or tooling friction and include a **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or \`None needed\`) for ${targetSurface} (100% repo-neutral failure classes only — NEVER append repo-specific symbol names, internal filenames, fix histories, machine-local paths, or host tool names; bump \`AUDIT_PROMPT_REVISION\` and prompt tests when applied). **Shift-Left Graduation First**: when enforceable mechanically (ESLint/Ruff/\`PSScriptAnalyzer\`/\`golangci-lint\`/\`govulncheck\`/\`cargo clippy\`/\`cargo-deny\`, \`PreToolUse\` hook, schema/type check, or invariant test), graduate it and prune prose instead of lengthening the prompt. Emit **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness invariants to \`AGENTS.md\` or the starter prompt.`
 }
 
-export function buildClosedLoopApplySentence(): string {
-    return 'At wrap-up, apply any user-approved `AP*`/`SP*` self-improvements (bumping `AUDIT_PROMPT_REVISION` and prompt tests, rebuilding/restarting the MCP server if prompt handlers changed) and approved starter prompt or companion skill updates.'
+export interface ClosedLoopApplyOptions {
+    proposalTags?: string
+    includeAuditRevision?: boolean
+}
+
+export function buildClosedLoopApplySentence(options?: ClosedLoopApplyOptions): string {
+    const proposalTags = options?.proposalTags ?? '`AP*`/`SP*`'
+    const includeAuditRevision = options?.includeAuditRevision ?? true
+    const revisionClause = includeAuditRevision
+        ? 'bumping `AUDIT_PROMPT_REVISION` and prompt tests, '
+        : 'updating prompt tests, '
+    return `At wrap-up, apply any user-approved ${proposalTags} self-improvements (${revisionClause}rebuilding/restarting the MCP server if prompt handlers changed) and approved starter prompt or companion skill updates.`
 }
 
 export function buildAuditCommitAndRunStep(

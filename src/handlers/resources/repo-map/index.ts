@@ -54,7 +54,6 @@ import {
     MAX_REPO_MAP_MAX_ENTRIES,
     MIN_REPO_MAP_DEPTH,
     MIN_REPO_MAP_MAX_ENTRIES,
-    SCAN_CACHE_TTL_MS,
     type RepoMapQueryOptions,
 } from './types.js'
 
@@ -423,8 +422,8 @@ export function getRepoMapResourceDefinitions(): InternalResourceDef[] {
         mimeType: 'text/markdown',
         icons: [ICON_BRIEFING],
         annotations: withCacheHints(
-            SCAN_CACHE_TTL_MS,
-            'session',
+            0,
+            'none',
             withPriority(0.85, ASSISTANT_FOCUSED)
         ),
         handler,
