@@ -155,6 +155,7 @@ describe('Prompt Handlers', () => {
             expect(result.messages.length).toBeGreaterThan(0)
             const text = (result.messages[0]?.content as { text: string }).text
             expect(text).toContain('"type": "<untrusted_remote_content')
+            expect(text).toContain('"timestamp": "<untrusted_remote_content')
         })
 
         it('should fence entryType in actions-failure-digest Sources JSON', async () => {
@@ -166,6 +167,7 @@ describe('Prompt Handlers', () => {
             const result = await getPrompt('actions-failure-digest', {}, db)
             const text = (result.messages[0]?.content as { text: string }).text
             expect(text).toContain('"type": "<untrusted_remote_content')
+            expect(text).toContain('"timestamp": "<untrusted_remote_content')
         })
 
         it('should return messages for team-session-summary prompt with team target', async () => {
@@ -271,8 +273,8 @@ describe('Prompt Handlers', () => {
             expect(fullText).toContain('rebuildInProgress')
             expect(fullText).toContain('background: true')
             expect(fullText).toContain('admin rebuild-index')
-            expect(fullText).toContain('omit raw historical file `anchors` and `auto_context`')
-            expect(fullText).toContain('mj.admin.updateEntry({ entry_id: id, anchors: [], auto_index: false })')
+            expect(fullText).toContain('Omit raw historical file `anchors` and `auto_context`')
+            expect(fullText).toContain('updateEntry({ entry_id: id, anchors: [], auto_index: false })')
             expect(fullText).toContain('max_content_chars >= 50')
             expect(fullText).toContain('cursor: res.next_cursor')
             expect(fullText).toContain("format: 'edges'")
@@ -307,7 +309,7 @@ describe('Prompt Handlers', () => {
             const supText = supRes.messages[0]?.content.text ?? ''
             expect(supText).toContain('CMS-04: REM Meta-Cognitive Supervisor')
             expect(supText).toContain('HIGH-VALUE CANDIDATE FOR RESTORE')
-            expect(supText).toContain('intentional duplicate or test deletions')
+            expect(supText).toContain('intentional duplicate/test deletions')
             expect(supText).toContain('omit `query` and filter by `tags`')
             expect(supText).toContain('DIRTY-TREE CONDITIONAL SINGLE-PASS VALIDATION GATE')
             expect(supText).toContain('mj.git.getAuditTrust({})')

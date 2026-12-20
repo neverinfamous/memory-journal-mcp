@@ -124,7 +124,7 @@ function formatPromptEntries(
             ): { id: number; type: string; timestamp: string; content: string } => ({
                 id: e.id,
                 type: sliceUntrustedInline(e.entryType, 64),
-                timestamp: e.timestamp,
+                timestamp: sliceUntrustedInline(e.timestamp, 64),
                 content: sliceUntrustedInline(e.content, 250, '...'),
             })
         )
