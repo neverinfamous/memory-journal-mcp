@@ -10,6 +10,7 @@ import type {
     AuditRunTier,
 } from '../../database/core/audit-runs-interfaces.js'
 import { ValidationError } from '../../types/errors.js'
+import { findCanonicalRegistryKey, type RegistryEntry } from '../../utils/workspace-registry-match.js'
 import { parseCanonicalNonNegativeInt } from '../../utils/safe-positive-int.js'
 import { createNullProtoRecord } from '../../utils/type-guards.js'
 
@@ -278,6 +279,39 @@ export function normalizeFindingCountsAliases(raw: Record<string, unknown>): Rec
     const omitted = new Set<string>()
     promoteAliasField(raw, out, 'moderate', 'medium', sameNonNegCount, omitted)
     return omitPromotedAliasKeys(out, omitted)
+}
+
+/**
+ * [INVARIANT] Prevents rogue/typo `audit_kind` slugs (e.g., `observability` instead of
+ * `observability-audit`) from polluting `audit_runs` as unattributed `supplementary` rows.
+ * Allows Big Four core audits, built-in `KNOWN_DOMAIN_AUDIT_SET` slugs, and any custom slug
+ * explicitly registered in the target workspace's `audit_profile` (via `update_project` / `onboard-audit`).
+ */
+export function assertAllowedAuditKind(
+    auditKind: string,
+    workspaceId: string,
+    registry?: Record<string, RegistryEntry | undefined>
+): void {
+    if (BIG_FOUR_CORE_AUDIT_SET.has(auditKind) || KNOWN_DOMAIN_AUDIT_SET.has(auditKind)) return
+    const canonicalWsKey =
+        registry !== undefined ? findCanonicalRegistryKey(workspaceId, registry) : undefined
+    const effectiveWs = canonicalWsKey ?? workspaceId
+    const auditProfile =
+        canonicalWsKey !== undefined ? registry?.[canonicalWsKey]?.audit_profile : undefined
+    const profileSet = new Set(auditProfile ?? [])
+    if (profileSet.has(auditKind)) return
+    const withAuditSuffix = `${auditKind}-audit`
+    const suggestion =
+        KNOWN_DOMAIN_AUDIT_SET.has(withAuditSuffix) || profileSet.has(withAuditSuffix)
+            ? ` Did you mean '${withAuditSuffix}'?`
+            : ''
+    const configured =
+        auditProfile !== undefined && auditProfile.length > 0
+            ? ` Configured audit_profile for '${effectiveWs}': [${auditProfile.join(', ')}].`
+            : ''
+    throw new ValidationError(
+        `Unrecognized audit_kind '${auditKind}' for workspace '${effectiveWs}'.${suggestion}${configured} Use a Big Four slug (${BIG_FOUR_CORE_AUDITS.join(', ')}), a built-in domain audit, or register custom slugs in projectRegistry.audit_profile via update_project / onboard-audit.`
+    )
 }
 
 export function inferAndValidateTier(auditKind: string, explicitTier?: AuditRunTier): AuditRunTier {

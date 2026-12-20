@@ -17,6 +17,7 @@ import {
     MAX_AUDIT_PATH_BYTES,
     MAX_QUERY_PATHS,
     MAX_SCOPE_PATHS,
+    assertAllowedAuditKind,
     assertMonotonicOutcomeCounts,
     inferAndValidateTier,
     normalizeAuditRepoPath,
@@ -287,6 +288,7 @@ export function parseRecordAuditRunInput(
             "record_audit_run requires an explicit registered workspace_id (cannot be blank, '*', or 'default')."
         )
     }
+    assertAllowedAuditKind(parsed.audit_kind, wsTrimmed, registry)
     const scopePaths = normalizeScopePathsList(parsed.scope_paths)
     const tier = inferAndValidateTier(parsed.audit_kind, parsed.tier)
     const openCounts = toFullCounts(parsed.open_counts)

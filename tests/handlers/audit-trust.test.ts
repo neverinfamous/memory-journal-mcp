@@ -453,6 +453,48 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(dbOnlyRes.trust_score).toBe(0.25)
     })
 
+    it('rejects rogue audit_kind slugs outside Big Four, built-in domain audits, and workspace audit_profile', async () => {
+        const tools = getGitTools(context)
+        const recordTool = tools.find((t) => t.name === 'record_audit_run')!
+        const sha = gitExec(repoDir, ['rev-parse', 'HEAD'])
+
+        const rogueObs = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'observability',
+            head_sha: sha,
+            pass_count: 1,
+            outcome: 'passed',
+        })) as { success: boolean; error?: string }
+        expect(rogueObs.success).toBe(false)
+        expect(rogueObs.error).toContain("Unrecognized audit_kind 'observability'")
+        expect(rogueObs.error).toContain("Did you mean 'observability-audit'?")
+
+        const rogueUnknown = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'rogue-typo',
+            head_sha: sha,
+            pass_count: 1,
+            outcome: 'passed',
+        })) as { success: boolean; error?: string }
+        expect(rogueUnknown.success).toBe(false)
+        expect(rogueUnknown.error).toContain("Unrecognized audit_kind 'rogue-typo'")
+        expect(rogueUnknown.error).toContain('onboard-audit')
+
+        const validObs = (await recordTool.handler({
+            workspace_id: 'sample-repo',
+            project_number: 5,
+            audit_kind: 'observability-audit',
+            head_sha: sha,
+            pass_count: 1,
+            outcome: 'passed',
+        })) as { success: boolean; run?: { audit_kind: string; tier: string } }
+        expect(validObs.success).toBe(true)
+        expect(validObs.run?.audit_kind).toBe('observability-audit')
+        expect(validObs.run?.tier).toBe('domain')
+    })
+
     it('promotes open_counts.medium and fixed_counts.medium to moderate while failing closed on conflicts', async () => {
         const tools = getGitTools(context)
         const recordTool = tools.find((t) => t.name === 'record_audit_run')!
