@@ -293,7 +293,10 @@ export async function resolveStagedAuditTrustInProcess(
         } finally {
             restoreCipherEnv()
         }
-    } catch {
+    } catch (err: unknown) {
+        logger.error(
+            `[audit-trust] Probe failed; falling back to baseline trust: ${err instanceof Error ? err.message : String(err)}`
+        )
         return fallbackResult()
     } finally {
         logger.setLevel(prevLevel)
