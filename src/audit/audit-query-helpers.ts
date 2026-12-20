@@ -210,14 +210,13 @@ export function extractAuditScopeFromArgs(toolArgs: unknown, reqCtx?: RequestCon
             const namedProj = extractProjectRegistryNamedProject(args)
             if (projClass.kind === 'absent') {
                 projClass = namedProj
-            } else if (namedProj.kind !== 'absent') {
-                if (
-                    projClass.kind !== 'valid' ||
+            } else if (
+                namedProj.kind !== 'absent' &&
+                (projClass.kind !== 'valid' ||
                     namedProj.kind !== 'valid' ||
-                    projClass.projectNumber !== namedProj.projectNumber
-                ) {
-                    projClass = { kind: 'invalid' }
-                }
+                    projClass.projectNumber !== namedProj.projectNumber)
+            ) {
+                projClass = { kind: 'invalid' }
             }
         }
         if (projClass.kind === 'valid') projectNumber = projClass.projectNumber
