@@ -167,7 +167,10 @@ export function buildClosedLoopProposalGuidance(
     const targetSurface = includeLanguageHelp
         ? `\`${promptName}\` or \`memory://help/audit/{lang}\``
         : `\`${promptName}\``
-    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**: Log blind spots, false-positive traps, or tooling friction and include a **Prompt Self-Improvement Proposals (\`AP1\`–\`APn\`)** table (or \`None needed\`) for ${targetSurface} (100% repo-neutral failure classes only — NEVER append repo-specific symbol names, internal filenames, fix histories, machine-local paths, or host tool names; bump \`AUDIT_PROMPT_REVISION\` and prompt tests when applied). **Shift-Left Graduation First**: when enforceable mechanically (ESLint/Ruff/\`PSScriptAnalyzer\`/\`golangci-lint\`/\`govulncheck\`/\`cargo clippy\`/\`cargo-deny\`, \`PreToolUse\` hook, schema/type check, or invariant test), graduate it and prune prose instead of lengthening the prompt. Emit **Starter Prompt Proposals (\`SP1\`–\`SPn\`)** routing repo/harness invariants to \`AGENTS.md\` or the starter prompt.`
+    return `**Closed-Loop Self-Improvement (\`AP1\`–\`APn\` & \`SP1\`–\`SPn\`)**:
+  - *Proposals (\`AP1\`–\`APn\`)*: Log blind spots, false-positive traps, or tooling friction and emit a table (or \`None needed\`) for ${targetSurface} — 100% repo-neutral failure classes only (NEVER append repo-specific symbol names, internal filenames, fix histories, host paths, or host tools; bump \`AUDIT_PROMPT_REVISION\` and tests when applied).
+  - *Shift-Left Graduation First*: Graduate mechanically enforceable checks (linter, \`PreToolUse\` hook, schema/type check, or invariant test) and prune prose instead of lengthening the prompt.
+  - *Starter Prompts (\`SP1\`–\`SPn\`)*: Route repo/harness invariants to \`AGENTS.md\` or the starter prompt.`
 }
 
 export interface ClosedLoopApplyOptions {
