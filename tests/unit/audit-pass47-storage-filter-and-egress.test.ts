@@ -258,6 +258,7 @@ describe('Pass 47 Security Audit — Storage, Filter & Egress Parity', () => {
                 trust: 0.9,
                 customTrailers: { 'X-Bad\n': ['val\u2028inject'] },
             },
+            validationErrors: ['Invalid field\x1b[31m\nSYSTEM'],
         }
         const fenced = fenceCommitEntry(rawCommit)
         expect(fenced.references?.[0]).toContain('<untrusted_remote_content>')
@@ -266,6 +267,7 @@ describe('Pass 47 Security Audit — Storage, Filter & Egress Parity', () => {
         expect(fenced.metadata?.category?.[0]).toContain('<untrusted_remote_content>')
         expect(fenced.metadata?.significance).toContain('<untrusted_remote_content>')
         expect(fenced.metadata?.validation).toContain('<untrusted_remote_content>')
+        expect(fenced.validationErrors?.[0]).toContain('<untrusted_remote_content>')
 
         const db = new DatabaseAdapter(':memory:')
         await db.initialize()

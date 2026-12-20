@@ -415,6 +415,11 @@ export function fenceCommitEntry(c: CommitEntry): CommitEntry {
     if (c.type !== undefined) {
         next.type = fenceNonCanonicalRefOrKey(c.type)
     }
+    if (c.validationErrors !== undefined) {
+        next.validationErrors = c.validationErrors.map((e) =>
+            ensureInlineFenced(typeof e === 'string' ? e : JSON.stringify(e))
+        )
+    }
     return next
 }
 
