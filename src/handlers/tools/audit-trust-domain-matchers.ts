@@ -5,10 +5,9 @@
 import type { AuditRunRecord } from '../../database/core/audit-runs-interfaces.js'
 import type { GitAncestrySnapshot } from './audit-trust-git.js'
 import {
-    BIG_FOUR_CORE_AUDIT_SET,
-    DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE,
     matchDirectoryPrefixes,
     resolveAuditWeightAllocation,
+    resolveEffectiveAuditProfile,
     type AuditWeightAllocation,
 } from './audit-trust-paths.js'
 import type { PrecomputedSuppScore } from './audit-trust-summary.js'
@@ -51,17 +50,7 @@ export {
     walkTrackedPathAndTouches,
 }
 
-export function resolveEffectiveAuditProfile(configured?: readonly string[]): string[] {
-    const filtered: string[] = []
-    const seen = new Set<string>()
-    for (const slug of configured ?? []) {
-        if (!BIG_FOUR_CORE_AUDIT_SET.has(slug) && !seen.has(slug)) {
-            seen.add(slug)
-            filtered.push(slug)
-        }
-    }
-    return filtered.length > 0 ? filtered : [...DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE]
-}
+export { resolveEffectiveAuditProfile }
 
 export function freshnessFromSemanticCommits(commitsSince: number): number {
     if (commitsSince <= 0) return 1.0

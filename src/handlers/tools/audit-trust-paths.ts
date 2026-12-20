@@ -281,10 +281,27 @@ export function normalizeFindingCountsAliases(raw: Record<string, unknown>): Rec
 }
 
 /**
+ * [INVARIANT] Single SSoT for resolving a workspace's effective non-core audit profile.
+ * Shared by both read (`getAuditTrust`) and write (`assertAllowedAuditKind`) paths so
+ * `DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE` is always permitted when `audit_profile` is omitted or empty.
+ */
+export function resolveEffectiveAuditProfile(configured?: readonly string[]): string[] {
+    const filtered: string[] = []
+    const seen = new Set<string>()
+    for (const slug of configured ?? []) {
+        if (!BIG_FOUR_CORE_AUDIT_SET.has(slug) && !seen.has(slug)) {
+            seen.add(slug)
+            filtered.push(slug)
+        }
+    }
+    return filtered.length > 0 ? filtered : [...DEFAULT_SUPPLEMENTARY_AUDIT_PROFILE]
+}
+
+/**
  * [INVARIANT] Prevents rogue/typo `audit_kind` slugs (e.g., `observability` instead of
  * `observability-audit`) from polluting `audit_runs` as unattributed `supplementary` rows.
- * Allows Big Four core audits, built-in `KNOWN_DOMAIN_AUDIT_SET` slugs, and any custom slug
- * explicitly registered in the target workspace's `audit_profile` (via `update_project` / `onboard-audit`).
+ * Allows Big Four core audits, built-in `KNOWN_DOMAIN_AUDIT_SET` slugs, and any slug
+ * present in `resolveEffectiveAuditProfile(projectRegistry[ws].audit_profile)`.
  */
 export function assertAllowedAuditKind(
     auditKind: string,
@@ -297,17 +314,15 @@ export function assertAllowedAuditKind(
     const effectiveWs = canonicalWsKey ?? workspaceId
     const auditProfile =
         canonicalWsKey !== undefined ? registry?.[canonicalWsKey]?.audit_profile : undefined
-    const profileSet = new Set(auditProfile ?? [])
+    const effectiveProfile = resolveEffectiveAuditProfile(auditProfile)
+    const profileSet = new Set(effectiveProfile)
     if (profileSet.has(auditKind)) return
     const withAuditSuffix = `${auditKind}-audit`
     const suggestion =
         KNOWN_DOMAIN_AUDIT_SET.has(withAuditSuffix) || profileSet.has(withAuditSuffix)
             ? ` Did you mean '${withAuditSuffix}'?`
             : ''
-    const configured =
-        auditProfile !== undefined && auditProfile.length > 0
-            ? ` Configured audit_profile for '${effectiveWs}': [${auditProfile.join(', ')}].`
-            : ''
+    const configured = ` Effective audit_profile for '${effectiveWs}': [${effectiveProfile.join(', ')}].`
     throw new ValidationError(
         `Unrecognized audit_kind '${auditKind}' for workspace '${effectiveWs}'.${suggestion}${configured} Use a Big Four slug (${BIG_FOUR_CORE_AUDITS.join(', ')}), a built-in domain audit, or register custom slugs in projectRegistry.audit_profile via update_project / onboard-audit.`
     )

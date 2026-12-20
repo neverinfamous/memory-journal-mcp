@@ -21,8 +21,10 @@ import {
 } from '../../src/handlers/tools/audit-trust-scoring.js'
 import {
     KNOWN_DOMAIN_AUDIT_SET,
+    assertAllowedAuditKind,
     assertMonotonicOutcomeCounts,
     normalizeScopePathsList,
+    resolveEffectiveAuditProfile,
 } from '../../src/handlers/tools/audit-trust-paths.js'
 import { applyStalenessRepoInterception } from '../../src/codemode/normalizers/staleness-repo-interceptions.js'
 import { readFastGitHeadTokenAsync } from '../../src/handlers/tools/audit-trust-git.js'
@@ -879,5 +881,28 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
         expect(dbEval.byAuditKind['doc-audit']?.weight).toBe(0.075)
         expect(dbEval.byAuditKind['dynamic-audit']?.weight).toBe(0.075)
         expect(dbEval.byAuditKind['dynamic-test']?.tier).toBe('domain')
+    })
+
+    it('keeps assertAllowedAuditKind in read/write parity with resolveEffectiveAuditProfile (#20512)', () => {
+        const cases: Array<{ label: string; audit_profile?: readonly string[] }> = [
+            { label: 'omitted profile' },
+            { label: 'empty profile', audit_profile: [] },
+            { label: 'big-four only', audit_profile: ['security'] },
+            { label: 'custom profile', audit_profile: ['doc-audit', 'custom-audit'] },
+        ]
+        for (const c of cases) {
+            const registry = {
+                adamic: c.audit_profile !== undefined
+                    ? { path: '/repo/adamic', audit_profile: [...c.audit_profile] }
+                    : { path: '/repo/adamic' },
+            }
+            const effective = resolveEffectiveAuditProfile(c.audit_profile)
+            expect(effective.length).toBeGreaterThan(0)
+            for (const slug of effective) {
+                expect(() => assertAllowedAuditKind(slug, 'adamic', registry)).not.toThrow()
+            }
+            expect(() => assertAllowedAuditKind('observability', 'adamic', registry)).toThrow(/observability-audit/)
+            expect(() => assertAllowedAuditKind('doc', 'adamic', registry)).toThrow(/doc-audit/)
+        }
     })
 })
