@@ -10,6 +10,7 @@ import { ConfigResolver } from '../../src/utils/config-resolver.js'
 import { buildServerOptions } from '../../src/cli/server-options-builder.js'
 import {
     parseAdditionalTeamDbsOption,
+    parseAllowedIoRootsOption,
     validateProjectRegistryObject,
 } from '../../src/cli/server-options-parsers.js'
 import { safeCoerceValidationStatus } from '../../src/cli/schemas.js'
@@ -17,11 +18,17 @@ import { DatabaseAdapter } from '../../src/database/sqlite-adapter/index.js'
 import { resolveStagedAuditTrustInProcess } from '../../src/cli/commands/audit-trust.js'
 import {
     discoverDefaultConfigPath,
+    parseEnvProjectRegistry,
     readBoundedStdin,
     withScopedSqlCipherEnv,
 } from '../../src/cli/commands/audit-trust-env.js'
 import { pruneAction, rebuildIndexAction } from '../../src/cli/commands/admin.js'
 import { createEntryAction } from '../../src/cli/commands/entry.js'
+import {
+    extractStoredProjectRegistry,
+    planProjectRegistration,
+    withIsolatedProjectConfigEnv,
+} from '../../src/cli/commands/project-config-helper.js'
 
 describe('CLI Audit Regressions & Static Invariants', () => {
     afterEach(() => {
@@ -355,5 +362,130 @@ describe('CLI Audit Regressions & Static Invariants', () => {
         expect(() =>
             parseAdditionalTeamDbsOption(JSON.stringify({ team: 'C:/tmp/dir /team.db' }))
         ).toThrow()
+    })
+
+    it('L1: validateProjectRegistryObject returns a frozen null-prototype record with frozen entries', () => {
+        const reg = validateProjectRegistryObject({
+            demo: { path: path.resolve('/tmp/demo'), project_number: 1 },
+        })
+        expect(reg).toBeDefined()
+        expect(Object.getPrototypeOf(reg)).toBeNull()
+        expect(Object.isFrozen(reg)).toBe(true)
+        expect(Object.isFrozen(reg!['demo'])).toBe(true)
+        expect('toString' in reg!).toBe(false)
+        expect(reg!['demo']?.path).toBe(path.resolve('/tmp/demo'))
+        expect(reg!['demo']?.project_number).toBe(1)
+    })
+
+    it('L2: withIsolatedProjectConfigEnv preserves dangling symlinks via lstatSync instead of substituting an empty config', () => {
+        const tmpDir = path.join(os.tmpdir(), `mj-cli-l2-sym-${crypto.randomUUID()}`)
+        fs.mkdirSync(tmpDir, { recursive: true })
+        try {
+            const missingPlain = path.join(tmpDir, 'missing.json')
+            const seenPlain = withIsolatedProjectConfigEnv({ config: missingPlain }, (resolved) => {
+                expect(resolved).toBeDefined()
+                expect(resolved).not.toBe(missingPlain)
+                expect(fs.readFileSync(resolved!, 'utf-8')).toBe('{}')
+                return resolved
+            })
+            expect(seenPlain).toBeDefined()
+
+            const danglingLink = path.join(tmpDir, 'dangling.json')
+            let symlinkCreated = false
+            try {
+                fs.symlinkSync(path.join(tmpDir, 'does-not-exist.json'), danglingLink, 'file')
+                symlinkCreated = true
+            } catch {
+                // Skip symlink assertion on unprivileged Windows hosts
+            }
+            if (symlinkCreated) {
+                const seenLink = withIsolatedProjectConfigEnv({ config: danglingLink }, (resolved) => resolved)
+                expect(seenLink).toBe(path.resolve(danglingLink))
+            }
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('L3: planProjectRegistration normalizes existing projectRegistry entries via validatedExisting', () => {
+        const tmpDir = path.join(os.tmpdir(), `mj-cli-l3-plan-${crypto.randomUUID()}`)
+        const existingDir = path.join(tmpDir, 'existing')
+        const nestedDir = path.join(tmpDir, 'nested')
+        const newDir = path.join(tmpDir, 'new-proj')
+        const cfgFile = path.join(tmpDir, 'memory-journal.config.json')
+        fs.mkdirSync(existingDir, { recursive: true })
+        fs.mkdirSync(nestedDir, { recursive: true })
+        fs.mkdirSync(newDir, { recursive: true })
+        const unnormalizedPath = path.join(nestedDir, '..', 'existing')
+        fs.writeFileSync(
+            cfgFile,
+            JSON.stringify({
+                projectRegistry: {
+                    existing: { path: unnormalizedPath, project_number: 1 },
+                },
+            }),
+            'utf-8'
+        )
+        try {
+            const plan = planProjectRegistration({
+                projectName: 'new-proj',
+                projectPath: newDir,
+                projectNumber: 2,
+                configOption: cfgFile,
+            })
+            expect(plan.status).toBe('registered')
+            const nextRegistry = plan.nextConfig?.['projectRegistry'] as Record<string, { path: string }>
+            expect(nextRegistry['existing']?.path).toBe(path.resolve(existingDir))
+            expect(nextRegistry['new-proj']?.path).toBe(path.resolve(newDir))
+        } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    })
+
+    it('Pass 2 regressions: ADDITIONAL_TEAM_DBS key cap, blank projectPath rejection, and resolved MEMORY_JOURNAL_CONFIG', () => {
+        expect(() =>
+            parseAdditionalTeamDbsOption({ ['a'.repeat(256)]: path.resolve('/tmp/team.db') })
+        ).toThrow()
+        expect(() =>
+            planProjectRegistration({ projectName: 'blank', projectPath: '   ' })
+        ).toThrow('Invalid blank project path.')
+        const prevConfig = process.env['MEMORY_JOURNAL_CONFIG']
+        try {
+            process.env['MEMORY_JOURNAL_CONFIG'] = './relative-config.json'
+            const seen = withIsolatedProjectConfigEnv({}, (resolved) => resolved)
+            expect(seen).toBe(path.resolve('./relative-config.json'))
+        } finally {
+            if (prevConfig === undefined) Reflect.deleteProperty(process.env, 'MEMORY_JOURNAL_CONFIG')
+            else process.env['MEMORY_JOURNAL_CONFIG'] = prevConfig
+        }
+    })
+
+    it('Pass 3 regressions: parseEnvProjectRegistry __proto__, readBoundedStdin bounds, ADDITIONAL_TEAM_DBS traversal/freeze, and extractStoredProjectRegistry integer guard', async () => {
+        expect(parseEnvProjectRegistry({ PROJECT_REGISTRY: '{"__proto__":{"path":"/tmp/x"}}' })).toBeUndefined()
+        const validReg = parseEnvProjectRegistry({ PROJECT_REGISTRY: '{"app":{"path":"/tmp/app"}}' })
+        expect(validReg).toBeDefined()
+        expect(Object.getPrototypeOf(validReg)).toBeNull()
+
+        await expect(readBoundedStdin({ stream: new PassThrough(), maxBytes: Number.NaN })).rejects.toThrow(
+            'maxBytes must be a positive safe integer.'
+        )
+
+        expect(() =>
+            parseAdditionalTeamDbsOption({ team: '/allowed/symlink/../target.db' })
+        ).toThrow('Invalid additional team DB path')
+        const frozenDbs = parseAdditionalTeamDbsOption({ team: path.resolve('/tmp/team.db') })
+        expect(Object.isFrozen(frozenDbs)).toBe(true)
+
+        const extracted = extractStoredProjectRegistry({
+            app: { path: path.resolve('/tmp/app'), project_number: 1.5 },
+        })
+        expect(extracted['app']?.project_number).toBeUndefined()
+
+        expect(() => parseAllowedIoRootsOption(['/tmp/safe/../../etc'])).toThrow(
+            'Invalid path syntax in ALLOWED_IO_ROOTS'
+        )
+        expect(() => parseAllowedIoRootsOption([`/${'a'.repeat(4096)}`])).toThrow(
+            'at most 4096 characters'
+        )
     })
 })

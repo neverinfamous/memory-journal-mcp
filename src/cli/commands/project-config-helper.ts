@@ -68,7 +68,11 @@ export function extractStoredProjectRegistry(raw: unknown): Record<string, Store
     for (const [k, v] of Object.entries(raw)) {
         if (isForbiddenProjectKey(k) || !isRecord(v) || typeof v['path'] !== 'string') continue
         const entry: StoredProjectEntry = { path: v['path'] }
-        if (typeof v['project_number'] === 'number') {
+        if (
+            typeof v['project_number'] === 'number' &&
+            Number.isSafeInteger(v['project_number']) &&
+            v['project_number'] > 0
+        ) {
             entry.project_number = v['project_number']
         }
         if (v['audit_profile'] !== undefined) {
@@ -121,13 +125,16 @@ function pathsMatchForPlatform(pathA: string, pathB: string): boolean {
     return resolvedA === resolvedB
 }
 
-export function resolveProjectConfigPath(options?: Record<string, unknown>): string {
+export function resolveProjectConfigPath(
+    options?: Record<string, unknown>,
+    env: NodeJS.ProcessEnv = process.env
+): string {
     const rawOpt = options?.['config']
     if (typeof rawOpt === 'string' && rawOpt.trim() === '') {
         throw new ConfigurationError('Invalid blank --config path.')
     }
     const cliConfig = typeof rawOpt === 'string' ? rawOpt.trim() : undefined
-    const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
+    const envConfig = env['MEMORY_JOURNAL_CONFIG']?.trim()
     const custom = cliConfig ?? (envConfig !== undefined && envConfig !== '' ? envConfig : undefined)
     if (custom !== undefined) {
         assertSafeCustomRegistryPath(custom)
@@ -158,7 +165,7 @@ export function withIsolatedProjectConfigEnv<T>(
         const envConfig = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
         if (envConfig !== undefined && envConfig !== '') {
             assertSafeCustomRegistryPath(envConfig)
-            return fn(envConfig)
+            return fn(path.resolve(envConfig))
         }
         return fn(undefined)
     }
@@ -171,7 +178,7 @@ export function withIsolatedProjectConfigEnv<T>(
             process.env[key] = ''
         }
         let targetConfigPath = explicitConfig
-        if (!fs.existsSync(explicitConfig)) {
+        if (fs.lstatSync(explicitConfig, { throwIfNoEntry: false }) === undefined) {
             tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mj-proj-cfg-'))
             targetConfigPath = path.join(tempDir, 'memory-journal.config.json')
             fs.writeFileSync(targetConfigPath, '{}', { encoding: 'utf-8', flag: 'wx', mode: 0o600 })
@@ -322,6 +329,9 @@ function validateRegistrationInputs(params: {
     projectPath?: string | undefined
     projectNumber?: number | undefined
 }): { resolvedPath: string; trimmedName: string } {
+    if (params.projectPath?.trim() === '') {
+        throw new ValidationError('Invalid blank project path.')
+    }
     const resolvedPath = path.resolve(params.projectPath ?? process.cwd())
     if (!isValidProjectPath(resolvedPath)) {
         throw new ValidationError(`Invalid project path '${resolvedPath}'.`)
@@ -364,7 +374,7 @@ export function planProjectRegistration(params: {
         config['projectRegistry'] !== undefined
             ? validateProjectRegistryObject(config['projectRegistry'])
             : undefined
-    const registry = extractStoredProjectRegistry(config['projectRegistry'])
+    const registry = extractStoredProjectRegistry(validatedExisting)
 
     const existingKey = findCaseInsensitiveKeyConflict(registry, trimmedName)
     if (existingKey !== undefined) {

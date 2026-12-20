@@ -17,27 +17,22 @@ import {
     hasUnsafeAdsColon,
     hasWinReservedDeviceSegment,
 } from '../../utils/path-safety.js'
+import { isForbiddenProjectKey } from '../../utils/project-registry-guards.js'
 import { resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
-import { isRecord } from '../../utils/type-guards.js'
+import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 
 const MAX_STDIN_JSON_BYTES = 262_144
 const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
 
 function isEncryptedSqliteFile(dbPath: string): boolean {
-    let preStat: fs.BigIntStats | undefined
-    if (
-        fs.constants.O_NOFOLLOW === undefined ||
-        fs.constants.O_NOFOLLOW === 0 ||
-        process.platform === 'win32'
-    ) {
-        try {
-            preStat = fs.lstatSync(dbPath, { bigint: true })
-        } catch {
-            return false
-        }
-        if (preStat.isSymbolicLink() || !preStat.isFile()) {
-            return false
-        }
+    let preStat: fs.BigIntStats
+    try {
+        preStat = fs.lstatSync(dbPath, { bigint: true })
+    } catch {
+        return false
+    }
+    if (preStat.isSymbolicLink() || !preStat.isFile()) {
+        return false
     }
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
     let fd: number
@@ -51,7 +46,7 @@ function isEncryptedSqliteFile(dbPath: string): boolean {
         if (!postStat.isFile()) {
             return false
         }
-        if (preStat !== undefined && (postStat.dev !== preStat.dev || postStat.ino !== preStat.ino)) {
+        if (postStat.dev !== preStat.dev || postStat.ino !== preStat.ino) {
             return false
         }
         const header = Buffer.alloc(16)
@@ -155,8 +150,8 @@ function isSafeConfigEnvPath(p: string): boolean {
     )
 }
 
-export function discoverDefaultConfigPath(cwd: string): string {
-    const envCfg = process.env['MEMORY_JOURNAL_CONFIG']?.trim()
+export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+    const envCfg = env['MEMORY_JOURNAL_CONFIG']?.trim()
     if (envCfg !== undefined && envCfg !== '') {
         if (!isSafeConfigEnvPath(envCfg)) {
             throw new Error('Invalid MEMORY_JOURNAL_CONFIG path.')
@@ -179,12 +174,18 @@ export function discoverDefaultConfigPath(cwd: string): string {
     return resolveRegistryConfigPath()
 }
 
-export function parseEnvProjectRegistry(): Record<string, unknown> | undefined {
-    const raw = process.env['PROJECT_REGISTRY']?.trim()
+export function parseEnvProjectRegistry(env: NodeJS.ProcessEnv = process.env): Record<string, unknown> | undefined {
+    const raw = env['PROJECT_REGISTRY']?.trim()
     if (raw === undefined || raw === '' || raw.length > 5 * 1024 * 1024) return undefined
     try {
         const parsed: unknown = JSON.parse(raw)
-        return isRecord(parsed) ? parsed : undefined
+        if (!isRecord(parsed)) return undefined
+        const out = createNullProtoRecord()
+        for (const key of Object.keys(parsed)) {
+            if (isForbiddenProjectKey(key)) return undefined
+            out[key] = parsed[key]
+        }
+        return out
     } catch {
         return undefined
     }
@@ -235,6 +236,15 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
     const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_STDIN_IDLE_TIMEOUT_MS
     const totalTimeoutMs = options?.totalTimeoutMs ?? DEFAULT_STDIN_TOTAL_TIMEOUT_MS
     const maxBytes = options?.maxBytes ?? MAX_STDIN_JSON_BYTES
+    if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs <= 0) {
+        return Promise.reject(new RangeError('idleTimeoutMs must be a positive safe integer.'))
+    }
+    if (!Number.isSafeInteger(totalTimeoutMs) || totalTimeoutMs <= 0) {
+        return Promise.reject(new RangeError('totalTimeoutMs must be a positive safe integer.'))
+    }
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+        return Promise.reject(new RangeError('maxBytes must be a positive safe integer.'))
+    }
 
     return new Promise<string>((resolve, reject) => {
         const chunks: Buffer[] = []
