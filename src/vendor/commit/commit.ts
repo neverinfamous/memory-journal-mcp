@@ -93,17 +93,21 @@ function resolveHistoryContent(args: ReturnType<typeof parseArguments>, cwd: str
   if (historyFile !== undefined && historyFile.length > 0) {
     assertSafeCliPath(historyFile, '--history-file');
     const candidateCwdPath = path.resolve(cwd, historyFile);
-    const candidateExists = fs.lstatSync(candidateCwdPath, { throwIfNoEntry: false }) !== undefined;
+    const candidateLstat = fs.lstatSync(candidateCwdPath, { throwIfNoEntry: false });
     const fallbackPath = path.resolve(historyFile);
-    const fallbackExists = !candidateExists && fallbackPath !== candidateCwdPath && fs.lstatSync(fallbackPath, { throwIfNoEntry: false }) !== undefined;
-    const resolvedPath = candidateExists ? candidateCwdPath : fallbackPath;
-    if (!candidateExists && !fallbackExists) {
+    const fallbackLstat =
+      candidateLstat === undefined && fallbackPath !== candidateCwdPath
+        ? fs.lstatSync(fallbackPath, { throwIfNoEntry: false })
+        : undefined;
+    const resolvedLstat = candidateLstat ?? fallbackLstat;
+    const resolvedPath = candidateLstat !== undefined ? candidateCwdPath : fallbackPath;
+    if (resolvedLstat === undefined) {
       console.warn(`⚠️ AUTONOMOUS HEALING: History file '${historyFile}' not found. Defaulting to --no-history.`);
       historyContent = '';
       args['no-history'] = true;
     } else {
       try {
-        historyContent = readBoundedHistoryFile(resolvedPath).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        historyContent = readBoundedHistoryFile(resolvedPath, 65536, resolvedLstat).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
         if (hasDisallowedControlChars(historyContent)) fatalError('History file contains disallowed control characters or NUL bytes.');
       } catch (e) {
         fatalError(`Error reading history file: ${getErrorMessage(e)}`);

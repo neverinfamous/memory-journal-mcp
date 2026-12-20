@@ -20,6 +20,7 @@ const SAFE_ENV_BASENAMES: ReadonlySet<string> = new Set([
 ]);
 const PRIVATE_KEY_EXT_RE = /\.(?:pem|key|p12|pfx)$/;
 const PRIVATE_KEY_NAMES: ReadonlySet<string> = new Set(['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa']);
+const SENSITIVE_PATH_FAST_RE = /(?:agents|issues\.jsonl|\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|id_ed25519|id_ecdsa|id_dsa)/i;
 const GLOB_META_RE = /[*?[\]]/;
 
 export function isGlobTarget(p: string): boolean {
@@ -82,6 +83,7 @@ export function assertSafeCliPath(rawPath: string, flagName: string): void {
 }
 
 export function isSensitiveRepoPath(filepath: string): boolean {
+  if (!SENSITIVE_PATH_FAST_RE.test(filepath)) return false;
   const normalizedSegments = filepath
     .replace(/\\/g, '/')
     .replace(/^\.\//, '')
@@ -210,7 +212,10 @@ function readBoundedRegularFile(
   }
   const realTarget = fs.realpathSync.native(resolvedPath);
   const canonicalTarget = path.join(path.dirname(realTarget), path.basename(resolvedPath));
-  if (isSensitiveRepoPath(canonicalTarget) || isSensitiveRepoPath(realTarget)) {
+  if (canonicalTarget !== resolvedPath && isSensitiveRepoPath(canonicalTarget)) {
+    throw new Error(`Refusing to read sensitive file for ${flagName}: ${resolvedPath}`);
+  }
+  if (realTarget !== resolvedPath && realTarget !== canonicalTarget && isSensitiveRepoPath(realTarget)) {
     throw new Error(`Refusing to read sensitive file for ${flagName}: ${resolvedPath}`);
   }
   if (lstat.size > maxBytes) {
@@ -223,26 +228,28 @@ function readBoundedRegularFile(
     if (!fstat.isFile() || fstat.size > maxBytes) {
       throw new Error(`${flagName} failed regular-file/size verification (${String(maxBytes)} byte limit).`);
     }
-    const buf = Buffer.allocUnsafe(Math.min(maxBytes + 1, 8192));
-    const chunks: Buffer[] = [];
+    const allocCap = Math.min(maxBytes, fstat.size) + 1;
+    const buf = Buffer.allocUnsafe(allocCap);
     let total = 0;
-    while (true) {
-      const bytesRead = fs.readSync(fd, buf, 0, buf.length, null);
+    while (total < allocCap) {
+      const bytesRead = fs.readSync(fd, buf, total, allocCap - total, null);
       if (bytesRead === 0) break;
       total += bytesRead;
       if (total > maxBytes) {
         throw new Error(`${flagName} exceeds maximum size of ${String(maxBytes)} bytes.`);
       }
-      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
     }
-    return Buffer.concat(chunks, total).toString('utf-8');
+    if (total === allocCap && total <= maxBytes) {
+      throw new Error(`${flagName} changed size during read: ${resolvedPath}`);
+    }
+    return buf.subarray(0, total).toString('utf-8');
   } finally {
     fs.closeSync(fd);
   }
 }
 
-export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536): string {
-  return readBoundedRegularFile(resolvedPath, '--history-file', maxBytes);
+export function readBoundedHistoryFile(resolvedPath: string, maxBytes = 65536, knownLstat?: fs.Stats): string {
+  return readBoundedRegularFile(resolvedPath, '--history-file', maxBytes, knownLstat);
 }
 
 export function readBoundedAddFile(resolvedPath: string, maxBytes = 262_144, knownLstat?: fs.Stats): string {
@@ -302,8 +309,10 @@ export function parseStagedStatus(
     if (isUnmerged) {
       unmergedFiles.push(filepath);
     } else if (indexStatus !== ' ' && indexStatus !== '?') {
-      const normalizedKey = (process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/');
-      if (allowedRepoRelPaths !== undefined && !allowedRepoRelPaths.has(normalizedKey)) {
+      const excluded =
+        allowedRepoRelPaths !== undefined &&
+        !allowedRepoRelPaths.has((process.platform === 'win32' ? filepath.toLowerCase() : filepath).replace(/\\/g, '/'));
+      if (excluded) {
         // Excluded from --only bulk commit scope
       } else {
         hasStagedFiles = true;

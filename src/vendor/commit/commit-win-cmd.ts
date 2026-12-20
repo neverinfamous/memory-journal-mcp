@@ -28,15 +28,22 @@ export function findGlobalStoreCli(findInNodeModules: (nmDir: string) => string 
 export function findPathEnvCli(findInNodeModules: (nmDir: string) => string | null): string | null {
   const rawPath = process.env['PATH'] ?? '';
   if (rawPath.length === 0) return null;
+  const seen = new Set<string>();
+  const probe = (nmDir: string): string | null => {
+    const key = process.platform === 'win32' ? nmDir.toLowerCase() : nmDir;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    return findInNodeModules(nmDir);
+  };
   for (const rawDir of rawPath.split(path.delimiter)) {
     const dir = rawDir.trim().replace(/^"|"$/g, '');
     if (dir.length === 0 || !path.isAbsolute(dir)) continue;
     const parent = path.dirname(dir);
-    const direct = findInNodeModules(path.join(dir, 'node_modules'));
+    const direct = probe(path.join(dir, 'node_modules'));
     if (direct !== null) return direct;
-    const parentMod = findInNodeModules(path.join(parent, 'node_modules'));
+    const parentMod = probe(path.join(parent, 'node_modules'));
     if (parentMod !== null) return parentMod;
-    const libMod = findInNodeModules(path.join(parent, 'lib', 'node_modules'));
+    const libMod = probe(path.join(parent, 'lib', 'node_modules'));
     if (libMod !== null) return libMod;
   }
   return null;

@@ -309,8 +309,8 @@ function resolveInProcessCommandModule(
   if (!isRegularNonSymlinkFile(candidate) || !isNonSymlinkDir(cliDir) || !isNonSymlinkDir(commandsDir)) {
     return null;
   }
-  const realPkgDir = tryRealpath(pkgDir);
-  const realDistDir = tryRealpath(distDir);
+  const realPkgDir = resolveCachedDirRealpath(pkgDir);
+  const realDistDir = resolveCachedDirRealpath(distDir);
   const realCandidate = tryRealpath(candidate);
   if (realPkgDir === null || realDistDir === null || realCandidate === null) {
     return null;

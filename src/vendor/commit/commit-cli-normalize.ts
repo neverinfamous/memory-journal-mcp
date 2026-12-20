@@ -2,7 +2,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { match } from 'ts-pattern';
 import {
   CANONICAL_POSITIVE_INT_RE,
   fatalError,
@@ -317,9 +316,10 @@ export function parseRawCli(rawArgs: string[]): ParsedRawCli {
   try {
     return parseArgs({ args: rawArgs, options: CLI_OPTIONS, allowPositionals: true });
   } catch (error: unknown) {
-    return match(error)
-      .with({ code: 'ERR_PARSE_ARGS_UNKNOWN_OPTION' }, (e) => fatalError(`Unknown CLI argument. ${getErrorMessage(e)}`))
-      .otherwise((e) => fatalError(`Error parsing CLI arguments: ${getErrorMessage(e)}`));
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') {
+      return fatalError(`Unknown CLI argument. ${getErrorMessage(error)}`);
+    }
+    return fatalError(`Error parsing CLI arguments: ${getErrorMessage(error)}`);
   }
 }
 

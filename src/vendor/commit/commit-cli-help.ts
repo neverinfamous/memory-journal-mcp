@@ -1,6 +1,5 @@
 // @ts-nocheck
 import { type z } from 'zod';
-import { match, P } from 'ts-pattern';
 import { VALID_CATEGORIES } from './commit-journal.js';
 import { redactSensitiveText } from './commit-security.js';
 
@@ -176,68 +175,51 @@ export function showHelpAndExit(): never {
   process.exit(0);
 }
 
+function formatRangeIssue(err: z.ZodIssue, kind: 'too_small' | 'too_big'): string | null {
+  if (err.code !== kind) return null;
+  const raw = err.code === 'too_small' ? err.minimum : err.maximum;
+  const op = err.code === 'too_small' ? (err.inclusive ? '>=' : '>') : (err.inclusive ? '<=' : '<');
+  const prefix = err.code === 'too_small' ? 'Too small:' : 'Too big:';
+  if (!err.message.startsWith(prefix)) return err.message;
+  if (err.origin === 'string') return `${prefix} expected string length to be ${op}${raw}`;
+  if (err.origin === 'array') return `${prefix} expected array length to be ${op}${raw}`;
+  if (err.origin === 'number' || err.origin === 'int') return `${prefix} expected number to be ${op}${raw}`;
+  return err.message;
+}
+
 export function formatZodValidationIssue(
   err: z.ZodIssue,
   mergedValues: { validation?: string | undefined; category?: string | undefined }
 ): string {
-  return match(err)
-    .with({ code: 'too_small', origin: 'string' }, (e) =>
-      e.message.startsWith('Too small:')
-        ? `Too small: expected string length to be ${e.inclusive ? '>=' : '>'}${e.minimum}`
-        : e.message
-    )
-    .with({ code: 'too_small', origin: 'array' }, (e) =>
-      e.message.startsWith('Too small:')
-        ? `Too small: expected array length to be ${e.inclusive ? '>=' : '>'}${e.minimum}`
-        : e.message
-    )
-    .with({ code: 'too_small', origin: P.union('number', 'int') }, (e) =>
-      e.message.startsWith('Too small:')
-        ? `Too small: expected number to be ${e.inclusive ? '>=' : '>'}${e.minimum}`
-        : e.message
-    )
-    .with({ code: 'too_big', origin: 'string' }, (e) =>
-      e.message.startsWith('Too big:')
-        ? `Too big: expected string length to be ${e.inclusive ? '<=' : '<'}${e.maximum}`
-        : e.message
-    )
-    .with({ code: 'too_big', origin: 'array' }, (e) =>
-      e.message.startsWith('Too big:')
-        ? `Too big: expected array length to be ${e.inclusive ? '<=' : '<'}${e.maximum}`
-        : e.message
-    )
-    .with({ code: 'too_big', origin: P.union('number', 'int') }, (e) =>
-      e.message.startsWith('Too big:')
-        ? `Too big: expected number to be ${e.inclusive ? '<=' : '<'}${e.maximum}`
-        : e.message
-    )
-    .with({ code: 'unrecognized_keys' }, (e) => `Unrecognized keys: ${e.keys.join(', ')}`)
-    .with({ code: P.string, path: ['validation'] }, () => {
-      const states = VALIDATION_STATES.map((v) => `'--validation ${v}'`).join(', ');
-      if (mergedValues.validation === undefined) {
-        return `Missing required flag. You MUST append one of: ${states} to your command.`;
+  if (err.code === 'too_small' || err.code === 'too_big') {
+    return formatRangeIssue(err, err.code) ?? err.message;
+  }
+  if (err.code === 'unrecognized_keys') {
+    return `Unrecognized keys: ${err.keys.join(', ')}`;
+  }
+  if (err.path.length === 1 && err.path[0] === 'validation') {
+    const states = VALIDATION_STATES.map((v) => `'--validation ${v}'`).join(', ');
+    if (mergedValues.validation === undefined) {
+      return `Missing required flag. You MUST append one of: ${states} to your command.`;
+    }
+    return `Invalid validation status '${mergedValues.validation}'. You MUST append one of: ${states} to your command.`;
+  }
+  if (err.path.length === 1 && err.path[0] === 'category') {
+    return `Invalid explicit category '${mergedValues.category}'. Must be one of: ${VALID_CATEGORIES.join(', ')}`;
+  }
+  if (err.code === 'invalid_type') {
+    if (err.path.length === 3 && err.path[0] === 'relate' && typeof err.path[1] === 'number' && err.path[2] === 'targetId') {
+      return 'Invalid entry ID in --relate. Expected a positive integer entry ID (e.g. 14653:evolves_from).';
+    }
+    if (/received nan\b/i.test(err.message)) {
+      return `Invalid data type for --${String(err.path[0])}. Expected a number, but received a non-numeric value.`;
+    }
+    if (/received undefined\b/i.test(err.message)) {
+      if (err.path.length === 1 && err.path[0] === 'impact') {
+        return `Missing required flag. You MUST append an impact score (e.g. '--impact 0.5').`;
       }
-      return `Invalid validation status '${mergedValues.validation}'. You MUST append one of: ${states} to your command.`;
-    })
-    .with(
-      { code: P.string, path: ['category'] },
-      () => `Invalid explicit category '${mergedValues.category}'. Must be one of: ${VALID_CATEGORIES.join(', ')}`
-    )
-    .with(
-      { code: 'invalid_type', path: ['relate', P.number, 'targetId'] },
-      () => 'Invalid entry ID in --relate. Expected a positive integer entry ID (e.g. 14653:evolves_from).'
-    )
-    .with(
-      { code: 'invalid_type', message: P.when((m: string) => /received nan\b/i.test(m)) },
-      (e) => `Invalid data type for --${String(e.path[0])}. Expected a number, but received a non-numeric value.`
-    )
-    .with(
-      { code: 'invalid_type', path: ['impact'], message: P.when((m: string) => /received undefined\b/i.test(m)) },
-      () => `Missing required flag. You MUST append an impact score (e.g. '--impact 0.5').`
-    )
-    .with(
-      { code: 'invalid_type', message: P.when((m: string) => /received undefined\b/i.test(m)) },
-      () => `Missing required flag.`
-    )
-    .otherwise((e) => e.message);
+      return `Missing required flag.`;
+    }
+  }
+  return err.message;
 }

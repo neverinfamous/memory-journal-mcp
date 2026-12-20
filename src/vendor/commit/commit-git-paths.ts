@@ -7,6 +7,7 @@ import { isGlobTarget, isSensitiveRepoPath, redactSensitiveText, stripWin32Trail
 
 export { isGlobTarget };
 
+const SCRATCH_FAST_RE = /scratch/i;
 const SCRATCH_SEGMENT_RE = /(?:^|\/)scratch(?:\/|$)/;
 const SCRATCH_FILE_RE = /(?:^|\/)[^/]*scratch\.[cm]?[jt]s$/;
 
@@ -14,8 +15,19 @@ export function normalizeRelGitPath(relPath: string): string {
   return relPath.replace(/\\/g, '/');
 }
 
+const MAX_CANON_CACHE = 128;
+const canonPathCache = new Map<string, string | null>();
+
 function tryRealpath(p: string): string | null {
   try { return fs.realpathSync.native(p); } catch { return null; }
+}
+
+function cacheCanonPath(key: string, real: string): void {
+  if (canonPathCache.size >= MAX_CANON_CACHE) {
+    const oldest = canonPathCache.keys().next().value;
+    if (oldest !== undefined) canonPathCache.delete(oldest);
+  }
+  canonPathCache.set(key, real);
 }
 
 export function resolveCanonicalPath(targetPath: string): string | null {
@@ -23,8 +35,10 @@ export function resolveCanonicalPath(targetPath: string): string | null {
   const trailing: string[] = [];
   let current = abs;
   while (true) {
-    const real = tryRealpath(current);
+    const cached = canonPathCache.get(current);
+    const real = cached !== undefined ? cached : tryRealpath(current);
     if (real !== null) {
+      if (cached === undefined) cacheCanonPath(current, real);
       return trailing.length === 0 ? real : path.join(real, ...trailing.reverse());
     }
     const parent = path.dirname(current);
@@ -38,11 +52,13 @@ function foldPathForCompare(p: string): string {
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }
 
-function isStrictlyUnderLexicalDir(normParent: string, normChild: string): boolean {
-  const foldedParent = foldPathForCompare(normParent);
-  const foldedChild = foldPathForCompare(normChild);
+function isStrictlyUnderFoldedDir(foldedParent: string, foldedChild: string): boolean {
   const prefix = foldedParent.endsWith(path.sep) ? foldedParent : `${foldedParent}${path.sep}`;
   return foldedChild.startsWith(prefix);
+}
+
+function isStrictlyUnderLexicalDir(normParent: string, normChild: string): boolean {
+  return isStrictlyUnderFoldedDir(foldPathForCompare(normParent), foldPathForCompare(normChild));
 }
 
 function resolveCanonicalParentPath(absTarget: string): string | null {
@@ -125,8 +141,10 @@ export function normalizeAddPathForGit(
 ): string {
   const abs = path.resolve(cwd, rawPath);
   const normRoot = path.resolve(repoRoot);
-  if (foldPathForCompare(abs) === foldPathForCompare(normRoot)) return normRoot;
-  if (isStrictlyUnderLexicalDir(normRoot, abs)) return resolveWindowsDiskCasing(abs, normRoot, precomputedCanonRoot, probeOut);
+  const foldedAbs = foldPathForCompare(abs);
+  const foldedRoot = foldPathForCompare(normRoot);
+  if (foldedAbs === foldedRoot) return normRoot;
+  if (isStrictlyUnderFoldedDir(foldedRoot, foldedAbs)) return resolveWindowsDiskCasing(abs, normRoot, precomputedCanonRoot, probeOut);
   if (isSameResolvedPath(abs, normRoot)) return normRoot;
   const relFromRoot = getValidatedRepoRelPath(normRoot, abs);
   return relFromRoot !== null
@@ -248,6 +266,7 @@ export function resolveRepoRootForGuard(cwd: string, resolvedGitDir: string | nu
 }
 
 export function isScratchRepoPath(filepath: string): boolean {
+  if (!SCRATCH_FAST_RE.test(filepath)) return false;
   const normalized = normalizeRelGitPath(filepath)
     .split('/')
     .map((seg) => stripWin32TrailingDotsAndSpaces(seg).toLowerCase())
@@ -318,6 +337,7 @@ function queryMatchingGitRelPathMap(
         cwd,
         encoding: 'utf8',
         timeout: 10000,
+        maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
       });
       if (res.status !== 0 || typeof res.stdout !== 'string') {

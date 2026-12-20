@@ -84,20 +84,23 @@ function getCandidateRegistryPaths(cwd: string): string[] {
   return canonical !== logical ? [logical, canonical] : [logical];
 }
 
+function matchesRegistryPrefix(cwdPath: string, entryPath: string): boolean {
+  return cwdPath.startsWith(entryPath) && (cwdPath.length === entryPath.length || cwdPath.charCodeAt(entryPath.length) === 47);
+}
+
 function findBestEntryMatchLen(
   entry: NormalizedRegistryEntry,
   candidatePaths: readonly string[]
 ): number {
-  const entryPaths =
-    entry.canonicalNormalizedPath !== undefined
-      ? [entry.normalizedPath, entry.canonicalNormalizedPath]
-      : [entry.normalizedPath];
+  const norm = entry.normalizedPath;
+  const canon = entry.canonicalNormalizedPath;
   let bestLen = -1;
   for (const cwdPath of candidatePaths) {
-    for (const entryPath of entryPaths) {
-      if ((cwdPath === entryPath || cwdPath.startsWith(`${entryPath}/`)) && entryPath.length > bestLen) {
-        bestLen = entryPath.length;
-      }
+    if (norm.length > bestLen && matchesRegistryPrefix(cwdPath, norm)) {
+      bestLen = norm.length;
+    }
+    if (canon !== undefined && canon.length > bestLen && matchesRegistryPrefix(cwdPath, canon)) {
+      bestLen = canon.length;
     }
   }
   return bestLen;
@@ -284,7 +287,7 @@ export function extractCommittedFiles(sha: string, cwd: string, limit = 25): str
     const out = execFileSync(
       'git',
       ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', sha],
-      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 * 1024 * 1024, windowsHide: true }
     );
     return out
       .split('\0')

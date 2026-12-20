@@ -227,7 +227,13 @@ export function ensureStagedFilesWithModified(
     statusArgs.push('-uno', '--', ...filesToAdd);
   } else if (useBulkStatus) {
     statusArgs.push('-uno');
-    const hasDirOrGlob = filesToAdd.some((f) => isGlobTarget(f) || (knownPathInfo?.lstats.get(path.resolve(cwd, f))?.isDirectory() ?? false));
+    const hasDirOrGlob = filesToAdd.some((f) => {
+      if (isGlobTarget(f)) return true;
+      const absTarget = path.resolve(cwd, f);
+      const cachedStat = knownPathInfo?.lstats.get(absTarget);
+      if (cachedStat !== undefined) return cachedStat.isDirectory();
+      return fs.lstatSync(absTarget, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    });
     if (!hasDirOrGlob) {
       allowedRepoRelPaths = new Set<string>();
       for (const f of filesToAdd) {
@@ -238,7 +244,7 @@ export function ensureStagedFilesWithModified(
   }
   let status: string;
   try {
-    status = execFileSync('git', statusArgs, { encoding: 'utf-8', cwd, windowsHide: true });
+    status = execFileSync('git', statusArgs, { encoding: 'utf-8', cwd, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   } catch (e) {
     fatalError(`Not a git repository or git command failed.\n${getErrorMessage(e)}`);
   }
