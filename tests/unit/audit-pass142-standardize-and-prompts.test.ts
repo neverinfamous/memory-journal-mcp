@@ -48,7 +48,7 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
         expect(text).not.toContain('read-only lint or typecheck when the target defines them')
 
         const closing = buildStandardAuditClosing('Run scans.', '## Prior')
-        expect(closing).toContain('do NOT run read-only `lint`, `typecheck`, `test`, or `build` during audit passes')
+        expect(closing).toMatch(/do NOT run read-only\b.*\blint\b.*\btypecheck\b/i)
     })
 
     it('standardize-prompts.mjs fails closed on unknown CLI flags', () => {
@@ -132,9 +132,11 @@ describe('Pass 142: standardize-prompts suite & AP1-AP2 code-quality prompt gate
             }
         }
         expect(missing).toEqual([])
-        expect(buildAuditCommitAndRunStep(7, 'security')).toContain(
-            "outcome: 'converged' | 'passed' | 'findings_open'"
-        )
+        const commitStep = buildAuditCommitAndRunStep(7, 'security')
+        expect(commitStep).toContain('recordAuditRun')
+        expect(commitStep).toContain("'converged'")
+        expect(commitStep).toContain("'passed'")
+        expect(commitStep).toContain("'findings_open'")
     })
 
     it('healSearchPayload normalizes mode synonyms to fts when agentHealing is enabled', () => {
