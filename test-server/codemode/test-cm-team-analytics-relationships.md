@@ -58,6 +58,7 @@ const [a, b] = r.entries.map((e) => e.id)
 
 const linked = await mj.team.teamLinkEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   from_entry_id: a,
   to_entry_id: b,
   relationship_type: 'references',
@@ -65,6 +66,7 @@ const linked = await mj.team.teamLinkEntries({
 })
 const dup = await mj.team.teamLinkEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   from_entry_id: a,
   to_entry_id: b,
   relationship_type: 'references',

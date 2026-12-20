@@ -261,7 +261,7 @@ const TEST_WS_SCOPE_SKIP_FILES = new Set([
 ])
 
 const TEST_WS_WRITE_CALL_RE =
-    /\bmj\.(?:core\.createEntry|search\.recordSearchFeedback|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamBatchUpdateEntries|teamBatchDeleteEntries|batchCreate|batchUpdate|batchDelete|teamSearch|teamSearchByDateRange))\s*\(/g
+    /\bmj\.(?:core\.createEntry|search\.recordSearchFeedback|relationships\.(?:linkEntries|unlinkEntries)|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamBatchUpdateEntries|teamBatchDeleteEntries|batchCreate|batchUpdate|batchDelete|teamLinkEntries|teamUnlinkEntries|linkEntries|unlinkEntries|teamSearch|teamSearchByDateRange))\s*\(/g
 
 function checkCodemodeTestWsProjectNumber() {
     const violations = []
