@@ -6,7 +6,8 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { getRequiredScope } from '../../src/auth/scope-map.js'
-import { readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
+import { isSafeCliPath, readBoundedStdin } from '../../src/cli/commands/audit-trust-env.js'
+import { recordAuditRunFromPayload } from '../../src/cli/commands/audit-trust-record.js'
 import { DatabaseAdapter } from '../../src/database/sqlite-adapter/database-adapter.js'
 import { isFilterEffectivelyReadOnly, isToolVisibleForFilter, parseToolFilter } from '../../src/filtering/tool-filter.js'
 import {
@@ -904,5 +905,61 @@ describe('Phase 2 — Audit-driven trust scoring engine & MCP git tools', () => 
             expect(() => assertAllowedAuditKind('observability', 'adamic', registry)).toThrow(/observability-audit/)
             expect(() => assertAllowedAuditKind('doc', 'adamic', registry)).toThrow(/doc-audit/)
         }
+    })
+
+    it('rejects unsafe paths in recordAuditRunFromPayload and survives throwing destroy() in readBoundedStdin', async () => {
+        expect(isSafeCliPath('\\\\server\\share\\db.sqlite')).toBe(false)
+        expect(isSafeCliPath('C:\\tmp\\file.db:ads')).toBe(false)
+        expect(isSafeCliPath('C:\\tmp\\bad\0path')).toBe(false)
+        expect(isSafeCliPath('a'.repeat(4097))).toBe(false)
+        expect(isSafeCliPath('C:\\tmp\\safe.db')).toBe(true)
+
+        await expect(
+            recordAuditRunFromPayload({ cwd: '\\\\server\\share\\repo' })
+        ).resolves.toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringMatching(/unsafe cwd/i),
+        })
+        await expect(
+            recordAuditRunFromPayload({ config_path: 'C:\\tmp\\cfg.json:stream' })
+        ).resolves.toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringMatching(/unsafe config_path/i),
+        })
+        await expect(
+            recordAuditRunFromPayload({ configPath: `C:\\tmp\\${'a'.repeat(4097)}.json` })
+        ).resolves.toMatchObject({
+            success: false,
+            code: 'VALIDATION_ERROR',
+            error: expect.stringMatching(/unsafe configPath/i),
+        })
+
+        const prevDbPath = process.env['DB_PATH']
+        process.env['DB_PATH'] = 'C:\\tmp\\bad\0.db'
+        try {
+            await expect(recordAuditRunFromPayload({})).resolves.toMatchObject({
+                success: false,
+                code: 'VALIDATION_ERROR',
+                error: expect.stringMatching(/Unsafe database path rejected/i),
+            })
+        } finally {
+            if (prevDbPath === undefined) delete process.env['DB_PATH']
+            else process.env['DB_PATH'] = prevDbPath
+        }
+
+        const emitter = new EventEmitter()
+        Object.assign(emitter, {
+            destroy: () => {
+                throw new Error('destroy boom')
+            },
+        })
+        const promise = readBoundedStdin({
+            stream: emitter as unknown as NodeJS.ReadableStream,
+            maxBytes: 4,
+        })
+        emitter.emit('data', Buffer.from('123456'))
+        await expect(promise).rejects.toThrow(/exceeds 4-byte cap/i)
     })
 })

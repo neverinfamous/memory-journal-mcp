@@ -91,6 +91,17 @@ export const DeleteProjectSchemaMcp = z
     })
     .strict()
 
+function resolveProjectNameAlias(obj: Record<string, unknown>): string | undefined {
+    for (const key of ['project_name', 'project', 'repo', 'repo_name'] as const) {
+        if (key in obj && typeof obj[key] === 'string') return obj[key]
+    }
+    for (const key of ['project_number', 'id'] as const) {
+        const val = key in obj ? obj[key] : undefined
+        if (typeof val === 'string' || typeof val === 'number') return String(val)
+    }
+    return undefined
+}
+
 export const GetProjectSchemaMcp = z.preprocess(
     (val: unknown) => {
         if (getRequestContext()?.agentHealing === false) return val
@@ -108,26 +119,8 @@ export const GetProjectSchemaMcp = z.preprocess(
             }
             const obj: Record<string, unknown> = { ...val }
             if (obj['name'] === undefined) {
-                if ('project_name' in obj && typeof obj['project_name'] === 'string') {
-                    obj['name'] = obj['project_name']
-                } else if ('project' in obj && typeof obj['project'] === 'string') {
-                    obj['name'] = obj['project']
-                } else if ('repo' in obj && typeof obj['repo'] === 'string') {
-                    obj['name'] = obj['repo']
-                } else if ('repo_name' in obj && typeof obj['repo_name'] === 'string') {
-                    obj['name'] = obj['repo_name']
-                } else if (
-                    'project_number' in obj &&
-                    (typeof obj['project_number'] === 'string' ||
-                        typeof obj['project_number'] === 'number')
-                ) {
-                    obj['name'] = String(obj['project_number'])
-                } else if (
-                    'id' in obj &&
-                    (typeof obj['id'] === 'string' || typeof obj['id'] === 'number')
-                ) {
-                    obj['name'] = String(obj['id'])
-                }
+                const resolved = resolveProjectNameAlias(obj)
+                if (resolved !== undefined) obj['name'] = resolved
             }
             // [INVARIANT] Preserve conflicting or tainted aliases so .strict() fails closed instead of dropping them.
             if (

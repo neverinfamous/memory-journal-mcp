@@ -22,6 +22,22 @@ import { resolveRegistryConfigPath } from '../../utils/registry-config-file.js'
 import { createNullProtoRecord, isRecord } from '../../utils/type-guards.js'
 
 const MAX_STDIN_JSON_BYTES = 262_144
+export const MAX_CLI_PATH_LENGTH = 4096
+const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
+
+export function isSafeCliPath(p: string): boolean {
+    return (
+        p.length > 0 &&
+        p.length <= MAX_CLI_PATH_LENGTH &&
+        !p.includes('\0') &&
+        !WIN_DRIVE_RELATIVE_RE.test(p) &&
+        !hasUncOrWinDevicePrefix(p, []) &&
+        !hasUnsafeAdsColon(p) &&
+        !hasWinReservedDeviceSegment(p) &&
+        !hasTrailingDotOrSpaceSegment(p)
+    )
+}
+
 const SQLITE_PLAIN_HEADER = Buffer.from('SQLite format 3\0', 'utf-8')
 
 function isEncryptedSqliteFile(dbPath: string): boolean {
@@ -137,23 +153,10 @@ export function withScopedSqlCipherEnv(dbPath: string, cwd: string): () => void 
     }
 }
 
-const WIN_DRIVE_RELATIVE_RE = /^[A-Za-z]:(?![\\/])/
-
-function isSafeConfigEnvPath(p: string): boolean {
-    return (
-        !p.includes('\0') &&
-        !WIN_DRIVE_RELATIVE_RE.test(p) &&
-        !hasUncOrWinDevicePrefix(p, []) &&
-        !hasUnsafeAdsColon(p) &&
-        !hasWinReservedDeviceSegment(p) &&
-        !hasTrailingDotOrSpaceSegment(p)
-    )
-}
-
 export function discoverDefaultConfigPath(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
     const envCfg = env['MEMORY_JOURNAL_CONFIG']?.trim()
     if (envCfg !== undefined && envCfg !== '') {
-        if (!isSafeConfigEnvPath(envCfg)) {
+        if (!isSafeCliPath(envCfg)) {
             throw new Error('Invalid MEMORY_JOURNAL_CONFIG path.')
         }
         return path.resolve(envCfg)
@@ -202,12 +205,40 @@ const DEFAULT_STDIN_IDLE_TIMEOUT_MS = 10_000
 const DEFAULT_STDIN_TOTAL_TIMEOUT_MS = 30_000
 
 function destroyReadableStream(stream: NodeJS.ReadableStream): void {
-    if ('destroy' in stream && typeof stream.destroy === 'function') {
-        const destroyFn: unknown = Reflect.get(stream, 'destroy')
-        if (typeof destroyFn === 'function') {
-            Reflect.apply(destroyFn, stream, [])
+    try {
+        if ('destroy' in stream && typeof stream.destroy === 'function') {
+            const destroyFn: unknown = Reflect.get(stream, 'destroy')
+            if (typeof destroyFn === 'function') {
+                Reflect.apply(destroyFn, stream, [])
+            }
         }
+    } catch {
+        // Best-effort stream teardown so callers still observe the original rejection.
     }
+}
+
+interface ValidatedBoundedStdinOptions {
+    stream: NodeJS.ReadableStream
+    idleTimeoutMs: number
+    totalTimeoutMs: number
+    maxBytes: number
+}
+
+function parseBoundedStdinOptions(options?: ReadBoundedStdinOptions): ValidatedBoundedStdinOptions {
+    const stream: NodeJS.ReadableStream = options?.stream ?? process.stdin
+    const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_STDIN_IDLE_TIMEOUT_MS
+    const totalTimeoutMs = options?.totalTimeoutMs ?? DEFAULT_STDIN_TOTAL_TIMEOUT_MS
+    const maxBytes = options?.maxBytes ?? MAX_STDIN_JSON_BYTES
+    if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs <= 0) {
+        throw new RangeError('idleTimeoutMs must be a positive safe integer.')
+    }
+    if (!Number.isSafeInteger(totalTimeoutMs) || totalTimeoutMs <= 0) {
+        throw new RangeError('totalTimeoutMs must be a positive safe integer.')
+    }
+    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+        throw new RangeError('maxBytes must be a positive safe integer.')
+    }
+    return { stream, idleTimeoutMs, totalTimeoutMs, maxBytes }
 }
 
 function attachBoundedStdinListeners(
@@ -231,41 +262,55 @@ function attachBoundedStdinListeners(
     }
 }
 
+function createStdinTimerController(
+    idleTimeoutMs: number,
+    totalTimeoutMs: number,
+    onTimeout: (err: Error) => void
+): { resetIdle: () => void; clearAll: () => void } {
+    let idleTimer: ReturnType<typeof setTimeout> | undefined
+    let totalTimer: ReturnType<typeof setTimeout> | undefined
+    const resetIdle = (): void => {
+        if (idleTimer !== undefined) clearTimeout(idleTimer)
+        idleTimer = setTimeout(() => {
+            onTimeout(new Error('stdin JSON read timed out (idle)'))
+        }, idleTimeoutMs)
+        idleTimer.unref()
+    }
+    totalTimer = setTimeout(() => {
+        onTimeout(new Error('stdin JSON read timed out (overall)'))
+    }, totalTimeoutMs)
+    totalTimer.unref()
+    resetIdle()
+    const clearAll = (): void => {
+        if (idleTimer !== undefined) clearTimeout(idleTimer)
+        if (totalTimer !== undefined) clearTimeout(totalTimer)
+        idleTimer = undefined
+        totalTimer = undefined
+    }
+    return { resetIdle, clearAll }
+}
+
 export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<string> {
-    const stream: NodeJS.ReadableStream = options?.stream ?? process.stdin
-    const idleTimeoutMs = options?.idleTimeoutMs ?? DEFAULT_STDIN_IDLE_TIMEOUT_MS
-    const totalTimeoutMs = options?.totalTimeoutMs ?? DEFAULT_STDIN_TOTAL_TIMEOUT_MS
-    const maxBytes = options?.maxBytes ?? MAX_STDIN_JSON_BYTES
-    if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs <= 0) {
-        return Promise.reject(new RangeError('idleTimeoutMs must be a positive safe integer.'))
+    let parsed: ValidatedBoundedStdinOptions
+    try {
+        parsed = parseBoundedStdinOptions(options)
+    } catch (err: unknown) {
+        return Promise.reject(err instanceof Error ? err : new Error(String(err)))
     }
-    if (!Number.isSafeInteger(totalTimeoutMs) || totalTimeoutMs <= 0) {
-        return Promise.reject(new RangeError('totalTimeoutMs must be a positive safe integer.'))
-    }
-    if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
-        return Promise.reject(new RangeError('maxBytes must be a positive safe integer.'))
-    }
+    const { stream, idleTimeoutMs, totalTimeoutMs, maxBytes } = parsed
+    const capLabel = maxBytes === 256 * 1024 ? '256KB' : `${String(maxBytes)}-byte`
 
     return new Promise<string>((resolve, reject) => {
         const chunks: Buffer[] = []
         let total = 0
         let settled = false
-        let idleTimer: ReturnType<typeof setTimeout> | undefined
-        let totalTimer: ReturnType<typeof setTimeout> | undefined
-        const detachRef: { fn?: () => void } = {}
-
+        const timers = createStdinTimerController(idleTimeoutMs, totalTimeoutMs, (err) => {
+            fail(err)
+        })
         const cleanup = (): void => {
-            if (idleTimer !== undefined) {
-                clearTimeout(idleTimer)
-                idleTimer = undefined
-            }
-            if (totalTimer !== undefined) {
-                clearTimeout(totalTimer)
-                totalTimer = undefined
-            }
-            detachRef.fn?.()
+            timers.clearAll()
+            detach()
         }
-
         const fail = (err: Error): void => {
             if (settled) return
             settled = true
@@ -273,48 +318,30 @@ export function readBoundedStdin(options?: ReadBoundedStdinOptions): Promise<str
             destroyReadableStream(stream)
             reject(err)
         }
-
-        const resetIdleTimer = (): void => {
-            if (idleTimer !== undefined) clearTimeout(idleTimer)
-            idleTimer = setTimeout(() => {
-                fail(new Error('stdin JSON read timed out (idle)'))
-            }, idleTimeoutMs)
-            idleTimer.unref()
-        }
-
-        const onData = (chunk: Buffer | string): void => {
-            if (settled) return
-            resetIdleTimer()
-            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf-8')
-            total += buf.length
-            if (total > maxBytes) {
-                const capLabel = maxBytes === 256 * 1024 ? '256KB' : `${String(maxBytes)}-byte`
-                fail(new Error(`stdin JSON payload exceeds ${capLabel} cap`))
-                return
-            }
-            chunks.push(buf)
-        }
-
-        const onEnd = (): void => {
-            if (settled) return
-            settled = true
-            cleanup()
-            resolve(Buffer.concat(chunks).toString('utf-8').replace(/^\uFEFF/, ''))
-        }
-
-        const onError = (err: unknown): void => {
-            fail(err instanceof Error ? err : new Error(String(err)))
-        }
-
-        const onClose = (): void => {
-            if (!settled) fail(new Error('stdin closed prematurely before end'))
-        }
-
-        totalTimer = setTimeout(() => {
-            fail(new Error('stdin JSON read timed out (overall)'))
-        }, totalTimeoutMs)
-        totalTimer.unref()
-        resetIdleTimer()
-        detachRef.fn = attachBoundedStdinListeners(stream, { onData, onEnd, onError, onClose })
+        const detach = attachBoundedStdinListeners(stream, {
+            onData: (chunk) => {
+                if (settled) return
+                timers.resetIdle()
+                const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf-8')
+                total += buf.length
+                if (total > maxBytes) {
+                    fail(new Error(`stdin JSON payload exceeds ${capLabel} cap`))
+                    return
+                }
+                chunks.push(buf)
+            },
+            onEnd: () => {
+                if (settled) return
+                settled = true
+                cleanup()
+                resolve(Buffer.concat(chunks).toString('utf-8').replace(/^\uFEFF/, ''))
+            },
+            onError: (err) => {
+                fail(err instanceof Error ? err : new Error(String(err)))
+            },
+            onClose: () => {
+                if (!settled) fail(new Error('stdin closed prematurely before end'))
+            },
+        })
     })
 }
