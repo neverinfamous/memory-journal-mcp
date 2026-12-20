@@ -1,7 +1,7 @@
 {
   "name": "memory-journal-mcp",
   "version": "10.4.2",
-  "description": "Persistent knowledge graphs and intelligent context recall across fragmented AI threads.",
+  "description": "MCP server for persistent encrypted SQLite project memory, knowledge graphs, hybrid search, and sandboxed Code Mode.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -67,7 +67,14 @@
     "thread-continuity",
     "semantic-search",
     "sqlite",
-    "typescript"
+    "typescript",
+    "mcp-server",
+    "code-mode",
+    "oauth2",
+    "team-collaboration",
+    "vector-search",
+    "ai-agent",
+    "context-engineering"
   ],
   "author": "Adamic.tech",
   "license": "MIT",

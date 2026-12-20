@@ -75,7 +75,7 @@ export const TeamSearchSchemaMcp = z.preprocess(
         auto_correct: z.boolean().optional().default(false).describe('Automatically re-run search with top suggestion when distance <= 1'),
         anchor_path: z.string().optional().describe('Filter by relative code anchor file, directory prefix, or file#symbol'),
         exclude_invalidated_anchors: z.boolean().optional().describe('Exclude entries with invalidated code anchors (default: false)'),
-        min_trust_score: relaxedNumber().optional().describe('Minimum trust_score (0.0-1.0, unset defaults to 0.5)'),
+        min_trust_score: relaxedNumber().optional().describe('Minimum trust_score (0.0-1.0; omit for no filter; NULL trust_score rows default to 0.5 when filtered)'),
         validation_status: z.string().optional().describe('Filter by validation_status (passed, none, failed)'),
         session_id: z.string().optional().describe('Filter by originating agent session_id'),
         compact: z.boolean().optional().describe('Strip null metadata fields and truncate content for token efficiency (default: false)'),

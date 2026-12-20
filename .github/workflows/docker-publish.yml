@@ -314,7 +314,7 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
           repository: ${{ env.IMAGE_NAME }}
           readme-filepath: ./DOCKER_README.md
-          short-description: 'AI Memory-Code Mode, Encryption, Multi-Tenancy, GitHub, Knowledge Graph, Trust System, Hybrid Search'
+          short-description: 'AI Memory MCP: Code Mode, Encryption, Multi-Tenancy, GitHub, Knowledge Graph, Trust & Hybrid Search'
 
       - name: Deployment Summary
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')

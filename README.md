@@ -18,6 +18,15 @@
 
 ---
 
+**Why Memory Journal MCP?**
+- **Encrypted SQLite + Multi-Tenancy:** SQLCipher encryption at rest (`MJ_DB_ENCRYPTION_KEY`) and isolated `(workspace_id, project_number)` journals.
+- **Sandboxed Code Mode:** Execute multi-step `mj.*` scripts inside pre-warmed `worker_threads` + VM sandboxes to cut round-trips and token usage.
+- **Adaptive Briefings + Live Repo Maps:** Zero-waste `memory://briefing/{+repo}` context, `memory://repo-map/{+repo}` file trees, and Git/CI drift awareness.
+- **Hybrid Search + Knowledge Graphs:** 4-stage FTS5/trigram cascade, anchor-enriched `sqlite-vec` embeddings, and peer-trust-weighted causal relationships.
+- **Audit-Driven Trust + OAuth 2.1:** Git-anchored `audit_runs` scoring (`0.00–1.00`), 6-scope OAuth 2.1 with DNS-pinned JWKS, and Streamable HTTP/SSE/stdio.
+
+---
+
 ## 🚀 Quick Start & Deployment
 
 _Note: Configuration is resolved using strict precedence: `CLI flags > Environment Variables > Config File > Defaults` (see [`memory-journal-config-example.json`](./memory-journal-config-example.json), [`examples/configs/memory-journal.config.yaml`](./examples/configs/memory-journal.config.yaml), [`mcp-config-example.json`](./mcp-config-example.json), and [`examples/`](./examples/README.md))._
