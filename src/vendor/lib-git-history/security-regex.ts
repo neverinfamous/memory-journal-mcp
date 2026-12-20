@@ -13,6 +13,7 @@ interface GroupFrame {
 }
 
 const SINGLE_SPACE_RE = /^\s$/;
+const DIGITS_ONLY_RE = /^\d+$/;
 
 function litMatchesTag(ch: string, tag: AtomTag): boolean {
   const lc = ch.toLowerCase();
@@ -43,7 +44,7 @@ function mergeUniqueTags(target: AtomTag[], additions: readonly AtomTag[]): void
 
 const HEX_RE = /^[0-9a-fA-F]+$/;
 
-function parseEscapeAtom(
+export function parseEscapeAtom(
   pattern: string,
   i: number,
 ): { ok: boolean; nextIdx: number; zeroWidth?: boolean; tag: AtomTag | null } {
@@ -90,7 +91,7 @@ function classifyCharClass(body: string): AtomTag {
   return 'class';
 }
 
-function scanCharClass(pattern: string, start: number): { endIdx: number; tag: AtomTag } {
+export function scanCharClass(pattern: string, start: number): { endIdx: number; tag: AtomTag } {
   let i = start + 1;
   if (i < pattern.length && pattern[i] === '^') i++;
   while (i < pattern.length) {
@@ -101,14 +102,14 @@ function scanCharClass(pattern: string, start: number): { endIdx: number; tag: A
   return { endIdx: -1, tag: 'class' };
 }
 
-function parseBraceQuantifier(pattern: string, start: number): { endIdx: number; nullable: boolean } | null {
+export function parseBraceQuantifier(pattern: string, start: number): { endIdx: number; nullable: boolean } | null {
   const closeIdx = pattern.indexOf('}', start + 1);
   if (closeIdx === -1) return null;
   const body = pattern.slice(start + 1, closeIdx);
   const comma = body.indexOf(',');
   const minStr = comma === -1 ? body : body.slice(0, comma);
   const maxStr = comma === -1 ? minStr : body.slice(comma + 1);
-  if (!/^\d+$/.test(minStr) || (maxStr !== '' && !/^\d+$/.test(maxStr))) return null;
+  if (!DIGITS_ONLY_RE.test(minStr) || (maxStr !== '' && !DIGITS_ONLY_RE.test(maxStr))) return null;
   const minVal = Number(minStr);
   const maxVal = maxStr === '' ? minVal : Number(maxStr);
   if (minVal > 100 || maxVal > 100 || (maxStr !== '' && maxVal < minVal)) return null;
@@ -174,58 +175,106 @@ function closeRegexGroup(stack: GroupFrame[], nextCh: string): boolean {
   return true;
 }
 
+interface ScanCounters {
+  totalQuantifiers: number;
+  totalAlternations: number;
+  totalWildcards: number;
+}
+
+function handleEscapeStep(pattern: string, i: number, top: GroupFrame, c: ScanCounters): number | 'skip' | 'fail' {
+  const esc = parseEscapeAtom(pattern, i);
+  if (!esc.ok) return 'fail';
+  if (esc.zeroWidth) return isQuantifierChar(pattern[esc.nextIdx] ?? '') ? 'fail' : esc.nextIdx;
+  if (esc.tag === 'dot') {
+    if (++c.totalWildcards > 2) return 'fail';
+    top.hasDot = true;
+  }
+  top.lastAtomTag = esc.tag;
+  top.sawAtomSinceSep = true;
+  return esc.nextIdx;
+}
+
+function handleCharClassStep(pattern: string, i: number, top: GroupFrame, c: ScanCounters): number | 'fail' {
+  const cls = scanCharClass(pattern, i);
+  if (cls.endIdx === -1) return 'fail';
+  if (cls.tag === 'dot') {
+    if (++c.totalWildcards > 2) return 'fail';
+    top.hasDot = true;
+  }
+  top.lastAtomTag = cls.tag;
+  top.sawAtomSinceSep = true;
+  return cls.endIdx;
+}
+
+function handleLiteralOrDotStep(pattern: string, i: number, ch: string, top: GroupFrame, c: ScanCounters): number | 'continue' | 'fail' {
+  if (ch === '^' || ch === '$') return isQuantifierChar(pattern[i + 1] ?? '') ? 'fail' : 'continue';
+  if (ch === '.') {
+    if (++c.totalWildcards > 2) return 'fail';
+    top.hasDot = true;
+    top.lastAtomTag = 'dot';
+    top.sawAtomSinceSep = true;
+    return i + 1;
+  }
+  top.lastAtomTag = { lit: ch };
+  top.sawAtomSinceSep = true;
+  return i + 1;
+}
+
 /** [INTENT]: Linear O(N) static validator rejecting nested, overlapping, backreferencing, lookaround, or unbounded ReDoS regexes. */
 export function isSafeRegexPattern(pattern: string, maxLen = 500): boolean {
   if (!pattern || pattern.length > maxLen) return false;
   const stack: GroupFrame[] = [newGroupFrame([])];
-  let totalQuantifiers = 0, totalAlternations = 0, totalWildcards = 0, i = 0;
+  const counters: ScanCounters = { totalQuantifiers: 0, totalAlternations: 0, totalWildcards: 0 };
+  let i = 0;
 
   while (i < pattern.length) {
     const ch = pattern[i] ?? '';
     const top = stack[stack.length - 1];
     if (!top) return false;
-    if (ch === '\\') {
-      const esc = parseEscapeAtom(pattern, i);
-      if (!esc.ok) return false;
-      i = esc.nextIdx;
-      if (esc.zeroWidth) { if (isQuantifierChar(pattern[i] ?? '')) return false; continue; }
-      if (esc.tag === 'dot') { if (++totalWildcards > 2) return false; top.hasDot = true; }
-      top.lastAtomTag = esc.tag; top.sawAtomSinceSep = true;
-    } else if (ch === '[') {
-      const cls = scanCharClass(pattern, i);
-      if (cls.endIdx === -1) return false;
-      if (cls.tag === 'dot') { if (++totalWildcards > 2) return false; top.hasDot = true; }
-      top.lastAtomTag = cls.tag; top.sawAtomSinceSep = true; i = cls.endIdx;
-    } else if (ch === '(') {
-      if (pattern[i + 1] === '?') { if (pattern[i + 2] !== ':') return false; i += 3; }
-      else { i++; }
-      stack.push(newGroupFrame(top.activeTags));
-      continue;
-    } else if (ch === ')') {
-      if (!closeRegexGroup(stack, pattern[i + 1] ?? '')) return false;
-      i++;
-      continue;
-    } else if (ch === '|') {
-      if (!top.sawAtomSinceSep || ++totalAlternations > 16) return false;
-      mergeUniqueTags(top.exitTags, top.activeTags);
-      top.activeTags = [...top.entryTags]; top.hasAlternation = true; top.sawAtomSinceSep = false; top.lastAtomTag = null; i++;
-      continue;
-    } else if (isQuantifierChar(ch)) {
-      if (++totalQuantifiers > 16) return false;
-      const nextIdx = applyQuantifierToken(pattern, i, top);
-      if (nextIdx === -1) return false;
-      i = nextIdx;
-      continue;
-    } else {
-      if (ch === '.') {
-        if (++totalWildcards > 2) return false;
-        top.hasDot = true; top.lastAtomTag = 'dot'; top.sawAtomSinceSep = true;
-      } else if (ch === '^' || ch === '$') {
-        i++; if (isQuantifierChar(pattern[i] ?? '')) return false; continue;
-      } else {
-        top.lastAtomTag = { lit: ch }; top.sawAtomSinceSep = true;
+    switch (ch) {
+      case '\\': {
+        const next = handleEscapeStep(pattern, i, top, counters);
+        if (next === 'fail') return false;
+        if (next !== 'skip') i = next;
+        break;
       }
-      i++;
+      case '[': {
+        const next = handleCharClassStep(pattern, i, top, counters);
+        if (next === 'fail') return false;
+        i = next;
+        break;
+      }
+      case '(': {
+        if (pattern[i + 1] === '?') { if (pattern[i + 2] !== ':') return false; i += 3; }
+        else { i++; }
+        stack.push(newGroupFrame(top.activeTags));
+        continue;
+      }
+      case ')': {
+        if (!closeRegexGroup(stack, pattern[i + 1] ?? '')) return false;
+        i++;
+        continue;
+      }
+      case '|': {
+        if (!top.sawAtomSinceSep || ++counters.totalAlternations > 16) return false;
+        mergeUniqueTags(top.exitTags, top.activeTags);
+        top.activeTags = [...top.entryTags]; top.hasAlternation = true; top.sawAtomSinceSep = false; top.lastAtomTag = null; i++;
+        continue;
+      }
+      default: {
+        if (isQuantifierChar(ch)) {
+          if (++counters.totalQuantifiers > 16) return false;
+          const nextIdx = applyQuantifierToken(pattern, i, top);
+          if (nextIdx === -1) return false;
+          i = nextIdx;
+          continue;
+        }
+        const next = handleLiteralOrDotStep(pattern, i, ch, top, counters);
+        if (next === 'fail') return false;
+        if (next === 'continue') { i++; continue; }
+        i = next;
+        break;
+      }
     }
     const atom = top.lastAtomTag;
     if (!isQuantifierChar(pattern[i] ?? '') && atom !== null && top.activeTags.length > 0) {
@@ -235,233 +284,75 @@ export function isSafeRegexPattern(pattern: string, maxLen = 500): boolean {
   return stack.length === 1;
 }
 
-const isAsciiWordCode = (c: number): boolean =>
-  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
-
-const sameWordRange = (lo: number, hi: number): boolean =>
-  lo <= hi && ((lo >= 48 && hi <= 57) || (lo >= 65 && hi <= 90) || (lo >= 97 && hi <= 122));
-
-function isPureWordCharClass(body: string): boolean {
-  if (!body || body.startsWith('^')) return false;
-  let i = 0;
-  while (i < body.length) {
-    const ch = body[i] ?? '';
-    if (ch === '\\') {
-      const next = body[i + 1] ?? '';
-      if (next !== 'd' && next !== 'w') return false;
-      i += 2; continue;
-    }
-    if (i + 2 < body.length && body[i + 1] === '-') {
-      if (!sameWordRange(body.charCodeAt(i), body.charCodeAt(i + 2))) return false;
-      i += 3; continue;
-    }
-    if (!isAsciiWordCode(body.charCodeAt(i))) return false;
-    i++;
-  }
-  return true;
-}
-
-function parseLeadingQuantifier(
-  pattern: string,
-  qIdx: number,
-  limitEnd: number,
-): { endIdx: number; unbounded: boolean; nullable: boolean } | null {
-  if (qIdx >= limitEnd) return null;
-  const ch = pattern[qIdx] ?? '';
-  let unbounded = ch === '*' || ch === '+';
-  let nullable = ch === '*' || ch === '?';
-  let endIdx = qIdx + 1;
-  if (ch === '{') {
-    const brace = parseBraceQuantifier(pattern, qIdx);
-    if (!brace || brace.endIdx > limitEnd) return null;
-    nullable = brace.nullable;
-    unbounded = pattern.slice(qIdx, brace.endIdx).endsWith(',}');
-    endIdx = brace.endIdx;
-  } else if (!unbounded && !nullable) {
-    return null;
-  }
-  if (endIdx < limitEnd && pattern[endIdx] === '?') endIdx++;
-  return { endIdx, unbounded, nullable };
-}
-
-function findMatchingGroupEnd(pattern: string, openIdx: number, limitEnd: number): number {
-  let depth = 1, inClass = false, i = openIdx + 1;
-  while (i < limitEnd && depth > 0) {
-    const ch = pattern[i] ?? '';
-    if (ch === '\\') { i += 2; continue; }
-    if (inClass) { if (ch === ']') inClass = false; i++; continue; }
-    if (ch === '[') inClass = true;
-    else if (ch === '(') depth++;
-    else if (ch === ')') depth--;
-    i++;
-  }
-  return depth === 0 ? i : -1;
-}
-
-function splitTopLevelBranches(pattern: string, start: number, end: number): Array<readonly [number, number]> {
-  const branches: Array<readonly [number, number]> = [];
-  let depth = 0, inClass = false, bStart = start;
-  for (let i = start; i < end; i++) {
-    const ch = pattern[i] ?? '';
-    if (ch === '\\') { i++; continue; }
-    if (inClass) { if (ch === ']') inClass = false; continue; }
-    if (ch === '[') inClass = true;
-    else if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (ch === '|' && depth === 0) { branches.push([bStart, i]); bStart = i + 1; }
-  }
-  branches.push([bStart, end]);
-  return branches;
-}
-
-interface LeadingInspectResult {
-  unsafe: boolean;
-  nullable: boolean;
-  wordBarrier: boolean;
-  anchored: boolean;
-  wordOnly: boolean;
-}
-
-function inspectLeadingSlice(
-  pattern: string,
-  start: number,
-  end: number,
-  atTail: boolean,
-  inheritedBarrier = false,
-): LeadingInspectResult {
-  let nullable = false;
-  let allWordBarrier = true;
-  let allAnchored = true;
-  let allWordOnly = true;
-  for (const [bStart, bEnd] of splitTopLevelBranches(pattern, start, end)) {
-    const res = inspectLeadingBranch(pattern, bStart, bEnd, atTail, inheritedBarrier);
-    if (res.unsafe) return { unsafe: true, nullable: false, wordBarrier: false, anchored: false, wordOnly: false };
-    if (res.nullable) nullable = true;
-    if (!res.wordBarrier) allWordBarrier = false;
-    if (!res.anchored) allAnchored = false;
-    if (!res.wordOnly) allWordOnly = false;
-  }
-  return { unsafe: false, nullable, wordBarrier: allWordBarrier, anchored: allAnchored && !nullable, wordOnly: allWordOnly };
-}
-
-// [INVARIANT]: hasBarrier requires a non-nullable ASCII-word atom before unbounded non-word loops to prevent O(N^2) leading-branch ReDoS.
-function inspectLeadingBranch(
-  pattern: string,
-  start: number,
-  end: number,
-  atTail: boolean,
-  inheritedBarrier = false,
-): LeadingInspectResult {
-  let p = start;
-  let nullable = true;
-  let hasBarrier = inheritedBarrier;
-  let wordOnly = true;
-  while (p < end) {
-    const ch = pattern[p] ?? '';
-    if (ch === '^') {
-      if (!hasBarrier && nullable) return { unsafe: false, nullable: false, wordBarrier: true, anchored: true, wordOnly: false };
-      wordOnly = false; p++; continue;
-    }
-    if (ch === '$') { wordOnly = false; p++; continue; }
-    if (ch === '(') {
-      const gEnd = findMatchingGroupEnd(pattern, p, end);
-      if (gEnd === -1) return { unsafe: true, nullable: false, wordBarrier: false, anchored: false, wordOnly: false };
-      const q = parseLeadingQuantifier(pattern, gEnd, end);
-      if (!hasBarrier && q?.unbounded) return { unsafe: true, nullable: false, wordBarrier: false, anchored: false, wordOnly: false };
-      const innerStart = pattern.startsWith('(?:', p) ? p + 3 : p + 1;
-      const groupEndIdx = q ? q.endIdx : gEnd;
-      const inner = inspectLeadingSlice(
-        pattern,
-        innerStart,
-        gEnd - 1,
-        atTail && groupEndIdx === end,
-        hasBarrier && !q?.unbounded,
-      );
-      if (inner.unsafe || (q?.unbounded && !inner.wordOnly)) {
-        return { unsafe: true, nullable: false, wordBarrier: false, anchored: false, wordOnly: false };
-      }
-      if (!inner.wordOnly) wordOnly = false;
-      if (!q?.nullable && !inner.nullable) {
-        if (!hasBarrier && nullable && inner.anchored) return { unsafe: false, nullable: false, wordBarrier: true, anchored: true, wordOnly: false };
-        nullable = false;
-        if (inner.wordBarrier) hasBarrier = true;
-      }
-      p = groupEndIdx;
-      continue;
-    }
-    const atom = parseLeadingAtom(pattern, p, end);
-    if (atom.zeroWidth) { wordOnly = false; p = atom.nextIdx; continue; }
-    if (!atom.wordOnly) wordOnly = false;
-    const q = parseLeadingQuantifier(pattern, atom.nextIdx, end);
-    if (q?.unbounded && !atom.wordOnly && (!hasBarrier || !atTail || q.endIdx < end)) {
-      return { unsafe: true, nullable: false, wordBarrier: false, anchored: false, wordOnly: false };
-    }
-    if (!q?.nullable) {
-      nullable = false;
-      if (atom.wordOnly) hasBarrier = true;
-    }
-    p = q ? q.endIdx : atom.nextIdx;
-  }
-  return { unsafe: false, nullable, wordBarrier: hasBarrier, anchored: false, wordOnly };
-}
-
-function parseLeadingAtom(pattern: string, i: number, end: number): { nextIdx: number; wordOnly: boolean; zeroWidth: boolean } {
-  const ch = pattern[i] ?? '';
-  if (ch === '\\') {
-    const esc = parseEscapeAtom(pattern, i);
-    const wordOnly = esc.ok && (esc.tag === 'digit' || esc.tag === 'word' || (esc.tag !== null && typeof esc.tag === 'object' && isAsciiWordCode(esc.tag.lit.charCodeAt(0))));
-    return { nextIdx: Math.min(end, esc.nextIdx), wordOnly, zeroWidth: Boolean(esc.zeroWidth) };
-  }
-  if (ch === '[') {
-    const cls = scanCharClass(pattern, i);
-    const wordOnly = cls.endIdx !== -1 && isPureWordCharClass(pattern.slice(i + 1, cls.endIdx - 1));
-    return { nextIdx: cls.endIdx === -1 ? end : cls.endIdx, wordOnly, zeroWidth: false };
-  }
-  if (ch === '.') return { nextIdx: i + 1, wordOnly: false, zeroWidth: false };
-  return { nextIdx: i + 1, wordOnly: isAsciiWordCode(ch.charCodeAt(0)), zeroWidth: false };
-}
-
-/** [INTENT]: Guard custom `--issue-pattern` wrapped inside `(?:^|[^\w])(${pattern})\b` against quadratic leading loops. */
-export function isSafeCustomIssuePattern(pattern: string, maxLen = 500): boolean {
-  if (!isSafeRegexPattern(pattern, maxLen)) return false;
-  return !inspectLeadingSlice(pattern, 0, pattern.length, true).unsafe;
-}
-
 const MAX_ERE_PATTERN_LEN = 4096;
 const POSIX_RE_DUP_MAX = 255;
 
-function exceedsPosixDupMax(pattern: string, openIdx: number): boolean {
+function parsePosixDupMax(pattern: string, openIdx: number): { endIdx: number; maxCount: number; exceeds: boolean } | null {
   let j = openIdx + 1;
   for (; j < pattern.length; j++) {
     const ch = pattern.charCodeAt(j);
     if (ch !== 44 && (ch < 48 || ch > 57)) break;
   }
-  if (pattern.charCodeAt(j) !== 125) return false;
+  if (pattern.charCodeAt(j) !== 125) return null;
   const parts = pattern.slice(openIdx + 1, j).split(',');
-  if (parts.length > 2) return false;
-  if (!parts.every((p, idx) => (idx === 1 && p === '') || /^\d+$/.test(p))) return false;
-  return parts.some((p) => p !== '' && Number(p) > POSIX_RE_DUP_MAX);
+  if (parts.length > 2) return null;
+  if (!parts.every((p, idx) => (idx === 1 && p === '') || DIGITS_ONLY_RE.test(p))) return null;
+  let maxCount = 1;
+  let exceeds = false;
+  for (const p of parts) {
+    if (p === '') continue;
+    const n = Number(p);
+    if (n > POSIX_RE_DUP_MAX) exceeds = true;
+    if (n > maxCount) maxCount = n;
+  }
+  return { endIdx: j, maxCount, exceeds };
 }
 
 /** [INTENT]: Syntax-check `--grep` before passing `-E` to `git log` so unmatched `(`, `[`, or JS/PCRE modifiers degrade safely to `--fixed-strings`. */
 export function isValidExtendedRegex(pattern: string): boolean {
   if (pattern.length > MAX_ERE_PATTERN_LEN) return false;
   let inClass = false;
+  const groupStack: number[] = [1];
   for (let i = 0; i < pattern.length; i++) {
     const ch = pattern[i];
-    if (ch === '\\') { i++; continue; }
     if (inClass) {
       if (ch === ']') inClass = false;
       continue;
     }
+    if (ch === '\\') { i++; continue; }
     if (ch === '[') {
       inClass = true;
       if (pattern[i + 1] === '^') i++;
       if (pattern[i + 1] === ']') i++;
       continue;
     }
-    if (ch === '(' && pattern[i + 1] === '?') return false;
-    if (ch === '{' && exceedsPosixDupMax(pattern, i)) return false;
+    if (ch === '(') {
+      if (pattern[i + 1] === '?') return false;
+      groupStack.push(1);
+      continue;
+    }
+    if (ch === ')') {
+      const closed = groupStack.pop() ?? 1;
+      const topIdx = Math.max(0, groupStack.length - 1);
+      const next = pattern[i + 1] === '{' ? parsePosixDupMax(pattern, i + 1) : null;
+      if (next) {
+        if (next.exceeds || closed * next.maxCount > POSIX_RE_DUP_MAX) return false;
+        groupStack[topIdx] = Math.max(groupStack[topIdx] ?? 1, closed * next.maxCount);
+        i = next.endIdx;
+      } else {
+        groupStack[topIdx] = Math.max(groupStack[topIdx] ?? 1, closed);
+      }
+      continue;
+    }
+    if (ch === '{') {
+      const dup = parsePosixDupMax(pattern, i);
+      if (dup) {
+        if (dup.exceeds) return false;
+        const topIdx = Math.max(0, groupStack.length - 1);
+        groupStack[topIdx] = Math.max(groupStack[topIdx] ?? 1, dup.maxCount);
+        i = dup.endIdx;
+      }
+    }
   }
   try {
     new RegExp(pattern);

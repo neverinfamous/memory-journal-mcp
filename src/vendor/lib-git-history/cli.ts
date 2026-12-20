@@ -1,4 +1,5 @@
 // @ts-nocheck
+import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import type { CliArgs } from './schema.js';
 import { hasControlChar } from './security-utils.js';
@@ -56,6 +57,12 @@ const STRING_CLI_OPTIONS = new Set<string>(
     .filter(([, def]) => def.type === 'string')
     .map(([key]) => key),
 );
+const SHORT_STRING_CLI_OPTIONS = new Map<string, string>();
+for (const [key, def] of Object.entries(CLI_OPTIONS)) {
+  if (def.type === 'string' && 'short' in def) {
+    SHORT_STRING_CLI_OPTIONS.set(def.short, key);
+  }
+}
 const NUMERIC_ARG_REGEX = /^-?\d+(?:\.\d+)?$/;
 
 const NON_NEGATIVE_INT_ARG_REGEX = /^\d+$/;
@@ -200,9 +207,13 @@ export function parseArguments(): CliArgs {
       }
       const next = rawArgs[i + 1];
       const optName = curr.startsWith('--') && !curr.includes('=') ? curr.slice(2) : '';
+      const shortLongName = curr.length === 2 && curr.startsWith('-') ? SHORT_STRING_CLI_OPTIONS.get(curr.slice(1)) : undefined;
       // [BOUNDARY]: Join numeric tokens into --flag=value before parseArgs so negative numbers reach validateCliValues instead of failing as unknown short flags.
       if (next && optName !== '' && STRING_CLI_OPTIONS.has(optName) && NUMERIC_ARG_REGEX.test(next)) {
         args.push(`${curr}=${next}`);
+        i++;
+      } else if (next && shortLongName !== undefined && NUMERIC_ARG_REGEX.test(next)) {
+        args.push(`--${shortLongName}=${next}`);
         i++;
       } else {
         args.push(curr);
@@ -220,18 +231,28 @@ export function parseArguments(): CliArgs {
 
     return validateCliValues(values);
   } catch (err: unknown) {
-    console.error(JSON.stringify({
+    writeStreamSync(2, `${JSON.stringify({
       error: "InvalidCliArgs",
       message: err instanceof Error ? err.message : String(err),
       instruction: "Fix the CLI arguments and retry. Run with --help for usage."
-    }));
+    })}\n`);
     showHelpAndExit(1);
   }
 }
 
+// [INTENT]: Synchronously flush stdout/stderr to OS fd 1|2 before process.exit so Windows pipe readers never observe truncated or empty output under heavy parallel load.
+function writeStreamSync(fd: 1 | 2, text: string): void {
+  try {
+    fs.writeSync(fd, text);
+  } catch {
+    if (fd === 1) console.log(text.trimEnd());
+    else console.error(text.trimEnd());
+  }
+}
+
 export function showHelpAndExit(exitCode: number = 0): never {
-  const logFn = exitCode === 0 ? console.log : console.error;
-  logFn(`\
+  const fd: 1 | 2 = exitCode === 0 ? 1 : 2;
+  writeStreamSync(fd, `\
 Usage: ${pc.bold('bun get-git-history-json.ts [options]')}
 
 Extracts, parses, and formats git history into a deterministic JSON shape,
@@ -244,8 +265,8 @@ ${pc.bold('Agent Directives:')}
 ${pc.bold('Filtering Options:')}
   -n, --limit <n>          Maximum number of commits to process (defaults to 100 if no range/limit provided)
   -r, --range <range>      Git commit range (e.g., HEAD~5..HEAD, tags/v1.0.0..tags/v1.1.0)
-  --since, --after <date>  Show commits more recent than a specific date
-  --until, --before <date> Show commits older than a specific date
+  --since, --after <date>  Show commits more recent than a specific date (--since wins if both set)
+  --until, --before <date> Show commits older than a specific date (--until wins if both set)
   -a, --author <name>      Filter commits by author name/email
   -p, --path <path>        Filter commits modifying a specific path/file
 
@@ -306,6 +327,6 @@ ${pc.bold('Usage Examples:')}
      bun get-git-history-json.ts -r "v1.0.0..v1.1.0" -f markdown
 
   4. Search the diff contents for a specific token:
-     bun get-git-history-json.ts -G "TODO: refactor" --include-patch`);
+     bun get-git-history-json.ts -G "TODO: refactor" --include-patch\n`);
   process.exit(exitCode);
 }

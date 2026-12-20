@@ -39,13 +39,13 @@ export function formatGitStatusFailure(err: unknown, status?: number | null, std
       return new Error(`Git status timed out after ${GIT_TIMEOUT_MS}ms (large working tree; pass --path <subdir> to scope the scan).`, { cause: err });
     }
     const stderrProp = 'stderr' in err && typeof err.stderr === 'string' ? err.stderr.trim() : '';
-    return new Error(`Git status failed: ${scrubCredentialUrls(stderrProp || err.message)}`, { cause: err });
+    return new Error(`Git status failed: ${sanitizeLogText(scrubCredentialUrls(stderrProp || err.message))}`, { cause: err });
   }
   const errDetail = typeof err === 'string' || typeof err === 'number' || typeof err === 'boolean'
     ? String(err)
     : (JSON.stringify(err) ?? 'unknown error');
   const detail = stderr?.trim() || (err !== undefined && err !== null ? errDetail : 'unknown error');
-  return new Error(`Git status failed with code ${status ?? 'unknown'}: ${scrubCredentialUrls(detail)}`);
+  return new Error(`Git status failed with code ${status ?? 'unknown'}: ${sanitizeLogText(scrubCredentialUrls(detail))}`);
 }
 
 function isUnbornHeadError(text: string): boolean {
@@ -65,7 +65,7 @@ function extractSettledRejectionText(reason: unknown): string {
 
 function resolveMaxPatchLen(args: CliArgs): number {
   const parsedMax = args['max-patch-length'];
-  return parsedMax !== undefined && !Number.isNaN(parsedMax) && parsedMax >= 0 ? parsedMax : DEFAULT_MAX_PATCH_LEN;
+  return parsedMax !== undefined && Number.isFinite(parsedMax) && parsedMax >= 0 ? parsedMax : DEFAULT_MAX_PATCH_LEN;
 }
 
 interface BoundedDiffResult { patch: string; capped: boolean; }
@@ -171,7 +171,9 @@ function runGitDiffBoundedAsync(gitArgs: string[], cwd: string, maxPatchLen: num
       }
       chunks.push(chunk); totalBytes += chunk.length;
     });
-    child.stderr?.on('data', (c: Buffer) => { if (errText.length < 4096) errText += c.toString('utf-8'); });
+    child.stderr?.on('data', (c: Buffer) => {
+      if (errText.length < 4096) errText += c.toString('utf-8').slice(0, 4096 - errText.length);
+    });
     child.stderr?.once('end', finishStderr).once('close', finishStderr).once('error', finishStderr);
     child.on('error', (err) => finish(err));
     child.on('close', (code) => {
@@ -267,7 +269,7 @@ export async function getMultiRepoUncommittedStatesAsync(
         results[idx] = { cwd: repoCwd, ok: true, entry: await getUncommittedStateAsync(args, repoCwd) };
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        results[idx] = { cwd: repoCwd, ok: false, error: scrubCredentialUrls(msg) };
+        results[idx] = { cwd: repoCwd, ok: false, error: sanitizeLogText(scrubCredentialUrls(msg)) };
       }
       await step();
     };

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import type { CliArgs } from './cli.js';
-import { IMPACT_HIGH, IMPACT_MEDIUM, IMPACT_LOW } from './constants.js';
+import { IMPACT_HIGH, IMPACT_MEDIUM, IMPACT_LOW, MAX_TRAILER_LENGTH } from './constants.js';
 
 export interface ParsedCliFilters {
   allowedCategories?: Set<string>;
@@ -114,7 +114,7 @@ interface ParsedNumericFilter {
 const NUMERIC_FILTER_CACHE = new Map<string, ParsedNumericFilter | null>();
 const MAX_FILTER_CACHE_SIZE = 64;
 const NUMERIC_FILTER_REGEX = /^(>=|<=|>|<|==|=)?\s*(-?\d+(?:\.\d+)?)$/;
-const FALLBACK_EXTRACT_REGEX = /['"]?(?:trust|impact|confidence|data)['"]?\s*:\s*['"]?([\d.]+)['"]?/;
+const FALLBACK_EXTRACT_REGEX = /(?:^|[\s,{])['"]?(?:trust|impact|confidence|data)['"]?\s*:\s*['"]?([\d.]+)['"]?/;
 const HIGH_WORD_RE = /\bhigh\b/g;
 const MEDIUM_WORD_RE = /\bmedium\b/g;
 const LOW_WORD_RE = /\blow\b/g;
@@ -199,7 +199,7 @@ const extractMatch = (s: string, regex: RegExp): number | undefined => {
 
 export function extractNumericMetadata(val: string): number | string | undefined {
   const trimmed = val.trim();
-  if (trimmed === '') return undefined;
+  if (trimmed === '' || trimmed.length > MAX_TRAILER_LENGTH) return undefined;
 
   // [INTENT]: Fast-path numeric trailer strings (e.g., "0.8", "1", "-5") before lowercasing or JSON parsing.
   const firstCode = trimmed.charCodeAt(0);

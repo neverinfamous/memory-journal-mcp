@@ -241,15 +241,18 @@ function parseFilesBlock(
         break;
       }
       if (consumeFileStatusToken(statusRaw, isCombined, filesBlock, cursor, rawFiles, countOnly)) trueFileCount++;
-    } else if (inlineNumstats !== undefined && token.includes('\t')) {
-      parseNumstatLineIntoMap(token, readNumstatPart ??= () => readFilePart(filesBlock, cursor), inlineNumstats);
-    } else if (isValidFileStatus(token)) {
-      if (consumeFileStatusToken(token, false, filesBlock, cursor, rawFiles, countOnly)) trueFileCount++;
-    } else {
-      console.warn(`[lib-git-history] Warning: Desynced or invalid file status "${previewStatus(token)}" in commit ${sanitizeLogText(sha)}. Stopping file parsing for this commit.`);
-      break;
+      token = readFilePart(filesBlock, cursor); continue;
     }
-    token = readFilePart(filesBlock, cursor);
+    if (inlineNumstats !== undefined && token.includes('\t')) {
+      parseNumstatLineIntoMap(token, readNumstatPart ??= () => readFilePart(filesBlock, cursor), inlineNumstats);
+      token = readFilePart(filesBlock, cursor); continue;
+    }
+    if (isValidFileStatus(token)) {
+      if (consumeFileStatusToken(token, false, filesBlock, cursor, rawFiles, countOnly)) trueFileCount++;
+      token = readFilePart(filesBlock, cursor); continue;
+    }
+    console.warn(`[lib-git-history] Warning: Desynced or invalid file status "${previewStatus(token)}" in commit ${sanitizeLogText(sha)}. Stopping file parsing for this commit.`);
+    break;
   }
   return { rawFiles, trueFileCount, ...(inlineNumstats ? { inlineNumstats } : {}) };
 }

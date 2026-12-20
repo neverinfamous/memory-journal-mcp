@@ -154,6 +154,28 @@ export const cliArgsSchema = z.object({
   uncommitted: z.boolean().optional(),
   cwd: nonBlankStringSchema,
   cwds: z.array(nonBlankRequiredStringSchema).max(64).optional(),
-}).strict();
+}).strict().superRefine((data, ctx) => {
+  if (data.cwds && data.cwds.length > 1 && !data.uncommitted) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['cwds'],
+      message: 'Multiple --cwd flags are only supported with --uncommitted.',
+    });
+  }
+  if (data['files-only'] && !data.uncommitted) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['files-only'],
+      message: '--files-only is only supported with --uncommitted.',
+    });
+  }
+  if (data.search && data.grep) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['search'],
+      message: 'Cannot combine --search and --grep; use one or the other.',
+    });
+  }
+});
 
 export type CliArgs = z.infer<typeof cliArgsSchema>;

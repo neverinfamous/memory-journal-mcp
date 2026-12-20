@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { GIT_CMD_MAX_BUFFER, GIT_TIMEOUT_MS } from './constants.js';
-import { hasUnsafeWin32PathSyntax, isPathContained, scrubCredentialUrls } from './security-utils.js';
+import { hasUnsafeWin32PathSyntax, isPathContained, sanitizeLogText, scrubCredentialUrls } from './security-utils.js';
 
 const execFileAsync = promisify(execFile);
 const FILTER_KEY_PATTERN = '^(user\\.(name|email)|core\\.(worktree|excludesfile)|filter\\..*\\.(clean|process|smudge|required))$';
@@ -106,19 +106,19 @@ function assertContainedWorktree(cwd: string, worktree: string | undefined, base
   const rawWt = envWt ?? worktree;
   if (rawWt === undefined) return;
   if (!rawWt.trim() || hasUnsafeWin32PathSyntax(rawWt)) {
-    throw new Error(`Unsafe git worktree path rejected: ${scrubCredentialUrls(rawWt)}`);
+    throw new Error(`Unsafe git worktree path rejected: ${sanitizeLogText(scrubCredentialUrls(rawWt))}`);
   }
   const realCwd = fs.realpathSync(cwd);
   const candidate = resolveWorktreeCandidate(cwd, realCwd, rawWt, envWt !== undefined, srcEnv);
   if (hasUnsafeWin32PathSyntax(candidate) || !isPathContained(realCwd, candidate)) {
-    throw new Error(`Git worktree escapes repository root: ${scrubCredentialUrls(rawWt)}`);
+    throw new Error(`Git worktree escapes repository root: ${sanitizeLogText(scrubCredentialUrls(rawWt))}`);
   }
   let cur = candidate;
   while (true) {
     const st = fs.lstatSync(cur, { throwIfNoEntry: false });
     if (st) {
-      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`Unsafe git worktree symlink or non-directory: ${cur}`);
-      if (!isPathContained(realCwd, fs.realpathSync(cur))) throw new Error(`Git worktree realpath escapes repository root: ${rawWt}`);
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`Unsafe git worktree symlink or non-directory: ${sanitizeLogText(scrubCredentialUrls(cur))}`);
+      if (!isPathContained(realCwd, fs.realpathSync(cur))) throw new Error(`Git worktree realpath escapes repository root: ${sanitizeLogText(scrubCredentialUrls(rawWt))}`);
       break;
     }
     const parent = path.dirname(cur);
@@ -168,7 +168,7 @@ function formatConfigFailure(err: unknown, status?: number | null, stderr?: stri
       ? String(err)
       : (err !== undefined && err !== null ? (JSON.stringify(err) ?? typeof err) : `exit ${status ?? 'unknown'}`);
   const detail = stderr?.trim() || errStr;
-  return new Error(`Git filter config inspection failed: ${scrubCredentialUrls(detail)}`, err instanceof Error ? { cause: err } : undefined);
+  return new Error(`Git filter config inspection failed: ${sanitizeLogText(scrubCredentialUrls(detail))}`, err instanceof Error ? { cause: err } : undefined);
 }
 
 /** [INTENT]: Inspect `user.(name|email)`, validate `core.worktree`, and neutralize `core.excludesfile` / `filter.<driver>.*` in 1 config call. */

@@ -5,7 +5,7 @@ import { isNoiseFile, getSlackMap, getLanguage, truncateSafely, flattenString, h
 import { sanitizeLogText } from './security-utils.js';
 import {
   DEFAULT_MAX_BODY_LEN, MAX_ARRAY_LENGTH, MAX_FILES_PER_COMMIT, MAX_PARSED_FILES,
-  MS_PER_DAY, NUMSTAT_MAPS_WITH_ALIASES, wantsPatchOutput, type NumstatCommitMap,
+  MS_PER_DAY, NUMSTAT_MAPS_WITH_ALIASES, createNullProtoRecord, wantsPatchOutput, type NumstatCommitMap,
 } from './constants.js';
 import type { RawCommitBatchItem } from './parser-record.js';
 
@@ -158,7 +158,7 @@ function stripFailedIssue(coercedObj: Record<string, unknown>, issue: Validation
     const subKey = String(issue.path[1]);
     const rawMeta = coercedObj['metadata'];
     if (!isPlainObj(rawMeta)) { delete coercedObj['metadata']; return; }
-    const meta: Record<string, unknown> = {};
+    const meta = createNullProtoRecord<unknown>();
     for (const k of Object.keys(rawMeta)) {
       if (!FORBIDDEN_KEYS.has(k) && ALLOWED_META_KEYS.has(k) && k !== subKey) meta[k] = rawMeta[k];
     }
@@ -244,8 +244,8 @@ function aggregateCommitFileStats(
       : statsForCommit.values();
     for (const stats of statsIterable) {
       uniqueStatsCount++;
-      commitInsertions += stats.insertions;
-      commitDeletions += stats.deletions;
+      commitInsertions = Math.min(commitInsertions + stats.insertions, Number.MAX_SAFE_INTEGER);
+      commitDeletions = Math.min(commitDeletions + stats.deletions, Number.MAX_SAFE_INTEGER);
       if (nonNoiseInsertions + nonNoiseDeletions < SIZE_L_THRESHOLD && (stats.insertions > 0 || stats.deletions > 0) && !isNoiseFile(stats.path)) {
         nonNoiseInsertions += stats.insertions;
         nonNoiseDeletions += stats.deletions;
@@ -420,7 +420,7 @@ export async function processBatch(
 
   const processed: CommitEntry[] = [];
   const parsedMaxBodyLen = args['max-body-length'];
-  const maxBodyLen = parsedMaxBodyLen !== undefined && !Number.isNaN(parsedMaxBodyLen) && parsedMaxBodyLen >= 0 ? parsedMaxBodyLen : DEFAULT_MAX_BODY_LEN;
+  const maxBodyLen = parsedMaxBodyLen !== undefined && Number.isSafeInteger(parsedMaxBodyLen) && parsedMaxBodyLen >= 0 ? parsedMaxBodyLen : DEFAULT_MAX_BODY_LEN;
   const slackMap = getSlackMap(args, cwd);
   const omitFiles = Boolean(args.summary || args['no-body'] || isBuiltInChangelogNoCache);
   const omitBody = Boolean(omitFiles || (args.stats && !args.cache) || omitBodyOverride);

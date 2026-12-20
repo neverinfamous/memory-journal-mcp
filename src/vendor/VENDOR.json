@@ -10,6 +10,7 @@
         "constants.ts",
         "git-numstat.ts",
         "git-patch.ts",
+        "git-process-lifecycle.ts",
         "git-runner.ts",
         "git-stream-buffers.ts",
         "parser-batch.ts",
@@ -19,15 +20,17 @@
         "parser-utils.ts",
         "parser.ts",
         "schema.ts",
+        "security-format.ts",
         "security-git.ts",
+        "security-regex-issue.ts",
         "security-regex.ts",
         "security-sqlite.ts",
         "security-utils.ts",
         "uncommitted-files.ts",
         "uncommitted.ts"
       ],
-      "syncedAt": "2026-12-20T08:15:09.278Z",
-      "syncedFromCommit": "53a3b52669b0438353e08bb82eb251acef90c4d5"
+      "syncedAt": "2026-12-20T17:47:39.627Z",
+      "syncedFromCommit": "9fcb2145eb2212f254916c9921c5562bece82c03"
     },
     "lib-agent-exec": {
       "source": "src",

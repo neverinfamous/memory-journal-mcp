@@ -4,7 +4,8 @@ import path from 'node:path';
 import type { FileStatus } from './schema.js';
 import { flattenString, getLanguage, parseNumstatLineIntoMap, type NumstatCommitMap } from './constants.js';
 import {
-  assertContainedExistingFile, assertContainedExistingFileAsync, sanitizeLogText, scrubCredentialUrls, verifySameOpenFile,
+  assertContainedExistingFile, assertContainedExistingFileAsync, sanitizeLogText, scrubCredentialUrls,
+  verifyContainedOpenRead, verifyContainedOpenReadAsync,
 } from './security-utils.js';
 
 const MAX_UNTRACKED_STAT_BYTES = 5 * 1024 * 1024;
@@ -51,7 +52,7 @@ function countUntrackedLines(realCwd: string, relFile: string): number {
     if (!check.ok || check.size === 0) return 0;
     const fd = fs.openSync(check.realPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
-      if (!verifySameOpenFile(check.stat, fs.fstatSync(fd))) return 0;
+      if (!verifyContainedOpenRead(realCwd, check.realPath, check.stat, fs.fstatSync(fd))) return 0;
       const firstReadCap = Math.min(check.size, STREAM_READ_CHUNK_BYTES);
       const bytesRead = fs.readSync(fd, SYNC_SCRATCH_BUFFER, 0, firstReadCap, 0);
       if (bytesRead <= 0 || SYNC_SCRATCH_BUFFER.subarray(0, Math.min(bytesRead, BINARY_PEEK_BYTES)).includes(0)) return 0;
@@ -92,7 +93,7 @@ async function countUntrackedLinesAsync(realCwd: string, relFile: string, shared
     if (!check.ok || check.size === 0) return 0;
     const handle = await fs.promises.open(check.realPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     try {
-      if (!verifySameOpenFile(check.stat, await handle.stat())) return 0;
+      if (!await verifyContainedOpenReadAsync(realCwd, check.realPath, check.stat, await handle.stat())) return 0;
       const buf = sharedBuf ?? Buffer.allocUnsafe(Math.min(check.size, STREAM_READ_CHUNK_BYTES));
       const first = await handle.read(buf, 0, Math.min(buf.length, check.size), 0);
       if (first.bytesRead <= 0 || buf.subarray(0, Math.min(first.bytesRead, BINARY_PEEK_BYTES)).includes(0)) return 0;

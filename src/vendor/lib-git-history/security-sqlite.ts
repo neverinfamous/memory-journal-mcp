@@ -1,7 +1,7 @@
 // @ts-nocheck
 import fs from 'node:fs';
 import path from 'node:path';
-import { hasUnsafeWin32PathSyntax, isPathContained } from './security-utils.js';
+import { hasUnsafeWin32PathSyntax, isPathContained, sanitizeLogText, verifySameOpenFile } from './security-utils.js';
 
 export const EXPECTED_COMMITS_COL_TYPES: ReadonlyMap<string, 'TEXT' | 'INTEGER'> = new Map([
   ['commit_hash', 'TEXT'], ['type', 'TEXT'], ['scope', 'TEXT'], ['isBreaking', 'INTEGER'], ['tags', 'TEXT'], ['metadata', 'TEXT'],
@@ -41,19 +41,19 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
   }
   const resolvedTarget = path.resolve(targetPath);
   if (hasUnsafeWin32PathSyntax(targetPath) || hasUnsafeWin32PathSyntax(resolvedTarget)) {
-    throw new Error(`Unsafe SQLite cache path syntax: ${targetPath}`);
+    throw new Error(`Unsafe SQLite cache path syntax: ${sanitizeLogText(targetPath)}`);
   }
   let primaryExists = false;
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
     const st = fs.lstatSync(`${resolvedTarget}${suffix}`, { throwIfNoEntry: false });
     if (st && (st.isSymbolicLink() || !st.isFile())) {
-      throw new Error(`Unsafe SQLite cache artifact (symlink or non-file): ${resolvedTarget}${suffix}`);
+      throw new Error(`Unsafe SQLite cache artifact (symlink or non-file): ${sanitizeLogText(`${resolvedTarget}${suffix}`)}`);
     }
     if (suffix === '' && st) primaryExists = true;
   }
   const resolvedRoot = expectedRootDir !== undefined ? path.resolve(expectedRootDir) : undefined;
   if (resolvedRoot && (!isPathContained(resolvedRoot, resolvedTarget) || path.relative(resolvedRoot, resolvedTarget) === '')) {
-    throw new Error(`SQLite cache path escapes repository root: ${targetPath}`);
+    throw new Error(`SQLite cache path escapes repository root: ${sanitizeLogText(targetPath)}`);
   }
   const realRoot = resolvedRoot ? fs.realpathSync(resolvedRoot) : undefined;
   let probe = path.dirname(resolvedTarget);
@@ -63,9 +63,9 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
     if (!resolvedRoot && steps >= 4) break;
     const st = fs.lstatSync(probe, { throwIfNoEntry: false });
     if (st) {
-      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`SQLite cache ancestor is unsafe: ${probe}`);
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`SQLite cache ancestor is unsafe: ${sanitizeLogText(probe)}`);
       if (realRoot && !checkedContained) {
-        if (!isPathContained(realRoot, fs.realpathSync(probe))) throw new Error(`SQLite cache path escapes repository root: ${targetPath}`);
+        if (!isPathContained(realRoot, fs.realpathSync(probe))) throw new Error(`SQLite cache path escapes repository root: ${sanitizeLogText(targetPath)}`);
         checkedContained = true;
       }
       steps++;
@@ -75,13 +75,28 @@ export function assertSafeSqlitePath(targetPath: string, expectedRootDir?: strin
     if (parent === probe) break;
     probe = parent;
   }
-  if (resolvedRoot) throw new Error(`SQLite cache path escapes repository root: ${targetPath}`);
+  if (resolvedRoot) throw new Error(`SQLite cache path escapes repository root: ${sanitizeLogText(targetPath)}`);
   return primaryExists;
 }
 
 export function safeChmodSqliteFiles(targetPath: string): void {
+  const noFollow = fs.constants.O_NOFOLLOW ?? 0;
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
-    try { fs.chmodSync(`${targetPath}${suffix}`, 0o600); } catch { /* sidecar may not exist or chmod unsupported on Win32 */ }
+    const filePath = `${targetPath}${suffix}`;
+    let fd: number | undefined;
+    try {
+      const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink() || !st.isFile()) continue;
+      fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+      const fstat = fs.fstatSync(fd);
+      if (!verifySameOpenFile(st, fstat)) continue;
+      fs.fchmodSync(fd, 0o600);
+    } catch { /* sidecar may not exist, swapped mid-open, or fchmod unsupported on Win32 */ }
+    finally {
+      if (fd !== undefined) {
+        try { fs.closeSync(fd); } catch { /* best-effort fd close */ }
+      }
+    }
   }
 }
 
