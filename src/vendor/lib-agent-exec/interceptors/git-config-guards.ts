@@ -57,7 +57,7 @@ function isDangerousGitConfigKey(rawKey: string): boolean {
   if (section === 'remote') return hasSub && (name === 'uploadpack' || name === 'receivepack' || name === 'proxycommand' || name === 'vcs');
   if (section === 'filter') return hasSub && (name === 'clean' || name === 'smudge' || name === 'process');
   if (section === 'submodule' && hasSub && name === 'update') return true;
-  if (section === 'protocol') return name === 'allow' && (!hasSub || sub === 'ext' || sub === 'file');
+  if (section === 'protocol') return name === 'allow' && (!hasSub || sub === 'ext');
   return false;
 }
 
