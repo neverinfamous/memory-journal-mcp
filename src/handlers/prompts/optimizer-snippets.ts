@@ -305,7 +305,7 @@ export function buildOptimizeWorkflowBody(input: OptimizeWorkflowBodyInput): str
    - \`scores\`: Audit only entries with missing/out-of-range \`trust_score\`, \`validation_status: 'failed'\` with non-zero or invalid \`trust_score\` (\`trust_score !== 0\`), or unrated \`impact_score\` (preserving live audit-driven \`0.25\`–\`1.00\` \`trust_score\` values computed by \`commit.ts\` / \`mj.git.getAuditTrust\`).
    - \`tags\`: Audit entries with generic or empty tag arrays.
    - \`legacy-commits\`: Audit legacy commit narratives (\`autoContext\` containing \`session-commits\` or non-canonical \`entryType\`) lacking the \`commit-narrative\` tag or canonical \`technical_note\` type.
-3. Process entries in sequential single-batch calls of **\`<= 25–30\`** entries per concrete \`workspace_id\` + \`project_number\` \`mj_execute_code\` invocation (1 batch per call; chunk any \`Promise.all\` fan-outs to \`<= 16\` concurrent \`mj.*\` calls under the 32 RPC cap).
+3. Process entries in sequential single-batch calls of **\`<= 25–30\`** entries per concrete \`workspace_id\` + \`project_number\` \`mj_execute_code\` invocation (1 batch per call; chunk any \`Promise.all\` fan-outs to \`<= 16\` concurrent \`mj.*\` calls under the 32 in-flight RPC cap).
    - Update metadata via \`mj.admin.batchUpdateEntries\`: copy read VM proxy arrays via \`Array.from(e.tags ?? [], String)\`, pass \`updates\` inline or confirm \`Array.isArray(context.updates)\`, and pass \`auto_index: false\` when \`content\` is unchanged.
 
 ${optionCHeading}

@@ -121,7 +121,7 @@ describe('Pass 160 performance invariants', () => {
         const def = getPerformanceAuditPromptDefinition()
         const res = def.handler({ target: 'my-app' }, { searchByDateRange: () => [] } as never)
         const text = res.messages[0]?.content.text ?? ''
-        expect(text).toContain('unmet `Object.isFrozen` guards')
+        expect(text).toContain('unmet immutability/frozen-object guards')
         expect(text).toContain('fixture rotation against cache contamination')
     })
 

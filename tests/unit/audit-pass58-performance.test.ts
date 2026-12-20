@@ -203,6 +203,6 @@ describe('Pass 58 Adversarial Performance Audit Regressions', () => {
         expect(text).toContain(`Prompt revision: ${AUDIT_PROMPT_REVISION}`)
         expect(text).toContain('AS MATERIALIZED')
         expect(text).toContain('node:util/types')
-        expect(text).toContain('logger.setLevel')
+        expect(text).toContain('quiet logging and post-seed planner stats')
     })
 })
