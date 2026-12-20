@@ -44,12 +44,14 @@ const [id1, id2] = bCreated.entryIds
 // Batch Update (including per-item auto_index: false)
 const bUpdated = await mj.team.teamBatchUpdateEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   updates: [
     { entry_id: id1, content: 'CM4 team batch 1 updated', auto_index: false }
   ]
 })
 const bBadAutoIndex = await mj.team.teamBatchUpdateEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   updates: [
     { entry_id: id1, content: 'bad auto_index', auto_index: 'yes' }
   ]
@@ -58,6 +60,7 @@ const bBadAutoIndex = await mj.team.teamBatchUpdateEntries({
 // Batch Delete
 const bDeleted = await mj.team.teamBatchDeleteEntries({
   workspace_id: "test-ws",
+  project_number: 999,
   entry_ids: [id1, id2],
   permanent: true
 })
@@ -65,18 +68,21 @@ const bDeleted = await mj.team.teamBatchDeleteEntries({
 // Verify Aliases
 const bAliasCreated = await mj.team.batchCreate({
   workspace_id: "test-ws",
+  project_number: 999,
   items: [
     { content: 'CM4 team alias 1' }
   ]
 })
 const bAliasUpdated = await mj.team.batchUpdate({
   workspace_id: "test-ws",
+  project_number: 999,
   items: [
     { id: bAliasCreated.entryIds[0], content: 'CM4 team alias 1 updated' }
   ]
 })
 const bAliasDeleted = await mj.team.batchDelete({
   workspace_id: "test-ws",
+  project_number: 999,
   ids: bAliasCreated.entryIds,
   permanent: true
 })

@@ -4,10 +4,10 @@
  * Reads src/constants/instructions/markdown/*.md, escapes for template literals,
  * and exports them as constants in their respective .ts files.
  *
- * Usage: pnpm run generate:instructions (or pnpm exec tsx scripts/generate-instructions.ts)
+ * Usage: pnpm run generate:instructions (or pnpm exec tsx scripts/generate-instructions.ts [--check])
  */
 
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -15,6 +15,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const projectRoot = resolve(__dirname, '..')
 const instructionsDir = resolve(projectRoot, 'src/constants/instructions')
 const mdDir = resolve(projectRoot, 'src/constants/instructions/markdown')
+const isCheckMode = process.argv.includes('--check')
 
 /**
  * Escape content for use inside a JS/TS template literal.
@@ -24,41 +25,61 @@ function escapeForTemplateLiteral(content: string): string {
     return content.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${')
 }
 
-mkdirSync(instructionsDir, { recursive: true })
-
+const outputs: Array<{ name: string; content: string }> = []
 const mdFiles = readdirSync(mdDir).filter((f) => f.endsWith('.md'))
 
 const BT = '`'
 
-const overviewContent = mdFiles.includes('overview.md') ? readFileSync(resolve(mdDir, 'overview.md'), 'utf-8') : '';
-const codemodeSnippetContent = mdFiles.includes('codemode-snippet.md') ? readFileSync(resolve(mdDir, 'codemode-snippet.md'), 'utf-8') : '';
+const overviewContent = mdFiles.includes('overview.md') ? readFileSync(resolve(mdDir, 'overview.md'), 'utf-8') : ''
+const codemodeSnippetContent = mdFiles.includes('codemode-snippet.md') ? readFileSync(resolve(mdDir, 'codemode-snippet.md'), 'utf-8') : ''
 
 if (overviewContent || codemodeSnippetContent) {
-    let baseTs = '';
+    let baseTs = ''
     if (overviewContent) {
-        baseTs += `export const CORE_INSTRUCTIONS = ${BT}${escapeForTemplateLiteral(overviewContent)}${BT};\n\n`;
+        baseTs += `export const CORE_INSTRUCTIONS = ${BT}${escapeForTemplateLiteral(overviewContent)}${BT};\n\n`
     }
     if (codemodeSnippetContent) {
-        baseTs += `export const CODE_MODE_INSTRUCTIONS = ${BT}${escapeForTemplateLiteral(codemodeSnippetContent)}${BT};\n`;
+        baseTs += `export const CODE_MODE_INSTRUCTIONS = ${BT}${escapeForTemplateLiteral(codemodeSnippetContent)}${BT};\n`
     }
-    writeFileSync(resolve(instructionsDir, 'base.ts'), baseTs, 'utf-8');
-    console.log('✅ Generated base.ts');
+    outputs.push({ name: 'base.ts', content: baseTs })
 }
 
 for (const file of mdFiles) {
     if (file === 'overview.md' || file === 'codemode-snippet.md' || file.toLowerCase() === 'readme.md') {
-        continue;
+        continue
     }
 
     const key = basename(file, '.md')
     const content = readFileSync(resolve(mdDir, file), 'utf-8')
     const escaped = escapeForTemplateLiteral(content)
 
-    const varName = `${key.toUpperCase()}_HELP`;
-    const tsContent = `export const ${varName} = ${BT}${escaped}${BT};\n`;
-    
-    writeFileSync(resolve(instructionsDir, `${key}.ts`), tsContent, 'utf-8');
-    console.log(`✅ Generated ${key}.ts`);
+    const varName = `${key.toUpperCase()}_HELP`
+    const tsContent = `export const ${varName} = ${BT}${escaped}${BT};\n`
+
+    outputs.push({ name: `${key}.ts`, content: tsContent })
 }
 
-console.log('🎉 All instructions generated successfully.');
+if (isCheckMode) {
+    const drifted: string[] = []
+    for (const out of outputs) {
+        const targetPath = resolve(instructionsDir, out.name)
+        const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf-8') : undefined
+        if (current !== out.content) {
+            drifted.push(`src/constants/instructions/${out.name}`)
+        }
+    }
+    if (drifted.length > 0) {
+        console.error(`Instruction codegen drift detected (${String(drifted.length)} file(s)):`)
+        for (const p of drifted) console.error(`  - ${p}`)
+        console.error('Run `pnpm run generate:instructions` to regenerate.')
+        process.exit(1)
+    }
+    console.log(`✅ All ${String(outputs.length)} generated instruction files match markdown sources.`)
+} else {
+    mkdirSync(instructionsDir, { recursive: true })
+    for (const out of outputs) {
+        writeFileSync(resolve(instructionsDir, out.name), out.content, 'utf-8')
+        console.log(`✅ Generated ${out.name}`)
+    }
+    console.log('🎉 All instructions generated successfully.')
+}

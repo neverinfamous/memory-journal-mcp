@@ -115,3 +115,10 @@ return {
 | `createNumContentError`            | `true` (content must be string)                   |
 | `updateStrIdError`                 | `true` (entry_id must be numeric)                 |
 | `teamSearchTypeMismatchError`      | `true` (query must be string)                     |
+
+## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- Every checked matrix assertion returns `true` with structured `{ success: false }` error payloads where errors are expected.
+- No raw unhandled exceptions or `-32602` protocol leaks occur inside `mj_execute_code`.

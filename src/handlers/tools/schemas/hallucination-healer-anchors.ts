@@ -83,7 +83,9 @@ const ANCHOR_PATH_ALIAS_KEYS: ReadonlySet<string> = new Set([
     'anchor_path', 'anchorPath', 'path', 'file', 'file_path', 'filepath', 'filePath',
     'value', 'target', 'uri', 'location',
 ])
-const ANCHOR_TYPE_ALIAS_KEYS: ReadonlySet<string> = new Set(['anchor_type', 'anchorType', 'type'])
+const ANCHOR_TYPE_ALIAS_KEYS: ReadonlySet<string> = new Set([
+    'anchor_type', 'anchorType', 'type', 'kind',
+])
 
 function normalizeSingleAnchorItem(
     item: unknown
@@ -117,7 +119,8 @@ function normalizeSingleAnchorItem(
         itemObj['target'] ??
         itemObj['uri'] ??
         itemObj['location']
-    const rawType = itemObj['anchor_type'] ?? itemObj['anchorType'] ?? itemObj['type']
+    const rawType =
+        itemObj['anchor_type'] ?? itemObj['anchorType'] ?? itemObj['type'] ?? itemObj['kind']
     const rawStatus = itemObj['status']
     const normalizedPath =
         typeof rawPath === 'string' ? rawPath.trim().replace(/\\/g, '/') : undefined

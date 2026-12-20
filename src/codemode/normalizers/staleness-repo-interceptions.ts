@@ -10,7 +10,14 @@ import {
 } from '../worker/registry-state.js'
 import { isRecord } from './shared-utils.js'
 
-const STALENESS_REPO_KEYS = ['repo', 'repo_name', 'repoName', 'repository'] as const
+const STALENESS_REPO_KEYS = [
+    'repo',
+    'repo_name',
+    'repoName',
+    'repository',
+    'repo_path',
+    'repoPath',
+] as const
 const STALENESS_REPO_METHODS = new Set([
     'check_entry_staleness',
     'checkEntryStaleness',

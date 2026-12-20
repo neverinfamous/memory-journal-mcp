@@ -236,7 +236,10 @@ function checkEmptySuccessCriteria() {
         for (const file of files) {
             const content = readFileSync(join(dir, file), 'utf8')
             const idx = content.indexOf('## Success Criteria')
-            if (idx === -1) continue
+            if (idx === -1) {
+                violations.push(`${track}/${file} (missing section)`)
+                continue
+            }
             const section = content.slice(idx)
             const hasBullet = /^-\s+(?:\[[ x]\]\s+)?\S/m.test(section)
             if (!hasBullet) {
@@ -258,7 +261,7 @@ const TEST_WS_SCOPE_SKIP_FILES = new Set([
 ])
 
 const TEST_WS_WRITE_CALL_RE =
-    /\bmj\.(?:core\.createEntry|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamSearch|teamSearchByDateRange))\s*\(/g
+    /\bmj\.(?:core\.createEntry|search\.recordSearchFeedback|admin\.(?:batchCreateEntries|bulkCreate)|team\.(?:teamCreateEntry|teamBatchCreateEntries|teamBatchUpdateEntries|teamBatchDeleteEntries|batchCreate|batchUpdate|batchDelete|teamSearch|teamSearchByDateRange))\s*\(/g
 
 function checkCodemodeTestWsProjectNumber() {
     const violations = []
@@ -299,9 +302,32 @@ function checkCodemodeTestWsProjectNumber() {
     return true
 }
 
+function checkPlaceholderStubRows() {
+    const violations = []
+    const dir = join(projectDir, 'test-server', 'standard')
+    const files = readdirSync(dir).filter(
+        (f) => f.startsWith('test-tool-group-') && f.endsWith('.md')
+    )
+    for (const file of files) {
+        const content = readFileSync(join(dir, file), 'utf8')
+        const lines = content.split(/\r?\n/)
+        for (let i = 0; i < lines.length; i++) {
+            if (lines[i].includes('| Happy path | Domain check |')) {
+                violations.push(`standard/${file}:${i + 1}`)
+            }
+        }
+    }
+    if (violations.length > 0) {
+        console.error('Placeholder stub rows detected in tool-group suites:', violations)
+        return false
+    }
+    return true
+}
+
 const githubKanbanParamsOk = checkGithubKanbanWorkspaceParamDrift()
 const successCriteriaOk = checkEmptySuccessCriteria()
 const codemodeTestWsProjectOk = checkCodemodeTestWsProjectNumber()
+const placeholderStubRowsOk = checkPlaceholderStubRows()
 
 console.log(`Live TOOL_GROUPS tools: ${liveTools.length}`)
 console.log(`Reference tools: ${ssotTools.length}`)
@@ -351,7 +377,8 @@ if (
     !usabilityWorkflowOk ||
     !githubKanbanParamsOk ||
     !successCriteriaOk ||
-    !codemodeTestWsProjectOk
+    !codemodeTestWsProjectOk ||
+    !placeholderStubRowsOk
 ) {
     process.exit(1)
 }

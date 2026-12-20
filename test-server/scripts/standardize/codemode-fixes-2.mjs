@@ -255,10 +255,35 @@ export function applyCodemodeFixes2(file, fixedContent) {
       );
   }
   if (file === 'test-cm-team-batch.md') {
-    fixedContent = fixedContent.replace(
-      /const bCreated = await mj\.team\.teamBatchCreateEntries\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
-      'const bCreated = await mj.team.teamBatchCreateEntries({\n  workspace_id: "test-ws",\n  project_number: 999,'
-    );
+    fixedContent = fixedContent
+      .replace(
+        /const bCreated = await mj\.team\.teamBatchCreateEntries\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const bCreated = await mj.team.teamBatchCreateEntries({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /const bUpdated = await mj\.team\.teamBatchUpdateEntries\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const bUpdated = await mj.team.teamBatchUpdateEntries({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /const bBadAutoIndex = await mj\.team\.teamBatchUpdateEntries\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const bBadAutoIndex = await mj.team.teamBatchUpdateEntries({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /const bDeleted = await mj\.team\.teamBatchDeleteEntries\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const bDeleted = await mj.team.teamBatchDeleteEntries({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /const bAliasCreated = await mj\.team\.batchCreate\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const bAliasCreated = await mj.team.batchCreate({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /const bAliasUpdated = await mj\.team\.batchUpdate\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const bAliasUpdated = await mj.team.batchUpdate({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      )
+      .replace(
+        /const bAliasDeleted = await mj\.team\.batchDelete\(\{\r?\n {2}workspace_id: "test-ws",(?!\r?\n {2}project_number:)/,
+        'const bAliasDeleted = await mj.team.batchDelete({\n  workspace_id: "test-ws",\n  project_number: 999,'
+      );
   }
   if (file === 'test-cm-admin-batch.md') {
     fixedContent = fixedContent
@@ -383,10 +408,15 @@ export function applyCodemodeFixes2(file, fixedContent) {
       );
   }
   if (file === 'test-cm-config-reload.md') {
-    fixedContent = fixedContent.replace(
-      /graph pivots \(`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`,(?: `Decision conflicts`,)? `Stale anchors`\)/,
-      'graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Decision conflicts`, `Stale anchors`)'
-    );
+    fixedContent = fixedContent
+      .replace(
+        /graph pivots \(`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`,(?: `Decision conflicts`,)? `Stale anchors`\)/,
+        'graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Decision conflicts`, `Stale anchors`)'
+      )
+      .replace(
+        /toolFilter\.filterString === "core,search"` \(`enabledCount: (?:17|18)`\)/,
+        'toolFilter.filterString === "core,search"` (`enabledCount: 18`)'
+      );
   }
   if (file === 'test-cm-admin-core.md') {
     fixedContent = fixedContent

@@ -343,4 +343,42 @@ describe('Pass 92 Audit — Pass 13 Remediations', () => {
         expect(JSON.parse(readBoundedCliInputFile(cliFile, '--metadata'))).toEqual({ tags: ['bom'] })
         expect(AUDIT_PROMPT_REVISION).toMatch(/^\d{4}-\d{2}-\d{2}-audit-pass\d+$/)
     })
+
+    it('heals anchors[].kind to anchor_type and fails closed on conflicting anchor_type/kind', () => {
+        const healed: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/index.ts', kind: 'file' }],
+        }
+        expect(healAnchorsField(healed)).toBe(true)
+        expect(healed['anchors']).toEqual([{ anchor_path: 'src/index.ts', anchor_type: 'file' }])
+
+        const matching: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'file' }],
+        }
+        expect(healAnchorsField(matching)).toBe(true)
+        expect(matching['anchors']).toEqual([{ anchor_path: 'src/index.ts', anchor_type: 'file' }])
+
+        const conflicting: Record<string, unknown> = {
+            anchors: [{ anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'symbol' }],
+        }
+        healAnchorsField(conflicting)
+        expect(conflicting['anchors']).toEqual([
+            { anchor_path: 'src/index.ts', anchor_type: 'file', kind: 'symbol' },
+        ])
+    })
+
+    it('handles get_audit_trust repo_path/repoPath aliases without raw Zod rejection', () => {
+        const unregistered = applyArgInterceptions('get_audit_trust', [
+            { repo_path: '/nonexistent/unregistered-repo-xyz' },
+        ])
+        expect('error' in unregistered).toBe(true)
+        if ('error' in unregistered) {
+            expect(unregistered.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+        }
+
+        const blank = applyArgInterceptions('get_audit_trust', [{ repoPath: '   ' }])
+        expect('error' in blank).toBe(true)
+        if ('error' in blank) {
+            expect(blank.error).toMatchObject({ success: false, code: 'VALIDATION_ERROR' })
+        }
+    })
 })

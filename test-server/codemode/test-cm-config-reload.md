@@ -48,7 +48,7 @@ return result;
 
 Read `memory://briefing` and `memory://health` natively using the host MCP client (outside of Code Mode, as Code Mode restricts direct resource reads) and verify:
 - `memory://briefing` `Latest:` shows up to 5 entries (`briefing_entries: 5`), graph pivots (`↔N` entry degrees, `→#id` commit refs, `Unlinked`, `Active threads`, `Decision conflicts`, `Stale anchors`) are omitted in favor of the legacy `Graph` stats row (`briefing_graph: false`), and direct tool hints (e.g., `(view: get_entry_by_id)`) reflect enabled `core` tools.
-- `memory://health` confirms `toolFilter.filterString === "core,search"` (`enabledCount: 17`).
+- `memory://health` confirms `toolFilter.filterString === "core,search"` (`enabledCount: 18`).
 
 ## Step 3: Verify Persistence
 
@@ -67,3 +67,11 @@ return await mj.admin.updateConfiguration({
   briefing_entries: 10
 });
 ```
+
+## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- `mj.admin.updateConfiguration` updates `tool_filter`, `briefing_entries`, and `briefing_graph` dynamically and returns them in `result.updated`.
+- `memory://briefing` reflects `briefing_entries: 5` and omits graph pivots when `briefing_graph: false`.
+- `memory://health` confirms `toolFilter.filterString === "core,search"` (`enabledCount: 18`) and baseline `tool_filter: "codemode"` is restored afterward.

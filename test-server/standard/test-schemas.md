@@ -1,6 +1,6 @@
 # Re-Test memory-journal-mcp — Output Schemas
 
-**Scope:** Verify all 114 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (115 total tools) — its dynamic return type produces a bare `{}` JSON Schema that crashes clients processing `structuredContent`.
+**Scope:** Verify all 115 outputSchema tools return `structuredContent` (not raw text). `mj_execute_code` is intentionally excluded (116 total tools) — its dynamic return type produces a bare `{}` JSON Schema that crashes clients processing `structuredContent`.
 
 **Prerequisites:**
 

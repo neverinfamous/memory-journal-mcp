@@ -37,3 +37,11 @@
 
 ---
 
+## Success Criteria
+
+> **Important:** Copy these success criteria into your internal task artifact and track your progress there. Do not check off items in this file.
+
+- `team_link_entries` creates relationships with descriptions, detects duplicates atomically (`duplicate: true`), and returns `RESOURCE_NOT_FOUND` on missing entry IDs.
+- `team_unlink_entries` removes targeted/all relationships with RBAC enforcement and returns `deleted: false, deleted_count: 0` on repeats.
+- `team_visualize_relationships` renders Mermaid diagrams scoped by entry or tag and fails closed with `RESOURCE_NOT_FOUND` on nonexistent entries.
+
