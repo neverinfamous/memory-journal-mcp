@@ -11,7 +11,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { withScopedSqlCipherEnv } from '../src/cli/commands/audit-trust.js'
+import { withScopedSqlCipherEnv } from '../src/cli/commands/audit-trust-env.js'
 import { formatCliError, stripAnsiAndControlChars } from '../src/cli/commands/cli-output.js'
 import { defaultDbPath } from '../src/cli/default-paths.js'
 import { DatabaseAdapter } from '../src/database/sqlite-adapter/database-adapter.js'
@@ -94,6 +94,11 @@ function parseCliArgs(rawArgv: readonly string[]): CliOptions {
     }
 }
 
+const AUDIT_KIND_SLUG_RE = /^[a-z][a-z0-9-]{1,63}$/
+const HEX_SHA_7_40_RE = /^[0-9a-f]{7,40}$/i
+const COMMIT_PREFIX_SHA_RE = /(?:commit|head|sha)[:\s]+`?([0-9a-f]{7,40})`?/i
+const HEX_SHA_40_RE = /^[0-9a-f]{40}$/
+
 function mapTagToAuditKind(tag: string): string | null {
     const lower = tag.trim().toLowerCase()
     if (!lower.endsWith('-audit')) return null
@@ -104,7 +109,7 @@ function mapTagToAuditKind(tag: string): string | null {
     if (KNOWN_DOMAIN_AUDIT_SET.has(lower) || lower === 'doc-audit') {
         return lower
     }
-    return /^[a-z][a-z0-9-]{1,63}$/.test(lower) ? lower : null
+    return AUDIT_KIND_SLUG_RE.test(lower) ? lower : null
 }
 
 function extractCandidateSha(autoContextRaw: unknown, content: string): string | null {
@@ -120,12 +125,12 @@ function extractCandidateSha(autoContextRaw: unknown, content: string): string |
             : autoContextRaw
     if (isRecord(parsedObj) && Array.isArray(parsedObj['commits'])) {
         for (const item of parsedObj['commits']) {
-            if (typeof item === 'string' && /^[0-9a-f]{7,40}$/i.test(item.trim())) {
+            if (typeof item === 'string' && HEX_SHA_7_40_RE.test(item.trim())) {
                 return item.trim()
             }
         }
     }
-    const commitMatch = /(?:commit|head|sha)[:\s]+`?([0-9a-f]{7,40})`?/i.exec(content)
+    const commitMatch = COMMIT_PREFIX_SHA_RE.exec(content)
     if (commitMatch?.[1] !== undefined) return commitMatch[1]
     const fallback = COMMIT_SHA_TOKEN_RE.exec(content)
     return fallback?.[1] ?? null
@@ -248,7 +253,7 @@ async function batchVerifyRepoShasAsync(
                 if (item === undefined) continue
                 const line = lines[i]?.trim() ?? ''
                 const sha = line.startsWith('commit ') ? line.slice(7).trim().toLowerCase() : ''
-                out.set(item.key, /^[0-9a-f]{40}$/.test(sha) ? sha : null)
+                out.set(item.key, HEX_SHA_40_RE.test(sha) ? sha : null)
             }
             resolve(out)
         })

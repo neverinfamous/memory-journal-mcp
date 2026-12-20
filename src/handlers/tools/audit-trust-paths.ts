@@ -131,7 +131,6 @@ export function normalizeAuditRepoPath(raw: string, allowWildcard = false): stri
         return '*'
     }
     if (
-        /^[\\/]{2}/.test(trimmed) ||
         trimmed.startsWith('/') ||
         trimmed.includes('\\') ||
         trimmed.includes(':') ||

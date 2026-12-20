@@ -256,9 +256,11 @@ export function loadAndValidateProjectRegistry(
         process.stderr.write('Invalid project registry entry: expected an object\n')
         process.exit(1)
     }
+    let registry: Record<string, StoredProjectEntry> = {}
     if (rawRegistry !== undefined) {
         try {
-            validateProjectRegistryObject(rawRegistry)
+            const validated = validateProjectRegistryObject(rawRegistry)
+            registry = extractStoredProjectRegistry(validated)
         } catch (e: unknown) {
             process.stderr.write(
                 `Invalid project registry entry: ${formatCliError(e)}\n`
@@ -266,7 +268,6 @@ export function loadAndValidateProjectRegistry(
             process.exit(1)
         }
     }
-    const registry = extractStoredProjectRegistry(rawRegistry)
     config['projectRegistry'] = registry
     return registry
 }
@@ -359,9 +360,10 @@ export function planProjectRegistration(params: {
         params.configOption !== undefined ? { config: params.configOption } : undefined
     )
     const { config } = readProjectRegistryFile(configPath)
-    if (config['projectRegistry'] !== undefined) {
-        validateProjectRegistryObject(config['projectRegistry'])
-    }
+    const validatedExisting =
+        config['projectRegistry'] !== undefined
+            ? validateProjectRegistryObject(config['projectRegistry'])
+            : undefined
     const registry = extractStoredProjectRegistry(config['projectRegistry'])
 
     const existingKey = findCaseInsensitiveKeyConflict(registry, trimmedName)
@@ -400,9 +402,10 @@ export function planProjectRegistration(params: {
         path: resolvedPath,
         ...(params.projectNumber !== undefined ? { project_number: params.projectNumber } : {}),
     }
+    const validatedNextEntry = validateProjectRegistryObject({ [trimmedName]: nextEntry })
     const nextRegistry: Record<string, StoredProjectEntry> = { ...registry, [trimmedName]: nextEntry }
     const nextConfig: Record<string, unknown> = { ...config, projectRegistry: nextRegistry }
-    assertValidCliProjectedFileScope(nextConfig, validateProjectRegistryObject(nextRegistry))
+    assertValidCliProjectedFileScope(nextConfig, { ...validatedExisting, ...validatedNextEntry })
 
     return {
         status: 'registered',

@@ -7,7 +7,7 @@
  * Usage: pnpm run generate:instructions (or pnpm exec tsx scripts/generate-instructions.ts [--check])
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -64,16 +64,25 @@ if (isCheckMode) {
     const expectedNames = new Set(outputs.map((out) => out.name))
     for (const out of outputs) {
         const targetPath = resolve(instructionsDir, out.name)
-        const current = existsSync(targetPath) ? readFileSync(targetPath, 'utf-8') : undefined
+        let current: string | undefined
+        try {
+            current = readFileSync(targetPath, 'utf-8')
+        } catch (err: unknown) {
+            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        }
         if (current !== out.content) {
             drifted.push(`src/constants/instructions/${out.name}`)
         }
     }
-    if (existsSync(instructionsDir)) {
-        for (const file of readdirSync(instructionsDir)) {
-            if (file.endsWith('.ts') && !expectedNames.has(file)) {
-                drifted.push(`src/constants/instructions/${file} (orphaned — no matching markdown source)`)
-            }
+    let dirEntries: string[] = []
+    try {
+        dirEntries = readdirSync(instructionsDir)
+    } catch (err: unknown) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+    for (const file of dirEntries) {
+        if (file.endsWith('.ts') && !expectedNames.has(file)) {
+            drifted.push(`src/constants/instructions/${file} (orphaned — no matching markdown source)`)
         }
     }
     if (drifted.length > 0) {

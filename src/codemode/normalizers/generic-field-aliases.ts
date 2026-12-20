@@ -406,7 +406,18 @@ export function normalizeGenericFieldAliases(
     )
 }
 
+const SIMPLE_ALIAS_KEYS: ReadonlySet<string> = new Set(SIMPLE_FIELD_ALIASES.map(([src]) => src))
+const SCORE_ALIAS_KEYS: ReadonlySet<string> = new Set(SCORE_ALIASES.map(([src]) => src))
+
+function hasAnyKey(obj: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
+    for (const k in obj) {
+        if (Object.hasOwn(obj, k) && keys.has(k)) return true
+    }
+    return false
+}
+
 function renameSimpleFieldAliases(obj: Record<string, unknown>, methodName?: string): void {
+    if (!hasAnyKey(obj, SIMPLE_ALIAS_KEYS)) return
     const isAuditLog = methodName !== undefined && AUDIT_LOG_USER_METHODS.has(methodName)
     const isGitSort = methodName !== undefined && GIT_SORT_BY_METHODS.has(methodName)
     for (const [src, dst] of SIMPLE_FIELD_ALIASES) {
@@ -424,6 +435,7 @@ function renameSimpleFieldAliases(obj: Record<string, unknown>, methodName?: str
 }
 
 function renameScoreAliases(obj: Record<string, unknown>): void {
+    if (!hasAnyKey(obj, SCORE_ALIAS_KEYS)) return
     for (const [aliasKey, targetKey] of SCORE_ALIASES) {
         if (obj[aliasKey] !== undefined) {
             const rawScore = obj[aliasKey]

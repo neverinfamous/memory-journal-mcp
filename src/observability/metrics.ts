@@ -1,17 +1,5 @@
 /**
- * Metrics Accumulator
- *
- * In-memory, Map-based accumulator for tool call telemetry.
- * Managed per server instance via `ServerRuntime.metrics`.
- *
- * Per-tool data collected:
- *   - callCount      — total invocations
- *   - errorCount     — invocations that returned {success: false} or threw
- *   - totalDurationMs — sum of wall-clock durations
- *   - totalInputTokens — sum of estimated input token counts
- *   - totalOutputTokens — sum of estimated output token counts
- *   - lastCalledAt   — ISO timestamp of most recent call
- *   - latency percentiles (p50/p95/p99) via LatencyTracker
+ * In-memory, Map-based accumulator for tool call telemetry (managed per server via `ServerRuntime.metrics`).
  */
 
 import { z } from 'zod'
@@ -99,9 +87,23 @@ function normalizeResourceUri(uri: string): string {
     return uri.slice(0, cutIdx)
 }
 
+interface InternalToolMetrics {
+    callCount: number; errorCount: number; totalDurationMs: number; totalInputTokens: number; totalOutputTokens: number; lastCalledAtMs: number | null
+}
+interface InternalResourceMetrics { readCount: number; errorCount: number; lastReadAtMs: number | null }
+
+const toIsoOrNull = (ms: number | null): string | null => (ms !== null ? new Date(ms).toISOString() : null)
+const toToolMetrics = (m: InternalToolMetrics): ToolMetrics => ({
+    callCount: m.callCount, errorCount: m.errorCount, totalDurationMs: m.totalDurationMs,
+    totalInputTokens: m.totalInputTokens, totalOutputTokens: m.totalOutputTokens, lastCalledAt: toIsoOrNull(m.lastCalledAtMs),
+})
+const toResourceMetrics = (m: InternalResourceMetrics): ResourceMetrics => ({
+    readCount: m.readCount, errorCount: m.errorCount, lastReadAt: toIsoOrNull(m.lastReadAtMs),
+})
+
 export class MetricsAccumulator {
-    private readonly toolData = new Map<string, ToolMetrics>()
-    private readonly resourceData = new Map<string, ResourceMetrics>()
+    private readonly toolData = new Map<string, InternalToolMetrics>()
+    private readonly resourceData = new Map<string, InternalResourceMetrics>()
     private readonly deprecationWarnings = new Set<string>()
     private readonly latencyTracker: LatencyTracker
     private readonly sandboxMetrics = new SandboxMetricsTracker()
@@ -153,7 +155,7 @@ export class MetricsAccumulator {
                     totalDurationMs: 0,
                     totalInputTokens: 0,
                     totalOutputTokens: 0,
-                    lastCalledAt: null,
+                    lastCalledAtMs: null,
                 }
                 this.toolData.set(metricKey, m)
             }
@@ -164,7 +166,7 @@ export class MetricsAccumulator {
         m.totalInputTokens += opts.inputTokens
         m.totalOutputTokens += opts.outputTokens
         if (opts.isError) m.errorCount++
-        m.lastCalledAt = new Date().toISOString()
+        m.lastCalledAtMs = Date.now()
 
         this.latencyTracker.record(metricKey, opts.durationMs)
     }
@@ -181,18 +183,14 @@ export class MetricsAccumulator {
                 m = this.resourceData.get('other')
             }
             if (m === undefined) {
-                m = {
-                    readCount: 0,
-                    errorCount: 0,
-                    lastReadAt: null,
-                }
+                m = { readCount: 0, errorCount: 0, lastReadAtMs: null }
                 this.resourceData.set(metricUri, m)
             }
         }
 
         m.readCount++
         if (isError) m.errorCount++
-        m.lastReadAt = new Date().toISOString()
+        m.lastReadAtMs = Date.now()
     }
 
     getAggregateTotals(): {
@@ -225,13 +223,13 @@ export class MetricsAccumulator {
 
     forEachToolMetric(cb: (toolName: string, data: ToolMetrics) => void): void {
         this.toolData.forEach((data, toolName) => {
-            cb(toolName, data)
+            cb(toolName, toToolMetrics(data))
         })
     }
 
     forEachResourceMetric(cb: (uri: string, data: ResourceMetrics) => void): void {
         this.resourceData.forEach((data, uri) => {
-            cb(uri, data)
+            cb(uri, toResourceMetrics(data))
         })
     }
 
@@ -250,12 +248,21 @@ export class MetricsAccumulator {
             totalResourceReads += m.readCount
         }
 
+        const toolBreakdown: Record<string, ToolMetrics> = {}
+        this.toolData.forEach((m, k) => {
+            toolBreakdown[k] = toToolMetrics(m)
+        })
+        const resourceBreakdown: Record<string, ResourceMetrics> = {}
+        this.resourceData.forEach((m, k) => {
+            resourceBreakdown[k] = toResourceMetrics(m)
+        })
+
         return {
             ...totals,
             totalResourceReads,
             upSince: this.upSince,
-            toolBreakdown: Object.fromEntries(this.toolData),
-            resourceBreakdown: Object.fromEntries(this.resourceData),
+            toolBreakdown,
+            resourceBreakdown,
         }
     }
 
@@ -295,7 +302,7 @@ export class MetricsAccumulator {
                 uri,
                 readCount: m.readCount,
                 errorCount: m.errorCount,
-                lastReadAt: m.lastReadAt,
+                lastReadAt: toIsoOrNull(m.lastReadAtMs),
             }))
             .sort((a, b) => b.readCount - a.readCount)
     }
@@ -339,11 +346,10 @@ export class MetricsAccumulator {
 
     /** System-level metrics snapshot. */
     getSystemMetrics(): SystemMetrics {
-        const mem = process.memoryUsage()
         return {
             upSince: this.upSince,
             uptimeSeconds: Math.round((Date.now() - this.startTime) / 1000),
-            processMemoryMb: Math.round(mem.rss / (1024 * 1024)),
+            processMemoryMb: Math.round(process.memoryUsage.rss() / (1024 * 1024)),
             nodeVersion: process.version,
             platform: process.platform,
         }
@@ -364,8 +370,8 @@ export class MetricsAccumulator {
     /** Export the current metrics state as a JSON string. */
     exportState(): string {
         return JSON.stringify({
-            toolData: Array.from(this.toolData.entries()),
-            resourceData: Array.from(this.resourceData.entries()),
+            toolData: Array.from(this.toolData.entries(), ([k, v]) => [k, toToolMetrics(v)]),
+            resourceData: Array.from(this.resourceData.entries(), ([k, v]) => [k, toResourceMetrics(v)]),
             userCounts: Array.from(this.userCounts.entries()),
             sandboxMetrics: this.sandboxMetrics.getSnapshot(),
             upSince: this.upSince,
@@ -377,8 +383,13 @@ export class MetricsAccumulator {
             if (FORBIDDEN_KEYS.has(key)) continue
             const metricKey = !this.toolData.has(key) && this.toolData.size >= MAX_METRIC_KEYS ? 'other' : key
             const existing = this.toolData.get(metricKey)
+            const valMs = val.lastCalledAt !== null ? Date.parse(val.lastCalledAt) : null
+            const safeValMs = valMs !== null && Number.isFinite(valMs) ? valMs : null
             if (!existing) {
-                this.toolData.set(metricKey, { ...val })
+                this.toolData.set(metricKey, {
+                    callCount: val.callCount, errorCount: val.errorCount, totalDurationMs: val.totalDurationMs,
+                    totalInputTokens: val.totalInputTokens, totalOutputTokens: val.totalOutputTokens, lastCalledAtMs: safeValMs,
+                })
                 continue
             }
             existing.callCount += val.callCount
@@ -386,8 +397,8 @@ export class MetricsAccumulator {
             existing.totalDurationMs += val.totalDurationMs
             existing.totalInputTokens += val.totalInputTokens
             existing.totalOutputTokens += val.totalOutputTokens
-            if (val.lastCalledAt && (!existing.lastCalledAt || new Date(val.lastCalledAt) > new Date(existing.lastCalledAt))) {
-                existing.lastCalledAt = val.lastCalledAt
+            if (safeValMs !== null && (existing.lastCalledAtMs === null || safeValMs > existing.lastCalledAtMs)) {
+                existing.lastCalledAtMs = safeValMs
             }
         }
     }
@@ -401,17 +412,16 @@ export class MetricsAccumulator {
                     ? 'other'
                     : key
             const existing = this.resourceData.get(metricUri)
+            const valMs = val.lastReadAt !== null ? Date.parse(val.lastReadAt) : null
+            const safeValMs = valMs !== null && Number.isFinite(valMs) ? valMs : null
             if (!existing) {
-                this.resourceData.set(metricUri, { ...val })
+                this.resourceData.set(metricUri, { readCount: val.readCount, errorCount: val.errorCount, lastReadAtMs: safeValMs })
                 continue
             }
             existing.readCount += val.readCount
             existing.errorCount += val.errorCount
-            if (
-                val.lastReadAt &&
-                (!existing.lastReadAt || new Date(val.lastReadAt) > new Date(existing.lastReadAt))
-            ) {
-                existing.lastReadAt = val.lastReadAt
+            if (safeValMs !== null && (existing.lastReadAtMs === null || safeValMs > existing.lastReadAtMs)) {
+                existing.lastReadAtMs = safeValMs
             }
         }
     }

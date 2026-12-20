@@ -122,12 +122,14 @@ function scanBatchItemScope(item: Record<string, unknown>): {
     return { hasWsKey, hasProjKey, itemWs, itemTargetWs, itemRepo }
 }
 
+const BATCH_PROPAGATION_KEYS = ['entries', 'updates', 'entry_ids'] as const
+
 function propagateBatchProjectNumber(result: Record<string, unknown>): void {
     const pn = typeof result['project_number'] === 'number' ? result['project_number'] : undefined
     const ws = typeof result['workspace_id'] === 'string' ? result['workspace_id'].trim() : undefined
     if (pn === undefined && ws === undefined) return
     const wsLower = ws !== undefined && ws !== '' ? ws.toLowerCase() : undefined
-    for (const key of ['entries', 'updates', 'entry_ids']) {
+    for (const key of BATCH_PROPAGATION_KEYS) {
         const list = result[key]
         if (!Array.isArray(list)) continue
         let clonedList: unknown[] | undefined
@@ -143,11 +145,9 @@ function propagateBatchProjectNumber(result: Record<string, unknown>): void {
             const injectPn = pn !== undefined && !hasProjKey && !namesOtherWs
             const injectWs = wsLower !== undefined && !hasWsKey && itemRepo === undefined
             if (injectPn || injectWs) {
-                const nextItem: Record<string, unknown> = {
-                    ...item,
-                    ...(injectPn ? { project_number: pn } : {}),
-                    ...(injectWs ? { workspace_id: ws } : {}),
-                }
+                const nextItem: Record<string, unknown> = { ...item }
+                if (injectPn) nextItem['project_number'] = pn
+                if (injectWs) nextItem['workspace_id'] = ws
                 clonedList ??= list.slice()
                 clonedList[i] = nextItem
             }

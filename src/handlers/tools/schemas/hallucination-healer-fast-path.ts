@@ -16,6 +16,7 @@ const RELATIONSHIP_TYPE_SET = new Set<string>(RELATIONSHIP_TYPES)
 const ANCHOR_TYPE_SET = new Set<string>(['file', 'symbol', 'line_range', 'url', 'commit'])
 const ANCHOR_STATUS_SET = new Set<string>(['pending', 'valid', 'stale', 'invalidated', 'unresolvable'])
 const VALIDATION_STATUS_CANONICAL_SET = new Set(['none', 'passed', 'failed'])
+const HAS_NON_WHITESPACE_RE = /\S/
 
 const CANONICAL_AGENT_ENTRY_KEYS = new Set([
     'content',
@@ -176,7 +177,7 @@ export function isCanonicalDirectAgentRecord(
         if (!hasNonCreateId || obj['anchors'] !== undefined) return false
     } else if (
         typeof rawContent !== 'string' ||
-        rawContent.trim() === '' ||
+        !HAS_NON_WHITESPACE_RE.test(rawContent) ||
         hasAccomplishedLikeHeader(rawContent)
     ) {
         return false

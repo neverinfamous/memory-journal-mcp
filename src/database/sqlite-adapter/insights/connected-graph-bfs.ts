@@ -219,22 +219,24 @@ function selectGraphCandidateIds(
     const matchingTagIdsJson = JSON.stringify(matchingTagRows.map((r) => r.id))
     const taggedSet = new Set<number>()
     const allVisitedIds = cappedCandidates.map(([id]) => id)
-    for (const { placeholders, params } of bucketInParams(allVisitedIds, DUAL_IN_PARAM_BUCKETS)) {
+    // [INVARIANT] Every ID in `allVisitedIds` already passed deleted_at, workspace, and project
+    // filters in `queryConnectedGraphEntries` and `collectBfsVisitedDistances`, and is ordered by
+    // final (dist ASC, id DESC) priority. Query `entry_tags` directly with 500-param buckets and
+    // stop early once non-cross-workspace selection hits `effectiveCap`.
+    for (const { placeholders, params } of bucketInParams(allVisitedIds, SCOPED_IN_PARAM_BUCKETS)) {
         const tagRows = db
             .prepare<unknown[], { id: number }>(
                 `WITH tag_ids AS MATERIALIZED (
                      SELECT CAST(value AS INTEGER) AS tag_id FROM json_each(?)
                  )
-                 SELECT mj.id FROM memory_journal mj
-                 WHERE mj.id IN (${placeholders})
-                   AND mj.deleted_at IS NULL${f.wsFilter}${f.projSql}
-                   AND EXISTS (
-                       SELECT 1 FROM tag_ids ti
-                       CROSS JOIN entry_tags et ON et.entry_id = mj.id AND et.tag_id = ti.tag_id
-                   )`
+                 SELECT DISTINCT et.entry_id AS id
+                 FROM entry_tags et
+                 WHERE et.entry_id IN (${placeholders})
+                   AND EXISTS (SELECT 1 FROM tag_ids ti WHERE ti.tag_id = et.tag_id)`
             )
-            .all(matchingTagIdsJson, ...params, ...f.wsParam, ...f.projParam)
+            .all(matchingTagIdsJson, ...params)
         for (const row of tagRows) taggedSet.add(row.id)
+        if (!f.crossWorkspaceOnly && taggedSet.size >= effectiveCap) break
     }
     const selectedIds: number[] = []
     for (const [id] of cappedCandidates) {

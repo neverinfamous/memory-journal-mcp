@@ -39,9 +39,11 @@ export function coerceAnchorStatusAlias(
         : undefined
 }
 
+const ANCHOR_CONTAINER_ALIAS_KEYS = ['anchor', 'file_anchors', 'fileAnchors'] as const
+
 function normalizeAnchorContainer(obj: Record<string, unknown>): boolean {
     let modified = false
-    for (const aliasKey of ['anchor', 'file_anchors', 'fileAnchors'] as const) {
+    for (const aliasKey of ANCHOR_CONTAINER_ALIAS_KEYS) {
         if (!(aliasKey in obj)) continue
         const aliasVal = obj[aliasKey]
         if (obj['anchors'] === undefined && aliasVal !== undefined) {
@@ -87,6 +89,36 @@ const ANCHOR_TYPE_ALIAS_KEYS: ReadonlySet<string> = new Set([
     'anchor_type', 'anchorType', 'type', 'kind',
 ])
 
+function isCanonicalAnchorItem(itemObj: Record<string, unknown>): boolean {
+    const directPath = itemObj['anchor_path']
+    const directType = itemObj['anchor_type']
+    if (
+        typeof directPath !== 'string' ||
+        directPath === '' ||
+        directPath !== directPath.trim() ||
+        directPath.includes('\\') ||
+        typeof directType !== 'string' ||
+        directType === '' ||
+        directType !== directType.trim()
+    ) {
+        return false
+    }
+    const rawStatus = itemObj['status']
+    const mappedDirectStatus =
+        rawStatus !== undefined ? (coerceAnchorStatusAlias(rawStatus) ?? rawStatus) : undefined
+    if (mappedDirectStatus !== rawStatus) return false
+    for (const k in itemObj) {
+        if (!Object.hasOwn(itemObj, k)) continue
+        if (
+            (k !== 'anchor_path' && ANCHOR_PATH_ALIAS_KEYS.has(k)) ||
+            (k !== 'anchor_type' && ANCHOR_TYPE_ALIAS_KEYS.has(k))
+        ) {
+            return false
+        }
+    }
+    return true
+}
+
 function normalizeSingleAnchorItem(
     item: unknown
 ): { drop?: boolean; value?: unknown; changed: boolean } {
@@ -107,6 +139,9 @@ function normalizeSingleAnchorItem(
         return { value: item, changed: false }
     }
     const itemObj = item
+    if (isCanonicalAnchorItem(itemObj)) {
+        return { value: itemObj, changed: false }
+    }
     const rawPath =
         itemObj['anchor_path'] ??
         itemObj['anchorPath'] ??
@@ -167,17 +202,21 @@ function normalizeSingleAnchorItem(
 /** Normalise string or aliased `anchors` payloads into `{ anchor_path, anchor_type, status }` items. */
 export function healAnchorsField(obj: Record<string, unknown>): boolean {
     let modified = normalizeAnchorContainer(obj)
-    if (!Array.isArray(obj['anchors'])) return modified
+    const anchors = obj['anchors']
+    if (!Array.isArray(anchors)) return modified
 
-    const healedAnchors: unknown[] = []
-    for (const item of obj['anchors']) {
-        const outcome = normalizeSingleAnchorItem(item)
-        if (outcome.changed) modified = true
-        if (outcome.drop !== true) {
+    let healedAnchors: unknown[] | undefined
+    for (let i = 0; i < anchors.length; i++) {
+        const outcome = normalizeSingleAnchorItem(anchors[i])
+        if (outcome.changed || outcome.drop === true) {
+            healedAnchors ??= anchors.slice(0, i)
+            modified = true
+        }
+        if (healedAnchors !== undefined && outcome.drop !== true) {
             healedAnchors.push(outcome.value)
         }
     }
-    if (modified) {
+    if (healedAnchors !== undefined) {
         obj['anchors'] = healedAnchors
     }
     return modified

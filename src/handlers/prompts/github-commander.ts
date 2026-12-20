@@ -157,7 +157,10 @@ function buildIssueCommanderPrompt(): InternalPromptDef {
             runtime?: object | null
         ) => {
             const providedProject = args?.['project_number']?.trim()
-            const fallbackProject = resolveFallbackProjectNumber(briefingConfig, runtime)
+            const fallbackProject =
+                providedProject === undefined || providedProject === ''
+                    ? resolveFallbackProjectNumber(briefingConfig, runtime)
+                    : ''
             const projectStr = requirePositiveIntOrPlaceholder(
                 providedProject,
                 fallbackProject,

@@ -20,6 +20,7 @@ import {
     parseAuditProfileArray,
 } from '../utils/project-registry-guards.js'
 import { parsePositiveProjectNumber } from '../utils/safe-positive-int.js'
+import { createNullProtoRecord } from '../utils/type-guards.js'
 import {
     hasTrailingDotOrSpaceSegment,
     hasUncOrWinDevicePrefix,
@@ -231,8 +232,7 @@ export function parseAdditionalTeamDbsOption(
             }
         }
         const validated = ADDITIONAL_TEAM_DBS_SCHEMA.parse(safeParsed)
-        const out: Record<string, string> = {}
-        Object.setPrototypeOf(out, null)
+        const out = createNullProtoRecord<string>()
         for (const [label, dbPath] of Object.entries(validated)) {
             if (isForbiddenProjectKey(label) || label.trim() === '') {
                 throw new Error(`Invalid additional team DB label: '${label}'.`)

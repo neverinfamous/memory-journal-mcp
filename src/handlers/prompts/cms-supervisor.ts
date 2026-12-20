@@ -63,7 +63,7 @@ function fetchLatestNremSnippet(db: IDatabaseAdapter): string {
     try {
         const searchRes = db.searchEntries('', {
             tags: ['database-optimizer'],
-            limit: 3,
+            limit: 1,
             workspaceId: '*',
         })
         const latest = searchRes.entries[0]

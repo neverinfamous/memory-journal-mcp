@@ -184,44 +184,53 @@ function buildUserAndLatencyBlocks(
     return blocks
 }
 
+function formatScalarMetricBlock(
+    name: string,
+    help: string,
+    type: 'counter' | 'gauge',
+    value: number
+): string {
+    return `# HELP ${name} ${help}\n# TYPE ${name} ${type}\n${name} ${String(value)}\n`
+}
+
 function buildSandboxMetricBlocks(metrics: MetricsAccumulator): string[] {
     const snap = metrics.getSandboxMetrics()
     return [
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_sandbox_executions_total',
             'Total number of Code Mode sandbox executions',
             'counter',
-            [{ value: snap.executionsTotal }]
+            snap.executionsTotal
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_sandbox_cpu_seconds_total',
             'Total CPU time consumed inside Code Mode sandboxes in seconds',
             'counter',
-            [{ value: snap.cpuSecondsTotal }]
+            snap.cpuSecondsTotal
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_sandbox_memory_bytes',
             'Last observed Code Mode sandbox RSS memory delta in bytes',
             'gauge',
-            [{ value: snap.memoryBytesLast }]
+            snap.memoryBytesLast
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_sandbox_timeouts_total',
             'Total Code Mode sandbox executions terminated by hard timeout',
             'counter',
-            [{ value: snap.timeoutsTotal }]
+            snap.timeoutsTotal
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_sandbox_worker_restarts_total',
             'Total Code Mode worker thread evictions and restarts',
             'counter',
-            [{ value: snap.workerRestartsTotal }]
+            snap.workerRestartsTotal
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_sandbox_rpc_calls_total',
             'Total inner mj.* RPC calls dispatched from Code Mode sandboxes',
             'counter',
-            [{ value: snap.rpcCallsTotal }]
+            snap.rpcCallsTotal
         ),
     ]
 }
@@ -250,32 +259,30 @@ export function formatPrometheusMetrics(
             'gauge',
             [{ value: 1, labels: { version: system.nodeVersion, platform: system.platform } }]
         ),
-        formatMetricBlock('mcp_tool_calls_total', 'Total number of tool invocations', 'counter', [
-            { value: totals.totalCalls },
-        ]),
-        formatMetricBlock(
+        formatScalarMetricBlock('mcp_tool_calls_total', 'Total number of tool invocations', 'counter', totals.totalCalls),
+        formatScalarMetricBlock(
             'mcp_tool_errors_total',
             'Total number of tool invocations resulting in an error',
             'counter',
-            [{ value: totals.totalErrors }]
+            totals.totalErrors
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_tool_duration_seconds_total',
             'Total duration of all tool invocations in seconds',
             'counter',
-            [{ value: totals.totalDurationMs / 1000 }]
+            totals.totalDurationMs / 1000
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_tool_input_tokens_total',
             'Total estimated input tokens across all tool invocations',
             'counter',
-            [{ value: totals.totalInputTokens }]
+            totals.totalInputTokens
         ),
-        formatMetricBlock(
+        formatScalarMetricBlock(
             'mcp_tool_output_tokens_total',
             'Total estimated output tokens across all tool invocations',
             'counter',
-            [{ value: totals.totalOutputTokens }]
+            totals.totalOutputTokens
         ),
         formatPreformattedBlock(
             'mcp_resource_reads_total',
@@ -283,12 +290,18 @@ export function formatPrometheusMetrics(
             'counter',
             resourceLines
         ),
-        formatMetricBlock('mcp_process_memory_bytes', 'Process RSS memory usage in bytes', 'gauge', [
-            { value: system.processMemoryMb * 1024 * 1024 },
-        ]),
-        formatMetricBlock('mcp_process_uptime_seconds', 'Server process uptime in seconds', 'gauge', [
-            { value: system.uptimeSeconds },
-        ]),
+        formatScalarMetricBlock(
+            'mcp_process_memory_bytes',
+            'Process RSS memory usage in bytes',
+            'gauge',
+            system.processMemoryMb * 1024 * 1024
+        ),
+        formatScalarMetricBlock(
+            'mcp_process_uptime_seconds',
+            'Server process uptime in seconds',
+            'gauge',
+            system.uptimeSeconds
+        ),
         ...buildSandboxMetricBlocks(metrics),
         ...buildToolAndTokenBlocks(metrics),
         ...buildUserAndLatencyBlocks(metrics, metrics.getLatencySummary(), includeUsers),

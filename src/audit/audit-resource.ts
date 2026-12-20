@@ -45,6 +45,7 @@ import {
 } from './audit-query-helpers.js'
 
 const ALLOWED_AUDIT_QUERY_KEYS = new Set(['workspace_id', 'project_number'])
+const SIMPLE_AUDIT_SCOPE_RE = /^[a-z]*$/
 
 export function validateAuditResourceQueryParams(uri: string): ReturnType<typeof extractAuditScopeFromUriDetails> {
     parseAllowedResourceQuery(uri, ALLOWED_AUDIT_QUERY_KEYS, 'memory://audit')
@@ -346,7 +347,7 @@ function formatAuditEntryYaml(e: AuditEntry, preSanitized = false): string {
     const tsOut = ISO_AUDIT_TS_RE.test(safe.timestamp)
         ? safe.timestamp
         : JSON.stringify(safe.timestamp)
-    const scopeOut = /^[a-z]*$/.test(safe.scope) ? safe.scope : JSON.stringify(safe.scope)
+    const scopeOut = SIMPLE_AUDIT_SCOPE_RE.test(safe.scope) ? safe.scope : JSON.stringify(safe.scope)
     const parts: string[] = [
         `- timestamp: ${tsOut}`,
         `  tool: ${JSON.stringify(safe.tool)}`,

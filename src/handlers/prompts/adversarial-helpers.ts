@@ -52,6 +52,7 @@ export function sanitizePromptTarget(target: string): string {
     let cleaned = ''
     let prevWasControl = false
     for (const ch of target) {
+        if (cleaned.length >= MAX_PROMPT_TARGET_LENGTH) break
         const cp = ch.codePointAt(0)
         if (
             cp !== undefined &&
@@ -62,11 +63,11 @@ export function sanitizePromptTarget(target: string): string {
                 prevWasControl = true
             }
         } else {
-            cleaned += ch
+            cleaned += ch === '`' ? "'" : ch
             prevWasControl = false
         }
     }
-    return cleaned.replaceAll('`', "'").slice(0, MAX_PROMPT_TARGET_LENGTH)
+    return cleaned.slice(0, MAX_PROMPT_TARGET_LENGTH)
 }
 
 export function hasExplicitPromptTarget(
@@ -99,8 +100,6 @@ export function hasExplicitPromptTarget(
             )
         }
         return registry === undefined || Object.keys(registry).length === 0
-            ? true
-            : exactRegistryKey(requested, registry) !== undefined
     }
     const cleanTarget = targetOrTopic?.trim()
     const isPlaceholder = cleanTarget === '{target}' || cleanTarget === '{topic}'
